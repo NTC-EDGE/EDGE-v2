@@ -6,6 +6,7 @@ import { FormSchema, FormField, FieldType, ServiceVariantToolbarItem, SharedChan
 import { ServiceCategory, ServiceItem } from "@/services/catalogService";
 import { FieldPalette } from "../FieldPalette";
 import { FieldEditor } from "../FieldEditor";
+import { OptionBranchActionCallbacks } from "../field-editor/FieldOptionsEditor";
 import { FormCanvas } from "../FormCanvas";
 import { FormPreviewModal } from "../FormPreviewModal";
 import { UnsavedChangesDialog } from "../UnsavedChangesDialog";
@@ -69,6 +70,7 @@ export function FormBuilderWorkspaceView(props: {
   onConvertFieldType?: (fieldId: string, targetType: FieldType) => void;
   onConvertSectionToRepeater?: (sectionHeaderId: string) => void;
   onUnpackRepeater?: (repeaterFieldId: string) => void;
+  optionBranchActions?: OptionBranchActionCallbacks;
   onSwitchVersion: (id: string) => Promise<void> | void;
   onSetActiveCurrent: () => Promise<void> | void;
   onDuplicateForm: (form: FormSchema) => Promise<void> | void;
@@ -249,6 +251,7 @@ export function FormBuilderWorkspaceView(props: {
               onConvertFieldType={props.onConvertFieldType}
               onConvertSectionToRepeater={props.onConvertSectionToRepeater}
               onUnpackRepeater={props.onUnpackRepeater}
+              optionBranchActions={props.optionBranchActions}
               onUpdateForm={props.onUpdateForm}
               onSelectField={props.onSelectField}
               onRequestSetActive={requestActivateVersion}

@@ -12,6 +12,8 @@ import {
   Lock,
   AlertTriangle,
   SplitSquareVertical,
+  ArrowLeft,
+  GitBranch,
 } from "lucide-react";
 import { FieldType, FormField, FormSchema, ServiceVariantToolbarItem } from "./types";
 import { ConditionBuilder } from "./ConditionBuilder";
@@ -20,11 +22,12 @@ import {
   analyzeSectionConversionImpact,
   isStructuralConversion,
 } from "./utils/fieldConversions";
+import { findParentChoiceBranch } from "./utils/optionBranchUtils";
 import { LabeledSection, inputClass, FIELDS_WITH_PLACEHOLDER, FIELDS_WITH_OPTIONS } from "./field-editor/FieldEditorPrimitives";
 import { FormOverviewPanel } from "./field-editor/FormOverviewPanel";
 import { FieldConstraintsEditor } from "./field-editor/FieldConstraintsEditor";
 import { RepeaterColumnsEditor } from "./field-editor/RepeaterColumnsEditor";
-import { FieldOptionsEditor } from "./field-editor/FieldOptionsEditor";
+import { FieldOptionsEditor, OptionBranchActionCallbacks } from "./field-editor/FieldOptionsEditor";
 import { AccessPolicyEditor } from "./field-editor/AccessPolicyEditor";
 
 const CONVERTIBLE_FIELD_TYPES: ReadonlyArray<{ type: FieldType; label: string }> = [
@@ -55,6 +58,7 @@ interface FieldEditorProps {
   onConvertFieldType?: (fieldId: string, targetType: FieldType) => void;
   onConvertSectionToRepeater?: (sectionHeaderId: string) => void;
   onUnpackRepeater?: (repeaterFieldId: string) => void;
+  optionBranchActions?: OptionBranchActionCallbacks;
   onUpdateForm?: (updates: Partial<FormSchema>) => void;
   onSelectField?: (fieldId: string | null) => void;
   onRequestSetActive?: () => void;
@@ -71,6 +75,7 @@ export function FieldEditor({
   onConvertFieldType,
   onConvertSectionToRepeater,
   onUnpackRepeater,
+  optionBranchActions,
   onUpdateForm,
   onSelectField,
   onRequestSetActive,
@@ -83,6 +88,11 @@ export function FieldEditor({
   const sectionImpact = useMemo(() => {
     if (!field || field.type !== "section-header" || !form?.fields) return null;
     return analyzeSectionConversionImpact(form.fields, field.id);
+  }, [field, form?.fields]);
+
+  const parentChoiceBranch = useMemo(() => {
+    if (!field || !form?.fields) return null;
+    return findParentChoiceBranch(form.fields, field);
   }, [field, form?.fields]);
 
   if (!field) {
@@ -137,6 +147,27 @@ export function FieldEditor({
               Property editing is locked. Create a new Draft version to modify this form.
             </p>
           </div>
+        </div>
+      )}
+
+      {parentChoiceBranch && onSelectField && (
+        <div className="mx-4 mt-3">
+          <button
+            type="button"
+            onClick={() => onSelectField(parentChoiceBranch.parentField.id)}
+            className="w-full p-2 rounded-xl bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 text-indigo-800 dark:text-indigo-200 text-[11px] font-semibold flex items-center justify-between gap-2 transition-colors"
+          >
+            <span className="flex items-center gap-1.5 truncate">
+              <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">
+                Back to <strong>{parentChoiceBranch.parentField.label}</strong>
+              </span>
+            </span>
+            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[9px] font-bold shrink-0">
+              <GitBranch className="w-2.5 h-2.5" />
+              {parentChoiceBranch.optionValue}
+            </span>
+          </button>
         </div>
       )}
 
@@ -415,6 +446,17 @@ export function FieldEditor({
           </LabeledSection>
         )}
 
+        {hasOptions && (
+          <FieldOptionsEditor
+            field={field}
+            form={form}
+            isReadOnly={isReadOnly}
+            onUpdateField={onUpdateField}
+            onSelectField={onSelectField}
+            branchActions={optionBranchActions}
+          />
+        )}
+
         <FieldConstraintsEditor
           field={field}
           onUpdateField={onUpdateField}
@@ -454,8 +496,6 @@ export function FieldEditor({
             />
           </LabeledSection>
         )}
-
-        {hasOptions && <FieldOptionsEditor field={field} onUpdateField={onUpdateField} />}
       </fieldset>
     </div>
   );

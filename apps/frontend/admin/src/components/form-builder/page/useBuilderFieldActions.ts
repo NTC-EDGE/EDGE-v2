@@ -7,6 +7,15 @@ import {
   convertSectionToRepeater,
   unpackRepeaterToSectionFields,
 } from "../utils/fieldConversions";
+import {
+  addFieldForOption,
+  addFieldInsideBranchSection,
+  addSectionForOption,
+  cascadeRenameOptionDependencies,
+  handleOptionDeletionCascade,
+  linkExistingItemToOption,
+  unlinkItemFromOption,
+} from "../utils/optionBranchUtils";
 import { convertBackendFormToSchema } from "../utils/schemaFromBackend";
 import {
   deleteFieldWithSection,
@@ -700,6 +709,197 @@ export function useBuilderFieldActions(params: {
     [activeForm, isDedicatedVariantLoaded, selectedVariant, setActiveForm, setMasterBaseForm, setSelectedFieldId, setIsDirty, setToast]
   );
 
+  const handleAddFieldForOption = useCallback(
+    (parentFieldId: string, optionValue: string, fieldType: FieldType) => {
+      if (!activeForm) return;
+      const effectiveScope = isDedicatedVariantLoaded ? "ALL" : selectedVariant;
+      const res = addFieldForOption(
+        activeForm.fields,
+        parentFieldId,
+        optionValue,
+        fieldType,
+        effectiveScope
+      );
+      const nextForm: FormSchema = {
+        ...activeForm,
+        fields: res.fields,
+        updatedAt: new Date().toISOString(),
+      };
+      setActiveForm(nextForm);
+      if (!isDedicatedVariantLoaded && (!selectedVariant || selectedVariant === "ALL")) {
+        setMasterBaseForm?.(nextForm);
+      }
+      setIsDirty(true);
+      setToast({
+        message: `Added conditional field under "${optionValue}". Click it to configure its label & properties.`,
+        type: "success",
+      });
+    },
+    [activeForm, isDedicatedVariantLoaded, selectedVariant, setActiveForm, setMasterBaseForm, setIsDirty, setToast]
+  );
+
+  const handleAddSectionForOption = useCallback(
+    (
+      parentFieldId: string,
+      optionValue: string,
+      sectionTitle: string,
+      starterFieldType?: FieldType
+    ) => {
+      if (!activeForm) return;
+      const effectiveScope = isDedicatedVariantLoaded ? "ALL" : selectedVariant;
+      const res = addSectionForOption(activeForm.fields, parentFieldId, optionValue, sectionTitle, {
+        starterFieldType,
+        selectedVariant: effectiveScope,
+      });
+      const nextForm: FormSchema = {
+        ...activeForm,
+        fields: res.fields,
+        updatedAt: new Date().toISOString(),
+      };
+      setActiveForm(nextForm);
+      if (!isDedicatedVariantLoaded && (!selectedVariant || selectedVariant === "ALL")) {
+        setMasterBaseForm?.(nextForm);
+      }
+      setIsDirty(true);
+      setToast({
+        message: `Added conditional section "${sectionTitle}" under "${optionValue}".`,
+        type: "success",
+      });
+    },
+    [activeForm, isDedicatedVariantLoaded, selectedVariant, setActiveForm, setMasterBaseForm, setIsDirty, setToast]
+  );
+
+  const handleAddFieldInsideSection = useCallback(
+    (sectionHeaderId: string, fieldType: FieldType) => {
+      if (!activeForm) return;
+      const res = addFieldInsideBranchSection(activeForm.fields, sectionHeaderId, fieldType);
+      if (!res) return;
+      const nextForm: FormSchema = {
+        ...activeForm,
+        fields: res.fields,
+        updatedAt: new Date().toISOString(),
+      };
+      setActiveForm(nextForm);
+      if (!isDedicatedVariantLoaded && (!selectedVariant || selectedVariant === "ALL")) {
+        setMasterBaseForm?.(nextForm);
+      }
+      setIsDirty(true);
+      setToast({ message: "Added field inside conditional section.", type: "success" });
+    },
+    [activeForm, isDedicatedVariantLoaded, selectedVariant, setActiveForm, setMasterBaseForm, setIsDirty, setToast]
+  );
+
+  const handleLinkExistingItemToOption = useCallback(
+    (parentFieldId: string, optionValue: string, targetId: string) => {
+      if (!activeForm) return;
+      const res = linkExistingItemToOption(activeForm.fields, parentFieldId, optionValue, targetId);
+      if (res.error) {
+        setToast({ message: res.error, type: "error" });
+        return;
+      }
+      const nextForm: FormSchema = {
+        ...activeForm,
+        fields: res.fields,
+        updatedAt: new Date().toISOString(),
+      };
+      setActiveForm(nextForm);
+      if (!isDedicatedVariantLoaded && (!selectedVariant || selectedVariant === "ALL")) {
+        setMasterBaseForm?.(nextForm);
+      }
+      setIsDirty(true);
+      setToast({ message: `Linked item to option "${optionValue}".`, type: "success" });
+    },
+    [activeForm, isDedicatedVariantLoaded, selectedVariant, setActiveForm, setMasterBaseForm, setIsDirty, setToast]
+  );
+
+  const handleUnlinkItemFromOption = useCallback(
+    (parentFieldId: string, optionValue: string, targetId: string) => {
+      if (!activeForm) return;
+      const nextFields = unlinkItemFromOption(activeForm.fields, parentFieldId, optionValue, targetId);
+      const nextForm: FormSchema = {
+        ...activeForm,
+        fields: nextFields,
+        updatedAt: new Date().toISOString(),
+      };
+      setActiveForm(nextForm);
+      if (!isDedicatedVariantLoaded && (!selectedVariant || selectedVariant === "ALL")) {
+        setMasterBaseForm?.(nextForm);
+      }
+      setIsDirty(true);
+      setToast({ message: `Unlinked item from "${optionValue}".`, type: "info" });
+    },
+    [activeForm, isDedicatedVariantLoaded, selectedVariant, setActiveForm, setMasterBaseForm, setIsDirty, setToast]
+  );
+
+  const handleRenameOptionCascade = useCallback(
+    (parentFieldId: string, optionId: string, oldValue: string, newValue: string) => {
+      if (!activeForm) return;
+      const withUpdatedOption = activeForm.fields.map((f) =>
+        f.id === parentFieldId
+          ? {
+              ...f,
+              options: (f.options ?? []).map((opt) =>
+                opt.id === optionId ? { ...opt, label: newValue, value: newValue } : opt
+              ),
+            }
+          : f
+      );
+      const cascaded = cascadeRenameOptionDependencies(
+        withUpdatedOption,
+        parentFieldId,
+        oldValue,
+        newValue
+      );
+      const nextForm: FormSchema = {
+        ...activeForm,
+        fields: cascaded,
+        updatedAt: new Date().toISOString(),
+      };
+      setActiveForm(nextForm);
+      if (!isDedicatedVariantLoaded && (!selectedVariant || selectedVariant === "ALL")) {
+        setMasterBaseForm?.(nextForm);
+      }
+      setIsDirty(true);
+    },
+    [activeForm, isDedicatedVariantLoaded, selectedVariant, setActiveForm, setMasterBaseForm, setIsDirty]
+  );
+
+  const handleDeleteOptionWithBranches = useCallback(
+    (
+      parentFieldId: string,
+      optionId: string,
+      optionValue: string,
+      mode: "unlink" | "delete_branches"
+    ) => {
+      if (!activeForm) return;
+      const nextFields = handleOptionDeletionCascade(
+        activeForm.fields,
+        parentFieldId,
+        optionId,
+        optionValue,
+        mode
+      );
+      const nextForm: FormSchema = {
+        ...activeForm,
+        fields: nextFields,
+        updatedAt: new Date().toISOString(),
+      };
+      setActiveForm(nextForm);
+      if (!isDedicatedVariantLoaded && (!selectedVariant || selectedVariant === "ALL")) {
+        setMasterBaseForm?.(nextForm);
+      }
+      setIsDirty(true);
+      setToast({
+        message:
+          mode === "delete_branches"
+            ? `Deleted option "${optionValue}" and its linked conditional items.`
+            : `Deleted option "${optionValue}" and kept linked items always visible.`,
+        type: "info",
+      });
+    },
+    [activeForm, isDedicatedVariantLoaded, selectedVariant, setActiveForm, setMasterBaseForm, setIsDirty, setToast]
+  );
+
   return {
     executeSelectVariant,
     handleSelectVariant,
@@ -715,6 +915,13 @@ export function useBuilderFieldActions(params: {
     handleConvertFieldType,
     handleConvertSectionToRepeater,
     handleUnpackRepeater,
+    handleAddFieldForOption,
+    handleAddSectionForOption,
+    handleAddFieldInsideSection,
+    handleLinkExistingItemToOption,
+    handleUnlinkItemFromOption,
+    handleRenameOptionCascade,
+    handleDeleteOptionWithBranches,
     handleResetChanges,
   };
 }

@@ -1,13 +1,45 @@
 "use client";
 
 import React from "react";
-import { Paperclip } from "lucide-react";
+import { Paperclip, GitBranch } from "lucide-react";
 import { FormField } from "../types";
 import { getFieldLabel } from "../utils";
+import { getOptionBranchSummary } from "../utils/optionBranchUtils";
 
-export function CanvasFieldPreview({ field }: { field: FormField }) {
+export function CanvasFieldPreview({
+  field,
+  allFields,
+}: {
+  field: FormField;
+  allFields?: FormField[];
+}) {
   const previewInputClass =
     "w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-400 dark:text-slate-500 pointer-events-none";
+
+  const branchSummaries =
+    allFields && (field.type === "select" || field.type === "radio" || field.type === "checkbox")
+      ? getOptionBranchSummary(allFields, field)
+      : [];
+
+  const branchSummaryBar =
+    branchSummaries.length > 0 ? (
+      <div className="flex flex-wrap gap-1.5 mt-2">
+        {branchSummaries.map((b) => {
+          const parts: string[] = [];
+          if (b.fieldCount > 0) parts.push(`${b.fieldCount} ${b.fieldCount === 1 ? "field" : "fields"}`);
+          if (b.sectionCount > 0) parts.push(`${b.sectionCount} ${b.sectionCount === 1 ? "section" : "sections"}`);
+          return (
+            <span
+              key={b.optionValue}
+              className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800"
+            >
+              <GitBranch className="w-2.5 h-2.5 shrink-0" />
+              <span>&ldquo;{b.optionLabel}&rdquo; → {parts.join(" · ")}</span>
+            </span>
+          );
+        })}
+      </div>
+    ) : null;
 
   if (field.type === "section-header") {
     return (
@@ -36,51 +68,60 @@ export function CanvasFieldPreview({ field }: { field: FormField }) {
 
   if (field.type === "select") {
     return (
-      <select disabled className={previewInputClass}>
-        <option>{field.placeholder || "Select an option..."}</option>
-        {(field.options ?? []).map((opt) => (
-          <option key={opt.id} value={opt.value}>
-            {opt.label}
-          </option>
-        ))}
-      </select>
+      <div>
+        <select disabled className={previewInputClass}>
+          <option>{field.placeholder || "Select an option..."}</option>
+          {(field.options ?? []).map((opt) => (
+            <option key={opt.id} value={opt.value}>
+              {opt.label}
+            </option>
+          ))}
+        </select>
+        {branchSummaryBar}
+      </div>
     );
   }
 
   if (field.type === "radio") {
     return (
-      <div className="space-y-1.5 pointer-events-none">
-        {(field.options ?? []).slice(0, 4).map((opt, optIdx) => (
-          <label key={`${opt.id || opt.value}-${optIdx}`} className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
-            <input type="radio" disabled className="pointer-events-none text-indigo-600" />
-            <span>{opt.label}</span>
-          </label>
-        ))}
-        {(field.options ?? []).length > 4 && (
-          <p className="text-[10px] text-slate-400 italic">+{(field.options ?? []).length - 4} more options…</p>
-        )}
-        {(field.options ?? []).length === 0 && (
-          <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
-            <input type="checkbox" disabled className="pointer-events-none text-indigo-600 rounded" />
-            <span>{field.placeholder || field.label || "Checkbox option"}</span>
-          </label>
-        )}
+      <div>
+        <div className="space-y-1.5 pointer-events-none">
+          {(field.options ?? []).slice(0, 4).map((opt, optIdx) => (
+            <label key={`${opt.id || opt.value}-${optIdx}`} className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
+              <input type="radio" disabled className="pointer-events-none text-indigo-600" />
+              <span>{opt.label}</span>
+            </label>
+          ))}
+          {(field.options ?? []).length > 4 && (
+            <p className="text-[10px] text-slate-400 italic">+{(field.options ?? []).length - 4} more options…</p>
+          )}
+          {(field.options ?? []).length === 0 && (
+            <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
+              <input type="checkbox" disabled className="pointer-events-none text-indigo-600 rounded" />
+              <span>{field.placeholder || field.label || "Checkbox option"}</span>
+            </label>
+          )}
+        </div>
+        {branchSummaryBar}
       </div>
     );
   }
 
   if (field.type === "checkbox") {
     return (
-      <div className="space-y-1.5 pointer-events-none">
-        {(field.options ?? []).slice(0, 4).map((opt, optIdx) => (
-          <label key={`${opt.id || opt.value}-${optIdx}`} className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
-            <input type="checkbox" disabled className="pointer-events-none text-indigo-600 rounded" />
-            <span>{opt.label}</span>
-          </label>
-        ))}
-        {(field.options ?? []).length > 4 && (
-          <p className="text-[10px] text-slate-400 italic">+{(field.options ?? []).length - 4} more options…</p>
-        )}
+      <div>
+        <div className="space-y-1.5 pointer-events-none">
+          {(field.options ?? []).slice(0, 4).map((opt, optIdx) => (
+            <label key={`${opt.id || opt.value}-${optIdx}`} className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
+              <input type="checkbox" disabled className="pointer-events-none text-indigo-600 rounded" />
+              <span>{opt.label}</span>
+            </label>
+          ))}
+          {(field.options ?? []).length > 4 && (
+            <p className="text-[10px] text-slate-400 italic">+{(field.options ?? []).length - 4} more options…</p>
+          )}
+        </div>
+        {branchSummaryBar}
       </div>
     );
   }

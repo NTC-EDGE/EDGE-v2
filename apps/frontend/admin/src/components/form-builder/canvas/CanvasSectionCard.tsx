@@ -90,6 +90,7 @@ export function CanvasSectionCard({
       >
         <CanvasSectionHeader
           group={group}
+          allFields={allFields}
           isCollapsed={isCollapsed}
           isSectionSelected={isSectionSelected}
           isReadOnly={isReadOnly}

@@ -2,6 +2,7 @@ import {
   resolveEffectiveFieldPolicy,
   isSectionVisibleForRole,
   evaluateVisibilityCondition,
+  collectHiddenDependentFields,
   FormEvaluationContext,
 } from "./dynamicFormUtils";
 import { FieldDto, FormSectionDto } from "./dynamicFormTypes";
@@ -109,5 +110,74 @@ describe("Client Dynamic Form - Access Policies, Conditional Role Locks & OR Log
     expect(newVariantState.visible).toBe(true);
     expect(newVariantState.disabled).toBe(false);
     expect(newVariantState.required).toBe(true);
+  });
+
+  it("switches Dropdown Option 1 -> Option 2 dynamically across branch fields and branch sections (metadataJson) and identifies stale values to clear", () => {
+    const dropdownId = "dd-choice";
+    const opt1Field: FieldDto = {
+      fieldId: "f-opt1",
+      label: "Option 1 Field",
+      type: "text",
+      isRequired: true,
+      visibilityCondition: JSON.stringify({
+        fieldDependencies: [{ fieldId: dropdownId, operator: "equals", value: "Option 1" }],
+      }),
+    };
+    const opt2Field: FieldDto = {
+      fieldId: "f-opt2",
+      label: "Option 2 Field",
+      type: "date",
+      isRequired: true,
+      visibilityCondition: JSON.stringify({
+        fieldDependencies: [{ fieldId: dropdownId, operator: "equals", value: "Option 2" }],
+      }),
+    };
+    const mainSection: FormSectionDto = {
+      key: "main",
+      title: "Main",
+      fields: [
+        { fieldId: dropdownId, label: "Choice", type: "select", isRequired: true },
+        opt1Field,
+        opt2Field,
+      ],
+    };
+    const opt1Section: FormSectionDto = {
+      key: "opt1_section",
+      title: "Option 1 Exclusive Section",
+      metadataJson: JSON.stringify({
+        visibilityCondition: JSON.stringify({
+          fieldDependencies: [{ fieldId: dropdownId, operator: "equals", value: "Option 1" }],
+        }),
+      }),
+      fields: [{ fieldId: "f-opt1-sec-child", label: "Opt 1 Section Child", type: "text", isRequired: true }],
+    };
+
+    const ctxOpt1: FormEvaluationContext = {
+      formValues: { [dropdownId]: "Option 1", "f-opt1": "Hello", "f-opt1-sec-child": "Details" },
+    };
+    expect(resolveEffectiveFieldPolicy(opt1Field, mainSection, ctxOpt1, "client").visible).toBe(true);
+    expect(resolveEffectiveFieldPolicy(opt2Field, mainSection, ctxOpt1, "client").visible).toBe(false);
+    expect(isSectionVisibleForRole(opt1Section, ctxOpt1, "client")).toBe(true);
+    expect(resolveEffectiveFieldPolicy(opt1Section.fields[0], opt1Section, ctxOpt1, "client").visible).toBe(true);
+
+    // User switches dropdown to Option 2
+    const ctxOpt2: FormEvaluationContext = {
+      formValues: { [dropdownId]: "Option 2", "f-opt1": "Hello", "f-opt1-sec-child": "Details" },
+    };
+    expect(resolveEffectiveFieldPolicy(opt1Field, mainSection, ctxOpt2, "client").visible).toBe(false);
+    expect(resolveEffectiveFieldPolicy(opt1Field, mainSection, ctxOpt2, "client").required).toBe(false);
+    expect(isSectionVisibleForRole(opt1Section, ctxOpt2, "client")).toBe(false);
+    expect(resolveEffectiveFieldPolicy(opt1Section.fields[0], opt1Section, ctxOpt2, "client").visible).toBe(false);
+    expect(resolveEffectiveFieldPolicy(opt2Field, mainSection, ctxOpt2, "client").visible).toBe(true);
+    expect(resolveEffectiveFieldPolicy(opt2Field, mainSection, ctxOpt2, "client").required).toBe(true);
+
+    // Stale values from Option 1 field AND Option 1 branch section child are both detected for clearing
+    const staleToClear = collectHiddenDependentFields(
+      [mainSection, opt1Section],
+      dropdownId,
+      ctxOpt2.formValues ?? {},
+      ctxOpt2
+    );
+    expect(staleToClear.map((s) => s.fieldId).sort()).toEqual(["f-opt1", "f-opt1-sec-child"]);
   });
 });

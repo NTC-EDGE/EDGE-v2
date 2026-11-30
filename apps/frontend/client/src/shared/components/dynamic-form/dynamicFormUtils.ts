@@ -928,6 +928,14 @@ export function extractFieldConditions(field: FieldDto, section?: FormSectionDto
     addCond(section.visibilityCondition);
   }
 
+  if (section?.metadataJson) {
+    const metaObj = parseJsonObjectSafe(section.metadataJson);
+    if (metaObj) {
+      addCond(metaObj["visibilityCondition"]);
+      addCond(metaObj["sectionVisibilityCondition"]);
+    }
+  }
+
   if (typeof field.validationRules === "string" && field.validationRules.trim().length > 0) {
     try {
       let parsed: unknown = JSON.parse(field.validationRules.trim());
@@ -1370,6 +1378,50 @@ export function resolveEffectiveFieldPolicy(
   }
 
   return { visible, disabled, required, isEvaluatorManaged, disabledNotice };
+}
+
+export function collectHiddenDependentFields(
+  sections: FormSectionDto[],
+  changedFieldId: string,
+  nextValues: Record<string, string>,
+  baseContext: FormEvaluationContext
+): Array<{ fieldId: string; label: string }> {
+  const workingValues: Record<string, string> = { ...nextValues };
+  const hiddenToClear: Array<{ fieldId: string; label: string }> = [];
+  const clearedIds = new Set<string>();
+  const changedLower = changedFieldId.trim().toLowerCase();
+
+  for (let pass = 0; pass < 3; pass++) {
+    let clearedThisPass = false;
+    const evalCtx: FormEvaluationContext = { ...baseContext, formValues: workingValues };
+
+    for (const sec of sections) {
+      if (!sec) continue;
+      for (const rawField of sec.fields || []) {
+        if (!rawField) continue;
+        const resolved = resolveFieldForContext(rawField, evalCtx);
+        const fid = (resolved.fieldId || resolved.id || "").trim();
+        if (!fid || fid.toLowerCase() === changedLower || clearedIds.has(fid.toLowerCase())) {
+          continue;
+        }
+        const existingVal = workingValues[fid] ?? workingValues[fid.toLowerCase()] ?? "";
+        if (existingVal.trim().length === 0) continue;
+
+        const policy = resolveEffectiveFieldPolicy(resolved, sec, evalCtx, "client");
+        if (!policy.visible) {
+          delete workingValues[fid];
+          delete workingValues[fid.toLowerCase()];
+          clearedIds.add(fid.toLowerCase());
+          hiddenToClear.push({ fieldId: fid, label: resolved.label || fid });
+          clearedThisPass = true;
+        }
+      }
+    }
+
+    if (!clearedThisPass) break;
+  }
+
+  return hiddenToClear;
 }
 
 export function resolveSectionTitleForContext(

@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
@@ -156,7 +158,7 @@ public class GetFormByVariantIdQueryHandler : IRequestHandler<GetFormByVariantId
                 Title = FormSectionDto.ResolveTitle(fs, variant),
                 Required = requiredSectionKeys.Contains(fs.Key),
                 OrderIndex = projectedSections.Count,
-                VisibilityCondition = isCustomized ? secVis : null,
+                VisibilityCondition = PreserveRuntimeSectionCondition(secVis, isCustomized),
                 MetadataJson = FormSectionDto.ExtractEffectiveMetadataJson(fs),
                 Fields = filteredSfs
                     .Select((sf, idx) =>
@@ -194,6 +196,54 @@ public class GetFormByVariantIdQueryHandler : IRequestHandler<GetFormByVariantId
         };
 
         return ApiResponse<FormDto>.Success(dto);
+    }
+
+    /// <summary>
+    /// On non-customized variants projected from the Master Base Form, static variant filters
+    /// have already been evaluated server-side, but runtime client-side rules (fieldDependencies,
+    /// behaviorRules, applicantTypes, elements) must be preserved so dropdown-triggered conditional
+    /// sections work seamlessly!
+    /// </summary>
+    public static string? PreserveRuntimeSectionCondition(string? secVis, bool isCustomized)
+    {
+        if (isCustomized || string.IsNullOrWhiteSpace(secVis))
+        {
+            return secVis;
+        }
+
+        var trimmed = secVis.Trim();
+        if (!trimmed.StartsWith("{", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        try
+        {
+            var obj = JsonNode.Parse(trimmed) as JsonObject;
+            if (obj == null) return null;
+
+            bool hasRuntimeRule =
+                obj.ContainsKey("fieldDependencies") ||
+                obj.ContainsKey("dependsOn") ||
+                obj.ContainsKey("field") ||
+                obj.ContainsKey("behaviorRules") ||
+                obj.ContainsKey("applicantTypes") ||
+                obj.ContainsKey("elements");
+
+            if (!hasRuntimeRule) return null;
+
+            obj.Remove("variants");
+            obj.Remove("variantType");
+            obj.Remove("excludedVariants");
+            obj.Remove("applicationTypes");
+            obj.Remove("variantDescription");
+
+            return obj.Count > 0 ? obj.ToJsonString() : null;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private static string? ExtractEffectiveFieldCondition(SectionField sf)

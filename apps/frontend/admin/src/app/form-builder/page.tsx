@@ -195,6 +195,16 @@ function FormBuilderContent() {
         onConvertFieldType={fieldActions.handleConvertFieldType}
         onConvertSectionToRepeater={fieldActions.handleConvertSectionToRepeater}
         onUnpackRepeater={fieldActions.handleUnpackRepeater}
+        optionBranchActions={{
+          onAddFieldForOption: fieldActions.handleAddFieldForOption,
+          onAddSectionForOption: fieldActions.handleAddSectionForOption,
+          onAddFieldInsideSection: fieldActions.handleAddFieldInsideSection,
+          onLinkExistingItemToOption: fieldActions.handleLinkExistingItemToOption,
+          onUnlinkItemFromOption: fieldActions.handleUnlinkItemFromOption,
+          onDeleteBranchItem: fieldActions.handleDeleteField,
+          onRenameOptionCascade: fieldActions.handleRenameOptionCascade,
+          onDeleteOptionWithBranches: fieldActions.handleDeleteOptionWithBranches,
+        }}
         onSwitchVersion={(id) => void saveNav.handleSwitchVersion(id, isDirty)}
         onSetActiveCurrent={() => saveNav.handleSetActiveCurrent(isDirty)}
         onDuplicateForm={lifecycle.handleDuplicateForm}

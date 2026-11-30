@@ -153,7 +153,7 @@ export function CanvasField(props: CanvasFieldProps) {
               </span>
             </div>
           ) : (
-            <CanvasFieldPreview field={field} />
+            <CanvasFieldPreview field={field} allFields={allFields} />
           )}
 
           {field.helpText && (

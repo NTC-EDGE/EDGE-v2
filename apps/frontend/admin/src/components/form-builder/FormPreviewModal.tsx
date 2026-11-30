@@ -677,10 +677,40 @@ export function FormPreviewModal({ open, onOpenChange, form }: FormPreviewModalP
   }, [form]);
 
   const handleFieldValueChange = (fieldId: string, val: string) => {
-    setFormValues((prev) => ({
-      ...prev,
-      [fieldId]: val,
-    }));
+    setFormValues((prev) => {
+      const next: Record<string, string> = { ...prev, [fieldId]: val };
+
+      // Prune values of fields that became hidden (up to 3 passes for nested option branches)
+      for (let pass = 0; pass < 3; pass++) {
+        let removedAny = false;
+        let currentSecHeader: FormField | undefined = undefined;
+        for (const rawField of form.fields) {
+          const resolved =
+            selectedVariant === "ALL" ? rawField : resolveFieldForVariant(rawField, selectedVariant);
+          if (resolved.type === "section-header") {
+            currentSecHeader = resolved;
+            continue;
+          }
+          if (resolved.id === fieldId) continue;
+          if (!(resolved.id in next)) continue;
+          const st = evaluatePreviewFieldState(
+            resolved,
+            currentSecHeader,
+            previewRole,
+            selectedVariant,
+            applicantType,
+            next
+          );
+          if (!st.visible) {
+            delete next[resolved.id];
+            removedAny = true;
+          }
+        }
+        if (!removedAny) break;
+      }
+
+      return next;
+    });
   };
 
   React.useEffect(() => {

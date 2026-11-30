@@ -10,6 +10,7 @@ import {
   isSectionVisibleForRole,
   resolveEffectiveFieldPolicy,
   extractSectionAccessPolicy,
+  collectHiddenDependentFields,
   resolveFieldForContext,
   resolveSectionTitleForContext,
   FormEvaluationContext,
@@ -515,21 +516,47 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
           if (isIncidentOthersField && fId !== "incident_others_specify") {
             onChange("incident_others_specify", fLbl, newValue);
           }
+          if (isCheckbox || isDropdown) {
+            const nextVals: Record<string, string> = { ...values, [fId]: newValue, [fLbl]: newValue };
+            const staleFields = collectHiddenDependentFields(sections, fId, nextVals, evaluationContext);
+            for (const stale of staleFields) {
+              onChange(stale.fieldId, stale.label, "");
+            }
+          }
         }}
         onStructuredNameChange={onStructuredNameChange}
         onDropdownChange={(v) => {
+          const clearStaleDependents = () => {
+            const nextVals: Record<string, string> = {
+              ...values,
+              [rawTargetId]: v,
+              [field.label]: v,
+            };
+            const staleFields = collectHiddenDependentFields(
+              sections,
+              rawTargetId,
+              nextVals,
+              evaluationContext
+            );
+            for (const stale of staleFields) {
+              onChange(stale.fieldId, stale.label, "");
+            }
+          };
           if (isDetailsServiceField) {
             onChange(rawTargetId, field.label, v);
             const availableTypes = getTypesForService(v);
             const firstType = availableTypes[0]?.value || "";
             onChange("targetPermitType", "Type", firstType);
+            clearStaleDependents();
             return;
           }
           if (isPermitTypeField) {
             onChange(rawTargetId, field.label, v);
+            clearStaleDependents();
             return;
           }
           onChange(rawTargetId, field.label, v);
+          clearStaleDependents();
           if (isIncidentTypeField && v !== "Others") {
             onChange("incident_others_specify", "Please specify", "");
             onChange("fd000000-0000-0000-0000-000000000338", "Please specify", "");
@@ -657,7 +684,7 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
       }
     }
 
-    return evaluateVisibilityCondition(sec.visibilityCondition, evaluationContext);
+    return true;
   });
 
   return (

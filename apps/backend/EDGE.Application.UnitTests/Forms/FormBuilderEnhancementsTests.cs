@@ -293,4 +293,25 @@ public class FormBuilderEnhancementsTests
         badMetaRes.IsValid.Should().BeFalse();
         badMetaRes.Errors.Should().Contain(e => e.ErrorMessage.Contains("MetadataJson"));
     }
+
+    [Fact]
+    public void GetFormByVariantId_PreserveRuntimeSectionCondition_RetainsFieldDependenciesOnInheritedVariants()
+    {
+        var dropdownId = Guid.NewGuid();
+        var mixedSecVis =
+            $"{{\"variants\":[\"Renewal\"],\"fieldDependencies\":[{{\"fieldId\":\"{dropdownId}\",\"operator\":\"equals\",\"value\":\"Option 1\"}}]}}";
+
+        var preserved = EDGE.Application.Forms.Queries.GetFormByVariantId.GetFormByVariantIdQueryHandler
+            .PreserveRuntimeSectionCondition(mixedSecVis, isCustomized: false);
+
+        preserved.Should().NotBeNullOrWhiteSpace();
+        preserved.Should().Contain("fieldDependencies");
+        preserved.Should().Contain("Option 1");
+        preserved.Should().NotContain("\"variants\"");
+
+        var staticOnly = "{\"variants\":[\"Renewal\"]}";
+        var stripped = EDGE.Application.Forms.Queries.GetFormByVariantId.GetFormByVariantIdQueryHandler
+            .PreserveRuntimeSectionCondition(staticOnly, isCustomized: false);
+        stripped.Should().BeNull();
+    }
 }

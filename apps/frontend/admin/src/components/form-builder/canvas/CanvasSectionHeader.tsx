@@ -13,11 +13,15 @@ import {
   ShieldCheck,
   Repeat,
   EyeOff,
+  GitBranch,
 } from "lucide-react";
+import { FormField } from "../types";
+import { parseFieldCondition } from "../utils/fieldParsers";
 import { SectionGroup } from "./useCanvasSections";
 
 export function CanvasSectionHeader({
   group,
+  allFields = [],
   isCollapsed,
   isSectionSelected,
   isReadOnly,
@@ -32,6 +36,7 @@ export function CanvasSectionHeader({
   onFieldDragStart,
 }: {
   group: SectionGroup;
+  allFields?: FormField[];
   isCollapsed: boolean;
   isSectionSelected: boolean;
   isReadOnly: boolean;
@@ -56,6 +61,12 @@ export function CanvasSectionHeader({
   const convertibleChildCount = group.childFields.filter(
     (cf) => cf.field.type !== "divider" && cf.field.type !== "repeater"
   ).length;
+  const sectionCond =
+    group.headerField?.condition ??
+    (group.headerField?.visibilityCondition
+      ? parseFieldCondition(group.headerField.visibilityCondition)
+      : undefined);
+  const sectionDeps = sectionCond?.fieldDependencies ?? [];
 
   return (
     <div
@@ -126,6 +137,21 @@ export function CanvasSectionHeader({
             Evaluator Only
           </span>
         )}
+        {sectionDeps.map((dep, depIdx) => {
+          const parentField = allFields.find((f) => f.id === dep.fieldId);
+          const pLabel = parentField?.label || dep.fieldId;
+          const valSuffix = dep.value ? ` = "${dep.value}"` : ` (${dep.operator})`;
+          return (
+            <span
+              key={`sec-dep-${depIdx}`}
+              className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-200 border border-amber-300 dark:border-amber-700 shrink-0 max-w-[260px] truncate"
+              title={`Section shown only when "${pLabel}"${valSuffix}`}
+            >
+              <GitBranch className="w-3 h-3 shrink-0" />
+              <span className="truncate">When {pLabel}{valSuffix}</span>
+            </span>
+          );
+        })}
         {isCollapsed && (
           <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 font-medium border border-amber-300 dark:border-amber-700 shrink-0">
             Minimized
