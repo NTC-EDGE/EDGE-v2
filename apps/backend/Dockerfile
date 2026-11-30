@@ -16,8 +16,11 @@ COPY . .
 RUN dotnet publish EDGE.Api/EDGE.Api.csproj -c Release -o /app/publish
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
-# Install Kerberos GSSAPI package to resolve Npgsql warning in container logs
-RUN apt-get update && apt-get install -y libgssapi-krb5-2 && rm -rf /var/lib/apt/lists/*
+# Install Kerberos GSSAPI (Npgsql) and Arial-metric-compatible Liberation Sans fonts for PdfSharp & QuestPDF
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libgssapi-krb5-2 fontconfig fonts-liberation \
+    && fc-cache -f \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=build /app/publish .
 EXPOSE 8080

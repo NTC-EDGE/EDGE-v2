@@ -534,6 +534,15 @@ public class CloudflareR2PdfTemplateProvider : IPdfTemplateProvider
         {
             fileNames = new List<string> { "or_portrait-template.pdf" };
         }
+        else if (nameWithoutExt.Equals("or-landscape", StringComparison.OrdinalIgnoreCase) ||
+                 nameWithoutExt.Equals("or_landscape", StringComparison.OrdinalIgnoreCase) ||
+                 nameWithoutExt.Equals("or-landscape-template", StringComparison.OrdinalIgnoreCase) ||
+                 nameWithoutExt.Equals("or_landscape-template", StringComparison.OrdinalIgnoreCase) ||
+                 nameWithoutExt.Equals("orlandscape", StringComparison.OrdinalIgnoreCase) ||
+                 nameWithoutExt.Equals("OfficialReciept", StringComparison.OrdinalIgnoreCase))
+        {
+            fileNames = new List<string> { "or-landscape-template.pdf" };
+        }
         else if (nameWithoutExt.Equals("ntc-1-24", StringComparison.OrdinalIgnoreCase) ||
                  nameWithoutExt.Equals("ntc1-24", StringComparison.OrdinalIgnoreCase) ||
                  nameWithoutExt.Equals("ntc24", StringComparison.OrdinalIgnoreCase) ||

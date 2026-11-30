@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using EDGE.Infrastructure.Printing.Models;
+using EDGE.Infrastructure.Printing.Services.Initialization;
 using PdfSharp.Drawing;
 using PdfSharp.Pdf;
 using PdfSharp.Pdf.IO;
@@ -31,6 +32,9 @@ public class OverlayPdfRenderer : IPdfRenderer
     {
         if (template == null)
             throw new ArgumentNullException(nameof(template));
+
+        // Guarantee cross-platform PdfSharp font resolver is initialized before any XFont creation
+        CrossPlatformPdfFontResolver.EnsureRegistered();
 
         options ??= new PdfRenderOptions();
         var debugOptions = options.DebugOptions ?? new OverlayDebugOptions { Enabled = false };

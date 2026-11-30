@@ -1,16 +1,22 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using EDGE.Infrastructure.Printing.Models;
 using EDGE.Infrastructure.Printing.Services.Renderers;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace EDGE.Infrastructure.Printing.Services;
 
 public class PdfFieldRenderer
 {
     private readonly List<IFieldTypeRenderer> _renderers;
+    private readonly ILogger<PdfFieldRenderer>? _logger;
 
-    public PdfFieldRenderer()
+    [ActivatorUtilitiesConstructor]
+    public PdfFieldRenderer(ILogger<PdfFieldRenderer>? logger = null)
     {
+        _logger = logger;
         _renderers = new List<IFieldTypeRenderer>
         {
             new TextFieldRenderer(),
@@ -19,8 +25,9 @@ public class PdfFieldRenderer
         };
     }
 
-    public PdfFieldRenderer(IEnumerable<IFieldTypeRenderer> renderers)
+    public PdfFieldRenderer(IEnumerable<IFieldTypeRenderer> renderers, ILogger<PdfFieldRenderer>? logger = null)
     {
+        _logger = logger;
         _renderers = renderers.ToList();
     }
 
@@ -33,6 +40,7 @@ public class PdfFieldRenderer
             throw new NullReferenceException("PdfRenderingContext cannot be null.");
 
         var sortedOverlays = overlays.OrderBy(o => o.ZIndex).ToList();
+        int failedCount = 0;
 
         foreach (var overlay in sortedOverlays)
         {
@@ -44,10 +52,27 @@ public class PdfFieldRenderer
 
                 PdfOverlayDebugRenderer.RenderFieldDebug(context, overlay);
             }
-            catch
+            catch (Exception ex)
             {
-                // Never abort rendering an official NTC PDF form because of a single malformed field overlay
+                failedCount++;
+                // Log the failure so missing fonts or malformed overlays never fail silently in production
+                if (failedCount <= 5)
+                {
+                    _logger?.LogError(
+                        ex,
+                        "Failed to render PDF overlay '{FieldName}' ({OverlayType}).",
+                        overlay.Field.Name,
+                        overlay.GetType().Name);
+                }
             }
+        }
+
+        if (failedCount > 0)
+        {
+            _logger?.LogWarning(
+                "Completed PDF overlay pass with {FailedCount} failed overlay(s) out of {TotalCount}.",
+                failedCount,
+                sortedOverlays.Count);
         }
     }
 }

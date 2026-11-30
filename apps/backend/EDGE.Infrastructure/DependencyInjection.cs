@@ -141,6 +141,8 @@ public static class DependencyInjection
         services.AddSingleton<IPdfTemplateProvider, CloudflareR2PdfTemplateProvider>();
         services.AddSingleton<IImageOverlayRenderer, ImageFieldRenderer>();
         services.AddSingleton<IPdfLibraryInitializer, ITextLibraryInitializer>();
+        services.AddSingleton<IPdfLibraryInitializer, PdfSharpFontLibraryInitializer>();
+        services.AddSingleton<PdfFieldRenderer>();
         services.AddSingleton<IPdfRenderer, OverlayPdfRenderer>();
         services.AddSingleton<IPdfRenderer, FillablePdfRenderer>();
         services.AddSingleton<IPdfRendererFactory, PdfRendererFactory>();
