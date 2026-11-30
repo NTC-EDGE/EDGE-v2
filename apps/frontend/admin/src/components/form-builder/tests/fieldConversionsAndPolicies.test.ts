@@ -1,12 +1,18 @@
 // @ts-expect-error - bun test runtime module
 import { describe, it, expect } from "bun:test";
-import { FormField } from "../types";
+import { FormField, FormSchema, ServiceVariantToolbarItem } from "../types";
 import {
   analyzeSectionConversionImpact,
   convertFieldType,
   convertSectionToRepeater,
+  createRepeatableSectionBlock,
   unpackRepeaterToSectionFields,
 } from "../utils/fieldConversions";
+import {
+  extractSavedFieldIds,
+  getBlockingVariantsForFieldDeletion,
+  getBlockingVariantsForSectionDeletion,
+} from "../utils/variantConditionUtils";
 import { detectCircularDependency } from "../utils/conditionGraph";
 import { convertSchemaToBackendSections } from "../utils/schemaToBackend";
 import { convertBackendFormToSchema } from "../utils/schemaFromBackend";
@@ -181,5 +187,113 @@ describe("Admin Form Builder - Conversions, Cycle Detection & Section Metadata R
     expect(restored.fields[1].accessPolicy?.mode).toBe("client_readonly");
     expect(restored.fields[1].condition?.combinator).toBe("OR");
     expect(restored.fields[1].condition?.behaviorRules?.[0].action).toBe("disable_on_client");
+  });
+
+  it("converts an empty section and the default-section into Repeatable Sections, and creates Repeatable Section blocks", () => {
+    const emptySecFields: FormField[] = [
+      {
+        id: "sec-empty",
+        type: "section-header",
+        label: "Transmitters",
+        sectionTitle: "Transmitters",
+        required: false,
+      },
+    ];
+
+    const emptyConverted = convertSectionToRepeater(emptySecFields, "sec-empty");
+    expect(emptyConverted).not.toBeNull();
+    expect(emptyConverted?.usedStarterColumn).toBe(true);
+    expect(emptyConverted?.columnsCreated).toBe(1);
+    expect(emptyConverted?.fields).toHaveLength(2);
+    expect(emptyConverted?.fields[0].type).toBe("section-header");
+    expect(emptyConverted?.fields[1].type).toBe("repeater");
+
+    const defaultSecFields: FormField[] = [
+      { id: "f1", type: "text", label: "Model", required: true },
+      { id: "f2", type: "text", label: "Serial No.", required: false },
+    ];
+    const defaultImpact = analyzeSectionConversionImpact(defaultSecFields, "default-section");
+    expect(defaultImpact?.isDefaultSection).toBe(true);
+    expect(defaultImpact?.convertibleFields).toHaveLength(2);
+
+    const defaultConverted = convertSectionToRepeater(defaultSecFields, "default-section");
+    expect(defaultConverted).not.toBeNull();
+    expect(defaultConverted?.usedStarterColumn).toBe(false);
+    expect(defaultConverted?.fields[0].type).toBe("section-header");
+    expect(defaultConverted?.fields[0].sectionTitle).toBe("General Information");
+    expect(defaultConverted?.fields[1].type).toBe("repeater");
+    expect(defaultConverted?.fields[1].repeaterColumns).toHaveLength(2);
+
+    const block = createRepeatableSectionBlock({
+      title: "Antenna Inventory",
+      selectedVariant: "New Application",
+    });
+    expect(block.headerField.type).toBe("section-header");
+    expect(block.headerField.sectionTitle).toBe("Antenna Inventory");
+    expect(block.repeaterField.type).toBe("repeater");
+    expect(block.repeaterField.repeaterColumns?.length).toBeGreaterThanOrEqual(2);
+    expect(block.headerField.condition?.variants).toEqual(["New Application"]);
+    expect(block.repeaterField.condition?.variants).toEqual(["New Application"]);
+  });
+
+  it("allows immediate deletion of newly added unsaved fields and sections while still warning on saved shared ones", () => {
+    const variants: ServiceVariantToolbarItem[] = [
+      { id: "v1", name: "New Application", source: "service" },
+      { id: "v2", name: "Renewal", source: "service" },
+    ];
+
+    const savedSection: FormField = {
+      id: "saved-sec-1",
+      type: "section-header",
+      label: "Applicant Info",
+      sectionTitle: "Applicant Info",
+      required: false,
+    };
+    const savedField: FormField = {
+      id: "saved-field-1",
+      type: "text",
+      label: "Full Name",
+      required: true,
+    };
+    const savedForm: FormSchema = {
+      id: "form-1",
+      name: "Test Form",
+      description: "",
+      fields: [savedSection, savedField],
+      createdAt: "2026-01-01T00:00:00Z",
+      updatedAt: "2026-01-01T00:00:00Z",
+      isPublished: true,
+    };
+
+    const savedFieldIds = extractSavedFieldIds(JSON.stringify(savedForm));
+    expect(savedFieldIds.has("saved-sec-1")).toBe(true);
+    expect(savedFieldIds.has("saved-field-1")).toBe(true);
+
+    // Brand-new unsaved field added inside existing saved section -> NOT blocked
+    const unsavedField: FormField = {
+      id: "unsaved-field-2",
+      type: "text",
+      label: "Newly Added Field",
+      required: false,
+    };
+    expect(getBlockingVariantsForFieldDeletion(unsavedField, variants, savedFieldIds)).toHaveLength(0);
+
+    // Brand-new unsaved section + unsaved children -> NOT blocked
+    const unsavedSection: FormField = {
+      id: "unsaved-sec-2",
+      type: "section-header",
+      label: "Newly Added Section",
+      sectionTitle: "Newly Added Section",
+      required: false,
+    };
+    expect(
+      getBlockingVariantsForSectionDeletion(unsavedSection, [unsavedField], variants, savedFieldIds)
+    ).toHaveLength(0);
+
+    // Existing saved field & section used by variants -> still returns blocking variants
+    expect(getBlockingVariantsForFieldDeletion(savedField, variants, savedFieldIds)).toHaveLength(2);
+    expect(
+      getBlockingVariantsForSectionDeletion(savedSection, [savedField], variants, savedFieldIds)
+    ).toHaveLength(2);
   });
 });

@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { Radio, Copy, Trash2, Layers, RotateCcw, Plus, Lock } from "lucide-react";
+import { Radio, Copy, Trash2, Layers, RotateCcw, Plus, Lock, Repeat } from "lucide-react";
 import { FormSchema, FieldType } from "../types";
 
 export function CanvasVersionBar({
@@ -152,6 +152,7 @@ export function CanvasSectionsControlBar({
   onExpandAll,
   onOpenResetConfirm,
   onAddField,
+  onAddRepeatableSection,
   canResetVariant,
 }: {
   sectionCount: number;
@@ -163,6 +164,7 @@ export function CanvasSectionsControlBar({
   onExpandAll: () => void;
   onOpenResetConfirm: () => void;
   onAddField: (type: FieldType) => void;
+  onAddRepeatableSection?: () => void;
   canResetVariant: boolean;
 }) {
   return (
@@ -217,6 +219,17 @@ export function CanvasSectionsControlBar({
           >
             <RotateCcw className="w-3.5 h-3.5" />
             <span>Reset from Base</span>
+          </button>
+        )}
+        {onAddRepeatableSection && (
+          <button
+            type="button"
+            onClick={() => onAddRepeatableSection()}
+            className="flex items-center gap-1 text-[11px] text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 border border-emerald-200 dark:border-emerald-800/80 font-semibold px-2.5 py-1 rounded-lg transition-all cursor-pointer"
+            title="Add a new section with a multi-row Repeater Table"
+          >
+            <Repeat className="w-3.5 h-3.5" />
+            <span>Add Repeatable Section</span>
           </button>
         )}
         <button

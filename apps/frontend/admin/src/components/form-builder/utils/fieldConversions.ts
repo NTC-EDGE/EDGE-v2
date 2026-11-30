@@ -19,15 +19,19 @@ export interface FieldTypeConversionResult {
 export interface SectionConversionAnalysis {
   sectionTitle: string;
   contractRequired: boolean;
+  isDefaultSection: boolean;
   convertibleFields: FormField[];
   skippedFields: Array<{ field: FormField; reason: string }>;
   externalDependencies: Array<{ dependentFieldLabel: string; targetFieldLabel: string }>;
+  existingRepeaterCount: number;
+  existingRepeaterId: string | null;
 }
 
 export interface SectionToRepeaterResult {
   fields: FormField[];
   repeaterFieldId: string;
   columnsCreated: number;
+  usedStarterColumn: boolean;
 }
 
 export interface UnpackRepeaterResult {
@@ -255,19 +259,31 @@ export function convertFieldType(
   return { fields: nextFields, newFieldId: nextId, mintedFreshId };
 }
 
-function getSectionBounds(fields: FormField[], sectionHeaderId: string): { start: number; end: number } | null {
+function getSectionBounds(
+  fields: FormField[],
+  sectionHeaderId: string
+): { start: number; end: number; isDefaultSection: boolean } | null {
+  if (sectionHeaderId === "default-section") {
+    let end = 0;
+    while (end < fields.length && fields[end]?.type !== "section-header") {
+      end++;
+    }
+    if (end === 0) return null;
+    return { start: -1, end, isDefaultSection: true };
+  }
   const start = fields.findIndex((f) => f.id === sectionHeaderId && f.type === "section-header");
   if (start < 0) return null;
   let end = start + 1;
   while (end < fields.length && fields[end]?.type !== "section-header") {
     end++;
   }
-  return { start, end };
+  return { start, end, isDefaultSection: false };
 }
 
 /**
  * Inspects a section before converting it to a Repeater so the Admin UI can display
  * an exact preview of columns, skipped non-scalar fields, and external dependency warnings.
+ * Supports both explicit `section-header` sections (including empty sections) and `"default-section"`.
  */
 export function analyzeSectionConversionImpact(
   fields: FormField[],
@@ -276,17 +292,23 @@ export function analyzeSectionConversionImpact(
   const bounds = getSectionBounds(fields, sectionHeaderId);
   if (!bounds) return null;
 
-  const header = fields[bounds.start];
-  if (!header) return null;
+  const header = bounds.isDefaultSection ? null : fields[bounds.start] ?? null;
+  if (!bounds.isDefaultSection && !header) return null;
 
-  const children = fields.slice(bounds.start + 1, bounds.end);
+  const children = bounds.isDefaultSection
+    ? fields.slice(0, bounds.end)
+    : fields.slice(bounds.start + 1, bounds.end);
   const convertibleFields: FormField[] = [];
   const skippedFields: Array<{ field: FormField; reason: string }> = [];
+  let existingRepeaterCount = 0;
+  let existingRepeaterId: string | null = null;
 
   for (const child of children) {
     if (child.type === "divider") {
       skippedFields.push({ field: child, reason: "Visual divider" });
     } else if (child.type === "repeater") {
+      existingRepeaterCount++;
+      if (!existingRepeaterId) existingRepeaterId = child.id;
       skippedFields.push({ field: child, reason: "Already a repeater (nested repeaters are not flattened)" });
     } else {
       convertibleFields.push(child);
@@ -296,9 +318,10 @@ export function analyzeSectionConversionImpact(
   const absorbedIds = new Set(convertibleFields.map((f) => f.id));
   const absorbedLabelsById = new Map(convertibleFields.map((f) => [f.id, f.label]));
   const externalDependencies: Array<{ dependentFieldLabel: string; targetFieldLabel: string }> = [];
+  const sliceStart = bounds.isDefaultSection ? 0 : bounds.start;
 
   for (let i = 0; i < fields.length; i++) {
-    if (i >= bounds.start && i < bounds.end) continue;
+    if (i >= sliceStart && i < bounds.end) continue;
     const other = fields[i];
     if (!other) continue;
     const cond: FieldCondition | undefined =
@@ -321,18 +344,25 @@ export function analyzeSectionConversionImpact(
   }
 
   return {
-    sectionTitle: header.sectionTitle || header.label || "Section",
-    contractRequired: Boolean(header.contractRequired),
+    sectionTitle: header ? header.sectionTitle || header.label || "Section" : "General Information",
+    contractRequired: Boolean(header?.contractRequired),
+    isDefaultSection: bounds.isDefaultSection,
     convertibleFields,
     skippedFields,
     externalDependencies,
+    existingRepeaterCount,
+    existingRepeaterId,
   };
 }
 
 /**
- * Converts all convertible normal fields inside a section into a single Repeater field,
- * preserving the parent `section-header` (including `sectionKey`, `contractRequired`,
- * `condition`, `accessPolicy`, `variantTitles`) and keeping any existing nested repeaters intact.
+ * Converts a section into a Repeatable Section containing a Repeater Table:
+ * - If the section has convertible normal fields, each field becomes a column in the Repeater Table.
+ * - If the section is empty (0 convertible fields), inserts a starter Repeater Table with a default
+ *   editable column so even brand-new empty sections can immediately become Repeatable Sections.
+ * - Supports `"default-section"` by creating an explicit `"General Information"` section header.
+ * - Preserves the parent `section-header` (`sectionKey`, `contractRequired`, `condition`,
+ *   `accessPolicy`, `variantTitles`) and any existing nested repeaters intact.
  */
 export function convertSectionToRepeater(
   fields: FormField[],
@@ -342,29 +372,44 @@ export function convertSectionToRepeater(
   const bounds = getSectionBounds(fields, sectionHeaderId);
   if (!bounds) return null;
 
-  const header = fields[bounds.start];
-  if (!header) return null;
+  const header = bounds.isDefaultSection ? null : fields[bounds.start] ?? null;
+  if (!bounds.isDefaultSection && !header) return null;
 
-  const children = fields.slice(bounds.start + 1, bounds.end);
+  const children = bounds.isDefaultSection
+    ? fields.slice(0, bounds.end)
+    : fields.slice(bounds.start + 1, bounds.end);
   const convertible = children.filter((c) => c.type !== "divider" && c.type !== "repeater");
   const preservedNestedRepeaters = children.filter((c) => c.type === "repeater");
 
-  if (convertible.length === 0) return null;
-
   const usedKeys = new Set<string>();
-  const columns: RepeaterColumn[] = convertible.map((child, idx) => ({
-    id: generateId(),
-    key: deriveUniqueColumnKey(child.label || `Field ${idx + 1}`, usedKeys, idx + 1),
-    label: child.label || `Column ${idx + 1}`,
-    type: mapFieldTypeToRepeaterColumnType(child.type),
-    placeholder: child.placeholder,
-    required: child.required,
-    options: CHOICE_TYPES.includes(child.type) ? cloneOptions(child.options) : undefined,
-    accessPolicy: child.accessPolicy ? { ...child.accessPolicy } : undefined,
-    sourceFieldId: child.id,
-  }));
+  const usedStarterColumn = convertible.length === 0;
+  const columns: RepeaterColumn[] =
+    convertible.length > 0
+      ? convertible.map((child, idx) => ({
+          id: generateId(),
+          key: deriveUniqueColumnKey(child.label || `Field ${idx + 1}`, usedKeys, idx + 1),
+          label: child.label || `Column ${idx + 1}`,
+          type: mapFieldTypeToRepeaterColumnType(child.type),
+          placeholder: child.placeholder,
+          required: child.required,
+          options: CHOICE_TYPES.includes(child.type) ? cloneOptions(child.options) : undefined,
+          accessPolicy: child.accessPolicy ? { ...child.accessPolicy } : undefined,
+          sourceFieldId: child.id,
+        }))
+      : [
+          {
+            id: generateId(),
+            key: "item",
+            label: "Item / Description",
+            type: "text",
+            placeholder: "Enter details...",
+            required: false,
+          },
+        ];
 
-  const sectionTitle = header.sectionTitle || header.label || "Repeatable Section";
+  const sectionTitle = header
+    ? header.sectionTitle || header.label || "Repeatable Section"
+    : "General Information";
   const repeaterFieldId = generateId();
   const anyRequired = convertible.some((c) => c.required);
 
@@ -378,8 +423,31 @@ export function convertSectionToRepeater(
     minRows: 1,
     maxRows: 20,
     addButtonLabel: options?.addButtonLabel?.trim() || deriveAddButtonLabel(sectionTitle),
-    accessPolicy: header.accessPolicy ? { ...header.accessPolicy } : undefined,
+    accessPolicy: header?.accessPolicy ? { ...header.accessPolicy } : undefined,
   };
+
+  if (bounds.isDefaultSection) {
+    const newHeader: FormField = {
+      id: generateId(),
+      type: "section-header",
+      label: sectionTitle,
+      sectionTitle,
+      required: false,
+      cols: 2,
+    };
+    const nextFields: FormField[] = [
+      newHeader,
+      repeaterField,
+      ...preservedNestedRepeaters,
+      ...fields.slice(bounds.end),
+    ];
+    return {
+      fields: nextFields,
+      repeaterFieldId,
+      columnsCreated: columns.length,
+      usedStarterColumn,
+    };
+  }
 
   const nextFields: FormField[] = [
     ...fields.slice(0, bounds.start + 1),
@@ -392,7 +460,68 @@ export function convertSectionToRepeater(
     fields: nextFields,
     repeaterFieldId,
     columnsCreated: columns.length,
+    usedStarterColumn,
   };
+}
+
+/**
+ * Creates a brand-new Repeatable Section pair: a `section-header` followed immediately by
+ * a pre-configured `repeater` table so admins can drop/add a repeatable section in one click.
+ */
+export function createRepeatableSectionBlock(options?: {
+  title?: string;
+  selectedVariant?: string;
+}): { headerField: FormField; repeaterField: FormField } {
+  const title = options?.title?.trim() || "Repeatable Section";
+  const variantScope =
+    options?.selectedVariant && options.selectedVariant !== "ALL"
+      ? {
+          condition: { variants: [options.selectedVariant] },
+          visibilityCondition: JSON.stringify({ variants: [options.selectedVariant] }),
+        }
+      : {};
+
+  const headerField: FormField = {
+    id: generateId(),
+    type: "section-header",
+    label: title,
+    sectionTitle: title,
+    required: false,
+    cols: 2,
+    ...variantScope,
+  };
+
+  const repeaterField: FormField = {
+    id: generateId(),
+    type: "repeater",
+    label: `${title} Entries`,
+    required: false,
+    cols: 2,
+    repeaterColumns: [
+      {
+        id: generateId(),
+        key: "item",
+        label: "Item / Name",
+        type: "text",
+        placeholder: "Enter item name...",
+        required: true,
+      },
+      {
+        id: generateId(),
+        key: "details",
+        label: "Details / Specification",
+        type: "text",
+        placeholder: "Enter details...",
+        required: false,
+      },
+    ],
+    minRows: 1,
+    maxRows: 20,
+    addButtonLabel: deriveAddButtonLabel(title),
+    ...variantScope,
+  };
+
+  return { headerField, repeaterField };
 }
 
 /**

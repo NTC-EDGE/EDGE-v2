@@ -1,11 +1,12 @@
 "use client";
 
 import React from "react";
+import { Repeat } from "lucide-react";
 import { FormField, ServiceVariantToolbarItem } from "../types";
 import {
   resolveFieldForVariant,
-  getVariantsUsingField,
-  getVariantsUsingSection,
+  getBlockingVariantsForFieldDeletion,
+  getBlockingVariantsForSectionDeletion,
 } from "../utils/variantConditionUtils";
 import { CanvasField } from "../CanvasField";
 import { SectionGroup } from "./useCanvasSections";
@@ -15,6 +16,7 @@ export function CanvasSectionCard({
   group,
   allFields,
   formVariants = [],
+  savedFieldIds,
   isCollapsed,
   selectedFieldId,
   dragOverIndex,
@@ -34,6 +36,7 @@ export function CanvasSectionCard({
   group: SectionGroup;
   allFields: FormField[];
   formVariants?: ServiceVariantToolbarItem[];
+  savedFieldIds?: ReadonlySet<string>;
   isCollapsed: boolean;
   selectedFieldId: string | null;
   dragOverIndex: number | null;
@@ -61,10 +64,11 @@ export function CanvasSectionCard({
   const isAllView = !selectedVariant || selectedVariant === "ALL";
 
   const sectionUsingVariants = isAllView
-    ? getVariantsUsingSection(
+    ? getBlockingVariantsForSectionDeletion(
         group.headerField,
         group.childFields.map((cf) => cf.field),
-        formVariants
+        formVariants,
+        savedFieldIds
       )
     : [];
 
@@ -131,6 +135,19 @@ export function CanvasSectionCard({
                 <p className="text-[11px] text-slate-400 mt-0.5">
                   Drag components from the left palette to add fields to {group.title}.
                 </p>
+                {!isReadOnly && onConvertSectionToRepeater && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onConvertSectionToRepeater(group.headerField ? group.headerField.id : "default-section");
+                    }}
+                    className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 text-[11px] font-semibold transition-colors cursor-pointer"
+                  >
+                    <Repeat className="w-3.5 h-3.5" />
+                    Make this a Repeatable Section
+                  </button>
+                )}
               </div>
             ) : (
               <>
@@ -139,7 +156,7 @@ export function CanvasSectionCard({
                     const displayField = isAllView ? field : resolveFieldForVariant(field, selectedVariant);
                     const fieldUsingVariants =
                       isAllView && field.type !== "divider"
-                        ? getVariantsUsingField(field, formVariants)
+                        ? getBlockingVariantsForFieldDeletion(field, formVariants, savedFieldIds)
                         : [];
                     const isHalfWidth =
                       displayField.type !== "repeater" &&

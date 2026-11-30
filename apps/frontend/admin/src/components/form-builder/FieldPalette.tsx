@@ -107,11 +107,23 @@ const paletteGroups: PaletteGroup[] = [
 
 interface FieldPaletteProps {
   onAddField?: (type: FieldType) => void;
+  onAddRepeatableSection?: () => void;
   disabled?: boolean;
   disabledReason?: string;
 }
 
-export function FieldPalette({ onAddField, disabled = false, disabledReason }: FieldPaletteProps) {
+export function FieldPalette({
+  onAddField,
+  onAddRepeatableSection,
+  disabled = false,
+  disabledReason,
+}: FieldPaletteProps) {
+  const handleRepeatableSectionDragStart = (e: React.DragEvent<HTMLDivElement>) => {
+    if (disabled) return;
+    e.dataTransfer.setData("fieldType", "repeatable-section");
+    e.dataTransfer.effectAllowed = "copy";
+  };
+
   return (
     <div className="h-full overflow-y-auto bg-slate-50 dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex flex-col">
       <div className="p-3.5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60">
@@ -144,6 +156,44 @@ export function FieldPalette({ onAddField, disabled = false, disabledReason }: F
                   disabled={disabled}
                 />
               ))}
+              {group.title === "Equipment & Tables" && onAddRepeatableSection && (
+                <div
+                  draggable={!disabled}
+                  onDragStart={!disabled ? handleRepeatableSectionDragStart : undefined}
+                  onClick={() => !disabled && onAddRepeatableSection()}
+                  className={`flex items-center justify-between p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 transition-all group ${
+                    disabled
+                      ? "opacity-45 bg-slate-100 dark:bg-slate-800/40 cursor-not-allowed"
+                      : "bg-white dark:bg-slate-800/80 hover:border-emerald-400 dark:hover:border-emerald-500 hover:shadow-sm cursor-grab active:cursor-grabbing"
+                  }`}
+                  title="Click or drag to add a Repeatable Section (Section Header + Multi-Row Repeater Table)"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-7 h-7 rounded-lg flex items-center justify-center text-sm flex-shrink-0 bg-emerald-100 dark:bg-emerald-900/50">
+                      🔁
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors">
+                        Repeatable Section
+                      </p>
+                      <p className="text-[10px] text-slate-400 dark:text-slate-500 truncate">
+                        Section with multi-row repeater table
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (!disabled) onAddRepeatableSection();
+                    }}
+                    className="p-1 rounded-md text-slate-300 group-hover:text-emerald-600 dark:group-hover:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 transition-colors"
+                    title="Add Repeatable Section to canvas"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         ))}

@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useState } from "react";
-import { ShieldAlert, X, ArrowRight } from "lucide-react";
+import React, { useState, useEffect } from "react";
+import { ShieldAlert, X, ArrowRight, Trash2 } from "lucide-react";
 import { FormSchema, FormField, FieldType, ServiceVariantToolbarItem, SharedChangesImpact } from "../types";
 import { ServiceCategory, ServiceItem } from "@/services/catalogService";
 import { FieldPalette } from "../FieldPalette";
@@ -23,6 +23,7 @@ import { BuilderTopToolbar } from "./BuilderTopToolbar";
 export function FormBuilderWorkspaceView(props: {
   activeForm: FormSchema;
   masterBaseForm: FormSchema | null;
+  savedFieldIds?: ReadonlySet<string>;
   isLoadingWorkspace?: boolean;
   selectedField: FormField | null;
   selectedFieldId: string | null;
@@ -63,9 +64,11 @@ export function FormBuilderWorkspaceView(props: {
   onSetPreviewForm: (form: FormSchema | null) => void;
   onUpdateForm: (updates: Partial<FormSchema>) => void;
   onAddField: (type: FieldType, atIndex?: number) => void;
+  onAddRepeatableSection?: (atIndex?: number) => void;
   onReorderFields: (from: number, to: number) => void;
   onDuplicateField: (id: string) => void;
   onDeleteField: (id: string) => void;
+  onForceDeleteField?: (id: string) => void;
   onUpdateField: (updates: Partial<FormField>) => void;
   onConvertFieldType?: (fieldId: string, targetType: FieldType) => void;
   onConvertSectionToRepeater?: (sectionHeaderId: string) => void;
@@ -104,6 +107,11 @@ export function FormBuilderWorkspaceView(props: {
 
   const [pendingVersionAction, setPendingVersionAction] = useState<PendingVersionAction>(null);
   const [isVersionActionProcessing, setIsVersionActionProcessing] = useState(false);
+  const [confirmForceDelete, setConfirmForceDelete] = useState(false);
+
+  useEffect(() => {
+    setConfirmForceDelete(false);
+  }, [props.blockedDeletion]);
 
   const isCurrentVersionLive = Boolean(activeForm.isActive ?? activeForm.isPublished);
   const currentEditorVersion = activeForm.version || "1.0";
@@ -198,7 +206,11 @@ export function FormBuilderWorkspaceView(props: {
       <div className="flex flex-1 overflow-hidden">
         {isLeftPanelOpen && (
           <div className="w-64 xl:w-72 2xl:w-80 flex-shrink-0 overflow-hidden transition-all duration-200">
-            <FieldPalette onAddField={props.onAddField} disabled={false} />
+            <FieldPalette
+              onAddField={props.onAddField}
+              onAddRepeatableSection={props.onAddRepeatableSection}
+              disabled={false}
+            />
           </div>
         )}
 
@@ -206,6 +218,7 @@ export function FormBuilderWorkspaceView(props: {
           <FormCanvas
             form={activeForm}
             baseForm={masterBaseForm}
+            savedFieldIds={props.savedFieldIds}
             isLoadingWorkspace={props.isLoadingWorkspace}
             catalogServices={props.services}
             catalogCategories={props.categories}
@@ -219,13 +232,11 @@ export function FormBuilderWorkspaceView(props: {
             }}
             onUpdateForm={props.onUpdateForm}
             onAddField={props.onAddField}
+            onAddRepeatableSection={props.onAddRepeatableSection}
             onReorderFields={props.onReorderFields}
             onDuplicateField={props.onDuplicateField}
             onDeleteField={props.onDeleteField}
-            onConvertSectionToRepeater={(sectionId) => {
-              props.onSelectField(sectionId);
-              props.onSetRightPanelOpen(true);
-            }}
+            onConvertSectionToRepeater={props.onConvertSectionToRepeater}
             onSwitchVersion={requestSwitchVersion}
             onSetActive={requestActivateVersion}
             onCreateNewVersion={requestCreateNewVersion}
@@ -341,14 +352,48 @@ export function FormBuilderWorkspaceView(props: {
               </div>
             </div>
 
-            <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/50 flex justify-end">
-              <button
-                type="button"
-                onClick={props.onCloseBlockedDeletion}
-                className="px-4 py-1.5 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer"
-              >
-                Understood
-              </button>
+            <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/50 space-y-2.5">
+              {confirmForceDelete && props.onForceDeleteField && (
+                <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-[11px] text-rose-800 dark:text-rose-200 flex items-center justify-between gap-2">
+                  <span>
+                    Remove &ldquo;{props.blockedDeletion.itemTitle}&rdquo; from Base Form and all inheriting variants?
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const targetId = props.blockedDeletion?.targetId;
+                      props.onCloseBlockedDeletion();
+                      if (targetId && props.onForceDeleteField) {
+                        props.onForceDeleteField(targetId);
+                      }
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold shrink-0 cursor-pointer transition-colors"
+                  >
+                    Confirm Delete
+                  </button>
+                </div>
+              )}
+              <div className="flex items-center justify-between gap-2">
+                {props.onForceDeleteField ? (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmForceDelete((prev) => !prev)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-rose-300 dark:border-rose-800 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-xs font-semibold transition-colors cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>{confirmForceDelete ? "Cancel Force Delete" : "Delete from All Variants"}</span>
+                  </button>
+                ) : (
+                  <span />
+                )}
+                <button
+                  type="button"
+                  onClick={props.onCloseBlockedDeletion}
+                  className="px-4 py-1.5 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer"
+                >
+                  Understood
+                </button>
+              </div>
             </div>
           </div>
         </div>

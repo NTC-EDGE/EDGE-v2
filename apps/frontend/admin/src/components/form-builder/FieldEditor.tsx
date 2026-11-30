@@ -235,14 +235,39 @@ export function FieldEditor({
 
             {!isReadOnly && onConvertSectionToRepeater && sectionImpact && (
               <LabeledSection
-                title="Section Structure Conversion"
+                title="Repeatable Section / Table Mode"
                 icon={Repeat}
-                description="Convert all normal fields in this section into a single multi-row Repeater Table while keeping the section key intact."
+                description="Turn this section into a multi-row Repeater Table while keeping the section header and contract key intact."
               >
-                {sectionImpact.convertibleFields.length === 0 ? (
-                  <p className="text-[11px] text-slate-400 italic">
-                    Add at least one normal field inside this section to convert it into a Repeater Table.
-                  </p>
+                {sectionImpact.existingRepeaterId && sectionImpact.convertibleFields.length === 0 ? (
+                  <div className="p-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 space-y-2">
+                    <div className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-800 dark:text-emerald-200">
+                      <Repeat className="w-3.5 h-3.5" />
+                      <span>Repeatable Section Active</span>
+                    </div>
+                    <p className="text-[10px] text-emerald-700 dark:text-emerald-300 leading-snug">
+                      This section already contains {sectionImpact.existingRepeaterCount} Repeater Table
+                      {sectionImpact.existingRepeaterCount === 1 ? "" : "s"}.
+                    </p>
+                    {onSelectField && (
+                      <button
+                        type="button"
+                        onClick={() => onSelectField(sectionImpact.existingRepeaterId)}
+                        className="w-full py-1.5 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition-colors"
+                      >
+                        Edit Repeater Columns →
+                      </button>
+                    )}
+                  </div>
+                ) : sectionImpact.convertibleFields.length === 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => onConvertSectionToRepeater(field.id)}
+                    className="w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition-colors"
+                  >
+                    <Repeat className="w-3.5 h-3.5" />
+                    Make Repeatable Section (Add Repeater Table)
+                  </button>
                 ) : !showSectionConvertConfirm ? (
                   <button
                     type="button"

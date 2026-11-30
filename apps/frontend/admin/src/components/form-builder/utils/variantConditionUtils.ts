@@ -7,6 +7,7 @@ import {
   SharedChangesImpact,
 } from "../types";
 import { parseFieldCondition } from "./fieldParsers";
+import { isFormSchema } from "./fieldDefaults";
 
 export function deleteFieldWithSection(fields: FormField[], id: string): FormField[] {
   if (id === "default-section") {
@@ -259,6 +260,61 @@ export function getVariantsUsingSection(
     }
     return realChildren.some((cf) => isFieldApplicableForVariant(cf, v.name));
   });
+}
+
+/**
+ * Extracts all field/section IDs from the last persisted form snapshot JSON.
+ * Newly added (unsaved) fields and sections will not be in this set, so they can be
+ * deleted immediately in "All Sections & Fields" without triggering a multi-variant lock.
+ */
+export function extractSavedFieldIds(originalFormJson: string | null): ReadonlySet<string> {
+  if (!originalFormJson) return new Set<string>();
+  try {
+    const parsed: unknown = JSON.parse(originalFormJson);
+    if (!isFormSchema(parsed)) return new Set<string>();
+    return new Set(parsed.fields.map((f) => f.id));
+  } catch {
+    return new Set<string>();
+  }
+}
+
+/**
+ * Returns the Service Variants blocking deletion of a field in "All Sections & Fields".
+ * Unsaved newly added fields (absent from `savedFieldIds`) are never blocked.
+ */
+export function getBlockingVariantsForFieldDeletion(
+  field: FormField,
+  allVariants: ServiceVariantToolbarItem[],
+  savedFieldIds?: ReadonlySet<string>
+): ServiceVariantToolbarItem[] {
+  if (field.type === "divider") return [];
+  if (savedFieldIds !== undefined && !savedFieldIds.has(field.id)) {
+    return [];
+  }
+  return getVariantsUsingField(field, allVariants);
+}
+
+/**
+ * Returns the Service Variants blocking deletion of a section in "All Sections & Fields".
+ * Brand-new unsaved sections (whose header and children are all absent from `savedFieldIds`)
+ * are immediately deletable without locking.
+ */
+export function getBlockingVariantsForSectionDeletion(
+  headerField: FormField | null,
+  childFields: FormField[],
+  allVariants: ServiceVariantToolbarItem[],
+  savedFieldIds?: ReadonlySet<string>
+): ServiceVariantToolbarItem[] {
+  if (allVariants.length === 0) return [];
+  if (savedFieldIds !== undefined) {
+    const savedHeader = headerField && savedFieldIds.has(headerField.id) ? headerField : null;
+    const savedChildren = childFields.filter((cf) => cf.type !== "divider" && savedFieldIds.has(cf.id));
+    if (!savedHeader && savedChildren.length === 0) {
+      return [];
+    }
+    return getVariantsUsingSection(savedHeader, savedChildren, allVariants);
+  }
+  return getVariantsUsingSection(headerField, childFields, allVariants);
 }
 
 export function findVariantOverrideEntry(

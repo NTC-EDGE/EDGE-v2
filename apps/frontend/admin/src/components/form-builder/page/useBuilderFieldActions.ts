@@ -5,6 +5,7 @@ import { reorderFieldsWithSections, duplicateFieldWithSection } from "../utils/f
 import {
   convertFieldType,
   convertSectionToRepeater,
+  createRepeatableSectionBlock,
   unpackRepeaterToSectionFields,
 } from "../utils/fieldConversions";
 import {
@@ -23,8 +24,9 @@ import {
   resetVariantToBaseFields,
   isExclusiveToVariant,
   applyVariantPropertyOverride,
-  getVariantsUsingField,
-  getVariantsUsingSection,
+  extractSavedFieldIds,
+  getBlockingVariantsForFieldDeletion,
+  getBlockingVariantsForSectionDeletion,
   findMatchingVariant,
 } from "../utils/variantConditionUtils";
 import { ToastMessage } from "@/components/ui/toast-notification";
@@ -32,6 +34,7 @@ import { useFormBuilderService } from "@/services/formBuilderService";
 import { PendingNavState } from "./useFormSaveAndNavigation";
 
 export interface BlockedDeletionNotice {
+  targetId: string;
   itemTitle: string;
   itemKind: "section" | "field";
   usedByVariantNames: string[];
@@ -393,6 +396,43 @@ export function useBuilderFieldActions(params: {
     ]
   );
 
+  const handleAddRepeatableSection = useCallback(
+    (atIndex?: number) => {
+      if (!activeForm) return;
+      const effectiveVariant = isDedicatedVariantLoaded ? "ALL" : selectedVariant;
+      const { headerField, repeaterField } = createRepeatableSectionBlock({
+        selectedVariant: effectiveVariant,
+      });
+      const fields = [...activeForm.fields];
+      if (atIndex !== undefined && atIndex >= 0 && atIndex <= fields.length) {
+        fields.splice(atIndex, 0, headerField, repeaterField);
+      } else {
+        fields.push(headerField, repeaterField);
+      }
+      const nextForm: FormSchema = { ...activeForm, fields, updatedAt: new Date().toISOString() };
+      setActiveForm(nextForm);
+      if (!selectedVariant || selectedVariant === "ALL") {
+        setMasterBaseForm?.(nextForm);
+      }
+      setSelectedFieldId(repeaterField.id);
+      setIsDirty(true);
+      setToast({
+        message: "Added Repeatable Section. Customize its table columns or click the section header to rename it.",
+        type: "success",
+      });
+    },
+    [
+      activeForm,
+      selectedVariant,
+      isDedicatedVariantLoaded,
+      setActiveForm,
+      setMasterBaseForm,
+      setSelectedFieldId,
+      setIsDirty,
+      setToast,
+    ]
+  );
+
   const handleReorderFields = useCallback(
     (fromIndex: number, toIndex: number) => {
       if (!activeForm) return;
@@ -429,23 +469,33 @@ export function useBuilderFieldActions(params: {
   );
 
   const handleDeleteField = useCallback(
-    (id: string) => {
+    (id: string, forceDeleteAllVariants = false) => {
       if (!activeForm) return;
 
-      // Strict Deletion Protection in "All Sections & Fields":
-      // Disallow deleting any Section or Form Field if it is currently used by >= 1 Service Variant!
-      if (!selectedVariant || selectedVariant === "ALL") {
+      // Deletion Protection in "All Sections & Fields":
+      // - Newly added (unsaved) fields and sections are NEVER blocked and delete immediately.
+      // - Saved fields/sections currently used by >= 1 Service Variant warn the admin first,
+      //   unless they explicitly confirm `forceDeleteAllVariants`.
+      if (!forceDeleteAllVariants && (!selectedVariant || selectedVariant === "ALL")) {
+        const savedFieldIds = extractSavedFieldIds(originalFormRef.current);
+
         if (id === "default-section") {
           let firstSecIdx = 0;
           while (firstSecIdx < activeForm.fields.length && activeForm.fields[firstSecIdx]?.type !== "section-header") {
             firstSecIdx++;
           }
           const childBlock = activeForm.fields.slice(0, firstSecIdx);
-          const usingVars = getVariantsUsingSection(null, childBlock, currentFormVariants);
+          const usingVars = getBlockingVariantsForSectionDeletion(
+            null,
+            childBlock,
+            currentFormVariants,
+            savedFieldIds
+          );
           if (usingVars.length > 0) {
             const names = usingVars.map((v) => v.name);
             if (setBlockedDeletion) {
               setBlockedDeletion({
+                targetId: id,
                 itemTitle: "General Information",
                 itemKind: "section",
                 usedByVariantNames: names,
@@ -468,12 +518,18 @@ export function useBuilderFieldActions(params: {
                 blockEnd++;
               }
               const childBlock = activeForm.fields.slice(targetIdx + 1, blockEnd);
-              const usingVars = getVariantsUsingSection(targetField, childBlock, currentFormVariants);
+              const usingVars = getBlockingVariantsForSectionDeletion(
+                targetField,
+                childBlock,
+                currentFormVariants,
+                savedFieldIds
+              );
               if (usingVars.length > 0) {
                 const names = usingVars.map((v) => v.name);
                 const secTitle = targetField.sectionTitle || targetField.label || "Untitled Section";
                 if (setBlockedDeletion) {
                   setBlockedDeletion({
+                    targetId: id,
                     itemTitle: secTitle,
                     itemKind: "section",
                     usedByVariantNames: names,
@@ -487,11 +543,16 @@ export function useBuilderFieldActions(params: {
                 return;
               }
             } else {
-              const usingVars = getVariantsUsingField(targetField, currentFormVariants);
+              const usingVars = getBlockingVariantsForFieldDeletion(
+                targetField,
+                currentFormVariants,
+                savedFieldIds
+              );
               if (usingVars.length > 0) {
                 const names = usingVars.map((v) => v.name);
                 if (setBlockedDeletion) {
                   setBlockedDeletion({
+                    targetId: id,
                     itemTitle: targetField.label || "Untitled Field",
                     itemKind: "field",
                     usedByVariantNames: names,
@@ -509,6 +570,7 @@ export function useBuilderFieldActions(params: {
         }
       }
 
+      const deletedItem = activeForm.fields.find((f) => f.id === id);
       const fields = isDedicatedVariantLoaded
         ? deleteFieldWithSection(activeForm.fields, id)
         : deleteFieldOrSectionForVariant(activeForm.fields, id, selectedVariant, allVariantNames);
@@ -522,9 +584,20 @@ export function useBuilderFieldActions(params: {
         setMasterBaseForm?.(nextForm);
       }
       setIsDirty(true);
+      if (forceDeleteAllVariants) {
+        const label =
+          id === "default-section"
+            ? "General Information"
+            : deletedItem?.sectionTitle || deletedItem?.label || "item";
+        setToast({
+          message: `Removed "${label}" from the Base Form. Click Save Changes to persist across variants.`,
+          type: "info",
+        });
+      }
     },
     [
       activeForm,
+      originalFormRef,
       selectedFieldId,
       selectedVariant,
       isDedicatedVariantLoaded,
@@ -678,7 +751,9 @@ export function useBuilderFieldActions(params: {
       setSelectedFieldId(result.repeaterFieldId);
       setIsDirty(true);
       setToast({
-        message: `Converted section into a Repeater Table with ${result.columnsCreated} column${result.columnsCreated === 1 ? "" : "s"}.`,
+        message: result.usedStarterColumn
+          ? "Converted section into a Repeatable Section with a starter column. Add or edit columns on the right."
+          : `Converted section into a Repeater Table with ${result.columnsCreated} column${result.columnsCreated === 1 ? "" : "s"}.`,
         type: "success",
       });
     },
@@ -908,6 +983,7 @@ export function useBuilderFieldActions(params: {
     handleRevertVariantToBase,
     handleUpdateForm,
     handleAddField,
+    handleAddRepeatableSection,
     handleReorderFields,
     handleDuplicateField,
     handleDeleteField,

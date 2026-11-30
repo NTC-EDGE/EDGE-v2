@@ -61,6 +61,8 @@ export function CanvasSectionHeader({
   const convertibleChildCount = group.childFields.filter(
     (cf) => cf.field.type !== "divider" && cf.field.type !== "repeater"
   ).length;
+  const hasRepeater = group.childFields.some((cf) => cf.field.type === "repeater");
+  const isPureRepeaterSection = hasRepeater && convertibleChildCount === 0;
   const sectionCond =
     group.headerField?.condition ??
     (group.headerField?.visibilityCondition
@@ -110,6 +112,15 @@ export function CanvasSectionHeader({
         <span className="text-[10px] font-semibold px-2.5 py-0.5 rounded-full bg-slate-200/70 dark:bg-slate-700/60 text-slate-600 dark:text-slate-300 font-mono shrink-0">
           {group.childFields.length} {group.childFields.length === 1 ? "field" : "fields"}
         </span>
+        {hasRepeater && (
+          <span
+            className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 shrink-0"
+            title="This section contains a multi-row Repeater Table"
+          >
+            <Repeat className="w-3 h-3" />
+            Repeatable
+          </span>
+        )}
         {isContractRequired && (
           <span
             className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-800 shrink-0"
@@ -162,43 +173,47 @@ export function CanvasSectionHeader({
       {!isReadOnly && (
         <div className="flex items-center gap-1 shrink-0">
           {group.headerField && (
-            <>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (group.headerField) onSelectField(group.headerField.id);
-                }}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-900/30 transition-colors"
-                title="Configure section properties"
-              >
-                <Pencil className="w-3.5 h-3.5" />
-              </button>
-              {onConvertSectionToRepeater && convertibleChildCount > 0 && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (group.headerField) onConvertSectionToRepeater(group.headerField.id);
-                  }}
-                  className="p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-900/30 transition-colors"
-                  title={`Convert ${convertibleChildCount} field${convertibleChildCount === 1 ? "" : "s"} in this section into a Repeater Table`}
-                >
-                  <Repeat className="w-3.5 h-3.5" />
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (group.headerField) onDuplicateField(group.headerField.id);
-                }}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-sky-600 hover:bg-sky-50 dark:hover:bg-sky-900/30 transition-colors"
-                title="Duplicate section and all fields"
-              >
-                <Copy className="w-3.5 h-3.5" />
-              </button>
-            </>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (group.headerField) onSelectField(group.headerField.id);
+              }}
+              className="p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-900/30 transition-colors"
+              title="Configure section properties"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+            </button>
+          )}
+          {onConvertSectionToRepeater && !isPureRepeaterSection && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onConvertSectionToRepeater(sectionId);
+              }}
+              className="p-1.5 rounded-lg text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-900/30 transition-colors"
+              title={
+                convertibleChildCount > 0
+                  ? `Convert ${convertibleChildCount} field${convertibleChildCount === 1 ? "" : "s"} in this section into a Repeater Table`
+                  : "Convert this empty section into a Repeatable Section (adds a Repeater Table)"
+              }
+            >
+              <Repeat className="w-3.5 h-3.5" />
+            </button>
+          )}
+          {group.headerField && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (group.headerField) onDuplicateField(group.headerField.id);
+              }}
+              className="p-1.5 rounded-lg text-slate-400 hover:text-sky-600 hover:bg-sky-50 dark:hover:bg-sky-900/30 transition-colors"
+              title="Duplicate section and all fields"
+            >
+              <Copy className="w-3.5 h-3.5" />
+            </button>
           )}
           <button
             type="button"
