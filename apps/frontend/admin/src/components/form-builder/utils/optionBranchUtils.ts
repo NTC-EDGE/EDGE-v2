@@ -73,6 +73,7 @@ export function getOptionBranchItems(
 ): OptionBranchItems {
   const matchedFields: FormField[] = [];
   const matchedSections: OptionBranchSectionItem[] = [];
+  const sectionChildIds = new Set<string>();
 
   for (let i = 0; i < fields.length; i++) {
     const f = fields[i];
@@ -81,15 +82,26 @@ export function getOptionBranchItems(
     if (f.type === "section-header") {
       if (matchesParentOptionDependency(f, parentFieldId, optionValue)) {
         const end = getSectionBlockEnd(fields, i);
+        const children = fields.slice(i + 1, end);
+        for (const c of children) {
+          sectionChildIds.add(c.id);
+        }
         matchedSections.push({
           header: f,
-          childFields: fields.slice(i + 1, end),
+          childFields: children,
         });
       }
-    } else if (f.type !== "divider") {
-      if (matchesParentOptionDependency(f, parentFieldId, optionValue)) {
-        matchedFields.push(f);
-      }
+    }
+  }
+
+  for (let i = 0; i < fields.length; i++) {
+    const f = fields[i];
+    if (!f || f.id === parentFieldId || f.type === "section-header" || f.type === "divider") {
+      continue;
+    }
+    if (sectionChildIds.has(f.id)) continue;
+    if (matchesParentOptionDependency(f, parentFieldId, optionValue)) {
+      matchedFields.push(f);
     }
   }
 
@@ -482,27 +494,46 @@ export function handleOptionDeletionCascade(
 }
 
 /**
- * Finds the parent choice field and option value if `field` has a direct `equals` dependency
- * on a select / radio / checkbox field (used for the quick "Back to Dropdown" breadcrumb).
+ * Finds the parent choice field and option value if `field` (or its enclosing conditional section)
+ * has a direct `equals` dependency on a select / radio / checkbox field (used for the quick
+ * "Back to Dropdown / Radio / Checkbox" breadcrumb).
  */
 export function findParentChoiceBranch(
   fields: FormField[],
   field: FormField
 ): { parentField: FormField; optionValue: string } | null {
-  const cond = getEffectiveCondition(field);
-  const deps = cond?.fieldDependencies ?? [];
-  if (deps.length === 0) return null;
+  const findDirectParent = (candidate: FormField): { parentField: FormField; optionValue: string } | null => {
+    const cond = getEffectiveCondition(candidate);
+    const deps = cond?.fieldDependencies ?? [];
+    for (const dep of deps) {
+      if (dep.operator !== "equals" || !dep.value) continue;
+      const parent = fields.find(
+        (f) =>
+          f.id === dep.fieldId &&
+          (f.type === "select" || f.type === "radio" || f.type === "checkbox")
+      );
+      if (parent) {
+        return { parentField: parent, optionValue: dep.value };
+      }
+    }
+    return null;
+  };
 
-  for (const dep of deps) {
-    if (dep.operator !== "equals" || !dep.value) continue;
-    const parent = fields.find(
-      (f) =>
-        f.id === dep.fieldId &&
-        (f.type === "select" || f.type === "radio" || f.type === "checkbox")
-    );
-    if (parent) {
-      return { parentField: parent, optionValue: dep.value };
+  const direct = findDirectParent(field);
+  if (direct) return direct;
+
+  // If `field` is a child inside a conditional branch section, walk up to its section header!
+  if (field.type !== "section-header") {
+    const idx = fields.findIndex((f) => f.id === field.id);
+    if (idx > 0) {
+      for (let i = idx - 1; i >= 0; i--) {
+        const prev = fields[i];
+        if (prev?.type === "section-header") {
+          return findDirectParent(prev);
+        }
+      }
     }
   }
+
   return null;
 }

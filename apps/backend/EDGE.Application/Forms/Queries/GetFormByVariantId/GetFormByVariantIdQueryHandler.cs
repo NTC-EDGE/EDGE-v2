@@ -152,14 +152,15 @@ public class GetFormByVariantIdQueryHandler : IRequestHandler<GetFormByVariantId
                 continue;
             }
 
+            var resolvedSecVis = PreserveRuntimeSectionCondition(secVis, isCustomized);
             projectedSections.Add(new FormSectionDto
             {
                 Key = fs.Key,
                 Title = FormSectionDto.ResolveTitle(fs, variant),
                 Required = requiredSectionKeys.Contains(fs.Key),
                 OrderIndex = projectedSections.Count,
-                VisibilityCondition = PreserveRuntimeSectionCondition(secVis, isCustomized),
-                MetadataJson = FormSectionDto.ExtractEffectiveMetadataJson(fs),
+                VisibilityCondition = resolvedSecVis,
+                MetadataJson = SanitizeSectionMetadataJson(FormSectionDto.ExtractEffectiveMetadataJson(fs), resolvedSecVis, isCustomized),
                 Fields = filteredSfs
                     .Select((sf, idx) =>
                     {
@@ -243,6 +244,51 @@ public class GetFormByVariantIdQueryHandler : IRequestHandler<GetFormByVariantId
         catch
         {
             return null;
+        }
+    }
+
+    /// <summary>
+    /// Keeps `metadataJson.visibilityCondition` synchronized with the sanitized runtime
+    /// `resolvedVisibilityCondition` on projected (non-customized) variants so raw static
+    /// variant filters inside metadataJson never conflict with runtime dropdown/choice conditions.
+    /// </summary>
+    public static string? SanitizeSectionMetadataJson(
+        string? rawMetadataJson,
+        string? resolvedVisibilityCondition,
+        bool isCustomized)
+    {
+        if (isCustomized || string.IsNullOrWhiteSpace(rawMetadataJson))
+        {
+            return rawMetadataJson;
+        }
+
+        var trimmed = rawMetadataJson.Trim();
+        if (!trimmed.StartsWith("{", StringComparison.Ordinal))
+        {
+            return rawMetadataJson;
+        }
+
+        try
+        {
+            var obj = JsonNode.Parse(trimmed) as JsonObject;
+            if (obj == null) return rawMetadataJson;
+
+            if (string.IsNullOrWhiteSpace(resolvedVisibilityCondition))
+            {
+                obj.Remove("visibilityCondition");
+                obj.Remove("sectionVisibilityCondition");
+            }
+            else
+            {
+                obj["visibilityCondition"] = resolvedVisibilityCondition;
+                obj.Remove("sectionVisibilityCondition");
+            }
+
+            return obj.Count > 0 ? obj.ToJsonString() : null;
+        }
+        catch
+        {
+            return rawMetadataJson;
         }
     }
 

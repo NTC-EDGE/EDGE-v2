@@ -542,8 +542,11 @@ export function FieldOptionsEditor({
                             }}
                             className="px-1.5 py-0.5 text-[10px] rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700"
                           >
-                            <option value="text">Short Text</option>
-                            <option value="repeater">Repeater Table</option>
+                            {QUICK_BRANCH_FIELD_TYPES.map((t) => (
+                              <option key={t.type} value={t.type}>
+                                {t.label}
+                              </option>
+                            ))}
                             <option value="none">Empty Section</option>
                           </select>
                         </div>

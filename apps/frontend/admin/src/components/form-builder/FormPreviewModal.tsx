@@ -294,7 +294,7 @@ function PreviewField({ field, value = "", onChange, effectiveState, role }: Pre
       <div className={colSpanClass}>
         {labelEl}
         <select className={inputClass} required={required} disabled={disabled} value={value} onChange={(e) => onChange?.(e.target.value)}>
-          <option value="" disabled>
+          <option value="">
             {disabled && disabledNotice ? disabledNotice : field.placeholder || "-- Please Select --"}
           </option>
           {(field.options ?? []).map((opt) => (

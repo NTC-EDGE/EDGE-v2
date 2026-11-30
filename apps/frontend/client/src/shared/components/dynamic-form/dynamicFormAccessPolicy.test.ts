@@ -180,4 +180,49 @@ describe("Client Dynamic Form - Access Policies, Conditional Role Locks & OR Log
     );
     expect(staleToClear.map((s) => s.fieldId).sort()).toEqual(["f-opt1", "f-opt1-sec-child"]);
   });
+
+  it("supports multi-select checkbox options (comma-separated & JSON array) for exclusive sections and fields", () => {
+    const checkboxId = "checkbox-choice-1";
+    const opt1Section: FormSectionDto = {
+      key: "cb_opt1_section",
+      title: "Option 1 Exclusive Section",
+      visibilityCondition: JSON.stringify({
+        fieldDependencies: [{ fieldId: checkboxId, operator: "equals", value: "Option 1" }],
+      }),
+      fields: [{ fieldId: "f-cb-1", label: "Opt 1 Detail", type: "text", isRequired: true }],
+    };
+    const opt2Section: FormSectionDto = {
+      key: "cb_opt2_section",
+      title: "Option 2 Exclusive Section",
+      visibilityCondition: JSON.stringify({
+        fieldDependencies: [{ fieldId: checkboxId, operator: "equals", value: "Option 2" }],
+      }),
+      fields: [{ fieldId: "f-cb-2", label: "Opt 2 Detail", type: "text", isRequired: true }],
+    };
+
+    // Both Option 1 and Option 2 checked (comma-separated format produced by CheckboxGroup)
+    const ctxBothComma: FormEvaluationContext = {
+      formValues: { [checkboxId]: "Option 1, Option 2" },
+    };
+    expect(isSectionVisibleForRole(opt1Section, ctxBothComma, "client")).toBe(true);
+    expect(isSectionVisibleForRole(opt2Section, ctxBothComma, "client")).toBe(true);
+    expect(resolveEffectiveFieldPolicy(opt1Section.fields[0], opt1Section, ctxBothComma, "client").visible).toBe(true);
+    expect(resolveEffectiveFieldPolicy(opt2Section.fields[0], opt2Section, ctxBothComma, "client").visible).toBe(true);
+
+    // JSON array format also supported
+    const ctxBothJson: FormEvaluationContext = {
+      formValues: { [checkboxId]: JSON.stringify(["Option 1", "Option 2"]) },
+    };
+    expect(isSectionVisibleForRole(opt1Section, ctxBothJson, "client")).toBe(true);
+    expect(isSectionVisibleForRole(opt2Section, ctxBothJson, "client")).toBe(true);
+
+    // Unchecking Option 1 hides Option 1's exclusive section while keeping Option 2 visible
+    const ctxOnly2: FormEvaluationContext = {
+      formValues: { [checkboxId]: "Option 2", "f-cb-1": "Stale Opt 1 Value", "f-cb-2": "Keep Opt 2 Value" },
+    };
+    expect(isSectionVisibleForRole(opt1Section, ctxOnly2, "client")).toBe(false);
+    expect(isSectionVisibleForRole(opt2Section, ctxOnly2, "client")).toBe(true);
+    const stale = collectHiddenDependentFields([opt1Section, opt2Section], checkboxId, ctxOnly2.formValues ?? {}, ctxOnly2);
+    expect(stale.map((s) => s.fieldId)).toEqual(["f-cb-1"]);
+  });
 });

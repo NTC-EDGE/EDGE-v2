@@ -313,5 +313,19 @@ public class FormBuilderEnhancementsTests
         var stripped = EDGE.Application.Forms.Queries.GetFormByVariantId.GetFormByVariantIdQueryHandler
             .PreserveRuntimeSectionCondition(staticOnly, isCustomized: false);
         stripped.Should().BeNull();
+
+        // SanitizeSectionMetadataJson must keep metadataJson.visibilityCondition synchronized
+        // with the stripped runtime condition while preserving accessPolicy!
+        var rawMeta = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            visibilityCondition = mixedSecVis,
+            accessPolicy = new { mode = "client_readonly" }
+        });
+        var sanitizedMeta = EDGE.Application.Forms.Queries.GetFormByVariantId.GetFormByVariantIdQueryHandler
+            .SanitizeSectionMetadataJson(rawMeta, preserved, isCustomized: false);
+        sanitizedMeta.Should().NotBeNullOrWhiteSpace();
+        sanitizedMeta.Should().Contain("fieldDependencies");
+        sanitizedMeta.Should().Contain("client_readonly");
+        sanitizedMeta.Should().NotContain("\\\"variants\\\"");
     }
 }

@@ -540,9 +540,35 @@ export function resolveFieldValue(formValues: Record<string, string>, dep: Singl
   return undefined;
 }
 
+function extractNormalizedValueTokens(rawVal: string): string[] {
+  const trimmed = rawVal.trim();
+  if (trimmed.length === 0) return [];
+  if (trimmed.startsWith("[")) {
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) {
+        const list: string[] = [];
+        for (const item of parsed) {
+          const s = typeof item === "string" ? item.trim().toLowerCase() : String(item).trim().toLowerCase();
+          if (s.length > 0) list.push(s);
+        }
+        return list;
+      }
+    } catch {
+      // Fall through to comma splitting
+    }
+  }
+  return trimmed
+    .split(",")
+    .map((p) => p.trim().toLowerCase())
+    .filter((p) => p.length > 0);
+}
+
 export function checkSingleDependency(dep: SingleDependencyRule, formValues: Record<string, string>): boolean {
   const rawParentVal = resolveFieldValue(formValues, dep);
   const parentVal = rawParentVal !== undefined ? rawParentVal.trim() : "";
+  const parentLower = parentVal.toLowerCase();
+  const parentTokens = extractNormalizedValueTokens(parentVal);
   const op = (dep.operator || "equals").toLowerCase();
 
   if (op === "notempty" || op === "is_not_empty") {
@@ -557,7 +583,7 @@ export function checkSingleDependency(dep: SingleDependencyRule, formValues: Rec
     if (Array.isArray(dep.value)) {
       return dep.value.some((item) => {
         const itemStr = typeof item === "string" ? item.trim().toLowerCase() : String(item).trim().toLowerCase();
-        return itemStr === parentVal.toLowerCase();
+        return itemStr === parentLower || parentTokens.includes(itemStr);
       });
     }
     return false;
@@ -571,15 +597,15 @@ export function checkSingleDependency(dep: SingleDependencyRule, formValues: Rec
       : "";
 
   if (op === "notequals" || op === "not_equals") {
-    return parentVal.toLowerCase() !== expectedStr;
+    return parentLower !== expectedStr && !parentTokens.includes(expectedStr);
   }
 
   if (op === "contains") {
-    return expectedStr.length > 0 && parentVal.toLowerCase().includes(expectedStr);
+    return expectedStr.length > 0 && parentLower.includes(expectedStr);
   }
 
-  // Default: equals
-  return parentVal.toLowerCase() === expectedStr;
+  // Default: equals (supports single-select dropdown/radio AND multi-select checkbox comma/JSON tokens)
+  return parentLower === expectedStr || (expectedStr.length > 0 && parentTokens.includes(expectedStr));
 }
 
 function toStringArray(val: unknown): string[] {

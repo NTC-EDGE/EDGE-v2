@@ -304,16 +304,18 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
       rawType === "checkboxgroup" ||
       rawType.includes("checkbox") ||
       labelLower.includes("declare");
+    const isRadio =
+      !isCheckbox &&
+      (rawType === "radio" || rawType === "radio_group" || rawType.includes("radio"));
     const isDropdown =
-      rawType === "dropdown" ||
-      rawType === "select" ||
-      rawType === "radio" ||
-      rawType.includes("dropdown") ||
-      rawType.includes("select") ||
-      rawType.includes("radio") ||
-      (parsedFieldOptions.length > 0 && !isCheckbox) ||
-      isDetailsServiceField ||
-      isPermitTypeField;
+      !isRadio &&
+      (rawType === "dropdown" ||
+        rawType === "select" ||
+        rawType.includes("dropdown") ||
+        rawType.includes("select") ||
+        (parsedFieldOptions.length > 0 && !isCheckbox) ||
+        isDetailsServiceField ||
+        isPermitTypeField);
     const isDate = rawType === "date" || labelLower.includes("date");
     const isNumber =
       rawType === "number" ||
@@ -333,6 +335,7 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
       isRepeaterField ||
       isSignature ||
       isCheckbox ||
+      isRadio ||
       isBsdField ||
       isVasRegField ||
       isIntendedUseField ||
@@ -493,6 +496,7 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
         onOthersSpecifyChange={(text) => onChange("others_specification", "If Others, Please Specify", text)}
         isSignature={isSignature}
         isCheckbox={isCheckbox}
+        isRadio={isRadio}
         isDropdown={isDropdown}
         isDate={isDate}
         isNumber={isNumber}
@@ -516,7 +520,7 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
           if (isIncidentOthersField && fId !== "incident_others_specify") {
             onChange("incident_others_specify", fLbl, newValue);
           }
-          if (isCheckbox || isDropdown) {
+          if (isCheckbox || isRadio || isDropdown) {
             const nextVals: Record<string, string> = { ...values, [fId]: newValue, [fLbl]: newValue };
             const staleFields = collectHiddenDependentFields(sections, fId, nextVals, evaluationContext);
             for (const stale of staleFields) {

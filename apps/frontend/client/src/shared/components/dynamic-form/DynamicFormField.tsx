@@ -1,6 +1,6 @@
 import React from "react";
-import { View, Text } from "react-native";
-import { TYPOGRAPHY } from "@edge/ui";
+import { View, Text, TouchableOpacity } from "react-native";
+import { COLORS, TYPOGRAPHY } from "@edge/ui";
 import { FieldDto } from "./dynamicFormTypes";
 import { parseAccessPolicyFromUnknown } from "./dynamicFormUtils";
 import { FormRepeaterColumnType } from "../form-repeater/formRepeaterTypes";
@@ -198,6 +198,7 @@ export interface DynamicFormFieldProps {
   onOthersSpecifyChange?: (text: string) => void;
   isSignature: boolean;
   isCheckbox: boolean;
+  isRadio?: boolean;
   isDropdown: boolean;
   isDate: boolean;
   isNumber: boolean;
@@ -251,6 +252,7 @@ export const DynamicFormField: React.FC<DynamicFormFieldProps> = ({
   onOthersSpecifyChange,
   isSignature,
   isCheckbox,
+  isRadio = false,
   isDropdown,
   isDate,
   isNumber,
@@ -407,6 +409,94 @@ export const DynamicFormField: React.FC<DynamicFormFieldProps> = ({
         ) : (
           <DeclarationCheckbox label={displayLabel} isRequired={isRequired} value={val} onChange={(chk) => onChange(targetId, displayLabel, chk)} error={err} />
         )
+      ) : isRadio && dropdownOptions.length > 0 ? (
+        <View style={{ width: "100%", gap: 8 }}>
+          <Text
+            style={{
+              fontFamily: TYPOGRAPHY.fonts.primary,
+              fontSize: 13,
+              fontWeight: "600",
+              color: "#334155",
+            }}
+          >
+            {displayLabel}
+            {isRequired ? <Text style={{ color: "#DC2626" }}> *</Text> : null}
+          </Text>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
+            {dropdownOptions.map((opt) => {
+              const isSelected =
+                val.trim().toLowerCase() === opt.value.trim().toLowerCase() ||
+                val.trim().toLowerCase() === opt.label.trim().toLowerCase();
+              return (
+                <TouchableOpacity
+                  key={`${opt.value}-${opt.label}`}
+                  activeOpacity={0.75}
+                  disabled={disabled}
+                  onPress={() => {
+                    if (!disabled) {
+                      onChange(targetId, displayLabel, opt.value);
+                    }
+                  }}
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 8,
+                    paddingHorizontal: 14,
+                    paddingVertical: 10,
+                    borderRadius: 10,
+                    borderWidth: 1.5,
+                    borderColor: isSelected ? COLORS.brand.primary : "#CBD5E1",
+                    backgroundColor: disabled
+                      ? "#F1F5F9"
+                      : isSelected
+                      ? "#F0F9FF"
+                      : "#FFFFFF",
+                    opacity: disabled ? 0.6 : 1,
+                  }}
+                >
+                  <View
+                    style={{
+                      width: 18,
+                      height: 18,
+                      borderRadius: 9,
+                      borderWidth: 2,
+                      borderColor: isSelected ? COLORS.brand.primary : "#94A3B8",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      backgroundColor: "#FFFFFF",
+                    }}
+                  >
+                    {isSelected ? (
+                      <View
+                        style={{
+                          width: 9,
+                          height: 9,
+                          borderRadius: 4.5,
+                          backgroundColor: COLORS.brand.primary,
+                        }}
+                      />
+                    ) : null}
+                  </View>
+                  <Text
+                    style={{
+                      fontFamily: TYPOGRAPHY.fonts.primary,
+                      fontSize: 13.5,
+                      fontWeight: isSelected ? "700" : "500",
+                      color: isSelected ? "#1E1B4B" : "#334155",
+                    }}
+                  >
+                    {opt.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+          {err ? (
+            <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, color: "#DC2626" }}>
+              {err}
+            </Text>
+          ) : null}
+        </View>
       ) : isDropdown ? (
         <View style={{ width: "100%" }}>
           <Select label={displayLabel} required={isRequired} value={val} onValueChange={onDropdownChange} options={dropdownOptions} placeholder={placeholder} error={err} disabled={disabled} />

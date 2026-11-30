@@ -13,6 +13,9 @@ import {
   linkExistingItemToOption,
   unlinkItemFromOption,
 } from "../utils/optionBranchUtils";
+import { createDefaultField } from "../utils/fieldDefaults";
+import { convertSchemaToBackendSections } from "../utils/schemaToBackend";
+import { convertBackendFormToSchema } from "../utils/schemaFromBackend";
 
 describe("Admin Form Builder - Dropdown Option Conditional Branching", () => {
   const dropdownId = "11111111-1111-1111-1111-111111111111";
@@ -156,5 +159,62 @@ describe("Admin Form Builder - Dropdown Option Conditional Branching", () => {
 
     const unlinked = unlinkItemFromOption(linked.fields, dropdownId, "Option 2", siblingAfterId);
     expect(getOptionBranchItems(unlinked, dropdownId, "Option 2").fields).toHaveLength(0);
+  });
+
+  it("round-trips option branches through save/load without breaking option_1 values or duplicating section children", () => {
+    // 1. Brand-new choice fields default to matching label & value ("Option 1", "Option 2")
+    const freshRadio = createDefaultField("radio");
+    expect(freshRadio.options?.[0].value).toBe("Option 1");
+    expect(freshRadio.options?.[1].value).toBe("Option 2");
+
+    // 2. Legacy choice field with "option_1" / "option_2" auto-remaps dependent sections & fields on Save!
+    const legacyCheckboxId = "cccccccc-cccc-cccc-cccc-cccccccccccc";
+    const legacyFields: FormField[] = [
+      { id: "sec-1", type: "section-header", label: "Main", sectionTitle: "Main", required: false },
+      {
+        id: legacyCheckboxId,
+        type: "checkbox",
+        label: "Select Modes",
+        required: false,
+        options: [
+          { id: "c1", label: "Option 1", value: "option_1" },
+          { id: "c2", label: "Option 2", value: "option_2" },
+        ],
+      },
+    ];
+
+    const withSec1 = addSectionForOption(legacyFields, legacyCheckboxId, "option_1", "Option 1 Exclusive", {
+      starterFieldType: "text",
+    });
+    const withField2 = addFieldForOption(withSec1.fields, legacyCheckboxId, "option_2", "date");
+
+    // Child field inside conditional section should resolve back to the parent choice field breadcrumb
+    const starterChild = withField2.fields.find((f) => f.id === withSec1.starterFieldId);
+    expect(starterChild).toBeDefined();
+    if (starterChild) {
+      const parentBreadcrumb = findParentChoiceBranch(withField2.fields, starterChild);
+      expect(parentBreadcrumb?.parentField.id).toBe(legacyCheckboxId);
+      expect(parentBreadcrumb?.optionValue).toBe("option_1");
+    }
+
+    // Save to backend DTOs & reload
+    const backendSections = convertSchemaToBackendSections(withField2.fields);
+    const reloaded = convertBackendFormToSchema({ formId: "f-roundtrip", sections: backendSections });
+
+    const reloadedCheckbox = reloaded.fields.find((f) => f.id === legacyCheckboxId);
+    expect(reloadedCheckbox?.options?.[0].value).toBe("Option 1");
+    expect(reloadedCheckbox?.options?.[1].value).toBe("Option 2");
+
+    // Branches were auto-remapped to "Option 1" / "Option 2" and section children are NOT double-listed!
+    const opt1Branch = getOptionBranchItems(reloaded.fields, legacyCheckboxId, "Option 1");
+    expect(opt1Branch.sections).toHaveLength(1);
+    expect(opt1Branch.sections[0].childFields).toHaveLength(1);
+    expect(opt1Branch.fields).toHaveLength(0);
+    // Child field inside Option 1 section did NOT inherit leaked fieldDependencies
+    expect(opt1Branch.sections[0].childFields[0].condition).toBeUndefined();
+
+    const opt2Branch = getOptionBranchItems(reloaded.fields, legacyCheckboxId, "Option 2");
+    expect(opt2Branch.fields).toHaveLength(1);
+    expect(opt2Branch.sections).toHaveLength(0);
   });
 });
