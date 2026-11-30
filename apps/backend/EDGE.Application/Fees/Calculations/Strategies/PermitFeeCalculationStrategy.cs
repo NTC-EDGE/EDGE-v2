@@ -50,6 +50,20 @@ public class PermitFeeCalculationStrategy : IFeeCalculationStrategy
         {
             formulaApplied = CalculateCopyOfPermits(appType, request.NoOfCopies, lineItems);
         }
+        // 1.5 Permit to Import (NTC CCT 3rd Ed. p. 104: IMP = ₱240 per invoice + DST ₱30)
+        else if (activity.SafeContains("IMPORT") || appType.SafeContains("Import"))
+        {
+            lineItems.Add(new CalculatedFeeLineItemDto(
+                Particular: "Permit to Import Fee",
+                ItemCode: FeeConstants.Codes.ImportPermit,
+                Description: "Permit to Import Fee (per invoice, CCT 3rd Ed. p. 104)",
+                ValidityYears: 0,
+                NoOfUnits: units,
+                FeeRate: FeeConstants.Amounts.PermitToImportFee,
+                Amount: SurchargeCalculator.RoundCurrency(FeeConstants.Amounts.PermitToImportFee * units)
+            ));
+            formulaApplied = FeeConstants.Formulas.PermitToImport;
+        }
         // 2. Mobile Phone Permits
         else if (activity.SafeContains("MOBILE PHONE") || appType.SafeContains("Mobile Phone"))
         {
@@ -73,7 +87,7 @@ public class PermitFeeCalculationStrategy : IFeeCalculationStrategy
         // 6. Power-Rated Station Permits (Aeronautical, Maritime, Fixed & Land Mobile, VSAT, Private, Government, Civic, PTEs)
         else
         {
-            formulaApplied = CalculatePowerStationPermits(activity, appType, element, units, lineItems);
+            formulaApplied = CalculatePowerStationPermits(request, activity, appType, element, units, asOfDate, lineItems);
         }
 
         // Add mandatory Documentary Stamp Tax (DST)
@@ -356,13 +370,13 @@ public class PermitFeeCalculationStrategy : IFeeCalculationStrategy
         int years,
         List<CalculatedFeeLineItemDto> lineItems)
     {
-        // Foreign Visitor Temporary Permit
+        // Foreign Visitor Temporary Permit (NTC CCT 3rd Ed. p. 25: YR strictly capped at 1 year)
         if (appType.SafeContains("Foreign Visitor") || appType.SafeContains("Temporary Permit to Operate"))
         {
             var (lfRate, className) = ResolveAmateurVisitorLicenseRate(element);
-            lineItems.Add(new CalculatedFeeLineItemDto("Filing Fee", FeeConstants.Codes.FilingFee, "Foreign Visitor Amateur Filing Fee", 1, 1, FeeConstants.Amounts.AmateurForeignVisitorFilingFee, FeeConstants.Amounts.AmateurForeignVisitorFilingFee));
-            lineItems.Add(new CalculatedFeeLineItemDto("Certificate Fee", FeeConstants.Codes.Roc, "Foreign Visitor Certificate Fee", 1, 1, FeeConstants.Amounts.AmateurForeignVisitorRocRate, FeeConstants.Amounts.AmateurForeignVisitorRocRate));
-            lineItems.Add(new CalculatedFeeLineItemDto($"License Fee ({className})", FeeConstants.Codes.LicenseFee, $"Foreign Visitor Amateur License Fee ({className})", 1, 1, lfRate, lfRate));
+            lineItems.Add(new CalculatedFeeLineItemDto("Filing Fee", FeeConstants.Codes.FilingFee, "Foreign Visitor Amateur Filing Fee", 0, 1, FeeConstants.Amounts.AmateurForeignVisitorFilingFee, FeeConstants.Amounts.AmateurForeignVisitorFilingFee));
+            lineItems.Add(new CalculatedFeeLineItemDto("Certificate Fee", FeeConstants.Codes.Roc, "Foreign Visitor Certificate Fee (1 year max per CCT p. 25)", 1, 1, FeeConstants.Amounts.AmateurForeignVisitorRocRate, FeeConstants.Amounts.AmateurForeignVisitorRocRate));
+            lineItems.Add(new CalculatedFeeLineItemDto($"License Fee ({className})", FeeConstants.Codes.LicenseFee, $"Foreign Visitor Amateur License Fee ({className}, 1 year max)", 1, 1, lfRate, lfRate));
 
             return FeeConstants.Formulas.PermitAmateurForeignVisitor;
         }
@@ -422,13 +436,41 @@ public class PermitFeeCalculationStrategy : IFeeCalculationStrategy
     #region 6. Power-Rated Station Permits
 
     private static string CalculatePowerStationPermits(
+        FeeCalculationRequest request,
         string activity,
         string appType,
         string element,
         int units,
+        DateTime asOfDate,
         List<CalculatedFeeLineItemDto> lineItems)
     {
         var (purRate, posRate, stfRate, powerTierDesc) = ResolvePowerRates(element, appType);
+        var channels = Math.Max(1, request.NoOfChannels);
+
+        // FLM Permit to Purchase (Extension) — NTC CCT 3rd Ed. p. 58 (MC 003-03-2026):
+        // FEEPUR = (FF)(UNIT) + (PUR)(UNIT) + (SUF)(CH_UNIT) + DST + SUR_SUF
+        if (appType.SafeContains("Extension") && appType.SafeContains("Purchase"))
+        {
+            lineItems.Add(new CalculatedFeeLineItemDto("Filing Fee", FeeConstants.Codes.FilingFee, "Permit to Purchase Extension Filing Fee (MC 003-03-2026)", 0, units, FeeConstants.Amounts.PowerStationFilingFee, FeeConstants.Amounts.PowerStationFilingFee * units));
+            lineItems.Add(new CalculatedFeeLineItemDto($"Purchase Fee ({powerTierDesc})", FeeConstants.Codes.Purchase, $"Permit to Purchase Extension ({powerTierDesc})", 0, units, purRate, purRate * units));
+            var sufResult = SpectrumUserFeeCalculator.Calculate(
+                activity, appType, element, 1, channels, units,
+                request.BandwidthKHz, request.SpectrumAreaTier, request.FrequencyBand, request.OverrideAnnualSufRate);
+            if (sufResult != null)
+            {
+                lineItems.Add(new CalculatedFeeLineItemDto("Spectrum User Fee (SUF)", FeeConstants.Codes.SpectrumUsage, sufResult.Description, 1, channels * units, sufResult.AnnualRatePerChannelUnit, sufResult.AnnualSufBase, CalculationNote: sufResult.CalculationNote));
+                if (request.ExpirationDate.HasValue)
+                {
+                    var (sufMult, _, sufDesc) = SurchargeCalculator.CalculateSufSurcharge(request.ExpirationDate.Value, asOfDate);
+                    if (sufMult > 0m)
+                    {
+                        var surSuf = SurchargeCalculator.RoundCurrency(sufResult.AnnualSufBase * sufMult);
+                        lineItems.Add(new CalculatedFeeLineItemDto("SUF Surcharge (Late Renewal Penalty)", FeeConstants.Codes.SurchargeSuf, sufDesc, 0, 1, surSuf, surSuf, IsSurcharge: true, CalculationNote: $"Annual SUF Base ₱{sufResult.AnnualSufBase:N2} × {sufMult:P0} = ₱{surSuf:N2}"));
+                    }
+                }
+            }
+            return FeeConstants.Formulas.FlmPurchaseExtension;
+        }
 
         // Combined Purchase & Possess
         if (appType.SafeContains("Purchase/Possess") || appType.SafeContains("Purchase / Possess") || appType.SafeContains("Purchase and Possess") || appType.SafeContains("Purchase /Possess"))

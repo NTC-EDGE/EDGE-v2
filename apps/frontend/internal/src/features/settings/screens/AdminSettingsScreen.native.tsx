@@ -115,21 +115,22 @@ export function AdminSettingsScreen(): React.ReactElement {
   const activeRegion = (targetRegionId ? regions.find((r) => r.id === targetRegionId || r.name === targetRegionId || r.code === targetRegionId) : undefined) ?? (regions.length > 0 ? regions[0] : null);
   const regionalConfigs: RegionalConfigCard[] = [
     {
-      id: activeRegion ? activeRegion.id : "commissioner",
-      category: activeRegion ? activeRegion.name : "Regional Office Configuration",
-      subtitle: activeRegion ? `${activeRegion.name} Regional Office` : "Regional Office Configuration",
-      name: activeRegion ? activeRegion.name : "NTC Region X - Northern Mindanao",
-      rcCode: activeRegion ? `RC-${activeRegion.code || '10'}` : 'RC-10',
-      officeCode: activeTenant ? `${activeTenant.code}-MAIN` : 'R10-MAIN',
+      id: activeRegion ? activeRegion.id : (activeTenant?.id ?? "regional-config"),
+      category: activeTenant?.name || activeRegion?.name || "Regional Office Configuration",
+      subtitle: activeTenant?.name || (activeRegion ? `${activeRegion.name} Regional Office` : "Regional Office Configuration"),
+      name: activeTenant?.name || activeRegion?.name || tenantConfig.tenantName || "Regional Office",
+      rcCode: tenantConfig.rcCodeSoa || (activeRegion?.code ? `RC-${activeRegion.code}` : ''),
+      officeCode: activeTenant?.code ? `${activeTenant.code}-MAIN` : '',
       rcCodeSoa: tenantConfig.rcCodeSoa,
       rcCodeOp: tenantConfig.rcCodeOp,
       fundCluster: tenantConfig.fundCluster,
+      mfoPapCode: tenantConfig.mfoPapCode,
       requestAndComplaintRouting: tenantConfig.requestAndComplaintRouting,
       allowManualSoaNumber: tenantConfig.allowManualSoaNumber,
       allowManualOpNumber: tenantConfig.allowManualOpNumber,
       commissionerName: 'Comm. Ella Blanca B. Lopez',
-      supportEmail: tenantConfig.supportEmail || 'region10@ntc.gov.ph',
-      supportPhone: tenantConfig.supportPhone || '(088) 856-1234 / (02) 8924-4008',
+      supportEmail: tenantConfig.supportEmail ?? '',
+      supportPhone: tenantConfig.supportPhone ?? '',
       badge: {
         text: activeRegion?.isActive !== false ? "Active Region" : "Inactive",
         type: "active",
@@ -200,6 +201,7 @@ export function AdminSettingsScreen(): React.ReactElement {
       rcCodeSoa: config.rcCodeSoa,
       rcCodeOp: config.rcCodeOp,
       fundCluster: config.fundCluster,
+      mfoPapCode: config.mfoPapCode,
       requestAndComplaintRouting: config.requestAndComplaintRouting,
       allowManualSoaNumber: config.allowManualSoaNumber,
       allowManualOpNumber: config.allowManualOpNumber,
@@ -317,6 +319,7 @@ export function AdminSettingsScreen(): React.ReactElement {
           {activeTab === "regional" && (
             <AnimatedCard delay={0} padding={0} style={styles.tabContentCard}>
               <RegionalConfigTab
+                tenantId={effectiveTenantId}
                 configs={regionalConfigs}
                 branchOffices={branchOffices}
                 stats={stats}
@@ -335,6 +338,23 @@ export function AdminSettingsScreen(): React.ReactElement {
                     return;
                   }
                   showToast(`Internal officer email alerts ${enabled ? 'enabled' : 'disabled'}.`, 'success');
+                  void refetchTenantConfig();
+                }}
+                reportSignatories={tenantConfig.reportSignatories}
+                onSaveReportSignatories={async (signatories) => {
+                  const targetTenantId = effectiveTenantId || '00000000-0000-0000-0000-000000000001';
+                  const [res, err] = await safeAsync(
+                    updateTenantConfig({
+                      ...tenantConfig,
+                      tenantId: targetTenantId,
+                      reportSignatories: signatories,
+                    })
+                  );
+                  if (err || !res) {
+                    showToast(err || 'Failed to save report signatories.', 'error');
+                    return;
+                  }
+                  showToast('Statutory report signatories saved successfully!', 'success');
                   void refetchTenantConfig();
                 }}
                 onEditConfig={handleEditConfig}
@@ -368,15 +388,19 @@ export function AdminSettingsScreen(): React.ReactElement {
               const [res, err] = await safeAsync(
                 updateTenantConfig({
                   tenantId: targetTenantId,
-                  tenantCode: activeTenant?.code || '10',
-                  tenantName: activeTenant?.name || savedData.name || 'Region X - Northern Mindanao',
+                  tenantCode: activeTenant?.code || tenantConfig.tenantCode || '',
+                  tenantName: activeTenant?.name || savedData.name || tenantConfig.tenantName || '',
                   rcCodeSoa: savedData.rcCodeSoa,
                   rcCodeOp: savedData.rcCodeOp,
                   fundCluster: savedData.fundCluster,
+                  mfoPapCode: savedData.mfoPapCode,
                   requestAndComplaintRouting: savedData.requestAndComplaintRouting,
                   allowManualSoaNumber: savedData.allowManualSoaNumber,
                   allowManualOpNumber: savedData.allowManualOpNumber,
                   enableInternalEmailNotifications: tenantConfig.enableInternalEmailNotifications !== false,
+                  supportEmail: savedData.contactEmail,
+                  supportPhone: savedData.contactPhone,
+                  reportSignatories: tenantConfig.reportSignatories,
                 })
               );
               if (err || !res) {

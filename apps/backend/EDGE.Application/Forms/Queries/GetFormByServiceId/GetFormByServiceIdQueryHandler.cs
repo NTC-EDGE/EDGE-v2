@@ -124,7 +124,8 @@ public class GetFormByServiceIdQueryHandler : IRequestHandler<GetFormByServiceId
                     Title = FormSectionDto.ResolveTitle(fs, form.ServiceVariant),
                     Required = requiredSectionKeys.Contains(fs.Key),
                     OrderIndex = fs.OrderIndex,
-                    VisibilityCondition = FormSectionDto.ExtractSectionVisibilityCondition(fs.SectionFields),
+                    VisibilityCondition = FormSectionDto.ExtractSectionVisibilityCondition(fs),
+                    MetadataJson = FormSectionDto.ExtractEffectiveMetadataJson(fs),
                     Fields = fs.SectionFields
                         .OrderBy(sf => sf.OrderIndex)
                         .Select(sf => FormFieldDto.FromSectionField(sf, form.ServiceVariant)).ToList()

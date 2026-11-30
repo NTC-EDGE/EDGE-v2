@@ -32,5 +32,13 @@ public record CreateSoaCommand(
     int? NoOfCopies = null,
     string? Remarks = null,
     Guid? SoaNoteId = null,
-    string? SoaNumber = null
+    string? SoaNumber = null,
+    int? NoOfChannels = null,
+    decimal? BandwidthKHz = null,
+    string? SpectrumAreaTier = null,
+    string? FrequencyBand = null,
+    decimal? OverrideAnnualSufRate = null,
+    bool? IncludeAmateurRocCoCollection = null,
+    string? PaymentStage = null,
+    bool? ChargeDstPerDocument = null
 ) : IRequest<ApiResponse<Guid>>;

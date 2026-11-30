@@ -22,6 +22,15 @@ try
 
     var builder = WebApplication.CreateBuilder(args);
 
+    // Standalone CLI utility mode: upload local Printing/Templates/*.pdf to Cloudflare R2 using configured User Secrets / env vars
+    if (args.Any(a => string.Equals(a, "--sync-templates", StringComparison.OrdinalIgnoreCase)))
+    {
+        builder.Configuration.AddUserSecrets(typeof(Program).Assembly, optional: true);
+        var exitCode = await EDGE.Infrastructure.Printing.Services.Templates.R2TemplateSyncRunner.RunAsync(builder.Configuration, args);
+        Environment.ExitCode = exitCode;
+        return;
+    }
+
     // Use Serilog for application logging
     builder.Host.UseSerilog();
 
@@ -67,10 +76,11 @@ try
     // Forward client IP and protocol headers from reverse proxies (Cloudflare, NGINX, ALB)
     app.UseForwardedHeaders();
 
+    // Apply CORS before exception handling so even error responses and preflight OPTIONS requests include CORS headers
+    app.UseApiCors();
+
     // Use global exception handling middleware
     app.UseMiddleware<ExceptionHandlingMiddleware>();
-
-    app.UseApiCors();
 
     // Prevent browser HTTP disk/memory caching on dynamic API responses
     app.Use(async (context, next) =>

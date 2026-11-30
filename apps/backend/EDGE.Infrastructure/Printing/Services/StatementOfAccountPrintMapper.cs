@@ -38,17 +38,70 @@ public static class StatementOfAccountPrintMapper
 
         // 2. Basic Metadata & Payor
         model.AgencyName = "NATIONAL TELECOMMUNICATIONS COMMISSION";
+        model.RegionalOfficeName = !string.IsNullOrWhiteSpace(app?.Office)
+            ? app.Office.Trim()
+            : (!string.IsNullOrWhiteSpace(regionalSignatories?.OfficeName)
+                ? regionalSignatories.OfficeName.Trim()
+                : (!string.IsNullOrWhiteSpace(app?.Region?.Name) ? app.Region.Name.Trim() : null));
         model.Title = "Statement of Account";
 
-        var fallbackApplicantName = app?.ApplicationApplicants
-            .Select(aa => aa.Applicant)
-            .Where(a => a != null)
-            .Select(a => a?.CompanyDetail?.Name ?? (a?.ApplicantDetail != null ? $"{a.ApplicantDetail.FirstName} {a.ApplicantDetail.LastName}".Trim() : null))
-            .FirstOrDefault(n => !string.IsNullOrWhiteSpace(n));
+        var isBulkConsolidatedSoa = (app?.SubmissionMode == SubmissionMode.Bulk || (app?.ApplicationApplicants?.Count ?? 0) > 1)
+                                    && (soa == null || !soa.ApplicantId.HasValue);
+        var isPerApplicantSoa = soa?.ApplicantId.HasValue == true;
 
-        model.PayorName = !string.IsNullOrWhiteSpace(soa?.IssuedToName)
-            ? soa.IssuedToName
-            : (fallbackApplicantName ?? (app?.User != null ? $"{app.User.FirstName} {app.User.LastName}".Trim() : "Applicant"));
+        var companyName = app?.User?.CompanyDetail?.Name
+            ?? app?.ApplicationApplicants
+                .Select(aa => aa.Applicant?.CompanyDetail?.Name ?? aa.Applicant?.ApplicantDetail?.CompanyDetail?.Name)
+                .FirstOrDefault(n => !string.IsNullOrWhiteSpace(n));
+
+        var targetApplicantForSoa = isPerApplicantSoa
+            ? app?.ApplicationApplicants.Select(aa => aa.Applicant).FirstOrDefault(a => a != null && a.Id == soa!.ApplicantId!.Value)
+            : app?.ApplicationApplicants.Select(aa => aa.Applicant).FirstOrDefault(a => a != null);
+
+        var targetApplicantPersonalName = targetApplicantForSoa?.ApplicantDetail != null
+            ? string.Join(" ", new[]
+            {
+                targetApplicantForSoa.ApplicantDetail.FirstName,
+                targetApplicantForSoa.ApplicantDetail.MiddleName,
+                targetApplicantForSoa.ApplicantDetail.LastName,
+                targetApplicantForSoa.ApplicantDetail.Suffix
+            }.Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s!.Trim()))
+            : null;
+
+        var fallbackApplicantName = isBulkConsolidatedSoa && !string.IsNullOrWhiteSpace(companyName)
+            ? companyName!.Trim()
+            : (isPerApplicantSoa && !string.IsNullOrWhiteSpace(targetApplicantPersonalName)
+                ? targetApplicantPersonalName
+                : (targetApplicantForSoa?.CompanyDetail?.Name ?? targetApplicantPersonalName ?? companyName));
+
+        if (isBulkConsolidatedSoa && !string.IsNullOrWhiteSpace(companyName))
+        {
+            // For Bulk Consolidated SOA, ensure payor is the Company, not an individual applicant or representative
+            var issuedName = soa?.IssuedToName?.Trim();
+            var isPersonalOrRep = string.IsNullOrWhiteSpace(issuedName) ||
+                (app?.ApplicationApplicants.Any(aa =>
+                    aa.Applicant?.ApplicantDetail != null &&
+                    (string.Equals(issuedName, $"{aa.Applicant.ApplicantDetail.FirstName} {aa.Applicant.ApplicantDetail.LastName}".Trim(), StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(issuedName, string.Join(" ", new[] { aa.Applicant.ApplicantDetail.FirstName, aa.Applicant.ApplicantDetail.MiddleName, aa.Applicant.ApplicantDetail.LastName, aa.Applicant.ApplicantDetail.Suffix }.Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s!.Trim())), StringComparison.OrdinalIgnoreCase))) == true) ||
+                (app?.User != null && string.Equals(issuedName, $"{app.User.FirstName} {app.User.LastName}".Trim(), StringComparison.OrdinalIgnoreCase) && !string.Equals(issuedName, companyName.Trim(), StringComparison.OrdinalIgnoreCase));
+
+            model.PayorName = isPersonalOrRep ? companyName.Trim() : issuedName!;
+        }
+        else if (isPerApplicantSoa && !string.IsNullOrWhiteSpace(targetApplicantPersonalName))
+        {
+            // For By-Applicant SOA, ensure payor is the Individual Applicant, not the Company
+            var issuedName = soa?.IssuedToName?.Trim();
+            var isCompanyName = string.IsNullOrWhiteSpace(issuedName) ||
+                (!string.IsNullOrWhiteSpace(companyName) && string.Equals(issuedName, companyName.Trim(), StringComparison.OrdinalIgnoreCase));
+
+            model.PayorName = isCompanyName ? targetApplicantPersonalName : issuedName!;
+        }
+        else
+        {
+            model.PayorName = !string.IsNullOrWhiteSpace(soa?.IssuedToName)
+                ? soa.IssuedToName
+                : (fallbackApplicantName ?? (app?.User != null ? $"{app.User.FirstName} {app.User.LastName}".Trim() : "Applicant"));
+        }
 
         model.AccountNo = !string.IsNullOrWhiteSpace(soa?.SoaNumber)
             ? soa.SoaNumber
@@ -114,16 +167,17 @@ public static class StatementOfAccountPrintMapper
         model.IsEndorsedForPayment = !model.IsForAssessmentOnly;
 
         // 5. Particular Headers & Periods
-        var firstItemWithPeriod = soa?.LineItems.FirstOrDefault(li => li.PeriodOfCoverageStart.HasValue && li.PeriodOfCoverageEnd.HasValue);
+        var soaLineItems = soa?.LineItems ?? new List<SoaLineItem>();
+        var firstItemWithPeriod = soaLineItems.FirstOrDefault(li => li.PeriodOfCoverageStart.HasValue && li.PeriodOfCoverageEnd.HasValue);
         var particularNumber = ResolveParticularNumber(app);
         model.Particular1Header = !string.IsNullOrWhiteSpace(particularNumber) ? particularNumber : model.AccountNo;
         if (firstItemWithPeriod != null && firstItemWithPeriod.PeriodOfCoverageStart.HasValue && firstItemWithPeriod.PeriodOfCoverageEnd.HasValue)
         {
             model.Particular1PeriodCovered = $"{firstItemWithPeriod.PeriodOfCoverageStart.Value:MM/dd/yyyy} to {firstItemWithPeriod.PeriodOfCoverageEnd.Value:MM/dd/yyyy}";
         }
-        else if (soa?.LineItems.Any(li => li.ValidityYears > 0) == true)
+        else if (soaLineItems.Any(li => li.ValidityYears > 0))
         {
-            var maxYears = soa.LineItems.Max(li => li.ValidityYears);
+            var maxYears = soaLineItems.Max(li => li.ValidityYears);
             model.Particular1PeriodCovered = $"{creationDate:MM/dd/yyyy} to {creationDate.AddYears(maxYears):MM/dd/yyyy}";
         }
         else
@@ -131,18 +185,10 @@ public static class StatementOfAccountPrintMapper
             model.Particular1PeriodCovered = string.Empty;
         }
 
-        // 6. Line Items mapping to grid items
+        // 6. Line Items mapping to grid items: preserve ALL persisted SOA line items verbatim
+        // (never drop secondary SUR_SUF / custom rows so printed PDF items always reconcile with soa.TotalAmount)
         var lineItemsToMap = soa?.LineItems?
-            .GroupBy(li =>
-            {
-                var part = li.Particular ?? string.Empty;
-                var canonical = EDGE.Domain.Constants.FeeConstants.Codes.NormalizeCanonicalCode(li.ItemCode, part);
-                var isOthers = part.StartsWith("Others", StringComparison.OrdinalIgnoreCase);
-                return !isOthers && canonical != "FEE"
-                    ? canonical
-                    : $"{canonical}::{part}";
-            }, StringComparer.OrdinalIgnoreCase)
-            .Select(g => g.First())
+            .OrderBy(li => li.Id)
             .ToList();
         if ((lineItemsToMap == null || lineItemsToMap.Count == 0) && activeOp != null && activeOp.AmountDue > 0)
         {
@@ -183,9 +229,10 @@ public static class StatementOfAccountPrintMapper
                         (i.Description == "Others" || i.Description.StartsWith("Others", StringComparison.OrdinalIgnoreCase)));
                     if (othersItem != null && (othersItem.Particular1.Amount == null || othersItem.Particular1.Amount == 0))
                     {
-                        othersItem.Description = li.Particular.StartsWith("Others", StringComparison.OrdinalIgnoreCase)
-                            ? li.Particular
-                            : $"Others: {li.Particular}";
+                        var safeParticular = li.Particular ?? "Other Fee";
+                        othersItem.Description = safeParticular.StartsWith("Others", StringComparison.OrdinalIgnoreCase)
+                            ? safeParticular
+                            : $"Others: {safeParticular}";
                         othersItem.Code = !string.IsNullOrWhiteSpace(li.ItemCode) ? li.ItemCode : "4-02-01-990";
                         othersItem.Particular1.Fees = feeRate;
                         othersItem.Particular1.Amount = li.Amount;
@@ -196,8 +243,8 @@ public static class StatementOfAccountPrintMapper
                     {
                         model.Items.Add(new StatementOfAccountItem
                         {
-                            Code = li.ItemCode,
-                            Description = li.Particular,
+                            Code = li.ItemCode ?? string.Empty,
+                            Description = li.Particular ?? "Other Fee",
                             Category = SoaCategory.OtherApplication,
                             Particular1 = new StatementOfAccountFeeDetail
                             {
@@ -323,26 +370,26 @@ public static class StatementOfAccountPrintMapper
             var effectiveDate = activeOp?.PaidAt
                 ?? receipt?.IssuedAt
                 ?? receipts?.OrderByDescending(r => r.IssuedAt).Select(r => (DateTime?)r.IssuedAt).FirstOrDefault()
-                ?? activeOp?.Histories?.FirstOrDefault(h => h.Action.Contains("Verified") || h.Action.Contains("Paid"))?.Timestamp
-                ?? (activeOp?.CreatedAt != default ? activeOp?.CreatedAt : (app?.CreatedAt != default ? app?.CreatedAt : DateTime.UtcNow));
+                ?? activeOp?.Histories?.FirstOrDefault(h => h.Action != null && (h.Action.Contains("Verified") || h.Action.Contains("Paid")))?.Timestamp
+                ?? (activeOp != null && activeOp.CreatedAt != default ? activeOp.CreatedAt : (app != null && app.CreatedAt != default ? app.CreatedAt : DateTime.UtcNow));
 
-            var cashierStaff = activeOp?.Histories?.FirstOrDefault(h => h.Action.Contains("Verified") || h.Action.Contains("Paid"))?.StaffName
+            var cashierStaff = activeOp?.Histories?.FirstOrDefault(h => h.Action != null && (h.Action.Contains("Verified") || h.Action.Contains("Paid")))?.StaffName
                 ?? app?.Histories?.FirstOrDefault(h => h.StaffRole != null && h.StaffRole.Contains("Cashier", StringComparison.OrdinalIgnoreCase))?.StaffName
                 ?? (receipt?.IssuedByUser != null ? $"{receipt.IssuedByUser.FirstName} {receipt.IssuedByUser.LastName}".Trim() : null)
-                ?? (receipts?.FirstOrDefault(r => r.IssuedByUser != null)?.IssuedByUser != null ? $"{receipts.First(r => r.IssuedByUser != null).IssuedByUser!.FirstName} {receipts.First(r => r.IssuedByUser != null).IssuedByUser!.LastName}".Trim() : null)
+                ?? (receipts?.FirstOrDefault(r => r.IssuedByUser != null)?.IssuedByUser is { } firstCashierUser ? $"{firstCashierUser.FirstName} {firstCashierUser.LastName}".Trim() : null)
                 ?? "Cashier";
 
             model.OrNo = !string.IsNullOrWhiteSpace(effectiveOrNumber) ? effectiveOrNumber : "OR-RECORDED";
             model.OrAmount = $"P{effectiveAmount:N2}";
-            model.OrDate = effectiveDate?.ToString("MMMM dd, yyyy") ?? DateTime.UtcNow.ToString("MMMM dd, yyyy");
+            model.OrDate = effectiveDate.ToString("MMMM dd, yyyy");
             model.OrBy = cashierStaff;
         }
 
         // 8. Signatures: Prepared By (Evaluator) & Approved By (Chief of EOD / Regional Director)
         var allHistories = (app?.Histories ?? Enumerable.Empty<Domain.Entities.ApplicationHistory>())
-            .Select(h => new { h.StaffName, h.StaffRole, h.Action, ToStatus = (EDGE.Domain.Enums.ApplicationStatus?)h.ToStatus, h.Timestamp })
+            .Select(h => new { h.StaffName, h.StaffRole, h.Action, ToStatus = (EDGE.Domain.Enums.ApplicationStatus?)h.ToStatus, h.Timestamp, h.PerformedByUserId })
             .Concat((soa?.Histories ?? Enumerable.Empty<Domain.Entities.SoaHistory>())
-                .Select(h => new { h.StaffName, h.StaffRole, h.Action, ToStatus = (EDGE.Domain.Enums.ApplicationStatus?)null, h.Timestamp }))
+                .Select(h => new { h.StaffName, h.StaffRole, h.Action, ToStatus = (EDGE.Domain.Enums.ApplicationStatus?)null, h.Timestamp, h.PerformedByUserId }))
             .OrderByDescending(h => h.Timestamp)
             .ToList();
 
@@ -357,9 +404,16 @@ public static class StatementOfAccountPrintMapper
                                    h.Action.Contains("Assessment", StringComparison.OrdinalIgnoreCase))) &&
              (h.StaffRole == null || (!h.StaffRole.Contains("Accountant", StringComparison.OrdinalIgnoreCase) && !h.StaffRole.Contains("Cashier", StringComparison.OrdinalIgnoreCase)))));
 
+        var soaEvaluatorHistory = soa?.Histories?.FirstOrDefault(h => h.Action == "Created" || (h.StaffRole != null && h.StaffRole.Contains("Evaluator", StringComparison.OrdinalIgnoreCase)));
+        var opEvaluatorHistory = activeOp?.Histories?.FirstOrDefault(h => h.StaffRole != null && h.StaffRole.Contains("Evaluator", StringComparison.OrdinalIgnoreCase));
+
         var evaluatorName = evaluatorHistory?.StaffName
-            ?? soa?.Histories.FirstOrDefault(h => h.Action == "Created" || h.StaffRole.Contains("Evaluator"))?.StaffName
-            ?? activeOp?.Histories.FirstOrDefault(h => h.StaffRole.Contains("Evaluator"))?.StaffName;
+            ?? soaEvaluatorHistory?.StaffName
+            ?? opEvaluatorHistory?.StaffName;
+
+        model.PreparedByUserId = evaluatorHistory?.PerformedByUserId
+            ?? soaEvaluatorHistory?.PerformedByUserId
+            ?? opEvaluatorHistory?.PerformedByUserId;
 
         var fallbackRegionLabel = !string.IsNullOrWhiteSpace(app?.Region?.Code)
             ? $"NTC {app.Region.Code}"
@@ -396,20 +450,29 @@ public static class StatementOfAccountPrintMapper
         if (chiefOrDirectorHistory != null && !string.IsNullOrWhiteSpace(chiefOrDirectorHistory.StaffName))
         {
             model.ApprovedByName = chiefOrDirectorHistory.StaffName;
-            var isDirector = chiefOrDirectorHistory.StaffRole.Contains("Director", StringComparison.OrdinalIgnoreCase);
+            model.ApprovedByUserId = chiefOrDirectorHistory.PerformedByUserId;
+            var isDirector = chiefOrDirectorHistory.StaffRole != null &&
+                             chiefOrDirectorHistory.StaffRole.Contains("Director", StringComparison.OrdinalIgnoreCase);
             model.ApprovedByTitle = isDirector
                 ? $"Regional Director, {fallbackRegionLabel}"
                 : $"Chief, Enforcement & Operations Division, {fallbackRegionLabel}";
+            model.ApprovedBySignature = regionalSignatories?.GetResolvedApproverSignature();
         }
         else if (regionalSignatories != null)
         {
             model.ApprovedByName = regionalSignatories.GetResolvedApproverName(defaultFallback: "CHIEF, EOD");
             model.ApprovedByTitle = regionalSignatories.GetResolvedApproverTitle();
+            model.ApprovedBySignature = regionalSignatories.GetResolvedApproverSignature();
         }
         else
         {
             model.ApprovedByName = "CHIEF, EOD";
             model.ApprovedByTitle = $"Chief, Enforcement & Operations Division, {fallbackRegionLabel}";
+        }
+
+        if (!string.IsNullOrWhiteSpace(model.ApprovedBySignature))
+        {
+            model.ApprovedBySignatureBytes = AcroForm.SignatoryImageHelper.TryDecodeInlineSignatureBytes(model.ApprovedBySignature);
         }
 
         // 9. Remarks & Notes

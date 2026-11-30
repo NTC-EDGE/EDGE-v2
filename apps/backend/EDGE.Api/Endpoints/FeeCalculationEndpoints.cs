@@ -59,6 +59,13 @@ public static class FeeCalculationEndpoints
         DateTime? expirationDate,
         int? additionalServicesCount,
         int? noOfCopies,
+        int? noOfChannels,
+        decimal? bandwidthKHz,
+        string? spectrumAreaTier,
+        string? frequencyBand,
+        decimal? overrideAnnualSufRate,
+        bool? includeAmateurRocCoCollection,
+        string? paymentStage,
         IValidator<CalculateApplicationFeesQuery> validator,
         IMediator mediator)
     {
@@ -69,7 +76,14 @@ public static class FeeCalculationEndpoints
             NoOfUnits: noOfUnits,
             ExpirationDate: expirationDate,
             AdditionalServicesCount: additionalServicesCount,
-            NoOfCopies: noOfCopies
+            NoOfCopies: noOfCopies,
+            NoOfChannels: noOfChannels,
+            BandwidthKHz: bandwidthKHz,
+            SpectrumAreaTier: spectrumAreaTier,
+            FrequencyBand: frequencyBand,
+            OverrideAnnualSufRate: overrideAnnualSufRate,
+            IncludeAmateurRocCoCollection: includeAmateurRocCoCollection,
+            PaymentStage: paymentStage
         );
 
         var validationResult = await validator.ValidateAsync(query);

@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -6,16 +7,20 @@ using MediatR;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
 using EDGE.Application.Applications.Commands.CreateSoa;
 using EDGE.Application.Applications.Commands.ApproveSoa;
 using EDGE.Application.Applications.Commands.ReturnSoa;
 using EDGE.Application.Applications.Commands.UpdateSoaNumber;
 using EDGE.Application.Common.Interfaces;
+using EDGE.Application.Storage.Queries.GetFileDownload;
 using EDGE.Domain.Authorization;
 using EDGE.Domain.Entities;
 using EDGE.Domain.Enums;
 using EDGE.Infrastructure.Authorization;
+using EDGE.Infrastructure.Printing.Models;
 using EDGE.Infrastructure.Printing.Services;
+using EDGE.Infrastructure.Printing.Services.AcroForm;
 using EDGE.Api.Endpoints.Soas.DTOs;
 
 namespace EDGE.Api.Endpoints;
@@ -85,7 +90,15 @@ public static class SoaEndpoints
             request?.NoOfCopies,
             request?.Remarks,
             request?.SoaNoteId,
-            request?.SoaNumber);
+            request?.SoaNumber,
+            request?.NoOfChannels,
+            request?.BandwidthKHz,
+            request?.SpectrumAreaTier,
+            request?.FrequencyBand,
+            request?.OverrideAnnualSufRate,
+            request?.IncludeAmateurRocCoCollection,
+            request?.PaymentStage,
+            request?.ChargeDstPerDocument);
 
         var validationResult = await validator.ValidateAsync(command);
         if (!validationResult.IsValid)
@@ -176,7 +189,7 @@ public static class SoaEndpoints
         string? orNumber = null,
         Guid? soaId = null,
         Guid? applicantId = null,
-        bool download = false,
+        [FromQuery] bool? download = null,
         CancellationToken cancellationToken = default)
     {
         var app = await repository.GetByIdWithDetailsAsync(id, true, cancellationToken);
@@ -185,7 +198,13 @@ public static class SoaEndpoints
             return Results.NotFound(new { message = $"Application with ID '{id}' was not found." });
         }
 
-        var activeSoas = app.StatementsOfAccount.Where(s => !s.IsDeleted).OrderByDescending(s => s.CreatedAt).ToList();
+        var activeSoas = (app.StatementsOfAccount ?? Enumerable.Empty<StatementOfAccount>())
+            .Where(s => !s.IsDeleted)
+            .OrderByDescending(s => s.CreatedAt)
+            .ToList();
+        var activeOps = (app.OrdersOfPayment ?? Enumerable.Empty<OrderOfPayment>())
+            .Where(o => !o.IsDeleted)
+            .ToList();
         var soa = (soaId.HasValue && soaId.Value != Guid.Empty)
             ? activeSoas.FirstOrDefault(s => s.Id == soaId.Value)
             : (applicantId.HasValue && applicantId.Value != Guid.Empty)
@@ -193,14 +212,14 @@ public static class SoaEndpoints
                 : activeSoas.FirstOrDefault();
 
         // Prioritize paid Order of Payment linked to this SOA if one exists
-        var paidOp = app.OrdersOfPayment
+        var paidOp = activeOps
             .Where(o => soa == null || o.StatementOfAccountId == soa.Id)
             .OrderByDescending(o => o.PaidAt ?? o.CreatedAt)
             .FirstOrDefault(o => o.Status == OpStatus.Paid || !string.IsNullOrWhiteSpace(o.OfficialReceiptNumber));
 
         var op = paidOp
-            ?? (soa != null ? app.OrdersOfPayment.OrderByDescending(o => o.CreatedAt).FirstOrDefault(o => o.StatementOfAccountId == soa.Id) : null)
-            ?? app.OrdersOfPayment.OrderByDescending(o => o.CreatedAt).FirstOrDefault();
+            ?? (soa != null ? activeOps.OrderByDescending(o => o.CreatedAt).FirstOrDefault(o => o.StatementOfAccountId == soa.Id) : null)
+            ?? activeOps.OrderByDescending(o => o.CreatedAt).FirstOrDefault();
 
         // If no direct SOA found on application, check if linked via Order of Payment
         if (soa == null && op != null && op.StatementOfAccountId != Guid.Empty)
@@ -216,54 +235,77 @@ public static class SoaEndpoints
 
         List<OfficialReceipt> matchingReceipts = new();
         OfficialReceipt? receipt = null;
-        if (receiptRepository != null)
+        if (receiptRepository != null && app.TenantId != Guid.Empty)
         {
-            if (!string.IsNullOrWhiteSpace(orNumber))
+            try
             {
-                var cleanOr = orNumber.TrimStart('#').Trim();
-                receipt = await receiptRepository.GetByOrNumberAsync(app.TenantId, cleanOr, cancellationToken)
-                          ?? await receiptRepository.GetByOrNumberAsync(app.TenantId, orNumber.Trim(), cancellationToken);
-                if (receipt != null)
+                if (!string.IsNullOrWhiteSpace(orNumber))
                 {
-                    matchingReceipts.Add(receipt);
+                    var cleanOr = orNumber.TrimStart('#').Trim();
+                    receipt = await receiptRepository.GetByOrNumberAsync(app.TenantId, cleanOr, cancellationToken)
+                              ?? await receiptRepository.GetByOrNumberAsync(app.TenantId, orNumber.Trim(), cancellationToken);
+                    if (receipt != null)
+                    {
+                        matchingReceipts.Add(receipt);
+                    }
+                }
+
+                if (op != null)
+                {
+                    var opReceipts = await receiptRepository.GetByOrderOfPaymentIdAsync(op.Id, cancellationToken);
+                    if (opReceipts.Count > 0)
+                    {
+                        matchingReceipts.AddRange(opReceipts);
+                        receipt ??= opReceipts.OrderByDescending(r => r.IssuedAt).FirstOrDefault();
+                    }
+                }
+
+                var receipts = await receiptRepository.GetByTenantAsync(app.TenantId, cancellationToken: cancellationToken);
+                var appReceipts = receipts
+                    .Where(r => r.ApplicationId == app.Id || (op != null && r.OrderOfPaymentId == op.Id))
+                    .ToList();
+                if (appReceipts.Count > 0)
+                {
+                    matchingReceipts.AddRange(appReceipts);
+                    receipt ??= appReceipts.OrderByDescending(r => r.IssuedAt).FirstOrDefault();
                 }
             }
-
-            if (op != null)
+            catch
             {
-                var opReceipts = await receiptRepository.GetByOrderOfPaymentIdAsync(op.Id, cancellationToken);
-                if (opReceipts.Count > 0)
-                {
-                    matchingReceipts.AddRange(opReceipts);
-                    receipt ??= opReceipts.OrderByDescending(r => r.IssuedAt).FirstOrDefault();
-                }
-            }
-
-            var receipts = await receiptRepository.GetByTenantAsync(app.TenantId, cancellationToken: cancellationToken);
-            var appReceipts = receipts
-                .Where(r => r.ApplicationId == app.Id || (op != null && r.OrderOfPaymentId == op.Id))
-                .ToList();
-            if (appReceipts.Count > 0)
-            {
-                matchingReceipts.AddRange(appReceipts);
-                receipt ??= appReceipts.OrderByDescending(r => r.IssuedAt).FirstOrDefault();
+                // Keep printing SOA even if optional receipt enrichment fails
             }
         }
 
         SoaNote? tenantSoaNote = soa?.SoaNote;
-        if (tenantSoaNote == null && soa?.SoaNoteId.HasValue == true && soaNoteRepository != null)
+        try
         {
-            tenantSoaNote = await soaNoteRepository.GetByIdAsync(soa.SoaNoteId.Value, cancellationToken);
+            if (tenantSoaNote == null && soa?.SoaNoteId.HasValue == true && soaNoteRepository != null)
+            {
+                tenantSoaNote = await soaNoteRepository.GetByIdAsync(soa.SoaNoteId.Value, cancellationToken);
+            }
+
+            if (tenantSoaNote == null && soaNoteRepository != null && app.TenantId != Guid.Empty)
+            {
+                var tenantNotes = await soaNoteRepository.GetAllAsync(app.TenantId, cancellationToken);
+                tenantSoaNote = tenantNotes.FirstOrDefault(n => n.Code == "DEFAULT" || (n.Title != null && n.Title.Contains("Default", StringComparison.OrdinalIgnoreCase)))
+                                ?? tenantNotes.FirstOrDefault();
+            }
+        }
+        catch
+        {
+            // Keep printing SOA even if optional SOA note lookup fails
         }
 
-        if (tenantSoaNote == null && soaNoteRepository != null && app.TenantId != Guid.Empty)
+        EDGE.Application.Applications.Dtos.RegionalSignatoriesDto? regionalSignatories = null;
+        try
         {
-            var tenantNotes = await soaNoteRepository.GetAllAsync(app.TenantId, cancellationToken);
-            tenantSoaNote = tenantNotes.FirstOrDefault(n => n.Code == "DEFAULT" || (n.Title != null && n.Title.Contains("Default", StringComparison.OrdinalIgnoreCase)))
-                            ?? tenantNotes.FirstOrDefault();
+            regionalSignatories = await repository.GetRegionalSignatoriesAsync(app.TenantId, app.RegionId, cancellationToken);
+        }
+        catch
+        {
+            // Fallback to default regional signatories when lookup fails
         }
 
-        var regionalSignatories = await repository.GetRegionalSignatoriesAsync(app.TenantId, app.RegionId, cancellationToken);
         var printModel = StatementOfAccountPrintMapper.MapToPrintModel(
             soa: soa,
             app: app,
@@ -273,10 +315,11 @@ public static class SoaEndpoints
             overrideOrNumber: orNumber,
             receipts: matchingReceipts,
             tenantSoaNote: tenantSoaNote);
+        await PopulateSignatorySignaturesAsync(printModel, httpContext, cancellationToken);
         var pdfBytes = printingService.PrintStatementOfAccount(printModel);
-        var fileName = $"SOA_{printModel.AccountNo ?? id.ToString()}.pdf";
+        var fileName = SanitizePdfFileName($"SOA_{printModel.AccountNo ?? id.ToString()}.pdf");
 
-        if (download)
+        if (download == true)
         {
             return Results.File(pdfBytes, "application/pdf", fileName);
         }
@@ -293,7 +336,7 @@ public static class SoaEndpoints
         IOfficialReceiptRepository? receiptRepository = null,
         ISoaNoteRepository? soaNoteRepository = null,
         string? orNumber = null,
-        bool download = false,
+        [FromQuery] bool? download = null,
         CancellationToken cancellationToken = default)
     {
         var soa = await repository.GetSoaByIdAsync(soaId, cancellationToken);
@@ -375,16 +418,97 @@ public static class SoaEndpoints
             overrideOrNumber: orNumber,
             receipts: matchingReceipts,
             tenantSoaNote: tenantSoaNote);
+        await PopulateSignatorySignaturesAsync(printModel, httpContext, cancellationToken);
         var pdfBytes = printingService.PrintStatementOfAccount(printModel);
-        var fileName = $"SOA_{printModel.AccountNo ?? soaId.ToString()}.pdf";
+        var fileName = SanitizePdfFileName($"SOA_{printModel.AccountNo ?? soaId.ToString()}.pdf");
 
-        if (download)
+        if (download == true)
         {
             return Results.File(pdfBytes, "application/pdf", fileName);
         }
 
         httpContext.Response.Headers.ContentDisposition = $"inline; filename=\"{fileName}\"";
         return Results.File(pdfBytes, "application/pdf", enableRangeProcessing: true);
+    }
+
+    private static async Task PopulateSignatorySignaturesAsync(
+        StatementOfAccountModel model,
+        HttpContext? httpContext,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var services = httpContext?.RequestServices;
+            var userRepo = services?.GetService<IUserRepository>();
+            var mediator = services?.GetService<IMediator>();
+
+            if (model.PreparedBySignatureBytes == null)
+            {
+                if (string.IsNullOrWhiteSpace(model.PreparedBySignature) && model.PreparedByUserId.HasValue && userRepo != null)
+                {
+                    var prepUser = await userRepo.GetByIdAsync(model.PreparedByUserId.Value, cancellationToken);
+                    model.PreparedBySignature = prepUser?.ESignature;
+                }
+                model.PreparedBySignatureBytes = await ResolveSignatureImageBytesAsync(model.PreparedBySignature, mediator, cancellationToken);
+            }
+
+            if (model.ApprovedBySignatureBytes == null)
+            {
+                if (string.IsNullOrWhiteSpace(model.ApprovedBySignature) && model.ApprovedByUserId.HasValue && userRepo != null)
+                {
+                    var appUser = await userRepo.GetByIdAsync(model.ApprovedByUserId.Value, cancellationToken);
+                    model.ApprovedBySignature = appUser?.ESignature;
+                }
+                model.ApprovedBySignatureBytes = await ResolveSignatureImageBytesAsync(model.ApprovedBySignature, mediator, cancellationToken);
+            }
+        }
+        catch
+        {
+            // Never fail SOA PDF generation if optional signature lookup fails
+        }
+    }
+
+    private static async Task<byte[]?> ResolveSignatureImageBytesAsync(
+        string? rawSignature,
+        IMediator? mediator,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(rawSignature)) return null;
+
+        var inlineBytes = SignatoryImageHelper.TryDecodeInlineSignatureBytes(rawSignature);
+        if (inlineBytes != null) return inlineBytes;
+
+        if (mediator != null && Guid.TryParse(rawSignature.Trim(), out var fileId) && fileId != Guid.Empty)
+        {
+            try
+            {
+                var fileRes = await mediator.Send(new GetFileDownloadQuery(fileId, Guid.Empty), cancellationToken);
+                if (fileRes.Succeeded && fileRes.Data?.FileStream != null)
+                {
+                    using var stream = fileRes.Data.FileStream;
+                    using var ms = new MemoryStream();
+                    await stream.CopyToAsync(ms, cancellationToken);
+                    var bytes = ms.ToArray();
+                    return SignatoryImageHelper.IsSupportedRasterImage(bytes) ? bytes : null;
+                }
+            }
+            catch
+            {
+                // Ignore storage errors for optional signature image
+            }
+        }
+
+        return null;
+    }
+
+    private static string SanitizePdfFileName(string rawName)
+    {
+        if (string.IsNullOrWhiteSpace(rawName)) return "SOA.pdf";
+        var safeChars = rawName
+            .Select(ch => char.IsLetterOrDigit(ch) || ch == '-' || ch == '_' || ch == '.' ? ch : '_')
+            .ToArray();
+        var cleaned = new string(safeChars).Trim('_');
+        return string.IsNullOrWhiteSpace(cleaned) ? "SOA.pdf" : cleaned;
     }
 }
 

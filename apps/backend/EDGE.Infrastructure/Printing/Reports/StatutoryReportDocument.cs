@@ -25,23 +25,42 @@ public partial class StatutoryReportDocument : IDocument
 
         foreach (var r in _model.OfficialReceipts)
         {
-            _receiptById[r.Id] = r;
-            if (!string.IsNullOrWhiteSpace(r.OfficialReceiptNumber))
+            IndexReceipt(r);
+        }
+
+        foreach (var r in _model.YtdOfficialReceipts)
+        {
+            if (!_receiptById.ContainsKey(r.Id))
             {
-                _receiptByOrNo[r.OfficialReceiptNumber.Trim()] = r;
+                IndexReceipt(r);
             }
-            var appId = r.ApplicationId ?? r.OrderOfPayment?.ApplicationId;
-            if (appId.HasValue && appId.Value != Guid.Empty)
+        }
+    }
+
+    private void IndexReceipt(OfficialReceipt r)
+    {
+        _receiptById[r.Id] = r;
+        if (!string.IsNullOrWhiteSpace(r.OfficialReceiptNumber))
+        {
+            _receiptByOrNo[r.OfficialReceiptNumber.Trim()] = r;
+        }
+        var appId = r.ApplicationId ?? r.OrderOfPayment?.ApplicationId;
+        if (appId.HasValue && appId.Value != Guid.Empty)
+        {
+            if (!_receiptsByAppId.TryGetValue(appId.Value, out var list))
             {
-                if (!_receiptsByAppId.TryGetValue(appId.Value, out var list))
-                {
-                    list = new List<OfficialReceipt>();
-                    _receiptsByAppId[appId.Value] = list;
-                }
+                list = new List<OfficialReceipt>();
+                _receiptsByAppId[appId.Value] = list;
+            }
+            if (!list.Contains(r))
+            {
                 list.Add(r);
             }
         }
     }
+
+    private bool IsNtcSheetFormat =>
+        string.Equals(_model.Format, "ntc-sheet", StringComparison.OrdinalIgnoreCase);
 
     public DocumentMetadata GetMetadata() => new DocumentMetadata
     {
@@ -91,11 +110,20 @@ public partial class StatutoryReportDocument : IDocument
                         .FontSize(7f).FontFamily(Fonts.TimesNewRoman);
                     c.Item().AlignCenter().Text("NATIONAL TELECOMMUNICATIONS COMMISSION")
                         .FontSize(10f).FontFamily(Fonts.TimesNewRoman).Bold();
-                    c.Item().AlignCenter().Text(_model.TenantName.ToUpperInvariant())
-                        .FontSize(8.5f).FontFamily(Fonts.Arial).Bold().FontColor("#0F172A");
+                    if (!string.IsNullOrWhiteSpace(_model.TenantName))
+                    {
+                        c.Item().AlignCenter().Text(_model.TenantName.ToUpperInvariant())
+                            .FontSize(8.5f).FontFamily(Fonts.Arial).Bold().FontColor("#0F172A");
+                    }
+                    if (!string.IsNullOrWhiteSpace(_model.RegionalOfficeAddress))
+                    {
+                        c.Item().AlignCenter().Text(_model.RegionalOfficeAddress)
+                            .FontSize(6.5f).FontFamily(Fonts.Arial).FontColor("#475569");
+                    }
                     c.Item().PaddingTop(2).AlignCenter().Text(_model.Title.ToUpperInvariant())
                         .FontSize(9.5f).FontFamily(Fonts.Arial).Bold().FontColor("#1E3A8A");
-                    c.Item().AlignCenter().Text($"PERIOD COVERED: {_model.Period.ToUpperInvariant()}   •   FORM CODE: {_model.Code}")
+                    var formatBadge = IsNtcSheetFormat ? "   •   FORMAT: NTC SHEET" : string.Empty;
+                    c.Item().AlignCenter().Text($"PERIOD COVERED: {_model.Period.ToUpperInvariant()}   •   FORM CODE: {_model.Code}{formatBadge}")
                         .FontSize(7f).FontFamily(Fonts.Arial).Bold().FontColor("#334155");
                 });
 
@@ -122,6 +150,10 @@ public partial class StatutoryReportDocument : IDocument
                     {
                         t.Span($"  |  Filter: {_model.SecondaryFilter}").Bold().FontSize(6.8f);
                     }
+                    if (!string.IsNullOrWhiteSpace(_model.ServiceTypeFilter) && !string.Equals(_model.ServiceTypeFilter, "all", StringComparison.OrdinalIgnoreCase))
+                    {
+                        t.Span($"  |  Service Type: {_model.ServiceTypeFilter}").Bold().FontSize(6.8f);
+                    }
                     if (!string.IsNullOrWhiteSpace(_model.FieldOfficeFilter) && !string.Equals(_model.FieldOfficeFilter, "all", StringComparison.OrdinalIgnoreCase))
                     {
                         t.Span($"  |  Field Office (Monitoring): {_model.FieldOfficeFilter}").Bold().FontSize(6.8f);
@@ -133,9 +165,10 @@ public partial class StatutoryReportDocument : IDocument
 
     private void ComposeOfficialFooter(IContainer container)
     {
+        var footerActor = ResolvePreparedByCurrentOfficer("Authorized Regional Officer").Name;
         container.PaddingTop(4).BorderTop(0.5f).BorderColor("#CBD5E1").Row(row =>
         {
-            row.RelativeItem().Text($"NTC EDGE Official Statutory Document • {_model.Code} • Generated {_model.GeneratedAt:yyyy-MM-dd HH:mm} UTC by {_model.GeneratedBy}")
+            row.RelativeItem().Text($"NTC EDGE Official Statutory Document • {_model.Code} • Generated {_model.GeneratedAt:yyyy-MM-dd HH:mm} UTC by {footerActor}")
                 .FontSize(6.5f).FontColor(Colors.Grey.Darken2);
 
             row.AutoItem().Text(t =>
@@ -151,6 +184,39 @@ public partial class StatutoryReportDocument : IDocument
 
     private void ComposeReportBody(IContainer container)
     {
+        if (IsNtcSheetFormat)
+        {
+            switch (_model.Code)
+            {
+                case "NTC-MIS-OPS":
+                    ComposeMisLicensingNtcSheet(container);
+                    return;
+                case "NTC-COA-APP26-M":
+                    ComposeRcdAppendix26NtcSheet(container);
+                    return;
+                case "NTC-COA-APP26-D":
+                    ComposeDailyCollectionNtcSheet(container);
+                    return;
+                case "NTC-BIR-DST-01":
+                    ComposeBirDstDailySeriesNtcSheet(container);
+                    return;
+                case "NTC-BTR-INC-01":
+                    ComposeBtrIncomeNtcSheet(container);
+                    return;
+                case "NTC-APP-SUM-EVAL":
+                case "NTC-APP-SUM-SVC":
+                case "NTC-APP-SUM-ENT":
+                    ComposeApplicationSummaryNtcSheet(container);
+                    return;
+                case "NTC-APP-VOL-01":
+                    ComposeApplicationVolumeNtcSheet(container);
+                    return;
+                case "NTC-EXAM-MST-01":
+                    ComposeExamMasterlistRoomSheet(container);
+                    return;
+            }
+        }
+
         switch (_model.Code)
         {
             case "NTC-MIS-OPS":

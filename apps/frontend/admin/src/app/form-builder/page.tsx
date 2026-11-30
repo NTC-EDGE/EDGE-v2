@@ -1,10 +1,13 @@
 "use client";
 
-import React, { useState, useEffect, useRef, Suspense } from "react";
+import React, { useState, useEffect, useRef, useMemo, Suspense } from "react";
 import { Loader2 } from "lucide-react";
 import { FormSchema, ServiceVariantToolbarItem } from "@/components/form-builder/types";
 import { ServiceItem } from "@/services/catalogService";
-import { resolveFieldForVariant } from "@/components/form-builder/utils/variantConditionUtils";
+import {
+  extractSavedFieldIds,
+  resolveFieldForVariant,
+} from "@/components/form-builder/utils/variantConditionUtils";
 import { ToastMessage } from "@/components/ui/toast-notification";
 import { useFormBuilderCatalogAndList } from "@/components/form-builder/page/useFormBuilderCatalogAndList";
 import { useFormPersistenceAndLifecycle } from "@/components/form-builder/page/useFormPersistenceAndLifecycle";
@@ -136,6 +139,12 @@ function FormBuilderContent() {
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
   }, [view, isDirty]);
 
+  const savedFieldIds = useMemo(
+    () => extractSavedFieldIds(originalFormRef.current),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [activeForm, isDirty]
+  );
+
   const rawSelectedField = activeForm?.fields.find((f) => f.id === selectedFieldId) ?? null;
   const selectedField = rawSelectedField
     ? activeForm?.serviceVariantId
@@ -148,6 +157,7 @@ function FormBuilderContent() {
       <FormBuilderWorkspaceView
         activeForm={activeForm}
         masterBaseForm={masterBaseForm}
+        savedFieldIds={savedFieldIds}
         isLoadingWorkspace={isLoadingWorkspace}
         selectedField={selectedField}
         selectedFieldId={selectedFieldId}
@@ -174,7 +184,7 @@ function FormBuilderContent() {
         onLinkedServicesChanged={(svcs) => void lifecycle.handleLinkedServicesChanged(svcs)}
         onCloseToast={() => setToast(null)}
         onBackToList={() => saveNav.handleBackToList(isDirty)}
-        onSelectField={setSelectedFieldId}
+        onSelectField={fieldActions.handleSelectField}
         onSetLeftPanelOpen={setIsLeftPanelOpen}
         onSetRightPanelOpen={setIsRightPanelOpen}
         onSetVariantEditMode={setIsVariantEditMode}
@@ -188,10 +198,26 @@ function FormBuilderContent() {
         onSetPreviewForm={setPreviewForm}
         onUpdateForm={fieldActions.handleUpdateForm}
         onAddField={fieldActions.handleAddField}
+        onAddRepeatableSection={fieldActions.handleAddRepeatableSection}
         onReorderFields={fieldActions.handleReorderFields}
         onDuplicateField={fieldActions.handleDuplicateField}
         onDeleteField={fieldActions.handleDeleteField}
+        onForceDeleteField={(id) => fieldActions.handleDeleteField(id, true)}
         onUpdateField={fieldActions.handleUpdateField}
+        onConvertFieldType={fieldActions.handleConvertFieldType}
+        onEnableRepeatableSection={fieldActions.handleEnableRepeatableSection}
+        onConvertSectionToRepeater={fieldActions.handleConvertSectionToRepeater}
+        onUnpackRepeater={fieldActions.handleUnpackRepeater}
+        optionBranchActions={{
+          onAddFieldForOption: fieldActions.handleAddFieldForOption,
+          onAddSectionForOption: fieldActions.handleAddSectionForOption,
+          onAddFieldInsideSection: fieldActions.handleAddFieldInsideSection,
+          onLinkExistingItemToOption: fieldActions.handleLinkExistingItemToOption,
+          onUnlinkItemFromOption: fieldActions.handleUnlinkItemFromOption,
+          onDeleteBranchItem: fieldActions.handleDeleteField,
+          onRenameOptionCascade: fieldActions.handleRenameOptionCascade,
+          onDeleteOptionWithBranches: fieldActions.handleDeleteOptionWithBranches,
+        }}
         onSwitchVersion={(id) => void saveNav.handleSwitchVersion(id, isDirty)}
         onSetActiveCurrent={() => saveNav.handleSetActiveCurrent(isDirty)}
         onDuplicateForm={lifecycle.handleDuplicateForm}

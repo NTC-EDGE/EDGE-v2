@@ -104,10 +104,18 @@ public class SubmitPaymentCommandHandler : IRequestHandler<SubmitPaymentCommand,
                 .OrderByDescending(s => s.CreatedAt)
                 .FirstOrDefault();
 
-            var amountDue = request.AmountPaid ?? latestSoa?.TotalAmount ?? 0m;
-            if (amountDue <= 0 && latestSoa != null && latestSoa.LineItems != null)
+            var amountDue = latestSoa?.TotalAmount ?? 0m;
+            if (amountDue <= 0m && latestSoa?.LineItems != null)
             {
-                amountDue = latestSoa.LineItems.Sum(li => li.Amount);
+                amountDue = Math.Round(latestSoa.LineItems.Sum(li => li.Amount), 2, MidpointRounding.AwayFromZero);
+            }
+            if (amountDue <= 0m && request.AmountPaid.HasValue && request.AmountPaid.Value > 0m)
+            {
+                amountDue = Math.Round(request.AmountPaid.Value, 2, MidpointRounding.AwayFromZero);
+            }
+            if (amountDue <= 0m)
+            {
+                return ApiResponse<bool>.Fail("Cannot submit payment: no billed Statement of Account or Order of Payment amount was found for this application.");
             }
 
             op = new OrderOfPayment
@@ -118,8 +126,9 @@ public class SubmitPaymentCommandHandler : IRequestHandler<SubmitPaymentCommand,
                 OpNumber = _numberingSeriesService != null
                     ? await _numberingSeriesService.GenerateOpNumberAsync(app.TenantId, cancellationToken)
                     : $"OP-{DateTime.UtcNow:yyyy}-{Guid.NewGuid().ToString()[..6].ToUpper()}",
-                AmountDue = amountDue > 0 ? amountDue : 1000.00m,
-                AmountReceived = request.AmountPaid ?? (amountDue > 0 ? amountDue : 1000.00m),
+                AmountDue = amountDue,
+                // AmountReceived MUST remain 0m until Cashier verifies payment and issues an Official Receipt
+                AmountReceived = 0m,
                 Status = OpStatus.Billed,
                 PaymentMethod = request.PaymentMethod,
                 CreatedAt = DateTime.UtcNow
@@ -132,15 +141,12 @@ public class SubmitPaymentCommandHandler : IRequestHandler<SubmitPaymentCommand,
         var prevOpStatus = op.Status;
         op.Status = OpStatus.Processing;
         op.PaymentMethod = request.PaymentMethod;
-        
-        if (request.AmountPaid.HasValue && request.AmountPaid.Value > 0)
-        {
-            op.AmountReceived = request.AmountPaid.Value;
-        }
-        else
-        {
-            op.AmountReceived = op.AmountDue;
-        }
+
+        // Do NOT overwrite op.AmountReceived on unverified client payment submission!
+        // op.AmountReceived tracks strictly Cashier-verified / Official-Receipt-backed funds.
+        var declaredAmount = request.AmountPaid.HasValue && request.AmountPaid.Value > 0m
+            ? Math.Round(request.AmountPaid.Value, 2, MidpointRounding.AwayFromZero)
+            : op.AmountDue;
 
         if (request.PaymentMethod == PaymentMethod.Check)
         {
@@ -186,8 +192,8 @@ public class SubmitPaymentCommandHandler : IRequestHandler<SubmitPaymentCommand,
             : $"Check #: {op.CheckNumber ?? request.ReferenceNumber ?? "N/A"}";
 
         var paymentSummary = request.PaymentMethod == PaymentMethod.Check
-            ? $"Payment submitted via Check ({checkDetailStr})."
-            : $"Payment submitted via {request.PaymentMethod}. Ref: {request.ReferenceNumber ?? "N/A"}.";
+            ? $"Payment submitted via Check ({checkDetailStr}). Declared Amount: PHP {declaredAmount:N2}."
+            : $"Payment submitted via {request.PaymentMethod}. Ref: {request.ReferenceNumber ?? "N/A"}. Declared Amount: PHP {declaredAmount:N2}.";
 
         if (!string.IsNullOrWhiteSpace(request.Remarks))
         {

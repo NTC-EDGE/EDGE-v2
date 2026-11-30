@@ -24,8 +24,8 @@ public static class DependencyInjection
     {
         services.AddSignalR(hubOptions =>
         {
-            hubOptions.MaximumReceiveMessageSize = 64 * 1024; // 64 KB max WebSocket frame payload
-            hubOptions.MaximumParallelInvocationsPerClient = 2;
+            hubOptions.MaximumReceiveMessageSize = 128 * 1024; // 128 KB max WebSocket frame payload for multi-track SDP
+            hubOptions.MaximumParallelInvocationsPerClient = 10;
             hubOptions.ClientTimeoutInterval = TimeSpan.FromSeconds(60);
             hubOptions.KeepAliveInterval = TimeSpan.FromSeconds(15);
         });
@@ -134,16 +134,20 @@ public static class DependencyInjection
         services.AddScoped<IRegionalConfigurationService, RegionalConfigurationService>();
         services.AddScoped<INumberingSeriesService, NumberingSeriesService>();
         services.AddScoped<IEmailService, SmtpEmailService>();
-        services.AddScoped<IApplicationEmailNotificationService, ApplicationEmailNotificationService>();
+        services.AddScoped<ApplicationEmailNotificationService>();
+        services.AddScoped<IApplicationEmailNotificationService, QueuedApplicationEmailNotificationService>();
 
         // Register Printing & PDF Rendering Services
         services.AddSingleton<IPdfTemplateProvider, CloudflareR2PdfTemplateProvider>();
         services.AddSingleton<IImageOverlayRenderer, ImageFieldRenderer>();
         services.AddSingleton<IPdfLibraryInitializer, ITextLibraryInitializer>();
+        services.AddSingleton<IPdfLibraryInitializer, PdfSharpFontLibraryInitializer>();
+        services.AddSingleton<PdfFieldRenderer>();
         services.AddSingleton<IPdfRenderer, OverlayPdfRenderer>();
         services.AddSingleton<IPdfRenderer, FillablePdfRenderer>();
         services.AddSingleton<IPdfRendererFactory, PdfRendererFactory>();
         services.AddSingleton<IFormPrintingService, FormPrintingService>();
+        services.AddSingleton<IStatutoryReportPdfGenerator, StatutoryReportPdfGenerator>();
         services.AddSingleton<IPdfFormFillerService, PdfFormFillerService>();
 
         // Register Clerk Client

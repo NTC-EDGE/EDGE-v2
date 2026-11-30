@@ -1,4 +1,4 @@
-import { apiClient } from '../apiClient';
+import { apiClient, HEAVY_API_TIMEOUT_MS } from '../apiClient';
 import { safeAsync } from '../utils/safeAsync';
 import {
   ApiResponse,
@@ -189,6 +189,13 @@ export const applicationService = {
       expirationDate?: string;
       additionalServicesCount?: number;
       noOfCopies?: number;
+      noOfChannels?: number;
+      bandwidthKHz?: number;
+      spectrumAreaTier?: string;
+      frequencyBand?: string;
+      overrideAnnualSufRate?: number;
+      includeAmateurRocCoCollection?: boolean;
+      paymentStage?: string;
     }
   ) {
     return safeAsync(async () => {
@@ -204,7 +211,8 @@ export const applicationService = {
     return safeAsync(async () => {
       const response = await apiClient.post(
         `/api/v2/applications/${applicationId}/soas`,
-        body ?? {}
+        body ?? {},
+        { timeout: HEAVY_API_TIMEOUT_MS }
       );
       return response.data;
     });
@@ -214,7 +222,8 @@ export const applicationService = {
     return safeAsync(async () => {
       const response = await apiClient.patch(
         `/api/v2/soas/${soaOrApplicationId}/approve`,
-        { remarks, applicationId: soaOrApplicationId, opNumber }
+        { remarks, applicationId: soaOrApplicationId, opNumber },
+        { timeout: HEAVY_API_TIMEOUT_MS }
       );
       return response.data;
     });
@@ -230,11 +239,21 @@ export const applicationService = {
     });
   },
 
-  async updateOpNumber(opId: string, opNumber: string, remarks?: string) {
+  async updateOpNumber(
+    opId: string,
+    opNumber: string,
+    remarks?: string,
+    options?: { applicationId?: string; statementOfAccountId?: string }
+  ) {
     return safeAsync(async () => {
       const response = await apiClient.patch<ApiResponse<string>>(
         `/api/v2/ops/${opId}/number`,
-        { opNumber, remarks }
+        {
+          opNumber,
+          remarks,
+          applicationId: options?.applicationId,
+          statementOfAccountId: options?.statementOfAccountId,
+        }
       );
       return response.data;
     });
@@ -254,7 +273,8 @@ export const applicationService = {
     return safeAsync(async () => {
       const response = await apiClient.patch(
         `/api/v2/ops/${opId}/verify-payment`,
-        body
+        body,
+        { timeout: HEAVY_API_TIMEOUT_MS }
       );
       return response.data;
     });
@@ -331,7 +351,8 @@ export const applicationService = {
     return safeAsync(async () => {
       const response = await apiClient.post<ApiResponse<IssuedDocumentDetailDto>>(
         `/api/v2/applications/${id}/issue`,
-        body
+        body,
+        { timeout: HEAVY_API_TIMEOUT_MS }
       );
       return response.data;
     });
@@ -350,7 +371,8 @@ export const applicationService = {
     return safeAsync(async () => {
       const response = await apiClient.post<ApiResponse<boolean>>(
         `/api/v2/applications/${id}/submit-payment`,
-        body
+        body,
+        { timeout: HEAVY_API_TIMEOUT_MS }
       );
       return response.data;
     });
@@ -361,7 +383,7 @@ export const applicationService = {
     orNumber?: string,
     options?: { soaId?: string; applicantId?: string }
   ): string {
-    const base = typeof apiClient.defaults.baseURL === 'string' ? apiClient.defaults.baseURL : '';
+    const base = typeof apiClient.defaults.baseURL === 'string' ? apiClient.defaults.baseURL.trim().replace(/\/+$/, '') : '';
     const params = new URLSearchParams();
     if (typeof orNumber === 'string' && orNumber.trim().length > 0) params.set('orNumber', orNumber.trim());
     if (options?.soaId) params.set('soaId', options.soaId);
@@ -375,7 +397,7 @@ export const applicationService = {
     orNumber?: string,
     options?: { soaId?: string; applicantId?: string }
   ): string {
-    const base = typeof apiClient.defaults.baseURL === 'string' ? apiClient.defaults.baseURL : '';
+    const base = typeof apiClient.defaults.baseURL === 'string' ? apiClient.defaults.baseURL.trim().replace(/\/+$/, '') : '';
     const params = new URLSearchParams();
     params.set('download', 'true');
     if (typeof orNumber === 'string' && orNumber.trim().length > 0) params.set('orNumber', orNumber.trim());
@@ -389,7 +411,7 @@ export const applicationService = {
     orNumber?: string,
     options?: { opId?: string; soaId?: string; applicantId?: string }
   ): string {
-    const base = typeof apiClient.defaults.baseURL === 'string' ? apiClient.defaults.baseURL : '';
+    const base = typeof apiClient.defaults.baseURL === 'string' ? apiClient.defaults.baseURL.trim().replace(/\/+$/, '') : '';
     const params = new URLSearchParams();
     if (typeof orNumber === 'string' && orNumber.trim().length > 0) params.set('orNumber', orNumber.trim());
     if (options?.opId) params.set('opId', options.opId);
@@ -404,7 +426,7 @@ export const applicationService = {
     orNumber?: string,
     options?: { opId?: string; soaId?: string; applicantId?: string }
   ): string {
-    const base = typeof apiClient.defaults.baseURL === 'string' ? apiClient.defaults.baseURL : '';
+    const base = typeof apiClient.defaults.baseURL === 'string' ? apiClient.defaults.baseURL.trim().replace(/\/+$/, '') : '';
     const params = new URLSearchParams();
     params.set('download', 'true');
     if (typeof orNumber === 'string' && orNumber.trim().length > 0) params.set('orNumber', orNumber.trim());
@@ -427,7 +449,7 @@ export const applicationService = {
       const qs = params.toString();
       const response = await apiClient.get<Blob>(
         `/api/v2/applications/${applicationId}/soa/print${qs ? `?${qs}` : ''}`,
-        { responseType: 'blob' }
+        { responseType: 'blob', timeout: HEAVY_API_TIMEOUT_MS }
       );
       return response.data;
     });
@@ -446,7 +468,7 @@ export const applicationService = {
       if (options?.applicantId) params.set('applicantId', options.applicantId);
       const response = await apiClient.get<Blob>(
         `/api/v2/applications/${applicationId}/soa/print?${params.toString()}`,
-        { responseType: 'blob' }
+        { responseType: 'blob', timeout: HEAVY_API_TIMEOUT_MS }
       );
       return response.data;
     });
@@ -466,7 +488,7 @@ export const applicationService = {
       const qs = params.toString();
       const response = await apiClient.get<Blob>(
         `/api/v2/applications/${applicationId}/op/print${qs ? `?${qs}` : ''}`,
-        { responseType: 'blob' }
+        { responseType: 'blob', timeout: HEAVY_API_TIMEOUT_MS }
       );
       return response.data;
     });
@@ -486,7 +508,7 @@ export const applicationService = {
       if (options?.applicantId) params.set('applicantId', options.applicantId);
       const response = await apiClient.get<Blob>(
         `/api/v2/applications/${applicationId}/op/print?${params.toString()}`,
-        { responseType: 'blob' }
+        { responseType: 'blob', timeout: HEAVY_API_TIMEOUT_MS }
       );
       return response.data;
     });
@@ -499,7 +521,7 @@ export const applicationService = {
     payorName?: string,
     issueDate?: string
   ): string {
-    const base = typeof apiClient.defaults.baseURL === 'string' ? apiClient.defaults.baseURL : '';
+    const base = typeof apiClient.defaults.baseURL === 'string' ? apiClient.defaults.baseURL.trim().replace(/\/+$/, '') : '';
     const params = new URLSearchParams();
     if (orNumber) params.append('orNumber', orNumber);
     if (template) params.append('template', template);
@@ -516,7 +538,7 @@ export const applicationService = {
     payorName?: string,
     issueDate?: string
   ): string {
-    const base = typeof apiClient.defaults.baseURL === 'string' ? apiClient.defaults.baseURL : '';
+    const base = typeof apiClient.defaults.baseURL === 'string' ? apiClient.defaults.baseURL.trim().replace(/\/+$/, '') : '';
     const params = new URLSearchParams();
     params.append('download', 'true');
     if (orNumber) params.append('orNumber', orNumber);
@@ -544,6 +566,7 @@ export const applicationService = {
             ...(issueDate ? { issueDate } : {}),
           },
           responseType: 'blob',
+          timeout: HEAVY_API_TIMEOUT_MS,
         }
       );
       return response.data;
@@ -561,6 +584,7 @@ export const applicationService = {
             ...(template ? { template } : {}),
           },
           responseType: 'blob',
+          timeout: HEAVY_API_TIMEOUT_MS,
         }
       );
       return response.data;
@@ -568,13 +592,13 @@ export const applicationService = {
   },
 
   getIssuedDocumentPrintUrl(applicationId: string, applicantId?: string): string {
-    const base = typeof apiClient.defaults.baseURL === 'string' ? apiClient.defaults.baseURL : '';
+    const base = typeof apiClient.defaults.baseURL === 'string' ? apiClient.defaults.baseURL.trim().replace(/\/+$/, '') : '';
     const query = applicantId ? `?applicantId=${encodeURIComponent(applicantId)}` : '';
     return `${base}/api/v2/applications/${applicationId}/issued-document/print${query}`;
   },
 
   getIssuedDocumentDownloadUrl(applicationId: string, applicantId?: string): string {
-    const base = typeof apiClient.defaults.baseURL === 'string' ? apiClient.defaults.baseURL : '';
+    const base = typeof apiClient.defaults.baseURL === 'string' ? apiClient.defaults.baseURL.trim().replace(/\/+$/, '') : '';
     const query = applicantId ? `&applicantId=${encodeURIComponent(applicantId)}` : '';
     return `${base}/api/v2/applications/${applicationId}/issued-document/print?download=true${query}`;
   },
@@ -596,6 +620,7 @@ export const applicationService = {
         {
           params,
           responseType: 'blob',
+          timeout: HEAVY_API_TIMEOUT_MS,
         }
       );
       return response.data;
@@ -619,37 +644,48 @@ export const applicationService = {
         {
           params,
           responseType: 'blob',
+          timeout: HEAVY_API_TIMEOUT_MS,
         }
       );
       return response.data;
     });
   },
 
-  getApplicationFormPrintUrl(applicationId: string): string {
-    const base = typeof apiClient.defaults.baseURL === 'string' ? apiClient.defaults.baseURL : '';
-    return `${base}/api/v2/applications/${applicationId}/form/print`;
+  getApplicationFormPrintUrl(applicationId: string, applicantId?: string): string {
+    const base = typeof apiClient.defaults.baseURL === 'string' ? apiClient.defaults.baseURL.trim().replace(/\/+$/, '') : '';
+    const query = applicantId ? `?applicantId=${encodeURIComponent(applicantId)}` : '';
+    return `${base}/api/v2/applications/${applicationId}/form/print${query}`;
   },
 
-  getApplicationFormDownloadUrl(applicationId: string): string {
-    const base = typeof apiClient.defaults.baseURL === 'string' ? apiClient.defaults.baseURL : '';
-    return `${base}/api/v2/applications/${applicationId}/form/print?download=true`;
+  getApplicationFormDownloadUrl(applicationId: string, applicantId?: string): string {
+    const base = typeof apiClient.defaults.baseURL === 'string' ? apiClient.defaults.baseURL.trim().replace(/\/+$/, '') : '';
+    const query = applicantId ? `&applicantId=${encodeURIComponent(applicantId)}` : '';
+    return `${base}/api/v2/applications/${applicationId}/form/print?download=true${query}`;
   },
 
-  async previewApplicationFormPdf(applicationId: string) {
+  async previewApplicationFormPdf(applicationId: string, applicantId?: string) {
     return safeAsync(async () => {
       const response = await apiClient.get<Blob>(
         `/api/v2/applications/${applicationId}/form/print`,
-        { responseType: 'blob' }
+        {
+          params: applicantId ? { applicantId } : undefined,
+          responseType: 'blob',
+          timeout: HEAVY_API_TIMEOUT_MS,
+        }
       );
       return response.data;
     });
   },
 
-  async downloadApplicationFormPdf(applicationId: string) {
+  async downloadApplicationFormPdf(applicationId: string, applicantId?: string) {
     return safeAsync(async () => {
       const response = await apiClient.get<Blob>(
         `/api/v2/applications/${applicationId}/form/print?download=true`,
-        { responseType: 'blob' }
+        {
+          params: applicantId ? { applicantId } : undefined,
+          responseType: 'blob',
+          timeout: HEAVY_API_TIMEOUT_MS,
+        }
       );
       return response.data;
     });

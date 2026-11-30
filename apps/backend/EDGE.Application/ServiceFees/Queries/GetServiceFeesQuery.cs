@@ -30,23 +30,18 @@ public class GetServiceFeesQueryHandler : IRequestHandler<GetServiceFeesQuery, P
 
     public async Task<PaginatedApiResponse<ServiceFeeGroupDto>> Handle(GetServiceFeesQuery request, CancellationToken cancellationToken)
     {
-        var serviceFees = await _serviceFeeRepository.GetAllAsync(
+        int pageNumber = request.PageNumber is > 0 ? request.PageNumber.Value : 1;
+        int pageSize = request.PageSize is > 0 ? request.PageSize.Value : 10;
+
+        var (serviceFees, totalGroupCount) = await _serviceFeeRepository.GetPagedByServiceAsync(
             request.ServiceId,
             request.FeeId,
             request.ActiveOnly,
+            request.SearchTerm,
+            pageNumber,
+            pageSize,
             cancellationToken
         );
-
-        if (!string.IsNullOrWhiteSpace(request.SearchTerm))
-        {
-            var search = request.SearchTerm.ToLower();
-            serviceFees = serviceFees.Where(sf => 
-                (sf.Service != null && sf.Service.Name != null && sf.Service.Name.ToLower().Contains(search)) || 
-                (sf.Service != null && sf.Service.Code != null && sf.Service.Code.ToLower().Contains(search)) || 
-                (sf.Fee != null && sf.Fee.Code != null && sf.Fee.Code.ToLower().Contains(search)) || 
-                (sf.Fee != null && sf.Fee.Name != null && sf.Fee.Name.ToLower().Contains(search))
-            ).ToList();
-        }
 
         var allDtos = serviceFees.Select(sf => new ServiceFeeDto(
             sf.Id,
@@ -72,13 +67,6 @@ public class GetServiceFeesQueryHandler : IRequestHandler<GetServiceFeesQuery, P
             ))
             .ToList();
 
-        int totalCount = groups.Count;
-        int pageNumber = request.PageNumber ?? 1;
-        int pageSize = request.PageSize ?? 10;
-        if (pageSize <= 0) pageSize = 1;
-
-        var paginatedGroups = groups.Skip((pageNumber - 1) * pageSize).Take(pageSize).ToList();
-
-        return new PaginatedApiResponse<ServiceFeeGroupDto>(paginatedGroups, pageNumber, pageSize, totalCount);
+        return new PaginatedApiResponse<ServiceFeeGroupDto>(groups, pageNumber, pageSize, totalGroupCount);
     }
 }

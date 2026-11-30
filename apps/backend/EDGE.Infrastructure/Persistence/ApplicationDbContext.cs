@@ -351,6 +351,7 @@ public class ApplicationDbContext : DbContext, IUnitOfWork
         modelBuilder.Entity<FormSection>(entity =>
         {
             entity.HasIndex(e => new { e.FormId, e.Key }).IsUnique();
+            entity.Property(e => e.MetadataJson).HasColumnType("text").IsRequired(false);
             entity.HasOne(e => e.Form)
                   .WithMany(f => f.Sections)
                   .HasForeignKey(e => e.FormId)

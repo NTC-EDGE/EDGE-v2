@@ -1,4 +1,4 @@
-import { apiClient } from '../apiClient';
+import { apiClient, HEAVY_API_TIMEOUT_MS } from '../apiClient';
 import { safeAsync } from '../utils/safeAsync';
 import { ReturnTargetDto } from '../types';
 
@@ -432,13 +432,13 @@ export const receiptService = {
   },
 
   getReceiptPrintUrl: (id: string, template?: 'portrait' | 'landscape') => {
-    const base = typeof apiClient.defaults.baseURL === 'string' ? apiClient.defaults.baseURL : '';
+    const base = typeof apiClient.defaults.baseURL === 'string' ? apiClient.defaults.baseURL.trim().replace(/\/+$/, '') : '';
     const tmplParam = template ? `template=${encodeURIComponent(template)}` : '';
     return `${base}/api/v2/receipts/${id}/print${tmplParam ? `?${tmplParam}` : ''}`;
   },
 
   getReceiptDownloadUrl: (id: string, template?: 'portrait' | 'landscape') => {
-    const base = typeof apiClient.defaults.baseURL === 'string' ? apiClient.defaults.baseURL : '';
+    const base = typeof apiClient.defaults.baseURL === 'string' ? apiClient.defaults.baseURL.trim().replace(/\/+$/, '') : '';
     const tmplParam = template ? `&template=${encodeURIComponent(template)}` : '';
     return `${base}/api/v2/receipts/${id}/print?download=true${tmplParam}`;
   },
@@ -450,6 +450,7 @@ export const receiptService = {
         {
           params: template ? { template } : undefined,
           responseType: 'blob',
+          timeout: HEAVY_API_TIMEOUT_MS,
         }
       );
       return response.data;
@@ -463,6 +464,7 @@ export const receiptService = {
         {
           params: { download: true, ...(template ? { template } : {}) },
           responseType: 'blob',
+          timeout: HEAVY_API_TIMEOUT_MS,
         }
       );
       return response.data;

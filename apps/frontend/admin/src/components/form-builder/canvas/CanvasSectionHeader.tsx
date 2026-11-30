@@ -6,16 +6,21 @@ import {
   ChevronRight,
   GripVertical,
   FolderKanban,
-  Pencil,
   Copy,
   Trash2,
   Lock,
   ShieldCheck,
+  Repeat,
+  EyeOff,
+  GitBranch,
 } from "lucide-react";
+import { FormField } from "../types";
+import { parseFieldCondition } from "../utils/fieldParsers";
 import { SectionGroup } from "./useCanvasSections";
 
 export function CanvasSectionHeader({
   group,
+  allFields = [],
   isCollapsed,
   isSectionSelected,
   isReadOnly,
@@ -26,9 +31,11 @@ export function CanvasSectionHeader({
   onDuplicateField,
   onRequestDeleteSection,
   onLockedDeleteSection,
+  onConvertSectionToRepeater,
   onFieldDragStart,
 }: {
   group: SectionGroup;
+  allFields?: FormField[];
   isCollapsed: boolean;
   isSectionSelected: boolean;
   isReadOnly: boolean;
@@ -44,10 +51,20 @@ export function CanvasSectionHeader({
     contractRequired?: boolean;
   }) => void;
   onLockedDeleteSection?: (sectionId: string) => void;
+  onConvertSectionToRepeater?: (sectionHeaderId: string) => void;
   onFieldDragStart: (e: React.DragEvent<HTMLDivElement>, fieldId: string) => void;
 }) {
   const sectionId = group.headerField ? group.headerField.id : "default-section";
   const isContractRequired = Boolean(group.headerField?.contractRequired);
+  const accessMode = group.headerField?.accessPolicy?.mode;
+  const repeatConfig = group.headerField?.repeatConfig;
+  const isRepeatableSection = Boolean(repeatConfig?.enabled);
+  const sectionCond =
+    group.headerField?.condition ??
+    (group.headerField?.visibilityCondition
+      ? parseFieldCondition(group.headerField.visibilityCondition)
+      : undefined);
+  const sectionDeps = sectionCond?.fieldDependencies ?? [];
 
   return (
     <div
@@ -55,8 +72,9 @@ export function CanvasSectionHeader({
       onDragStart={(e) => {
         if (!isReadOnly && group.headerField) onFieldDragStart(e, group.headerField.id);
       }}
-      onClick={() => {
-        if (group.headerField) onSelectField(group.headerField.id);
+      onClick={(e) => {
+        e.stopPropagation();
+        onSelectField(sectionId);
       }}
       className={`px-5 py-4 flex items-center justify-between border-b transition-colors cursor-pointer select-none ${
         isSectionSelected
@@ -91,6 +109,15 @@ export function CanvasSectionHeader({
         <span className="text-[10px] font-semibold px-2.5 py-0.5 rounded-full bg-slate-200/70 dark:bg-slate-700/60 text-slate-600 dark:text-slate-300 font-mono shrink-0">
           {group.childFields.length} {group.childFields.length === 1 ? "field" : "fields"}
         </span>
+        {isRepeatableSection && (
+          <span
+            className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-700 shrink-0"
+            title={`Repeatable section (${repeatConfig?.minInstances ?? 1}–${repeatConfig?.maxInstances ?? 20} entries)`}
+          >
+            <Repeat className="w-3 h-3" />
+            Repeatable
+          </span>
+        )}
         {isContractRequired && (
           <span
             className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-800 shrink-0"
@@ -100,6 +127,39 @@ export function CanvasSectionHeader({
             Contract Linked
           </span>
         )}
+        {accessMode === "client_readonly" && (
+          <span
+            className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-200 border border-amber-300 dark:border-amber-700 shrink-0"
+            title="Visible but disabled on Client; editable by NTC Evaluator"
+          >
+            <Lock className="w-3 h-3" />
+            Client Disabled · Evaluator
+          </span>
+        )}
+        {accessMode === "evaluator_only" && (
+          <span
+            className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-violet-100 dark:bg-violet-950/70 text-violet-800 dark:text-violet-200 border border-violet-300 dark:border-violet-700 shrink-0"
+            title="Hidden on Client portal; visible & editable by NTC Evaluator only"
+          >
+            <EyeOff className="w-3 h-3" />
+            Evaluator Only
+          </span>
+        )}
+        {sectionDeps.map((dep, depIdx) => {
+          const parentField = allFields.find((f) => f.id === dep.fieldId);
+          const pLabel = parentField?.label || dep.fieldId;
+          const valSuffix = dep.value ? ` = "${dep.value}"` : ` (${dep.operator})`;
+          return (
+            <span
+              key={`sec-dep-${depIdx}`}
+              className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-200 border border-amber-300 dark:border-amber-700 shrink-0 max-w-[260px] truncate"
+              title={`Section shown only when "${pLabel}"${valSuffix}`}
+            >
+              <GitBranch className="w-3 h-3 shrink-0" />
+              <span className="truncate">When {pLabel}{valSuffix}</span>
+            </span>
+          );
+        })}
         {isCollapsed && (
           <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 font-medium border border-amber-300 dark:border-amber-700 shrink-0">
             Minimized
@@ -109,31 +169,39 @@ export function CanvasSectionHeader({
 
       {!isReadOnly && (
         <div className="flex items-center gap-1 shrink-0">
+          {onConvertSectionToRepeater && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onConvertSectionToRepeater(sectionId);
+              }}
+              className={`p-1.5 rounded-lg transition-colors ${
+                isRepeatableSection
+                  ? "text-emerald-600 bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/50"
+                  : "text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-900/30"
+              }`}
+              title={
+                isRepeatableSection
+                  ? `Repeatable section active — click to configure`
+                  : `Convert "${group.title}" to a Repeatable Section`
+              }
+            >
+              <Repeat className="w-3.5 h-3.5" />
+            </button>
+          )}
           {group.headerField && (
-            <>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (group.headerField) onSelectField(group.headerField.id);
-                }}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-900/30 transition-colors"
-                title="Configure section properties"
-              >
-                <Pencil className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (group.headerField) onDuplicateField(group.headerField.id);
-                }}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-sky-600 hover:bg-sky-50 dark:hover:bg-sky-900/30 transition-colors"
-                title="Duplicate section and all fields"
-              >
-                <Copy className="w-3.5 h-3.5" />
-              </button>
-            </>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (group.headerField) onDuplicateField(group.headerField.id);
+              }}
+              className="p-1.5 rounded-lg text-slate-400 hover:text-sky-600 hover:bg-sky-50 dark:hover:bg-sky-900/30 transition-colors"
+              title="Duplicate section and all fields"
+            >
+              <Copy className="w-3.5 h-3.5" />
+            </button>
           )}
           <button
             type="button"

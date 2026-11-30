@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
-import { View, Text } from "react-native";
+import { View, Text, TouchableOpacity } from "react-native";
+import { COLORS } from "@edge/ui";
 import { DynamicFormField } from "./dynamic-form/DynamicFormField";
 import { DynamicFormRendererProps, FormSectionDto, FieldDto } from "./dynamic-form/dynamicFormTypes";
 import {
@@ -7,6 +8,17 @@ import {
   parseValidationRulesMetadata,
   evaluateVisibilityCondition,
   isFieldRowVisible,
+  isSectionVisibleForRole,
+  resolveEffectiveFieldPolicy,
+  extractSectionAccessPolicy,
+  extractSectionRepeatConfig,
+  getRepeatableSectionInstanceCount,
+  getFieldInstanceValue,
+  setFieldInstanceValue,
+  appendSectionInstance,
+  removeSectionInstance,
+  buildInstanceEvaluationValues,
+  collectHiddenDependentFields,
   resolveFieldForContext,
   resolveSectionTitleForContext,
   FormEvaluationContext,
@@ -208,7 +220,13 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
   const renderFieldInstance = (
     field: FieldDto,
     fIdx: number,
-    section: FormSectionDto
+    section: FormSectionDto,
+    instanceCtx?: {
+      index: number;
+      totalCount: number;
+      instanceValues: Record<string, string>;
+      instanceEvalContext: FormEvaluationContext;
+    }
   ) => {
     const rawTargetId = field.fieldId || field.id || `field-${fIdx}`;
     const fIdLower = rawTargetId.toLowerCase();
@@ -300,16 +318,18 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
       rawType === "checkboxgroup" ||
       rawType.includes("checkbox") ||
       labelLower.includes("declare");
+    const isRadio =
+      !isCheckbox &&
+      (rawType === "radio" || rawType === "radio_group" || rawType.includes("radio"));
     const isDropdown =
-      rawType === "dropdown" ||
-      rawType === "select" ||
-      rawType === "radio" ||
-      rawType.includes("dropdown") ||
-      rawType.includes("select") ||
-      rawType.includes("radio") ||
-      (parsedFieldOptions.length > 0 && !isCheckbox) ||
-      isDetailsServiceField ||
-      isPermitTypeField;
+      !isRadio &&
+      (rawType === "dropdown" ||
+        rawType === "select" ||
+        rawType.includes("dropdown") ||
+        rawType.includes("select") ||
+        (parsedFieldOptions.length > 0 && !isCheckbox) ||
+        isDetailsServiceField ||
+        isPermitTypeField);
     const isDate = rawType === "date" || labelLower.includes("date");
     const isNumber =
       rawType === "number" ||
@@ -329,6 +349,7 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
       isRepeaterField ||
       isSignature ||
       isCheckbox ||
+      isRadio ||
       isBsdField ||
       isVasRegField ||
       isIntendedUseField ||
@@ -354,18 +375,40 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
         ? 12
         : defaultSpan;
 
-    let val =
+    const activeValues = instanceCtx ? instanceCtx.instanceValues : values;
+    const activeEvalContext = instanceCtx ? instanceCtx.instanceEvalContext : evaluationContext;
+    const rawStoredVal =
       (values && values[rawTargetId]) ||
       (values && values[fIdLower]) ||
       (values && field.id && (values[field.id] || values[field.id.toLowerCase()])) ||
       (values && field.fieldId && (values[field.fieldId] || values[field.fieldId.toLowerCase()])) ||
       (values && field.label && (values[field.label] || values[labelLower])) ||
-      (isOthersSpecificationField ? values?.["others_specification"] || "" : "") ||
-      (isIncidentOthersField ? values?.["incident_others_specify"] || "" : "") ||
       "";
+    let val = instanceCtx
+      ? getFieldInstanceValue(rawStoredVal, instanceCtx.index)
+      : rawStoredVal ||
+        (isOthersSpecificationField ? values?.["others_specification"] || "" : "") ||
+        (isIncidentOthersField ? values?.["incident_others_specify"] || "" : "") ||
+        "";
     if (isActionRequestedField && isBlockingOrUnblocking && !val) {
       val = isUnblocking ? "UNBLOCK GSM Handset" : "BLOCK GSM Handset";
     }
+
+    const emitValueChange = (fId: string, fLbl: string, newValue: string) => {
+      if (instanceCtx) {
+        const storedForField =
+          values?.[fId] ?? values?.[fId.toLowerCase()] ?? values?.[fLbl] ?? "";
+        const encoded = setFieldInstanceValue(
+          storedForField,
+          instanceCtx.index,
+          newValue,
+          instanceCtx.totalCount
+        );
+        onChange(fId, fLbl, encoded);
+        return;
+      }
+      onChange(fId, fLbl, newValue);
+    };
 
     let dropdownOptions: Array<{ label: string; value: string }> = [];
     if (parsedFieldOptions.length > 0) {
@@ -375,10 +418,10 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
       dropdownOptions = dynamicPermitServices.length > 0 ? dynamicPermitServices : PERMIT_DETAILS_SERVICE_OPTIONS;
     } else if (isPermitTypeField) {
       const currentDetailsService =
-        values?.["detailsService"] ||
-        values?.["details_service"] ||
-        values?.["DetailsService"] ||
-        values?.["fd000000-0000-0000-0000-000000000244"] ||
+        activeValues?.["detailsService"] ||
+        activeValues?.["details_service"] ||
+        activeValues?.["DetailsService"] ||
+        activeValues?.["fd000000-0000-0000-0000-000000000244"] ||
         (dynamicPermitServices.length > 0 ? dynamicPermitServices[0]?.value : undefined) ||
         PERMIT_DETAILS_SERVICE_OPTIONS[0]?.value ||
         "Permits in AMateur";
@@ -401,7 +444,9 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
       dropdownOptions = fallbackNatures.map((n) => ({ label: n, value: n }));
     }
 
-    const isFieldRequired = field.isRequired ?? false;
+    const effectivePolicy = resolveEffectiveFieldPolicy(field, section, activeEvalContext, "client");
+    const isFieldRequired = effectivePolicy.required;
+    const isFieldDisabled = effectivePolicy.disabled || (isActionRequestedField && isBlockingOrUnblocking);
 
     const isAmateurPurchaseParticulars =
       (flags.isAmateurPurchasePossessVariant || flags.isAmateurPurchaseVariant) &&
@@ -452,12 +497,16 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
 
     return (
       <DynamicFormField
-        key={rawTargetId}
+        key={instanceCtx ? `${rawTargetId}__inst_${instanceCtx.index}` : rawTargetId}
         field={field}
         targetId={rawTargetId}
+        instanceFieldKey={instanceCtx ? `${rawTargetId}__inst_${instanceCtx.index}` : undefined}
         val={val}
-        disabled={isActionRequestedField && isBlockingOrUnblocking}
+        disabled={isFieldDisabled}
+        isEvaluatorManaged={effectivePolicy.isEvaluatorManaged}
+        disabledNotice={effectivePolicy.disabledNotice}
         err={
+          (instanceCtx ? errors?.[`${rawTargetId}__inst_${instanceCtx.index}`] : undefined) ||
           errors?.[rawTargetId] ||
           errors?.[field.label] ||
           (field.id !== undefined ? errors?.[field.id] : undefined) ||
@@ -485,6 +534,7 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
         onOthersSpecifyChange={(text) => onChange("others_specification", "If Others, Please Specify", text)}
         isSignature={isSignature}
         isCheckbox={isCheckbox}
+        isRadio={isRadio}
         isDropdown={isDropdown}
         isDate={isDate}
         isNumber={isNumber}
@@ -501,28 +551,56 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
         customRepeaterColumns={customRepeaterColumns}
         customAddButtonLabel={customAddButtonLabel}
         onChange={(fId, fLbl, newValue) => {
-          onChange(fId, fLbl, newValue);
-          if (isOthersSpecificationField && fId !== "others_specification") {
+          emitValueChange(fId, fLbl, newValue);
+          if (!instanceCtx && isOthersSpecificationField && fId !== "others_specification") {
             onChange("others_specification", fLbl, newValue);
           }
-          if (isIncidentOthersField && fId !== "incident_others_specify") {
+          if (!instanceCtx && isIncidentOthersField && fId !== "incident_others_specify") {
             onChange("incident_others_specify", fLbl, newValue);
+          }
+          if (isCheckbox || isRadio || isDropdown) {
+            const nextVals: Record<string, string> = { ...activeValues, [fId]: newValue, [fLbl]: newValue };
+            const scopeSections = instanceCtx ? [section] : sections;
+            const staleFields = collectHiddenDependentFields(scopeSections, fId, nextVals, activeEvalContext);
+            for (const stale of staleFields) {
+              emitValueChange(stale.fieldId, stale.label, "");
+            }
           }
         }}
         onStructuredNameChange={onStructuredNameChange}
         onDropdownChange={(v) => {
+          const clearStaleDependents = () => {
+            const nextVals: Record<string, string> = {
+              ...activeValues,
+              [rawTargetId]: v,
+              [field.label]: v,
+            };
+            const scopeSections = instanceCtx ? [section] : sections;
+            const staleFields = collectHiddenDependentFields(
+              scopeSections,
+              rawTargetId,
+              nextVals,
+              activeEvalContext
+            );
+            for (const stale of staleFields) {
+              emitValueChange(stale.fieldId, stale.label, "");
+            }
+          };
           if (isDetailsServiceField) {
-            onChange(rawTargetId, field.label, v);
+            emitValueChange(rawTargetId, field.label, v);
             const availableTypes = getTypesForService(v);
             const firstType = availableTypes[0]?.value || "";
             onChange("targetPermitType", "Type", firstType);
+            clearStaleDependents();
             return;
           }
           if (isPermitTypeField) {
-            onChange(rawTargetId, field.label, v);
+            emitValueChange(rawTargetId, field.label, v);
+            clearStaleDependents();
             return;
           }
-          onChange(rawTargetId, field.label, v);
+          emitValueChange(rawTargetId, field.label, v);
+          clearStaleDependents();
           if (isIncidentTypeField && v !== "Others") {
             onChange("incident_others_specify", "Please specify", "");
             onChange("fd000000-0000-0000-0000-000000000338", "Please specify", "");
@@ -613,8 +691,10 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
       "municipality",
       "barangay",
       "street",
-      "unit",
-      "building",
+      "unit no",
+      "unit number",
+      "building name",
+      "bldg",
       "address",
       "zip",
       "postal",
@@ -633,38 +713,172 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
     const t = (sec.title || "").trim().toLowerCase();
     if (hideSections.includes(k) || hideSections.includes(t)) return false;
 
+    if (!isSectionVisibleForRole(sec, evaluationContext, "client")) {
+      return false;
+    }
+
     if (isPersonalInfoSection(sec)) {
-      const hasCustomFields = (sec.fields || []).some(
-        (f) => !isStandardPersonalProfileField(f) && isFieldRowVisible(f, sec, evaluationContext)
-      );
+      const hasCustomFields = (sec.fields || []).some((f) => {
+        if (isStandardPersonalProfileField(f)) return false;
+        const resolved = resolveFieldForContext(f, evaluationContext);
+        return resolveEffectiveFieldPolicy(resolved, sec, evaluationContext, "client").visible;
+      });
       if (!hasCustomFields) {
         return false;
       }
     }
 
-    return evaluateVisibilityCondition(sec.visibilityCondition, evaluationContext);
+    return true;
   });
 
   return (
     <View style={styles.container}>
       {visibleSections.map((section, sIdx) => {
         const isPersonalSec = isPersonalInfoSection(section);
+        const sectionPolicy = extractSectionAccessPolicy(section);
+        const repeatCfg = extractSectionRepeatConfig(section);
         const rawFields = (section.fields || []).filter(
           (f) => !isPersonalSec || !isStandardPersonalProfileField(f)
         );
-        const candidateFields = rawFields
-          .filter((f) => isFieldRowVisible(f, section, evaluationContext))
-          .map((f) => resolveFieldForContext(f, evaluationContext));
 
-        // Deduplicate fields in the same section sharing the same normalized label & type (keep the latest/variant-forked entry)
-        const dedupedByLabel = new Map<string, FieldDto>();
+        // True Repeatable Form Section: renders N full numbered section cards with independent values!
+        if (repeatCfg?.enabled) {
+          const minInst = Math.max(1, repeatCfg.minInstances ?? 1);
+          const maxInst = Math.max(minInst, repeatCfg.maxInstances ?? 20);
+          const instanceCount = getRepeatableSectionInstanceCount(section, values, minInst);
+          const sectionDisplayNum = sIdx + 1;
+          const displaySectionTitle = resolveSectionTitleForContext(section, evaluationContext);
+          const addButtonLabel = repeatCfg.addButtonLabel?.trim() || `Add New ${displaySectionTitle}`;
+
+          const handleAddInstance = () => {
+            if (instanceCount >= maxInst) return;
+            for (const rawField of rawFields) {
+              const fid = rawField.fieldId || rawField.id || "";
+              if (!fid) continue;
+              const existingRaw = values?.[fid] ?? values?.[fid.toLowerCase()] ?? values?.[rawField.label] ?? "";
+              onChange(fid, rawField.label, appendSectionInstance(existingRaw, instanceCount));
+            }
+          };
+
+          const handleRemoveInstance = (removeIdx: number) => {
+            if (instanceCount <= minInst) return;
+            for (const rawField of rawFields) {
+              const fid = rawField.fieldId || rawField.id || "";
+              if (!fid) continue;
+              const existingRaw = values?.[fid] ?? values?.[fid.toLowerCase()] ?? values?.[rawField.label] ?? "";
+              onChange(fid, rawField.label, removeSectionInstance(existingRaw, removeIdx, instanceCount));
+            }
+          };
+
+          return (
+            <View key={section.id || section.key || `section-${sIdx}`} style={{ gap: 16 }}>
+              {Array.from({ length: instanceCount }, (_, instIdx) => {
+                const instValues = buildInstanceEvaluationValues(section, values, instIdx);
+                const instEvalCtx: FormEvaluationContext = {
+                  ...evaluationContext,
+                  formValues: instValues,
+                };
+                const instCandidates = rawFields
+                  .map((f) => resolveFieldForContext(f, instEvalCtx))
+                  .filter((f) => resolveEffectiveFieldPolicy(f, section, instEvalCtx, "client").visible);
+
+                const dedupedInst = new Map<string, FieldDto>();
+                instCandidates.forEach((f, idx) => {
+                  const fid = (f.fieldId || f.id || "").trim().toLowerCase();
+                  dedupedInst.set(fid.length > 0 ? fid : `idx-${idx}`, f);
+                });
+                const visibleInstFields = Array.from(dedupedInst.values());
+
+                const clonedSectionTitle = `${displaySectionTitle} #${instIdx + 1}`;
+
+                return (
+                  <View
+                    key={`${section.id || section.key || sIdx}-inst-${instIdx}`}
+                    style={styles.sectionCard}
+                  >
+                    <View style={styles.sectionHeaderRow}>
+                      <View style={styles.sectionTitleRow}>
+                        <View style={styles.iconCircle}>
+                          <Text style={styles.iconCircleText}>
+                            {instanceCount > 1 ? `${sectionDisplayNum}.${instIdx + 1}` : sectionDisplayNum}
+                          </Text>
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
+                            <Text style={styles.sectionTitle}>{clonedSectionTitle}</Text>
+                            {instanceCount > minInst && sectionPolicy?.mode !== "client_readonly" ? (
+                              <TouchableOpacity
+                                onPress={() => handleRemoveInstance(instIdx)}
+                                activeOpacity={0.75}
+                                style={{
+                                  paddingHorizontal: 10,
+                                  paddingVertical: 5,
+                                  borderRadius: 8,
+                                  backgroundColor: "#FEF2F2",
+                                  borderWidth: 1,
+                                  borderColor: "#FECACA",
+                                }}
+                              >
+                                <Text style={{ fontSize: 11.5, fontWeight: "700", color: "#DC2626" }}>
+                                  Remove
+                                </Text>
+                              </TouchableOpacity>
+                            ) : null}
+                          </View>
+                          {section.description ? (
+                            <Text style={styles.sectionBadgeText}>{section.description}</Text>
+                          ) : null}
+                        </View>
+                      </View>
+                    </View>
+
+                    <FormGrid>
+                      {visibleInstFields.map((field, fIdx) =>
+                        renderFieldInstance(field, fIdx, section, {
+                          index: instIdx,
+                          totalCount: instanceCount,
+                          instanceValues: instValues,
+                          instanceEvalContext: instEvalCtx,
+                        })
+                      )}
+                    </FormGrid>
+                  </View>
+                );
+              })}
+
+              {instanceCount < maxInst && sectionPolicy?.mode !== "client_readonly" ? (
+                <TouchableOpacity
+                  onPress={handleAddInstance}
+                  activeOpacity={0.8}
+                  style={{
+                    alignSelf: "flex-start",
+                    paddingHorizontal: 16,
+                    paddingVertical: 11,
+                    borderRadius: 10,
+                    backgroundColor: COLORS.brand.primary,
+                  }}
+                >
+                  <Text style={{ fontSize: 13.5, fontWeight: "700", color: "#FFFFFF" }}>
+                    + {addButtonLabel}
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          );
+        }
+
+        const candidateFields = rawFields
+          .map((f) => resolveFieldForContext(f, evaluationContext))
+          .filter((f) => resolveEffectiveFieldPolicy(f, section, evaluationContext, "client").visible);
+
+        // Deduplicate strictly by FieldId so distinct admin-created fields sharing a label/type are never dropped
+        const dedupedById = new Map<string, FieldDto>();
         candidateFields.forEach((f, idx) => {
-          const lblKey = (f.label || "").trim().toLowerCase();
-          const typeKey = (f.fieldType || f.type || "text").trim().toLowerCase();
-          const mapKey = lblKey.length > 0 ? `${lblKey}::${typeKey}` : `idx-${idx}`;
-          dedupedByLabel.set(mapKey, f);
+          const fid = (f.fieldId || f.id || "").trim().toLowerCase();
+          const mapKey = fid.length > 0 ? fid : `idx-${idx}`;
+          dedupedById.set(mapKey, f);
         });
-        const visibleFields = Array.from(dedupedByLabel.values());
+        const visibleFields = Array.from(dedupedById.values());
 
         if (visibleFields.length === 0) {
           // If all fields in this section are conditionally hidden for the current variant, hide the section
@@ -716,7 +930,16 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
                   <Text style={styles.iconCircleText}>{sectionDisplayNum}</Text>
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.sectionTitle}>{displaySectionTitle}</Text>
+                  <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+                    <Text style={styles.sectionTitle}>{displaySectionTitle}</Text>
+                    {sectionPolicy?.mode === "client_readonly" && (
+                      <View style={{ backgroundColor: "#EFF6FF", borderWidth: 1, borderColor: "#BFDBFE", borderRadius: 6, paddingHorizontal: 8, paddingVertical: 2 }}>
+                        <Text style={{ fontSize: 10.5, fontWeight: "700", color: "#1D4ED8" }}>
+                          FOR NTC OFFICIAL USE · EVALUATOR ONLY
+                        </Text>
+                      </View>
+                    )}
+                  </View>
                   {displaySectionDesc ? (
                     <Text style={styles.sectionBadgeText}>{displaySectionDesc}</Text>
                   ) : null}

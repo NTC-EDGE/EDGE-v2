@@ -2,9 +2,16 @@
 
 import React from "react";
 import { Trash2, ChevronUp, ChevronDown } from "lucide-react";
-import { RepeaterColumn } from "../types";
+import { FieldAccessMode, RepeaterColumn } from "../types";
 import { generateId } from "../utils";
 import { inputClass, parseRepeaterColType } from "./FieldEditorPrimitives";
+
+function parseAccessModeValue(val: string): FieldAccessMode {
+  if (val === "client_readonly" || val === "evaluator_only" || val === "readonly_all") {
+    return val;
+  }
+  return "client_editable";
+}
 
 export function RepeaterColumnItem({
   col,
@@ -85,9 +92,15 @@ export function RepeaterColumnItem({
             className={inputClass}
           >
             <option value="text">Text Input</option>
+            <option value="textarea">Multi-line Text</option>
             <option value="number">Number</option>
+            <option value="email">Email</option>
+            <option value="phone">Phone</option>
             <option value="select">Dropdown</option>
+            <option value="radio">Radio Group</option>
+            <option value="checkbox">Checkbox</option>
             <option value="date">Date Picker</option>
+            <option value="time">Time Picker</option>
             <option value="file">File Upload</option>
             <option value="equipments">Equipment Units (Freq &amp; Serial)</option>
             <option value="serials">Serial Number List</option>
@@ -95,18 +108,45 @@ export function RepeaterColumnItem({
         </div>
       </div>
 
-      <div>
-        <label className="text-[9px] font-semibold text-slate-400 block mb-0.5">Placeholder</label>
-        <input
-          type="text"
-          value={col.placeholder ?? ""}
-          onChange={(e) => onUpdateColumn(col.id, { placeholder: e.target.value })}
-          className={inputClass}
-          placeholder="e.g. Motorola / IC-7300..."
-        />
+      <div className="grid grid-cols-2 gap-1.5">
+        <div>
+          <label className="text-[9px] font-semibold text-slate-400 block mb-0.5">Placeholder</label>
+          <input
+            type="text"
+            value={col.placeholder ?? ""}
+            onChange={(e) => onUpdateColumn(col.id, { placeholder: e.target.value })}
+            className={inputClass}
+            placeholder="e.g. Motorola / IC-7300..."
+          />
+        </div>
+        <div>
+          <label className="text-[9px] font-semibold text-slate-400 block mb-0.5">Column Access</label>
+          <select
+            value={col.accessPolicy?.mode ?? "client_editable"}
+            onChange={(e) => {
+              const mode = parseAccessModeValue(e.target.value);
+              onUpdateColumn(col.id, {
+                accessPolicy:
+                  mode === "client_editable"
+                    ? undefined
+                    : {
+                        mode,
+                        clientDisabledNotice:
+                          mode === "client_readonly" ? "NTC Evaluator only" : undefined,
+                      },
+              });
+            }}
+            className={inputClass}
+          >
+            <option value="client_editable">Client &amp; Evaluator</option>
+            <option value="client_readonly">Client Disabled · Evaluator</option>
+            <option value="evaluator_only">Evaluator Only (Hidden)</option>
+            <option value="readonly_all">Read-Only</option>
+          </select>
+        </div>
       </div>
 
-      {col.type === "select" && (
+      {(col.type === "select" || col.type === "radio" || col.type === "checkbox") && (
         <div className="pt-1.5 border-t border-slate-100 dark:border-slate-800 space-y-1.5">
           <div className="flex items-center justify-between">
             <label className="text-[9px] font-semibold text-slate-400">Dropdown Options</label>

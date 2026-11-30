@@ -53,13 +53,35 @@ public class OtherRadioStationLicenseSubCalculator : ILicenseSubCategoryCalculat
                          appType.SafeContains("BTS") ? FeeConstants.Amounts.OtherBtsIf :
                          FeeConstants.Amounts.OtherMicrowaveIf;
 
-        var lfTotal = lfRate * channels * units * years;
+        var lfAnnualBase = lfRate * channels * units;
+        var lfTotal = lfAnnualBase * years;
         lineItems.Add(new CalculatedFeeLineItemDto("License Fee", FeeConstants.Codes.LicenseFee, "Radio Station Annual License Fee per Channel/Unit", years, channels * units, lfRate, lfTotal));
         lineItems.Add(new CalculatedFeeLineItemDto("Inspection Fee", FeeConstants.Codes.InspectionFee, "Radio Station Annual Inspection Fee per Channel/Unit", years, channels * units, ifRate, ifRate * channels * units * years));
 
+        var sufResult = SpectrumUserFeeCalculator.Calculate(
+            request.Activity,
+            request.ApplicationType,
+            request.Element,
+            years,
+            channels,
+            units,
+            request.BandwidthKHz,
+            request.SpectrumAreaTier,
+            request.FrequencyBand,
+            request.OverrideAnnualSufRate);
+
+        if (sufResult != null)
+        {
+            lineItems.Add(new CalculatedFeeLineItemDto("Spectrum User Fee (SUF)", FeeConstants.Codes.SpectrumUsage, sufResult.Description, years, channels * units, sufResult.AnnualRatePerChannelUnit, sufResult.TotalSuf, CalculationNote: sufResult.CalculationNote));
+        }
+
         if (isRenewal)
         {
-            LicenseCalculationHelper.ApplySurcharge(lineItems, lfTotal, request.ExpirationDate, asOfDate);
+            LicenseCalculationHelper.ApplySurcharge(lineItems, lfAnnualBase, request.ExpirationDate, asOfDate);
+            if (sufResult != null)
+            {
+                LicenseCalculationHelper.ApplySufSurcharge(lineItems, sufResult.AnnualSufBase, request.ExpirationDate, asOfDate);
+            }
         }
 
         return FeeConstants.Formulas.LicenseOtherRenewal;

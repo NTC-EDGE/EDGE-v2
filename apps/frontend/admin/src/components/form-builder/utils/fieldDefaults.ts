@@ -83,8 +83,8 @@ export function createDefaultField(type: FieldType): FormField {
     return {
       ...base,
       options: [
-        { id: generateId(), label: "Option 1", value: "option_1" },
-        { id: generateId(), label: "Option 2", value: "option_2" },
+        { id: generateId(), label: "Option 1", value: "Option 1" },
+        { id: generateId(), label: "Option 2", value: "Option 2" },
       ],
     };
   }

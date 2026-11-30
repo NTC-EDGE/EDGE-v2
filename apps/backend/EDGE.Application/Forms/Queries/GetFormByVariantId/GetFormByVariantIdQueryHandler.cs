@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
@@ -130,7 +132,7 @@ public class GetFormByVariantIdQueryHandler : IRequestHandler<GetFormByVariantId
         var projectedSections = new List<FormSectionDto>();
         foreach (var fs in form.Sections.Where(s => !s.IsDeleted).OrderBy(s => s.OrderIndex))
         {
-            var secVis = FormSectionDto.ExtractSectionVisibilityCondition(fs.SectionFields);
+            var secVis = FormSectionDto.ExtractSectionVisibilityCondition(fs);
             if (!isCustomized && !IsVariantConditionApplicable(secVis, variant))
             {
                 continue;
@@ -142,7 +144,7 @@ public class GetFormByVariantIdQueryHandler : IRequestHandler<GetFormByVariantId
 
             var filteredSfs = isCustomized
                 ? rawSfs
-                : rawSfs.Where(sf => IsVariantConditionApplicable(sf.VisibilityCondition, variant)).ToList();
+                : rawSfs.Where(sf => IsVariantConditionApplicable(ExtractEffectiveFieldCondition(sf), variant)).ToList();
 
             if (!isCustomized && rawSfs.Count > 0 && filteredSfs.Count == 0)
             {
@@ -150,13 +152,15 @@ public class GetFormByVariantIdQueryHandler : IRequestHandler<GetFormByVariantId
                 continue;
             }
 
+            var resolvedSecVis = PreserveRuntimeSectionCondition(secVis, isCustomized);
             projectedSections.Add(new FormSectionDto
             {
                 Key = fs.Key,
                 Title = FormSectionDto.ResolveTitle(fs, variant),
                 Required = requiredSectionKeys.Contains(fs.Key),
                 OrderIndex = projectedSections.Count,
-                VisibilityCondition = isCustomized ? secVis : null,
+                VisibilityCondition = resolvedSecVis,
+                MetadataJson = SanitizeSectionMetadataJson(FormSectionDto.ExtractEffectiveMetadataJson(fs), resolvedSecVis, isCustomized),
                 Fields = filteredSfs
                     .Select((sf, idx) =>
                     {
@@ -193,6 +197,134 @@ public class GetFormByVariantIdQueryHandler : IRequestHandler<GetFormByVariantId
         };
 
         return ApiResponse<FormDto>.Success(dto);
+    }
+
+    /// <summary>
+    /// On non-customized variants projected from the Master Base Form, static variant filters
+    /// have already been evaluated server-side, but runtime client-side rules (fieldDependencies,
+    /// behaviorRules, applicantTypes, elements) must be preserved so dropdown-triggered conditional
+    /// sections work seamlessly!
+    /// </summary>
+    public static string? PreserveRuntimeSectionCondition(string? secVis, bool isCustomized)
+    {
+        if (isCustomized || string.IsNullOrWhiteSpace(secVis))
+        {
+            return secVis;
+        }
+
+        var trimmed = secVis.Trim();
+        if (!trimmed.StartsWith("{", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        try
+        {
+            var obj = JsonNode.Parse(trimmed) as JsonObject;
+            if (obj == null) return null;
+
+            bool hasRuntimeRule =
+                obj.ContainsKey("fieldDependencies") ||
+                obj.ContainsKey("dependsOn") ||
+                obj.ContainsKey("field") ||
+                obj.ContainsKey("behaviorRules") ||
+                obj.ContainsKey("applicantTypes") ||
+                obj.ContainsKey("elements");
+
+            if (!hasRuntimeRule) return null;
+
+            obj.Remove("variants");
+            obj.Remove("variantType");
+            obj.Remove("excludedVariants");
+            obj.Remove("applicationTypes");
+            obj.Remove("variantDescription");
+
+            return obj.Count > 0 ? obj.ToJsonString() : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Keeps `metadataJson.visibilityCondition` synchronized with the sanitized runtime
+    /// `resolvedVisibilityCondition` on projected (non-customized) variants so raw static
+    /// variant filters inside metadataJson never conflict with runtime dropdown/choice conditions.
+    /// </summary>
+    public static string? SanitizeSectionMetadataJson(
+        string? rawMetadataJson,
+        string? resolvedVisibilityCondition,
+        bool isCustomized)
+    {
+        if (isCustomized || string.IsNullOrWhiteSpace(rawMetadataJson))
+        {
+            return rawMetadataJson;
+        }
+
+        var trimmed = rawMetadataJson.Trim();
+        if (!trimmed.StartsWith("{", StringComparison.Ordinal))
+        {
+            return rawMetadataJson;
+        }
+
+        try
+        {
+            var obj = JsonNode.Parse(trimmed) as JsonObject;
+            if (obj == null) return rawMetadataJson;
+
+            if (string.IsNullOrWhiteSpace(resolvedVisibilityCondition))
+            {
+                obj.Remove("visibilityCondition");
+                obj.Remove("sectionVisibilityCondition");
+            }
+            else
+            {
+                obj["visibilityCondition"] = resolvedVisibilityCondition;
+                obj.Remove("sectionVisibilityCondition");
+            }
+
+            return obj.Count > 0 ? obj.ToJsonString() : null;
+        }
+        catch
+        {
+            return rawMetadataJson;
+        }
+    }
+
+    private static string? ExtractEffectiveFieldCondition(SectionField sf)
+    {
+        if (!string.IsNullOrWhiteSpace(sf.VisibilityCondition))
+        {
+            return sf.VisibilityCondition;
+        }
+
+        var rules = sf.Field?.ValidationRules;
+        if (!string.IsNullOrWhiteSpace(rules) && rules.Trim().StartsWith("{", StringComparison.Ordinal))
+        {
+            try
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(rules.Trim());
+                if (doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object &&
+                    doc.RootElement.TryGetProperty("condition", out var condEl))
+                {
+                    if (condEl.ValueKind == System.Text.Json.JsonValueKind.Object)
+                    {
+                        return condEl.GetRawText();
+                    }
+                    if (condEl.ValueKind == System.Text.Json.JsonValueKind.String)
+                    {
+                        return condEl.GetString();
+                    }
+                }
+            }
+            catch
+            {
+                // ignore malformed JSON
+            }
+        }
+
+        return null;
     }
 
     private static bool IsVariantConditionApplicable(string? visibilityCondition, ServiceVariant variant)

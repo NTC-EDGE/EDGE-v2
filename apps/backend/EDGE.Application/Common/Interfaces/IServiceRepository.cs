@@ -9,6 +9,13 @@ namespace EDGE.Application.Common.Interfaces;
 public interface IServiceRepository
 {
     Task<List<Service>> GetServicesAsync(Guid? serviceCategoryId = null, Guid? tenantId = null, CancellationToken cancellationToken = default);
+    Task<(List<Service> Items, int TotalCount)> GetPagedAsync(
+        Guid? serviceCategoryId = null,
+        Guid? tenantId = null,
+        string? searchTerm = null,
+        int pageNumber = 1,
+        int pageSize = 10,
+        CancellationToken cancellationToken = default);
     Task<Service?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default);
     Task<List<ServiceVariant>> GetVariantsByServiceIdAsync(Guid serviceId, CancellationToken cancellationToken = default);
     Task<ServiceVariant?> GetVariantByIdAsync(Guid variantId, CancellationToken cancellationToken = default);

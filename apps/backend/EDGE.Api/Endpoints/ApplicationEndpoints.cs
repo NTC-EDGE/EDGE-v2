@@ -253,10 +253,11 @@ public static class ApplicationEndpoints
             .RequireRateLimiting(EDGE.Api.Services.RateLimitPolicies.HeavyCompute)
             .WithName("PrintApplicationForm")
             .WithSummary("Print Application Form")
-            .WithDescription("Generates and downloads official printable PDF statutory application form (e.g. NTC 1-24 Blocking/Unblocking, NTC 1-25 Complaints) for the application.");
+            .WithDescription("Generates and downloads official printable PDF statutory application form (NTC 1-01 through NTC 1-25) for the application.");
 
         group.MapGet("/{id:guid}/form/download", (
             Guid id,
+            [FromQuery] Guid? applicantId,
             IApplicationFullRepository repository,
             IFormPrintingService printingService,
             HttpContext httpContext,
@@ -267,6 +268,7 @@ public static class ApplicationEndpoints
             CancellationToken cancellationToken) =>
             PrintApplicationFormEndpoint(
                 id,
+                applicantId,
                 repository,
                 printingService,
                 httpContext,
@@ -972,7 +974,7 @@ public static class ApplicationEndpoints
         IApplicationFullRepository repository,
         IFormPrintingService printingService,
         HttpContext httpContext,
-        bool download = false,
+        [FromQuery] bool? download = null,
         CancellationToken cancellationToken = default)
     {
         var app = await repository.GetByIdWithDetailsAsync(id, true, cancellationToken);
@@ -1000,7 +1002,7 @@ public static class ApplicationEndpoints
             return Results.NotFound(new { message = $"No issued document found for Application '{id}'. The application has not been issued yet." });
         }
 
-        var paidOp = app.OrdersOfPayment.FirstOrDefault(o => o.Status == OpStatus.Paid);
+        var paidOp = (app.OrdersOfPayment ?? Enumerable.Empty<OrderOfPayment>()).FirstOrDefault(o => o.Status == OpStatus.Paid);
         var defaultDocType = orderedAppApplicants.FirstOrDefault()?.Applicant?.Service?.Name ?? "Statutory License";
 
         IssuedDocumentDetail BuildDocForApplicant(ApplicationApplicant? aa, int idx, int totalCount)
@@ -1104,9 +1106,9 @@ public static class ApplicationEndpoints
             var singleModel = IssuedDocumentPrintMapper.MapToPrintModel(singleDoc, app);
             await PopulateApplicantPhotoBytesAsync(singleModel);
             var singlePdfBytes = printingService.PrintIssuedDocument(singleModel);
-            var singleSafeDocName = $"{singleModel.DocumentType}_{singleModel.LicenseNumber ?? singleModel.FormNumber ?? id.ToString()}.pdf".Replace(" ", "_");
+            var singleSafeDocName = SanitizePdfFileName($"{singleModel.DocumentType}_{singleModel.LicenseNumber ?? singleModel.FormNumber ?? id.ToString()}.pdf");
 
-            if (download)
+            if (download == true)
             {
                 return Results.File(singlePdfBytes, "application/pdf", singleSafeDocName);
             }
@@ -1126,9 +1128,9 @@ public static class ApplicationEndpoints
             }
             var bulkPdfBytes = printingService.PrintIssuedDocuments(models);
             var firstModel = models[0];
-            var bulkSafeDocName = $"{firstModel.DocumentType}_{firstModel.LicenseNumber ?? firstModel.FormNumber ?? id.ToString()}_Bulk.pdf".Replace(" ", "_");
+            var bulkSafeDocName = SanitizePdfFileName($"{firstModel.DocumentType}_{firstModel.LicenseNumber ?? firstModel.FormNumber ?? id.ToString()}_Bulk.pdf");
 
-            if (download)
+            if (download == true)
             {
                 return Results.File(bulkPdfBytes, "application/pdf", bulkSafeDocName);
             }
@@ -1141,9 +1143,9 @@ public static class ApplicationEndpoints
         var printModel = IssuedDocumentPrintMapper.MapToPrintModel(issuedDoc, app);
         await PopulateApplicantPhotoBytesAsync(printModel);
         var pdfBytes = printingService.PrintIssuedDocument(printModel);
-        var safeDocName = $"{printModel.DocumentType}_{printModel.LicenseNumber ?? printModel.FormNumber ?? id.ToString()}.pdf".Replace(" ", "_");
+        var safeDocName = SanitizePdfFileName($"{printModel.DocumentType}_{printModel.LicenseNumber ?? printModel.FormNumber ?? id.ToString()}.pdf");
 
-        if (download)
+        if (download == true)
         {
             return Results.File(pdfBytes, "application/pdf", safeDocName);
         }
@@ -1154,6 +1156,7 @@ public static class ApplicationEndpoints
 
     public static async Task<IResult> PrintApplicationFormEndpoint(
         Guid id,
+        [FromQuery] Guid? applicantId,
         IApplicationFullRepository repository,
         IFormPrintingService printingService,
         HttpContext httpContext,
@@ -1161,7 +1164,7 @@ public static class ApplicationEndpoints
         IUserAuthorizationService userAuthorizationService,
         ITenantContextService tenantContextService,
         IUserRepository userRepository,
-        [FromQuery] bool download = false,
+        [FromQuery] bool? download = null,
         CancellationToken cancellationToken = default)
     {
         var authUserId = currentUserService.UserId;
@@ -1215,31 +1218,27 @@ public static class ApplicationEndpoints
             }
         }
 
-        byte[] pdfBytes;
-        string safeFileName;
+        var (pdfBytes, rawFileName, _) = ApplicationFormPrintMapper.PrintApplicationForm(app, printingService, applicantId);
+        var safeFileName = SanitizePdfFileName(rawFileName);
 
-        if (ApplicationFormPrintMapper.IsBlockingOrUnblocking(app))
-        {
-            var model124 = ApplicationFormPrintMapper.MapToNtc124(app);
-            pdfBytes = printingService.PrintNtc124(model124);
-            var refCode = app.ApplicationNumber ?? app.ReferenceNumber ?? id.ToString();
-            safeFileName = $"NTC_1-24_Affidavit_{refCode}.pdf".Replace(" ", "_");
-        }
-        else
-        {
-            var model125 = ApplicationFormPrintMapper.MapToNtc125(app);
-            pdfBytes = printingService.PrintNtc125(model125);
-            var refCode = app.ApplicationNumber ?? app.ReferenceNumber ?? id.ToString();
-            safeFileName = $"NTC_1-25_Complaint_{refCode}.pdf".Replace(" ", "_");
-        }
-
-        if (download)
+        if (download == true)
         {
             return Results.File(pdfBytes, "application/pdf", safeFileName);
         }
 
         httpContext.Response.Headers.ContentDisposition = $"inline; filename=\"{safeFileName}\"";
         return Results.File(pdfBytes, "application/pdf", enableRangeProcessing: true);
+    }
+
+    private static string SanitizePdfFileName(string rawName)
+    {
+        if (string.IsNullOrWhiteSpace(rawName)) return "Document.pdf";
+        var safeChars = rawName
+            .Select(ch => char.IsLetterOrDigit(ch) || ch == '-' || ch == '_' || ch == '.' ? ch : '_')
+            .ToArray();
+        var cleaned = new string(safeChars).Trim('_');
+        if (string.IsNullOrWhiteSpace(cleaned)) return "Document.pdf";
+        return cleaned.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) ? cleaned : $"{cleaned}.pdf";
     }
 }
 

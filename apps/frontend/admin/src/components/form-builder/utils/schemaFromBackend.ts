@@ -1,11 +1,22 @@
-import { FieldOption, FormField, FormSchema, FormVersionSummary, LinkedServiceItem, RepeaterColumn } from "../types";
+import {
+  FieldAccessPolicy,
+  FieldOption,
+  FormField,
+  FormSchema,
+  FormVersionSummary,
+  LinkedServiceItem,
+  RepeaterColumn,
+  SectionRepeatConfig,
+} from "../types";
 import { generateId, isRecord, normalizeFieldType } from "./fieldDefaults";
 import {
+  parseFieldAccessPolicy,
   parseFieldCondition,
   parseFieldOptions,
   parseFieldVariantOverrides,
   parseFormMetadata,
   parseRepeaterColumns,
+  parseSectionRepeatConfig,
 } from "./fieldParsers";
 import { resolveDefaultRepeaterColumns } from "./repeaterPresets";
 
@@ -35,6 +46,7 @@ export interface BackendFormDtoLike {
     required?: boolean;
     orderIndex?: number;
     visibilityCondition?: string;
+    metadataJson?: string | null;
     fields?: Array<{
       fieldId?: string;
       label?: string;
@@ -56,10 +68,77 @@ export function convertBackendFormToSchema(dto: BackendFormDtoLike): FormSchema 
   let extractedLinkedServices: LinkedServiceItem[] | undefined = undefined;
   let extractedLinkedVariants: string[] | undefined = undefined;
 
+  const normalizeAlphaNum = (val?: string) =>
+    (val ?? "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+
   if (Array.isArray(dto.sections)) {
-    for (const section of dto.sections) {
+    // Deduplicate sections sharing the same normalized key or normalized title (merging fields if needed)
+    const deduplicatedSections: NonNullable<BackendFormDtoLike["sections"]> = [];
+    const secByKey = new Map<string, NonNullable<BackendFormDtoLike["sections"]>[number]>();
+    const secByTitle = new Map<string, NonNullable<BackendFormDtoLike["sections"]>[number]>();
+
+    for (const rawSec of dto.sections) {
+      const k = (rawSec.key ?? "").trim().toLowerCase();
+      const normTitle = normalizeAlphaNum(rawSec.title);
+      const existing =
+        (k.length > 0 ? secByKey.get(k) : undefined) ??
+        (normTitle.length > 0 ? secByTitle.get(normTitle) : undefined);
+
+      if (existing) {
+        if (Array.isArray(rawSec.fields) && rawSec.fields.length > 0) {
+          existing.fields = [...(existing.fields ?? []), ...rawSec.fields];
+        }
+        continue;
+      }
+
+      const clonedSec = {
+        ...rawSec,
+        fields: Array.isArray(rawSec.fields) ? [...rawSec.fields] : [],
+      };
+      deduplicatedSections.push(clonedSec);
+      if (k.length > 0) secByKey.set(k, clonedSec);
+      if (normTitle.length > 0) secByTitle.set(normTitle, clonedSec);
+    }
+
+    for (const section of deduplicatedSections) {
       let inferredSecVis: string | undefined = section.visibilityCondition || undefined;
       let inferredVariantTitles: Record<string, string> | undefined = undefined;
+      let inferredSecAccessPolicy: FieldAccessPolicy | undefined = undefined;
+      let inferredRepeatConfig: SectionRepeatConfig | undefined = undefined;
+
+      // 1. Prefer dedicated FormSection.MetadataJson (survives empty sections & field 0 deletion)
+      if (typeof section.metadataJson === "string" && section.metadataJson.trim().startsWith("{")) {
+        try {
+          const parsedMeta: unknown = JSON.parse(section.metadataJson.trim());
+          if (isRecord(parsedMeta)) {
+            if (typeof parsedMeta["visibilityCondition"] === "string" && parsedMeta["visibilityCondition"].trim().length > 0) {
+              inferredSecVis = parsedMeta["visibilityCondition"];
+            } else if (isRecord(parsedMeta["visibilityCondition"])) {
+              inferredSecVis = JSON.stringify(parsedMeta["visibilityCondition"]);
+            }
+            const parsedSecPolicy = parseFieldAccessPolicy(parsedMeta["accessPolicy"]);
+            if (parsedSecPolicy) {
+              inferredSecAccessPolicy = parsedSecPolicy;
+            }
+            const parsedRepeat = parseSectionRepeatConfig(parsedMeta["repeatConfig"]);
+            if (parsedRepeat) {
+              inferredRepeatConfig = parsedRepeat;
+            }
+            const rawMetaTitles = parsedMeta["sectionVariantTitles"];
+            if (isRecord(rawMetaTitles)) {
+              const map: Record<string, string> = {};
+              for (const [k, v] of Object.entries(rawMetaTitles)) {
+                if (typeof v === "string") map[k] = v;
+              }
+              if (Object.keys(map).length > 0) inferredVariantTitles = map;
+            }
+          }
+        } catch {
+          // ignore malformed metadataJson
+        }
+      }
+
+      // 2. Fallback to legacy fields[0].validationRules
       if (Array.isArray(section.fields) && section.fields.length > 0) {
         const firstRules = section.fields[0]?.validationRules;
         if (typeof firstRules === "string" && firstRules.trim().startsWith("{")) {
@@ -74,16 +153,26 @@ export function convertBackendFormToSchema(dto: BackendFormDtoLike): FormSchema 
                   extractedLinkedVariants = formMeta.linkedVariants;
                 }
               }
-              if (typeof parsedFirst["sectionVisibilityCondition"] === "string") {
+              if (!inferredSecVis && typeof parsedFirst["sectionVisibilityCondition"] === "string") {
                 inferredSecVis = parsedFirst["sectionVisibilityCondition"];
               }
-              const rawTitles = parsedFirst["sectionVariantTitles"];
-              if (isRecord(rawTitles)) {
-                const map: Record<string, string> = {};
-                for (const [k, v] of Object.entries(rawTitles)) {
-                  if (typeof v === "string") map[k] = v;
+              if (!inferredSecAccessPolicy) {
+                const legacySecPolicy = parseFieldAccessPolicy(parsedFirst["sectionAccessPolicy"]);
+                if (legacySecPolicy) inferredSecAccessPolicy = legacySecPolicy;
+              }
+              if (!inferredRepeatConfig) {
+                const legacyRepeat = parseSectionRepeatConfig(parsedFirst["sectionRepeatConfig"]);
+                if (legacyRepeat) inferredRepeatConfig = legacyRepeat;
+              }
+              if (!inferredVariantTitles) {
+                const rawTitles = parsedFirst["sectionVariantTitles"];
+                if (isRecord(rawTitles)) {
+                  const map: Record<string, string> = {};
+                  for (const [k, v] of Object.entries(rawTitles)) {
+                    if (typeof v === "string") map[k] = v;
+                  }
+                  if (Object.keys(map).length > 0) inferredVariantTitles = map;
                 }
-                if (Object.keys(map).length > 0) inferredVariantTitles = map;
               }
             }
           } catch {
@@ -108,6 +197,8 @@ export function convertBackendFormToSchema(dto: BackendFormDtoLike): FormSchema 
           contractRequired: Boolean(section.required),
           required: false,
           cols: 2,
+          accessPolicy: inferredSecAccessPolicy,
+          repeatConfig: inferredRepeatConfig,
           visibilityCondition: inferredSecVis,
           condition: parseFieldCondition(inferredSecVis),
           variantTitles: inferredVariantTitles,
@@ -115,8 +206,34 @@ export function convertBackendFormToSchema(dto: BackendFormDtoLike): FormSchema 
       }
 
       if (Array.isArray(section.fields)) {
+        const seenSectionFieldIds = new Set<string>();
+        const canonicalLabelTypes = new Set<string>();
+        for (const f of section.fields) {
+          const fidLower = (f.fieldId ?? "").trim().toLowerCase();
+          const fType = normalizeFieldType(f.type ?? "text");
+          const normLbl = normalizeAlphaNum(f.label);
+          if (fType !== "divider" && normLbl.length > 0 && fidLower.startsWith("fd000000-")) {
+            canonicalLabelTypes.add(`${normLbl}::${fType}`);
+          }
+        }
+
         for (const f of section.fields) {
           const normType = normalizeFieldType(f.type ?? "text");
+          const rawFieldIdLower = (f.fieldId ?? "").trim().toLowerCase();
+          if (rawFieldIdLower.length > 0) {
+            if (seenSectionFieldIds.has(rawFieldIdLower)) continue;
+            seenSectionFieldIds.add(rawFieldIdLower);
+          }
+
+          // Deduplicate legacy non-canonical copies of a canonical fd000000-... seeded field,
+          // while preserving distinct admin-created fields even if they share a label & type.
+          if (normType !== "divider" && !rawFieldIdLower.startsWith("fd000000-")) {
+            const normLbl = normalizeAlphaNum(f.label);
+            if (normLbl.length > 0 && canonicalLabelTypes.has(`${normLbl}::${normType}`)) {
+              continue;
+            }
+          }
+
           let parsedRules: Record<string, unknown> = {};
           let rawArrayPayload: unknown[] | null = null;
 
@@ -164,13 +281,19 @@ export function convertBackendFormToSchema(dto: BackendFormDtoLike): FormSchema 
             f.visibilityCondition === inheritedSecVis;
 
           const parsedCond = parsedRules["condition"];
-          const fieldCondition = isRecord(parsedCond)
-            ? parseFieldCondition(parsedCond)
+          const explicitVisCond = !isInheritedOnly && f.visibilityCondition
+            ? parseFieldCondition(f.visibilityCondition)
+            : undefined;
+          const fieldCondition = explicitVisCond
+            ? explicitVisCond
             : isInheritedOnly
             ? undefined
-            : parseFieldCondition(f.visibilityCondition);
+            : isRecord(parsedCond)
+            ? parseFieldCondition(parsedCond)
+            : undefined;
 
           const parsedOverrides = parseFieldVariantOverrides(parsedRules["variantOverrides"]);
+          const parsedAccessPolicy = parseFieldAccessPolicy(parsedRules["accessPolicy"]);
 
           fields.push({
             id: uniqueId,
@@ -190,7 +313,8 @@ export function convertBackendFormToSchema(dto: BackendFormDtoLike): FormSchema 
             repeaterColumns: resolvedRepeaterColumns,
             minRows: typeof parsedRules["minRows"] === "number" ? parsedRules["minRows"] : undefined,
             maxRows: typeof parsedRules["maxRows"] === "number" ? parsedRules["maxRows"] : undefined,
-            addButtonLabel: typeof parsedRules["addButtonLabel"] === "string" ? parsedRules["addButtonLabel"] : "Add Equipment",
+            addButtonLabel: typeof parsedRules["addButtonLabel"] === "string" ? parsedRules["addButtonLabel"] : undefined,
+            accessPolicy: parsedAccessPolicy,
             visibilityCondition: isInheritedOnly ? undefined : f.visibilityCondition || undefined,
             condition: fieldCondition,
             variantOverrides: parsedOverrides,

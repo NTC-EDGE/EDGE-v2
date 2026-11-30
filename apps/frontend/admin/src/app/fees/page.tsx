@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, Suspense } from "react";
+import React, { useState, useEffect, useMemo, Suspense } from "react";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
 import { CircleDollarSign, Plus, Search, Coins, Tag, Blocks, Scale, Loader2, X } from "lucide-react";
 import { SearchableSelect } from "@/components/ui/searchable-select";
@@ -110,6 +110,9 @@ function FeesNotesContent() {
   const [searchInput, setSearchInput] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [serviceFilter, setServiceFilter] = useState("");
+  const [selectedServiceLabel, setSelectedServiceLabel] = useState("");
+  const [serviceSearchInput, setServiceSearchInput] = useState("");
+  const [debouncedServiceSearch, setDebouncedServiceSearch] = useState("");
   const [applicationTypeFilter, setApplicationTypeFilter] = useState("");
 
   useEffect(() => {
@@ -120,8 +123,23 @@ function FeesNotesContent() {
     return () => clearTimeout(timer);
   }, [searchInput]);
 
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedServiceSearch(serviceSearchInput.trim());
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [serviceSearchInput]);
+
   const handleServiceFilterChange = (val: string) => {
     setServiceFilter(val);
+    if (val === "") {
+      setSelectedServiceLabel("");
+    } else {
+      const matched = filterServices.find((s) => s.id === val);
+      if (matched !== undefined) {
+        setSelectedServiceLabel(matched.name);
+      }
+    }
     setCurrentPage(1);
   };
 
@@ -130,10 +148,18 @@ function FeesNotesContent() {
     setCurrentPage(1);
   };
 
+  const handlePageSizeChange = (newSize: number) => {
+    setPageSize(newSize);
+    setCurrentPage(1);
+  };
+
   const handleClearFilters = () => {
     setSearchInput("");
     setDebouncedSearch("");
     setServiceFilter("");
+    setSelectedServiceLabel("");
+    setServiceSearchInput("");
+    setDebouncedServiceSearch("");
     setApplicationTypeFilter("");
     setCurrentPage(1);
   };
@@ -225,9 +251,41 @@ function FeesNotesContent() {
 
   const error = errorFees || errorSFees || errorSVFees || errorSVEFees;
 
-  const { data: services = [] } = useServices(
-    activeTab !== "fees" || isCreateOpen || isEditOpen || manageDialog.open
+  // Paginated backend-driven search for the toolbar Service Filter dropdown
+  const {
+    data: filterServices = [],
+    isLoading: loadingFilterServices,
+  } = useServices(activeTab !== "fees", {
+    pageNumber: 1,
+    pageSize: 25,
+    searchTerm: debouncedServiceSearch.length > 0 ? debouncedServiceSearch : undefined,
+  });
+
+  // Full service list fetched only when Create / Edit / Manage dialogs open
+  const { data: dialogServices = [] } = useServices(
+    isCreateOpen || isEditOpen || manageDialog.open
   );
+
+  const serviceFilterOptions = useMemo(() => {
+    const options: { value: string; label: string }[] = [{ value: "", label: "All Services" }];
+    if (
+      serviceFilter !== "" &&
+      selectedServiceLabel !== "" &&
+      !filterServices.some((s) => s.id === serviceFilter)
+    ) {
+      options.push({ value: serviceFilter, label: selectedServiceLabel });
+    }
+    for (const s of filterServices) {
+      options.push({ value: s.id, label: s.name });
+    }
+    return options;
+  }, [filterServices, serviceFilter, selectedServiceLabel]);
+
+  const isActiveTabLoading =
+    (activeTab === "fees" && loadingFees) ||
+    (activeTab === "service-fees" && loadingSFees) ||
+    (activeTab === "service-variant-fees" && loadingSVFees) ||
+    (activeTab === "service-variant-element-fees" && loadingSVEFees);
 
   const invalidatePrefix = (prefix: string) => {
     globalMutate((key: unknown) => typeof key === "string" && key.startsWith(prefix));
@@ -593,15 +651,19 @@ function FeesNotesContent() {
       <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3 bg-white dark:bg-slate-900 p-3 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
         {/* Backend Search Input */}
         <div className="relative flex-1 min-w-[240px]">
-          <Search className="w-4 h-4 absolute left-3.5 top-3.5 text-slate-400 dark:text-slate-500 pointer-events-none" />
+          {isActiveTabLoading && debouncedSearch.length > 0 ? (
+            <Loader2 className="w-4 h-4 absolute left-3.5 top-3.5 text-indigo-500 animate-spin pointer-events-none" />
+          ) : (
+            <Search className="w-4 h-4 absolute left-3.5 top-3.5 text-slate-400 dark:text-slate-500 pointer-events-none" />
+          )}
           <input
             type="text"
             placeholder={
               activeTab === "fees"
-                ? "Search fee codes and descriptions (server-side)..."
+                ? "Search fee codes, names, and descriptions..."
                 : activeTab === "service-fees"
-                ? "Search services, fee codes, and rates (server-side)..."
-                : "Search services, variants, formulas, and fee codes (server-side)..."
+                ? "Search services, fee codes, and rates..."
+                : "Search services, variants, formulas, elements, and fee codes..."
             }
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
@@ -620,23 +682,19 @@ function FeesNotesContent() {
 
         {/* Upper Dropdown Filters */}
         <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5">
-          {/* Service Filter (applicable to service-fees, service-variant-fees, service-variant-element-fees) */}
+          {/* Service Filter (server-side paginated search via GET /api/v2/services) */}
           {activeTab !== "fees" && (
             <div className="w-full sm:w-60">
               <SearchableSelect
                 value={serviceFilter}
                 onChange={handleServiceFilterChange}
+                onSearchChange={setServiceSearchInput}
+                searchLoading={loadingFilterServices}
                 placeholder="All Services"
-                searchPlaceholder="Filter by service..."
+                searchPlaceholder="Search services..."
                 maxHeight="max-h-56"
                 clearable
-                options={[
-                  { value: "", label: "All Services" },
-                  ...services.map((s) => ({
-                    value: s.id,
-                    label: s.name,
-                  })),
-                ]}
+                options={serviceFilterOptions}
               />
             </div>
           )}
@@ -648,7 +706,7 @@ function FeesNotesContent() {
                 value={applicationTypeFilter}
                 onChange={handleAppTypeFilterChange}
                 placeholder="All Application Types"
-                searchPlaceholder="Filter application type..."
+                searchable={false}
                 maxHeight="max-h-56"
                 clearable
                 options={APPLICATION_TYPE_OPTIONS}
@@ -690,7 +748,7 @@ function FeesNotesContent() {
                 currentPage={currentPage}
                 pageSize={pageSize}
                 onPageChange={setCurrentPage}
-                onPageSizeChange={setPageSize}
+                onPageSizeChange={handlePageSizeChange}
                 serviceFees={serviceFees}
                 loading={loadingFees} 
                 canManage={canManage} 
@@ -706,7 +764,7 @@ function FeesNotesContent() {
                 currentPage={currentPage}
                 pageSize={pageSize}
                 onPageChange={setCurrentPage}
-                onPageSizeChange={setPageSize}
+                onPageSizeChange={handlePageSizeChange}
                 loading={loadingSFees} 
                 canManage={canManage} 
                 onManageFees={handleManageServiceFees}
@@ -719,7 +777,7 @@ function FeesNotesContent() {
                 currentPage={currentPage}
                 pageSize={pageSize}
                 onPageChange={setCurrentPage}
-                onPageSizeChange={setPageSize}
+                onPageSizeChange={handlePageSizeChange}
                 loading={loadingSVFees} 
                 canManage={canManage} 
                 onManageFees={handleManageVariantFees}
@@ -732,7 +790,7 @@ function FeesNotesContent() {
                 currentPage={currentPage}
                 pageSize={pageSize}
                 onPageChange={setCurrentPage}
-                onPageSizeChange={setPageSize}
+                onPageSizeChange={handlePageSizeChange}
                 loading={loadingSVEFees} 
                 canManage={canManage} 
                 onManageFees={handleManageElementFees}
@@ -785,7 +843,7 @@ function FeesNotesContent() {
         activeTab={activeTab} 
         fees={fees} 
         elements={elements}
-        services={services}
+        services={dialogServices}
         initialServiceId={createContext.serviceId}
         initialServiceVariantId={createContext.serviceVariantId}
         initialElementId={createContext.elementId}
@@ -797,7 +855,7 @@ function FeesNotesContent() {
         activeTab={activeTab} 
         fees={fees} 
         elements={elements}
-        services={services}
+        services={dialogServices}
         selectedFee={selectedFee} 
         selectedServiceFee={selectedServiceFee} 
         selectedServiceVariantFee={selectedServiceVariantFee}

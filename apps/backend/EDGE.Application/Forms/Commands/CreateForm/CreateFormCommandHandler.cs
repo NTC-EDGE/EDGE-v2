@@ -61,6 +61,8 @@ public class CreateFormCommandHandler : IRequestHandler<CreateFormCommand, FormD
                     Title = s.Title,
                     Required = true,
                     OrderIndex = s.OrderIndex,
+                    VisibilityCondition = FormSectionDto.ExtractSectionVisibilityCondition(s),
+                    MetadataJson = FormSectionDto.ExtractEffectiveMetadataJson(s),
                     Fields = s.SectionFields
                         .OrderBy(sf => sf.OrderIndex)
                         .Select(sf => new FormFieldDto

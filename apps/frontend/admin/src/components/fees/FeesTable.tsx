@@ -95,12 +95,13 @@ export function FeesTable({
     description: "Configure administrative fee categories.",
   };
 
-  const pagination = fees.length > 0 ? {
+  const pagination = totalCount > 0 ? {
     currentPage,
     totalItems: totalCount,
     pageSize,
     onPageChange,
     onPageSizeChange,
+    pageSizeOptions: [10, 25, 50, 100],
   } : undefined;
 
   return (

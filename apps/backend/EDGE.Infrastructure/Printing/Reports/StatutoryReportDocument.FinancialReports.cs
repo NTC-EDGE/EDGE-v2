@@ -32,75 +32,100 @@ public partial class StatutoryReportDocument
 
         container.Column(col =>
         {
-            // COA Appendix 26 Metadata Banner
+            // COA Appendix 26 Metadata Banner (Official GAM Vol. II Header Fields)
+            var effectiveFundCluster = !string.IsNullOrWhiteSpace(_model.FundCluster) ? _model.FundCluster.Trim() : "—";
+            var rcCode = !string.IsNullOrWhiteSpace(_model.ResponsibilityCenterCode) ? _model.ResponsibilityCenterCode.Trim() : "—";
+            var mfoPap = !string.IsNullOrWhiteSpace(_model.MfoPapCode) ? _model.MfoPapCode.Trim() : "—";
+            var entityDisplay = !string.IsNullOrWhiteSpace(_model.TenantName)
+                ? $"NATIONAL TELECOMMUNICATIONS COMMISSION — {_model.TenantName.ToUpperInvariant()}"
+                : "NATIONAL TELECOMMUNICATIONS COMMISSION";
+            var orderedOrs = paidTx
+                .Where(tx => !string.IsNullOrWhiteSpace(tx.RefNo))
+                .OrderBy(tx => tx.RefNo, StringComparer.OrdinalIgnoreCase)
+                .Select(tx => tx.RefNo.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            var orRangeLabel = orderedOrs.Count > 0
+                ? (orderedOrs.Count == 1 ? orderedOrs[0] : $"{orderedOrs.First()} to {orderedOrs.Last()}")
+                : "N/A";
+
             col.Item().Border(0.8f).BorderColor(Colors.Black).Padding(4).Row(r =>
             {
                 r.RelativeItem().Column(c =>
                 {
-                    c.Item().Text($"Entity Name: NATIONAL TELECOMMUNICATIONS COMMISSION — {_model.TenantName.ToUpperInvariant()}").Bold().FontSize(7.5f);
-                    c.Item().Text("Fund Cluster: 01101101 — Regular Agency Fund (General Fund - New General Appropriations)").FontSize(7f);
+                    c.Item().Text($"Entity Name: {entityDisplay}").Bold().FontSize(7.5f);
+                    c.Item().Text($"Fund Cluster: {effectiveFundCluster}   |   Responsibility Center Code: {rcCode}   |   MFO/PAP: {mfoPap}").FontSize(6.8f);
                 });
-                r.ConstantItem(220).Column(c =>
+                r.ConstantItem(235).Column(c =>
                 {
-                    c.Item().AlignRight().Text("COA GAM Volume II — Appendix 26").Bold().FontSize(7.5f);
-                    c.Item().AlignRight().Text($"Report No.: RCD-{_model.GeneratedAt:yyyyMMdd}   •   Period: {_model.Period}").FontSize(7f);
+                    c.Item().AlignRight().Text("COA GAM Volume II — Appendix 26 (RCD)").Bold().FontSize(7.5f);
+                    c.Item().AlignRight().Text($"Report No.: RCD-{_model.GeneratedAt:yyyyMMdd}   •   Period: {_model.Period}").FontSize(6.8f);
                 });
             });
 
-            // A. COLLECTIONS TABLE
+            // A. COLLECTIONS TABLE (Official GAM Vol. II Appendix 26 Columns)
             col.Item().PaddingTop(4).Table(t =>
             {
                 t.ColumnsDefinition(cd =>
                 {
-                    cd.ConstantColumn(44); // OR Date
-                    cd.ConstantColumn(54); // OR No.
-                    cd.RelativeColumn(1.2f); // Payor
-                    cd.RelativeColumn(1.1f); // Particulars
-                    cd.ConstantColumn(48); // Total per OR
-                    cd.ConstantColumn(40); // Permit (40201010)
-                    cd.ConstantColumn(40); // License (40201010)
-                    cd.ConstantColumn(40); // Reg (40201020)
-                    cd.ConstantColumn(38); // Clear/Exam
-                    cd.ConstantColumn(40); // SRF (40201070)
-                    cd.ConstantColumn(40); // SUF (40201140)
-                    cd.ConstantColumn(38); // Fines (40201140)
-                    cd.ConstantColumn(34); // DST (20201050)
-                    cd.ConstantColumn(38); // Other (40201990)
-                    cd.ConstantColumn(56); // Deposit Status
+                    cd.ConstantColumn(42); // OR Date
+                    cd.ConstantColumn(52); // OR No.
+                    cd.ConstantColumn(28); // RC Code
+                    cd.RelativeColumn(1.15f); // Payor
+                    cd.RelativeColumn(1.05f); // Particulars
+                    cd.ConstantColumn(44); // MFO/PAP
+                    cd.ConstantColumn(46); // Total per OR
+                    cd.ConstantColumn(38); // Permit (40201010)
+                    cd.ConstantColumn(38); // License (40201010)
+                    cd.ConstantColumn(38); // Reg (40201020)
+                    cd.ConstantColumn(36); // Clear/Exam (40201030)
+                    cd.ConstantColumn(36); // SRF (40201070)
+                    cd.ConstantColumn(36); // SUF (40201140)
+                    cd.ConstantColumn(34); // Fines (40201140)
+                    cd.ConstantColumn(32); // DST (20201050)
+                    cd.ConstantColumn(36); // Other (40201990)
+                    cd.ConstantColumn(52); // Deposit Status
                 });
 
-                RenderSectionTitleRow(t, 15, "I. SCHEDULE OF OFFICIAL RECEIPT COLLECTIONS BY UACS OBJECT CODE & DEPOSIT STATUS");
-                RenderTableHeaderCell(t, "OR DATE");
-                RenderTableHeaderCell(t, "OR NO.");
-                RenderTableHeaderCell(t, "PAYOR / ENTITY", alignLeft: true);
-                RenderTableHeaderCell(t, "SERVICE / PARTICULAR", alignLeft: true);
-                RenderTableHeaderCell(t, "TOTAL OR");
-                RenderTableHeaderCell(t, "PERMIT\n40201010");
-                RenderTableHeaderCell(t, "LICENSE\n40201010");
-                RenderTableHeaderCell(t, "REGIST.\n40201020");
-                RenderTableHeaderCell(t, "CLR/EXM\n40201030");
-                RenderTableHeaderCell(t, "SUPERV.\n40201070");
-                RenderTableHeaderCell(t, "SPECTRUM\n40201140");
-                RenderTableHeaderCell(t, "FINES\n40201140");
-                RenderTableHeaderCell(t, "DST\n20201050");
-                RenderTableHeaderCell(t, "OTHER\n40201990");
-                RenderTableHeaderCell(t, "DEPOSIT\nSTATUS");
+                t.Header(h =>
+                {
+                    RenderSectionTitleRow(h, 17, "I. REPORT OF COLLECTIONS AND DEPOSITS — SCHEDULE OF OFFICIAL RECEIPTS BY UACS OBJECT CODE");
+                    RenderTableHeaderCell(h, "OR DATE");
+                    RenderTableHeaderCell(h, "OR NO.");
+                    RenderTableHeaderCell(h, "RC\nCODE");
+                    RenderTableHeaderCell(h, "PAYOR / ENTITY", alignLeft: true);
+                    RenderTableHeaderCell(h, "PARTICULARS", alignLeft: true);
+                    RenderTableHeaderCell(h, "MFO /\nPAP");
+                    RenderTableHeaderCell(h, "TOTAL\nPER OR");
+                    RenderTableHeaderCell(h, "PERMIT\n40201010");
+                    RenderTableHeaderCell(h, "LICENSE\n40201010");
+                    RenderTableHeaderCell(h, "REGIST.\n40201020");
+                    RenderTableHeaderCell(h, "CLR/EXM\n40201030");
+                    RenderTableHeaderCell(h, "SUPERV.\n40201070");
+                    RenderTableHeaderCell(h, "SPECTRUM\n40201140");
+                    RenderTableHeaderCell(h, "FINES\n40201140");
+                    RenderTableHeaderCell(h, "DST\n20201050");
+                    RenderTableHeaderCell(h, "OTHER\n40201990");
+                    RenderTableHeaderCell(h, "DEPOSIT\nSTATUS");
+                });
 
                 if (uacsRows.Count == 0)
                 {
-                    t.Cell().ColumnSpan(15).Border(0.5f).BorderColor("#CBD5E1").Padding(8).AlignCenter()
+                    t.Cell().ColumnSpan(17).Border(0.5f).BorderColor("#CBD5E1").Padding(8).AlignCenter()
                         .Text("No Official Receipt collections recorded for the selected date range.").Italic().FontColor(Colors.Grey.Darken1);
                 }
                 else
                 {
-                    foreach (var item in uacsRows.Take(28))
+                    foreach (var item in uacsRows)
                     {
                         var tx = item.Tx;
                         var b = item.Breakdown;
                         RenderBodyCell(t, tx.Date.ToString("yyyy-MM-dd"));
                         RenderBodyCell(t, tx.RefNo, bold: true);
-                        RenderBodyCell(t, Truncate(tx.ApplicantName, 24), alignLeft: true);
-                        RenderBodyCell(t, Truncate(tx.ServiceType, 22), alignLeft: true);
+                        RenderBodyCell(t, rcCode);
+                        RenderBodyCell(t, Truncate(tx.ApplicantName, 22), alignLeft: true);
+                        RenderBodyCell(t, Truncate(tx.ServiceType, 20), alignLeft: true);
+                        RenderBodyCell(t, Truncate(mfoPap, 10));
                         RenderBodyCell(t, FormatCurrency(tx.Amount), alignRight: true, bold: true);
                         RenderBodyCell(t, FormatZeroDash(b.PermitFees), alignRight: true);
                         RenderBodyCell(t, FormatZeroDash(b.LicenseFees), alignRight: true);
@@ -111,11 +136,11 @@ public partial class StatutoryReportDocument
                         RenderBodyCell(t, FormatZeroDash(b.FinesPenalties), alignRight: true);
                         RenderBodyCell(t, FormatZeroDash(b.Dst), alignRight: true);
                         RenderBodyCell(t, FormatZeroDash(b.OtherIncome), alignRight: true);
-                        RenderBodyCell(t, Truncate(item.DepositStatus, 14), bold: item.DepositStatus.StartsWith("DEPOSITED"));
+                        RenderBodyCell(t, Truncate(item.DepositStatus, 13), bold: item.DepositStatus.StartsWith("DEPOSITED"));
                     }
                 }
 
-                RenderTotalCell(t, "TOTAL", colspan: 4, alignLeft: true);
+                RenderTotalCell(t, "TOTAL", colspan: 6, alignLeft: true);
                 RenderTotalCell(t, FormatCurrency(depositMetrics.TotalCollected), alignRight: true);
                 RenderTotalCell(t, FormatCurrency(totals.PermitFees), alignRight: true);
                 RenderTotalCell(t, FormatCurrency(totals.LicenseFees), alignRight: true);
@@ -147,25 +172,28 @@ public partial class StatutoryReportDocument
                         cd.ConstantColumn(65); // Status
                     });
 
-                    RenderSectionTitleRow(t, 9, "II. SCHEDULE OF VALIDATED BANK DEPOSITS / AGDB REMITTANCE BATCHES");
-                    RenderTableHeaderCell(t, "DEPOSIT DATE");
-                    RenderTableHeaderCell(t, "DEPOSIT SLIP NO.");
-                    RenderTableHeaderCell(t, "AUTHORIZED GOVT DEPOSITORY BANK (AGDB)", alignLeft: true);
-                    RenderTableHeaderCell(t, "FUND CLUSTER");
-                    RenderTableHeaderCell(t, "CASH AMOUNT");
-                    RenderTableHeaderCell(t, "CHECK AMOUNT");
-                    RenderTableHeaderCell(t, "TOTAL DEPOSITED");
-                    RenderTableHeaderCell(t, "OR COUNT");
-                    RenderTableHeaderCell(t, "STATUS");
+                    t.Header(h =>
+                    {
+                        RenderSectionTitleRow(h, 9, "II. SCHEDULE OF VALIDATED BANK DEPOSITS / AGDB REMITTANCE BATCHES");
+                        RenderTableHeaderCell(h, "DEPOSIT DATE");
+                        RenderTableHeaderCell(h, "DEPOSIT SLIP NO.");
+                        RenderTableHeaderCell(h, "AUTHORIZED GOVT DEPOSITORY BANK (AGDB)", alignLeft: true);
+                        RenderTableHeaderCell(h, "FUND CLUSTER");
+                        RenderTableHeaderCell(h, "CASH AMOUNT");
+                        RenderTableHeaderCell(h, "CHECK AMOUNT");
+                        RenderTableHeaderCell(h, "TOTAL DEPOSITED");
+                        RenderTableHeaderCell(h, "OR COUNT");
+                        RenderTableHeaderCell(h, "STATUS");
+                    });
 
-                    foreach (var d in _model.BankDeposits.Take(10))
+                    foreach (var d in _model.BankDeposits)
                     {
                         string bankInfo = d.BankAccount != null
                             ? $"{d.BankAccount.BankName} — Acct #{d.BankAccount.AccountNumber}"
                             : "LandBank / DBP — BTr Treasury Account";
                         string fundCluster = d.BankAccount != null && !string.IsNullOrWhiteSpace(d.BankAccount.FundCluster)
                             ? d.BankAccount.FundCluster
-                            : "01101101 (NGP)";
+                            : $"{effectiveFundCluster} (NGP)";
 
                         RenderBodyCell(t, d.DepositDate.ToString("yyyy-MM-dd"));
                         RenderBodyCell(t, d.DepositSlipNumber, bold: true);
@@ -180,31 +208,36 @@ public partial class StatutoryReportDocument
                 });
             }
 
-            // Summary of Remittances & Official Oath Certification
+            // Summary of Remittances & Official Oath Certification (COA GAM Vol. II Appendix 26)
             col.Item().PaddingTop(4).Border(0.8f).BorderColor(Colors.Black).Padding(5).Row(r =>
             {
                 r.RelativeItem(0.48f).Column(c =>
                 {
-                    c.Item().Text("III. SUMMARY OF COLLECTIONS, REMITTANCES & UNDEPOSITED BALANCE").Bold().FontSize(7.2f);
-                    c.Item().PaddingTop(2).Text($"• Total Collections per Accountable Form 51 ({paidTx.Count} ORs): PHP {FormatCurrency(depositMetrics.TotalCollected)} (Cash: {FormatCurrency(depositMetrics.CashCollected)} | Check: {FormatCurrency(depositMetrics.CheckCollected)} | Online: {FormatCurrency(depositMetrics.OnlineCollected)})").FontSize(6.6f);
-                    c.Item().Text($"• Total Remitted / Deposited with AGDB / BTr ({_model.BankDeposits.Count} Deposit Batches): PHP {FormatCurrency(depositMetrics.TotalDeposited)}").Bold().FontSize(6.6f);
-                    c.Item().Text($"• Ending Undeposited Collections on Hand ({depositMetrics.UndepositedOrCount} Issued ORs Awaiting Deposit): PHP {FormatCurrency(depositMetrics.UndepositedBalance)}").Bold().FontSize(6.6f);
+                    c.Item().Text("III. SUMMARY (RECONCILIATION OF COLLECTIONS & DEPOSITS)").Bold().FontSize(7.2f);
+                    c.Item().PaddingTop(2).Text("• Undeposited Collections per last Report: PHP 0.00").FontSize(6.5f);
+                    c.Item().Text($"• Add: Collections per OR Nos. {orRangeLabel} ({paidTx.Count} ORs): PHP {FormatCurrency(depositMetrics.TotalCollected)} (Cash: {FormatCurrency(depositMetrics.CashCollected)} | Check: {FormatCurrency(depositMetrics.CheckCollected)} | Online: {FormatCurrency(depositMetrics.OnlineCollected)})").FontSize(6.5f);
+                    c.Item().Text($"• Less: Deposits with AGDB / BTr ({_model.BankDeposits.Count} Batches): PHP {FormatCurrency(depositMetrics.TotalDeposited)}").Bold().FontSize(6.5f);
+                    c.Item().Text($"• Undeposited Collections, this Report ({depositMetrics.UndepositedOrCount} ORs Awaiting Deposit): PHP {FormatCurrency(depositMetrics.UndepositedBalance)}").Bold().FontSize(6.5f);
                 });
 
                 r.RelativeItem(0.52f).PaddingLeft(8).Column(c =>
                 {
-                    c.Item().Text("OFFICIAL CERTIFICATION:").Bold().FontSize(7.2f);
+                    c.Item().Text("CERTIFICATION (COA GAM VOL. II — APPENDIX 26):").Bold().FontSize(7.2f);
                     c.Item().PaddingTop(2).Text(
-                        "I HEREBY CERTIFY on my official oath that the above is a true and correct statement of all collections received by me during the period stated above for which Official Receipts were actually issued by me in the amounts shown thereon, and that the deposited amounts were duly remitted with the Authorized Government Depository Bank (AGDB) to the credit of the Bureau of the Treasury.")
-                        .FontSize(6.4f).Italic();
+                        $"I hereby certify on my official oath that the above is a true statement of all collections and deposits had by me during the period stated above for which Official Receipt Nos. {orRangeLabel} inclusive, were actually issued by me in the amounts shown thereon, and that I have not received money from whatever source without having issued the necessary Official Receipt in acknowledgement thereof.")
+                        .FontSize(6.3f).Italic();
                 });
             });
 
+            var cashierSig = ResolveCollectingOfficer("Collecting Officer / Regional Cashier III");
+            var accountantSig = ResolveRegionalAccountant("Head, Accounting Unit (FAD)");
+            var directorSig = ResolveRegionalDirector("Regional Director");
+
             col.Item().PaddingTop(5).Element(c => ComposeSignatories(
                 c,
-                ("PREPARED & CERTIFIED CORRECT BY:", _model.GeneratedBy, "Collecting Officer / Regional Cashier III"),
-                ("VERIFIED & RECONCILED BY:", "REGIONAL ACCOUNTANT III", "Head, Accounting Unit (FAD)"),
-                ("APPROVED BY:", $"REGIONAL DIRECTOR — {_model.TenantName.ToUpperInvariant()}", "Regional Director")));
+                ("PREPARED & CERTIFIED CORRECT BY:", cashierSig.Name, cashierSig.Role),
+                ("VERIFIED & RECONCILED BY:", accountantSig.Name, accountantSig.Role),
+                ("APPROVED BY:", directorSig.Name, directorSig.Role)));
         });
     }
 
@@ -239,13 +272,13 @@ public partial class StatutoryReportDocument
             {
                 r.RelativeItem().Column(c =>
                 {
-                    c.Item().Text("STATUTORY TAX RETURN REFERENCE: BIR Form No. 2000-OT / NIRC Sec. 188").Bold().FontSize(7.5f);
-                    c.Item().Text("Tax Type: Documentary Stamp Tax (DST) on Certificates, Permits & Licenses (Constructive Affixture)").FontSize(7f);
+                    c.Item().Text("STATUTORY TAX RETURN REFERENCE: BIR Form No. 2000 (Monthly DST Declaration/Return) — NIRC Sec. 173 & 188 (TRAIN Law)").Bold().FontSize(7.3f);
+                    c.Item().Text("Tax Type: Documentary Stamp Tax (Constructive Affixture)   |   ATC: DS125 (Certificates / Licenses / Permits)   |   Filing Deadline: Within 5 days after close of month").FontSize(6.6f);
                 });
-                r.ConstantItem(220).Column(c =>
+                r.ConstantItem(225).Column(c =>
                 {
-                    c.Item().AlignRight().Text($"DST Collected: PHP {FormatCurrency(totalDst)}   |   Remitted: PHP {FormatCurrency(totalDstDeposited)}").Bold().FontSize(7.2f);
-                    c.Item().AlignRight().Text($"UACS Code: 2-02-01-050   |   Undeposited DST: PHP {FormatCurrency(totalDstUndeposited)}").FontSize(6.8f);
+                    c.Item().AlignRight().Text($"DST Collected: PHP {FormatCurrency(totalDst)}   |   Remitted: PHP {FormatCurrency(totalDstDeposited)}").Bold().FontSize(7.1f);
+                    c.Item().AlignRight().Text($"UACS Code: 2-02-01-050 (Due to BIR)   |   Undeposited: PHP {FormatCurrency(totalDstUndeposited)}").FontSize(6.6f);
                 });
             });
 
@@ -263,15 +296,18 @@ public partial class StatutoryReportDocument
                     cd.ConstantColumn(75); // Remittance Status
                 });
 
-                RenderSectionTitleRow(t, 8, "SCHEDULE OF CONSTRUCTIVE DOCUMENTARY STAMP TAX (DST) COLLECTIONS & REMITTANCE STATUS");
-                RenderTableHeaderCell(t, "OR DATE");
-                RenderTableHeaderCell(t, "OR NUMBER");
-                RenderTableHeaderCell(t, "TAXPAYER / PAYOR NAME", alignLeft: true);
-                RenderTableHeaderCell(t, "TAXABLE CERTIFICATE / LICENSE / PERMIT", alignLeft: true);
-                RenderTableHeaderCell(t, "GROSS OR");
-                RenderTableHeaderCell(t, "NET REG. FEE");
-                RenderTableHeaderCell(t, "DST (SEC. 188)");
-                RenderTableHeaderCell(t, "REMITTANCE");
+                t.Header(h =>
+                {
+                    RenderSectionTitleRow(h, 8, "SCHEDULE OF CONSTRUCTIVE DOCUMENTARY STAMP TAX (DST) COLLECTIONS & REMITTANCE STATUS");
+                    RenderTableHeaderCell(h, "OR DATE");
+                    RenderTableHeaderCell(h, "OR NUMBER");
+                    RenderTableHeaderCell(h, "TAXPAYER / PAYOR NAME", alignLeft: true);
+                    RenderTableHeaderCell(h, "TAXABLE CERTIFICATE / LICENSE / PERMIT", alignLeft: true);
+                    RenderTableHeaderCell(h, "GROSS OR");
+                    RenderTableHeaderCell(h, "NET REG. FEE");
+                    RenderTableHeaderCell(h, "DST (SEC. 188)");
+                    RenderTableHeaderCell(h, "REMITTANCE");
+                });
 
                 if (rows.Count == 0)
                 {
@@ -280,7 +316,7 @@ public partial class StatutoryReportDocument
                 }
                 else
                 {
-                    foreach (var r in rows.Take(38))
+                    foreach (var r in rows)
                     {
                         RenderBodyCell(t, r.Tx.Date.ToString("yyyy-MM-dd"));
                         RenderBodyCell(t, r.Tx.RefNo, bold: true);
@@ -300,11 +336,15 @@ public partial class StatutoryReportDocument
                 RenderTotalCell(t, $"Remitted: {FormatCurrency(totalDstDeposited)}");
             });
 
+            var dstCashier = ResolveCollectingOfficer("Collecting Officer / Cashier III");
+            var dstAccountant = ResolveRegionalAccountant("Head, Accounting Unit");
+            var dstDirector = ResolveRegionalDirector("Regional Director");
+
             col.Item().PaddingTop(8).Element(c => ComposeSignatories(
                 c,
-                ("PREPARED BY:", _model.GeneratedBy, "Collecting Officer / Cashier III"),
-                ("CERTIFIED CORRECT BY:", "REGIONAL ACCOUNTANT III", "Head, Accounting Unit"),
-                ("APPROVED FOR REMITTANCE BY:", $"REGIONAL DIRECTOR — {_model.TenantName.ToUpperInvariant()}", "Regional Director")));
+                ("PREPARED BY:", dstCashier.Name, dstCashier.Role),
+                ("CERTIFIED CORRECT BY:", dstAccountant.Name, dstAccountant.Role),
+                ("APPROVED FOR REMITTANCE BY:", dstDirector.Name, dstDirector.Role)));
         });
     }
 
@@ -318,23 +358,44 @@ public partial class StatutoryReportDocument
         var depositedTotals = ComputeDepositedUacsTotals(paidTx);
         var depositMetrics = ComputeDepositMetrics(paidTx, totals.Dst);
 
+        var effectiveFundCluster = !string.IsNullOrWhiteSpace(_model.FundCluster) ? _model.FundCluster.Trim() : "—";
+        var effectiveRcCode = !string.IsNullOrWhiteSpace(_model.ResponsibilityCenterCode) ? _model.ResponsibilityCenterCode.Trim() : "—";
+        var ngpFundLabel = effectiveFundCluster != "—"
+            ? $"{effectiveFundCluster} — BTr-NGAs Fees & Charges"
+            : "BTr-NGAs Fees & Charges";
+
         var schedule = new (string Code, string Title, string LegalBasis, decimal Collected, decimal Deposited, string Fund)[]
         {
-            ("4-02-01-010-A", "Permit Fees — Purchase / Possess / Construction / Temporary Permits", "Act 3846 / EO 546", totals.PermitFees, depositedTotals.PermitFees, "01101101 (General Fund - NGP)"),
-            ("4-02-01-010-B", "License Fees — Radio Station License (RSL) & Operator Certificates (ROC)", "Act 3846 / RA 7925", totals.LicenseFees, depositedTotals.LicenseFees, "01101101 (General Fund - NGP)"),
-            ("4-02-01-020", "Registration Fees — Radio Transceivers, Telecom & CPE Registration", "EO 546 / NTC MC", totals.RegistrationFees, depositedTotals.RegistrationFees, "01101101 (General Fund - NGP)"),
-            ("4-02-01-030", "Examination Fees — Radio Operator & Amateur Examinations", "Act 3846 / RA 11032", totals.ExamFees, depositedTotals.ExamFees, "01101101 (General Fund - NGP)"),
-            ("4-02-01-040", "Clearance and Certification Fees — Certified True Copies & Verifications", "EO 546 / NTC Charter", totals.ClearanceFees, depositedTotals.ClearanceFees, "01101101 (General Fund - NGP)"),
-            ("4-02-01-070", "Supervision and Regulation Enforcement Fees (SRF)", "CA 146 / RA 7925", totals.SupervisionFees, depositedTotals.SupervisionFees, "01101101 (General Fund - NGP)"),
-            ("4-02-01-140-A", "Spectrum User's Fee (SUF)", "RA 7925 Sec. 15", totals.SpectrumSuf, depositedTotals.SpectrumSuf, "01101101 (General Fund - NGP)"),
-            ("4-02-01-140-B", "Fines and Penalties — Service Income & Late Renewal Surcharges", "Act 3846 / NTC Schedule", totals.FinesPenalties, depositedTotals.FinesPenalties, "01101101 (General Fund - NGP)"),
-            ("4-02-01-990", "Other Service Income — Modifications, Call Sign & Miscellaneous Fees", "GAM Vol. I / EO 546", totals.OtherIncome, depositedTotals.OtherIncome, "01101101 (General Fund - NGP)"),
-            ("2-02-01-050", "Due to BIR — Documentary Stamp Tax (Constructive Affixture)", "NIRC Sec. 188 / RA 10963", totals.Dst, depositedTotals.Dst, "Trust / Inter-Agency Remittance")
+            ("4-02-01-010-A", "Permit Fees — Purchase / Possess / Construction / Temporary Permits", "Act 3846 / EO 546", totals.PermitFees, depositedTotals.PermitFees, ngpFundLabel),
+            ("4-02-01-010-B", "License Fees — Radio Station License (RSL) & Operator Certificates (ROC)", "Act 3846 / RA 7925", totals.LicenseFees, depositedTotals.LicenseFees, ngpFundLabel),
+            ("4-02-01-020", "Registration Fees — Radio Transceivers, Telecom & CPE Registration", "EO 546 / NTC MC", totals.RegistrationFees, depositedTotals.RegistrationFees, ngpFundLabel),
+            ("4-02-01-030", "Examination Fees — Radio Operator & Amateur Examinations", "Act 3846 / RA 11032", totals.ExamFees, depositedTotals.ExamFees, ngpFundLabel),
+            ("4-02-01-040", "Clearance and Certification Fees — Certified True Copies & Verifications", "EO 546 / NTC Charter", totals.ClearanceFees, depositedTotals.ClearanceFees, ngpFundLabel),
+            ("4-02-01-070", "Supervision and Regulation Enforcement Fees (SRF)", "CA 146 / RA 7925", totals.SupervisionFees, depositedTotals.SupervisionFees, ngpFundLabel),
+            ("4-02-01-140-A", "Spectrum User's Fee (SUF)", "RA 7925 Sec. 15", totals.SpectrumSuf, depositedTotals.SpectrumSuf, ngpFundLabel),
+            ("4-02-01-140-B", "Fines and Penalties — Service Income & Late Renewal Surcharges", "Act 3846 / NTC Schedule", totals.FinesPenalties, depositedTotals.FinesPenalties, ngpFundLabel),
+            ("4-02-01-990", "Other Service Income — Modifications, Call Sign & Miscellaneous Fees", "GAM Vol. I / EO 546", totals.OtherIncome, depositedTotals.OtherIncome, ngpFundLabel),
+            ("2-02-01-050", "Due to BIR — Documentary Stamp Tax (Constructive Affixture)", "NIRC Sec. 188 / RA 10963", totals.Dst, depositedTotals.Dst, "BTr-Inter-Agency Trust Fund (IATF)")
         };
 
         container.Column(col =>
         {
-            col.Item().Table(t =>
+            col.Item().Border(0.8f).BorderColor(Colors.Black).Padding(4).Row(r =>
+            {
+                r.RelativeItem().Column(c =>
+                {
+                    var btrEntity = !string.IsNullOrWhiteSpace(_model.TenantName) ? $"NTC {_model.TenantName}" : "NTC";
+                    c.Item().Text("BTr Treasury Circular Nos. 02-2022 / 03-2024 / 03-2025 — List of Deposited Collections (NGCDS / UACS)").Bold().FontSize(7.3f);
+                    c.Item().Text($"Entity: {btrEntity}   |   Fund Cluster: {effectiveFundCluster}   |   RC Code: {effectiveRcCode}").FontSize(6.6f);
+                });
+                r.ConstantItem(215).Column(c =>
+                {
+                    c.Item().AlignRight().Text($"Total Collected: PHP {FormatCurrency(depositMetrics.TotalCollected)}").Bold().FontSize(7.1f);
+                    c.Item().AlignRight().Text($"Deposited to AGDB/BTr: PHP {FormatCurrency(depositMetrics.TotalDeposited)}").FontSize(6.6f);
+                });
+            });
+
+            col.Item().PaddingTop(4).Table(t =>
             {
                 t.ColumnsDefinition(cd =>
                 {
@@ -347,14 +408,17 @@ public partial class StatutoryReportDocument
                     cd.ConstantColumn(72);
                 });
 
-                RenderSectionTitleRow(t, 7, "I. STATEMENT OF INCOME COLLECTED AND DEPOSITED WITH THE BUREAU OF THE TREASURY (BTr)");
-                RenderTableHeaderCell(t, "UACS CODE");
-                RenderTableHeaderCell(t, "REVENUE ACCOUNT TITLE / DESCRIPTION", alignLeft: true);
-                RenderTableHeaderCell(t, "STATUTORY BASIS", alignLeft: true);
-                RenderTableHeaderCell(t, "FUND CLUSTER", alignLeft: true);
-                RenderTableHeaderCell(t, "COLLECTED (PHP)");
-                RenderTableHeaderCell(t, "DEPOSITED (BTr)");
-                RenderTableHeaderCell(t, "UNDEPOSITED");
+                t.Header(h =>
+                {
+                    RenderSectionTitleRow(h, 7, "I. STATEMENT OF INCOME COLLECTED AND DEPOSITED WITH THE BUREAU OF THE TREASURY (BTr)");
+                    RenderTableHeaderCell(h, "UACS CODE");
+                    RenderTableHeaderCell(h, "REVENUE ACCOUNT TITLE / DESCRIPTION", alignLeft: true);
+                    RenderTableHeaderCell(h, "STATUTORY BASIS", alignLeft: true);
+                    RenderTableHeaderCell(h, "FUND CLUSTER", alignLeft: true);
+                    RenderTableHeaderCell(h, "COLLECTED (PHP)");
+                    RenderTableHeaderCell(h, "DEPOSITED (BTr)");
+                    RenderTableHeaderCell(h, "UNDEPOSITED");
+                });
 
                 foreach (var row in schedule)
                 {
@@ -389,16 +453,19 @@ public partial class StatutoryReportDocument
                         cd.ConstantColumn(80);
                     });
 
-                    RenderSectionTitleRow(t, 7, "II. VALIDATED BANK DEPOSIT SLIPS / AGDB TREASURY REMITTANCES");
-                    RenderTableHeaderCell(t, "DEPOSIT DATE");
-                    RenderTableHeaderCell(t, "DEPOSIT SLIP NO.");
-                    RenderTableHeaderCell(t, "DEPOSITORY BANK & ACCOUNT", alignLeft: true);
-                    RenderTableHeaderCell(t, "FUND CLUSTER");
-                    RenderTableHeaderCell(t, "CASH REMITTED");
-                    RenderTableHeaderCell(t, "CHECK REMITTED");
-                    RenderTableHeaderCell(t, "TOTAL DEPOSITED");
+                    t.Header(h =>
+                    {
+                        RenderSectionTitleRow(h, 7, "II. VALIDATED BANK DEPOSIT SLIPS / AGDB TREASURY REMITTANCES");
+                        RenderTableHeaderCell(h, "DEPOSIT DATE");
+                        RenderTableHeaderCell(h, "DEPOSIT SLIP NO.");
+                        RenderTableHeaderCell(h, "DEPOSITORY BANK & ACCOUNT", alignLeft: true);
+                        RenderTableHeaderCell(h, "FUND CLUSTER");
+                        RenderTableHeaderCell(h, "CASH REMITTED");
+                        RenderTableHeaderCell(h, "CHECK REMITTED");
+                        RenderTableHeaderCell(h, "TOTAL DEPOSITED");
+                    });
 
-                    foreach (var d in _model.BankDeposits.Take(8))
+                    foreach (var d in _model.BankDeposits)
                     {
                         string bankInfo = d.BankAccount != null
                             ? $"{d.BankAccount.BankName} ({d.BankAccount.AccountNumber})"
@@ -406,7 +473,7 @@ public partial class StatutoryReportDocument
                         RenderBodyCell(t, d.DepositDate.ToString("yyyy-MM-dd"));
                         RenderBodyCell(t, d.DepositSlipNumber, bold: true);
                         RenderBodyCell(t, bankInfo, alignLeft: true);
-                        RenderBodyCell(t, d.BankAccount?.FundCluster ?? "01101101");
+                        RenderBodyCell(t, d.BankAccount?.FundCluster ?? effectiveFundCluster);
                         RenderBodyCell(t, FormatCurrency(d.CashAmount), alignRight: true);
                         RenderBodyCell(t, FormatCurrency(d.CheckAmount), alignRight: true);
                         RenderBodyCell(t, FormatCurrency(d.TotalAmount), alignRight: true, bold: true);
@@ -414,11 +481,15 @@ public partial class StatutoryReportDocument
                 });
             }
 
+            var btrCashier = ResolveCollectingOfficer("Regional Cashier III");
+            var btrAccountant = ResolveRegionalAccountant("Chief Accountant / FAD");
+            var btrDirector = ResolveRegionalDirector("Regional Director");
+
             col.Item().PaddingTop(8).Element(c => ComposeSignatories(
                 c,
-                ("PREPARED BY:", _model.GeneratedBy, "Regional Cashier III"),
-                ("CERTIFIED CORRECT BY:", "REGIONAL ACCOUNTANT III", "Chief Accountant / FAD"),
-                ("APPROVED BY:", $"REGIONAL DIRECTOR — {_model.TenantName.ToUpperInvariant()}", "Regional Director")));
+                ("PREPARED BY:", btrCashier.Name, btrCashier.Role),
+                ("CERTIFIED CORRECT BY:", btrAccountant.Name, btrAccountant.Role),
+                ("APPROVED BY:", btrDirector.Name, btrDirector.Role)));
         });
     }
 }

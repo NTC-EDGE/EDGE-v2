@@ -37,7 +37,11 @@ public class AdminUpdateFormValuesCommandHandler : IRequestHandler<AdminUpdateFo
             return ApiResponse<Guid>.Fail($"Application with ID {request.ApplicationId} was not found.");
         }
 
-        var staffName = _currentUserService.UserId ?? "NTC Agency Staff";
+        var staffName = !string.IsNullOrWhiteSpace(_currentUserService.FullName)
+            ? _currentUserService.FullName!
+            : (!string.IsNullOrWhiteSpace(_currentUserService.UserId)
+                ? _currentUserService.UserId!
+                : "NTC Agency Staff");
 
         await _unitOfWork.BeginTransactionAsync(cancellationToken);
         try
@@ -72,6 +76,9 @@ public class AdminUpdateFormValuesCommandHandler : IRequestHandler<AdminUpdateFo
                 return ApiResponse<Guid>.Fail($"No matching form submission found.");
             }
 
+            var feeDrivingFieldChanged = false;
+            var changedFeeLabels = new System.Collections.Generic.List<string>();
+
             if (request.FormFields != null)
             {
                 foreach (var fieldDto in request.FormFields)
@@ -80,6 +87,9 @@ public class AdminUpdateFormValuesCommandHandler : IRequestHandler<AdminUpdateFo
                     {
                         var existingVal = submission.FieldValues.FirstOrDefault(fv => fv.FieldId == fieldId);
                         var newValue = fieldDto.Value ?? string.Empty;
+                        var resolvedLabel = string.IsNullOrWhiteSpace(fieldDto.FieldLabel)
+                            ? (existingVal?.Field?.Label ?? "Field")
+                            : fieldDto.FieldLabel;
 
                         if (existingVal != null)
                         {
@@ -89,9 +99,7 @@ public class AdminUpdateFormValuesCommandHandler : IRequestHandler<AdminUpdateFo
                                 {
                                     ApplicationId = app.Id,
                                     Category = "Form Submissions",
-                                    FieldName = string.IsNullOrWhiteSpace(fieldDto.FieldLabel)
-                                        ? (existingVal.Field?.Label ?? "Field")
-                                        : fieldDto.FieldLabel,
+                                    FieldName = resolvedLabel,
                                     OldValue = existingVal.Value ?? string.Empty,
                                     NewValue = newValue,
                                     CorrectedByStaff = staffName,
@@ -99,6 +107,11 @@ public class AdminUpdateFormValuesCommandHandler : IRequestHandler<AdminUpdateFo
                                 }, cancellationToken);
 
                                 existingVal.Value = newValue;
+                                if (EDGE.Application.Fees.Calculations.ApplicationFeeInputExtractor.IsFeeDrivingFieldLabel(resolvedLabel))
+                                {
+                                    feeDrivingFieldChanged = true;
+                                    changedFeeLabels.Add(resolvedLabel);
+                                }
                             }
                         }
                         else
@@ -107,7 +120,7 @@ public class AdminUpdateFormValuesCommandHandler : IRequestHandler<AdminUpdateFo
                             {
                                 ApplicationId = app.Id,
                                 Category = "Form Submissions",
-                                FieldName = string.IsNullOrWhiteSpace(fieldDto.FieldLabel) ? "Field" : fieldDto.FieldLabel,
+                                FieldName = resolvedLabel,
                                 OldValue = string.Empty,
                                 NewValue = newValue,
                                 CorrectedByStaff = staffName,
@@ -122,7 +135,38 @@ public class AdminUpdateFormValuesCommandHandler : IRequestHandler<AdminUpdateFo
                                 CustomLabel = fieldDto.FieldLabel,
                                 Value = newValue
                             });
+
+                            if (EDGE.Application.Fees.Calculations.ApplicationFeeInputExtractor.IsFeeDrivingFieldLabel(resolvedLabel))
+                            {
+                                feeDrivingFieldChanged = true;
+                                changedFeeLabels.Add(resolvedLabel);
+                            }
                         }
+                    }
+                }
+            }
+
+            // Stale-SOA Safeguard: if a fee-driving form field was edited, flag active Pending/Returned SOAs
+            // for recomputation (never touching Approved or Paid historical SOAs).
+            if (feeDrivingFieldChanged && app.StatementsOfAccount != null)
+            {
+                var pendingOrReturnedSoas = app.StatementsOfAccount
+                    .Where(s => !s.IsDeleted &&
+                                (s.Status == EDGE.Domain.Enums.SoaStatus.Pending || s.Status == EDGE.Domain.Enums.SoaStatus.Returned) &&
+                                (request.ApplicantId == Guid.Empty || s.ApplicantId == null || s.ApplicantId == request.ApplicantId))
+                    .ToList();
+
+                foreach (var staleSoa in pendingOrReturnedSoas)
+                {
+                    var marker = "[RECOMPUTATION REQUIRED]";
+                    var note = $"{marker} Form fields updated ({string.Join(", ", changedFeeLabels.Distinct())}) by {staffName} on {DateTime.UtcNow:yyyy-MM-dd HH:mm} UTC. Please recalculate SOA.";
+                    if (string.IsNullOrWhiteSpace(staleSoa.Remarks))
+                    {
+                        staleSoa.Remarks = note;
+                    }
+                    else if (!staleSoa.Remarks.Contains(marker, StringComparison.OrdinalIgnoreCase))
+                    {
+                        staleSoa.Remarks = $"{note} | {staleSoa.Remarks}";
                     }
                 }
             }

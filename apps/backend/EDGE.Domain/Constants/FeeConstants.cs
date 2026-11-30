@@ -41,6 +41,13 @@ public static class FeeConstants
         public const string LicenseFee = "LF";
         public const string ConstructionPermit = "CPF";
         public const string SpectrumUsage = "SUF";
+        public const string SurchargeSuf = "SUR_SUF";
+
+        // 3rd Edition (July 1, 2026) Regional Office additional statutory codes
+        public const string DeletionCert = "CERT";
+        public const string ImportPermit = "IMP";
+        public const string ExemptionCert = "EXEMPT";
+        public const string StatusCert = "STATUS";
 
         /// <summary>
         /// Normalizes any fee code or fee name (including legacy or synonymous codes such as
@@ -98,15 +105,38 @@ public static class FeeConstants
                     return SellTransfer;
 
                 case "EXAM":
+                case "EXF":
                 case "EXAM_REG_FEE":
                 case "EXAM_FEE":
                 case "EXAMFEE":
                     return Exam;
 
+                case "SUR_SUF":
+                case "SUF_SURCHARGE":
+                case "SURCHARGE_SUF":
+                    return SurchargeSuf;
+
                 case "SUR":
+                case "SUR_RSL":
                 case "SURCHARGE":
                 case "SURCHARGE_LATE_FEE":
                     return Surcharge;
+
+                case "CERT":
+                case "DELETION_CERT":
+                    return DeletionCert;
+
+                case "IMP":
+                case "IMPORT_PERMIT":
+                    return ImportPermit;
+
+                case "EXEMPT":
+                case "EXEMPTION_CERT":
+                    return ExemptionCert;
+
+                case "STATUS":
+                case "STATUS_CERT":
+                    return StatusCert;
 
                 case "DST":
                 case "DOC_STAMP_TAX":
@@ -197,9 +227,15 @@ public static class FeeConstants
                 if (name.Equals("Registration Fee", System.StringComparison.OrdinalIgnoreCase)) return Registration;
                 if (name.Equals("Duplicate Copy Fee", System.StringComparison.OrdinalIgnoreCase)) return Duplicate;
                 if (name.Equals("Construction Permit Fee", System.StringComparison.OrdinalIgnoreCase)) return ConstructionPermit;
+                if (name.Contains("SUF Surcharge", System.StringComparison.OrdinalIgnoreCase) ||
+                    name.Contains("Spectrum User Fee Surcharge", System.StringComparison.OrdinalIgnoreCase)) return SurchargeSuf;
                 if (name.Contains("Spectrum User", System.StringComparison.OrdinalIgnoreCase)) return SpectrumUsage;
                 if (name.Contains("Surcharge", System.StringComparison.OrdinalIgnoreCase) ||
                     name.Contains("Fines/Penalties", System.StringComparison.OrdinalIgnoreCase)) return Surcharge;
+                if (name.Contains("Deletion Cert", System.StringComparison.OrdinalIgnoreCase)) return DeletionCert;
+                if (name.Contains("Permit to Import", System.StringComparison.OrdinalIgnoreCase)) return ImportPermit;
+                if (name.Contains("Certificate of Exemption", System.StringComparison.OrdinalIgnoreCase)) return ExemptionCert;
+                if (name.Contains("Status Certification", System.StringComparison.OrdinalIgnoreCase)) return StatusCert;
             }
 
             return string.IsNullOrEmpty(code) ? "FEE" : code;
@@ -251,8 +287,8 @@ public static class FeeConstants
             Codes.AnnualRegistration1, Codes.AnnualRegistration2, Codes.FilingFee,
             Codes.ApplicationFee, Codes.Seminar, Codes.Modification, Codes.Duplicate,
             Codes.FirstCopy, Codes.SucceedingCopies,
-            Codes.Exam, Codes.Accreditation, Codes.License, Codes.Permit, Codes.Request,
-            Codes.InspectionFee
+            Codes.Exam, "EXF", Codes.Accreditation, Codes.License, Codes.Permit, Codes.Request,
+            Codes.InspectionFee, Codes.DeletionCert, Codes.ImportPermit, Codes.ExemptionCert, Codes.StatusCert
         };
 
         public static bool HasYears(string? formula) =>
@@ -292,7 +328,7 @@ public static class FeeConstants
         {
             var canonical = Codes.NormalizeCanonicalCode(feeCode, feeName);
 
-            if (canonical == Codes.Dst || canonical == Codes.Surcharge)
+            if (canonical == Codes.Dst || canonical == Codes.Surcharge || canonical == Codes.SurchargeSuf)
             {
                 return false;
             }
@@ -310,28 +346,18 @@ public static class FeeConstants
                         return true;
                     }
 
-                    var candidateTokens = canonical switch
-                    {
-                        Codes.LicenseFee => new[] { "LF", "LIC" },
-                        Codes.PermitFee => new[] { "PF", "PERMIT" },
-                        Codes.Possess => new[] { "POS", "POSS_PERMIT" },
-                        Codes.Exam => new[] { "EXAM", "EXAMFEE" },
-                        _ => new[] { canonical }
-                    };
+                    var candidateTokens = GetCandidateTokens(canonical);
 
-                    var terms = rhs.Split('+', StringSplitOptions.RemoveEmptyEntries);
+                    var terms = SplitAdditiveTerms(rhs);
                     var foundTokenInFormula = false;
                     foreach (var term in terms)
                     {
-                        foreach (var token in candidateTokens)
+                        if (TermContainsAnyToken(term, candidateTokens))
                         {
-                            if (!string.IsNullOrWhiteSpace(token) && term.Contains(token, StringComparison.OrdinalIgnoreCase))
+                            foundTokenInFormula = true;
+                            if (HasYears(term))
                             {
-                                foundTokenInFormula = true;
-                                if (HasYears(term))
-                                {
-                                    return true;
-                                }
+                                return true;
                             }
                         }
                     }
@@ -381,6 +407,10 @@ public static class FeeConstants
                 case Codes.PermitToTransport:
                 case Codes.Demo:
                 case Codes.Request:
+                case Codes.DeletionCert:
+                case Codes.ImportPermit:
+                case Codes.ExemptionCert:
+                case Codes.StatusCert:
                     return false;
             }
 
@@ -393,6 +423,222 @@ public static class FeeConstants
                    canonical == Codes.AnnualRegistration1 ||
                    canonical == Codes.AnnualRegistration2 ||
                    HasYears(formula);
+        }
+
+        /// <summary>
+        /// Determines whether a specific fee code is multiplied by units (UNIT / UNITS / CH_UNIT)
+        /// in the given formula. Flat administrative fees (e.g. AF in AF + (REG)(UNIT) + DST, or FF in FF + (LF)(YR))
+        /// return false unless their specific additive term contains UNIT/UNITS/CH_UNIT.
+        /// </summary>
+        public static bool FeeUsesUnits(string? formula, string? feeCode, string? feeName = null)
+        {
+            var canonical = Codes.NormalizeCanonicalCode(feeCode, feeName);
+            if (canonical == Codes.Dst || canonical == Codes.Surcharge || canonical == Codes.SurchargeSuf)
+            {
+                return false;
+            }
+
+            if (!string.IsNullOrWhiteSpace(formula))
+            {
+                var rhs = formula.Contains('=') ? formula.Split('=', 2)[1] : formula;
+                if (rhs.Contains(PlaceholderUnits, StringComparison.OrdinalIgnoreCase) ||
+                    rhs.Contains(PlaceholderUnit, StringComparison.OrdinalIgnoreCase) ||
+                    rhs.Contains(VarRate, StringComparison.OrdinalIgnoreCase))
+                {
+                    return HasUnits(rhs) || HasChannels(rhs);
+                }
+
+                var candidateTokens = GetCandidateTokens(canonical);
+                var terms = SplitAdditiveTerms(rhs);
+                var foundToken = false;
+                foreach (var term in terms)
+                {
+                    if (TermContainsAnyToken(term, candidateTokens))
+                    {
+                        foundToken = true;
+                        if (HasUnits(term) || HasChannels(term))
+                        {
+                            return true;
+                        }
+                    }
+                }
+
+                if (foundToken)
+                {
+                    return false;
+                }
+            }
+
+            // Fallback when no formula is present: unit-based permits/registrations/transport/demo multiply by units
+            return canonical == Codes.Purchase ||
+                   canonical == Codes.Possess ||
+                   canonical == Codes.SellTransfer ||
+                   canonical == Codes.Registration ||
+                   canonical == Codes.PermitToTransport ||
+                   canonical == Codes.Demo;
+        }
+
+        /// <summary>
+        /// Determines whether a specific fee code is multiplied by channels (CHANNELS / CH_UNIT)
+        /// in the given formula.
+        /// </summary>
+        public static bool FeeUsesChannels(string? formula, string? feeCode, string? feeName = null)
+        {
+            var canonical = Codes.NormalizeCanonicalCode(feeCode, feeName);
+            if (canonical == Codes.Dst || canonical == Codes.Surcharge || canonical == Codes.SurchargeSuf)
+            {
+                return false;
+            }
+
+            if (!string.IsNullOrWhiteSpace(formula))
+            {
+                var rhs = formula.Contains('=') ? formula.Split('=', 2)[1] : formula;
+                if (rhs.Contains(PlaceholderChannels, StringComparison.OrdinalIgnoreCase) ||
+                    rhs.Contains(PlaceholderChUnit, StringComparison.OrdinalIgnoreCase) ||
+                    rhs.Contains(VarRate, StringComparison.OrdinalIgnoreCase))
+                {
+                    return HasChannels(rhs);
+                }
+
+                var candidateTokens = GetCandidateTokens(canonical);
+                var terms = SplitAdditiveTerms(rhs);
+                var foundToken = false;
+                foreach (var term in terms)
+                {
+                    if (TermContainsAnyToken(term, candidateTokens))
+                    {
+                        foundToken = true;
+                        if (HasChannels(term))
+                        {
+                            return true;
+                        }
+                    }
+                }
+
+                if (foundToken)
+                {
+                    return false;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Determines whether a specific fee code is multiplied by copies/pages (COPY / PAGES)
+        /// in the given formula (e.g. SC in FC + (SC)(COPY) + DST).
+        /// </summary>
+        public static bool FeeUsesPages(string? formula, string? feeCode, string? feeName = null)
+        {
+            var canonical = Codes.NormalizeCanonicalCode(feeCode, feeName);
+            if (canonical == Codes.Dst || canonical == Codes.Surcharge || canonical == Codes.SurchargeSuf || canonical == Codes.FirstCopy)
+            {
+                return false;
+            }
+
+            if (!string.IsNullOrWhiteSpace(formula))
+            {
+                var rhs = formula.Contains('=') ? formula.Split('=', 2)[1] : formula;
+                var candidateTokens = GetCandidateTokens(canonical);
+                var terms = SplitAdditiveTerms(rhs);
+                var foundToken = false;
+                foreach (var term in terms)
+                {
+                    if (TermContainsAnyToken(term, candidateTokens))
+                    {
+                        foundToken = true;
+                        if (HasPages(term))
+                        {
+                            return true;
+                        }
+                    }
+                }
+
+                if (foundToken)
+                {
+                    return false;
+                }
+            }
+
+            return canonical == Codes.SucceedingCopies;
+        }
+
+        /// <summary>
+        /// Determines whether a fee code is eligible for NTC late-renewal surcharge (SUR / SUR_RSL).
+        /// Per NTC CCT 3rd Edition, surcharge applies ONLY to renewable License (LF), Permit (PF),
+        /// Radio Operator Certificate (ROC), Accreditation (ACCRED), or VAS Annual Registration (ARF1/ARF2) fees—
+        /// NEVER to Filing Fee (FF), Application Fee (AF), Inspection Fee (IF), Seminar Fee (SEM), DST, or Modification.
+        /// Note: SUF has its own separate statutory surcharge (SUR_SUF = 25% + 1%/month).
+        /// </summary>
+        public static bool IsSurchargeableFee(string? feeCode, string? feeName = null)
+        {
+            var canonical = Codes.NormalizeCanonicalCode(feeCode, feeName);
+            return canonical == Codes.Roc ||
+                   canonical == Codes.LicenseFee ||
+                   canonical == Codes.PermitFee ||
+                   canonical == Codes.Accreditation ||
+                   canonical == Codes.AnnualRegistration1 ||
+                   canonical == Codes.AnnualRegistration2;
+        }
+
+        private static string[] GetCandidateTokens(string canonical) => canonical switch
+        {
+            Codes.LicenseFee => new[] { "LF", "LIC", "RSL" },
+            Codes.PermitFee => new[] { "PF", "PERMIT" },
+            Codes.Possess => new[] { "POS", "POSS_PERMIT" },
+            Codes.Exam => new[] { "EXAM", "EXAMFEE", "EXF" },
+            _ => new[] { canonical }
+        };
+
+        /// <summary>
+        /// Splits a formula RHS on top-level '+' operators (respecting parentheses so expressions like
+        /// (ARF1 + (ARF2)(NAS))(YR) remain a single grouped term).
+        /// </summary>
+        public static List<string> SplitAdditiveTerms(string rhs)
+        {
+            var result = new List<string>();
+            if (string.IsNullOrWhiteSpace(rhs)) return result;
+
+            int depth = 0;
+            int start = 0;
+            for (int i = 0; i < rhs.Length; i++)
+            {
+                char c = rhs[i];
+                if (c == '(') depth++;
+                else if (c == ')') depth = Math.Max(0, depth - 1);
+                else if (c == '+' && depth == 0)
+                {
+                    var segment = rhs.Substring(start, i - start).Trim();
+                    if (!string.IsNullOrEmpty(segment)) result.Add(segment);
+                    start = i + 1;
+                }
+            }
+
+            var tail = rhs.Substring(start).Trim();
+            if (!string.IsNullOrEmpty(tail)) result.Add(tail);
+            return result;
+        }
+
+        private static bool TermContainsAnyToken(string term, string[] candidateTokens)
+        {
+            foreach (var token in candidateTokens)
+            {
+                if (string.IsNullOrWhiteSpace(token)) continue;
+                int idx = 0;
+                while ((idx = term.IndexOf(token, idx, StringComparison.OrdinalIgnoreCase)) >= 0)
+                {
+                    var beforeOk = idx == 0 || !char.IsLetterOrDigit(term[idx - 1]) && term[idx - 1] != '_';
+                    var afterIdx = idx + token.Length;
+                    var afterOk = afterIdx >= term.Length || !char.IsLetterOrDigit(term[afterIdx]) && term[afterIdx] != '_';
+                    if (beforeOk && afterOk)
+                    {
+                        return true;
+                    }
+                    idx += token.Length;
+                }
+            }
+
+            return false;
         }
     }
 
@@ -413,20 +659,20 @@ public static class FeeConstants
         public const decimal Roc3PhnAnnualRate = 60.00m;
         public const decimal RocDefaultAnnualRate = 180.00m;
 
-        // Government & Land Mobile Station ROC Rates
+        // Government & Land Mobile Station ROC Rates (NTC CCT 3rd Ed. pp. 13-14)
         public const decimal GovFilingFee = 10.00m;
         public const decimal GovApplicationFee = 20.00m;
         public const decimal GovRocAnnualRate = 60.00m;
-        public const decimal LandMobileRocAnnualRate = 30.00m;
+        public const decimal LandMobileRocAnnualRate = 60.00m;
 
         // Special ROC & Aircraft Rates
         public const decimal SpecialRocSeminarFee = 20.00m;
         public const decimal SpecialRocAnnualRate = 60.00m;
         public const decimal AircraftRocAnnualRate = 100.00m;
 
-        // Amateur ROC Rates
+        // Amateur ROC Rates (NTC CCT 3rd Ed. p. 26)
         public const decimal AmateurRocAnnualRate = 60.00m;
-        public const decimal AmateurModificationFee = 60.00m;
+        public const decimal AmateurModificationFee = 50.00m;
         public const decimal AmateurLifetimeFilingFee = 60.00m;
         public const decimal AmateurLifetimeModificationFee = 50.00m;
         public const decimal AmateurLifetimePossessPermitFee = 50.00m;
@@ -514,17 +760,17 @@ public static class FeeConstants
         public const decimal AmateurClubModificationFee = 50.00m;
         public const decimal AmateurClubModificationCpf = 60.00m;
 
-        // Licenses: Aeronautical Service Rates
+        // Licenses: Aeronautical Service Rates (NTC CCT 3rd Ed. p. 32)
         public const decimal AeroInspectionFee = 720.00m;
         public const decimal AeroFilingFee = 180.00m;
         public const decimal AeroModificationFee = 180.00m;
-        public const decimal AeroFixedHighCpf = 120.00m;
+        public const decimal AeroFixedHighCpf = 1080.00m;
         public const decimal AeroFixedHighLf = 1080.00m;
         public const decimal AeroFixedHighModCpf = 1080.00m;
-        public const decimal AeroFixedMedCpf = 120.00m;
+        public const decimal AeroFixedMedCpf = 840.00m;
         public const decimal AeroFixedMedLf = 960.00m;
         public const decimal AeroFixedMedModCpf = 840.00m;
-        public const decimal AeroFixedLowCpf = 120.00m;
+        public const decimal AeroFixedLowCpf = 600.00m;
         public const decimal AeroFixedLowLf = 840.00m;
         public const decimal AeroFixedLowModCpf = 600.00m;
         public const decimal AeroAircraftHighCpf = 960.00m;
@@ -616,13 +862,21 @@ public static class FeeConstants
         public const decimal DefaultAccreditationRate = 1200.00m;
         public const decimal DefaultRequestRate = 150.00m;
 
-        // CPE Supplier Accreditation Rates (per Google Sheet)
+        // CPE Supplier Accreditation Rates (NTC CCT 3rd Ed. p. 90)
         public const decimal CpeFilingFee = 500.00m;
+        public const decimal CpeMobileFilingFee = 500.00m;
+        public const decimal CpeNonMobileFilingFee = 180.00m;
         public const decimal CpeMobilePermitRate = 2500.00m;
         public const decimal CpeMobileInspectionRate = 1500.00m;
         public const decimal CpeNonMobilePermitRate = 1200.00m;
         public const decimal CpeNonMobileInspectionRate = 720.00m;
         public const decimal CpeModificationFee = 120.00m;
+
+        // 3rd Edition Regional Office Additional Statutory Rates (NTC CCT 3rd Ed. pp. 40, 104, 107)
+        public const decimal DeletionCertificateFee = 200.00m;
+        public const decimal PermitToImportFee = 240.00m;
+        public const decimal CertificateOfExemptionFee = 120.00m;
+        public const decimal StatusCertificationFee = 120.00m;
     }
 
     public static class Surcharges
@@ -633,24 +887,36 @@ public static class FeeConstants
         public const decimal Tier1Multiplier = 0.50m;
         public const decimal Tier2Multiplier = 1.00m;
         public const decimal ExcessStepMultiplier = 0.50m;
+
+        // Spectrum User Fee (SUF) Surcharge: 25% base + 1% per month of delay (NTC CCT 3rd Ed. pp. 51, 58, 68)
+        public const decimal SufBasePenaltyMultiplier = 0.25m;
+        public const decimal SufMonthlyPenaltyMultiplier = 0.01m;
     }
 
     public static class Formulas
     {
-        // Certificates Formulas
+        // Certificates Formulas (NTC CCT 3rd Ed. pp. 12-14, 24-26, 93, 96, 107)
         public const string RocNew = "FEEROC = (ROC)(YR) + DST";
         public const string RocRenewal = "FEEROC = (ROC)(YR) + DST + SUR";
         public const string RocModification = "FEEROC = MOD + DST";
         public const string GovRocNew = "FEEROC = FF + AF + (ROC)(YR) + DST";
-        public const string GovRocRenewal = "FEEROC = FF + AF + (ROC)(YR) + DST + SUR";
+        public const string GovRocRenewal = "FEEROC = (ROC)(YR) + DST + SUR";
         public const string LandMobileRocNew = "FEEROC = FF + AF + (ROC)(YR) + DST";
-        public const string LandMobileRocRenewal = "FEEROC = FF + AF + (ROC)(YR) + DST + SUR";
+        public const string LandMobileRocRenewal = "FEEROC = (ROC)(YR) + DST + SUR";
         public const string SpecialRocNew = "FEEROC = AF + SEM + (ROC)(YR) + DST";
-        public const string SpecialRocRenewal = "FEEROC = AF + SEM + (ROC)(YR) + DST + SUR";
+        public const string SpecialRocRenewal = "FEEROC = (ROC)(YR) + DST + SUR";
         public const string AmateurRocNew = "FEEAT-ROC = (ROC)(YR) + DST";
         public const string AmateurRocRenewal = "FEEAT-ROC = (ROC)(YR) + DST + SUR";
-        public const string AmateurLifetime = "FEEAT-LIFETIME = FF + MOD + POSS_PERMIT + DST";
+        public const string AmateurLifetimeNew = "FEEAT-LIFETIME = LF + DST";
+        public const string AmateurLifetime = "FEEAT-LIFETIME = FF + MOD + DST";
         public const string AmateurModification = "FEEAT-ROC = MOD + DST";
+        public const string DeletionCertificate = "FEECERT = FF + CERT + DST";
+        public const string PermitToImport = "FEEIMPORT = IMP + DST";
+        public const string CertificateOfExemption = "FEECERT = EXEMPT + DST";
+        public const string StatusCertification = "FEE = STATUS + DST";
+        public const string FlmPurchaseExtension = "FEEPUR = (FF)(UNIT) + (PUR)(UNIT) + (SUF)(CH_UNIT) + DST + SUR_SUF";
+        public const string FlmConstructionNew = "FEECPF = (CPF)(UNIT) + DST";
+        public const string FlmConstructionModification = "FEECPF = (MOD)(UNIT) + DST";
         public const string RfidRegistration = "FEEREG = AF + (REG)(UNIT) + DST";
         public const string TvroRegistration = "FEETVROREG = REG + DST";
         public const string VasRenewal = "FEECERT = FF + (ARF1 + (ARF2)(NAS))(YR) + DST";

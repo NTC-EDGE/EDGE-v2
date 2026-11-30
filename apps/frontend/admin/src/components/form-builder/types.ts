@@ -20,14 +20,68 @@ export interface FieldOption {
   value: string;
 }
 
+export type FieldAccessMode =
+  | 'client_editable'
+  | 'client_readonly'
+  | 'evaluator_only'
+  | 'readonly_all';
+
+export interface FieldAccessPolicy {
+  mode: FieldAccessMode;
+  clientDisabledNotice?: string;
+  requiredForEvaluator?: boolean;
+}
+
+export type RepeaterColumnType =
+  | 'text'
+  | 'textarea'
+  | 'number'
+  | 'email'
+  | 'phone'
+  | 'date'
+  | 'time'
+  | 'select'
+  | 'radio'
+  | 'checkbox'
+  | 'file'
+  | 'equipments'
+  | 'serials';
+
 export interface RepeaterColumn {
   id: string;
   key: string;
   label: string;
-  type: 'text' | 'number' | 'select' | 'date' | 'file' | 'equipments' | 'serials';
+  type: RepeaterColumnType;
   placeholder?: string;
   required?: boolean;
   options?: FieldOption[];
+  accessPolicy?: FieldAccessPolicy;
+  sourceFieldId?: string;
+}
+
+export type ConditionCombinator = 'AND' | 'OR';
+
+export type ConditionalAction =
+  | 'show'
+  | 'hide'
+  | 'disable_on_client'
+  | 'evaluator_only'
+  | 'require_on_client';
+
+export interface FieldDependencyRule {
+  fieldId: string;
+  operator: 'equals' | 'not_equals' | 'contains' | 'is_empty' | 'is_not_empty';
+  value?: string;
+}
+
+export interface ConditionalBehaviorRule {
+  id: string;
+  action: ConditionalAction;
+  combinator?: ConditionCombinator;
+  variants?: string[];
+  applicantTypes?: ('individual' | 'company')[];
+  fieldDependencies?: FieldDependencyRule[];
+  noticeText?: string;
 }
 
 export interface FieldCondition {
@@ -38,19 +92,30 @@ export interface FieldCondition {
   excludedVariants?: string[];
   elements?: string[];
   applicantTypes?: ('individual' | 'company')[];
-  fieldDependencies?: Array<{
-    fieldId: string;
-    operator: 'equals' | 'not_equals' | 'contains' | 'is_empty' | 'is_not_empty';
-    value?: string;
-  }>;
+  combinator?: ConditionCombinator;
+  fieldDependencies?: FieldDependencyRule[];
+  behaviorRules?: ConditionalBehaviorRule[];
 }
 
 export interface FieldVariantOverride {
   label?: string;
+  type?: FieldType;
   required?: boolean;
   placeholder?: string;
   helpText?: string;
   options?: FieldOption[];
+  accessPolicy?: FieldAccessPolicy;
+  repeaterColumns?: RepeaterColumn[];
+  addButtonLabel?: string;
+  minRows?: number;
+  maxRows?: number;
+}
+
+export interface SectionRepeatConfig {
+  enabled: boolean;
+  minInstances?: number;
+  maxInstances?: number;
+  addButtonLabel?: string;
 }
 
 export interface FormField {
@@ -70,12 +135,14 @@ export interface FormField {
   cols?: 1 | 2;
   sectionTitle?: string;
   sectionKey?: string;
+  repeatConfig?: SectionRepeatConfig;
   contractRequired?: boolean;
   // Repeatable table / equipment inventory properties
   repeaterColumns?: RepeaterColumn[];
   minRows?: number;
   maxRows?: number;
   addButtonLabel?: string;
+  accessPolicy?: FieldAccessPolicy;
   visibilityCondition?: string;
   condition?: FieldCondition;
   variantTitles?: Record<string, string>;

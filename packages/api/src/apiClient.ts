@@ -5,19 +5,22 @@ import { attachTokenInterceptor } from './services/tokenManager';
 const getApiUrl = (): string => {
   const envUrl = process.env.EXPO_PUBLIC_API_URL || process.env.NEXT_PUBLIC_API_URL;
   if (typeof envUrl === 'string' && envUrl.trim().length > 0) {
-    return envUrl.trim();
+    return envUrl.trim().replace(/\/+$/, '');
   }
   return 'http://localhost:5000';
 };
 
+export const getNormalizedApiBaseUrl = (): string => {
+  const raw = typeof apiClient.defaults.baseURL === 'string' ? apiClient.defaults.baseURL : '';
+  return raw.trim().replace(/\/+$/, '');
+};
+
+export const DEFAULT_API_TIMEOUT_MS = 30000;
+export const HEAVY_API_TIMEOUT_MS = 60000;
+
 export const apiClient = axios.create({
   baseURL: getApiUrl(),
-  timeout: 10000,
-  headers: {
-    'Cache-Control': 'no-cache, no-store, must-revalidate',
-    Pragma: 'no-cache',
-    Expires: '0',
-  },
+  timeout: DEFAULT_API_TIMEOUT_MS,
 });
 
 function isRecord(val: unknown): val is Record<string, unknown> {
@@ -75,14 +78,19 @@ apiClient.interceptors.response.use(
     }
     return response;
   },
-  (error) => {
-    const status = error.response?.status;
+  (error: unknown) => {
+    const info = getErrorInfo(error);
+    const status = info.status;
+    const isRequestTimeout =
+      info.code === 'ECONNABORTED' ||
+      (typeof info.message === 'string' && info.message.toLowerCase().includes('timeout'));
     const isNetworkErr =
-      error.code === 'ERR_NETWORK' ||
-      error.code === 'ECONNREFUSED' ||
-      error.code === 'ETIMEDOUT' ||
-      !error.response ||
-      (typeof status === 'number' && status >= 502 && status <= 504);
+      !isRequestTimeout &&
+      (info.code === 'ERR_NETWORK' ||
+        info.code === 'ECONNREFUSED' ||
+        info.code === 'ETIMEDOUT' ||
+        !info.hasResponse ||
+        (typeof status === 'number' && status >= 502 && status <= 504));
 
     if (isNetworkErr) {
       setServerUnreachable(true);
@@ -123,11 +131,7 @@ export function useAuthenticatedSWR<Data = unknown, Error = unknown>(
     } catch {
       token = null;
     }
-    const headers: Record<string, string> = {
-      'Cache-Control': 'no-cache, no-store, must-revalidate',
-      Pragma: 'no-cache',
-      Expires: '0',
-    };
+    const headers: Record<string, string> = {};
     if (token !== null && token.length > 0) {
       headers['Authorization'] = `Bearer ${token}`;
     }

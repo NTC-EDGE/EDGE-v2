@@ -57,7 +57,7 @@ public class AmateurLicenseSubCalculator : ILicenseSubCategoryCalculator
             {
                 var lfTotal = clubLfRate * years;
                 lineItems.Add(new CalculatedFeeLineItemDto($"License Fee ({(isDuplex ? "Duplex" : "Simplex")})", FeeConstants.Codes.LicenseFee, "Amateur Club Station Annual License Fee", years, 1, clubLfRate, lfTotal));
-                LicenseCalculationHelper.ApplySurcharge(lineItems, lfTotal, request.ExpirationDate, asOfDate);
+                LicenseCalculationHelper.ApplySurcharge(lineItems, clubLfRate, request.ExpirationDate, asOfDate);
                 return FeeConstants.Formulas.LicenseAmateurClubRenewal;
             }
 
@@ -86,15 +86,26 @@ public class AmateurLicenseSubCalculator : ILicenseSubCategoryCalculator
 
         if (isRenewal)
         {
-            var lfTotal = classLfRate * years * units;
+            var lfAnnualBase = classLfRate * units;
+            var lfTotal = lfAnnualBase * years;
             lineItems.Add(new CalculatedFeeLineItemDto($"License Fee ({classLabel})", FeeConstants.Codes.LicenseFee, $"Amateur Station Annual License Fee ({classLabel})", years, units, classLfRate, lfTotal));
-            LicenseCalculationHelper.ApplySurcharge(lineItems, lfTotal, request.ExpirationDate, asOfDate);
+            var surchargeAnnualBase = lfAnnualBase;
+            if (request.IncludeAmateurRocCoCollection)
+            {
+                lineItems.Add(new CalculatedFeeLineItemDto("Amateur ROC Fee (Co-Collected)", FeeConstants.Codes.Roc, "Amateur Radio Operator Certificate Fee (CCT p. 24)", years, 1, FeeConstants.Amounts.AmateurRocAnnualRate, FeeConstants.Amounts.AmateurRocAnnualRate * years));
+                surchargeAnnualBase += FeeConstants.Amounts.AmateurRocAnnualRate;
+            }
+            LicenseCalculationHelper.ApplySurcharge(lineItems, surchargeAnnualBase, request.ExpirationDate, asOfDate);
             return FeeConstants.Formulas.LicenseAmateurRenewal;
         }
 
         // New Amateur Station License
         lineItems.Add(new CalculatedFeeLineItemDto("Filing Fee", FeeConstants.Codes.FilingFee, "Amateur License Application Filing Fee", 1, 1, FeeConstants.Amounts.AmateurLicenseFilingFee, FeeConstants.Amounts.AmateurLicenseFilingFee));
         lineItems.Add(new CalculatedFeeLineItemDto($"License Fee ({classLabel})", FeeConstants.Codes.LicenseFee, $"Amateur Station Annual License Fee ({classLabel})", years, units, classLfRate, classLfRate * years * units));
+        if (request.IncludeAmateurRocCoCollection)
+        {
+            lineItems.Add(new CalculatedFeeLineItemDto("Amateur ROC Fee (Co-Collected)", FeeConstants.Codes.Roc, "Amateur Radio Operator Certificate Fee (CCT p. 24)", years, 1, FeeConstants.Amounts.AmateurRocAnnualRate, FeeConstants.Amounts.AmateurRocAnnualRate * years));
+        }
         return FeeConstants.Formulas.LicenseAmateurNew;
     }
 }

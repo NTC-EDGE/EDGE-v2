@@ -10,6 +10,7 @@ interface DatePickerInputProps {
   error?: string;
   touched?: boolean;
   required?: boolean;
+  disabled?: boolean;
 }
 
 export function DatePickerInput({
@@ -20,6 +21,7 @@ export function DatePickerInput({
   error,
   touched,
   required,
+  disabled = false,
 }: DatePickerInputProps) {
   const showError = Boolean((touched !== false) && error);
 
@@ -70,6 +72,7 @@ export function DatePickerInput({
             value={formatUsToIso(value)}
             onChange={handleWebDateChange}
             placeholder={placeholder}
+            disabled={disabled}
             style={{
               width: "100%",
               height: "44px",
@@ -77,20 +80,25 @@ export function DatePickerInput({
               paddingRight: "14px",
               fontSize: "14px",
               fontFamily: 'System, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
-              color: value ? "#0F172A" : "#94A3B8",
-              backgroundColor: "#FFFFFF",
+              color: disabled ? "#64748B" : value ? "#0F172A" : "#94A3B8",
+              backgroundColor: disabled ? "#F1F5F9" : "#FFFFFF",
               border: showError ? "1.5px solid #EF4444" : "1px solid #CBD5E1",
               borderRadius: "10px",
               outline: "none",
-              cursor: "pointer",
+              cursor: disabled ? "not-allowed" : "pointer",
               boxSizing: "border-box",
             }}
           />
         </View>
       ) : (
         <TouchableOpacity
-          activeOpacity={0.8}
-          style={[styles.mobileInput, showError && styles.inputError]}
+          activeOpacity={disabled ? 1 : 0.8}
+          disabled={disabled}
+          style={[
+            styles.mobileInput,
+            showError && styles.inputError,
+            disabled && { backgroundColor: "#F1F5F9", opacity: 0.75 },
+          ]}
         >
           <Text style={[styles.mobileInputText, !value && styles.placeholderText]}>
             {value || placeholder}

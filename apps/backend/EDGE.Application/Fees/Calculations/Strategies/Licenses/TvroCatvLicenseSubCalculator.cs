@@ -42,7 +42,7 @@ public class TvroCatvLicenseSubCalculator : ILicenseSubCategoryCalculator
                 lineItems.Add(new CalculatedFeeLineItemDto("License Fee", FeeConstants.Codes.LicenseFee, "CATV Station Annual License Fee", years, 1, FeeConstants.Amounts.CatvLicenseFee, lfTotal));
                 lineItems.Add(new CalculatedFeeLineItemDto("Inspection Fee", FeeConstants.Codes.InspectionFee, "CATV Station Annual Inspection Fee", years, 1, FeeConstants.Amounts.CatvInspectionFee, FeeConstants.Amounts.CatvInspectionFee * years));
 
-                LicenseCalculationHelper.ApplySurcharge(lineItems, lfTotal, request.ExpirationDate, asOfDate);
+                LicenseCalculationHelper.ApplySurcharge(lineItems, FeeConstants.Amounts.CatvLicenseFee, request.ExpirationDate, asOfDate);
                 return FeeConstants.Formulas.LicenseCatvRenewal;
             }
 
@@ -65,7 +65,7 @@ public class TvroCatvLicenseSubCalculator : ILicenseSubCategoryCalculator
         {
             var lfTotal = FeeConstants.Amounts.TvroLicenseFee * years;
             lineItems.Add(new CalculatedFeeLineItemDto("License Fee", FeeConstants.Codes.LicenseFee, "TVRO Station Annual License Fee", years, 1, FeeConstants.Amounts.TvroLicenseFee, lfTotal));
-            LicenseCalculationHelper.ApplySurcharge(lineItems, lfTotal, request.ExpirationDate, asOfDate);
+            LicenseCalculationHelper.ApplySurcharge(lineItems, FeeConstants.Amounts.TvroLicenseFee, request.ExpirationDate, asOfDate);
             return FeeConstants.Formulas.LicenseTvroRenewal;
         }
 

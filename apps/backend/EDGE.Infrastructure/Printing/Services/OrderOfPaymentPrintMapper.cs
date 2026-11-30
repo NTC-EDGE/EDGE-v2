@@ -22,7 +22,8 @@ public static class OrderOfPaymentPrintMapper
         IEnumerable<AgencyBankAccount>? agencyBankAccounts = null,
         OfficialReceipt? receipt = null,
         string? overrideOrNumber = null,
-        IEnumerable<OfficialReceipt>? receipts = null)
+        IEnumerable<OfficialReceipt>? receipts = null,
+        EDGE.Application.Applications.Dtos.RegionalSignatoriesDto? regionalSignatories = null)
     {
         var model = new OrderOfPaymentModel();
 
@@ -58,44 +59,92 @@ public static class OrderOfPaymentPrintMapper
             return parts.Count > 0 ? string.Join(", ", parts) : string.Empty;
         }
 
-        var fallbackApplicantName = app?.ApplicationApplicants
-            .Select(aa => aa.Applicant)
-            .Where(a => a != null)
-            .Select(a => a?.CompanyDetail?.Name ?? (a?.ApplicantDetail != null ? $"{a.ApplicantDetail.FirstName} {a.ApplicantDetail.LastName}".Trim() : null))
-            .FirstOrDefault(n => !string.IsNullOrWhiteSpace(n));
+        var activeSoaForPayor = soa ?? op.StatementOfAccount ?? app?.StatementsOfAccount.FirstOrDefault(s => s.Id == op.StatementOfAccountId);
+        var isBulkConsolidatedSoa = (app?.SubmissionMode == SubmissionMode.Bulk || (app?.ApplicationApplicants?.Count ?? 0) > 1)
+                                    && (activeSoaForPayor == null || !activeSoaForPayor.ApplicantId.HasValue);
+        var isPerApplicantSoa = activeSoaForPayor?.ApplicantId.HasValue == true;
 
-        var fallbackAddress = app?.ApplicationApplicants
-            .Select(aa => aa.Applicant)
-            .Where(a => a != null)
-            .Select(a =>
-            {
-                var full = BuildFullAddress(a?.ApplicantDetail, a?.CompanyDetail);
-                if (!string.IsNullOrWhiteSpace(full)) return full;
-                return a?.CompanyDetail?.Address ?? (a?.ApplicantDetail != null ? a.ApplicantDetail.Address : null);
-            })
-            .FirstOrDefault(n => !string.IsNullOrWhiteSpace(n));
-
-        var fallbackUserAddress = app?.User?.CompanyDetail != null
-            ? (BuildFullAddress(null, app.User.CompanyDetail) is var uAddr && !string.IsNullOrWhiteSpace(uAddr) ? uAddr : app.User.CompanyDetail.Address)
+        var companyDetail = app?.User?.CompanyDetail
+            ?? app?.ApplicationApplicants
+                .Select(aa => aa.Applicant?.CompanyDetail ?? aa.Applicant?.ApplicantDetail?.CompanyDetail)
+                .FirstOrDefault(cd => cd != null && !string.IsNullOrWhiteSpace(cd.Name));
+        var companyName = companyDetail?.Name;
+        var companyFullAddress = companyDetail != null
+            ? (BuildFullAddress(null, companyDetail) is var cAddr && !string.IsNullOrWhiteSpace(cAddr) ? cAddr : companyDetail.Address)
             : null;
 
-        model.PayorName = !string.IsNullOrWhiteSpace(soa?.IssuedToName)
-            ? soa.IssuedToName
-            : (fallbackApplicantName ?? (app?.User != null ? $"{app.User.FirstName} {app.User.LastName}".Trim() : "Applicant"));
+        var targetApplicantForSoa = isPerApplicantSoa
+            ? app?.ApplicationApplicants.Select(aa => aa.Applicant).FirstOrDefault(a => a != null && a.Id == activeSoaForPayor!.ApplicantId!.Value)
+            : app?.ApplicationApplicants.Select(aa => aa.Applicant).FirstOrDefault(a => a != null);
 
-        model.PayorAddress = !string.IsNullOrWhiteSpace(soa?.IssuedToAddress)
-            ? soa.IssuedToAddress
-            : (!string.IsNullOrWhiteSpace(fallbackAddress)
-                ? fallbackAddress
-                : (fallbackUserAddress ?? "N/A"));
+        var targetApplicantPersonalName = targetApplicantForSoa?.ApplicantDetail != null
+            ? string.Join(" ", new[]
+            {
+                targetApplicantForSoa.ApplicantDetail.FirstName,
+                targetApplicantForSoa.ApplicantDetail.MiddleName,
+                targetApplicantForSoa.ApplicantDetail.LastName,
+                targetApplicantForSoa.ApplicantDetail.Suffix
+            }.Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s!.Trim()))
+            : null;
+
+        var targetApplicantPersonalAddress = targetApplicantForSoa?.ApplicantDetail != null
+            ? (BuildFullAddress(targetApplicantForSoa.ApplicantDetail, null) is var pAddr && !string.IsNullOrWhiteSpace(pAddr)
+                ? pAddr
+                : targetApplicantForSoa.ApplicantDetail.Address)
+            : null;
+
+        if (isBulkConsolidatedSoa && !string.IsNullOrWhiteSpace(companyName))
+        {
+            var issuedName = activeSoaForPayor?.IssuedToName?.Trim();
+            var isPersonalOrRep = string.IsNullOrWhiteSpace(issuedName) ||
+                (app?.ApplicationApplicants.Any(aa =>
+                    aa.Applicant?.ApplicantDetail != null &&
+                    (string.Equals(issuedName, $"{aa.Applicant.ApplicantDetail.FirstName} {aa.Applicant.ApplicantDetail.LastName}".Trim(), StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(issuedName, string.Join(" ", new[] { aa.Applicant.ApplicantDetail.FirstName, aa.Applicant.ApplicantDetail.MiddleName, aa.Applicant.ApplicantDetail.LastName, aa.Applicant.ApplicantDetail.Suffix }.Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s!.Trim())), StringComparison.OrdinalIgnoreCase))) == true) ||
+                (app?.User != null && string.Equals(issuedName, $"{app.User.FirstName} {app.User.LastName}".Trim(), StringComparison.OrdinalIgnoreCase) && !string.Equals(issuedName, companyName.Trim(), StringComparison.OrdinalIgnoreCase));
+
+            model.PayorName = isPersonalOrRep ? companyName.Trim() : issuedName!;
+            model.PayorAddress = !string.IsNullOrWhiteSpace(companyFullAddress)
+                ? companyFullAddress!
+                : (!string.IsNullOrWhiteSpace(activeSoaForPayor?.IssuedToAddress) ? activeSoaForPayor.IssuedToAddress : (targetApplicantPersonalAddress ?? "N/A"));
+        }
+        else if (isPerApplicantSoa && !string.IsNullOrWhiteSpace(targetApplicantPersonalName))
+        {
+            var issuedName = activeSoaForPayor?.IssuedToName?.Trim();
+            var isCompanyName = string.IsNullOrWhiteSpace(issuedName) ||
+                (!string.IsNullOrWhiteSpace(companyName) && string.Equals(issuedName, companyName.Trim(), StringComparison.OrdinalIgnoreCase));
+
+            model.PayorName = isCompanyName ? targetApplicantPersonalName : issuedName!;
+
+            var issuedAddr = activeSoaForPayor?.IssuedToAddress?.Trim();
+            var isCompanyAddr = string.IsNullOrWhiteSpace(issuedAddr) ||
+                (!string.IsNullOrWhiteSpace(companyFullAddress) && string.Equals(issuedAddr, companyFullAddress.Trim(), StringComparison.OrdinalIgnoreCase));
+
+            model.PayorAddress = (!isCompanyAddr && !string.IsNullOrWhiteSpace(issuedAddr))
+                ? issuedAddr!
+                : (!string.IsNullOrWhiteSpace(targetApplicantPersonalAddress) ? targetApplicantPersonalAddress! : (issuedAddr ?? companyFullAddress ?? "N/A"));
+        }
+        else
+        {
+            var fallbackApplicantName = targetApplicantForSoa?.CompanyDetail?.Name ?? targetApplicantPersonalName ?? companyName;
+            var fallbackAddress = !string.IsNullOrWhiteSpace(targetApplicantPersonalAddress) ? targetApplicantPersonalAddress : companyFullAddress;
+
+            model.PayorName = !string.IsNullOrWhiteSpace(activeSoaForPayor?.IssuedToName)
+                ? activeSoaForPayor.IssuedToName
+                : (fallbackApplicantName ?? (app?.User != null ? $"{app.User.FirstName} {app.User.LastName}".Trim() : "Applicant"));
+
+            model.PayorAddress = !string.IsNullOrWhiteSpace(activeSoaForPayor?.IssuedToAddress)
+                ? activeSoaForPayor.IssuedToAddress
+                : (!string.IsNullOrWhiteSpace(fallbackAddress) ? fallbackAddress! : "N/A");
+        }
 
         model.Amount = op.AmountDue;
         model.TotalAmount = op.AmountDue;
         model.AmountInWords = NumberToWordsConverter.Convert(op.AmountDue);
 
         // Build Purpose description from Application / SOA particulars
-        var serviceName = app?.ApplicationApplicants.FirstOrDefault()?.Applicant?.Service?.Name ?? "Application";
-        var particulars = soa?.LineItems.Select(li => li.Particular).Where(p => !string.IsNullOrWhiteSpace(p)).Distinct().ToList();
+        var serviceName = app?.ApplicationApplicants?.FirstOrDefault()?.Applicant?.Service?.Name ?? "Application";
+        var particulars = soa?.LineItems?.Select(li => li.Particular).Where(p => !string.IsNullOrWhiteSpace(p)).Distinct().ToList();
         if (particulars != null && particulars.Any())
         {
             model.Purpose = $"{serviceName} - {string.Join(", ", particulars)}";
@@ -106,11 +155,11 @@ public static class OrderOfPaymentPrintMapper
         }
 
         // SOA Reference
-        var activeSoa = soa ?? op.StatementOfAccount ?? app?.StatementsOfAccount.FirstOrDefault(s => s.Id == op.StatementOfAccountId);
+        var activeSoa = soa ?? op.StatementOfAccount ?? app?.StatementsOfAccount?.FirstOrDefault(s => s.Id == op.StatementOfAccountId);
         model.StatementOfAccountNo = activeSoa?.SoaNumber ?? "N/A";
-        model.StatementOfAccountDate = activeSoa?.CreatedAt != default
-            ? activeSoa?.CreatedAt.ToString("dd/MM/yyyy")
-            : op.CreatedAt.ToString("dd/MM/yyyy");
+        model.StatementOfAccountDate = activeSoa != null && activeSoa.CreatedAt != default
+            ? activeSoa.CreatedAt.ToString("dd/MM/yyyy")
+            : (op.CreatedAt != default ? op.CreatedAt.ToString("dd/MM/yyyy") : DateTime.UtcNow.ToString("dd/MM/yyyy"));
 
         // Bank Account entries - populated only from configured depository accounts; otherwise blank
         model.BankAccounts = new List<OrderOfPaymentBankAccount>();
@@ -239,13 +288,13 @@ public static class OrderOfPaymentPrintMapper
             var effectiveDate = op.PaidAt
                 ?? receipt?.IssuedAt
                 ?? receipts?.OrderByDescending(r => r.IssuedAt).Select(r => (DateTime?)r.IssuedAt).FirstOrDefault()
-                ?? op.Histories?.FirstOrDefault(h => h.Action.Contains("Verified") || h.Action.Contains("Paid"))?.Timestamp
+                ?? op.Histories?.FirstOrDefault(h => h.Action != null && (h.Action.Contains("Verified") || h.Action.Contains("Paid")))?.Timestamp
                 ?? (op.CreatedAt != default ? op.CreatedAt : DateTime.UtcNow);
 
-            var cashierStaff = op.Histories?.FirstOrDefault(h => h.Action.Contains("Verified") || h.Action.Contains("Paid"))?.StaffName
+            var cashierStaff = op.Histories?.FirstOrDefault(h => h.Action != null && (h.Action.Contains("Verified") || h.Action.Contains("Paid")))?.StaffName
                 ?? app?.Histories?.FirstOrDefault(h => h.StaffRole != null && h.StaffRole.Contains("Cashier", StringComparison.OrdinalIgnoreCase))?.StaffName
                 ?? (receipt?.IssuedByUser != null ? $"{receipt.IssuedByUser.FirstName} {receipt.IssuedByUser.LastName}".Trim() : null)
-                ?? (receipts?.FirstOrDefault(r => r.IssuedByUser != null)?.IssuedByUser != null ? $"{receipts.First(r => r.IssuedByUser != null).IssuedByUser!.FirstName} {receipts.First(r => r.IssuedByUser != null).IssuedByUser!.LastName}".Trim() : null)
+                ?? (receipts?.FirstOrDefault(r => r.IssuedByUser != null)?.IssuedByUser is { } firstCashier ? $"{firstCashier.FirstName} {firstCashier.LastName}".Trim() : null)
                 ?? "Cashier";
 
             model.OrNo = !string.IsNullOrWhiteSpace(effectiveOrNumber) ? effectiveOrNumber : "OR-RECORDED";
@@ -258,9 +307,48 @@ public static class OrderOfPaymentPrintMapper
             ? app.Office
             : (!string.IsNullOrWhiteSpace(app?.Region?.Name) ? $"NTC {app.Region.Name}" : null);
 
-        model.CollectingOfficer = !string.IsNullOrWhiteSpace(regionalOfficeLabel)
-            ? $"Special Collecting Officer, {regionalOfficeLabel}"
-            : "Special Collecting Officer";
+        var opAccountantHistory = (op.Histories ?? Enumerable.Empty<OpHistory>())
+            .OrderByDescending(h => h.Timestamp)
+            .FirstOrDefault(h => !string.IsNullOrWhiteSpace(h.StaffName) &&
+                ((h.StaffRole != null && (h.StaffRole.Contains("Accountant", StringComparison.OrdinalIgnoreCase) ||
+                                          h.StaffRole.Contains("Collecting", StringComparison.OrdinalIgnoreCase))) ||
+                 (h.Action != null && (h.Action.Contains("Approved", StringComparison.OrdinalIgnoreCase) ||
+                                       h.Action.Contains("Generated", StringComparison.OrdinalIgnoreCase)))));
+
+        var appAccountantHistory = (app?.Histories ?? Enumerable.Empty<ApplicationHistory>())
+            .OrderByDescending(h => h.Timestamp)
+            .FirstOrDefault(h => !string.IsNullOrWhiteSpace(h.StaffName) &&
+                (h.StaffRole != null && h.StaffRole.Contains("Accountant", StringComparison.OrdinalIgnoreCase)));
+
+        var resolvedOfficerName = opAccountantHistory?.StaffName
+            ?? appAccountantHistory?.StaffName
+            ?? regionalSignatories?.AccountantName;
+
+        model.CollectingOfficerUserId = opAccountantHistory?.PerformedByUserId
+            ?? appAccountantHistory?.PerformedByUserId;
+
+        if (!string.IsNullOrWhiteSpace(resolvedOfficerName))
+        {
+            model.CollectingOfficer = resolvedOfficerName.Trim();
+            model.CollectingOfficerPosition = !string.IsNullOrWhiteSpace(regionalSignatories?.AccountantTitle)
+                ? regionalSignatories.AccountantTitle.Trim()
+                : (!string.IsNullOrWhiteSpace(regionalOfficeLabel)
+                    ? $"Special Collecting Officer, {regionalOfficeLabel}"
+                    : "Special Collecting Officer");
+        }
+        else
+        {
+            model.CollectingOfficer = !string.IsNullOrWhiteSpace(regionalOfficeLabel)
+                ? $"Special Collecting Officer, {regionalOfficeLabel}"
+                : "Special Collecting Officer";
+            model.CollectingOfficerPosition = "Special Collecting Officer";
+        }
+
+        if (!string.IsNullOrWhiteSpace(regionalSignatories?.AccountantSignature))
+        {
+            model.CollectingOfficerSignature = regionalSignatories.AccountantSignature;
+            model.CollectingOfficerSignatureBytes = AcroForm.SignatoryImageHelper.TryDecodeInlineSignatureBytes(regionalSignatories.AccountantSignature);
+        }
 
         return model;
     }

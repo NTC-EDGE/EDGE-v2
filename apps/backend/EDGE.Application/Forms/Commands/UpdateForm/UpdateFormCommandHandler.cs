@@ -122,7 +122,8 @@ public class UpdateFormCommandHandler : IRequestHandler<UpdateFormCommand, ApiRe
                     Title = s.Title,
                     Required = requiredSectionKeys.Contains(s.Key),
                     OrderIndex = s.OrderIndex,
-                    VisibilityCondition = FormSectionDto.ExtractSectionVisibilityCondition(s.SectionFields),
+                    VisibilityCondition = FormSectionDto.ExtractSectionVisibilityCondition(s),
+                    MetadataJson = FormSectionDto.ExtractEffectiveMetadataJson(s),
                     Fields = s.SectionFields
                         .OrderBy(sf => sf.OrderIndex)
                         .Select(sf => new FormFieldDto

@@ -8,10 +8,21 @@ import { LabeledSection, inputClass } from "./FieldEditorPrimitives";
 export function FieldConstraintsEditor({
   field,
   onUpdateField,
+  isReadOnly = false,
 }: {
   field: FormField;
   onUpdateField: (updates: Partial<FormField>) => void;
+  isReadOnly?: boolean;
 }) {
+  const hasLengthRangeError =
+    typeof field.minLength === "number" &&
+    typeof field.maxLength === "number" &&
+    field.minLength > field.maxLength;
+  const hasNumberRangeError =
+    typeof field.min === "number" &&
+    typeof field.max === "number" &&
+    field.min > field.max;
+
   return (
     <>
       {field.type !== "section-header" && field.type !== "divider" && (
@@ -20,7 +31,7 @@ export function FieldConstraintsEditor({
           icon={ShieldAlert}
           description="Enforce user input before form submission."
         >
-          <label className="flex items-center justify-between p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 cursor-pointer hover:border-indigo-300 dark:hover:border-indigo-600 transition-colors">
+          <label className={`flex items-center justify-between p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 transition-colors ${isReadOnly ? "opacity-60 cursor-not-allowed" : "cursor-pointer hover:border-indigo-300 dark:hover:border-indigo-600"}`}>
             <div className="flex items-center gap-2">
               <CheckCircle2
                 className={`w-4 h-4 ${
@@ -39,10 +50,15 @@ export function FieldConstraintsEditor({
             <div
               role="checkbox"
               aria-checked={field.required}
-              tabIndex={0}
-              onClick={() => onUpdateField({ required: !field.required })}
+              aria-disabled={isReadOnly}
+              tabIndex={isReadOnly ? -1 : 0}
+              onClick={() => {
+                if (!isReadOnly) onUpdateField({ required: !field.required });
+              }}
               onKeyDown={(e) => {
-                if (e.key === " " || e.key === "Enter") onUpdateField({ required: !field.required });
+                if (!isReadOnly && (e.key === " " || e.key === "Enter")) {
+                  onUpdateField({ required: !field.required });
+                }
               }}
               className={`w-9 h-5 rounded-full transition-colors relative flex-shrink-0 ${
                 field.required ? "bg-indigo-600" : "bg-slate-300 dark:bg-slate-600"
@@ -58,7 +74,7 @@ export function FieldConstraintsEditor({
         </LabeledSection>
       )}
 
-      {field.type !== "divider" && (
+      {field.type !== "divider" && field.type !== "section-header" && field.type !== "repeater" && (
         <LabeledSection
           title="Grid Column Span"
           icon={Layout}
@@ -69,6 +85,7 @@ export function FieldConstraintsEditor({
               <button
                 key={col}
                 type="button"
+                disabled={isReadOnly}
                 onClick={() => onUpdateField({ cols: col })}
                 className={`py-2 px-3 text-xs rounded-xl border font-semibold transition-all text-center ${
                   (field.cols ?? 2) === col
@@ -120,6 +137,11 @@ export function FieldConstraintsEditor({
               />
             </div>
           </div>
+          {hasLengthRangeError && (
+            <p className="text-[10px] font-semibold text-rose-600 dark:text-rose-400 mt-1">
+              Min Characters ({field.minLength}) cannot exceed Max Characters ({field.maxLength}).
+            </p>
+          )}
         </LabeledSection>
       )}
 
@@ -155,6 +177,11 @@ export function FieldConstraintsEditor({
               />
             </div>
           </div>
+          {hasNumberRangeError && (
+            <p className="text-[10px] font-semibold text-rose-600 dark:text-rose-400 mt-1">
+              Min Value ({field.min}) cannot exceed Max Value ({field.max}).
+            </p>
+          )}
         </LabeledSection>
       )}
 

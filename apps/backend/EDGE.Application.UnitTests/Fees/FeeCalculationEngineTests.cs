@@ -79,12 +79,12 @@ public class FeeCalculationEngineTests
 
     [Theory]
     [InlineData(1, 0.50, 90.00, 300.00)]     // 1 day late -> 50%
-    [InlineData(180, 0.50, 90.00, 300.00)]   // Exact 180 days -> 50%
-    [InlineData(181, 1.00, 180.00, 390.00)]  // 181 days (Tier 2 entry) -> 100%
-    [InlineData(365, 1.00, 180.00, 390.00)]  // Exact 365 days -> 100%
-    [InlineData(366, 1.50, 270.00, 480.00)]  // 366 days (Tier 3 entry) -> 150%
-    [InlineData(545, 1.50, 270.00, 480.00)]  // 545 days -> 150%
-    [InlineData(546, 2.00, 360.00, 570.00)]  // 546 days (Tier 4 entry) -> 200%
+    [InlineData(181, 0.50, 90.00, 300.00)]   // 2026-01-01 + 181 days = 2026-07-01 (exact 6 calendar months) -> 50% per NTC CCT 3rd Ed.
+    [InlineData(182, 1.00, 180.00, 390.00)]  // 2026-07-02 (6 months + 1 day) -> 100%
+    [InlineData(365, 1.00, 180.00, 390.00)]  // Exact 1 calendar year (2027-01-01) -> 100%
+    [InlineData(366, 1.50, 270.00, 480.00)]  // 1 year + 1 day (2027-01-02) -> 150%
+    [InlineData(546, 1.50, 270.00, 480.00)]  // Exact 18 calendar months (2027-07-01) -> 150%
+    [InlineData(547, 2.00, 360.00, 570.00)]  // 18 months + 1 day (2027-07-02) -> 200%
     public void Calculate_CommercialRocRenewal_WithSurcharge_ShouldCalculateCorrectSurchargeTier(int daysLate, decimal expectedMultiplier, decimal expectedSurcharge, decimal expectedTotal)
     {
         var expiration = new DateTime(2026, 1, 1);
@@ -181,10 +181,10 @@ public class FeeCalculationEngineTests
 
         var result = _engine.Calculate(request);
 
-        // FF = 10, AF = 20, ROC = 30, DST = 30 -> Total = 90
-        result.SubTotal.Should().Be(60.00m);
+        // NTC CCT 3rd Ed. p. 14: FF = 10, AF = 20, ROC = 60, DST = 30 -> SubTotal = 90, Total = 120
+        result.SubTotal.Should().Be(90.00m);
         result.TaxAmount.Should().Be(30.00m);
-        result.TotalAmount.Should().Be(90.00m);
+        result.TotalAmount.Should().Be(120.00m);
     }
 
     [Fact]
@@ -216,10 +216,10 @@ public class FeeCalculationEngineTests
 
         var result = _engine.Calculate(request);
 
-        // FF = 60, MOD = 50, POSS_PERMIT = 50, DST = 30 -> Total = 190
-        result.SubTotal.Should().Be(160.00m);
+        // NTC CCT 3rd Ed. p. 24: AT-LIFETIME MOD = FF(60) + MOD(50) + DST(30) = 140 (NO POSS_PERMIT)
+        result.SubTotal.Should().Be(110.00m);
         result.TaxAmount.Should().Be(30.00m);
-        result.TotalAmount.Should().Be(190.00m);
+        result.TotalAmount.Should().Be(140.00m);
     }
 
     [Theory]
@@ -679,7 +679,7 @@ public class FeeCalculationEngineTests
         modRes.SubTotal.Should().Be(120.00m);
         modRes.TotalAmount.Should().Be(150.00m);
 
-        // 4. Non-Mobile New: FF(500) + PF(1200) + IF(720) + DST(30) = 2450
+        // 4. Non-Mobile New (NTC CCT 3rd Ed. p. 90): FF(180) + PF(1200) + IF(720) + DST(30) = 2130
         var nonMobileReq = new FeeCalculationRequest(
             Activity: "Customer Premises Equipment Supplier Accreditation",
             ApplicationType: "NEW",
@@ -689,8 +689,8 @@ public class FeeCalculationEngineTests
         );
         var nonMobileRes = _engine.Calculate(nonMobileReq);
         nonMobileRes.FormulaApplied.Should().Be("FEECPE = FF + (PF)(YR) + (IF)(YR) + DST");
-        nonMobileRes.SubTotal.Should().Be(2420.00m);
-        nonMobileRes.TotalAmount.Should().Be(2450.00m);
+        nonMobileRes.SubTotal.Should().Be(2100.00m);
+        nonMobileRes.TotalAmount.Should().Be(2130.00m);
     }
 
     [Fact]
@@ -883,9 +883,9 @@ public class FeeCalculationEngineTests
     }
 
     [Theory]
-    [InlineData("High Powered (>100W)", 120.00, 1080.00, 720.00, 1920.00, 1950.00)]
-    [InlineData("Medium Powered (25W-100W)", 120.00, 960.00, 720.00, 1800.00, 1830.00)]
-    [InlineData("Low Powered (<=25W)", 120.00, 840.00, 720.00, 1680.00, 1710.00)]
+    [InlineData("High Powered (>100W)", 1080.00, 1080.00, 720.00, 2880.00, 2910.00)]
+    [InlineData("Medium Powered (25W-100W)", 840.00, 960.00, 720.00, 2520.00, 2550.00)]
+    [InlineData("Low Powered (<=25W)", 600.00, 840.00, 720.00, 2160.00, 2190.00)]
     public void Calculate_AeronauticalFixedLicense_New_ShouldComputePowerTiers(string element, decimal expectedCpf, decimal expectedLf, decimal expectedIf, decimal expectedSubtotal, decimal expectedTotal)
     {
         var request = new FeeCalculationRequest(

@@ -7,6 +7,7 @@ import {
   SharedChangesImpact,
 } from "../types";
 import { parseFieldCondition } from "./fieldParsers";
+import { isFormSchema } from "./fieldDefaults";
 
 export function deleteFieldWithSection(fields: FormField[], id: string): FormField[] {
   if (id === "default-section") {
@@ -132,14 +133,24 @@ export function variantNamesMatch(item: string, targetVariant: string): boolean 
   const normTarget = normalize(targetVariant);
   if (!normItem || !normTarget || normItem === "none" || normItem === "all") return false;
   if (normItem === normTarget) return true;
-  const parenMatch = targetVariant.match(/\(([^()]+)\)\s*$/) ?? targetVariant.match(/\(([^)]+)\)/);
-  if (parenMatch && normalize(parenMatch[1]) === normItem) return true;
-  const itemParenMatch = item.match(/\(([^()]+)\)\s*$/) ?? item.match(/\(([^)]+)\)/);
-  if (itemParenMatch && normalize(itemParenMatch[1]) === normTarget) return true;
-  const baseTarget = normalize(targetVariant.replace(/\([^()]*\)\s*$/, ""));
-  if (baseTarget && baseTarget === normItem) return true;
-  const baseItem = normalize(item.replace(/\([^()]*\)\s*$/, ""));
-  if (baseItem && baseItem === normTarget) return true;
+
+  // Strip disambiguated service suffix (" — Service Name") when only one side carries it
+  const itemHasServiceSuffix = item.includes(" — ");
+  const targetHasServiceSuffix = targetVariant.includes(" — ");
+  const cleanItem = !itemHasServiceSuffix && targetHasServiceSuffix ? item : item.split(" — ")[0] ?? item;
+  const cleanTarget = targetHasServiceSuffix && !itemHasServiceSuffix ? (targetVariant.split(" — ")[0] ?? targetVariant) : targetVariant;
+  const normCleanItem = normalize(cleanItem);
+  const normCleanTarget = normalize(cleanTarget);
+  if (normCleanItem.length > 0 && normCleanItem === normCleanTarget) return true;
+
+  const parenMatch = cleanTarget.match(/\(([^()]+)\)\s*$/) ?? cleanTarget.match(/\(([^)]+)\)/);
+  if (parenMatch && normalize(parenMatch[1]) === normCleanItem) return true;
+  const itemParenMatch = cleanItem.match(/\(([^()]+)\)\s*$/) ?? cleanItem.match(/\(([^)]+)\)/);
+  if (itemParenMatch && normalize(itemParenMatch[1]) === normCleanTarget) return true;
+  const baseTarget = normalize(cleanTarget.replace(/\([^()]*\)\s*$/, ""));
+  if (baseTarget && baseTarget === normCleanItem) return true;
+  const baseItem = normalize(cleanItem.replace(/\([^()]*\)\s*$/, ""));
+  if (baseItem && baseItem === normCleanTarget) return true;
   return false;
 }
 
@@ -249,6 +260,61 @@ export function getVariantsUsingSection(
     }
     return realChildren.some((cf) => isFieldApplicableForVariant(cf, v.name));
   });
+}
+
+/**
+ * Extracts all field/section IDs from the last persisted form snapshot JSON.
+ * Newly added (unsaved) fields and sections will not be in this set, so they can be
+ * deleted immediately in "All Sections & Fields" without triggering a multi-variant lock.
+ */
+export function extractSavedFieldIds(originalFormJson: string | null): ReadonlySet<string> {
+  if (!originalFormJson) return new Set<string>();
+  try {
+    const parsed: unknown = JSON.parse(originalFormJson);
+    if (!isFormSchema(parsed)) return new Set<string>();
+    return new Set(parsed.fields.map((f) => f.id));
+  } catch {
+    return new Set<string>();
+  }
+}
+
+/**
+ * Returns the Service Variants blocking deletion of a field in "All Sections & Fields".
+ * Unsaved newly added fields (absent from `savedFieldIds`) are never blocked.
+ */
+export function getBlockingVariantsForFieldDeletion(
+  field: FormField,
+  allVariants: ServiceVariantToolbarItem[],
+  savedFieldIds?: ReadonlySet<string>
+): ServiceVariantToolbarItem[] {
+  if (field.type === "divider") return [];
+  if (savedFieldIds !== undefined && !savedFieldIds.has(field.id)) {
+    return [];
+  }
+  return getVariantsUsingField(field, allVariants);
+}
+
+/**
+ * Returns the Service Variants blocking deletion of a section in "All Sections & Fields".
+ * Brand-new unsaved sections (whose header and children are all absent from `savedFieldIds`)
+ * are immediately deletable without locking.
+ */
+export function getBlockingVariantsForSectionDeletion(
+  headerField: FormField | null,
+  childFields: FormField[],
+  allVariants: ServiceVariantToolbarItem[],
+  savedFieldIds?: ReadonlySet<string>
+): ServiceVariantToolbarItem[] {
+  if (allVariants.length === 0) return [];
+  if (savedFieldIds !== undefined) {
+    const savedHeader = headerField && savedFieldIds.has(headerField.id) ? headerField : null;
+    const savedChildren = childFields.filter((cf) => cf.type !== "divider" && savedFieldIds.has(cf.id));
+    if (!savedHeader && savedChildren.length === 0) {
+      return [];
+    }
+    return getVariantsUsingSection(savedHeader, savedChildren, allVariants);
+  }
+  return getVariantsUsingSection(headerField, childFields, allVariants);
 }
 
 export function findVariantOverrideEntry(
@@ -553,20 +619,47 @@ export function detectSharedChangesImpact(
       (cur.label || "").trim() !== (prev.label || "").trim() ||
       (cur.sectionTitle || "").trim() !== (prev.sectionTitle || "").trim();
     const reqChanged = Boolean(cur.required) !== Boolean(prev.required);
+    const typeChanged = cur.type !== prev.type;
+    const colsChanged = (cur.cols ?? 2) !== (prev.cols ?? 2);
     const optsChanged = JSON.stringify(cur.options ?? []) !== JSON.stringify(prev.options ?? []);
+    const repColsChanged =
+      JSON.stringify(cur.repeaterColumns ?? []) !== JSON.stringify(prev.repeaterColumns ?? []);
     const phOrHelpChanged =
       (cur.placeholder ?? "") !== (prev.placeholder ?? "") ||
       (cur.helpText ?? "") !== (prev.helpText ?? "");
 
-    if (labelChanged || reqChanged || optsChanged || phOrHelpChanged) {
+    if (
+      labelChanged ||
+      reqChanged ||
+      typeChanged ||
+      colsChanged ||
+      optsChanged ||
+      repColsChanged ||
+      phOrHelpChanged
+    ) {
       if (labelChanged) {
         modifiedItems.push(`Renamed "${prev.sectionTitle || prev.label}" → "${cur.sectionTitle || cur.label}"`);
-      } else if (optsChanged) {
-        modifiedItems.push(`Updated options on "${cur.label}"`);
+      } else if (optsChanged || repColsChanged) {
+        modifiedItems.push(`Updated options/columns on "${cur.label}"`);
       } else {
         modifiedItems.push(`Updated properties on "${cur.sectionTitle || cur.label}"`);
       }
       for (const v of usingVariants) affectedSet.add(v.name);
+    }
+  }
+
+  // Also detect removed fields/sections or reordered fields
+  const updatedIds = new Set(updatedForm.fields.map((f) => f.id));
+  for (const prev of originalForm.fields) {
+    if (prev.type === "divider") continue;
+    if (!updatedIds.has(prev.id)) {
+      const usingVariants = getVariantsUsingField(prev, allVariants);
+      if (usingVariants.length > 0) {
+        modifiedItems.push(
+          `Removed ${prev.type === "section-header" ? "section" : "field"} "${prev.sectionTitle || prev.label}"`
+        );
+        for (const v of usingVariants) affectedSet.add(v.name);
+      }
     }
   }
 

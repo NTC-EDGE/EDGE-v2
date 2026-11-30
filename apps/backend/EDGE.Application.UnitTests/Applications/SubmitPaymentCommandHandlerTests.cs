@@ -120,12 +120,13 @@ public class SubmitPaymentCommandHandlerTests
         // Act
         var result = await _handler.Handle(command, CancellationToken.None);
 
-        // Assert
+        // Assert: AmountReceived MUST stay 0 until Cashier verifies and issues Official Receipt
         result.Succeeded.Should().BeTrue();
         op.Status.Should().Be(OpStatus.Processing);
         op.PaymentMethod.Should().Be(PaymentMethod.Online);
-        op.AmountReceived.Should().Be(1500.00m);
+        op.AmountReceived.Should().Be(0m);
         op.Remarks.Should().Contain("LBP-TXN-998877");
+        op.Remarks.Should().Contain("1,500.00");
         _unitOfWorkMock.Verify(u => u.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
 }

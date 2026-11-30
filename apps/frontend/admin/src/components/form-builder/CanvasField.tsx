@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { GripVertical, Pencil, Copy, Trash2, Star, Layout, ChevronDown, ChevronRight, Lock } from "lucide-react";
+import { GripVertical, Copy, Trash2, Star, Layout, ChevronDown, ChevronRight, Lock, Repeat } from "lucide-react";
 import { FormField, ServiceVariantToolbarItem } from "./types";
 import { getFieldLabel, getFieldIcon } from "./utils";
 import { CanvasFieldPreview } from "./canvas/CanvasFieldPreview";
@@ -11,7 +11,7 @@ interface CanvasFieldProps {
   field: FormField;
   isSelected: boolean;
   onSelect: () => void;
-  onEdit: () => void;
+  onToggleRepeater?: () => void;
   onDuplicate: () => void;
   onDelete: () => void;
   onDragStart: (e: React.DragEvent<HTMLDivElement>) => void;
@@ -31,12 +31,14 @@ interface CanvasFieldProps {
 
 export function CanvasField(props: CanvasFieldProps) {
   const {
-    field, isSelected, onSelect, onEdit, onDuplicate, onDelete,
+    field, isSelected, onSelect, onToggleRepeater, onDuplicate, onDelete,
     onDragStart, onDragOver, onDrop, isDragOver, isCollapsed = false,
     childFieldCount = 0, onToggleCollapse, allFields, selectedVariant = "ALL",
     formVariants = [], isDeleteLocked = false, deleteLockTooltip, isReadOnly = false,
   } = props;
   const isSectionHeader = field.type === "section-header";
+  const isRepeaterField = field.type === "repeater";
+  const canToggleRepeater = !isSectionHeader && field.type !== "divider" && Boolean(onToggleRepeater);
 
   return (
     <div onDragOver={onDragOver} onDrop={onDrop} className="relative">
@@ -153,7 +155,7 @@ export function CanvasField(props: CanvasFieldProps) {
               </span>
             </div>
           ) : (
-            <CanvasFieldPreview field={field} />
+            <CanvasFieldPreview field={field} allFields={allFields} />
           )}
 
           {field.helpText && (
@@ -171,14 +173,24 @@ export function CanvasField(props: CanvasFieldProps) {
                 : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
             }`}
           >
-            <button
-              type="button"
-              onClick={(e) => { e.stopPropagation(); onEdit(); }}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-900/30 transition-colors"
-              title="Configure properties"
-            >
-              <Pencil className="w-3.5 h-3.5" />
-            </button>
+            {canToggleRepeater && onToggleRepeater && (
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); onToggleRepeater(); }}
+                className={`p-1.5 rounded-lg transition-colors ${
+                  isRepeaterField
+                    ? "text-emerald-600 bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/50"
+                    : "text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-900/30"
+                }`}
+                title={
+                  isRepeaterField
+                    ? "Repeater field active — click to unpack to normal fields"
+                    : `Convert "${field.label}" to a Repeater Field`
+                }
+              >
+                <Repeat className="w-3.5 h-3.5" />
+              </button>
+            )}
             <button
               type="button"
               onClick={(e) => { e.stopPropagation(); onDuplicate(); }}

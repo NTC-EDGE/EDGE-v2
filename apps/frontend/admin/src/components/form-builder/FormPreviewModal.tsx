@@ -1,8 +1,12 @@
 "use client";
 
 import React, { useState } from "react";
-import { Building2, Layers, CheckCircle2, Code2, Eye, Plus, Trash2, Sliders } from "lucide-react";
+import { Building2, Layers, CheckCircle2, Code2, Eye, Plus, Trash2, Sliders, Lock, ShieldCheck, User } from "lucide-react";
 import { parseFieldCondition } from "./utils";
+import {
+  isFieldApplicableForVariant as checkFieldApplicableForVariant,
+  resolveFieldForVariant,
+} from "./utils/variantConditionUtils";
 import { collectAllFormVariants } from "./canonicalFormServices";
 import {
   Dialog,
@@ -10,7 +14,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { FormSchema, FormField } from "./types";
+import { FieldAccessPolicy, FieldCondition, FieldDependencyRule, FormSchema, FormField } from "./types";
 
 interface FormPreviewModalProps {
   open: boolean;
@@ -18,33 +22,244 @@ interface FormPreviewModalProps {
   form: FormSchema;
 }
 
+type PreviewRole = "client" | "evaluator";
+
+interface EffectivePreviewFieldState {
+  visible: boolean;
+  disabled: boolean;
+  required: boolean;
+  isEvaluatorManaged: boolean;
+  disabledNotice?: string;
+}
+
+function evaluateDepRule(dep: FieldDependencyRule, formValues: Record<string, string>): boolean {
+  const parentVal = (formValues[dep.fieldId] ?? formValues[dep.fieldId.toLowerCase()] ?? "").trim();
+  const targetVal = (dep.value ?? "").trim();
+  const normParent = parentVal.toLowerCase();
+  const normTarget = targetVal.toLowerCase();
+
+  if (dep.operator === "is_not_empty") return parentVal.length > 0;
+  if (dep.operator === "is_empty") return parentVal.length === 0;
+  if (dep.operator === "equals") {
+    if (!normTarget) return true;
+    // Support comma-separated checkbox selections too
+    const parts = normParent.split(",").map((p) => p.trim()).filter(Boolean);
+    return normParent === normTarget || parts.includes(normTarget);
+  }
+  if (dep.operator === "not_equals") {
+    if (!normTarget) return true;
+    const parts = normParent.split(",").map((p) => p.trim()).filter(Boolean);
+    return normParent !== normTarget && !parts.includes(normTarget);
+  }
+  if (dep.operator === "contains") {
+    if (!normTarget) return true;
+    return normParent.includes(normTarget);
+  }
+  return true;
+}
+
+function evaluateDependencies(
+  deps: FieldDependencyRule[] | undefined,
+  combinator: "AND" | "OR" | undefined,
+  formValues: Record<string, string>
+): boolean {
+  if (!deps || deps.length === 0) return true;
+  if (combinator === "OR") {
+    return deps.some((d) => evaluateDepRule(d, formValues));
+  }
+  return deps.every((d) => evaluateDepRule(d, formValues));
+}
+
+function evaluatePreviewFieldState(
+  field: FormField,
+  sectionHeader: FormField | undefined,
+  role: PreviewRole,
+  selectedVariant: string,
+  applicantType: "all" | "individual" | "company",
+  formValues: Record<string, string>
+): EffectivePreviewFieldState {
+  if (field.type === "divider") {
+    return { visible: true, disabled: false, required: false, isEvaluatorManaged: false };
+  }
+
+  const checkCondVisible = (f: FormField): boolean => {
+    if (!checkFieldApplicableForVariant(f, selectedVariant)) return false;
+    const cond: FieldCondition | undefined =
+      f.condition ?? (f.visibilityCondition ? parseFieldCondition(f.visibilityCondition) : undefined);
+    if (!cond) return true;
+    if (applicantType !== "all" && cond.applicantTypes && cond.applicantTypes.length > 0) {
+      if (!cond.applicantTypes.includes(applicantType)) return false;
+    }
+    if (!evaluateDependencies(cond.fieldDependencies, cond.combinator, formValues)) {
+      return false;
+    }
+    return true;
+  };
+
+  if (sectionHeader && !checkCondVisible(sectionHeader)) {
+    return { visible: false, disabled: false, required: false, isEvaluatorManaged: false };
+  }
+  if (!checkCondVisible(field)) {
+    return { visible: false, disabled: false, required: false, isEvaluatorManaged: false };
+  }
+
+  // Merge section accessPolicy and field accessPolicy (field overrides section, except evaluator_only on section hides on client)
+  const effectivePolicy: FieldAccessPolicy | undefined =
+    field.accessPolicy ?? sectionHeader?.accessPolicy;
+  let visible = true;
+  let disabled = false;
+  let required = Boolean(field.required);
+  let isEvaluatorManaged = false;
+  let disabledNotice = effectivePolicy?.clientDisabledNotice;
+
+  const mode = effectivePolicy?.mode ?? "client_editable";
+  if (sectionHeader?.accessPolicy?.mode === "evaluator_only" && role === "client") {
+    visible = false;
+  } else if (mode === "evaluator_only") {
+    isEvaluatorManaged = true;
+    if (role === "client") {
+      visible = false;
+      required = false;
+    } else {
+      disabled = false;
+      required = Boolean(effectivePolicy?.requiredForEvaluator ?? field.required);
+    }
+  } else if (mode === "client_readonly") {
+    isEvaluatorManaged = true;
+    if (role === "client") {
+      disabled = true;
+      required = false;
+      disabledNotice = disabledNotice || "To be accomplished by NTC Evaluator";
+    } else {
+      disabled = false;
+      required = Boolean(effectivePolicy?.requiredForEvaluator ?? field.required);
+    }
+  } else if (mode === "readonly_all") {
+    disabled = true;
+    required = false;
+  }
+
+  // Evaluate conditional behaviorRules on section and field
+  const allBehaviorRules = [
+    ...(sectionHeader?.condition?.behaviorRules ?? []),
+    ...(field.condition?.behaviorRules ?? []),
+  ];
+  for (const rule of allBehaviorRules) {
+    const varMatch =
+      !rule.variants ||
+      rule.variants.length === 0 ||
+      selectedVariant === "ALL" ||
+      rule.variants.some((v) => v.toLowerCase().trim() === selectedVariant.toLowerCase().trim());
+    const appTypeMatch =
+      !rule.applicantTypes ||
+      rule.applicantTypes.length === 0 ||
+      applicantType === "all" ||
+      rule.applicantTypes.includes(applicantType);
+    const depMatch = evaluateDependencies(rule.fieldDependencies, rule.combinator, formValues);
+    if (varMatch && appTypeMatch && depMatch) {
+      if (rule.action === "hide") {
+        visible = false;
+      } else if (rule.action === "evaluator_only") {
+        isEvaluatorManaged = true;
+        if (role === "client") {
+          visible = false;
+          required = false;
+        }
+      } else if (rule.action === "disable_on_client") {
+        isEvaluatorManaged = true;
+        if (role === "client") {
+          disabled = true;
+          required = false;
+          disabledNotice = rule.noticeText || disabledNotice || "Locked on Client — Editable by NTC Evaluator";
+        }
+      } else if (rule.action === "require_on_client" && role === "client" && !disabled) {
+        required = true;
+      }
+    }
+  }
+
+  return { visible, disabled, required, isEvaluatorManaged, disabledNotice };
+}
+
 interface PreviewFieldProps {
   field: FormField;
   value?: string;
   onChange?: (val: string) => void;
+  effectiveState: EffectivePreviewFieldState;
+  role: PreviewRole;
 }
 
-function PreviewField({ field, value = "", onChange }: PreviewFieldProps) {
+function PreviewField({ field, value = "", onChange, effectiveState, role }: PreviewFieldProps) {
+  const { disabled, required, isEvaluatorManaged, disabledNotice } = effectiveState;
+
   const labelEl = (
-    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-      {field.label}
-      {field.required && <span className="text-rose-500 ml-1 font-bold">*</span>}
-    </label>
+    <div className="flex flex-wrap items-center justify-between gap-1.5 mb-1.5">
+      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+        {field.label}
+        {required && <span className="text-rose-500 ml-1 font-bold">*</span>}
+      </label>
+      {isEvaluatorManaged && role === "client" && (
+        <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700">
+          <Lock className="w-2.5 h-2.5" />
+          For NTC Evaluator
+        </span>
+      )}
+      {isEvaluatorManaged && role === "evaluator" && (
+        <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-violet-100 dark:bg-violet-950/60 text-violet-800 dark:text-violet-300 border border-violet-300 dark:border-violet-700">
+          <ShieldCheck className="w-2.5 h-2.5" />
+          Evaluator Editable
+        </span>
+      )}
+    </div>
   );
 
-  const inputClass =
-    "w-full px-3 py-2 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all";
+  const inputClass = `w-full px-3 py-2 text-xs border rounded-lg transition-all focus:outline-none focus:ring-2 focus:ring-indigo-500 ${
+    disabled
+      ? "bg-slate-100 dark:bg-slate-800/70 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 cursor-not-allowed"
+      : "bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white placeholder-slate-400"
+  }`;
 
-  const helpText = field.helpText ? (
-    <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-1">{field.helpText}</p>
-  ) : null;
+  const helpText = (
+    <>
+      {disabled && disabledNotice && (
+        <p className="text-[11px] text-amber-700 dark:text-amber-300 mt-1 flex items-center gap-1">
+          <Lock className="w-3 h-3 shrink-0" />
+          <span>{disabledNotice}</span>
+        </p>
+      )}
+      {field.helpText && (
+        <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-1">{field.helpText}</p>
+      )}
+    </>
+  );
 
   if (field.type === "section-header") {
     return (
-      <div className="col-span-2 pt-3 pb-1 border-b border-indigo-200 dark:border-indigo-800">
+      <div className="col-span-2 pt-3 pb-1 border-b border-indigo-200 dark:border-indigo-800 flex items-center justify-between gap-2">
         <h3 className="text-sm font-bold text-slate-900 dark:text-white uppercase tracking-wider">
           {field.sectionTitle || field.label}
         </h3>
+        {isEvaluatorManaged && (
+          <span
+            className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
+              role === "client"
+                ? "bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-700"
+                : "bg-violet-100 dark:bg-violet-950/60 text-violet-800 dark:text-violet-300 border-violet-300 dark:border-violet-700"
+            }`}
+          >
+            {role === "client" ? (
+              <>
+                <Lock className="w-2.5 h-2.5" />
+                Official Use Section (Locked)
+              </>
+            ) : (
+              <>
+                <ShieldCheck className="w-2.5 h-2.5" />
+                Evaluator Section
+              </>
+            )}
+          </span>
+        )}
       </div>
     );
   }
@@ -60,11 +275,12 @@ function PreviewField({ field, value = "", onChange }: PreviewFieldProps) {
       <div className={colSpanClass}>
         {labelEl}
         <textarea
-          placeholder={field.placeholder || "Enter detailed text..."}
+          placeholder={disabled && disabledNotice ? disabledNotice : field.placeholder || "Enter detailed text..."}
           className={`${inputClass} h-20 resize-vertical`}
           minLength={field.minLength}
           maxLength={field.maxLength}
-          required={field.required}
+          required={required}
+          disabled={disabled}
           value={value}
           onChange={(e) => onChange?.(e.target.value)}
         />
@@ -77,9 +293,9 @@ function PreviewField({ field, value = "", onChange }: PreviewFieldProps) {
     return (
       <div className={colSpanClass}>
         {labelEl}
-        <select className={inputClass} required={field.required} value={value} onChange={(e) => onChange?.(e.target.value)}>
-          <option value="" disabled>
-            {field.placeholder || "-- Please Select --"}
+        <select className={inputClass} required={required} disabled={disabled} value={value} onChange={(e) => onChange?.(e.target.value)}>
+          <option value="">
+            {disabled && disabledNotice ? disabledNotice : field.placeholder || "-- Please Select --"}
           </option>
           {(field.options ?? []).map((opt) => (
             <option key={opt.id} value={opt.value}>
@@ -98,14 +314,15 @@ function PreviewField({ field, value = "", onChange }: PreviewFieldProps) {
         {labelEl}
         <div className="space-y-1.5 pt-1">
           {(field.options ?? []).map((opt) => (
-            <label key={opt.id} className="flex items-center gap-2.5 cursor-pointer text-xs text-slate-700 dark:text-slate-300">
+            <label key={opt.id} className={`flex items-center gap-2.5 text-xs ${disabled ? "text-slate-400 cursor-not-allowed" : "text-slate-700 dark:text-slate-300 cursor-pointer"}`}>
               <input
                 type="radio"
                 name={field.id}
                 value={opt.value}
                 checked={value === opt.value}
+                disabled={disabled}
                 onChange={() => onChange?.(opt.value)}
-                required={field.required}
+                required={required}
                 className="w-3.5 h-3.5 text-indigo-600 border-slate-300 focus:ring-indigo-500"
               />
               <span>{opt.label}</span>
@@ -118,28 +335,45 @@ function PreviewField({ field, value = "", onChange }: PreviewFieldProps) {
   }
 
   if (field.type === "checkbox") {
+    const selectedItems = value
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const toggleItem = (optVal: string) => {
+      const next = selectedItems.includes(optVal)
+        ? selectedItems.filter((v) => v !== optVal)
+        : [...selectedItems, optVal];
+      onChange?.(next.join(", "));
+    };
+
     return (
       <div className={colSpanClass}>
         {labelEl}
         <div className="space-y-1.5 pt-1">
           {(field.options ?? []).map((opt) => (
-            <label key={opt.id} className="flex items-center gap-2.5 cursor-pointer text-xs text-slate-700 dark:text-slate-300">
+            <label key={opt.id} className={`flex items-center gap-2.5 text-xs ${disabled ? "text-slate-400 cursor-not-allowed" : "text-slate-700 dark:text-slate-300 cursor-pointer"}`}>
               <input
                 type="checkbox"
                 value={opt.value}
+                disabled={disabled}
+                checked={selectedItems.includes(opt.value)}
+                onChange={() => toggleItem(opt.value)}
                 className="w-3.5 h-3.5 text-indigo-600 border-slate-300 rounded focus:ring-indigo-500"
               />
               <span>{opt.label}</span>
             </label>
           ))}
           {(field.options ?? []).length === 0 && (
-            <label className="flex items-center gap-2.5 cursor-pointer text-xs text-slate-700 dark:text-slate-300">
+            <label className={`flex items-center gap-2.5 text-xs ${disabled ? "text-slate-400 cursor-not-allowed" : "text-slate-700 dark:text-slate-300 cursor-pointer"}`}>
               <input
                 type="checkbox"
                 value="true"
+                disabled={disabled}
+                checked={value === "true"}
+                onChange={(e) => onChange?.(e.target.checked ? "true" : "")}
                 className="w-3.5 h-3.5 text-indigo-600 border-slate-300 rounded focus:ring-indigo-500"
               />
-              <span>{field.placeholder || field.label || 'Checkbox option'}</span>
+              <span>{field.placeholder || field.label || "Checkbox option"}</span>
             </label>
           )}
         </div>
@@ -156,8 +390,9 @@ function PreviewField({ field, value = "", onChange }: PreviewFieldProps) {
           <input
             type="file"
             accept={field.acceptedFileTypes}
-            required={field.required}
-            className="w-full text-xs text-slate-500 dark:text-slate-400 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-indigo-50 dark:file:bg-indigo-900/30 file:text-indigo-600 dark:file:text-indigo-300 hover:file:bg-indigo-100 cursor-pointer border border-slate-200 dark:border-slate-700 rounded-lg p-1.5"
+            required={required}
+            disabled={disabled}
+            className="w-full text-xs text-slate-500 dark:text-slate-400 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-indigo-50 dark:file:bg-indigo-900/30 file:text-indigo-600 dark:file:text-indigo-300 hover:file:bg-indigo-100 cursor-pointer border border-slate-200 dark:border-slate-700 rounded-lg p-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
           />
         </div>
         {field.maxFileSizeMb && (
@@ -169,7 +404,15 @@ function PreviewField({ field, value = "", onChange }: PreviewFieldProps) {
   }
 
   if (field.type === "repeater") {
-    return <RepeaterFieldPreview field={field} />;
+    return (
+      <RepeaterFieldPreview
+        field={field}
+        value={value}
+        onChange={onChange}
+        disabled={disabled}
+        role={role}
+      />
+    );
   }
 
   const typeMap: Record<string, string> = {
@@ -186,8 +429,11 @@ function PreviewField({ field, value = "", onChange }: PreviewFieldProps) {
       {labelEl}
       <input
         type={typeMap[field.type] ?? "text"}
-        placeholder={field.placeholder || `Enter ${field.label.toLowerCase()}...`}
-        required={field.required}
+        placeholder={disabled && disabledNotice ? disabledNotice : field.placeholder || `Enter ${field.label.toLowerCase()}...`}
+        required={required}
+        disabled={disabled}
+        value={value}
+        onChange={(e) => onChange?.(e.target.value)}
         min={field.min}
         max={field.max}
         minLength={field.minLength}
@@ -199,7 +445,68 @@ function PreviewField({ field, value = "", onChange }: PreviewFieldProps) {
   );
 }
 
-function RepeaterFieldPreview({ field }: { field: FormField }) {
+function parsePreviewRepeaterRows(
+  rawValue: string | undefined,
+  minRows: number
+): Array<{ id: string; values: Record<string, string> }> {
+  const safeMin = Math.max(1, minRows);
+  if (rawValue && rawValue.trim().startsWith("[")) {
+    try {
+      const parsed: unknown = JSON.parse(rawValue.trim());
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed.map((entry, idx) => {
+          const vals: Record<string, string> = {};
+          if (typeof entry === "object" && entry !== null && !Array.isArray(entry)) {
+            for (const [k, v] of Object.entries(entry)) {
+              if (k !== "__rowId") {
+                vals[k] = typeof v === "string" ? v : v !== null && v !== undefined ? String(v) : "";
+              }
+            }
+          }
+          const rawId =
+            typeof entry === "object" && entry !== null && "__rowId" in entry
+              ? Reflect.get(entry, "__rowId")
+              : undefined;
+          return {
+            id: typeof rawId === "string" && rawId.length > 0 ? rawId : `row-${idx + 1}`,
+            values: vals,
+          };
+        });
+      }
+    } catch {
+      // Fall through to default empty rows
+    }
+  }
+  return Array.from({ length: safeMin }, (_, i) => ({
+    id: `row-${i + 1}`,
+    values: {},
+  }));
+}
+
+function serializePreviewRepeaterRows(
+  rows: Array<{ id: string; values: Record<string, string> }>
+): string {
+  return JSON.stringify(
+    rows.map((r) => ({
+      __rowId: r.id,
+      ...r.values,
+    }))
+  );
+}
+
+function RepeaterFieldPreview({
+  field,
+  value,
+  onChange,
+  disabled = false,
+  role = "client",
+}: {
+  field: FormField;
+  value?: string;
+  onChange?: (val: string) => void;
+  disabled?: boolean;
+  role?: PreviewRole;
+}) {
   const columns =
     field.repeaterColumns && field.repeaterColumns.length > 0
       ? field.repeaterColumns
@@ -213,19 +520,27 @@ function RepeaterFieldPreview({ field }: { field: FormField }) {
   const minRows = field.minRows ?? 1;
   const maxRows = field.maxRows ?? 50;
 
-  const [rows, setRows] = useState<Array<{ id: string; values: Record<string, string> }>>(() =>
-    Array.from({ length: Math.max(1, minRows) }, (_, i) => ({
-      id: `row-${i + 1}`,
-      values: {},
-    }))
+  const [uncontrolledRows, setUncontrolledRows] = useState<Array<{ id: string; values: Record<string, string> }>>(() =>
+    parsePreviewRepeaterRows(value, minRows)
   );
+
+  const isControlled = Boolean(onChange);
+  const rows = isControlled ? parsePreviewRepeaterRows(value, minRows) : uncontrolledRows;
+
+  const commitRows = (nextRows: Array<{ id: string; values: Record<string, string> }>) => {
+    if (isControlled && onChange) {
+      onChange(serializePreviewRepeaterRows(nextRows));
+    } else {
+      setUncontrolledRows(nextRows);
+    }
+  };
 
   const handleAddRow = () => {
     if (rows.length >= maxRows) return;
-    setRows((prev) => [
-      ...prev,
+    commitRows([
+      ...rows,
       {
-        id: `row-${Date.now()}-${prev.length + 1}`,
+        id: `row-${Date.now()}-${rows.length + 1}`,
         values: {},
       },
     ]);
@@ -233,13 +548,13 @@ function RepeaterFieldPreview({ field }: { field: FormField }) {
 
   const handleRemoveRow = (rowId: string) => {
     if (rows.length <= minRows) return;
-    setRows((prev) => prev.filter((r) => r.id !== rowId));
+    commitRows(rows.filter((r) => r.id !== rowId));
   };
 
-  const handleCellChange = (rowId: string, colKey: string, value: string) => {
-    setRows((prev) =>
-      prev.map((r) =>
-        r.id === rowId ? { ...r, values: { ...r.values, [colKey]: value } } : r
+  const handleCellChange = (rowId: string, colKey: string, cellValue: string) => {
+    commitRows(
+      rows.map((r) =>
+        r.id === rowId ? { ...r, values: { ...r.values, [colKey]: cellValue } } : r
       )
     );
   };
@@ -247,13 +562,25 @@ function RepeaterFieldPreview({ field }: { field: FormField }) {
   const inputClass =
     "w-full px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-indigo-500 transition-all";
 
+  const visibleColumns = columns.filter(
+    (col) => !(role === "client" && col.accessPolicy?.mode === "evaluator_only")
+  );
+
   return (
     <div className="col-span-2 space-y-2 pt-1">
-      <div className="flex items-center justify-between">
-        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-          {field.label}
-          {field.required && <span className="text-rose-500 ml-1 font-bold">*</span>}
-        </label>
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <div className="flex items-center gap-2">
+          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+            {field.label}
+            {field.required && !disabled && <span className="text-rose-500 ml-1 font-bold">*</span>}
+          </label>
+          {disabled && role === "client" && (
+            <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700">
+              <Lock className="w-2.5 h-2.5" />
+              Locked on Client
+            </span>
+          )}
+        </div>
         <span className="text-[10px] text-slate-400">
           {rows.length} {rows.length === 1 ? "entry" : "entries"}
           {field.maxRows ? ` (Max: ${field.maxRows})` : ""}
@@ -270,13 +597,25 @@ function RepeaterFieldPreview({ field }: { field: FormField }) {
             <thead className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-semibold border-b border-slate-200 dark:border-slate-700">
               <tr>
                 <th className="px-3 py-2 w-10 text-center text-slate-400">#</th>
-                {columns.map((col) => (
+                {visibleColumns.map((col) => (
                   <th key={col.id} className="px-3 py-2 min-w-[130px]">
-                    {col.label}
-                    {col.required && <span className="text-rose-500 ml-0.5">*</span>}
+                    <span>{col.label}</span>
+                    {col.required && !disabled && col.accessPolicy?.mode !== "client_readonly" && (
+                      <span className="text-rose-500 ml-0.5">*</span>
+                    )}
+                    {col.accessPolicy?.mode === "client_readonly" && (
+                      <span className="ml-1 text-[9px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">
+                        {role === "client" ? "Locked" : "Eval"}
+                      </span>
+                    )}
+                    {col.accessPolicy?.mode === "evaluator_only" && role === "evaluator" && (
+                      <span className="ml-1 text-[9px] font-semibold px-1.5 py-0.5 rounded bg-violet-100 text-violet-800">
+                        Eval Only
+                      </span>
+                    )}
                   </th>
                 ))}
-                <th className="px-2 py-2 w-12 text-center text-slate-400"></th>
+                {!disabled && <th className="px-2 py-2 w-12 text-center text-slate-400"></th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -288,82 +627,106 @@ function RepeaterFieldPreview({ field }: { field: FormField }) {
                   <td className="px-3 py-2 text-center text-slate-400 font-mono text-[11px]">
                     {idx + 1}
                   </td>
-                  {columns.map((col) => (
-                    <td key={col.id} className="px-2 py-1.5">
-                      {col.type === "select" ? (
-                        <select
-                          value={row.values[col.key] ?? ""}
-                          onChange={(e) => handleCellChange(row.id, col.key, e.target.value)}
-                          required={col.required}
-                          className={inputClass}
-                        >
-                          <option value="">-- Select --</option>
-                          {(col.options ?? []).map((o) => (
-                            <option key={o.id} value={o.value}>
-                              {o.label}
-                            </option>
-                          ))}
-                        </select>
-                      ) : col.type === "file" ? (
-                        <input
-                          type="file"
-                          onChange={(e) => handleCellChange(row.id, col.key, e.target.files?.[0]?.name ?? "")}
-                          required={col.required}
-                          className={`${inputClass} cursor-pointer file:mr-2 file:py-0.5 file:px-2 file:rounded file:border-0 file:text-[11px] file:bg-slate-100 dark:file:bg-slate-800`}
-                        />
-                      ) : (
-                        <input
-                          type={
-                            col.type === "number"
-                              ? "number"
-                              : col.type === "date"
-                              ? "date"
-                              : "text"
-                          }
-                          value={row.values[col.key] ?? ""}
-                          onChange={(e) => handleCellChange(row.id, col.key, e.target.value)}
-                          placeholder={col.placeholder || col.label}
-                          required={col.required}
-                          className={inputClass}
-                        />
-                      )}
+                  {visibleColumns.map((col) => {
+                    const colDisabled =
+                      disabled ||
+                      col.accessPolicy?.mode === "readonly_all" ||
+                      (role === "client" && col.accessPolicy?.mode === "client_readonly");
+                    const colRequired = Boolean(col.required) && !colDisabled;
+                    const colInputClass = colDisabled
+                      ? `${inputClass} bg-slate-100 dark:bg-slate-800 text-slate-400 cursor-not-allowed`
+                      : inputClass;
+
+                    return (
+                      <td key={col.id} className="px-2 py-1.5">
+                        {col.type === "select" || col.type === "radio" ? (
+                          <select
+                            value={row.values[col.key] ?? ""}
+                            onChange={(e) => handleCellChange(row.id, col.key, e.target.value)}
+                            required={colRequired}
+                            disabled={colDisabled}
+                            className={colInputClass}
+                          >
+                            <option value="">-- Select --</option>
+                            {(col.options ?? []).map((o) => (
+                              <option key={o.id} value={o.value}>
+                                {o.label}
+                              </option>
+                            ))}
+                          </select>
+                        ) : col.type === "file" ? (
+                          <input
+                            type="file"
+                            disabled={colDisabled}
+                            onChange={(e) => handleCellChange(row.id, col.key, e.target.files?.[0]?.name ?? "")}
+                            required={colRequired}
+                            className={`${colInputClass} cursor-pointer file:mr-2 file:py-0.5 file:px-2 file:rounded file:border-0 file:text-[11px] file:bg-slate-100 dark:file:bg-slate-800`}
+                          />
+                        ) : (
+                          <input
+                            type={
+                              col.type === "number"
+                                ? "number"
+                                : col.type === "date"
+                                ? "date"
+                                : col.type === "time"
+                                ? "time"
+                                : col.type === "email"
+                                ? "email"
+                                : col.type === "phone"
+                                ? "tel"
+                                : "text"
+                            }
+                            value={row.values[col.key] ?? ""}
+                            onChange={(e) => handleCellChange(row.id, col.key, e.target.value)}
+                            placeholder={colDisabled ? "NTC Evaluator only" : col.placeholder || col.label}
+                            required={colRequired}
+                            disabled={colDisabled}
+                            className={colInputClass}
+                          />
+                        )}
+                      </td>
+                    );
+                  })}
+                  {!disabled && (
+                    <td className="px-2 py-1.5 text-center">
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveRow(row.id)}
+                        disabled={rows.length <= minRows}
+                        className="p-1 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-900/20 disabled:opacity-20 disabled:cursor-not-allowed transition-colors"
+                        title={
+                          rows.length <= minRows
+                            ? `Minimum ${minRows} row(s) required`
+                            : "Delete row"
+                        }
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
                     </td>
-                  ))}
-                  <td className="px-2 py-1.5 text-center">
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveRow(row.id)}
-                      disabled={rows.length <= minRows}
-                      className="p-1 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-900/20 disabled:opacity-20 disabled:cursor-not-allowed transition-colors"
-                      title={
-                        rows.length <= minRows
-                          ? `Minimum ${minRows} row(s) required`
-                          : "Delete row"
-                      }
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </td>
+                  )}
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
 
-        <div className="p-2.5 bg-slate-100/60 dark:bg-slate-800/50 border-t border-slate-200 dark:border-slate-700 flex items-center justify-between">
-          <button
-            type="button"
-            onClick={handleAddRow}
-            disabled={rows.length >= maxRows}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-semibold shadow-sm transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>{field.addButtonLabel || "Add Equipment"}</span>
-          </button>
-          <span className="text-[10px] text-slate-400">
-            Min: {minRows} {minRows === 1 ? "row" : "rows"}
-          </span>
-        </div>
+        {!disabled && (
+          <div className="p-2.5 bg-slate-100/60 dark:bg-slate-800/50 border-t border-slate-200 dark:border-slate-700 flex items-center justify-between">
+            <button
+              type="button"
+              onClick={handleAddRow}
+              disabled={rows.length >= maxRows}
+              className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-semibold shadow-sm transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>{field.addButtonLabel || `Add ${field.label || "Row"}`}</span>
+            </button>
+            <span className="text-[10px] text-slate-400">
+              Min: {minRows} {minRows === 1 ? "row" : "rows"}
+            </span>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -371,59 +734,182 @@ function RepeaterFieldPreview({ field }: { field: FormField }) {
 
 export function FormPreviewModal({ open, onOpenChange, form }: FormPreviewModalProps) {
   const [tab, setTab] = useState<"form" | "json">("form");
+  const [previewRole, setPreviewRole] = useState<PreviewRole>("client");
+  const [applicantType, setApplicantType] = useState<"all" | "individual" | "company">("all");
   const [submitted, setSubmitted] = useState(false);
   const [selectedVariant, setSelectedVariant] = useState<string>("ALL");
   const [formValues, setFormValues] = useState<Record<string, string>>({});
+  const [sectionInstanceValues, setSectionInstanceValues] = useState<
+    Record<string, Array<{ instanceId: string; values: Record<string, string> }>>
+  >({});
 
   const availableVariants = React.useMemo(() => {
     const all = collectAllFormVariants(form);
     return all.map((v) => v.name);
   }, [form]);
 
-  const handleFieldValueChange = (fieldId: string, val: string) => {
-    setFormValues((prev) => ({
-      ...prev,
-      [fieldId]: val,
+  const makeInitialInstances = (sectionId: string, minInstances: number) =>
+    Array.from({ length: Math.max(1, minInstances) }, (_, idx) => ({
+      instanceId: `${sectionId}-init-${idx}`,
+      values: {},
     }));
+
+  const getRepeatableInstances = (
+    sectionId: string,
+    minInstances: number
+  ): Array<{ instanceId: string; values: Record<string, string> }> => {
+    const existing = sectionInstanceValues[sectionId];
+    const targetMin = Math.max(1, minInstances);
+    if (!existing || existing.length === 0) {
+      return makeInitialInstances(sectionId, targetMin);
+    }
+    if (existing.length < targetMin) {
+      return [
+        ...existing,
+        ...Array.from({ length: targetMin - existing.length }, (_, idx) => ({
+          instanceId: `${sectionId}-pad-${existing.length + idx}`,
+          values: {},
+        })),
+      ];
+    }
+    return existing;
+  };
+
+  const handleAddSectionInstance = (sectionId: string, minInstances: number, maxInstances: number) => {
+    setSectionInstanceValues((prev) => {
+      const current = prev[sectionId] ?? makeInitialInstances(sectionId, minInstances);
+      if (current.length >= maxInstances) return prev;
+      return {
+        ...prev,
+        [sectionId]: [
+          ...current,
+          {
+            instanceId: `${sectionId}-${Date.now()}-${current.length + 1}`,
+            values: {},
+          },
+        ],
+      };
+    });
+  };
+
+  const handleRemoveSectionInstance = (sectionId: string, targetInstanceId: string, minInstances: number) => {
+    setSectionInstanceValues((prev) => {
+      const current = prev[sectionId] ?? makeInitialInstances(sectionId, minInstances);
+      if (current.length <= Math.max(1, minInstances)) return prev;
+      return {
+        ...prev,
+        [sectionId]: current.filter((inst) => inst.instanceId !== targetInstanceId),
+      };
+    });
+  };
+
+  const handleSectionInstanceFieldChange = (
+    sectionId: string,
+    sectionHeader: FormField,
+    sectionFields: FormField[],
+    instIdx: number,
+    minInstances: number,
+    fieldId: string,
+    val: string
+  ) => {
+    setSectionInstanceValues((prev) => {
+      const current = prev[sectionId]
+        ? [...prev[sectionId]]
+        : makeInitialInstances(sectionId, minInstances);
+      while (current.length <= instIdx) {
+        current.push({
+          instanceId: `${sectionId}-ext-${current.length}`,
+          values: {},
+        });
+      }
+      const existingEntry = current[instIdx];
+      const nextInst: Record<string, string> = { ...(existingEntry?.values ?? {}), [fieldId]: val };
+
+      // Prune stale hidden intra-section values inside THIS instance only
+      for (let pass = 0; pass < 3; pass++) {
+        let removedAny = false;
+        const merged = { ...formValues, ...nextInst };
+        for (const sf of sectionFields) {
+          if (sf.id === fieldId || !(sf.id in nextInst)) continue;
+          const st = evaluatePreviewFieldState(
+            sf,
+            sectionHeader,
+            previewRole,
+            selectedVariant,
+            applicantType,
+            merged
+          );
+          if (!st.visible) {
+            delete nextInst[sf.id];
+            removedAny = true;
+          }
+        }
+        if (!removedAny) break;
+      }
+
+      current[instIdx] = {
+        instanceId: existingEntry?.instanceId ?? `${sectionId}-slot-${instIdx}`,
+        values: nextInst,
+      };
+      return { ...prev, [sectionId]: current };
+    });
+  };
+
+  const handleFieldValueChange = (fieldId: string, val: string) => {
+    setFormValues((prev) => {
+      const next: Record<string, string> = { ...prev, [fieldId]: val };
+
+      // Prune values of fields that became hidden (up to 3 passes for nested option branches)
+      for (let pass = 0; pass < 3; pass++) {
+        let removedAny = false;
+        let currentSecHeader: FormField | undefined = undefined;
+        for (const rawField of form.fields) {
+          const resolved =
+            selectedVariant === "ALL" ? rawField : resolveFieldForVariant(rawField, selectedVariant);
+          if (resolved.type === "section-header") {
+            currentSecHeader = resolved;
+            continue;
+          }
+          if (resolved.id === fieldId) continue;
+          if (!(resolved.id in next)) continue;
+          const st = evaluatePreviewFieldState(
+            resolved,
+            currentSecHeader,
+            previewRole,
+            selectedVariant,
+            applicantType,
+            next
+          );
+          if (!st.visible) {
+            delete next[resolved.id];
+            removedAny = true;
+          }
+        }
+        if (!removedAny) break;
+      }
+
+      return next;
+    });
   };
 
   React.useEffect(() => {
     if (open) {
       setSelectedVariant("ALL");
+      setPreviewRole("client");
+      setApplicantType("all");
       setFormValues({});
+      setSectionInstanceValues({});
       setSubmitted(false);
     }
   }, [open, form.id]);
 
   const isFieldApplicableForVariant = (f: FormField, variant: string): boolean => {
-    if (f.type === "section-header" || f.type === "divider") return true;
-    const cond = f.condition ?? (f.visibilityCondition ? parseFieldCondition(f.visibilityCondition) : undefined);
-    if (!cond) return true;
-    if (variant === "ALL") return true;
-
-    const hasVariants = Boolean(cond.variants && cond.variants.length > 0);
-    const hasAppTypes = Boolean(cond.applicationTypes && cond.applicationTypes.length > 0);
-
-    if (!hasVariants && !hasAppTypes) return true;
-
-    const normalize = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
-    const target = normalize(variant);
-
-    const matchesList = (list?: string[]) => {
-      if (!list || list.length === 0) return false;
-      return list.some((item) => {
-        const norm = normalize(item);
-        return norm === target || norm.includes(target) || target.includes(norm);
-      });
-    };
-
-    return matchesList(cond.variants) || matchesList(cond.applicationTypes);
+    return checkFieldApplicableForVariant(f, variant);
   };
 
   const handleVariantChange = (newVariant: string) => {
     setSelectedVariant(newVariant);
     setSubmitted(false);
-    // Prune values for fields not applicable to newly selected variant to prevent stale conditional fields from lingering
     setFormValues((prev) => {
       if (newVariant === "ALL") return prev;
       const next: Record<string, string> = {};
@@ -439,29 +925,50 @@ export function FormPreviewModal({ open, onOpenChange, form }: FormPreviewModalP
     });
   };
 
-  const isFieldVisibleInPreview = (f: FormField): boolean => {
-    if (f.type === "section-header" || f.type === "divider") return true;
-    if (!isFieldApplicableForVariant(f, selectedVariant)) return false;
+  const previewSectionGroups = React.useMemo(() => {
+    const groups: Array<{
+      id: string;
+      header?: FormField;
+      headerState?: EffectivePreviewFieldState;
+      fields: FormField[];
+    }> = [];
 
-    const cond = f.condition ?? (f.visibilityCondition ? parseFieldCondition(f.visibilityCondition) : undefined);
-    if (!cond) return true;
+    let currentGroup: {
+      id: string;
+      header?: FormField;
+      headerState?: EffectivePreviewFieldState;
+      fields: FormField[];
+    } | null = null;
 
-    // Parent-child dependencies
-    if (cond.fieldDependencies && cond.fieldDependencies.length > 0) {
-      for (const dep of cond.fieldDependencies) {
-        const parentVal = formValues[dep.fieldId] ?? formValues[dep.fieldId.toLowerCase()] ?? "";
-        if (dep.operator === "equals" && dep.value && parentVal !== dep.value) return false;
-        if (dep.operator === "not_equals" && dep.value && parentVal === dep.value) return false;
-        if (dep.operator === "is_not_empty" && !parentVal.trim()) return false;
-        if (dep.operator === "is_empty" && parentVal.trim().length > 0) return false;
-        if (dep.operator === "contains" && dep.value && !parentVal.includes(dep.value)) return false;
+    for (const rawField of form.fields) {
+      const resolved = selectedVariant === "ALL" ? rawField : resolveFieldForVariant(rawField, selectedVariant);
+      if (resolved.type === "section-header") {
+        const secState = evaluatePreviewFieldState(
+          resolved,
+          undefined,
+          previewRole,
+          selectedVariant,
+          applicantType,
+          formValues
+        );
+        currentGroup = {
+          id: resolved.id,
+          header: resolved,
+          headerState: secState,
+          fields: [],
+        };
+        groups.push(currentGroup);
+      } else {
+        if (!currentGroup) {
+          currentGroup = { id: "default-section", fields: [] };
+          groups.push(currentGroup);
+        }
+        currentGroup.fields.push(resolved);
       }
     }
 
-    return true;
-  };
-
-  const visibleFields = form.fields.filter(isFieldVisibleInPreview);
+    return groups;
+  }, [form.fields, selectedVariant, previewRole, applicantType, formValues]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -496,7 +1003,35 @@ export function FormPreviewModal({ open, onOpenChange, form }: FormPreviewModalP
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 break-words">{form.description}</p>
               )}
             </div>
-            <div className="flex items-center gap-2 self-start sm:self-auto shrink-0">
+            <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto shrink-0">
+              {tab === "form" && (
+                <div className="flex items-center rounded-lg bg-slate-200 dark:bg-slate-800 p-0.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setPreviewRole("client")}
+                    className={`px-2.5 py-1 rounded-md font-medium flex items-center gap-1 transition-colors ${
+                      previewRole === "client"
+                        ? "bg-white dark:bg-slate-700 text-indigo-700 dark:text-indigo-300 shadow-sm font-semibold"
+                        : "text-slate-500 hover:text-slate-900 dark:hover:text-white"
+                    }`}
+                  >
+                    <User className="w-3 h-3" />
+                    Client View
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewRole("evaluator")}
+                    className={`px-2.5 py-1 rounded-md font-medium flex items-center gap-1 transition-colors ${
+                      previewRole === "evaluator"
+                        ? "bg-violet-600 text-white shadow-sm font-semibold"
+                        : "text-slate-500 hover:text-slate-900 dark:hover:text-white"
+                    }`}
+                  >
+                    <ShieldCheck className="w-3 h-3" />
+                    Evaluator View
+                  </button>
+                </div>
+              )}
               <div className="flex items-center rounded-lg bg-slate-200 dark:bg-slate-800 p-0.5 text-xs">
                 <button
                   type="button"
@@ -582,15 +1117,150 @@ export function FormPreviewModal({ open, onOpenChange, form }: FormPreviewModalP
                   <span>Preview Submission Validated: All required fields were entered correctly!</span>
                 </div>
               )}
-              {visibleFields.map((field, idx) => {
-                const nextField = visibleFields[idx + 1];
-                const isEmptySection =
-                  field.type === "section-header" &&
-                  (!nextField || nextField.type === "section-header");
+              {previewSectionGroups.map((group) => {
+                if (group.header && group.headerState && !group.headerState.visible) {
+                  return null;
+                }
+
+                const repeatCfg = group.header?.repeatConfig;
+                if (group.header && repeatCfg?.enabled) {
+                  const minInst = Math.max(1, repeatCfg.minInstances ?? 1);
+                  const maxInst = Math.max(minInst, repeatCfg.maxInstances ?? 20);
+                  const instances = getRepeatableInstances(group.id, minInst);
+                  const baseTitle = group.header.sectionTitle || group.header.label || "Repeatable Section";
+                  const addLabel = repeatCfg.addButtonLabel?.trim() || `Add New ${baseTitle}`;
+
+                  return (
+                    <div
+                      key={group.id}
+                      className="col-span-1 sm:col-span-2 space-y-4 pt-2"
+                    >
+                      {instances.map((instEntry, instIdx) => {
+                        const instVals = instEntry.values;
+                        const mergedVals = { ...formValues, ...instVals };
+                        const visibleInstFields = group.fields
+                          .map((f) => ({
+                            field: f,
+                            state: evaluatePreviewFieldState(
+                              f,
+                              group.header,
+                              previewRole,
+                              selectedVariant,
+                              applicantType,
+                              mergedVals
+                            ),
+                          }))
+                          .filter((item) => item.state.visible);
+
+                        const clonedHeading = `${baseTitle} #${instIdx + 1}`;
+
+                        return (
+                          <div
+                            key={instEntry.instanceId}
+                            className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/70 p-4 space-y-3 shadow-sm"
+                          >
+                            <div className="flex items-center justify-between gap-2 pb-2 border-b border-indigo-200 dark:border-indigo-800">
+                              <h3 className="text-sm font-bold text-slate-900 dark:text-white uppercase tracking-wider">
+                                {clonedHeading}
+                              </h3>
+                              {instances.length > minInst && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveSectionInstance(group.id, instEntry.instanceId, minInst)}
+                                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 hover:text-rose-700 px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 transition-colors"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                  Remove
+                                </button>
+                              )}
+                            </div>
+
+                            {visibleInstFields.length === 0 ? (
+                              <p className="text-xs text-slate-400 italic text-center py-2">
+                                No visible fields inside this section instance.
+                              </p>
+                            ) : (
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+                                {visibleInstFields.map(({ field: sf, state: sfState }) => (
+                                  <PreviewField
+                                    key={`${sf.id}-${instEntry.instanceId}`}
+                                    field={{ ...sf, id: `${sf.id}__${instEntry.instanceId}` }}
+                                    value={instVals[sf.id] ?? ""}
+                                    onChange={(val) =>
+                                      group.header &&
+                                      handleSectionInstanceFieldChange(
+                                        group.id,
+                                        group.header,
+                                        group.fields,
+                                        instIdx,
+                                        minInst,
+                                        sf.id,
+                                        val
+                                      )
+                                    }
+                                    effectiveState={sfState}
+                                    role={previewRole}
+                                  />
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+
+                      {instances.length < maxInst && (
+                        <div className="pt-1">
+                          <button
+                            type="button"
+                            onClick={() => handleAddSectionInstance(group.id, minInst, maxInst)}
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-sm transition-colors"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>{addLabel}</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                }
+
+                const visibleChildren = group.fields
+                  .map((f) => ({
+                    field: f,
+                    state: evaluatePreviewFieldState(
+                      f,
+                      group.header,
+                      previewRole,
+                      selectedVariant,
+                      applicantType,
+                      formValues
+                    ),
+                  }))
+                  .filter((item) => item.state.visible);
+
+                const hadChildrenOriginally = group.fields.length > 0;
+                const hideEmptyNonEvaluator =
+                  !(selectedVariant === "ALL" && previewRole === "evaluator") &&
+                  hadChildrenOriginally &&
+                  visibleChildren.length === 0;
+                if (hideEmptyNonEvaluator) {
+                  return null;
+                }
+
                 return (
-                  <React.Fragment key={field.id}>
-                    <PreviewField field={field} value={formValues[field.id]} onChange={(val) => handleFieldValueChange(field.id, val)} />
-                    {isEmptySection && (
+                  <React.Fragment key={group.id}>
+                    {group.header && group.headerState && (
+                      <PreviewField
+                        field={group.header}
+                        value={formValues[group.header.id]}
+                        onChange={(val) => {
+                          if (group.header) handleFieldValueChange(group.header.id, val);
+                        }}
+                        effectiveState={group.headerState}
+                        role={previewRole}
+                      />
+                    )}
+                    {group.header && visibleChildren.length === 0 && !hadChildrenOriginally && (
                       <div className="col-span-1 sm:col-span-2 p-3 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-dashed border-amber-300 dark:border-amber-800 text-center">
                         <p className="text-xs font-semibold text-amber-800 dark:text-amber-300">
                           Empty Section (0 fields)
@@ -600,6 +1270,16 @@ export function FormPreviewModal({ open, onOpenChange, form }: FormPreviewModalP
                         </p>
                       </div>
                     )}
+                    {visibleChildren.map(({ field, state }) => (
+                      <PreviewField
+                        key={field.id}
+                        field={field}
+                        value={formValues[field.id]}
+                        onChange={(val) => handleFieldValueChange(field.id, val)}
+                        effectiveState={state}
+                        role={previewRole}
+                      />
+                    ))}
                   </React.Fragment>
                 );
               })}

@@ -47,6 +47,22 @@ type ServiceFormSchema = {
   sections?: RawSection[];
 };
 
+function parseSectionInstancesEnvelope(rawVal: string): string[] | null {
+  const trimmed = rawVal.trim();
+  if (!trimmed.startsWith('{') || !trimmed.includes('__sectionInstances')) return null;
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (isRecord(parsed) && Array.isArray(parsed['__sectionInstances'])) {
+      return parsed['__sectionInstances'].map((item) =>
+        typeof item === 'string' ? item.trim() : item !== null && item !== undefined ? String(item).trim() : ''
+      );
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 function toStringArray(val: unknown): string[] {
   if (typeof val === 'string' && val.trim().length > 0) {
     return [val.trim()];
@@ -382,6 +398,11 @@ export function buildDynamicSections(
         const idLower = fieldId.toLowerCase().trim();
         const labelLower = fieldLabel.toLowerCase().trim();
 
+        // Prevent a field already rendered in an earlier section from rendering a second time
+        if (idLower.length > 0 && renderedIds.has(idLower)) {
+          return;
+        }
+
         // Check field-level conditional visibility for the selected variant
         if (!evaluateConditionForPreview(field.visibilityCondition, effectiveOptions)) {
           renderedIds.add(fieldId);
@@ -431,6 +452,29 @@ export function buildDynamicSections(
           );
         });
 
+        const isEvaluatorManaged = (() => {
+          const checkPolicyJson = (raw?: string | null): boolean => {
+            if (!raw || typeof raw !== 'string' || !raw.trim().startsWith('{')) return false;
+            try {
+              const obj: unknown = JSON.parse(raw.trim());
+              if (typeof obj !== 'object' || obj === null || Array.isArray(obj)) return false;
+              const pol: unknown = Reflect.get(obj, 'accessPolicy') ?? Reflect.get(obj, 'sectionAccessPolicy');
+              if (typeof pol === 'object' && pol !== null && !Array.isArray(pol)) {
+                const mode = Reflect.get(pol, 'mode');
+                return mode === 'client_readonly' || mode === 'evaluator_only';
+              }
+              return false;
+            } catch {
+              return false;
+            }
+          };
+          const secMeta = Reflect.get(section, 'metadataJson');
+          return (
+            checkPolicyJson(typeof field.validationRules === 'string' ? field.validationRules : undefined) ||
+            checkPolicyJson(typeof secMeta === 'string' ? secMeta : undefined)
+          );
+        })();
+
         if (matchedFv?.value && !isSuppressedValue(matchedFv.value)) {
           const val = matchedFv.value.trim();
           sectionFields.push({ fieldId, label: resolvedLabel || matchedFv.fieldLabel, value: val });
@@ -442,17 +486,59 @@ export function buildDynamicSections(
           renderedIds.add(labelLower);
           renderedIds.add(matchedFv.fieldLabel);
           renderedIds.add((matchedFv.fieldLabel || '').toLowerCase().trim());
+        } else if (isEvaluatorManaged && (resolvedLabel || fieldLabel)) {
+          sectionFields.push({
+            fieldId,
+            label: resolvedLabel || fieldLabel,
+            value: 'Pending Evaluator Input',
+          });
+          renderedIds.add(fieldId);
+          renderedIds.add(idLower);
+          renderedIds.add(fieldLabel);
+          renderedIds.add(labelLower);
         }
       });
 
       if (sectionFields.length > 0) {
-        dynamicSectionsToRender.push({
-          id: section.id || sectionKey || `sec-${sIdx}`,
-          title: sectionTitle,
-          icon: getSectionIcon(sectionTitle),
-          accentColor: getSectionAccentColor(dynamicSectionsToRender.length),
-          fields: sectionFields,
+        let maxInstances = 0;
+        const parsedPerField = sectionFields.map((sf) => {
+          const arr = parseSectionInstancesEnvelope(sf.value);
+          if (arr && arr.length > maxInstances) maxInstances = arr.length;
+          return { sf, arr };
         });
+
+        if (maxInstances > 0) {
+          for (let instIdx = 0; instIdx < maxInstances; instIdx++) {
+            const instFields: DynamicSectionGroup['fields'] = [];
+            for (const { sf, arr } of parsedPerField) {
+              const instVal = arr !== null ? arr[instIdx] ?? '' : instIdx === 0 ? sf.value : '';
+              if (instVal && !isSuppressedValue(instVal)) {
+                instFields.push({
+                  fieldId: `${sf.fieldId}__inst_${instIdx}`,
+                  label: sf.label,
+                  value: instVal,
+                });
+              }
+            }
+            if (instFields.length > 0) {
+              dynamicSectionsToRender.push({
+                id: `${section.id || sectionKey || `sec-${sIdx}`}__inst_${instIdx}`,
+                title: `${sectionTitle} #${instIdx + 1}`,
+                icon: getSectionIcon(sectionTitle),
+                accentColor: getSectionAccentColor(dynamicSectionsToRender.length),
+                fields: instFields,
+              });
+            }
+          }
+        } else {
+          dynamicSectionsToRender.push({
+            id: section.id || sectionKey || `sec-${sIdx}`,
+            title: sectionTitle,
+            icon: getSectionIcon(sectionTitle),
+            accentColor: getSectionAccentColor(dynamicSectionsToRender.length),
+            fields: sectionFields,
+          });
+        }
       }
     });
   }

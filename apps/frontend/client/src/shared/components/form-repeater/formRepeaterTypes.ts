@@ -1,10 +1,28 @@
+import type { FieldAccessPolicy } from "../dynamic-form/dynamicFormTypes";
+
+export type FormRepeaterColumnType =
+  | "text"
+  | "textarea"
+  | "number"
+  | "email"
+  | "phone"
+  | "select"
+  | "radio"
+  | "checkbox"
+  | "date"
+  | "time"
+  | "serials"
+  | "equipments"
+  | "file";
+
 export interface FormRepeaterColumn {
   key: string;
   label: string;
-  type?: "text" | "number" | "select" | "date" | "serials" | "equipments" | "file";
+  type?: FormRepeaterColumnType;
   placeholder?: string;
   required?: boolean;
   options?: Array<{ label: string; value: string }>;
+  accessPolicy?: FieldAccessPolicy;
 }
 
 export interface DeviceSerialEntry {
@@ -34,4 +52,7 @@ export interface FormRepeaterTableProps {
   parentMakeTypeModel?: string;
   showCallSign?: boolean;
   hideAddButton?: boolean;
+  disabled?: boolean;
+  disabledNotice?: string;
+  actorRole?: "client" | "evaluator";
 }

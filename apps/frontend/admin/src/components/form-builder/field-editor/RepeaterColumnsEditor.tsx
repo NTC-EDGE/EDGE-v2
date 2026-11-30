@@ -89,10 +89,10 @@ export function RepeaterColumnsEditor({
           </label>
           <input
             type="text"
-            value={field.addButtonLabel ?? "Add Equipment"}
+            value={field.addButtonLabel ?? ""}
             onChange={(e) => onUpdateField({ addButtonLabel: e.target.value })}
             className={inputClass}
-            placeholder="e.g. Add Equipment / Add Row"
+            placeholder={`Add ${field.label || "Row"}`}
           />
         </div>
         <div className="grid grid-cols-2 gap-2">

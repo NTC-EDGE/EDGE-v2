@@ -1,4 +1,13 @@
-import { FieldDto, FormSectionDto, FormVariantFlags, DynamicFormRendererProps } from "./dynamicFormTypes";
+import {
+  EffectiveFieldState,
+  FieldAccessMode,
+  FieldAccessPolicy,
+  FieldDto,
+  FormSectionDto,
+  FormVariantFlags,
+  DynamicFormRendererProps,
+  SectionRepeatConfig,
+} from "./dynamicFormTypes";
 import {
   FIELD_ID_FULL_NAME,
   FIELD_ID_BIRTH_DATE,
@@ -90,7 +99,22 @@ export function buildFormVariantFlags(
   const isNonIndividualEntity = applicantType === "company" || isAeroStationPurchase || isAeroStationPossess || (!applicantType && matchedVariant?.isIndividual === false && !isVanityOrSpecialEvent);
   const isIndividualVar = !isNonIndividualEntity;
   const showElements = !isCopyOfCert && variantElements.length > 0 && !isLifetimeSupplementary && !varDesc.includes("special radio operator");
-  const showNumberOfYears = !isDuplicateCopy && !isCertifiedTrueCopy && !isVas && (isCpeAccreditation || isRocService || (isAmateurCert && isModification) || (isAmateurPermitService && (isForeignVisitor || isVanityNew || isVanityRen || isSpecialEvent)));
+  const isLicenseService = catLower.includes("license") || titLower.includes("license") || titLower.includes("ntc 1-04") || titLower.includes("ntc 1-11");
+  const isEquipOrMpPermit = catLower.includes("permit") && (titLower.includes("equipment") || titLower.includes("mobile phone") || titLower.includes("ntc 1-18")) && !varDesc.includes("transport");
+  const isForeignPilot = varDesc.includes("foreign pilot");
+  const showNumberOfYears =
+    !isDuplicateCopy &&
+    !isCertifiedTrueCopy &&
+    !isModification &&
+    !isLifetimeSupplementary &&
+    !varDesc.includes("lifetime") &&
+    ((isVas && isRenewal) ||
+      isCpeAccreditation ||
+      isEquipOrMpPermit ||
+      (isRocService && !isForeignPilot) ||
+      isAmateurCert ||
+      isLicenseService ||
+      (isAmateurPermitService && (isForeignVisitor || isVanityNew || isVanityRen || isSpecialEvent)));
   const isPermitService =
     catLower.includes("permit") ||
     titLower.includes("permit") ||
@@ -517,9 +541,35 @@ export function resolveFieldValue(formValues: Record<string, string>, dep: Singl
   return undefined;
 }
 
+function extractNormalizedValueTokens(rawVal: string): string[] {
+  const trimmed = rawVal.trim();
+  if (trimmed.length === 0) return [];
+  if (trimmed.startsWith("[")) {
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) {
+        const list: string[] = [];
+        for (const item of parsed) {
+          const s = typeof item === "string" ? item.trim().toLowerCase() : String(item).trim().toLowerCase();
+          if (s.length > 0) list.push(s);
+        }
+        return list;
+      }
+    } catch {
+      // Fall through to comma splitting
+    }
+  }
+  return trimmed
+    .split(",")
+    .map((p) => p.trim().toLowerCase())
+    .filter((p) => p.length > 0);
+}
+
 export function checkSingleDependency(dep: SingleDependencyRule, formValues: Record<string, string>): boolean {
   const rawParentVal = resolveFieldValue(formValues, dep);
   const parentVal = rawParentVal !== undefined ? rawParentVal.trim() : "";
+  const parentLower = parentVal.toLowerCase();
+  const parentTokens = extractNormalizedValueTokens(parentVal);
   const op = (dep.operator || "equals").toLowerCase();
 
   if (op === "notempty" || op === "is_not_empty") {
@@ -534,7 +584,7 @@ export function checkSingleDependency(dep: SingleDependencyRule, formValues: Rec
     if (Array.isArray(dep.value)) {
       return dep.value.some((item) => {
         const itemStr = typeof item === "string" ? item.trim().toLowerCase() : String(item).trim().toLowerCase();
-        return itemStr === parentVal.toLowerCase();
+        return itemStr === parentLower || parentTokens.includes(itemStr);
       });
     }
     return false;
@@ -548,15 +598,15 @@ export function checkSingleDependency(dep: SingleDependencyRule, formValues: Rec
       : "";
 
   if (op === "notequals" || op === "not_equals") {
-    return parentVal.toLowerCase() !== expectedStr;
+    return parentLower !== expectedStr && !parentTokens.includes(expectedStr);
   }
 
   if (op === "contains") {
-    return expectedStr.length > 0 && parentVal.toLowerCase().includes(expectedStr);
+    return expectedStr.length > 0 && parentLower.includes(expectedStr);
   }
 
-  // Default: equals
-  return parentVal.toLowerCase() === expectedStr;
+  // Default: equals (supports single-select dropdown/radio AND multi-select checkbox comma/JSON tokens)
+  return parentLower === expectedStr || (expectedStr.length > 0 && parentTokens.includes(expectedStr));
 }
 
 function toStringArray(val: unknown): string[] {
@@ -630,12 +680,35 @@ export function matchesVariantRule(v: string, context: FormEvaluationContext): b
   }
 
   // 4. Containment match for non-parenthesized rules (e.g. v = "Commercial Broadcast")
-  // Both sides must have meaningful length >= 3 to prevent empty substring matching
-  if (normV.length >= 3) {
+  // Prevent short application-type words like "new" from falsely matching "renewal" via substring containment!
+  const DISTINCT_VARIANT_TYPES = new Set([
+    "new",
+    "renewal",
+    "modification",
+    "duplicate",
+    "reissuance",
+    "transfer",
+    "upgrade",
+    "storage",
+    "purchase",
+    "possess",
+  ]);
+  const isDistinctTypeWord = (tok: string): boolean => DISTINCT_VARIANT_TYPES.has(tok);
+
+  if (normV.length >= 4 && !isDistinctTypeWord(normV)) {
+    const canContain = (candidate: string): boolean => {
+      if (candidate.length < 4 || isDistinctTypeWord(candidate)) return false;
+      return candidate.includes(normV) || normV.includes(candidate);
+    };
+    if (canContain(normDesc) || canContain(normName) || canContain(normCombined)) {
+      return true;
+    }
+  } else if (isDistinctTypeWord(normV)) {
+    const wordRe = new RegExp(`\\b${normV}\\b`, "i");
     if (
-      (normDesc.length >= 3 && (normDesc.includes(normV) || normV.includes(normDesc))) ||
-      (normName.length >= 3 && (normName.includes(normV) || normV.includes(normName))) ||
-      (normCombined.length >= 3 && (normCombined.includes(normV) || normV.includes(normCombined)))
+      (vDesc.length > 0 && wordRe.test(vDesc)) ||
+      (vName.length > 0 && wordRe.test(vName)) ||
+      (vCombined.length > 0 && wordRe.test(vCombined))
     ) {
       return true;
     }
@@ -826,8 +899,19 @@ export function evaluateVisibilityCondition(
         }
         if (validDeps.length > 0) {
           if (!context.formValues) return false;
-          for (const singleDep of validDeps) {
-            if (!checkSingleDependency(singleDep, context.formValues)) return false;
+          const combinator =
+            typeof rule.combinator === "string" && rule.combinator.trim().toUpperCase() === "OR"
+              ? "OR"
+              : "AND";
+          if (combinator === "OR") {
+            const anyMatch = validDeps.some((singleDep) =>
+              checkSingleDependency(singleDep, context.formValues ?? {})
+            );
+            if (!anyMatch) return false;
+          } else {
+            for (const singleDep of validDeps) {
+              if (!checkSingleDependency(singleDep, context.formValues)) return false;
+            }
           }
         }
       } else if (typeof rule.field === "string" && rule.field.trim().length > 0) {
@@ -869,6 +953,14 @@ export function extractFieldConditions(field: FieldDto, section?: FormSectionDto
 
   if (section?.visibilityCondition) {
     addCond(section.visibilityCondition);
+  }
+
+  if (section?.metadataJson) {
+    const metaObj = parseJsonObjectSafe(section.metadataJson);
+    if (metaObj) {
+      addCond(metaObj["visibilityCondition"]);
+      addCond(metaObj["sectionVisibilityCondition"]);
+    }
   }
 
   if (typeof field.validationRules === "string" && field.validationRules.trim().length > 0) {
@@ -1040,6 +1132,21 @@ export function resolveFieldForContext(
     if (Array.isArray(matchedOverride["options"])) {
       updatedRulesObj["options"] = matchedOverride["options"];
     }
+    if (isRecord(matchedOverride["accessPolicy"])) {
+      updatedRulesObj["accessPolicy"] = matchedOverride["accessPolicy"];
+    }
+    if (Array.isArray(matchedOverride["repeaterColumns"])) {
+      updatedRulesObj["repeaterColumns"] = matchedOverride["repeaterColumns"];
+    }
+    if (typeof matchedOverride["addButtonLabel"] === "string") {
+      updatedRulesObj["addButtonLabel"] = matchedOverride["addButtonLabel"];
+    }
+    if (typeof matchedOverride["minRows"] === "number") {
+      updatedRulesObj["minRows"] = matchedOverride["minRows"];
+    }
+    if (typeof matchedOverride["maxRows"] === "number") {
+      updatedRulesObj["maxRows"] = matchedOverride["maxRows"];
+    }
 
     const nextField: FieldDto = {
       ...field,
@@ -1047,6 +1154,14 @@ export function resolveFieldForContext(
         typeof matchedOverride["label"] === "string" && matchedOverride["label"].trim().length > 0
           ? matchedOverride["label"]
           : field.label,
+      fieldType:
+        typeof matchedOverride["type"] === "string" && matchedOverride["type"].trim().length > 0
+          ? matchedOverride["type"]
+          : field.fieldType,
+      type:
+        typeof matchedOverride["type"] === "string" && matchedOverride["type"].trim().length > 0
+          ? matchedOverride["type"]
+          : field.type,
       isRequired:
         typeof matchedOverride["required"] === "boolean"
           ? matchedOverride["required"]
@@ -1063,11 +1178,293 @@ export function resolveFieldForContext(
   }
 }
 
+function parseJsonObjectSafe(raw: unknown): Record<string, unknown> | null {
+  if (isRecord(raw)) return raw;
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("{")) return null;
+  try {
+    let parsed: unknown = JSON.parse(trimmed);
+    if (typeof parsed === "string" && parsed.trim().startsWith("{")) {
+      parsed = JSON.parse(parsed.trim());
+    }
+    return isRecord(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function parseAccessPolicyFromUnknown(raw: unknown): FieldAccessPolicy | undefined {
+  if (!isRecord(raw)) return undefined;
+  const modeRaw = typeof raw["mode"] === "string" ? raw["mode"].trim().toLowerCase() : "";
+  let mode: FieldAccessMode | undefined;
+  if (modeRaw === "client_editable") mode = "client_editable";
+  else if (modeRaw === "client_readonly") mode = "client_readonly";
+  else if (modeRaw === "evaluator_only") mode = "evaluator_only";
+  else if (modeRaw === "readonly_all") mode = "readonly_all";
+  if (!mode) return undefined;
+
+  return {
+    mode,
+    clientDisabledNotice:
+      typeof raw["clientDisabledNotice"] === "string" && raw["clientDisabledNotice"].trim().length > 0
+        ? raw["clientDisabledNotice"].trim()
+        : undefined,
+    requiredForEvaluator:
+      typeof raw["requiredForEvaluator"] === "boolean" ? raw["requiredForEvaluator"] : undefined,
+  };
+}
+
+export function extractSectionAccessPolicy(section?: FormSectionDto): FieldAccessPolicy | undefined {
+  if (!section) return undefined;
+  const metaObj = parseJsonObjectSafe(section.metadataJson);
+  if (metaObj) {
+    const fromMeta = parseAccessPolicyFromUnknown(metaObj["accessPolicy"]);
+    if (fromMeta) return fromMeta;
+  }
+  const firstRules = parseJsonObjectSafe(section.fields?.[0]?.validationRules);
+  if (firstRules) {
+    return parseAccessPolicyFromUnknown(firstRules["sectionAccessPolicy"]);
+  }
+  return undefined;
+}
+
+export function extractFieldAccessPolicy(field: FieldDto): FieldAccessPolicy | undefined {
+  const rulesObj = parseJsonObjectSafe(field.validationRules);
+  if (!rulesObj) return undefined;
+  return parseAccessPolicyFromUnknown(rulesObj["accessPolicy"]);
+}
+
+export function isSectionVisibleForRole(
+  section: FormSectionDto,
+  context: FormEvaluationContext,
+  actorRole: "client" | "evaluator" = "client"
+): boolean {
+  const metaObj = parseJsonObjectSafe(section.metadataJson);
+  const metaVis =
+    typeof metaObj?.["visibilityCondition"] === "string"
+      ? metaObj["visibilityCondition"]
+      : isRecord(metaObj?.["visibilityCondition"])
+      ? JSON.stringify(metaObj["visibilityCondition"])
+      : undefined;
+  const effectiveSecVis = section.visibilityCondition || metaVis;
+  if (effectiveSecVis && !evaluateVisibilityCondition(effectiveSecVis, context)) {
+    return false;
+  }
+
+  const secPolicy = extractSectionAccessPolicy(section);
+  if (actorRole === "client" && secPolicy?.mode === "evaluator_only") {
+    return false;
+  }
+
+  return true;
+}
+
+/**
+ * Evaluates the effective visibility, disabled state, and required state for a field
+ * by merging:
+ * 1. Section & field visibility conditions (variants, services, elements, applicantType, AND/OR dependencies)
+ * 2. Section & field accessPolicy (`client_editable`, `client_readonly`, `evaluator_only`, `readonly_all`)
+ * 3. Conditional `behaviorRules` (`disable_on_client`, `evaluator_only`, `require_on_client`, `hide`)
+ *
+ * Guarantees that `client_readonly` and `evaluator_only` fields NEVER block Client submission validation!
+ */
+export function resolveEffectiveFieldPolicy(
+  field: FieldDto,
+  section: FormSectionDto | undefined,
+  context: FormEvaluationContext,
+  actorRole: "client" | "evaluator" = "client"
+): EffectiveFieldState {
+  if (section && !isSectionVisibleForRole(section, context, actorRole)) {
+    return { visible: false, disabled: false, required: false, isEvaluatorManaged: false };
+  }
+
+  if (!isFieldRowVisible(field, section, context)) {
+    return { visible: false, disabled: false, required: false, isEvaluatorManaged: false };
+  }
+
+  const secPolicy = extractSectionAccessPolicy(section);
+  const fieldPolicy = extractFieldAccessPolicy(field);
+  const effectivePolicy = fieldPolicy ?? secPolicy;
+
+  let visible = true;
+  let disabled = false;
+  let required = Boolean(field.isRequired);
+  let isEvaluatorManaged = false;
+  let disabledNotice = effectivePolicy?.clientDisabledNotice;
+
+  const mode = effectivePolicy?.mode ?? "client_editable";
+  if (mode === "evaluator_only") {
+    isEvaluatorManaged = true;
+    if (actorRole === "client") {
+      visible = false;
+      required = false;
+    } else {
+      disabled = false;
+      required = Boolean(effectivePolicy?.requiredForEvaluator ?? field.isRequired);
+    }
+  } else if (mode === "client_readonly") {
+    isEvaluatorManaged = true;
+    if (actorRole === "client") {
+      disabled = true;
+      required = false;
+      disabledNotice = disabledNotice || "To be accomplished by NTC Evaluator";
+    } else {
+      disabled = false;
+      required = Boolean(effectivePolicy?.requiredForEvaluator ?? field.isRequired);
+    }
+  } else if (mode === "readonly_all") {
+    disabled = true;
+    required = false;
+  }
+
+  // Evaluate conditional behaviorRules from section and field conditions
+  const condStrings = extractFieldConditions(field, section);
+  for (const condStr of condStrings) {
+    const condObj = parseJsonObjectSafe(condStr);
+    if (!condObj || !Array.isArray(condObj["behaviorRules"])) continue;
+
+    for (const rawRule of condObj["behaviorRules"]) {
+      if (!isRecord(rawRule)) continue;
+      const action = typeof rawRule["action"] === "string" ? rawRule["action"].trim().toLowerCase() : "";
+      if (!action) continue;
+
+      const ruleVariants = toStringArray(rawRule["variants"]);
+      const varMatched =
+        ruleVariants.length === 0 || ruleVariants.some((tok) => matchesVariantRule(tok, context));
+
+      const ruleAppTypes = toStringArray(rawRule["applicantTypes"]);
+      const appTypeMatched =
+        ruleAppTypes.length === 0 ||
+        !context.applicantType ||
+        ruleAppTypes.some((t) => t.toLowerCase() === context.applicantType?.toLowerCase());
+
+      let depsMatched = true;
+      const rawDeps = rawRule["fieldDependencies"];
+      if (Array.isArray(rawDeps) && rawDeps.length > 0) {
+        const parsedDeps: SingleDependencyRule[] = [];
+        for (const depItem of rawDeps) {
+          if (!isRecord(depItem)) continue;
+          const fId =
+            typeof depItem["fieldId"] === "string"
+              ? depItem["fieldId"].trim()
+              : typeof depItem["field"] === "string"
+              ? depItem["field"].trim()
+              : undefined;
+          if (fId && fId.length > 0) {
+            parsedDeps.push({
+              fieldId: fId,
+              operator: typeof depItem["operator"] === "string" ? depItem["operator"] : "equals",
+              value: depItem["value"],
+            });
+          }
+        }
+        if (parsedDeps.length > 0) {
+          if (!context.formValues) {
+            depsMatched = false;
+          } else {
+            const ruleComb =
+              typeof rawRule["combinator"] === "string" &&
+              rawRule["combinator"].trim().toUpperCase() === "OR"
+                ? "OR"
+                : "AND";
+            depsMatched =
+              ruleComb === "OR"
+                ? parsedDeps.some((d) => checkSingleDependency(d, context.formValues ?? {}))
+                : parsedDeps.every((d) => checkSingleDependency(d, context.formValues ?? {}));
+          }
+        }
+      }
+
+      if (varMatched && appTypeMatched && depsMatched) {
+        const noticeText =
+          typeof rawRule["noticeText"] === "string" && rawRule["noticeText"].trim().length > 0
+            ? rawRule["noticeText"].trim()
+            : undefined;
+        if (action === "hide") {
+          visible = false;
+          required = false;
+        } else if (action === "evaluator_only") {
+          isEvaluatorManaged = true;
+          if (actorRole === "client") {
+            visible = false;
+            required = false;
+          }
+        } else if (action === "disable_on_client") {
+          isEvaluatorManaged = true;
+          if (actorRole === "client") {
+            disabled = true;
+            required = false;
+            disabledNotice = noticeText || disabledNotice || "Locked on Client — Editable by NTC Evaluator";
+          }
+        } else if (action === "require_on_client" && actorRole === "client" && !disabled) {
+          required = true;
+        }
+      }
+    }
+  }
+
+  return { visible, disabled, required, isEvaluatorManaged, disabledNotice };
+}
+
+export function collectHiddenDependentFields(
+  sections: FormSectionDto[],
+  changedFieldId: string,
+  nextValues: Record<string, string>,
+  baseContext: FormEvaluationContext
+): Array<{ fieldId: string; label: string }> {
+  const workingValues: Record<string, string> = { ...nextValues };
+  const hiddenToClear: Array<{ fieldId: string; label: string }> = [];
+  const clearedIds = new Set<string>();
+  const changedLower = changedFieldId.trim().toLowerCase();
+
+  for (let pass = 0; pass < 3; pass++) {
+    let clearedThisPass = false;
+    const evalCtx: FormEvaluationContext = { ...baseContext, formValues: workingValues };
+
+    for (const sec of sections) {
+      if (!sec) continue;
+      for (const rawField of sec.fields || []) {
+        if (!rawField) continue;
+        const resolved = resolveFieldForContext(rawField, evalCtx);
+        const fid = (resolved.fieldId || resolved.id || "").trim();
+        if (!fid || fid.toLowerCase() === changedLower || clearedIds.has(fid.toLowerCase())) {
+          continue;
+        }
+        const existingVal = workingValues[fid] ?? workingValues[fid.toLowerCase()] ?? "";
+        if (existingVal.trim().length === 0) continue;
+
+        const policy = resolveEffectiveFieldPolicy(resolved, sec, evalCtx, "client");
+        if (!policy.visible) {
+          delete workingValues[fid];
+          delete workingValues[fid.toLowerCase()];
+          clearedIds.add(fid.toLowerCase());
+          hiddenToClear.push({ fieldId: fid, label: resolved.label || fid });
+          clearedThisPass = true;
+        }
+      }
+    }
+
+    if (!clearedThisPass) break;
+  }
+
+  return hiddenToClear;
+}
+
 export function resolveSectionTitleForContext(
   section: FormSectionDto,
   context: FormEvaluationContext
 ): string {
   const baseTitle = section.title || "";
+  const metaObj = parseJsonObjectSafe(section.metadataJson);
+  if (metaObj && isRecord(metaObj["sectionVariantTitles"])) {
+    for (const [key, val] of Object.entries(metaObj["sectionVariantTitles"])) {
+      if (matchesVariantRule(key, context) && typeof val === "string" && val.trim().length > 0) {
+        return val.trim();
+      }
+    }
+  }
+
   const firstRules = section.fields?.[0]?.validationRules;
   if (!firstRules || typeof firstRules !== "string") {
     return baseTitle;
@@ -1088,6 +1485,178 @@ export function resolveSectionTitleForContext(
     // ignore
   }
   return baseTitle;
+}
+
+export function parseSectionRepeatConfigFromUnknown(raw: unknown): SectionRepeatConfig | undefined {
+  if (!isRecord(raw) || raw["enabled"] !== true) return undefined;
+  const minInstances =
+    typeof raw["minInstances"] === "number" && Number.isFinite(raw["minInstances"]) && raw["minInstances"] >= 1
+      ? Math.floor(raw["minInstances"])
+      : 1;
+  const maxInstances =
+    typeof raw["maxInstances"] === "number" && Number.isFinite(raw["maxInstances"]) && raw["maxInstances"] >= minInstances
+      ? Math.floor(raw["maxInstances"])
+      : 20;
+  const addButtonLabel =
+    typeof raw["addButtonLabel"] === "string" && raw["addButtonLabel"].trim().length > 0
+      ? raw["addButtonLabel"].trim()
+      : undefined;
+
+  return {
+    enabled: true,
+    minInstances,
+    maxInstances,
+    addButtonLabel,
+  };
+}
+
+export function extractSectionRepeatConfig(section?: FormSectionDto): SectionRepeatConfig | undefined {
+  if (!section) return undefined;
+  const metaObj = parseJsonObjectSafe(section.metadataJson);
+  if (metaObj) {
+    const fromMeta = parseSectionRepeatConfigFromUnknown(metaObj["repeatConfig"]);
+    if (fromMeta) return fromMeta;
+  }
+  const firstRules = parseJsonObjectSafe(section.fields?.[0]?.validationRules);
+  if (firstRules) {
+    return parseSectionRepeatConfigFromUnknown(firstRules["sectionRepeatConfig"]);
+  }
+  return undefined;
+}
+
+export function parseSectionInstanceValues(rawValue: string | undefined): string[] | null {
+  if (!rawValue || typeof rawValue !== "string") return null;
+  const trimmed = rawValue.trim();
+  if (!trimmed.startsWith("{")) return null;
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (isRecord(parsed) && Array.isArray(parsed["__sectionInstances"])) {
+      return parsed["__sectionInstances"].map((item) =>
+        typeof item === "string" ? item : item !== null && item !== undefined ? String(item) : ""
+      );
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export function serializeSectionInstanceValues(instances: string[]): string {
+  return JSON.stringify({ __sectionInstances: instances });
+}
+
+export function getFieldInstanceValue(rawValue: string | undefined, instanceIndex: number): string {
+  const arr = parseSectionInstanceValues(rawValue);
+  if (arr !== null) {
+    return arr[instanceIndex] ?? "";
+  }
+  return instanceIndex === 0 ? rawValue ?? "" : "";
+}
+
+export function setFieldInstanceValue(
+  rawValue: string | undefined,
+  instanceIndex: number,
+  nextValue: string,
+  totalInstances: number
+): string {
+  const existing = parseSectionInstanceValues(rawValue);
+  const targetLen = Math.max(totalInstances, instanceIndex + 1, existing?.length ?? 1);
+  const arr: string[] = Array.from({ length: targetLen }, (_, idx) => {
+    if (existing !== null) return existing[idx] ?? "";
+    return idx === 0 ? rawValue ?? "" : "";
+  });
+  arr[instanceIndex] = nextValue;
+  return serializeSectionInstanceValues(arr);
+}
+
+export function appendSectionInstance(rawValue: string | undefined, currentCount: number): string {
+  const existing = parseSectionInstanceValues(rawValue);
+  const baseLen = Math.max(1, currentCount, existing?.length ?? 1);
+  const arr: string[] = Array.from({ length: baseLen }, (_, idx) => {
+    if (existing !== null) return existing[idx] ?? "";
+    return idx === 0 ? rawValue ?? "" : "";
+  });
+  arr.push("");
+  return serializeSectionInstanceValues(arr);
+}
+
+export function removeSectionInstance(
+  rawValue: string | undefined,
+  removeIndex: number,
+  currentCount: number
+): string {
+  const existing = parseSectionInstanceValues(rawValue);
+  const baseLen = Math.max(1, currentCount, existing?.length ?? 1);
+  const arr: string[] = Array.from({ length: baseLen }, (_, idx) => {
+    if (existing !== null) return existing[idx] ?? "";
+    return idx === 0 ? rawValue ?? "" : "";
+  });
+  const next = arr.filter((_, idx) => idx !== removeIndex);
+  return serializeSectionInstanceValues(next.length > 0 ? next : [""]);
+}
+
+function lookupRawFieldValue(values: Record<string, string>, field: FieldDto): string | undefined {
+  const fid = field.fieldId || field.id || "";
+  if (fid && values[fid] !== undefined) return values[fid];
+  if (fid && values[fid.toLowerCase()] !== undefined) return values[fid.toLowerCase()];
+  if (field.id && values[field.id] !== undefined) return values[field.id];
+  if (field.fieldId && values[field.fieldId] !== undefined) return values[field.fieldId];
+  if (field.label && values[field.label] !== undefined) return values[field.label];
+  if (field.label && values[field.label.toLowerCase().trim()] !== undefined) {
+    return values[field.label.toLowerCase().trim()];
+  }
+  return undefined;
+}
+
+export function getRepeatableSectionInstanceCount(
+  section: FormSectionDto,
+  values: Record<string, string>,
+  minInstances = 1
+): number {
+  let maxLen = Math.max(1, minInstances);
+  for (const field of section.fields || []) {
+    const raw = lookupRawFieldValue(values, field);
+    const parsed = parseSectionInstanceValues(raw);
+    if (parsed !== null && parsed.length > maxLen) {
+      maxLen = parsed.length;
+    }
+  }
+  return maxLen;
+}
+
+/**
+ * Projects global `values` into an instance-local map where every field inside `section`
+ * exposes ONLY its value at `instanceIndex`, allowing intra-section conditional fields
+ * (e.g. a dropdown inside a repeatable section) to operate independently per card!
+ */
+export function buildInstanceEvaluationValues(
+  section: FormSectionDto,
+  globalValues: Record<string, string>,
+  instanceIndex: number
+): Record<string, string> {
+  const next: Record<string, string> = { ...globalValues };
+  for (const field of section.fields || []) {
+    const raw = lookupRawFieldValue(globalValues, field);
+    const instVal = getFieldInstanceValue(raw, instanceIndex);
+    const fid = field.fieldId || field.id || "";
+    if (fid) {
+      next[fid] = instVal;
+      next[fid.toLowerCase()] = instVal;
+    }
+    if (field.id) {
+      next[field.id] = instVal;
+      next[field.id.toLowerCase()] = instVal;
+    }
+    if (field.fieldId) {
+      next[field.fieldId] = instVal;
+      next[field.fieldId.toLowerCase()] = instVal;
+    }
+    if (field.label) {
+      next[field.label] = instVal;
+      next[field.label.toLowerCase().trim()] = instVal;
+    }
+  }
+  return next;
 }
 
 

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 
 using EDGE.Infrastructure.Printing.Models;
+using EDGE.Infrastructure.Printing.Services.Initialization;
 using EDGE.Infrastructure.Printing.Services.Rendering;
 using EDGE.Infrastructure.Printing.Services.Templates;
 using Microsoft.Extensions.Configuration;
@@ -68,6 +69,7 @@ public class PdfFormFillerService : IPdfFormFillerService
         IPdfTemplateProvider? templateProvider = null,
         IPdfRendererFactory? rendererFactory = null)
     {
+        CrossPlatformPdfFontResolver.EnsureRegistered();
         _configuration = configuration;
         _templateProvider = templateProvider ?? new CloudflareR2PdfTemplateProvider(
             Microsoft.Extensions.Options.Options.Create(new EDGE.Infrastructure.Options.CloudflareR2Options()),
@@ -186,6 +188,7 @@ public class PdfFormFillerService : IPdfFormFillerService
 
     public byte[] OverlayText(byte[] templateBytes, IEnumerable<TextOverlayItem> textItems)
     {
+        CrossPlatformPdfFontResolver.EnsureRegistered();
         using var inputStream = new MemoryStream(templateBytes);
         using var document = PdfReader.Open(inputStream, PdfDocumentOpenMode.Modify);
 

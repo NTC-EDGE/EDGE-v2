@@ -104,7 +104,8 @@ public class ActivateFormCommandHandler : IRequestHandler<ActivateFormCommand, A
                     Title = FormSectionDto.ResolveTitle(s, form.ServiceVariant),
                     Required = requiredSectionKeys.Contains(s.Key),
                     OrderIndex = s.OrderIndex,
-                    VisibilityCondition = FormSectionDto.ExtractSectionVisibilityCondition(s.SectionFields),
+                    VisibilityCondition = FormSectionDto.ExtractSectionVisibilityCondition(s),
+                    MetadataJson = FormSectionDto.ExtractEffectiveMetadataJson(s),
                     Fields = s.SectionFields
                         .OrderBy(sf => sf.OrderIndex)
                         .Select(sf => FormFieldDto.FromSectionField(sf, form.ServiceVariant, form.Id)).ToList()

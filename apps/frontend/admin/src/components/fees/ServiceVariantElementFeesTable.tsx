@@ -4,6 +4,7 @@ import React from "react";
 import { Blocks, Coins, Settings2, Tag } from "lucide-react";
 import { ServiceVariantElementFeeGroup } from "@edge/api";
 import { Button } from "@/components/ui/button";
+import { Pagination } from "@/components/ui/pagination";
 
 export function formatApplicationType(type?: string | null): string {
   if (!type) return "Standard";
@@ -57,8 +58,6 @@ export function ServiceVariantElementFeesTable({
       </div>
     );
   }
-
-  const totalPages = Math.ceil(totalCount / pageSize);
 
   return (
     <div className="space-y-4">
@@ -190,50 +189,18 @@ export function ServiceVariantElementFeesTable({
             </tbody>
           </table>
         </div>
+
+        {totalCount > 0 && (
+          <Pagination
+            currentPage={currentPage}
+            totalItems={totalCount}
+            pageSize={pageSize}
+            onPageChange={onPageChange}
+            onPageSizeChange={onPageSizeChange}
+            pageSizeOptions={[10, 25, 50, 100]}
+          />
+        )}
       </div>
-
-      {/* Pagination Footer */}
-      {totalCount > 0 && (
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl text-xs text-slate-600 dark:text-slate-400">
-          <div className="flex items-center gap-2">
-            <span>
-              Showing page {currentPage} of {Math.max(totalPages, 1)} (
-              {totalCount} total variant element groups)
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <select
-              value={pageSize}
-              onChange={(e) => onPageSizeChange(Number(e.target.value))}
-              className="px-2.5 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-lg text-xs"
-            >
-              {[10, 25, 50, 100].map((sz) => (
-                <option key={sz} value={sz}>
-                  {sz} per page
-                </option>
-              ))}
-            </select>
-
-            <button
-              type="button"
-              disabled={currentPage <= 1}
-              onClick={() => onPageChange(currentPage - 1)}
-              className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
-            >
-              Previous
-            </button>
-            <button
-              type="button"
-              disabled={currentPage >= totalPages}
-              onClick={() => onPageChange(currentPage + 1)}
-              className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
-            >
-              Next
-            </button>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

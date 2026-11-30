@@ -20,29 +20,18 @@ public class GetServicesQueryHandler : IRequestHandler<GetServicesQuery, Paginat
 
     public async Task<PaginatedApiResponse<ServiceDto>> Handle(GetServicesQuery request, CancellationToken cancellationToken)
     {
-        var services = await _serviceRepository.GetServicesAsync(
+        int pageNumber = request.PageNumber is > 0 ? request.PageNumber.Value : 1;
+        int pageSize = request.PageSize is > 0 ? request.PageSize.Value : 10;
+
+        var (services, totalCount) = await _serviceRepository.GetPagedAsync(
             request.ServiceCategoryId,
             request.TenantId,
+            request.SearchTerm,
+            pageNumber,
+            pageSize,
             cancellationToken);
 
-        if (!string.IsNullOrWhiteSpace(request.SearchTerm))
-        {
-            var search = request.SearchTerm.ToLower();
-            services = services.Where(s => 
-                s.Name.ToLower().Contains(search) || 
-                (s.Code != null && s.Code.ToLower().Contains(search)) || 
-                (s.Description != null && s.Description.ToLower().Contains(search))
-            ).ToList();
-        }
-
-        int totalCount = services.Count;
-        int pageNumber = request.PageNumber ?? 1;
-        int pageSize = request.PageSize ?? 10;
-        if (pageSize <= 0) pageSize = 1;
-
-        var paginated = services.Skip((pageNumber - 1) * pageSize).Take(pageSize).ToList();
-
-        var dtos = paginated.Select(s => new ServiceDto
+        var dtos = services.Select(s => new ServiceDto
         {
             Id = s.Id,
             ServiceCategoryId = s.ServiceCategoryId,

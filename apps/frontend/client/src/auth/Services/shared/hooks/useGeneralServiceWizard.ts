@@ -21,6 +21,14 @@ import { extractUserProfile } from "../../../../shared/utils/userProfileHelper";
 import { uploadRequirementsAfterSubmit } from "../helpers/requirementUploadHelper";
 import { isScheduleOpenForFiling } from "../components/ExamScheduleCard";
 import { useServiceForm } from "./useServiceForm";
+import {
+  evaluateVisibilityCondition,
+  isFieldRowVisible,
+  isSectionVisibleForRole,
+  resolveEffectiveFieldPolicy,
+  resolveFieldForContext,
+  FormEvaluationContext,
+} from "../../../../shared/components/dynamic-form/dynamicFormUtils";
 
 const isGuid = (val?: string | null): boolean => {
   if (!val || typeof val !== "string") return false;
@@ -190,10 +198,10 @@ export function useGeneralServiceWizard(
         const rawItems = Array.isArray(data)
           ? data
           : Array.isArray(dataObj.items)
-          ? (dataObj.items as unknown[])
-          : Array.isArray(dataObj.data)
-          ? (dataObj.data as unknown[])
-          : [];
+            ? (dataObj.items as unknown[])
+            : Array.isArray(dataObj.data)
+              ? (dataObj.data as unknown[])
+              : [];
 
         const mappedSchedules: ExamScheduleItem[] = rawItems.map((rawItem: unknown) => {
           const item = typeof rawItem === "object" && rawItem !== null ? (rawItem as Record<string, unknown>) : {};
@@ -206,31 +214,31 @@ export function useGeneralServiceWizard(
           const scheduledDate = itemDate && itemDate.length > 0
             ? itemDate
             : !isNaN(startD.getTime())
-            ? startD.toLocaleDateString("en-US", {
+              ? startD.toLocaleDateString("en-US", {
                 weekday: "short",
                 month: "short",
                 day: "numeric",
                 year: "numeric",
               })
-            : "TBA";
+              : "TBA";
           const startTime = itemStart && itemStart.length > 0
             ? itemStart
             : !isNaN(startD.getTime())
-            ? startD.toLocaleTimeString("en-US", {
+              ? startD.toLocaleTimeString("en-US", {
                 hour: "numeric",
                 minute: "2-digit",
                 hour12: true,
               })
-            : "08:00 AM";
+              : "08:00 AM";
           const endTime = itemEnd && itemEnd.length > 0
             ? itemEnd
             : !isNaN(endD.getTime())
-            ? endD.toLocaleTimeString("en-US", {
+              ? endD.toLocaleTimeString("en-US", {
                 hour: "numeric",
                 minute: "2-digit",
                 hour12: true,
               })
-            : "12:00 PM";
+              : "12:00 PM";
 
           return {
             id: String(item.id || ""),
@@ -299,9 +307,9 @@ export function useGeneralServiceWizard(
             const desc = (v.description || v.name || "").trim();
             const typeStr =
               v.type &&
-              typeof v.type === "string" &&
-              v.type.toUpperCase() !== "NA" &&
-              v.type.toUpperCase() !== "N/A"
+                typeof v.type === "string" &&
+                v.type.toUpperCase() !== "NA" &&
+                v.type.toUpperCase() !== "N/A"
                 ? v.type.toUpperCase()
                 : "";
             if (desc.length > 0 && typeStr.length > 0) {
@@ -434,10 +442,10 @@ export function useGeneralServiceWizard(
             resObj.succeeded && Array.isArray(resObj.data)
               ? (resObj.data as unknown[])
               : Array.isArray(reqRes)
-              ? (reqRes as unknown[])
-              : Array.isArray(resObj.items)
-              ? (resObj.items as unknown[])
-              : [];
+                ? (reqRes as unknown[])
+                : Array.isArray(resObj.items)
+                  ? (resObj.items as unknown[])
+                  : [];
 
           if (rawItems.length > 0) {
             list = rawItems.map((r: unknown) => {
@@ -716,7 +724,6 @@ export function useGeneralServiceWizard(
       }
     }
 
-    const flatFormFields = form?.sections?.flatMap((s) => s.fields || []) || [];
     const cohortElementId =
       activeApplicant.selectedElementId ||
       applicants.find((a) => Boolean(a.selectedElementId))?.selectedElementId;
@@ -725,10 +732,73 @@ export function useGeneralServiceWizard(
       selectedVariantId: app.selectedVariantId || effectiveVariantId || undefined,
       selectedElementId: app.selectedElementId || cohortElementId || undefined,
     }));
+
+    const getVisibleFormFieldsForApplicant = (app: GeneralApplicantData) => {
+      if (!form?.sections || form.sections.length === 0) return [];
+      const matchedVariantItem = variants.find((v) => String(v.id) === String(app.selectedVariantId));
+      const matchedElementItem = variantElements.find((e) => String(e.id) === String(app.selectedElementId));
+      const effectiveVarName =
+        matchedVariantItem?.name ||
+        (matchedVariantItem?.description && matchedVariantItem?.type
+          ? `${matchedVariantItem.description} (${matchedVariantItem.type})`
+          : matchedVariantItem?.description || matchedVariantItem?.type || app.selectedVariantName);
+
+      const valMap: Record<string, string> = {};
+      (app.formFieldValues || []).forEach((fv) => {
+        if (fv.fieldId && fv.value !== undefined && fv.value !== null) {
+          valMap[fv.fieldId] = fv.value;
+          valMap[fv.fieldId.toLowerCase().trim()] = fv.value;
+        }
+        if (fv.fieldLabel && fv.value !== undefined && fv.value !== null) {
+          valMap[fv.fieldLabel] = fv.value;
+          valMap[fv.fieldLabel.toLowerCase().trim()] = fv.value;
+        }
+      });
+
+      const evalCtx: FormEvaluationContext = {
+        serviceCategory: service.category,
+        serviceTitle: service.title,
+        serviceName: form.serviceName || service.title,
+        serviceCode: form.serviceCode || service.code,
+        applicationType: matchedVariantItem?.type ? String(matchedVariantItem.type) : effectiveVarName,
+        variantType: matchedVariantItem?.type ? String(matchedVariantItem.type) : undefined,
+        variantId: app.selectedVariantId,
+        variantName: effectiveVarName,
+        variantDescription: matchedVariantItem?.description || effectiveVarName,
+        elementCodes: matchedElementItem?.code
+          ? [matchedElementItem.code]
+          : variantElements
+            .map((e) => (typeof e.code === "string" ? e.code : undefined))
+            .filter((c): c is string => Boolean(c)),
+        elementNames: matchedElementItem?.description
+          ? [matchedElementItem.description]
+          : variantElements
+            .map((e) => (typeof e.description === "string" ? e.description : undefined))
+            .filter((d): d is string => Boolean(d)),
+        applicantType: app.applicantType,
+        formValues: valMap,
+      };
+
+      const visibleFields: Array<{ id?: string; fieldId?: string; label?: string }> = [];
+      form.sections.forEach((sec) => {
+        if (!sec) return;
+        if (!isSectionVisibleForRole(sec, evalCtx, "client")) return;
+        if (!evaluateVisibilityCondition(sec.visibilityCondition, evalCtx)) return;
+        (sec.fields || []).forEach((rawField) => {
+          if (!rawField) return;
+          const resolvedField = resolveFieldForContext(rawField, evalCtx);
+          const policy = resolveEffectiveFieldPolicy(resolvedField, sec, evalCtx, "client");
+          if (!policy.visible || policy.disabled) return;
+          visibleFields.push(resolvedField);
+        });
+      });
+      return visibleFields;
+    };
+
     let mappedApplicants: ReturnType<typeof serializeCertificateApplicant>[] = [];
     try {
       mappedApplicants = normalizedApplicants.map((app) =>
-        serializeCertificateApplicant(app, service, flatFormFields)
+        serializeCertificateApplicant(app, service, getVisibleFormFieldsForApplicant(app))
       );
     } catch (serializationErr: unknown) {
       const serializationMsg =
@@ -751,8 +821,8 @@ export function useGeneralServiceWizard(
         variantRequirements && variantRequirements.length > 0
           ? variantRequirements
           : service.requirements && service.requirements.length > 0
-          ? service.requirements
-          : [];
+            ? service.requirements
+            : [];
 
       const mandatoryList = effectiveRequirements
         .map((req, idx) => ({ req, idx }))
@@ -809,10 +879,10 @@ export function useGeneralServiceWizard(
         typeof submitRes === "string" && submitRes.trim() !== ""
           ? submitRes
           : resObj.succeeded === true && typeof resObj.data === "string"
-          ? resObj.data
-          : typeof resObj.id === "string"
-          ? resObj.id
-          : null;
+            ? resObj.data
+            : typeof resObj.id === "string"
+              ? resObj.id
+              : null;
 
       if (!applicationId) {
         throw new Error("Application creation returned no identifier.");

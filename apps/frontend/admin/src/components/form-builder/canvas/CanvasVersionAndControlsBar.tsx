@@ -1,8 +1,8 @@
 "use client";
 
 import React from "react";
-import { Radio, Copy, Trash2, Layers, RotateCcw, Plus, Lock } from "lucide-react";
-import { FormSchema, FieldType } from "../types";
+import { Radio, Copy, Trash2, Layers, RotateCcw, Lock } from "lucide-react";
+import { FormSchema } from "../types";
 
 export function CanvasVersionBar({
   form,
@@ -151,7 +151,6 @@ export function CanvasSectionsControlBar({
   onCollapseAll,
   onExpandAll,
   onOpenResetConfirm,
-  onAddField,
   canResetVariant,
 }: {
   sectionCount: number;
@@ -162,7 +161,6 @@ export function CanvasSectionsControlBar({
   onCollapseAll: () => void;
   onExpandAll: () => void;
   onOpenResetConfirm: () => void;
-  onAddField: (type: FieldType) => void;
   canResetVariant: boolean;
 }) {
   return (
@@ -219,14 +217,6 @@ export function CanvasSectionsControlBar({
             <span>Reset from Base</span>
           </button>
         )}
-        <button
-          type="button"
-          onClick={() => onAddField("section-header")}
-          className="flex items-center gap-1 text-[11px] text-white bg-indigo-600 hover:bg-indigo-500 font-semibold px-3 py-1 rounded-lg shadow-sm shadow-indigo-600/20 transition-all cursor-pointer"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          <span>Add Section</span>
-        </button>
       </div>
     </div>
   );
