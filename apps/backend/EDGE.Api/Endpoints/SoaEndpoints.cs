@@ -90,7 +90,15 @@ public static class SoaEndpoints
             request?.NoOfCopies,
             request?.Remarks,
             request?.SoaNoteId,
-            request?.SoaNumber);
+            request?.SoaNumber,
+            request?.NoOfChannels,
+            request?.BandwidthKHz,
+            request?.SpectrumAreaTier,
+            request?.FrequencyBand,
+            request?.OverrideAnnualSufRate,
+            request?.IncludeAmateurRocCoCollection,
+            request?.PaymentStage,
+            request?.ChargeDstPerDocument);
 
         var validationResult = await validator.ValidateAsync(command);
         if (!validationResult.IsValid)

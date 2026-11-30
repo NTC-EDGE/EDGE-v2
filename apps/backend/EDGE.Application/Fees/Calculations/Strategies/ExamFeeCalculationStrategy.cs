@@ -32,20 +32,19 @@ public class ExamFeeCalculationStrategy : IFeeCalculationStrategy
         var appType = request.ApplicationType.SafeTrim();
         var element = request.Element.SafeTrim();
 
-        // Examination Fee (FEEEXAM = EXAMFEE) — Uses validity years only if explicitly provided from Form Builder (request.ValidityYears > 0)
+        // Examination Fee (NTC CCT 3rd Ed. p. 7: FEE = EXF = ₱50.00 flat per examinee, NO DST, NEVER multiplied by years)
         var units = Math.Max(1, request.NoOfUnits);
-        var valYears = request.ValidityYears > 0 ? request.ValidityYears : 0;
-        var yearMultiplier = valYears > 0 ? valYears : 1;
         decimal examRate = FeeConstants.Amounts.DefaultExamRate;
-        decimal examAmount = examRate * yearMultiplier * units;
+        decimal examAmount = SurchargeCalculator.RoundCurrency(examRate * units);
         lineItems.Add(new CalculatedFeeLineItemDto(
             Particular: string.IsNullOrWhiteSpace(element) ? "Examination Fee" : $"Examination Fee ({element})",
             ItemCode: FeeConstants.Codes.Exam,
-            Description: "Radio Operator Examination Fee",
-            ValidityYears: valYears,
+            Description: "Radio Operator Examination Fee (CCT 3rd Ed. p. 7 — No DST)",
+            ValidityYears: 0,
             NoOfUnits: units,
             FeeRate: examRate,
-            Amount: examAmount
+            Amount: examAmount,
+            CalculationNote: units > 1 ? $"₱{examRate:N2} × {units} examinees = ₱{examAmount:N2}" : $"₱{examRate:N2} flat"
         ));
 
         var subTotal = examAmount;

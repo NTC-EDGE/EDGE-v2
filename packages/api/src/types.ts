@@ -1459,6 +1459,7 @@ export interface CalculatedFeeLineItemDto {
   amount: number;
   isSurcharge?: boolean;
   isTax?: boolean;
+  calculationNote?: string | null;
 }
 
 export interface FeeCalculationResultDto {
@@ -1477,6 +1478,9 @@ export interface FeeCalculationResultDto {
   serviceName?: string | null;
   serviceVariantId?: string | null;
   serviceVariantName?: string | null;
+  statutoryBasis?: string | null;
+  extractedParameters?: Record<string, string> | null;
+  advisories?: string[] | null;
 }
 
 export interface CreateSoaRequest {
@@ -1494,6 +1498,14 @@ export interface CreateSoaRequest {
   remarks?: string | null;
   soaNoteId?: string | null;
   soaNumber?: string | null;
+  noOfChannels?: number | null;
+  bandwidthKHz?: number | null;
+  spectrumAreaTier?: string | null;
+  frequencyBand?: string | null;
+  overrideAnnualSufRate?: number | null;
+  includeAmateurRocCoCollection?: boolean | null;
+  paymentStage?: string | null;
+  chargeDstPerDocument?: boolean | null;
 }
 
 export interface VerifyPaymentRequest {

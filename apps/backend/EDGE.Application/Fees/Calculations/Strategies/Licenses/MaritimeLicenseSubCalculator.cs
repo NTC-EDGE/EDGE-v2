@@ -53,11 +53,12 @@ public class MaritimeLicenseSubCalculator : ILicenseSubCategoryCalculator
                 return FeeConstants.Formulas.LicenseMaritimeIntlModification;
             }
 
-            // Renewal
-            var lfTotal = FeeConstants.Amounts.MaritimeIntlLf * years * units;
+            // Renewal (NTC CCT 3rd Ed.: SUR is applied to annual LF base, never LF * YR)
+            var lfAnnualBase = FeeConstants.Amounts.MaritimeIntlLf * units;
+            var lfTotal = lfAnnualBase * years;
             lineItems.Add(new CalculatedFeeLineItemDto("License Fee", FeeConstants.Codes.LicenseFee, "International Ship Station Annual License Fee", years, units, FeeConstants.Amounts.MaritimeIntlLf, lfTotal));
             lineItems.Add(new CalculatedFeeLineItemDto("Inspection Fee", FeeConstants.Codes.InspectionFee, "International Ship Station Annual Inspection Fee", years, units, FeeConstants.Amounts.MaritimeIntlIf, FeeConstants.Amounts.MaritimeIntlIf * years * units));
-            LicenseCalculationHelper.ApplySurcharge(lineItems, lfTotal, request.ExpirationDate, asOfDate);
+            LicenseCalculationHelper.ApplySurcharge(lineItems, lfAnnualBase, request.ExpirationDate, asOfDate);
             return FeeConstants.Formulas.LicenseMaritimeIntlRenewal;
         }
 
@@ -106,10 +107,11 @@ public class MaritimeLicenseSubCalculator : ILicenseSubCategoryCalculator
 
             if (isRenewal)
             {
-                var lfTotal = lfRate * years * units;
+                var lfAnnualBase = lfRate * units;
+                var lfTotal = lfAnnualBase * years;
                 lineItems.Add(new CalculatedFeeLineItemDto("License Fee", FeeConstants.Codes.LicenseFee, "Private Coastal Station Annual License Fee", years, units, lfRate, lfTotal));
                 lineItems.Add(new CalculatedFeeLineItemDto("Inspection Fee", FeeConstants.Codes.InspectionFee, "Private Coastal Station Annual Inspection Fee", years, units, ifRate, ifRate * years * units));
-                LicenseCalculationHelper.ApplySurcharge(lineItems, lfTotal, request.ExpirationDate, asOfDate);
+                LicenseCalculationHelper.ApplySurcharge(lineItems, lfAnnualBase, request.ExpirationDate, asOfDate);
                 return FeeConstants.Formulas.LicenseMaritimePrivateCoastalRenewal;
             }
 
@@ -167,10 +169,11 @@ public class MaritimeLicenseSubCalculator : ILicenseSubCategoryCalculator
 
             if (isRenewal)
             {
-                var lfTotal = lfRate * years * units;
+                var lfAnnualBase = lfRate * units;
+                var lfTotal = lfAnnualBase * years;
                 lineItems.Add(new CalculatedFeeLineItemDto("License Fee", FeeConstants.Codes.LicenseFee, "Public Coastal Station Annual License Fee", years, units, lfRate, lfTotal));
                 lineItems.Add(new CalculatedFeeLineItemDto("Inspection Fee", FeeConstants.Codes.InspectionFee, "Public Coastal Station Annual Inspection Fee", years, units, ifRate, ifRate * years * units));
-                LicenseCalculationHelper.ApplySurcharge(lineItems, lfTotal, request.ExpirationDate, asOfDate);
+                LicenseCalculationHelper.ApplySurcharge(lineItems, lfAnnualBase, request.ExpirationDate, asOfDate);
                 return FeeConstants.Formulas.LicenseMaritimePublicCoastalRenewal;
             }
 
@@ -200,10 +203,11 @@ public class MaritimeLicenseSubCalculator : ILicenseSubCategoryCalculator
 
         if (isRenewal)
         {
-            var lfTotal = domLfRate * years * units;
+            var lfAnnualBase = domLfRate * units;
+            var lfTotal = lfAnnualBase * years;
             lineItems.Add(new CalculatedFeeLineItemDto($"License Fee ({powerTier})", FeeConstants.Codes.LicenseFee, $"Ship Station Domestic Annual License Fee ({powerTier})", years, units, domLfRate, lfTotal));
             lineItems.Add(new CalculatedFeeLineItemDto("Inspection Fee", FeeConstants.Codes.InspectionFee, "Ship Station Domestic Annual Inspection Fee", years, units, FeeConstants.Amounts.MaritimeInspectionFee, FeeConstants.Amounts.MaritimeInspectionFee * years * units));
-            LicenseCalculationHelper.ApplySurcharge(lineItems, lfTotal, request.ExpirationDate, asOfDate);
+            LicenseCalculationHelper.ApplySurcharge(lineItems, lfAnnualBase, request.ExpirationDate, asOfDate);
             return FeeConstants.Formulas.LicenseMaritimeDomesticRenewal;
         }
 

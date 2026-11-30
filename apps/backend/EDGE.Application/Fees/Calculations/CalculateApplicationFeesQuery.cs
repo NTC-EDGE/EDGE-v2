@@ -11,5 +11,12 @@ public record CalculateApplicationFeesQuery(
     int? NoOfUnits = null,
     DateTime? ExpirationDate = null,
     int? AdditionalServicesCount = null,
-    int? NoOfCopies = null
+    int? NoOfCopies = null,
+    int? NoOfChannels = null,
+    decimal? BandwidthKHz = null,
+    string? SpectrumAreaTier = null,
+    string? FrequencyBand = null,
+    decimal? OverrideAnnualSufRate = null,
+    bool? IncludeAmateurRocCoCollection = null,
+    string? PaymentStage = null
 ) : IRequest<ApiResponse<FeeCalculationResultDto>>;

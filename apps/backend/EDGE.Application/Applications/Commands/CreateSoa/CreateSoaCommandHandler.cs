@@ -26,6 +26,7 @@ public class CreateSoaCommandHandler : IRequestHandler<CreateSoaCommand, ApiResp
     private readonly ISoaNoteRepository? _soaNoteRepository;
     private readonly IFormRepository? _formRepository;
     private readonly IRegionalConfigurationService? _regionalConfigService;
+    private readonly IApplicationFeeComputationService _computationService;
 
     public CreateSoaCommandHandler(
         IApplicationFullRepository repository,
@@ -40,7 +41,8 @@ public class CreateSoaCommandHandler : IRequestHandler<CreateSoaCommand, ApiResp
         INumberingSeriesService? numberingSeriesService = null,
         ISoaNoteRepository? soaNoteRepository = null,
         IFormRepository? formRepository = null,
-        IRegionalConfigurationService? regionalConfigService = null)
+        IRegionalConfigurationService? regionalConfigService = null,
+        IApplicationFeeComputationService? computationService = null)
     {
         _repository = repository;
         _unitOfWork = unitOfWork;
@@ -55,6 +57,13 @@ public class CreateSoaCommandHandler : IRequestHandler<CreateSoaCommand, ApiResp
         _soaNoteRepository = soaNoteRepository;
         _formRepository = formRepository;
         _regionalConfigService = regionalConfigService;
+        _computationService = computationService ?? new ApplicationFeeComputationService(
+            calculationEngine,
+            serviceFeeRepository,
+            variantFeeRepository,
+            elementFeeRepository,
+            formulaRepository,
+            formRepository);
     }
 
     public async Task<ApiResponse<Guid>> Handle(CreateSoaCommand request, CancellationToken cancellationToken)
@@ -422,16 +431,32 @@ public class CreateSoaCommandHandler : IRequestHandler<CreateSoaCommand, ApiResp
             category: primaryService?.ServiceCategory?.Type,
             activeServiceForm: activeServiceForm);
 
-        if (request.LineItems != null && request.LineItems.Count > 0)
+        var isManualLineItemMode = request.LineItems != null && request.LineItems.Count > 0;
+        if (isManualLineItemMode)
         {
+            // Resolve formula expression so manual line item validation uses the exact same statutory rules
+            string? resolvedFormula = null;
+            if (_formulaRepository != null && primaryVariant != null)
+            {
+                var vf = await _formulaRepository.GetByServiceVariantIdAsync(primaryVariant.Id, cancellationToken);
+                resolvedFormula = vf?.FormulaExpression;
+            }
+            if (string.IsNullOrWhiteSpace(resolvedFormula) && _formulaRepository != null && primaryService != null)
+            {
+                var sf = await _formulaRepository.GetServiceFormulaAsync(primaryService.Id, cancellationToken);
+                resolvedFormula = sf?.FormulaExpression;
+            }
+
             var seenParticularKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var item in request.LineItems)
+            foreach (var item in request.LineItems!)
             {
                 var resolvedParticular = !string.IsNullOrWhiteSpace(item.Particular) ? item.Particular.Trim() : "Statutory Fee";
                 var rawCode = !string.IsNullOrWhiteSpace(item.ItemCode) ? item.ItemCode.Trim() : "FEE";
                 var canonicalCode = EDGE.Domain.Constants.FeeConstants.Codes.NormalizeCanonicalCode(rawCode, resolvedParticular);
                 var isOthers = resolvedParticular.StartsWith("Others", StringComparison.OrdinalIgnoreCase);
-                var dedupKey = !isOthers && canonicalCode != "FEE"
+                var isSurcharge = canonicalCode.Equals(EDGE.Domain.Constants.FeeConstants.Codes.Surcharge, StringComparison.OrdinalIgnoreCase) ||
+                                  canonicalCode.Equals(EDGE.Domain.Constants.FeeConstants.Codes.SurchargeSuf, StringComparison.OrdinalIgnoreCase);
+                var dedupKey = !isOthers && canonicalCode != "FEE" && !isSurcharge
                     ? canonicalCode
                     : $"{canonicalCode}::{resolvedParticular}";
 
@@ -441,15 +466,18 @@ public class CreateSoaCommandHandler : IRequestHandler<CreateSoaCommand, ApiResp
                 }
 
                 var isDst = canonicalCode.Equals(EDGE.Domain.Constants.FeeConstants.Codes.Dst, StringComparison.OrdinalIgnoreCase);
-                var itemUsesYears = asksForYears &&
-                                    !isDst &&
+                // Preserve Evaluator-entered ValidityYears on year-based or explicitly overridden non-DST/non-surcharge lines
+                var itemUsesYears = !isDst &&
+                                    !isSurcharge &&
                                     item.ValidityYears > 0 &&
-                                    EDGE.Domain.Constants.FeeConstants.FormulaTokens.FeeUsesYears(null, canonicalCode, resolvedParticular, formExplicitlyAsksForYears: true);
+                                    (asksForYears || EDGE.Domain.Constants.FeeConstants.FormulaTokens.FeeUsesYears(resolvedFormula, canonicalCode, resolvedParticular, formExplicitlyAsksForYears: false));
                 var valYears = itemUsesYears ? item.ValidityYears : 0;
                 var yearMultiplier = valYears > 0 ? valYears : 1;
                 var units = item.NoOfUnits > 0 ? item.NoOfUnits : 1;
-                var rate = item.FeeRate >= 0 ? item.FeeRate : 0m;
-                var calculatedAmount = isDst ? rate : (yearMultiplier * units * rate);
+                var rate = SurchargeCalculator.RoundCurrency(item.FeeRate >= 0 ? item.FeeRate : 0m);
+                var calculatedAmount = isDst
+                    ? SurchargeCalculator.RoundCurrency(rate * units)
+                    : SurchargeCalculator.RoundCurrency(yearMultiplier * units * rate);
 
                 desiredLineItems.Add(new SoaLineItem
                 {
@@ -469,101 +497,66 @@ public class CreateSoaCommandHandler : IRequestHandler<CreateSoaCommand, ApiResp
         }
         else
         {
-            var activity = primaryService?.ServiceCategory?.Name ?? primaryService?.Name ?? "Radio Operator Certificates";
-            var appType = primaryVariant?.Description ?? primaryVariant?.Type.ToString() ?? "New";
-            var element = primaryVariant?.ServiceVariantElements?.FirstOrDefault()?.Code
-                ?? primaryVariant?.ServiceVariantElements?.FirstOrDefault()?.Description;
-
-            var completeApplicantsCount = app.ApplicationApplicants.Count(aa =>
-                aa.Applicant == null ||
-                aa.Applicant.Status != ApplicantStatus.Incomplete ||
-                string.IsNullOrWhiteSpace(aa.Applicant.EvaluationRemarks));
-            var applicantsCount = completeApplicantsCount > 0
-                ? completeApplicantsCount
-                : (app.ApplicationApplicants.Count > 0 ? app.ApplicationApplicants.Count : 1);
-            var units = request.NoOfUnits ?? (isPerApplicantMode ? 1 : applicantsCount);
-            var years = asksForYears ? resolvedFormYears : 0;
             var nowUtc = DateTime.UtcNow;
-
-            var serviceFees = _serviceFeeRepository != null && primaryService != null
-                ? await _serviceFeeRepository.GetAllAsync(serviceId: primaryService.Id, activeOnly: true, cancellationToken: cancellationToken)
-                : null;
-
-            var variantFees = _variantFeeRepository != null && primaryVariant != null
-                ? await _variantFeeRepository.GetByServiceVariantIdAsync(primaryVariant.Id, cancellationToken)
-                : null;
-
-            var elementFees = _elementFeeRepository != null && primaryVariant != null
-                ? await _elementFeeRepository.GetByServiceVariantIdAsync(primaryVariant.Id, cancellationToken)
-                : null;
-
-            string? formulaExpression = null;
-            if (_formulaRepository != null)
-            {
-                if (primaryVariant != null)
-                {
-                    var primaryElement = !string.IsNullOrWhiteSpace(element)
-                        ? (primaryVariant.ServiceVariantElements?.FirstOrDefault(sve =>
-                              string.Equals(sve.Code, element, StringComparison.OrdinalIgnoreCase) ||
-                              string.Equals(sve.Description, element, StringComparison.OrdinalIgnoreCase))
-                           ?? primaryVariant.ServiceVariantElements?.FirstOrDefault())
-                        : primaryVariant.ServiceVariantElements?.FirstOrDefault();
-
-                    if (primaryElement != null)
-                    {
-                        var elemFormula = await _formulaRepository.GetElementFormulaAsync(primaryVariant.Id, primaryElement.Id, cancellationToken);
-                        formulaExpression = elemFormula?.FormulaExpression;
-                    }
-
-                    if (string.IsNullOrWhiteSpace(formulaExpression))
-                    {
-                        var variantFormula = await _formulaRepository.GetByServiceVariantIdAsync(primaryVariant.Id, cancellationToken);
-                        formulaExpression = variantFormula?.FormulaExpression;
-                    }
-                }
-
-                if (string.IsNullOrWhiteSpace(formulaExpression) && primaryService != null)
-                {
-                    var serviceFormula = await _formulaRepository.GetServiceFormulaAsync(primaryService.Id, cancellationToken);
-                    formulaExpression = serviceFormula?.FormulaExpression;
-                }
-            }
-
-            var calculationResult = _calculationEngine.Calculate(new FeeCalculationRequest(
-                Activity: activity,
-                ApplicationType: appType,
-                Element: element,
-                ValidityYears: years,
-                NoOfUnits: units,
+            var overrides = new ApplicationFeeExtractOverrides(
+                ValidityYears: request.ValidityYears,
+                NoOfUnits: request.NoOfUnits,
                 ExpirationDate: EnsureUtc(request.ExpirationDate),
-                AdditionalServicesCount: request.AdditionalServicesCount ?? 0,
-                NoOfCopies: request.NoOfCopies ?? 1,
-                AsOfDate: nowUtc,
-                Category: primaryService?.ServiceCategory?.Type,
-                ServiceId: primaryService?.Id,
-                ServiceVariantId: primaryVariant?.Id,
-                ServiceFees: serviceFees,
-                VariantFees: variantFees,
-                ElementFees: elementFees,
-                FormulaExpression: formulaExpression
-            ));
+                AdditionalServicesCount: request.AdditionalServicesCount,
+                NoOfCopies: request.NoOfCopies,
+                NoOfChannels: request.NoOfChannels,
+                BandwidthKHz: request.BandwidthKHz,
+                SpectrumAreaTier: request.SpectrumAreaTier,
+                FrequencyBand: request.FrequencyBand,
+                OverrideAnnualSufRate: request.OverrideAnnualSufRate,
+                IncludeAmateurRocCoCollection: request.IncludeAmateurRocCoCollection,
+                PaymentStage: request.PaymentStage
+            );
+
+            var outcome = await _computationService.ComputeForApplicationAsync(
+                app: app,
+                targetApplicantId: isPerApplicantMode ? request.ApplicantId : null,
+                overrides: overrides,
+                asOfDate: nowUtc,
+                cancellationToken: cancellationToken);
+
+            var calculationResult = outcome.Result;
+
+            // Bulk Consolidated DST policy: when ChargeDstPerDocument is explicitly enabled for a consolidated bulk SOA,
+            // multiply DST by the number of eligible applicants/documents issued (N × ₱30.00).
+            var eligibleBulkDocs = isBulkApplication && !isPerApplicantMode && request.ChargeDstPerDocument == true
+                ? Math.Max(1, outcome.Inputs.NoOfUnits)
+                : 1;
 
             foreach (var calculatedItem in calculationResult.LineItems)
             {
                 var valYears = calculatedItem.ValidityYears > 0 ? calculatedItem.ValidityYears : 0;
+                var isDst = calculatedItem.IsTax ||
+                            EDGE.Domain.Constants.FeeConstants.Codes.NormalizeCanonicalCode(calculatedItem.ItemCode, calculatedItem.Particular)
+                                == EDGE.Domain.Constants.FeeConstants.Codes.Dst;
+                var lineUnits = isDst && eligibleBulkDocs > 1
+                    ? eligibleBulkDocs
+                    : (calculatedItem.NoOfUnits > 0 ? calculatedItem.NoOfUnits : 1);
+                var lineRate = SurchargeCalculator.RoundCurrency(calculatedItem.FeeRate);
+                var lineAmount = isDst && eligibleBulkDocs > 1
+                    ? SurchargeCalculator.RoundCurrency(lineRate * lineUnits)
+                    : SurchargeCalculator.RoundCurrency(calculatedItem.Amount);
+
                 desiredLineItems.Add(new SoaLineItem
                 {
                     Id = Guid.NewGuid(),
                     StatementOfAccountId = soa.Id,
                     Particular = !string.IsNullOrWhiteSpace(calculatedItem.Particular) ? calculatedItem.Particular : "Statutory Fee",
                     ItemCode = !string.IsNullOrWhiteSpace(calculatedItem.ItemCode) ? calculatedItem.ItemCode : "FEE",
-                    Description = calculatedItem.Description,
+                    Description = !string.IsNullOrWhiteSpace(calculatedItem.CalculationNote)
+                        ? $"{calculatedItem.Description} ({calculatedItem.CalculationNote})"
+                        : calculatedItem.Description,
                     PeriodOfCoverageStart = valYears > 0 ? nowUtc : null,
                     PeriodOfCoverageEnd = valYears > 0 ? nowUtc.AddYears(valYears) : null,
                     ValidityYears = valYears,
-                    NoOfUnits = calculatedItem.NoOfUnits > 0 ? calculatedItem.NoOfUnits : 1,
-                    FeeRate = calculatedItem.FeeRate,
-                    Amount = calculatedItem.Amount
+                    NoOfUnits = lineUnits,
+                    FeeRate = lineRate,
+                    Amount = lineAmount
                 });
             }
         }
@@ -608,13 +601,32 @@ public class CreateSoaCommandHandler : IRequestHandler<CreateSoaCommand, ApiResp
             }
         }
 
-        // Calculate total SOA amount on the server from validated line items
-        soa.TotalAmount = soa.LineItems.Sum(li => li.Amount);
+        // Calculate total SOA amount on the server from validated line items (strict 2-decimal centavo rounding)
+        soa.TotalAmount = SurchargeCalculator.RoundCurrency(soa.LineItems.Sum(li => li.Amount));
+
+        // Clear any stale-SOA recomputation tag once the Evaluator regenerates/updates the SOA
+        if (!string.IsNullOrWhiteSpace(soa.Remarks) &&
+            soa.Remarks.Contains("[RECOMPUTATION REQUIRED]", StringComparison.OrdinalIgnoreCase))
+        {
+            soa.Remarks = soa.Remarks.Replace("[RECOMPUTATION REQUIRED]", string.Empty, StringComparison.OrdinalIgnoreCase).Trim();
+        }
+
+        // Always sync active non-paid linked Order of Payment AmountDue whenever an existing SOA is updated
+        // (regardless of AllowManualOpNumber setting) so OP never drifts from SOA TotalAmount!
+        var linkedUnpaidOp = app.OrdersOfPayment?.FirstOrDefault(o =>
+            !o.IsDeleted &&
+            o.StatementOfAccountId == soa.Id &&
+            o.Status != OpStatus.Paid);
+        if (linkedUnpaidOp != null)
+        {
+            linkedUnpaidOp.AmountDue = soa.TotalAmount;
+        }
 
         var staffName = !string.IsNullOrWhiteSpace(userContext.StaffName) ? userContext.StaffName : "Evaluator";
         var staffRole = !string.IsNullOrWhiteSpace(userContext.StaffRole) ? userContext.StaffRole : "Evaluator";
 
-        var historyAction = isExistingSoa ? "SOA updated by Evaluator" : "SOA created by Evaluator";
+        var manualSuffix = isManualLineItemMode ? " (Manual Override)" : string.Empty;
+        var historyAction = isExistingSoa ? $"SOA updated by Evaluator{manualSuffix}" : $"SOA created by Evaluator{manualSuffix}";
 
         var soaHistory = new SoaHistory
         {

@@ -65,16 +65,18 @@ public class AccreditationFeeCalculationStrategy : IFeeCalculationStrategy
                     var (multiplier, description) = SurchargeCalculator.CalculateSurchargeTier(request.ExpirationDate.Value, asOfDate);
                     if (multiplier > 0)
                     {
-                        var surcharge = (pfRate * years) * multiplier;
-                        lineItems.Add(new CalculatedFeeLineItemDto("Surcharge (Late Renewal Penalty)", FeeConstants.Codes.Surcharge, description, 1, 1, surcharge, surcharge, IsSurcharge: true));
+                        // NTC CCT 3rd Ed. p. 89: SUR = (PF)(50%/100%/+50% per 6 mos) — annual PF base, NEVER multiplied by YR
+                        var surcharge = SurchargeCalculator.RoundCurrency(pfRate * multiplier);
+                        lineItems.Add(new CalculatedFeeLineItemDto("Surcharge (Late Renewal Penalty)", FeeConstants.Codes.Surcharge, description, 0, 1, surcharge, surcharge, IsSurcharge: true, CalculationNote: $"Annual Permit Fee ₱{pfRate:N2} × {multiplier:P0} = ₱{surcharge:N2}"));
                     }
                 }
                 formulaApplied = FeeConstants.Formulas.CpeAccreditationRenewal;
             }
             else
             {
-                // Filing Fee (FF)
-                lineItems.Add(new CalculatedFeeLineItemDto("Filing Fee", FeeConstants.Codes.FilingFee, "CPE Supplier Accreditation Filing Fee", 1, 1, FeeConstants.Amounts.CpeFilingFee, FeeConstants.Amounts.CpeFilingFee));
+                // Filing Fee (FF): NTC CCT 3rd Ed. p. 90 — Non-Mobile CPE = ₱180.00, Mobile CPE = ₱500.00
+                var cpeFilingFee = isNonMobile ? FeeConstants.Amounts.CpeNonMobileFilingFee : FeeConstants.Amounts.CpeMobileFilingFee;
+                lineItems.Add(new CalculatedFeeLineItemDto("Filing Fee", FeeConstants.Codes.FilingFee, "CPE Supplier Accreditation Filing Fee", 1, 1, cpeFilingFee, cpeFilingFee));
 
                 // Permit/Accreditation Fee (PF)
                 lineItems.Add(new CalculatedFeeLineItemDto("Permit/Accreditation Fee", FeeConstants.Codes.PermitFee, "CPE Supplier Accreditation Assessment Fee", years, 1, pfRate, pfRate * years));
@@ -112,8 +114,8 @@ public class AccreditationFeeCalculationStrategy : IFeeCalculationStrategy
                     var (multiplier, description) = SurchargeCalculator.CalculateSurchargeTier(request.ExpirationDate.Value, asOfDate);
                     if (multiplier > 0)
                     {
-                        var surcharge = (baseRate * years) * multiplier;
-                        lineItems.Add(new CalculatedFeeLineItemDto("Surcharge (Late Renewal Penalty)", FeeConstants.Codes.Surcharge, description, 1, 1, surcharge, surcharge, IsSurcharge: true));
+                        var surcharge = SurchargeCalculator.RoundCurrency(baseRate * multiplier);
+                        lineItems.Add(new CalculatedFeeLineItemDto("Surcharge (Late Renewal Penalty)", FeeConstants.Codes.Surcharge, description, 0, 1, surcharge, surcharge, IsSurcharge: true, CalculationNote: $"Annual Accreditation Fee ₱{baseRate:N2} × {multiplier:P0} = ₱{surcharge:N2}"));
                     }
                 }
                 formulaApplied = FeeConstants.Formulas.AccreditationRenewal;

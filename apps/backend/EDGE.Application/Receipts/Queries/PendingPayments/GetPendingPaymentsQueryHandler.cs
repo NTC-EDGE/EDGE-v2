@@ -191,7 +191,13 @@ public class GetPendingPaymentsQueryHandler : IRequestHandler<GetPendingPayments
         var list = await _receiptRepository.GetPendingOrdersOfPaymentAsync(targetTenantId, request.SearchTerm, effectiveFieldOffice, cancellationToken);
 
         var receiptsByOpId = new Dictionary<Guid, List<OfficialReceipt>>();
-        foreach (var pendingOp in list.Where(o => o.AmountReceived > 0 || !string.IsNullOrWhiteSpace(o.OfficialReceiptNumber)))
+        var opsNeedingReceiptLookup = list
+            .Concat(list.SelectMany(o => o.Application?.OrdersOfPayment ?? Enumerable.Empty<OrderOfPayment>()))
+            .Where(o => o != null && (o.AmountReceived > 0 || !string.IsNullOrWhiteSpace(o.OfficialReceiptNumber) || o.Status == OpStatus.Processing || o.Status == OpStatus.Paid))
+            .DistinctBy(o => o.Id)
+            .ToList();
+
+        foreach (var pendingOp in opsNeedingReceiptLookup)
         {
             if (!receiptsByOpId.ContainsKey(pendingOp.Id))
             {
@@ -201,6 +207,22 @@ public class GetPendingPaymentsQueryHandler : IRequestHandler<GetPendingPayments
                     .OrderBy(r => r.IssuedAt)
                     .ToList();
             }
+        }
+
+        decimal ResolveVerifiedReceived(OrderOfPayment targetOp)
+        {
+            if (receiptsByOpId.TryGetValue(targetOp.Id, out var validReceipts))
+            {
+                return Math.Round(validReceipts.Sum(r => r.Amount), 2, MidpointRounding.AwayFromZero);
+            }
+
+            // Only trust op.AmountReceived directly if the OP is already marked Paid with an OR number
+            if (targetOp.Status == OpStatus.Paid && !string.IsNullOrWhiteSpace(targetOp.OfficialReceiptNumber))
+            {
+                return Math.Round(targetOp.AmountReceived, 2, MidpointRounding.AwayFromZero);
+            }
+
+            return 0m;
         }
 
         var dtos = list.Select(op =>
@@ -247,8 +269,8 @@ public class GetPendingPaymentsQueryHandler : IRequestHandler<GetPendingPayments
                 lineItems.Add(new PendingPaymentLineItemDto("PAYMENT", $"Payment for {serviceName}", op.AmountDue));
             }
 
-            var amtReceived = op.AmountReceived;
-            var remBalance = op.AmountDue > amtReceived ? op.AmountDue - amtReceived : 0m;
+            var amtReceived = ResolveVerifiedReceived(op);
+            var remBalance = Math.Max(0m, Math.Round(op.AmountDue - amtReceived, 2, MidpointRounding.AwayFromZero));
 
             var effectiveCheckNumber = op.CheckNumber;
             var effectiveCheckBank = op.CheckBank;
@@ -294,8 +316,8 @@ public class GetPendingPaymentsQueryHandler : IRequestHandler<GetPendingPayments
                         li.Amount
                     )).ToList() ?? new List<PendingPaymentLineItemDto>();
 
-                    var sibReceived = sibOp.AmountReceived;
-                    var sibRem = sibOp.AmountDue > sibReceived ? sibOp.AmountDue - sibReceived : 0m;
+                    var sibReceived = ResolveVerifiedReceived(sibOp);
+                    var sibRem = Math.Max(0m, Math.Round(sibOp.AmountDue - sibReceived, 2, MidpointRounding.AwayFromZero));
 
                     return new BulkPaymentOpItemDto(
                         sibOp.Id,
@@ -330,11 +352,18 @@ public class GetPendingPaymentsQueryHandler : IRequestHandler<GetPendingPayments
                         ? Math.Max(0m, op.AmountDue - (perApplicantAmount * (count - 1)))
                         : perApplicantAmount;
                     var perApplicantLineItems = lineItems.Count > 0
-                        ? lineItems.Select(li => new PendingPaymentLineItemDto(
-                            li.FeeCode,
-                            $"{li.Description} ({aName})",
-                            Math.Round(li.Amount / count, 2)
-                        )).ToList()
+                        ? lineItems.Select(li =>
+                        {
+                            var baseSplit = Math.Round(li.Amount / count, 2, MidpointRounding.AwayFromZero);
+                            var splitAmount = idx == count - 1
+                                ? Math.Max(0m, Math.Round(li.Amount - (baseSplit * (count - 1)), 2, MidpointRounding.AwayFromZero))
+                                : baseSplit;
+                            return new PendingPaymentLineItemDto(
+                                li.FeeCode,
+                                $"{li.Description} ({aName})",
+                                splitAmount
+                            );
+                        }).ToList()
                         : new List<PendingPaymentLineItemDto>
                         {
                             new("PAYMENT", $"Payment for {serviceName} ({aName})", itemAmount)

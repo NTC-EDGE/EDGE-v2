@@ -50,10 +50,11 @@ public class AeronauticalLicenseSubCalculator : ILicenseSubCategoryCalculator
 
             if (isRenewal)
             {
-                var lfTotal = lfRate * years * units;
+                var lfAnnualBase = lfRate * units;
+                var lfTotal = lfAnnualBase * years;
                 lineItems.Add(new CalculatedFeeLineItemDto($"License Fee ({powerTier})", FeeConstants.Codes.LicenseFee, $"Aircraft Station Annual License Fee ({powerTier})", years, units, lfRate, lfTotal));
                 lineItems.Add(new CalculatedFeeLineItemDto("Inspection Fee", FeeConstants.Codes.InspectionFee, "Aircraft Station Annual Inspection Fee", years, units, FeeConstants.Amounts.AeroInspectionFee, FeeConstants.Amounts.AeroInspectionFee * years * units));
-                LicenseCalculationHelper.ApplySurcharge(lineItems, lfTotal, request.ExpirationDate, asOfDate);
+                LicenseCalculationHelper.ApplySurcharge(lineItems, lfAnnualBase, request.ExpirationDate, asOfDate);
                 return FeeConstants.Formulas.LicenseAeroAircraftRenewal;
             }
 
@@ -64,8 +65,10 @@ public class AeronauticalLicenseSubCalculator : ILicenseSubCategoryCalculator
             return FeeConstants.Formulas.LicenseAeroAircraftNew;
         }
 
-        // Fixed Aeronautical Station License
-        decimal fixedCpfRate = FeeConstants.Amounts.AeroFixedHighCpf; // 120 for all tiers on New
+        // Fixed Aeronautical Station License (NTC CCT 3rd Ed. p. 32: NEW CPF = 1080/840/600 by ERP power tier)
+        decimal fixedCpfRate = powerTier == LicensePowerTier.High ? FeeConstants.Amounts.AeroFixedHighCpf :
+                               powerTier == LicensePowerTier.Medium ? FeeConstants.Amounts.AeroFixedMedCpf :
+                               FeeConstants.Amounts.AeroFixedLowCpf;
         decimal fixedModCpfRate = powerTier == LicensePowerTier.High ? FeeConstants.Amounts.AeroFixedHighModCpf :
                                   powerTier == LicensePowerTier.Medium ? FeeConstants.Amounts.AeroFixedMedModCpf :
                                   FeeConstants.Amounts.AeroFixedLowModCpf;
@@ -84,10 +87,11 @@ public class AeronauticalLicenseSubCalculator : ILicenseSubCategoryCalculator
 
         if (isRenewal)
         {
-            var lfTotal = fixedLfRate * years * units;
+            var lfAnnualBase = fixedLfRate * units;
+            var lfTotal = lfAnnualBase * years;
             lineItems.Add(new CalculatedFeeLineItemDto($"License Fee ({powerTier})", FeeConstants.Codes.LicenseFee, $"Fixed Aeronautical Station Annual License Fee ({powerTier})", years, units, fixedLfRate, lfTotal));
             lineItems.Add(new CalculatedFeeLineItemDto("Inspection Fee", FeeConstants.Codes.InspectionFee, "Fixed Aeronautical Station Annual Inspection Fee", years, units, FeeConstants.Amounts.AeroInspectionFee, FeeConstants.Amounts.AeroInspectionFee * years * units));
-            LicenseCalculationHelper.ApplySurcharge(lineItems, lfTotal, request.ExpirationDate, asOfDate);
+            LicenseCalculationHelper.ApplySurcharge(lineItems, lfAnnualBase, request.ExpirationDate, asOfDate);
             return FeeConstants.Formulas.LicenseAeroFixedRenewal;
         }
 

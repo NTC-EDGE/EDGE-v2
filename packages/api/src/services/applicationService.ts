@@ -189,6 +189,13 @@ export const applicationService = {
       expirationDate?: string;
       additionalServicesCount?: number;
       noOfCopies?: number;
+      noOfChannels?: number;
+      bandwidthKHz?: number;
+      spectrumAreaTier?: string;
+      frequencyBand?: string;
+      overrideAnnualSufRate?: number;
+      includeAmateurRocCoCollection?: boolean;
+      paymentStage?: string;
     }
   ) {
     return safeAsync(async () => {

@@ -66,8 +66,9 @@ public class FixedAndLandMobileLicenseSubCalculator : ILicenseSubCategoryCalcula
             }
             else if (isLandMobile)
             {
-                lfRate = powerTier == LicensePowerTier.High ? 960.00m : (powerTier == LicensePowerTier.Medium ? 720.00m : 960.00m);
-                ifRate = powerTier == LicensePowerTier.Low ? 480.00m : 240.00m;
+                // NTC CCT 3rd Ed. p. 64: Duplex ML High=960, Med=720, Low=480; IF=240 across all ML tiers
+                lfRate = powerTier == LicensePowerTier.High ? 960.00m : (powerTier == LicensePowerTier.Medium ? 720.00m : 480.00m);
+                ifRate = 240.00m;
             }
             else // Portable
             {
@@ -89,8 +90,9 @@ public class FixedAndLandMobileLicenseSubCalculator : ILicenseSubCategoryCalcula
             }
             else if (isLandMobile)
             {
+                // NTC CCT 3rd Ed. p. 63: Simplex ML High=480, Med=360, Low=240; IF=240 across all ML tiers
                 lfRate = powerTier == LicensePowerTier.High ? 480.00m : (powerTier == LicensePowerTier.Medium ? 360.00m : 240.00m);
-                ifRate = powerTier == LicensePowerTier.High ? 480.00m : 240.00m;
+                ifRate = 240.00m;
             }
             else // Portable
             {
@@ -113,12 +115,36 @@ public class FixedAndLandMobileLicenseSubCalculator : ILicenseSubCategoryCalcula
             return FeeConstants.Formulas.LicenseFlmModification;
         }
 
+        var sufResult = SpectrumUserFeeCalculator.Calculate(
+            request.Activity,
+            request.ApplicationType,
+            request.Element,
+            years,
+            channels,
+            units,
+            request.BandwidthKHz,
+            request.SpectrumAreaTier,
+            request.FrequencyBand,
+            request.OverrideAnnualSufRate);
+
         if (isRenewal)
         {
-            var lfTotal = lfRate * channels * units * years;
+            var lfAnnualBase = lfRate * channels * units;
+            var lfTotal = lfAnnualBase * years;
             lineItems.Add(new CalculatedFeeLineItemDto("License Fee", FeeConstants.Codes.LicenseFee, "Radio Station Annual License Fee per Channel/Unit", years, channels * units, lfRate, lfTotal));
             lineItems.Add(new CalculatedFeeLineItemDto("Inspection Fee", FeeConstants.Codes.InspectionFee, "Radio Station Annual Inspection Fee per Unit", years, units, ifRate, ifRate * units * years));
-            LicenseCalculationHelper.ApplySurcharge(lineItems, lfTotal, request.ExpirationDate, asOfDate);
+
+            if (sufResult != null)
+            {
+                lineItems.Add(new CalculatedFeeLineItemDto("Spectrum User Fee (SUF)", FeeConstants.Codes.SpectrumUsage, sufResult.Description, years, channels * units, sufResult.AnnualRatePerChannelUnit, sufResult.TotalSuf, CalculationNote: sufResult.CalculationNote));
+            }
+
+            // NTC CCT 3rd Ed. pp. 51, 68: SUR = SUR_RSL (annual LF base) + SUR_SUF (annual SUF base * (25% + 1%/mo))
+            LicenseCalculationHelper.ApplySurcharge(lineItems, lfAnnualBase, request.ExpirationDate, asOfDate);
+            if (sufResult != null)
+            {
+                LicenseCalculationHelper.ApplySufSurcharge(lineItems, sufResult.AnnualSufBase, request.ExpirationDate, asOfDate);
+            }
             return FeeConstants.Formulas.LicenseFlmRenewal;
         }
 
@@ -129,6 +155,10 @@ public class FixedAndLandMobileLicenseSubCalculator : ILicenseSubCategoryCalcula
         }
         lineItems.Add(new CalculatedFeeLineItemDto("License Fee", FeeConstants.Codes.LicenseFee, "Radio Station Annual License Fee per Channel/Unit", years, channels * units, lfRate, lfRate * channels * units * years));
         lineItems.Add(new CalculatedFeeLineItemDto("Inspection Fee", FeeConstants.Codes.InspectionFee, "Radio Station Annual Inspection Fee per Unit", years, units, ifRate, ifRate * units * years));
+        if (sufResult != null)
+        {
+            lineItems.Add(new CalculatedFeeLineItemDto("Spectrum User Fee (SUF)", FeeConstants.Codes.SpectrumUsage, sufResult.Description, years, channels * units, sufResult.AnnualRatePerChannelUnit, sufResult.TotalSuf, CalculationNote: sufResult.CalculationNote));
+        }
         return FeeConstants.Formulas.LicenseFlmNew;
     }
 }

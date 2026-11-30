@@ -14,7 +14,8 @@ public record CalculatedFeeLineItemDto(
     decimal FeeRate,
     decimal Amount,
     bool IsSurcharge = false,
-    bool IsTax = false
+    bool IsTax = false,
+    string? CalculationNote = null
 );
 
 public record FeeCalculationResultDto(
@@ -32,7 +33,10 @@ public record FeeCalculationResultDto(
     string? ServiceCode = null,
     string? ServiceName = null,
     Guid? ServiceVariantId = null,
-    string? ServiceVariantName = null
+    string? ServiceVariantName = null,
+    string? StatutoryBasis = null,
+    IReadOnlyDictionary<string, string>? ExtractedParameters = null,
+    IReadOnlyList<string>? Advisories = null
 );
 
 public record FeeCalculationRequest(
@@ -57,5 +61,11 @@ public record FeeCalculationRequest(
     bool ApplyLateRenewalSurcharge = false,
     string? ServiceCode = null,
     string? ServiceName = null,
-    string? ServiceVariantName = null
+    string? ServiceVariantName = null,
+    decimal? BandwidthKHz = null,
+    string? SpectrumAreaTier = null,
+    string? FrequencyBand = null,
+    decimal? OverrideAnnualSufRate = null,
+    bool IncludeAmateurRocCoCollection = false,
+    string? PaymentStage = null
 );

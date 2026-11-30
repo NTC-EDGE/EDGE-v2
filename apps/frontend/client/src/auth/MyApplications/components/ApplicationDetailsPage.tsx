@@ -814,7 +814,7 @@ export function ApplicationDetailsPage({
               opNumber: prev.opNumber || '',
               status: 'Processing',
               amountDue: prev.totalAmountDue || 0,
-              amountReceived: prev.totalAmountDue || 0,
+              amountReceived: 0,
             },
           }));
           refetch();

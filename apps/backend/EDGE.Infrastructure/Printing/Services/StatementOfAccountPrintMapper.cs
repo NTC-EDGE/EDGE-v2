@@ -185,18 +185,10 @@ public static class StatementOfAccountPrintMapper
             model.Particular1PeriodCovered = string.Empty;
         }
 
-        // 6. Line Items mapping to grid items
+        // 6. Line Items mapping to grid items: preserve ALL persisted SOA line items verbatim
+        // (never drop secondary SUR_SUF / custom rows so printed PDF items always reconcile with soa.TotalAmount)
         var lineItemsToMap = soa?.LineItems?
-            .GroupBy(li =>
-            {
-                var part = li.Particular ?? string.Empty;
-                var canonical = EDGE.Domain.Constants.FeeConstants.Codes.NormalizeCanonicalCode(li.ItemCode, part);
-                var isOthers = part.StartsWith("Others", StringComparison.OrdinalIgnoreCase);
-                return !isOthers && canonical != "FEE"
-                    ? canonical
-                    : $"{canonical}::{part}";
-            }, StringComparer.OrdinalIgnoreCase)
-            .Select(g => g.First())
+            .OrderBy(li => li.Id)
             .ToList();
         if ((lineItemsToMap == null || lineItemsToMap.Count == 0) && activeOp != null && activeOp.AmountDue > 0)
         {

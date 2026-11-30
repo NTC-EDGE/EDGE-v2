@@ -140,6 +140,23 @@ export function GenerateSoaModal({
   const [isCalculating, setIsCalculating] = useState(false);
   const [calculationError, setCalculationError] = useState<string | null>(null);
 
+  // NTC Engineer / SUF & Payment Stage overrides (CCT 3rd Edition)
+  const [showEngineerOptions, setShowEngineerOptions] = useState(false);
+  const [bandwidthKHzInput, setBandwidthKHzInput] = useState('');
+  const [spectrumAreaTier, setSpectrumAreaTier] = useState<string>('');
+  const [overrideAnnualSufInput, setOverrideAnnualSufInput] = useState('');
+  const [paymentStage, setPaymentStage] = useState<'Full' | 'Stage1FilingOnly' | 'Stage2Balance'>('Full');
+  const [includeAmateurRocCoCollection, setIncludeAmateurRocCoCollection] = useState(false);
+  const [chargeDstPerDocument, setChargeDstPerDocument] = useState(false);
+
+  const isStaleSoa = useMemo(() => {
+    const marker = '[RECOMPUTATION REQUIRED]';
+    return Boolean(
+      (app.note !== undefined && app.note.includes(marker)) ||
+      remarks.includes(marker)
+    );
+  }, [app.note, remarks]);
+
   const appAsksForYears = useMemo(
     () => doesApplicationAskForYears(app, calculatedFees),
     [app, calculatedFees]
@@ -212,14 +229,24 @@ export function GenerateSoaModal({
         isBulkApp && activeScope === 'INDIVIDUAL'
           ? (activeAppId !== 'ALL' ? activeAppId : eligibleApplicants[0]?.id)
           : undefined;
+      // Only override noOfUnits in Bulk Consolidated mode; for Single & Individual applications let backend
+      // extract true equipment/repeater/unit counts from the submitted Form Builder values!
       const targetUnits =
-        isBulkApp && activeScope === 'INDIVIDUAL'
-          ? 1
-          : (isBulkApp ? Math.max(eligibleApplicants.length, 1) : 1);
+        isBulkApp && activeScope === 'BULK'
+          ? Math.max(eligibleApplicants.length, 1)
+          : undefined;
+
+      const parsedBw = bandwidthKHzInput.trim().length > 0 ? Number(bandwidthKHzInput.trim()) : undefined;
+      const parsedSufOverride = overrideAnnualSufInput.trim().length > 0 ? Number(overrideAnnualSufInput.trim()) : undefined;
 
       const [res, err] = await applicationService.calculateApplicationFees(app.id, {
         applicantId: targetApplicantId,
         noOfUnits: targetUnits,
+        bandwidthKHz: parsedBw !== undefined && !isNaN(parsedBw) && parsedBw > 0 ? parsedBw : undefined,
+        spectrumAreaTier: spectrumAreaTier.trim().length > 0 ? spectrumAreaTier.trim() : undefined,
+        overrideAnnualSufRate: parsedSufOverride !== undefined && !isNaN(parsedSufOverride) && parsedSufOverride > 0 ? parsedSufOverride : undefined,
+        includeAmateurRocCoCollection: includeAmateurRocCoCollection ? true : undefined,
+        paymentStage: paymentStage !== 'Full' ? paymentStage : undefined,
       });
       setIsCalculating(false);
 
@@ -270,7 +297,21 @@ export function GenerateSoaModal({
         setCustomLineItems(mapCalculatedFeesToEditableItems(calcData.lineItems, 'calc'));
       }
     },
-    [app.id, app.soasList, app.soaBillingMode, billingScopeMode, selectedApplicantId, isBulkApp, eligibleApplicants, isExistingSoa]
+    [
+      app.id,
+      app.soasList,
+      app.soaBillingMode,
+      billingScopeMode,
+      selectedApplicantId,
+      isBulkApp,
+      eligibleApplicants,
+      isExistingSoa,
+      bandwidthKHzInput,
+      spectrumAreaTier,
+      overrideAnnualSufInput,
+      includeAmateurRocCoCollection,
+      paymentStage,
+    ]
   );
 
   const handleSelectBillingScope = (nextScope: 'BULK' | 'INDIVIDUAL') => {
@@ -473,7 +514,8 @@ export function GenerateSoaModal({
             updated.noOfUnits,
             updated.feeRate,
             updated.itemCode,
-            updated.particular
+            updated.particular,
+            calculatedFees?.formulaApplied
           );
         }
         return updated;
@@ -501,7 +543,8 @@ export function GenerateSoaModal({
           item.noOfUnits,
           nextRate,
           selected.defaultCode,
-          selected.particular
+          selected.particular,
+          calculatedFees?.formulaApplied
         );
         return {
           ...item,
@@ -556,7 +599,7 @@ export function GenerateSoaModal({
       validityYears: initialYears,
       noOfUnits: 1,
       feeRate: initialRate,
-      amount: calculateLineItemAmount(initialYears, 1, initialRate, available.defaultCode, available.particular),
+      amount: calculateLineItemAmount(initialYears, 1, initialRate, available.defaultCode, available.particular, calculatedFees?.formulaApplied),
     };
     setCustomLineItems((prev) => [...prev, newItem]);
   };
@@ -637,6 +680,13 @@ export function GenerateSoaModal({
     const resolvedDue = dueDate.trim() || normalizeYmd(app.soaDueDate || app.dueDate) || (new Date().toISOString().split('T')[0] ?? '');
     const fallbackAddress = resolveInitialAddress(app);
 
+    const parsedBw = bandwidthKHzInput.trim().length > 0 ? Number(bandwidthKHzInput.trim()) : undefined;
+    const validBw = parsedBw !== undefined && !isNaN(parsedBw) && parsedBw > 0 ? parsedBw : undefined;
+    const parsedSufOverride = overrideAnnualSufInput.trim().length > 0 ? Number(overrideAnnualSufInput.trim()) : undefined;
+    const validSufOverride = parsedSufOverride !== undefined && !isNaN(parsedSufOverride) && parsedSufOverride > 0 ? parsedSufOverride : undefined;
+    const validAreaTier = spectrumAreaTier.trim().length > 0 ? spectrumAreaTier.trim() : undefined;
+    const validPaymentStage = paymentStage !== 'Full' ? paymentStage : undefined;
+
     if (isBulkApp && billingScopeMode === 'INDIVIDUAL') {
       const targetApplicants =
         selectedApplicantId === 'ALL'
@@ -666,7 +716,7 @@ export function GenerateSoaModal({
 
         const [, err] = await applicationService.createSoa(app.id, {
           applicantId: targetApp.id,
-          noOfUnits: 1,
+          noOfUnits: undefined,
           issuedToType: indivType,
           issuedToName: indivName,
           issuedToAddress: indivAddress,
@@ -678,6 +728,11 @@ export function GenerateSoaModal({
             allowManualSoaNumber && targetApplicants.length === 1 && manualSoaNumber.trim().length > 0
               ? manualSoaNumber.trim()
               : undefined,
+          bandwidthKHz: validBw,
+          spectrumAreaTier: validAreaTier,
+          overrideAnnualSufRate: validSufOverride,
+          includeAmateurRocCoCollection: includeAmateurRocCoCollection ? true : undefined,
+          paymentStage: validPaymentStage,
         });
 
         if (err !== null) {
@@ -711,7 +766,7 @@ export function GenerateSoaModal({
 
     const [, err] = await applicationService.createSoa(app.id, {
       applicantId: undefined,
-      noOfUnits: isBulkApp ? Math.max(eligibleApplicants.length, 1) : 1,
+      noOfUnits: isBulkApp ? Math.max(eligibleApplicants.length, 1) : undefined,
       issuedToType: bulkOrSingleType,
       issuedToName: bulkOrSingleName,
       issuedToAddress: bulkOrSingleAddr,
@@ -723,6 +778,12 @@ export function GenerateSoaModal({
         allowManualSoaNumber && manualSoaNumber.trim().length > 0
           ? manualSoaNumber.trim()
           : undefined,
+      bandwidthKHz: validBw,
+      spectrumAreaTier: validAreaTier,
+      overrideAnnualSufRate: validSufOverride,
+      includeAmateurRocCoCollection: includeAmateurRocCoCollection ? true : undefined,
+      paymentStage: validPaymentStage,
+      chargeDstPerDocument: isBulkApp ? chargeDstPerDocument : undefined,
     });
 
     setSubmitting(false);
@@ -1017,6 +1078,296 @@ export function GenerateSoaModal({
                     </Text>
                   </Text>
                 </View>
+              </View>
+
+              {/* Stale-SOA Warning Banner when Form Fields Changed After SOA Generation */}
+              {isStaleSoa && (
+                <View
+                  style={{
+                    marginTop: 10,
+                    padding: 10,
+                    borderRadius: RADIUS.sm,
+                    backgroundColor: isDark ? '#78350f44' : '#fffbeb',
+                    borderWidth: 1,
+                    borderColor: isDark ? '#b45309' : '#f59e0b',
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    flexWrap: 'wrap',
+                    gap: 8,
+                  }}
+                >
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+                    <Lucide name="alert-triangle" size={16} color={isDark ? '#fbbf24' : '#b45309'} />
+                    <Text style={{ fontSize: 12, color: isDark ? '#fde68a' : '#92400e', flex: 1 }}>
+                      Fee-driving form values were updated after this SOA was generated. Recalculate to ensure billing matches the updated form.
+                    </Text>
+                  </View>
+                  <Pressable
+                    onPress={() => {
+                      setIsManualMode(false);
+                      void fetchBackendCalculatedFees();
+                    }}
+                    style={{
+                      paddingHorizontal: 10,
+                      paddingVertical: 5,
+                      borderRadius: RADIUS.xs,
+                      backgroundColor: '#d97706',
+                    }}
+                  >
+                    <Text style={{ fontSize: 11, fontWeight: TYPOGRAPHY.weights.bold, color: '#ffffff' }}>
+                      Recalculate Now
+                    </Text>
+                  </Pressable>
+                </View>
+              )}
+
+              {/* Statutory Basis & Extracted Form Parameters Audit Trace (NTC CCT 3rd Ed.) */}
+              {calculatedFees?.statutoryBasis && (
+                <Text
+                  style={{
+                    marginTop: 8,
+                    fontSize: 11,
+                    color: isDark ? colors.neutral[400] : colors.neutral[600],
+                    fontFamily: TYPOGRAPHY.fonts.primary,
+                  }}
+                >
+                  Legal Basis: <Text style={{ fontWeight: TYPOGRAPHY.weights.semibold }}>{calculatedFees.statutoryBasis}</Text>
+                </Text>
+              )}
+
+              {calculatedFees?.extractedParameters && Object.keys(calculatedFees.extractedParameters).length > 0 && (
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
+                  {Object.entries(calculatedFees.extractedParameters).map(([paramKey, paramVal]) => (
+                    <View
+                      key={paramKey}
+                      style={{
+                        paddingHorizontal: 8,
+                        paddingVertical: 3,
+                        borderRadius: RADIUS.xs,
+                        backgroundColor: isDark ? colors.neutral[800] : COLORS.neutral.white,
+                        borderWidth: 1,
+                        borderColor: isDark ? colors.neutral[700] : colors.brand[200],
+                      }}
+                    >
+                      <Text style={{ fontSize: 11, color: isDark ? colors.neutral[300] : colors.neutral[700] }}>
+                        {paramKey}: <Text style={{ fontWeight: TYPOGRAPHY.weights.semibold }}>{paramVal}</Text>
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              )}
+
+              {calculatedFees?.advisories && calculatedFees.advisories.length > 0 && (
+                <View style={{ marginTop: 8, gap: 4 }}>
+                  {calculatedFees.advisories.map((adv, advIdx) => (
+                    <View
+                      key={`adv-${advIdx}`}
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 6,
+                        paddingHorizontal: 8,
+                        paddingVertical: 5,
+                        borderRadius: RADIUS.xs,
+                        backgroundColor: isDark ? '#1e3a5f66' : '#eff6ff',
+                        borderWidth: 1,
+                        borderColor: isDark ? '#1d4ed8' : '#bfdbfe',
+                      }}
+                    >
+                      <Lucide name="info" size={13} color={isDark ? '#60a5fa' : '#1d4ed8'} />
+                      <Text style={{ fontSize: 11, color: isDark ? '#bfdbfe' : '#1e40af', flex: 1 }}>
+                        {adv}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              )}
+
+              {/* Collapsible NTC Engineer SUF / Payment Stage / Bulk DST Options */}
+              <View style={{ marginTop: 10 }}>
+                <Pressable
+                  onPress={() => setShowEngineerOptions((prev) => !prev)}
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start' }}
+                >
+                  <Lucide
+                    name={showEngineerOptions ? 'chevron-down' : 'chevron-right'}
+                    size={14}
+                    color={isDark ? colors.brand[300] : colors.brand[700]}
+                  />
+                  <Text
+                    style={{
+                      fontSize: 12,
+                      fontWeight: TYPOGRAPHY.weights.semibold,
+                      color: isDark ? colors.brand[300] : colors.brand[700],
+                    }}
+                  >
+                    NTC Engineer Parameters (SUF Bandwidth, Stage, Co-Collection &amp; Bulk DST)
+                  </Text>
+                </Pressable>
+
+                {showEngineerOptions && (
+                  <View
+                    style={{
+                      marginTop: 8,
+                      padding: 10,
+                      borderRadius: RADIUS.sm,
+                      backgroundColor: isDark ? colors.neutral[900] : COLORS.neutral.white,
+                      borderWidth: 1,
+                      borderColor: isDark ? colors.neutral[700] : colors.neutral[200],
+                      gap: 10,
+                    }}
+                  >
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+                      <View style={{ minWidth: 140, flex: 1 }}>
+                        <Text style={{ fontSize: 11, fontWeight: TYPOGRAPHY.weights.semibold, color: isDark ? colors.neutral[300] : colors.neutral[700], marginBottom: 4 }}>
+                          SUF Bandwidth (kHz)
+                        </Text>
+                        <TextInput
+                          value={bandwidthKHzInput}
+                          onChangeText={setBandwidthKHzInput}
+                          placeholder="e.g. 12.5 or 25"
+                          placeholderTextColor={isDark ? colors.neutral[500] : colors.neutral[400]}
+                          keyboardType="decimal-pad"
+                          style={{
+                            borderWidth: 1,
+                            borderColor: isDark ? colors.neutral[700] : colors.neutral[300],
+                            borderRadius: RADIUS.xs,
+                            paddingHorizontal: 8,
+                            paddingVertical: 6,
+                            fontSize: 12,
+                            color: isDark ? colors.neutral[100] : colors.neutral[900],
+                          }}
+                        />
+                      </View>
+
+                      <View style={{ minWidth: 150, flex: 1 }}>
+                        <Text style={{ fontSize: 11, fontWeight: TYPOGRAPHY.weights.semibold, color: isDark ? colors.neutral[300] : colors.neutral[700], marginBottom: 4 }}>
+                          Annual SUF Override (PHP)
+                        </Text>
+                        <TextInput
+                          value={overrideAnnualSufInput}
+                          onChangeText={setOverrideAnnualSufInput}
+                          placeholder="Optional per ch/unit"
+                          placeholderTextColor={isDark ? colors.neutral[500] : colors.neutral[400]}
+                          keyboardType="decimal-pad"
+                          style={{
+                            borderWidth: 1,
+                            borderColor: isDark ? colors.neutral[700] : colors.neutral[300],
+                            borderRadius: RADIUS.xs,
+                            paddingHorizontal: 8,
+                            paddingVertical: 6,
+                            fontSize: 12,
+                            color: isDark ? colors.neutral[100] : colors.neutral[900],
+                          }}
+                        />
+                      </View>
+                    </View>
+
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                      <Text style={{ fontSize: 11, fontWeight: TYPOGRAPHY.weights.semibold, color: isDark ? colors.neutral[300] : colors.neutral[700] }}>
+                        Area Tier:
+                      </Text>
+                      {(['', 'Metro Manila', 'Highly Urbanized City', 'All Other Areas']).map((tierOpt) => {
+                        const active = spectrumAreaTier === tierOpt;
+                        return (
+                          <Pressable
+                            key={tierOpt || 'auto'}
+                            onPress={() => setSpectrumAreaTier(tierOpt)}
+                            style={{
+                              paddingHorizontal: 8,
+                              paddingVertical: 4,
+                              borderRadius: RADIUS.xs,
+                              borderWidth: 1,
+                              borderColor: active ? colors.brand[600] : (isDark ? colors.neutral[700] : colors.neutral[300]),
+                              backgroundColor: active ? (isDark ? colors.brand[900] : colors.brand[50]) : 'transparent',
+                            }}
+                          >
+                            <Text style={{ fontSize: 11, color: active ? (isDark ? colors.brand[300] : colors.brand[700]) : (isDark ? colors.neutral[300] : colors.neutral[700]) }}>
+                              {tierOpt || 'Auto'}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                      <Text style={{ fontSize: 11, fontWeight: TYPOGRAPHY.weights.semibold, color: isDark ? colors.neutral[300] : colors.neutral[700] }}>
+                        Payment Stage:
+                      </Text>
+                      {((): ('Full' | 'Stage1FilingOnly' | 'Stage2Balance')[] => ['Full', 'Stage1FilingOnly', 'Stage2Balance'])().map((stageOpt) => {
+                        const active = paymentStage === stageOpt;
+                        const stageLabel = stageOpt === 'Full' ? 'Full Payment' : (stageOpt === 'Stage1FilingOnly' ? 'Stage 1 (Filing Only)' : 'Stage 2 (Balance)');
+                        return (
+                          <Pressable
+                            key={stageOpt}
+                            onPress={() => setPaymentStage(stageOpt)}
+                            style={{
+                              paddingHorizontal: 8,
+                              paddingVertical: 4,
+                              borderRadius: RADIUS.xs,
+                              borderWidth: 1,
+                              borderColor: active ? colors.brand[600] : (isDark ? colors.neutral[700] : colors.neutral[300]),
+                              backgroundColor: active ? (isDark ? colors.brand[900] : colors.brand[50]) : 'transparent',
+                            }}
+                          >
+                            <Text style={{ fontSize: 11, color: active ? (isDark ? colors.brand[300] : colors.brand[700]) : (isDark ? colors.neutral[300] : colors.neutral[700]) }}>
+                              {stageLabel}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12, alignItems: 'center' }}>
+                      <Pressable
+                        onPress={() => setIncludeAmateurRocCoCollection((prev) => !prev)}
+                        style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}
+                      >
+                        <Lucide
+                          name={includeAmateurRocCoCollection ? 'check-square' : 'square'}
+                          size={15}
+                          color={includeAmateurRocCoCollection ? colors.brand[600] : (isDark ? colors.neutral[400] : colors.neutral[500])}
+                        />
+                        <Text style={{ fontSize: 11, color: isDark ? colors.neutral[200] : colors.neutral[800] }}>
+                          Co-collect AT-ROC (₱60/yr)
+                        </Text>
+                      </Pressable>
+
+                      {isBulkApp && billingScopeMode === 'BULK' && (
+                        <Pressable
+                          onPress={() => setChargeDstPerDocument((prev) => !prev)}
+                          style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}
+                        >
+                          <Lucide
+                            name={chargeDstPerDocument ? 'check-square' : 'square'}
+                            size={15}
+                            color={chargeDstPerDocument ? colors.brand[600] : (isDark ? colors.neutral[400] : colors.neutral[500])}
+                          />
+                          <Text style={{ fontSize: 11, color: isDark ? colors.neutral[200] : colors.neutral[800] }}>
+                            Charge DST per issued document ({eligibleApplicants.length || 1} × ₱30)
+                          </Text>
+                        </Pressable>
+                      )}
+
+                      <Pressable
+                        disabled={isCalculating}
+                        onPress={() => void fetchBackendCalculatedFees()}
+                        style={{
+                          paddingHorizontal: 10,
+                          paddingVertical: 5,
+                          borderRadius: RADIUS.xs,
+                          backgroundColor: colors.brand[600],
+                          marginLeft: 'auto',
+                        }}
+                      >
+                        <Text style={{ fontSize: 11, fontWeight: TYPOGRAPHY.weights.bold, color: '#ffffff' }}>
+                          {isCalculating ? 'Computing...' : 'Apply & Recalculate'}
+                        </Text>
+                      </Pressable>
+                    </View>
+                  </View>
+                )}
               </View>
             </View>
 

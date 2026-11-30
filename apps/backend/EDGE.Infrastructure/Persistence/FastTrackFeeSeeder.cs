@@ -13,6 +13,15 @@ namespace EDGE.Infrastructure.Persistence;
 
 public static class FastTrackFeeSeeder
 {
+    /// <summary>
+    /// Returns true if a human Admin/staff user explicitly modified this fee or formula via the Admin UI
+    /// (AuditableEntitySaveChangesInterceptor sets LastModifiedBy to the user's ID, whereas startup seeding sets "System" or null).
+    /// Admin-customized fee amounts and formulas are NEVER overwritten on server restarts.
+    /// </summary>
+    private static bool IsAdminModified(EDGE.Domain.Common.AuditableEntity entity) =>
+        !string.IsNullOrWhiteSpace(entity.LastModifiedBy) &&
+        !entity.LastModifiedBy.Equals("System", StringComparison.OrdinalIgnoreCase);
+
     public static async Task SeedFeesAndVariantFeesAsync(ApplicationDbContext context, ILogger? logger = null)
     {
         try
@@ -46,7 +55,12 @@ public static class FastTrackFeeSeeder
                 (FeeConstants.Codes.LicenseFee, "License Fee", "Statutory station license fee"),
                 (FeeConstants.Codes.ConstructionPermit, "Construction Permit Fee", "Radio station construction permit fee"),
                 (FeeConstants.Codes.SpectrumUsage, "Spectrum User Fee", "Statutory spectrum user fee"),
-                (FeeConstants.Codes.Surcharge, "Late Renewal Surcharge", "Statutory surcharge penalty for late renewal applications")
+                (FeeConstants.Codes.Surcharge, "Late Renewal Surcharge", "Statutory surcharge penalty for late renewal applications"),
+                (FeeConstants.Codes.SurchargeSuf, "SUF Late Renewal Surcharge", "Statutory SUF surcharge penalty (25% + 1%/month delay)"),
+                (FeeConstants.Codes.DeletionCert, "Deletion Certificate Fee", "Maritime deletion certificate fee (CCT 3rd Ed. p. 40)"),
+                (FeeConstants.Codes.ImportPermit, "Permit to Import Fee", "Permit to Import fee per invoice (CCT 3rd Ed. p. 104)"),
+                (FeeConstants.Codes.ExemptionCert, "Certificate of Exemption Fee", "Certificate of Exemption fee per invoice (CCT 3rd Ed. p. 104)"),
+                (FeeConstants.Codes.StatusCert, "Status Certification Fee", "Certification of status fee (CCT 3rd Ed. p. 107)")
             };
 
             var existingFees = await context.Fees.IgnoreQueryFilters().ToListAsync();
@@ -209,37 +223,31 @@ public static class FastTrackFeeSeeder
                 (CertificatesCategorySeederData.VarRocPilotMod, FeeConstants.Codes.Modification, FeeConstants.Amounts.CertificateModification),
                 (CertificatesCategorySeederData.VarRocPilotMod, FeeConstants.Codes.Dst, FeeConstants.Amounts.DocumentaryStampTax),
 
-                // Government ROC
+                // Government ROC (NTC CCT 3rd Ed. p. 13: FF/AF are NEW only)
                 (CertificatesCategorySeederData.VarRocGovNew, FeeConstants.Codes.FilingFee, FeeConstants.Amounts.GovFilingFee),
                 (CertificatesCategorySeederData.VarRocGovNew, FeeConstants.Codes.ApplicationFee, FeeConstants.Amounts.GovApplicationFee),
                 (CertificatesCategorySeederData.VarRocGovNew, FeeConstants.Codes.Roc, FeeConstants.Amounts.GovRocAnnualRate),
                 (CertificatesCategorySeederData.VarRocGovNew, FeeConstants.Codes.Dst, FeeConstants.Amounts.DocumentaryStampTax),
-                (CertificatesCategorySeederData.VarRocGovRen, FeeConstants.Codes.FilingFee, FeeConstants.Amounts.GovFilingFee),
-                (CertificatesCategorySeederData.VarRocGovRen, FeeConstants.Codes.ApplicationFee, FeeConstants.Amounts.GovApplicationFee),
                 (CertificatesCategorySeederData.VarRocGovRen, FeeConstants.Codes.Roc, FeeConstants.Amounts.GovRocAnnualRate),
                 (CertificatesCategorySeederData.VarRocGovRen, FeeConstants.Codes.Dst, FeeConstants.Amounts.DocumentaryStampTax),
                 (CertificatesCategorySeederData.VarRocGovMod, FeeConstants.Codes.Modification, FeeConstants.Amounts.CertificateModification),
                 (CertificatesCategorySeederData.VarRocGovMod, FeeConstants.Codes.Dst, FeeConstants.Amounts.DocumentaryStampTax),
 
-                // Land Mobile ROC
+                // Land Mobile ROC (NTC CCT 3rd Ed. p. 14: ROC = ₱60/yr; FF/AF are NEW only)
                 (CertificatesCategorySeederData.VarRocLandNew, FeeConstants.Codes.FilingFee, FeeConstants.Amounts.GovFilingFee),
                 (CertificatesCategorySeederData.VarRocLandNew, FeeConstants.Codes.ApplicationFee, FeeConstants.Amounts.GovApplicationFee),
                 (CertificatesCategorySeederData.VarRocLandNew, FeeConstants.Codes.Roc, FeeConstants.Amounts.LandMobileRocAnnualRate),
                 (CertificatesCategorySeederData.VarRocLandNew, FeeConstants.Codes.Dst, FeeConstants.Amounts.DocumentaryStampTax),
-                (CertificatesCategorySeederData.VarRocLandRen, FeeConstants.Codes.FilingFee, FeeConstants.Amounts.GovFilingFee),
-                (CertificatesCategorySeederData.VarRocLandRen, FeeConstants.Codes.ApplicationFee, FeeConstants.Amounts.GovApplicationFee),
                 (CertificatesCategorySeederData.VarRocLandRen, FeeConstants.Codes.Roc, FeeConstants.Amounts.LandMobileRocAnnualRate),
                 (CertificatesCategorySeederData.VarRocLandRen, FeeConstants.Codes.Dst, FeeConstants.Amounts.DocumentaryStampTax),
                 (CertificatesCategorySeederData.VarRocLandMod, FeeConstants.Codes.Modification, FeeConstants.Amounts.CertificateModification),
                 (CertificatesCategorySeederData.VarRocLandMod, FeeConstants.Codes.Dst, FeeConstants.Amounts.DocumentaryStampTax),
 
-                // Special Radio Operator
+                // Special Radio Operator (NTC CCT 3rd Ed. p. 14: AF/SEM are NEW only)
                 (CertificatesCategorySeederData.VarRocSpecNew, FeeConstants.Codes.ApplicationFee, FeeConstants.Amounts.GovApplicationFee),
                 (CertificatesCategorySeederData.VarRocSpecNew, FeeConstants.Codes.Seminar, FeeConstants.Amounts.SpecialRocSeminarFee),
                 (CertificatesCategorySeederData.VarRocSpecNew, FeeConstants.Codes.Roc, FeeConstants.Amounts.SpecialRocAnnualRate),
                 (CertificatesCategorySeederData.VarRocSpecNew, FeeConstants.Codes.Dst, FeeConstants.Amounts.DocumentaryStampTax),
-                (CertificatesCategorySeederData.VarRocSpecRen, FeeConstants.Codes.ApplicationFee, FeeConstants.Amounts.GovApplicationFee),
-                (CertificatesCategorySeederData.VarRocSpecRen, FeeConstants.Codes.Seminar, FeeConstants.Amounts.SpecialRocSeminarFee),
                 (CertificatesCategorySeederData.VarRocSpecRen, FeeConstants.Codes.Roc, FeeConstants.Amounts.SpecialRocAnnualRate),
                 (CertificatesCategorySeederData.VarRocSpecRen, FeeConstants.Codes.Dst, FeeConstants.Amounts.DocumentaryStampTax),
                 (CertificatesCategorySeederData.VarRocSpecMod, FeeConstants.Codes.Modification, FeeConstants.Amounts.CertificateModification),
@@ -253,10 +261,9 @@ public static class FastTrackFeeSeeder
                 (CertificatesCategorySeederData.VarAmaRocMod, FeeConstants.Codes.Modification, FeeConstants.Amounts.AmateurModificationFee),
                 (CertificatesCategorySeederData.VarAmaRocMod, FeeConstants.Codes.Dst, FeeConstants.Amounts.DocumentaryStampTax),
 
-                // Amateur Lifetime
+                // Amateur Lifetime (NTC CCT 3rd Ed. p. 24: MOD = FF + MOD + DST — NO POSS_PERMIT)
                 (CertificatesCategorySeederData.VarAmaLifetimeMod, FeeConstants.Codes.FilingFee, FeeConstants.Amounts.AmateurLifetimeFilingFee),
                 (CertificatesCategorySeederData.VarAmaLifetimeMod, FeeConstants.Codes.Modification, FeeConstants.Amounts.AmateurLifetimeModificationFee),
-                (CertificatesCategorySeederData.VarAmaLifetimeMod, FeeConstants.Codes.PossessPermit, FeeConstants.Amounts.AmateurLifetimePossessPermitFee),
                 (CertificatesCategorySeederData.VarAmaLifetimeMod, FeeConstants.Codes.Dst, FeeConstants.Amounts.DocumentaryStampTax),
 
                 // RFID / SRD / WDN Devices
@@ -551,8 +558,8 @@ public static class FastTrackFeeSeeder
                 (AccreditationsCategorySeederData.VarCpeMobileMod, FeeConstants.Codes.Modification, FeeConstants.Amounts.CpeModificationFee),
                 (AccreditationsCategorySeederData.VarCpeMobileMod, FeeConstants.Codes.Dst, FeeConstants.Amounts.DocumentaryStampTax),
 
-                // Non-Mobile Phone CPE Supplier Accreditation
-                (AccreditationsCategorySeederData.VarCpeNonMobileNew, FeeConstants.Codes.FilingFee, FeeConstants.Amounts.CpeFilingFee),
+                // Non-Mobile Phone CPE Supplier Accreditation (NTC CCT 3rd Ed. p. 90: FF = ₱180.00)
+                (AccreditationsCategorySeederData.VarCpeNonMobileNew, FeeConstants.Codes.FilingFee, FeeConstants.Amounts.CpeNonMobileFilingFee),
                 (AccreditationsCategorySeederData.VarCpeNonMobileNew, FeeConstants.Codes.PermitFee, FeeConstants.Amounts.CpeNonMobilePermitRate),
                 (AccreditationsCategorySeederData.VarCpeNonMobileNew, FeeConstants.Codes.InspectionFee, FeeConstants.Amounts.CpeNonMobileInspectionRate),
                 (AccreditationsCategorySeederData.VarCpeNonMobileNew, FeeConstants.Codes.Dst, FeeConstants.Amounts.DocumentaryStampTax),
@@ -609,7 +616,8 @@ public static class FastTrackFeeSeeder
                 }
                 else
                 {
-                    if (existingRecord.Amount != amount || !existingRecord.IsActive || existingRecord.IsDeleted)
+                    if (!IsAdminModified(existingRecord) &&
+                        (existingRecord.Amount != amount || !existingRecord.IsActive || existingRecord.IsDeleted))
                     {
                         existingRecord.Amount = amount;
                         existingRecord.IsActive = true;
@@ -628,6 +636,32 @@ public static class FastTrackFeeSeeder
                             existingVariantFees.Remove(dup);
                         }
                     }
+                }
+            }
+
+            // Self-heal: Prune stale NEW-only fees (FF/AF/SEM) from GROC/RROC-RLM/SROP renewals and POSS_PERMIT from AT-LIFETIME MOD
+            // per NTC CCT 3rd Ed. (pp. 13-14, 24) so existing DBs match updated statutory schedules.
+            var obsoleteVariantFeePairs = new (Guid VariantId, string FeeCode)[]
+            {
+                (CertificatesCategorySeederData.VarRocGovRen, FeeConstants.Codes.FilingFee),
+                (CertificatesCategorySeederData.VarRocGovRen, FeeConstants.Codes.ApplicationFee),
+                (CertificatesCategorySeederData.VarRocLandRen, FeeConstants.Codes.FilingFee),
+                (CertificatesCategorySeederData.VarRocLandRen, FeeConstants.Codes.ApplicationFee),
+                (CertificatesCategorySeederData.VarRocSpecRen, FeeConstants.Codes.ApplicationFee),
+                (CertificatesCategorySeederData.VarRocSpecRen, FeeConstants.Codes.Seminar),
+                (CertificatesCategorySeederData.VarAmaLifetimeMod, FeeConstants.Codes.Possess),
+                (CertificatesCategorySeederData.VarAmaLifetimeMod, FeeConstants.Codes.PossessPermit)
+            };
+            foreach (var (obsVariantId, obsCode) in obsoleteVariantFeePairs)
+            {
+                if (!feeMap.TryGetValue(obsCode, out var obsFee)) continue;
+                var staleRows = existingVariantFees
+                    .Where(vf => vf.ServiceVariantId == obsVariantId && vf.FeeId == obsFee.Id)
+                    .ToList();
+                foreach (var stale in staleRows)
+                {
+                    context.ServiceVariantFees.Remove(stale);
+                    existingVariantFees.Remove(stale);
                 }
             }
 
@@ -668,12 +702,15 @@ public static class FastTrackFeeSeeder
                 }
             }
 
-            // Self-heal: Remove any duplicate fee line items (same canonical code) and normalize non-year fee ValidityYears = 0 on existing StatementsOfAccount
-            var allActiveSoas = await context.StatementsOfAccount.IgnoreQueryFilters()
+            // Self-heal: Only normalize unapproved/pending SOAs (NEVER mutate Approved or Paid historical SOAs!)
+            // and preserve distinct SUR vs SUR_SUF surcharge rows.
+            var allDraftOrPendingSoas = await context.StatementsOfAccount.IgnoreQueryFilters()
                 .Include(s => s.LineItems)
-                .Where(s => !s.IsDeleted && s.LineItems.Count > 0)
+                .Where(s => !s.IsDeleted &&
+                            s.LineItems.Count > 0 &&
+                            (s.Status == SoaStatus.Pending || s.Status == SoaStatus.Returned))
                 .ToListAsync();
-            foreach (var targetSoa in allActiveSoas)
+            foreach (var targetSoa in allDraftOrPendingSoas)
             {
                 var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 var itemsRemoved = false;
@@ -682,7 +719,9 @@ public static class FastTrackFeeSeeder
                     var part = li.Particular ?? string.Empty;
                     var canonical = FeeConstants.Codes.NormalizeCanonicalCode(li.ItemCode, part);
                     var isOthers = part.StartsWith("Others", StringComparison.OrdinalIgnoreCase);
-                    var key = !isOthers && canonical != "FEE" ? canonical : $"{canonical}::{part}";
+                    var key = !isOthers && canonical != "FEE" && canonical != FeeConstants.Codes.Surcharge && canonical != FeeConstants.Codes.SurchargeSuf
+                        ? canonical
+                        : $"{canonical}::{part}";
                     if (!seenKeys.Add(key))
                     {
                         context.Remove(li);
@@ -700,7 +739,7 @@ public static class FastTrackFeeSeeder
                 }
                 if (itemsRemoved)
                 {
-                    targetSoa.TotalAmount = targetSoa.LineItems.Sum(li => li.Amount);
+                    targetSoa.TotalAmount = Math.Round(targetSoa.LineItems.Sum(li => li.Amount), 2, MidpointRounding.AwayFromZero);
                 }
             }
 
@@ -778,6 +817,71 @@ public static class FastTrackFeeSeeder
                 #endregion
             };
 
+            // Power-Rated Station Permits: Seed High / Medium / Low element fees so DB-driven computation
+            // bills exact ERP tier rates (NTC CCT 3rd Ed. pp. 32, 40, 58: High 240/120, Med 120/96, Low 96/60).
+            var purchasePowerVariants = new[]
+            {
+                PermitsCategorySeederData.VarAeroStnPur, PermitsCategorySeederData.VarAirStnPur,
+                PermitsCategorySeederData.VarMarShipPur, PermitsCategorySeederData.VarMarPrivCoastPur,
+                PermitsCategorySeederData.VarMarPubCoastPur, PermitsCategorySeederData.VarFlmPurVsat,
+                PermitsCategorySeederData.VarFlmPurPriv, PermitsCategorySeederData.VarFlmPurCag,
+                PermitsCategorySeederData.VarFlmPurGov
+            };
+            foreach (var pv in purchasePowerVariants)
+            {
+                elementFeesToSeed.Add((pv, "HIGH", FeeConstants.Codes.Purchase, FeeConstants.Amounts.PowerHighPurchaseRate));
+                elementFeesToSeed.Add((pv, "MEDIUM", FeeConstants.Codes.Purchase, FeeConstants.Amounts.PowerMediumPurchaseRate));
+                elementFeesToSeed.Add((pv, "LOW", FeeConstants.Codes.Purchase, FeeConstants.Amounts.PowerLowPurchaseRate));
+            }
+
+            var possessPowerVariants = new[]
+            {
+                PermitsCategorySeederData.VarAeroStnPoss, PermitsCategorySeederData.VarAeroStorage,
+                PermitsCategorySeederData.VarAirStnPoss, PermitsCategorySeederData.VarMarShipPoss,
+                PermitsCategorySeederData.VarMarShipStorage, PermitsCategorySeederData.VarMarPrivCoastPoss,
+                PermitsCategorySeederData.VarMarPubCoastPoss, PermitsCategorySeederData.VarFlmPossVsat,
+                PermitsCategorySeederData.VarFlmPossPriv, PermitsCategorySeederData.VarFlmPossCag,
+                PermitsCategorySeederData.VarFlmPossGov, PermitsCategorySeederData.VarFlmStorage,
+                PermitsCategorySeederData.VarPteStorage
+            };
+            foreach (var pv in possessPowerVariants)
+            {
+                elementFeesToSeed.Add((pv, "HIGH", FeeConstants.Codes.Possess, FeeConstants.Amounts.PowerHighPossessRate));
+                elementFeesToSeed.Add((pv, "MEDIUM", FeeConstants.Codes.Possess, FeeConstants.Amounts.PowerMediumPossessRate));
+                elementFeesToSeed.Add((pv, "LOW", FeeConstants.Codes.Possess, FeeConstants.Amounts.PowerLowPossessRate));
+            }
+
+            var purchasePossessPowerVariants = new[]
+            {
+                PermitsCategorySeederData.VarAeroStnPurPoss, PermitsCategorySeederData.VarAirStnPurPoss,
+                PermitsCategorySeederData.VarMarShipPurPoss, PermitsCategorySeederData.VarMarPrivCoastPP,
+                PermitsCategorySeederData.VarMarPubCoastPP, PermitsCategorySeederData.VarFlmPPVsat,
+                PermitsCategorySeederData.VarFlmPPPriv, PermitsCategorySeederData.VarFlmPPCag,
+                PermitsCategorySeederData.VarFlmPPGov
+            };
+            foreach (var pv in purchasePossessPowerVariants)
+            {
+                elementFeesToSeed.Add((pv, "HIGH", FeeConstants.Codes.Purchase, FeeConstants.Amounts.PowerHighPurchaseRate));
+                elementFeesToSeed.Add((pv, "HIGH", FeeConstants.Codes.Possess, FeeConstants.Amounts.PowerHighPossessRate));
+                elementFeesToSeed.Add((pv, "MEDIUM", FeeConstants.Codes.Purchase, FeeConstants.Amounts.PowerMediumPurchaseRate));
+                elementFeesToSeed.Add((pv, "MEDIUM", FeeConstants.Codes.Possess, FeeConstants.Amounts.PowerMediumPossessRate));
+                elementFeesToSeed.Add((pv, "LOW", FeeConstants.Codes.Purchase, FeeConstants.Amounts.PowerLowPurchaseRate));
+                elementFeesToSeed.Add((pv, "LOW", FeeConstants.Codes.Possess, FeeConstants.Amounts.PowerLowPossessRate));
+            }
+
+            var sellPowerVariants = new[]
+            {
+                PermitsCategorySeederData.VarAeroStnSell, PermitsCategorySeederData.VarAirStnSell,
+                PermitsCategorySeederData.VarMarShipSell, PermitsCategorySeederData.VarMarPubCoastSell,
+                PermitsCategorySeederData.VarFlmSell
+            };
+            foreach (var pv in sellPowerVariants)
+            {
+                elementFeesToSeed.Add((pv, "HIGH", FeeConstants.Codes.SellTransfer, FeeConstants.Amounts.PowerHighSellTransferRate));
+                elementFeesToSeed.Add((pv, "MEDIUM", FeeConstants.Codes.SellTransfer, FeeConstants.Amounts.PowerMediumSellTransferRate));
+                elementFeesToSeed.Add((pv, "LOW", FeeConstants.Codes.SellTransfer, FeeConstants.Amounts.PowerLowSellTransferRate));
+            }
+
             foreach (var (variantId, elementCode, feeCode, amount) in elementFeesToSeed)
             {
                 if (!allVariantsInDb.Contains(variantId) || !feeMap.TryGetValue(feeCode, out var fee))
@@ -804,7 +908,8 @@ public static class FastTrackFeeSeeder
                         IsActive = true
                     });
                 }
-                else if (existingVef.Amount != amount || !existingVef.IsActive || existingVef.IsDeleted)
+                else if (!IsAdminModified(existingVef) &&
+                         (existingVef.Amount != amount || !existingVef.IsActive || existingVef.IsDeleted))
                 {
                     existingVef.Amount = amount;
                     existingVef.IsActive = true;
@@ -930,8 +1035,8 @@ public static class FastTrackFeeSeeder
                 (PermitsCategorySeederData.VarFlmPPGov, FeeConstants.Formulas.PermitStationPurchasePossess, false),
                 (PermitsCategorySeederData.VarFlmStorage, FeeConstants.Formulas.PermitStationPossess, false),
                 (PermitsCategorySeederData.VarFlmSell, FeeConstants.Formulas.PermitStationSellTransfer, false),
-                (PermitsCategorySeederData.VarFlmConstNew, FeeConstants.Codes.ConstructionPermit, false),
-                (PermitsCategorySeederData.VarFlmConstMod, FeeConstants.Codes.Modification, false),
+                (PermitsCategorySeederData.VarFlmConstNew, FeeConstants.Formulas.FlmConstructionNew, false),
+                (PermitsCategorySeederData.VarFlmConstMod, FeeConstants.Formulas.FlmConstructionModification, false),
 
                 // PTE
                 (PermitsCategorySeederData.VarPteStorage, FeeConstants.Formulas.PermitStationPossess, false),
@@ -1054,7 +1159,8 @@ public static class FastTrackFeeSeeder
                         IsActive = true
                     });
                 }
-                else if (existingF.FormulaExpression != formula || existingF.Description != formula || existingF.ApplyLateRenewalSurcharge != applySur || !existingF.IsActive || existingF.IsDeleted)
+                else if (!IsAdminModified(existingF) &&
+                         (existingF.FormulaExpression != formula || existingF.Description != formula || existingF.ApplyLateRenewalSurcharge != applySur || !existingF.IsActive || existingF.IsDeleted))
                 {
                     existingF.FormulaExpression = formula;
                     existingF.Description = formula;
@@ -1148,7 +1254,8 @@ public static class FastTrackFeeSeeder
                         IsActive = true
                     });
                 }
-                else if (existingEf.FormulaExpression != formula || existingEf.Description != formula || existingEf.ApplyLateRenewalSurcharge != applySur || !existingEf.IsActive || existingEf.IsDeleted)
+                else if (!IsAdminModified(existingEf) &&
+                         (existingEf.FormulaExpression != formula || existingEf.Description != formula || existingEf.ApplyLateRenewalSurcharge != applySur || !existingEf.IsActive || existingEf.IsDeleted))
                 {
                     existingEf.FormulaExpression = formula;
                     existingEf.Description = formula;
@@ -1176,10 +1283,11 @@ public static class FastTrackFeeSeeder
                         IsActive = true
                     });
                 }
-                else if (existingExamSvcFormula.FormulaExpression != FeeConstants.Formulas.ExamStandard ||
-                         existingExamSvcFormula.Description != FeeConstants.Formulas.ExamStandard ||
-                         !existingExamSvcFormula.IsActive ||
-                         existingExamSvcFormula.IsDeleted)
+                else if (!IsAdminModified(existingExamSvcFormula) &&
+                         (existingExamSvcFormula.FormulaExpression != FeeConstants.Formulas.ExamStandard ||
+                          existingExamSvcFormula.Description != FeeConstants.Formulas.ExamStandard ||
+                          !existingExamSvcFormula.IsActive ||
+                          existingExamSvcFormula.IsDeleted))
                 {
                     existingExamSvcFormula.FormulaExpression = FeeConstants.Formulas.ExamStandard;
                     existingExamSvcFormula.Description = FeeConstants.Formulas.ExamStandard;

@@ -35,24 +35,58 @@ public static class LicenseCalculationHelper
         return LicensePowerTier.High;
     }
 
-    public static void ApplySurcharge(List<CalculatedFeeLineItemDto> lineItems, decimal baseAmount, DateTime? expirationDate, DateTime asOfDate)
+    /// <summary>
+    /// Applies statutory NTC late renewal surcharge (SUR / SUR_RSL) against the ANNUAL base amount
+    /// (never the multi-year total). Per NTC CCT 3rd Ed., SUR = (Annual Base) × (50% / 100% / +50% per 6 mos).
+    /// </summary>
+    public static void ApplySurcharge(List<CalculatedFeeLineItemDto> lineItems, decimal annualBaseAmount, DateTime? expirationDate, DateTime asOfDate)
     {
-        if (!expirationDate.HasValue)
+        if (!expirationDate.HasValue || annualBaseAmount <= 0m)
             return;
 
         var (multiplier, description) = SurchargeCalculator.CalculateSurchargeTier(expirationDate.Value, asOfDate);
-        if (multiplier > 0)
+        if (multiplier > 0m)
         {
-            var surcharge = baseAmount * multiplier;
+            var surcharge = SurchargeCalculator.RoundCurrency(annualBaseAmount * multiplier);
             lineItems.Add(new CalculatedFeeLineItemDto(
                 Particular: "Surcharge (Late Renewal Penalty)",
                 ItemCode: FeeConstants.Codes.Surcharge,
                 Description: description,
-                ValidityYears: 1,
+                ValidityYears: 0,
                 NoOfUnits: 1,
                 FeeRate: surcharge,
                 Amount: surcharge,
-                IsSurcharge: true
+                IsSurcharge: true,
+                IsTax: false,
+                CalculationNote: $"Annual Base ₱{annualBaseAmount:N2} × {multiplier:P0} = ₱{surcharge:N2}"
+            ));
+        }
+    }
+
+    /// <summary>
+    /// Applies statutory NTC Spectrum User Fee Surcharge (SUR_SUF) against the ANNUAL SUF base
+    /// (SUF × CH_UNIT) using 25% + 1% per month of delay (NTC CCT 3rd Ed. pp. 51, 58, 68).
+    /// </summary>
+    public static void ApplySufSurcharge(List<CalculatedFeeLineItemDto> lineItems, decimal annualSufBaseAmount, DateTime? expirationDate, DateTime asOfDate)
+    {
+        if (!expirationDate.HasValue || annualSufBaseAmount <= 0m)
+            return;
+
+        var (multiplier, _, description) = SurchargeCalculator.CalculateSufSurcharge(expirationDate.Value, asOfDate);
+        if (multiplier > 0m)
+        {
+            var surcharge = SurchargeCalculator.RoundCurrency(annualSufBaseAmount * multiplier);
+            lineItems.Add(new CalculatedFeeLineItemDto(
+                Particular: "SUF Surcharge (Late Renewal Penalty)",
+                ItemCode: FeeConstants.Codes.SurchargeSuf,
+                Description: description,
+                ValidityYears: 0,
+                NoOfUnits: 1,
+                FeeRate: surcharge,
+                Amount: surcharge,
+                IsSurcharge: true,
+                IsTax: false,
+                CalculationNote: $"Annual SUF Base ₱{annualSufBaseAmount:N2} × {multiplier:P0} = ₱{surcharge:N2}"
             ));
         }
     }

@@ -43,6 +43,22 @@ public class CertificateFeeCalculationStrategy : IFeeCalculationStrategy
         {
             formulaApplied = CalculateCopyOfCertificates(appType, request.NoOfCopies, lineItems);
         }
+        else if (activity.SafeContains("DELETION") || appType.SafeContains("Deletion"))
+        {
+            lineItems.Add(new CalculatedFeeLineItemDto("Filing Fee", FeeConstants.Codes.FilingFee, "Deletion Certificate Filing Fee", 1, 1, FeeConstants.Amounts.MaritimeFilingFee, FeeConstants.Amounts.MaritimeFilingFee));
+            lineItems.Add(new CalculatedFeeLineItemDto("Deletion Certificate Fee", FeeConstants.Codes.DeletionCert, "Maritime Deletion Certificate Fee (CCT p. 40)", 1, 1, FeeConstants.Amounts.DeletionCertificateFee, FeeConstants.Amounts.DeletionCertificateFee));
+            formulaApplied = FeeConstants.Formulas.DeletionCertificate;
+        }
+        else if (activity.SafeContains("EXEMPTION") || appType.SafeContains("Exemption"))
+        {
+            lineItems.Add(new CalculatedFeeLineItemDto("Certificate of Exemption Fee", FeeConstants.Codes.ExemptionCert, "Certificate of Exemption Fee (per invoice, CCT p. 104)", 1, 1, FeeConstants.Amounts.CertificateOfExemptionFee, FeeConstants.Amounts.CertificateOfExemptionFee));
+            formulaApplied = FeeConstants.Formulas.CertificateOfExemption;
+        }
+        else if (activity.SafeContains("STATUS CERTIFICATION") || appType.SafeContains("Status Certification") || appType.Equals("Certification", StringComparison.OrdinalIgnoreCase))
+        {
+            lineItems.Add(new CalculatedFeeLineItemDto("Certification Fee", FeeConstants.Codes.StatusCert, "Status Certification Fee (CCT p. 107)", 1, 1, FeeConstants.Amounts.StatusCertificationFee, FeeConstants.Amounts.StatusCertificationFee));
+            formulaApplied = FeeConstants.Formulas.StatusCertification;
+        }
         else if (activity.SafeContains("TVRO REGISTRATION") || appType.SafeContains("TVRO"))
         {
             formulaApplied = CalculateTvroRegistration(appType, lineItems);
@@ -137,46 +153,64 @@ public class CertificateFeeCalculationStrategy : IFeeCalculationStrategy
             return FeeConstants.Formulas.RocNew;
         }
 
-        // Government ROC (FF, AF, ROC/yr)
+        // Government ROC (NTC CCT 3rd Ed. p. 13: FF/AF are NEW only; Renewal = (ROC)(YR) + DST + SUR)
         if (appType.SafeContains("Government"))
         {
-            lineItems.Add(new CalculatedFeeLineItemDto("Filing Fee", FeeConstants.Codes.FilingFee, "Administrative Filing Fee", 1, 1, FeeConstants.Amounts.GovFilingFee, FeeConstants.Amounts.GovFilingFee));
-            lineItems.Add(new CalculatedFeeLineItemDto("Application Fee", FeeConstants.Codes.ApplicationFee, "Administrative Application Fee", 1, 1, FeeConstants.Amounts.GovApplicationFee, FeeConstants.Amounts.GovApplicationFee));
+            if (!isRenewal)
+            {
+                lineItems.Add(new CalculatedFeeLineItemDto("Filing Fee", FeeConstants.Codes.FilingFee, "Administrative Filing Fee (New Only)", 1, 1, FeeConstants.Amounts.GovFilingFee, FeeConstants.Amounts.GovFilingFee));
+                lineItems.Add(new CalculatedFeeLineItemDto("Application Fee", FeeConstants.Codes.ApplicationFee, "Administrative Application Fee (New Only)", 1, 1, FeeConstants.Amounts.GovApplicationFee, FeeConstants.Amounts.GovApplicationFee));
+            }
             lineItems.Add(new CalculatedFeeLineItemDto("Certificate Fee", FeeConstants.Codes.Roc, "Government ROC Fee", years, 1, FeeConstants.Amounts.GovRocAnnualRate, FeeConstants.Amounts.GovRocAnnualRate * years));
 
-            if (isRenewal && expirationDate.HasValue)
+            if (isRenewal)
             {
-                ApplySurcharge(FeeConstants.Amounts.GovRocAnnualRate, expirationDate.Value, asOfDate, lineItems);
+                if (expirationDate.HasValue)
+                {
+                    ApplySurcharge(FeeConstants.Amounts.GovRocAnnualRate, expirationDate.Value, asOfDate, lineItems);
+                }
                 return FeeConstants.Formulas.GovRocRenewal;
             }
             return FeeConstants.Formulas.GovRocNew;
         }
 
-        // Land Mobile Station (FF, AF, ROC/yr)
+        // Land Mobile Station (NTC CCT 3rd Ed. p. 14: ROC = ₱60/yr; FF/AF are NEW only; Renewal = (ROC)(YR) + DST + SUR)
         if (appType.SafeContains("Land Mobile"))
         {
-            lineItems.Add(new CalculatedFeeLineItemDto("Filing Fee", FeeConstants.Codes.FilingFee, "Administrative Filing Fee", 1, 1, FeeConstants.Amounts.GovFilingFee, FeeConstants.Amounts.GovFilingFee));
-            lineItems.Add(new CalculatedFeeLineItemDto("Application Fee", FeeConstants.Codes.ApplicationFee, "Administrative Application Fee", 1, 1, FeeConstants.Amounts.GovApplicationFee, FeeConstants.Amounts.GovApplicationFee));
+            if (!isRenewal)
+            {
+                lineItems.Add(new CalculatedFeeLineItemDto("Filing Fee", FeeConstants.Codes.FilingFee, "Administrative Filing Fee (New Only)", 1, 1, FeeConstants.Amounts.GovFilingFee, FeeConstants.Amounts.GovFilingFee));
+                lineItems.Add(new CalculatedFeeLineItemDto("Application Fee", FeeConstants.Codes.ApplicationFee, "Administrative Application Fee (New Only)", 1, 1, FeeConstants.Amounts.GovApplicationFee, FeeConstants.Amounts.GovApplicationFee));
+            }
             lineItems.Add(new CalculatedFeeLineItemDto("Certificate Fee", FeeConstants.Codes.Roc, "RROC Land Mobile Station Fee", years, 1, FeeConstants.Amounts.LandMobileRocAnnualRate, FeeConstants.Amounts.LandMobileRocAnnualRate * years));
 
-            if (isRenewal && expirationDate.HasValue)
+            if (isRenewal)
             {
-                ApplySurcharge(FeeConstants.Amounts.LandMobileRocAnnualRate, expirationDate.Value, asOfDate, lineItems);
+                if (expirationDate.HasValue)
+                {
+                    ApplySurcharge(FeeConstants.Amounts.LandMobileRocAnnualRate, expirationDate.Value, asOfDate, lineItems);
+                }
                 return FeeConstants.Formulas.LandMobileRocRenewal;
             }
             return FeeConstants.Formulas.LandMobileRocNew;
         }
 
-        // Special Radio Operator (AF, SEM, ROC/yr)
+        // Special Radio Operator (NTC CCT 3rd Ed. p. 14: AF/SEM are NEW only; Renewal = (ROC)(YR) + DST + SUR)
         if (appType.SafeContains("Special"))
         {
-            lineItems.Add(new CalculatedFeeLineItemDto("Application Fee", FeeConstants.Codes.ApplicationFee, "Administrative Application Fee", 1, 1, FeeConstants.Amounts.GovApplicationFee, FeeConstants.Amounts.GovApplicationFee));
-            lineItems.Add(new CalculatedFeeLineItemDto("Seminar Fee", FeeConstants.Codes.Seminar, "Special ROC Seminar Fee", 1, 1, FeeConstants.Amounts.SpecialRocSeminarFee, FeeConstants.Amounts.SpecialRocSeminarFee));
+            if (!isRenewal)
+            {
+                lineItems.Add(new CalculatedFeeLineItemDto("Application Fee", FeeConstants.Codes.ApplicationFee, "Administrative Application Fee (New Only)", 1, 1, FeeConstants.Amounts.GovApplicationFee, FeeConstants.Amounts.GovApplicationFee));
+                lineItems.Add(new CalculatedFeeLineItemDto("Seminar Fee", FeeConstants.Codes.Seminar, "Special ROC Seminar Fee (New Only)", 1, 1, FeeConstants.Amounts.SpecialRocSeminarFee, FeeConstants.Amounts.SpecialRocSeminarFee));
+            }
             lineItems.Add(new CalculatedFeeLineItemDto("Certificate Fee", FeeConstants.Codes.Roc, "Special Radio Operator Certificate Fee", years, 1, FeeConstants.Amounts.SpecialRocAnnualRate, FeeConstants.Amounts.SpecialRocAnnualRate * years));
 
-            if (isRenewal && expirationDate.HasValue)
+            if (isRenewal)
             {
-                ApplySurcharge(FeeConstants.Amounts.SpecialRocAnnualRate, expirationDate.Value, asOfDate, lineItems);
+                if (expirationDate.HasValue)
+                {
+                    ApplySurcharge(FeeConstants.Amounts.SpecialRocAnnualRate, expirationDate.Value, asOfDate, lineItems);
+                }
                 return FeeConstants.Formulas.SpecialRocRenewal;
             }
             return FeeConstants.Formulas.SpecialRocNew;
@@ -225,10 +259,16 @@ public class CertificateFeeCalculationStrategy : IFeeCalculationStrategy
     {
         if (appType.SafeContains("Lifetime") || element.SafeContains("Lifetime"))
         {
-            lineItems.Add(new CalculatedFeeLineItemDto("Filing Fee", FeeConstants.Codes.FilingFee, "Amateur Lifetime Filing Fee", 1, 1, FeeConstants.Amounts.AmateurLifetimeFilingFee, FeeConstants.Amounts.AmateurLifetimeFilingFee));
-            lineItems.Add(new CalculatedFeeLineItemDto("Modification Fee", FeeConstants.Codes.Modification, "Amateur Lifetime Modification Fee", 1, 1, FeeConstants.Amounts.AmateurLifetimeModificationFee, FeeConstants.Amounts.AmateurLifetimeModificationFee));
-            lineItems.Add(new CalculatedFeeLineItemDto("Possess Permit Fee", FeeConstants.Codes.PossessPermit, "Possess Permit Fee", 1, 1, FeeConstants.Amounts.AmateurLifetimePossessPermitFee, FeeConstants.Amounts.AmateurLifetimePossessPermitFee));
-            return FeeConstants.Formulas.AmateurLifetime;
+            // NTC CCT 3rd Ed. p. 24: C.2 AT-LIFETIME = LF (₱50) + DST (₱30); C.3 AT-LIFETIME (MOD) = FF (₱60) + MOD (₱50) + DST (₱30)
+            if (appType.SafeContains("MODIFICATION") || appType.SafeContains("MOD"))
+            {
+                lineItems.Add(new CalculatedFeeLineItemDto("Filing Fee", FeeConstants.Codes.FilingFee, "Amateur Lifetime Modification Filing Fee", 1, 1, FeeConstants.Amounts.AmateurLifetimeFilingFee, FeeConstants.Amounts.AmateurLifetimeFilingFee));
+                lineItems.Add(new CalculatedFeeLineItemDto("Modification Fee", FeeConstants.Codes.Modification, "Amateur Lifetime Modification Fee", 1, 1, FeeConstants.Amounts.AmateurLifetimeModificationFee, FeeConstants.Amounts.AmateurLifetimeModificationFee));
+                return FeeConstants.Formulas.AmateurLifetime;
+            }
+
+            lineItems.Add(new CalculatedFeeLineItemDto("Lifetime License Fee", FeeConstants.Codes.LicenseFee, "Amateur Lifetime License Fee (One-Time, CCT p. 24)", 1, 1, FeeConstants.Amounts.AmateurLifetimeLicenseFee, FeeConstants.Amounts.AmateurLifetimeLicenseFee));
+            return FeeConstants.Formulas.AmateurLifetimeNew;
         }
 
         if (appType.SafeContains("MODIFICATION"))

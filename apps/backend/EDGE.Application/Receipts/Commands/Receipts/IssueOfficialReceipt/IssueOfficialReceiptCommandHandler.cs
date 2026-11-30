@@ -247,10 +247,22 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
                 return (null, null, null, "Cannot issue Official Receipt: All selected Orders of Payment are already paid or returned.");
             }
 
-            var totalRemainingDue = targetOps.Sum(o => Math.Max(0m, o.AmountDue - o.AmountReceived));
-            if (!request.AllowPartialPayment && request.Amount < totalRemainingDue)
+            // Compute remaining balance strictly from non-cancelled OfficialReceipts (same rule as single-OP issuance)
+            decimal totalRemainingDue = 0m;
+            foreach (var targetOp in targetOps)
             {
-                return (null, null, null, FormattableString.Invariant($"Cannot issue Official Receipt: Received amount ({request.Amount:N2}) is less than the total required amount due ({totalRemainingDue:N2}) for the selected Orders of Payment."));
+                var targetExistingReceipts = await _receiptRepository.GetByOrderOfPaymentIdAsync(targetOp.Id, cancellationToken);
+                var targetPriorPaid = (targetExistingReceipts ?? new List<OfficialReceipt>())
+                    .Where(r => r.Status != ReceiptStatus.Cancelled)
+                    .Sum(r => r.Amount);
+                totalRemainingDue += Math.Max(0m, Math.Round(targetOp.AmountDue - targetPriorPaid, 2, MidpointRounding.AwayFromZero));
+            }
+            totalRemainingDue = Math.Round(totalRemainingDue, 2, MidpointRounding.AwayFromZero);
+
+            var normalizedRequestAmount = Math.Round(request.Amount, 2, MidpointRounding.AwayFromZero);
+            if (!request.AllowPartialPayment && normalizedRequestAmount < totalRemainingDue)
+            {
+                return (null, null, null, FormattableString.Invariant($"Cannot issue Official Receipt: Received amount ({normalizedRequestAmount:N2}) is less than the total required amount due ({totalRemainingDue:N2}) for the selected Orders of Payment."));
             }
 
             foreach (var targetOp in targetOps)
@@ -381,15 +393,16 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
         var priorValidReceipts = (existingReceipts ?? new List<OfficialReceipt>())
             .Where(r => r.Status != ReceiptStatus.Cancelled)
             .ToList();
-        var priorAmount = priorValidReceipts.Sum(r => r.Amount);
-        var totalAmountCovered = priorAmount + request.Amount;
+        var priorAmount = Math.Round(priorValidReceipts.Sum(r => r.Amount), 2, MidpointRounding.AwayFromZero);
+        var totalAmountCovered = Math.Round(priorAmount + request.Amount, 2, MidpointRounding.AwayFromZero);
+        var normalizedOpAmountDue = Math.Round(op.AmountDue, 2, MidpointRounding.AwayFromZero);
 
-        if (!request.AllowPartialPayment && totalAmountCovered < op.AmountDue)
+        if (!request.AllowPartialPayment && totalAmountCovered < normalizedOpAmountDue)
         {
-            return (null, null, null, FormattableString.Invariant($"Cannot issue Official Receipt: Received amount ({request.Amount:N2}) is less than the required amount due ({op.AmountDue:N2})."));
+            return (null, null, null, FormattableString.Invariant($"Cannot issue Official Receipt: Received amount ({request.Amount:N2}) is less than the required amount due ({normalizedOpAmountDue:N2})."));
         }
 
-        bool isFullyPaid = totalAmountCovered >= op.AmountDue;
+        bool isFullyPaid = totalAmountCovered >= normalizedOpAmountDue;
 
         applicationId = op.ApplicationId;
         if (app != null)

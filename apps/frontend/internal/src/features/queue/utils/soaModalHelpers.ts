@@ -12,6 +12,7 @@ export interface EditableLineItem {
   amount: number;
   isTax?: boolean;
   isSurcharge?: boolean;
+  calculationNote?: string;
 }
 
 export const normalizeYmd = (dateStr?: string | null): string => {
@@ -238,10 +239,29 @@ export const resolveInitialType = (
 const NON_YEAR_CANONICAL_CODES = new Set([
   'DST',
   'SUR',
+  'SUR_SUF',
   'FF',
   'AF',
   'SEM',
+  'EXAM',
+  'MOD',
+  'DUP',
+  'FC',
+  'SC',
+  'PUR',
+  'POS',
+  'STF',
+  'CPF',
+  'PTR',
+  'DEMO',
+  'REQ_FEE',
+  'CERT',
+  'IMP',
+  'EXEMPT',
+  'STATUS',
 ]);
+
+const roundCurrency = (value: number): number => Math.round((value + Number.EPSILON) * 100) / 100;
 
 export const doesFeeCodeUseYears = (
   itemCode?: string | null,
@@ -330,15 +350,16 @@ export const calculateLineItemAmount = (
   noOfUnits?: number | string | null,
   feeRate?: number | string | null,
   itemCode?: string | null,
-  particular?: string | null
+  particular?: string | null,
+  formula?: string | null
 ): number => {
   const rawY = typeof validityYears === 'number' && !isNaN(validityYears) ? validityYears : Number(validityYears) || 0;
-  const usesYears = rawY > 0 && doesFeeCodeUseYears(itemCode, particular, null, true);
+  const usesYears = rawY > 0 && doesFeeCodeUseYears(itemCode, particular, formula, true);
   const y = usesYears ? rawY : 1;
-  const u = typeof noOfUnits === 'number' && !isNaN(noOfUnits) ? noOfUnits : Number(noOfUnits) || 1;
+  const u = typeof noOfUnits === 'number' && !isNaN(noOfUnits) && noOfUnits > 0 ? noOfUnits : (Number(noOfUnits) > 0 ? Number(noOfUnits) : 1);
   const r = typeof feeRate === 'number' && !isNaN(feeRate) ? feeRate : Number(feeRate) || 0;
   const isDst = normalizeCanonicalFeeCode(itemCode, particular) === 'DST';
-  return isDst ? r : y * u * r;
+  return isDst ? roundCurrency(r * u) : roundCurrency(y * u * r);
 };
 
 export const normalizeCanonicalFeeCode = (rawCode?: string | null, rawParticular?: string | null): string => {
@@ -381,14 +402,32 @@ export const normalizeCanonicalFeeCode = (rawCode?: string | null, rawParticular
     case 'SELL_TRANSFER_FEE':
       return 'STF';
     case 'EXAM':
+    case 'EXF':
     case 'EXAM_REG_FEE':
     case 'EXAM_FEE':
     case 'EXAMFEE':
       return 'EXAM';
+    case 'SUR_SUF':
+    case 'SUF_SURCHARGE':
+    case 'SURCHARGE_SUF':
+      return 'SUR_SUF';
     case 'SUR':
+    case 'SUR_RSL':
     case 'SURCHARGE':
     case 'SURCHARGE_LATE_FEE':
       return 'SUR';
+    case 'CERT':
+    case 'DELETION_CERT':
+      return 'CERT';
+    case 'IMP':
+    case 'IMPORT_PERMIT':
+      return 'IMP';
+    case 'EXEMPT':
+    case 'EXEMPTION_CERT':
+      return 'EXEMPT';
+    case 'STATUS':
+    case 'STATUS_CERT':
+      return 'STATUS';
     case 'DST':
     case 'DOC_STAMP_TAX':
     case 'DST_FEE':
@@ -454,8 +493,13 @@ export const normalizeCanonicalFeeCode = (rawCode?: string | null, rawParticular
   if (part === 'registration fee') return 'REG';
   if (part === 'duplicate copy fee') return 'DUP';
   if (part === 'construction permit fee') return 'CPF';
+  if (part.includes('suf surcharge') || part.includes('spectrum user fee surcharge')) return 'SUR_SUF';
   if (part.includes('spectrum user')) return 'SUF';
   if (part.includes('surcharge') || part.includes('fines/penalties')) return 'SUR';
+  if (part.includes('deletion cert')) return 'CERT';
+  if (part.includes('permit to import')) return 'IMP';
+  if (part.includes('certificate of exemption')) return 'EXEMPT';
+  if (part.includes('status certification')) return 'STATUS';
 
   return code || 'FEE';
 };
@@ -466,6 +510,9 @@ export const resolveDedupFeeKey = (code: string, particular: string): string => 
     return `OTHERS::${lowerPart}`;
   }
   const canonical = normalizeCanonicalFeeCode(code, particular);
+  if (canonical === 'SUR' || canonical === 'SUR_SUF') {
+    return `${canonical}::${lowerPart}`;
+  }
   if (canonical !== 'FEE' && !canonical.includes('-')) {
     return canonical;
   }
@@ -525,6 +572,7 @@ export const mapCalculatedFeesToEditableItems = (
       amount: safeAmount,
       isTax: Boolean(item?.isTax),
       isSurcharge: Boolean(item?.isSurcharge),
+      calculationNote: typeof item?.calculationNote === 'string' ? item.calculationNote : undefined,
     });
   });
 
