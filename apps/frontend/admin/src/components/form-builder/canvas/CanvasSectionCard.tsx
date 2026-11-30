@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { Repeat } from "lucide-react";
+import { Plus } from "lucide-react";
 import { FormField, ServiceVariantToolbarItem } from "../types";
 import {
   resolveFieldForVariant,
@@ -26,6 +26,7 @@ export function CanvasSectionCard({
   onSelectField,
   onDuplicateField,
   onDeleteField,
+  onToggleFieldRepeater,
   onRequestDeleteSection,
   onConvertSectionToRepeater,
   onFieldDragStart,
@@ -46,6 +47,7 @@ export function CanvasSectionCard({
   onSelectField: (id: string | null) => void;
   onDuplicateField: (id: string) => void;
   onDeleteField: (id: string) => void;
+  onToggleFieldRepeater?: (fieldId: string) => void;
   onRequestDeleteSection: (target: {
     id: string;
     title: string;
@@ -86,6 +88,10 @@ export function CanvasSectionCard({
         <div className="h-1 bg-indigo-500 rounded-full mb-3 mx-2 shadow-md shadow-indigo-500/30 transition-all" />
       )}
       <div
+        onClick={(e) => {
+          e.stopPropagation();
+          onSelectField(group.headerField ? group.headerField.id : "default-section");
+        }}
         className={`rounded-2xl border transition-all overflow-hidden bg-white dark:bg-slate-900 shadow-sm ${
           isSectionSelected
             ? "border-indigo-500 ring-2 ring-indigo-500/20 shadow-md"
@@ -135,19 +141,6 @@ export function CanvasSectionCard({
                 <p className="text-[11px] text-slate-400 mt-0.5">
                   Drag components from the left palette to add fields to {group.title}.
                 </p>
-                {!isReadOnly && onConvertSectionToRepeater && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onConvertSectionToRepeater(group.headerField ? group.headerField.id : "default-section");
-                    }}
-                    className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 text-[11px] font-semibold transition-colors cursor-pointer"
-                  >
-                    <Repeat className="w-3.5 h-3.5" />
-                    Make this a Repeatable Section
-                  </button>
-                )}
               </div>
             ) : (
               <>
@@ -183,7 +176,9 @@ export function CanvasSectionCard({
                           }
                           isReadOnly={isReadOnly}
                           onSelect={() => onSelectField(field.id)}
-                          onEdit={() => onSelectField(field.id)}
+                          onToggleRepeater={
+                            onToggleFieldRepeater ? () => onToggleFieldRepeater(field.id) : undefined
+                          }
                           onDuplicate={() => onDuplicateField(field.id)}
                           onDelete={() => onDeleteField(field.id)}
                           onDragStart={(e) => onFieldDragStart(e, field.id)}
@@ -219,6 +214,27 @@ export function CanvasSectionCard({
                   </div>
                 )}
               </>
+            )}
+
+            {group.headerField?.repeatConfig?.enabled && (
+              <div
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (group.headerField) onSelectField(group.headerField.id);
+                }}
+                className="mt-3 pt-3 border-t border-emerald-200/70 dark:border-emerald-800/60 flex items-center justify-between gap-2 cursor-pointer"
+                title="Click section to adjust repeatable settings"
+              >
+                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold shadow-sm">
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>
+                    {group.headerField.repeatConfig.addButtonLabel?.trim() || `Add New ${group.title}`}
+                  </span>
+                </span>
+                <span className="text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
+                  {group.headerField.repeatConfig.minInstances ?? 1}–{group.headerField.repeatConfig.maxInstances ?? 20} entries
+                </span>
+              </div>
             )}
           </div>
         )}

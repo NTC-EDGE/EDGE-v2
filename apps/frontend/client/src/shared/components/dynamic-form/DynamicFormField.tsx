@@ -176,6 +176,7 @@ function parseRepeaterRules(
 export interface DynamicFormFieldProps {
   field: FieldDto;
   targetId: string;
+  instanceFieldKey?: string;
   val: string;
   err?: string;
   displayLabel: string;
@@ -230,6 +231,7 @@ export interface DynamicFormFieldProps {
 export const DynamicFormField: React.FC<DynamicFormFieldProps> = ({
   field,
   targetId,
+  instanceFieldKey,
   val,
   err,
   displayLabel,
@@ -307,7 +309,7 @@ export const DynamicFormField: React.FC<DynamicFormFieldProps> = ({
             label={displayLabel}
             isRequired={isRequired}
             value={val}
-            fieldKey={targetId}
+            fieldKey={instanceFieldKey || targetId}
             columns={repeaterRules?.columns || customRepeaterColumns}
             addButtonLabel={repeaterRules?.addButtonLabel || customAddButtonLabel}
             instruction={repeaterRules?.helpText || helpText || field.placeholder || ""}

@@ -6,6 +6,7 @@ import {
   convertFieldType,
   convertSectionToRepeater,
   createRepeatableSectionBlock,
+  enableRepeatableFormSection,
   unpackRepeaterToSectionFields,
 } from "../utils/fieldConversions";
 import {
@@ -230,10 +231,42 @@ describe("Admin Form Builder - Conversions, Cycle Detection & Section Metadata R
     });
     expect(block.headerField.type).toBe("section-header");
     expect(block.headerField.sectionTitle).toBe("Antenna Inventory");
-    expect(block.repeaterField.type).toBe("repeater");
-    expect(block.repeaterField.repeaterColumns?.length).toBeGreaterThanOrEqual(2);
+    expect(block.headerField.repeatConfig?.enabled).toBe(true);
+    expect(block.headerField.repeatConfig?.minInstances).toBe(1);
+    expect(block.headerField.repeatConfig?.maxInstances).toBe(20);
+    expect(block.starterFields.length).toBeGreaterThanOrEqual(2);
     expect(block.headerField.condition?.variants).toEqual(["New Application"]);
-    expect(block.repeaterField.condition?.variants).toEqual(["New Application"]);
+    expect(block.starterFields[0].condition?.variants).toEqual(["New Application"]);
+
+    // Verify repeatConfig round-trips cleanly through backend metadataJson!
+    const backendSections = convertSchemaToBackendSections([block.headerField, ...block.starterFields]);
+    expect(backendSections[0].metadataJson).toContain("repeatConfig");
+    const reloaded = convertBackendFormToSchema({ formId: "f-rep-sec", sections: backendSections });
+    expect(reloaded.fields[0].repeatConfig?.enabled).toBe(true);
+    expect(reloaded.fields[0].repeatConfig?.maxInstances).toBe(20);
+    expect(reloaded.fields[0].repeatConfig?.addButtonLabel).toBe("Add New Antenna Inventory");
+
+    // Converting an existing named section to Repeatable Form Section keeps all child fields intact
+    // and defaults the button text to "Add New <Section Name>"
+    const existingSectionFields: FormField[] = [
+      { id: "sec-stations", type: "section-header", label: "Station Details", sectionTitle: "Station Details", required: false },
+      { id: "f-callsign", type: "text", label: "Call Sign", required: true },
+      { id: "f-freq", type: "number", label: "Frequency", required: false },
+    ];
+    const enabled = enableRepeatableFormSection(existingSectionFields, "sec-stations");
+    expect(enabled).not.toBeNull();
+    expect(enabled?.fields).toHaveLength(3);
+    expect(enabled?.fields[0].repeatConfig?.enabled).toBe(true);
+    expect(enabled?.fields[0].repeatConfig?.addButtonLabel).toBe("Add New Station Details");
+    expect(enabled?.fields[1].id).toBe("f-callsign");
+    expect(enabled?.fields[2].id).toBe("f-freq");
+
+    // Converting default-section prepends an explicit repeatable "General Information" header
+    const enabledDefault = enableRepeatableFormSection(defaultSecFields, "default-section");
+    expect(enabledDefault).not.toBeNull();
+    expect(enabledDefault?.fields[0].type).toBe("section-header");
+    expect(enabledDefault?.fields[0].repeatConfig?.addButtonLabel).toBe("Add New General Information");
+    expect(enabledDefault?.fields).toHaveLength(3);
   });
 
   it("allows immediate deletion of newly added unsaved fields and sections while still warning on saved shared ones", () => {

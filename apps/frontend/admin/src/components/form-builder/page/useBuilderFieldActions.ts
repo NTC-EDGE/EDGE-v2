@@ -6,6 +6,7 @@ import {
   convertFieldType,
   convertSectionToRepeater,
   createRepeatableSectionBlock,
+  enableRepeatableFormSection,
   unpackRepeaterToSectionFields,
 } from "../utils/fieldConversions";
 import {
@@ -400,24 +401,24 @@ export function useBuilderFieldActions(params: {
     (atIndex?: number) => {
       if (!activeForm) return;
       const effectiveVariant = isDedicatedVariantLoaded ? "ALL" : selectedVariant;
-      const { headerField, repeaterField } = createRepeatableSectionBlock({
+      const { headerField, starterFields } = createRepeatableSectionBlock({
         selectedVariant: effectiveVariant,
       });
       const fields = [...activeForm.fields];
       if (atIndex !== undefined && atIndex >= 0 && atIndex <= fields.length) {
-        fields.splice(atIndex, 0, headerField, repeaterField);
+        fields.splice(atIndex, 0, headerField, ...starterFields);
       } else {
-        fields.push(headerField, repeaterField);
+        fields.push(headerField, ...starterFields);
       }
       const nextForm: FormSchema = { ...activeForm, fields, updatedAt: new Date().toISOString() };
       setActiveForm(nextForm);
       if (!selectedVariant || selectedVariant === "ALL") {
         setMasterBaseForm?.(nextForm);
       }
-      setSelectedFieldId(repeaterField.id);
+      setSelectedFieldId(headerField.id);
       setIsDirty(true);
       setToast({
-        message: "Added Repeatable Section. Customize its table columns or click the section header to rename it.",
+        message: "Added Repeatable Form Section. Drag any fields into it — clients can add multiple instances with distinct values.",
         type: "success",
       });
     },
@@ -728,6 +729,50 @@ export function useBuilderFieldActions(params: {
     [activeForm, isDedicatedVariantLoaded, selectedVariant, setActiveForm, setMasterBaseForm, setSelectedFieldId, setIsDirty, setToast]
   );
 
+  const handleEnableRepeatableSection = useCallback(
+    (
+      sectionHeaderId: string,
+      config?: {
+        addButtonLabel?: string;
+        minInstances?: number;
+        maxInstances?: number;
+      }
+    ) => {
+      if (!activeForm) return;
+      const result = enableRepeatableFormSection(activeForm.fields, sectionHeaderId, config);
+      if (!result) return;
+      const nextForm: FormSchema = {
+        ...activeForm,
+        fields: result.fields,
+        updatedAt: new Date().toISOString(),
+      };
+      setActiveForm(nextForm);
+      if (!isDedicatedVariantLoaded && (!selectedVariant || selectedVariant === "ALL")) {
+        setMasterBaseForm?.(nextForm);
+      }
+      setSelectedFieldId(result.headerId);
+      setIsDirty(true);
+      const updatedHeader = result.fields.find((f) => f.id === result.headerId);
+      const btnText =
+        updatedHeader?.repeatConfig?.addButtonLabel ||
+        `Add New ${updatedHeader?.sectionTitle || updatedHeader?.label || "Section"}`;
+      setToast({
+        message: `Enabled Repeatable Section! Clients will see a "+ ${btnText}" button below its fields to add more entries.`,
+        type: "success",
+      });
+    },
+    [
+      activeForm,
+      isDedicatedVariantLoaded,
+      selectedVariant,
+      setActiveForm,
+      setMasterBaseForm,
+      setSelectedFieldId,
+      setIsDirty,
+      setToast,
+    ]
+  );
+
   const handleConvertSectionToRepeater = useCallback(
     (sectionHeaderId: string) => {
       if (!activeForm) return;
@@ -975,9 +1020,47 @@ export function useBuilderFieldActions(params: {
     [activeForm, isDedicatedVariantLoaded, selectedVariant, setActiveForm, setMasterBaseForm, setIsDirty, setToast]
   );
 
+  const handleSelectField = useCallback(
+    (fieldId: string | null) => {
+      if (fieldId !== "default-section") {
+        setSelectedFieldId(fieldId);
+        return;
+      }
+      if (!activeForm) {
+        setSelectedFieldId(null);
+        return;
+      }
+      const firstField = activeForm.fields[0];
+      if (firstField && firstField.type === "section-header") {
+        setSelectedFieldId(firstField.id);
+        return;
+      }
+      const materializedHeader = createDefaultField("section-header");
+      materializedHeader.label = "General Information";
+      materializedHeader.sectionTitle = "General Information";
+      const nextFields = [materializedHeader, ...activeForm.fields].map((f, idx) => ({
+        ...f,
+        order: idx,
+      }));
+      const nextForm: FormSchema = {
+        ...activeForm,
+        fields: nextFields,
+        updatedAt: new Date().toISOString(),
+      };
+      setActiveForm(nextForm);
+      if (!isDedicatedVariantLoaded && (!selectedVariant || selectedVariant === "ALL")) {
+        setMasterBaseForm?.(nextForm);
+      }
+      setSelectedFieldId(materializedHeader.id);
+      setIsDirty(true);
+    },
+    [activeForm, isDedicatedVariantLoaded, selectedVariant, setActiveForm, setMasterBaseForm, setSelectedFieldId, setIsDirty]
+  );
+
   return {
     executeSelectVariant,
     handleSelectVariant,
+    handleSelectField,
     handleCustomizeVariant,
     handleResetFromBaseForm,
     handleRevertVariantToBase,
@@ -989,6 +1072,7 @@ export function useBuilderFieldActions(params: {
     handleDeleteField,
     handleUpdateField,
     handleConvertFieldType,
+    handleEnableRepeatableSection,
     handleConvertSectionToRepeater,
     handleUnpackRepeater,
     handleAddFieldForOption,

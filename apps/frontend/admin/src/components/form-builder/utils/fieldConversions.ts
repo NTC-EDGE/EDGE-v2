@@ -464,14 +464,72 @@ export function convertSectionToRepeater(
   };
 }
 
+export function enableRepeatableFormSection(
+  fields: FormField[],
+  sectionHeaderId: string,
+  config?: {
+    addButtonLabel?: string;
+    minInstances?: number;
+    maxInstances?: number;
+  }
+): { fields: FormField[]; headerId: string } | null {
+  const minInstances = Math.max(1, Math.floor(config?.minInstances ?? 1));
+  const maxInstances = Math.max(minInstances, Math.floor(config?.maxInstances ?? 20));
+
+  if (sectionHeaderId === "default-section") {
+    const title = "General Information";
+    const addButtonLabel = config?.addButtonLabel?.trim() || `Add New ${title}`;
+    const newHeader: FormField = {
+      id: generateId(),
+      type: "section-header",
+      label: title,
+      sectionTitle: title,
+      required: false,
+      cols: 2,
+      repeatConfig: {
+        enabled: true,
+        minInstances,
+        maxInstances,
+        addButtonLabel,
+      },
+    };
+    return { fields: [newHeader, ...fields], headerId: newHeader.id };
+  }
+
+  const headerIdx = fields.findIndex((f) => f.id === sectionHeaderId && f.type === "section-header");
+  if (headerIdx < 0) return null;
+  const header = fields[headerIdx];
+  if (!header) return null;
+
+  const title = header.sectionTitle || header.label || "Section";
+  const addButtonLabel = config?.addButtonLabel?.trim() || `Add New ${title}`;
+
+  const updatedHeader: FormField = {
+    ...header,
+    repeatConfig: {
+      enabled: true,
+      minInstances,
+      maxInstances,
+      addButtonLabel,
+    },
+  };
+
+  return {
+    fields: fields.map((f, idx) => (idx === headerIdx ? updatedHeader : f)),
+    headerId: updatedHeader.id,
+  };
+}
+
 /**
- * Creates a brand-new Repeatable Section pair: a `section-header` followed immediately by
- * a pre-configured `repeater` table so admins can drop/add a repeatable section in one click.
+ * Creates a true Repeatable Form Section: a `section-header` with `repeatConfig.enabled = true`
+ * followed by normal editable starter form fields so admins can add ANY field types (text,
+ * dropdown, radio, checkbox, date, file, etc.) and clients can fill out multiple full section
+ * cards with distinct values!
  */
 export function createRepeatableSectionBlock(options?: {
   title?: string;
   selectedVariant?: string;
-}): { headerField: FormField; repeaterField: FormField } {
+}): { headerField: FormField; starterFields: FormField[] } {
   const title = options?.title?.trim() || "Repeatable Section";
   const variantScope =
     options?.selectedVariant && options.selectedVariant !== "ALL"
@@ -488,40 +546,40 @@ export function createRepeatableSectionBlock(options?: {
     sectionTitle: title,
     required: false,
     cols: 2,
+    repeatConfig: {
+      enabled: true,
+      minInstances: 1,
+      maxInstances: 20,
+      addButtonLabel: `Add New ${title}`,
+    },
     ...variantScope,
   };
 
-  const repeaterField: FormField = {
-    id: generateId(),
-    type: "repeater",
-    label: `${title} Entries`,
-    required: false,
-    cols: 2,
-    repeaterColumns: [
-      {
-        id: generateId(),
-        key: "item",
-        label: "Item / Name",
-        type: "text",
-        placeholder: "Enter item name...",
-        required: true,
-      },
-      {
-        id: generateId(),
-        key: "details",
-        label: "Details / Specification",
-        type: "text",
-        placeholder: "Enter details...",
-        required: false,
-      },
-    ],
-    minRows: 1,
-    maxRows: 20,
-    addButtonLabel: deriveAddButtonLabel(title),
-    ...variantScope,
-  };
+  const fieldPrefix =
+    title.replace(/Repeatable|Section|Details|Information/gi, "").trim() || "Entry";
 
-  return { headerField, repeaterField };
+  const starterFields: FormField[] = [
+    {
+      id: generateId(),
+      type: "text",
+      label: `${fieldPrefix} Name`,
+      placeholder: `Enter ${fieldPrefix.toLowerCase()} name...`,
+      required: true,
+      cols: 1,
+      ...variantScope,
+    },
+    {
+      id: generateId(),
+      type: "text",
+      label: "Details / Specification",
+      placeholder: "Enter details...",
+      required: false,
+      cols: 1,
+      ...variantScope,
+    },
+  ];
+
+  return { headerField, starterFields };
 }
 
 /**

@@ -184,7 +184,7 @@ function FormBuilderContent() {
         onLinkedServicesChanged={(svcs) => void lifecycle.handleLinkedServicesChanged(svcs)}
         onCloseToast={() => setToast(null)}
         onBackToList={() => saveNav.handleBackToList(isDirty)}
-        onSelectField={setSelectedFieldId}
+        onSelectField={fieldActions.handleSelectField}
         onSetLeftPanelOpen={setIsLeftPanelOpen}
         onSetRightPanelOpen={setIsRightPanelOpen}
         onSetVariantEditMode={setIsVariantEditMode}
@@ -205,6 +205,7 @@ function FormBuilderContent() {
         onForceDeleteField={(id) => fieldActions.handleDeleteField(id, true)}
         onUpdateField={fieldActions.handleUpdateField}
         onConvertFieldType={fieldActions.handleConvertFieldType}
+        onEnableRepeatableSection={fieldActions.handleEnableRepeatableSection}
         onConvertSectionToRepeater={fieldActions.handleConvertSectionToRepeater}
         onUnpackRepeater={fieldActions.handleUnpackRepeater}
         optionBranchActions={{

@@ -6,6 +6,7 @@ import {
   FormVersionSummary,
   LinkedServiceItem,
   RepeaterColumn,
+  SectionRepeatConfig,
 } from "../types";
 import { generateId, isRecord, normalizeFieldType } from "./fieldDefaults";
 import {
@@ -15,6 +16,7 @@ import {
   parseFieldVariantOverrides,
   parseFormMetadata,
   parseRepeaterColumns,
+  parseSectionRepeatConfig,
 } from "./fieldParsers";
 import { resolveDefaultRepeaterColumns } from "./repeaterPresets";
 
@@ -102,6 +104,7 @@ export function convertBackendFormToSchema(dto: BackendFormDtoLike): FormSchema 
       let inferredSecVis: string | undefined = section.visibilityCondition || undefined;
       let inferredVariantTitles: Record<string, string> | undefined = undefined;
       let inferredSecAccessPolicy: FieldAccessPolicy | undefined = undefined;
+      let inferredRepeatConfig: SectionRepeatConfig | undefined = undefined;
 
       // 1. Prefer dedicated FormSection.MetadataJson (survives empty sections & field 0 deletion)
       if (typeof section.metadataJson === "string" && section.metadataJson.trim().startsWith("{")) {
@@ -116,6 +119,10 @@ export function convertBackendFormToSchema(dto: BackendFormDtoLike): FormSchema 
             const parsedSecPolicy = parseFieldAccessPolicy(parsedMeta["accessPolicy"]);
             if (parsedSecPolicy) {
               inferredSecAccessPolicy = parsedSecPolicy;
+            }
+            const parsedRepeat = parseSectionRepeatConfig(parsedMeta["repeatConfig"]);
+            if (parsedRepeat) {
+              inferredRepeatConfig = parsedRepeat;
             }
             const rawMetaTitles = parsedMeta["sectionVariantTitles"];
             if (isRecord(rawMetaTitles)) {
@@ -153,6 +160,10 @@ export function convertBackendFormToSchema(dto: BackendFormDtoLike): FormSchema 
                 const legacySecPolicy = parseFieldAccessPolicy(parsedFirst["sectionAccessPolicy"]);
                 if (legacySecPolicy) inferredSecAccessPolicy = legacySecPolicy;
               }
+              if (!inferredRepeatConfig) {
+                const legacyRepeat = parseSectionRepeatConfig(parsedFirst["sectionRepeatConfig"]);
+                if (legacyRepeat) inferredRepeatConfig = legacyRepeat;
+              }
               if (!inferredVariantTitles) {
                 const rawTitles = parsedFirst["sectionVariantTitles"];
                 if (isRecord(rawTitles)) {
@@ -187,6 +198,7 @@ export function convertBackendFormToSchema(dto: BackendFormDtoLike): FormSchema 
           required: false,
           cols: 2,
           accessPolicy: inferredSecAccessPolicy,
+          repeatConfig: inferredRepeatConfig,
           visibilityCondition: inferredSecVis,
           condition: parseFieldCondition(inferredSecVis),
           variantTitles: inferredVariantTitles,

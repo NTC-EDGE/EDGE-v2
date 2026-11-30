@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   FileText,
   Layout,
@@ -8,20 +8,15 @@ import {
   Sparkles,
   ShieldCheck,
   Repeat,
-  ArrowLeftRight,
   Lock,
-  AlertTriangle,
   SplitSquareVertical,
   ArrowLeft,
   GitBranch,
+  SlidersHorizontal,
 } from "lucide-react";
 import { FieldType, FormField, FormSchema, ServiceVariantToolbarItem } from "./types";
 import { ConditionBuilder } from "./ConditionBuilder";
 import { getFieldLabel, getFieldIcon } from "./utils";
-import {
-  analyzeSectionConversionImpact,
-  isStructuralConversion,
-} from "./utils/fieldConversions";
 import { findParentChoiceBranch } from "./utils/optionBranchUtils";
 import { LabeledSection, inputClass, FIELDS_WITH_PLACEHOLDER, FIELDS_WITH_OPTIONS } from "./field-editor/FieldEditorPrimitives";
 import { FormOverviewPanel } from "./field-editor/FormOverviewPanel";
@@ -30,7 +25,7 @@ import { RepeaterColumnsEditor } from "./field-editor/RepeaterColumnsEditor";
 import { FieldOptionsEditor, OptionBranchActionCallbacks } from "./field-editor/FieldOptionsEditor";
 import { AccessPolicyEditor } from "./field-editor/AccessPolicyEditor";
 
-const CONVERTIBLE_FIELD_TYPES: ReadonlyArray<{ type: FieldType; label: string }> = [
+const SCALAR_FIELD_TYPES: ReadonlyArray<{ type: FieldType; label: string }> = [
   { type: "text", label: "Short Text" },
   { type: "textarea", label: "Paragraph / Long Text" },
   { type: "number", label: "Number" },
@@ -42,11 +37,10 @@ const CONVERTIBLE_FIELD_TYPES: ReadonlyArray<{ type: FieldType; label: string }>
   { type: "radio", label: "Radio Group" },
   { type: "checkbox", label: "Checkboxes" },
   { type: "file", label: "File Upload" },
-  { type: "repeater", label: "Repeater Table (Multi-Row)" },
 ];
 
-function parseConvertibleFieldType(raw: string): FieldType | null {
-  const matched = CONVERTIBLE_FIELD_TYPES.find((t) => t.type === raw);
+function parseScalarFieldType(raw: string): FieldType | null {
+  const matched = SCALAR_FIELD_TYPES.find((t) => t.type === raw);
   return matched ? matched.type : null;
 }
 
@@ -82,13 +76,11 @@ export function FieldEditor({
   selectedVariant = "ALL",
   isReadOnly = false,
 }: FieldEditorProps) {
-  const [pendingTypeConversion, setPendingTypeConversion] = useState<FieldType | null>(null);
-  const [showSectionConvertConfirm, setShowSectionConvertConfirm] = useState(false);
+  const [confirmFieldRepeater, setConfirmFieldRepeater] = useState(false);
 
-  const sectionImpact = useMemo(() => {
-    if (!field || field.type !== "section-header" || !form?.fields) return null;
-    return analyzeSectionConversionImpact(form.fields, field.id);
-  }, [field, form?.fields]);
+  useEffect(() => {
+    setConfirmFieldRepeater(false);
+  }, [field?.id]);
 
   const parentChoiceBranch = useMemo(() => {
     if (!field || !form?.fields) return null;
@@ -187,9 +179,9 @@ export function FieldEditor({
         {field.type === "section-header" ? (
           <>
             <LabeledSection
-              title="Section Heading Title"
+              title="Section Title"
               icon={Layout}
-              description="Heading text displayed on the section card header and form outline."
+              description="Heading displayed on the section card and client form."
             >
               <input
                 type="text"
@@ -204,13 +196,148 @@ export function FieldEditor({
                   if (selectedVariant !== "ALL") {
                     onUpdateField({ variantTitles: { ...(field.variantTitles ?? {}), [selectedVariant]: val } });
                   } else {
-                    onUpdateField({ label: val, sectionTitle: val });
+                    const prevTitle = (field.sectionTitle || field.label || "").trim();
+                    const nextUpdates: Partial<FormField> = { label: val, sectionTitle: val };
+                    if (field.repeatConfig?.enabled) {
+                      const curBtn = (field.repeatConfig.addButtonLabel || "").trim();
+                      const isAutoBtn =
+                        curBtn === "" ||
+                        curBtn === `Add New ${prevTitle}` ||
+                        curBtn === `Add Another ${prevTitle}`;
+                      if (isAutoBtn) {
+                        nextUpdates.repeatConfig = {
+                          ...field.repeatConfig,
+                          enabled: true,
+                          addButtonLabel: val.trim() ? `Add New ${val.trim()}` : undefined,
+                        };
+                      }
+                    }
+                    onUpdateField(nextUpdates);
                   }
                 }}
                 className={inputClass}
                 placeholder="e.g. Part I: Applicant Information"
               />
             </LabeledSection>
+            <LabeledSection
+              title="Repeater Mode"
+              icon={Repeat}
+              description="Convert this section to a Repeatable Form Section so clients can re-create it below as #1, #2, etc."
+            >
+              {!field.repeatConfig?.enabled ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const baseTitle = (field.sectionTitle || field.label || "Section").trim();
+                    onUpdateField({
+                      repeatConfig: {
+                        enabled: true,
+                        minInstances: 1,
+                        maxInstances: 20,
+                        addButtonLabel: `Add New ${baseTitle}`,
+                      },
+                    });
+                  }}
+                  className="w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-700 text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition-colors"
+                >
+                  <Repeat className="w-3.5 h-3.5" />
+                  Convert Section to Repeater
+                </button>
+              ) : (
+                <div className="p-3 rounded-xl bg-emerald-50/60 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/70 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-[10px] text-emerald-800 dark:text-emerald-200 flex flex-wrap items-center gap-1.5">
+                      <span className="px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 font-bold">
+                        {field.sectionTitle || field.label || "Section"} #1
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 font-bold">
+                        {field.sectionTitle || field.label || "Section"} #2
+                      </span>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-1">
+                      Add Button Text
+                    </label>
+                    <input
+                      type="text"
+                      value={field.repeatConfig.addButtonLabel ?? ""}
+                      onChange={(e) =>
+                        onUpdateField({
+                          repeatConfig: {
+                            ...field.repeatConfig,
+                            enabled: true,
+                            addButtonLabel: e.target.value,
+                          },
+                        })
+                      }
+                      className={inputClass}
+                      placeholder={`e.g. Add New ${field.sectionTitle || field.label || "Section"}`}
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-1">
+                        Min Entries
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={50}
+                        value={field.repeatConfig.minInstances ?? 1}
+                        onChange={(e) => {
+                          const parsed = parseInt(e.target.value, 10);
+                          const nextMin = Number.isFinite(parsed) && parsed >= 1 ? parsed : 1;
+                          const curMax = field.repeatConfig?.maxInstances ?? 20;
+                          onUpdateField({
+                            repeatConfig: {
+                              ...field.repeatConfig,
+                              enabled: true,
+                              minInstances: nextMin,
+                              maxInstances: Math.max(nextMin, curMax),
+                            },
+                          });
+                        }}
+                        className={inputClass}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-1">
+                        Max Entries
+                      </label>
+                      <input
+                        type="number"
+                        min={field.repeatConfig.minInstances ?? 1}
+                        max={100}
+                        value={field.repeatConfig.maxInstances ?? 20}
+                        onChange={(e) => {
+                          const parsed = parseInt(e.target.value, 10);
+                          const curMin = field.repeatConfig?.minInstances ?? 1;
+                          const nextMax = Number.isFinite(parsed) && parsed >= curMin ? parsed : curMin;
+                          onUpdateField({
+                            repeatConfig: {
+                              ...field.repeatConfig,
+                              enabled: true,
+                              maxInstances: nextMax,
+                            },
+                          });
+                        }}
+                        className={inputClass}
+                      />
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onUpdateField({ repeatConfig: undefined })}
+                    className="w-full flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:border-rose-400 hover:text-rose-600 transition-colors"
+                  >
+                    <SplitSquareVertical className="w-3.5 h-3.5" />
+                    Convert to Standard Section
+                  </button>
+                </div>
+              )}
+            </LabeledSection>
+
             <LabeledSection
               title="Section Key (Contract Key)"
               icon={FileText}
@@ -232,113 +359,6 @@ export function FieldEditor({
                 placeholder="e.g. applicant_information"
               />
             </LabeledSection>
-
-            {!isReadOnly && onConvertSectionToRepeater && sectionImpact && (
-              <LabeledSection
-                title="Repeatable Section / Table Mode"
-                icon={Repeat}
-                description="Turn this section into a multi-row Repeater Table while keeping the section header and contract key intact."
-              >
-                {sectionImpact.existingRepeaterId && sectionImpact.convertibleFields.length === 0 ? (
-                  <div className="p-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 space-y-2">
-                    <div className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-800 dark:text-emerald-200">
-                      <Repeat className="w-3.5 h-3.5" />
-                      <span>Repeatable Section Active</span>
-                    </div>
-                    <p className="text-[10px] text-emerald-700 dark:text-emerald-300 leading-snug">
-                      This section already contains {sectionImpact.existingRepeaterCount} Repeater Table
-                      {sectionImpact.existingRepeaterCount === 1 ? "" : "s"}.
-                    </p>
-                    {onSelectField && (
-                      <button
-                        type="button"
-                        onClick={() => onSelectField(sectionImpact.existingRepeaterId)}
-                        className="w-full py-1.5 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition-colors"
-                      >
-                        Edit Repeater Columns →
-                      </button>
-                    )}
-                  </div>
-                ) : sectionImpact.convertibleFields.length === 0 ? (
-                  <button
-                    type="button"
-                    onClick={() => onConvertSectionToRepeater(field.id)}
-                    className="w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition-colors"
-                  >
-                    <Repeat className="w-3.5 h-3.5" />
-                    Make Repeatable Section (Add Repeater Table)
-                  </button>
-                ) : !showSectionConvertConfirm ? (
-                  <button
-                    type="button"
-                    onClick={() => setShowSectionConvertConfirm(true)}
-                    className="w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 text-xs font-bold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition-colors"
-                  >
-                    <Repeat className="w-3.5 h-3.5" />
-                    Convert {sectionImpact.convertibleFields.length} Field
-                    {sectionImpact.convertibleFields.length === 1 ? "" : "s"} into Repeater Table
-                  </button>
-                ) : (
-                  <div className="p-3 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-300 dark:border-indigo-700 space-y-2.5">
-                    <p className="text-[11px] font-bold text-indigo-950 dark:text-indigo-100">
-                      Preview: {sectionImpact.convertibleFields.length} Repeater Column
-                      {sectionImpact.convertibleFields.length === 1 ? "" : "s"}
-                    </p>
-                    <div className="flex flex-wrap gap-1">
-                      {sectionImpact.convertibleFields.map((cf) => (
-                        <span
-                          key={cf.id}
-                          className="text-[10px] px-2 py-0.5 rounded-full bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800 text-slate-700 dark:text-slate-200 font-medium"
-                        >
-                          {cf.label} ({cf.type})
-                        </span>
-                      ))}
-                    </div>
-                    {sectionImpact.skippedFields.length > 0 && (
-                      <p className="text-[10px] text-slate-500 dark:text-slate-400">
-                        Preserved / skipped:{" "}
-                        {sectionImpact.skippedFields.map((s) => `${s.field.label} (${s.reason})`).join(", ")}
-                      </p>
-                    )}
-                    {sectionImpact.externalDependencies.length > 0 && (
-                      <div className="p-2 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 text-[10px] text-amber-800 dark:text-amber-200 flex items-start gap-1.5">
-                        <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                        <span>
-                          <strong>Warning:</strong>{" "}
-                          {sectionImpact.externalDependencies
-                            .map((d) => `"${d.dependentFieldLabel}" depends on "${d.targetFieldLabel}"`)
-                            .join("; ")}
-                          . Update those conditions after conversion.
-                        </span>
-                      </div>
-                    )}
-                    <p className="text-[10px] text-indigo-800 dark:text-indigo-300 leading-snug">
-                      A new Repeater Field ID will be generated so historical submissions remain safe. Your section header
-                      {sectionImpact.contractRequired ? " & contract key" : ""} will be preserved.
-                    </p>
-                    <div className="flex items-center gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onConvertSectionToRepeater(field.id);
-                          setShowSectionConvertConfirm(false);
-                        }}
-                        className="flex-1 py-1.5 px-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold transition-colors"
-                      >
-                        Confirm Conversion
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setShowSectionConvertConfirm(false)}
-                        className="py-1.5 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 text-[11px] font-semibold hover:bg-white dark:hover:bg-slate-800"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </LabeledSection>
-            )}
           </>
         ) : (
           <>
@@ -357,86 +377,88 @@ export function FieldEditor({
             </LabeledSection>
 
             {canConvertFieldType && onConvertFieldType && (
-              <LabeledSection
-                title="Field Type & Repeater Conversion"
-                icon={ArrowLeftRight}
-                description="Switch input type or convert this field to/from a multi-row Repeater Table."
-              >
-                <div className="space-y-2">
-                  <select
-                    value={pendingTypeConversion ?? field.type}
-                    onChange={(e) => {
-                      const nextType = parseConvertibleFieldType(e.target.value);
-                      if (!nextType || nextType === field.type) {
-                        setPendingTypeConversion(null);
-                        return;
-                      }
-                      if (isStructuralConversion(field.type, nextType)) {
-                        setPendingTypeConversion(nextType);
-                      } else {
-                        onConvertFieldType(field.id, nextType);
-                        setPendingTypeConversion(null);
-                      }
-                    }}
-                    className={inputClass}
-                  >
-                    {CONVERTIBLE_FIELD_TYPES.map((opt) => (
-                      <option key={opt.type} value={opt.type}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-
-                  {pendingTypeConversion && (
-                    <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 space-y-2">
-                      <p className="text-[10px] text-amber-900 dark:text-amber-200 leading-snug">
-                        <strong>Structural Conversion:</strong> Converting between a single field and a Repeater Table generates a new Field ID (auto-remapping intra-form dependencies) so existing client submissions remain safe.
-                      </p>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onConvertFieldType(field.id, pendingTypeConversion);
-                            setPendingTypeConversion(null);
-                          }}
-                          className="flex-1 py-1.5 px-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold"
-                        >
-                          Confirm Convert to {getFieldLabel(pendingTypeConversion)}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setPendingTypeConversion(null)}
-                          className="py-1.5 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 text-[11px] font-semibold text-slate-600 dark:text-slate-300"
-                        >
-                          Cancel
-                        </button>
+              <>
+                <LabeledSection
+                  title="Repeater Mode"
+                  icon={Repeat}
+                  description="Convert this field to or from a multi-row Repeater Field."
+                >
+                  {field.type !== "repeater" ? (
+                    !confirmFieldRepeater ? (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmFieldRepeater(true)}
+                        className="w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-700 text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition-colors"
+                      >
+                        <Repeat className="w-3.5 h-3.5" />
+                        Convert Field to Repeater
+                      </button>
+                    ) : (
+                      <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 space-y-2">
+                        <p className="text-[10px] text-amber-900 dark:text-amber-200 leading-snug">
+                          Converting to a Repeater Field generates a new Field ID (auto-remapping intra-form dependencies) so existing client submissions remain safe.
+                        </p>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onConvertFieldType(field.id, "repeater");
+                              setConfirmFieldRepeater(false);
+                            }}
+                            className="flex-1 py-1.5 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold"
+                          >
+                            Confirm Convert
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmFieldRepeater(false)}
+                            className="py-1.5 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 text-[11px] font-semibold text-slate-600 dark:text-slate-300"
+                          >
+                            Cancel
+                          </button>
+                        </div>
                       </div>
-                    </div>
+                    )
+                  ) : (
+                    onUnpackRepeater &&
+                    (field.repeaterColumns?.length ?? 0) > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => onUnpackRepeater(field.id)}
+                        className="w-full flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:border-indigo-400 hover:text-indigo-600 transition-colors"
+                      >
+                        <SplitSquareVertical className="w-3.5 h-3.5" />
+                        Convert to Normal Fields ({field.repeaterColumns?.length})
+                      </button>
+                    )
                   )}
+                </LabeledSection>
 
-                  {field.type !== "repeater" && !pendingTypeConversion && (
-                    <button
-                      type="button"
-                      onClick={() => setPendingTypeConversion("repeater")}
-                      className="w-full flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg border border-dashed border-indigo-300 dark:border-indigo-700 text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/30 transition-colors"
+                {field.type !== "repeater" && (
+                  <LabeledSection
+                    title="Input Type"
+                    icon={SlidersHorizontal}
+                    description="Change the input control used for this field."
+                  >
+                    <select
+                      value={field.type}
+                      onChange={(e) => {
+                        const nextType = parseScalarFieldType(e.target.value);
+                        if (nextType && nextType !== field.type) {
+                          onConvertFieldType(field.id, nextType);
+                        }
+                      }}
+                      className={inputClass}
                     >
-                      <Repeat className="w-3.5 h-3.5" />
-                      Convert Field to Repeater Table
-                    </button>
-                  )}
-
-                  {field.type === "repeater" && onUnpackRepeater && (field.repeaterColumns?.length ?? 0) > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => onUnpackRepeater(field.id)}
-                      className="w-full flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:border-indigo-400 hover:text-indigo-600 transition-colors"
-                    >
-                      <SplitSquareVertical className="w-3.5 h-3.5" />
-                      Unpack {field.repeaterColumns?.length} Columns to Normal Fields
-                    </button>
-                  )}
-                </div>
-              </LabeledSection>
+                      {SCALAR_FIELD_TYPES.map((opt) => (
+                        <option key={opt.type} value={opt.type}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </LabeledSection>
+                )}
+              </>
             )}
           </>
         )}

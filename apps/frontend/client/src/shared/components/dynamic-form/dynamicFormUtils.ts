@@ -6,6 +6,7 @@ import {
   FormSectionDto,
   FormVariantFlags,
   DynamicFormRendererProps,
+  SectionRepeatConfig,
 } from "./dynamicFormTypes";
 import {
   FIELD_ID_FULL_NAME,
@@ -1484,6 +1485,178 @@ export function resolveSectionTitleForContext(
     // ignore
   }
   return baseTitle;
+}
+
+export function parseSectionRepeatConfigFromUnknown(raw: unknown): SectionRepeatConfig | undefined {
+  if (!isRecord(raw) || raw["enabled"] !== true) return undefined;
+  const minInstances =
+    typeof raw["minInstances"] === "number" && Number.isFinite(raw["minInstances"]) && raw["minInstances"] >= 1
+      ? Math.floor(raw["minInstances"])
+      : 1;
+  const maxInstances =
+    typeof raw["maxInstances"] === "number" && Number.isFinite(raw["maxInstances"]) && raw["maxInstances"] >= minInstances
+      ? Math.floor(raw["maxInstances"])
+      : 20;
+  const addButtonLabel =
+    typeof raw["addButtonLabel"] === "string" && raw["addButtonLabel"].trim().length > 0
+      ? raw["addButtonLabel"].trim()
+      : undefined;
+
+  return {
+    enabled: true,
+    minInstances,
+    maxInstances,
+    addButtonLabel,
+  };
+}
+
+export function extractSectionRepeatConfig(section?: FormSectionDto): SectionRepeatConfig | undefined {
+  if (!section) return undefined;
+  const metaObj = parseJsonObjectSafe(section.metadataJson);
+  if (metaObj) {
+    const fromMeta = parseSectionRepeatConfigFromUnknown(metaObj["repeatConfig"]);
+    if (fromMeta) return fromMeta;
+  }
+  const firstRules = parseJsonObjectSafe(section.fields?.[0]?.validationRules);
+  if (firstRules) {
+    return parseSectionRepeatConfigFromUnknown(firstRules["sectionRepeatConfig"]);
+  }
+  return undefined;
+}
+
+export function parseSectionInstanceValues(rawValue: string | undefined): string[] | null {
+  if (!rawValue || typeof rawValue !== "string") return null;
+  const trimmed = rawValue.trim();
+  if (!trimmed.startsWith("{")) return null;
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (isRecord(parsed) && Array.isArray(parsed["__sectionInstances"])) {
+      return parsed["__sectionInstances"].map((item) =>
+        typeof item === "string" ? item : item !== null && item !== undefined ? String(item) : ""
+      );
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export function serializeSectionInstanceValues(instances: string[]): string {
+  return JSON.stringify({ __sectionInstances: instances });
+}
+
+export function getFieldInstanceValue(rawValue: string | undefined, instanceIndex: number): string {
+  const arr = parseSectionInstanceValues(rawValue);
+  if (arr !== null) {
+    return arr[instanceIndex] ?? "";
+  }
+  return instanceIndex === 0 ? rawValue ?? "" : "";
+}
+
+export function setFieldInstanceValue(
+  rawValue: string | undefined,
+  instanceIndex: number,
+  nextValue: string,
+  totalInstances: number
+): string {
+  const existing = parseSectionInstanceValues(rawValue);
+  const targetLen = Math.max(totalInstances, instanceIndex + 1, existing?.length ?? 1);
+  const arr: string[] = Array.from({ length: targetLen }, (_, idx) => {
+    if (existing !== null) return existing[idx] ?? "";
+    return idx === 0 ? rawValue ?? "" : "";
+  });
+  arr[instanceIndex] = nextValue;
+  return serializeSectionInstanceValues(arr);
+}
+
+export function appendSectionInstance(rawValue: string | undefined, currentCount: number): string {
+  const existing = parseSectionInstanceValues(rawValue);
+  const baseLen = Math.max(1, currentCount, existing?.length ?? 1);
+  const arr: string[] = Array.from({ length: baseLen }, (_, idx) => {
+    if (existing !== null) return existing[idx] ?? "";
+    return idx === 0 ? rawValue ?? "" : "";
+  });
+  arr.push("");
+  return serializeSectionInstanceValues(arr);
+}
+
+export function removeSectionInstance(
+  rawValue: string | undefined,
+  removeIndex: number,
+  currentCount: number
+): string {
+  const existing = parseSectionInstanceValues(rawValue);
+  const baseLen = Math.max(1, currentCount, existing?.length ?? 1);
+  const arr: string[] = Array.from({ length: baseLen }, (_, idx) => {
+    if (existing !== null) return existing[idx] ?? "";
+    return idx === 0 ? rawValue ?? "" : "";
+  });
+  const next = arr.filter((_, idx) => idx !== removeIndex);
+  return serializeSectionInstanceValues(next.length > 0 ? next : [""]);
+}
+
+function lookupRawFieldValue(values: Record<string, string>, field: FieldDto): string | undefined {
+  const fid = field.fieldId || field.id || "";
+  if (fid && values[fid] !== undefined) return values[fid];
+  if (fid && values[fid.toLowerCase()] !== undefined) return values[fid.toLowerCase()];
+  if (field.id && values[field.id] !== undefined) return values[field.id];
+  if (field.fieldId && values[field.fieldId] !== undefined) return values[field.fieldId];
+  if (field.label && values[field.label] !== undefined) return values[field.label];
+  if (field.label && values[field.label.toLowerCase().trim()] !== undefined) {
+    return values[field.label.toLowerCase().trim()];
+  }
+  return undefined;
+}
+
+export function getRepeatableSectionInstanceCount(
+  section: FormSectionDto,
+  values: Record<string, string>,
+  minInstances = 1
+): number {
+  let maxLen = Math.max(1, minInstances);
+  for (const field of section.fields || []) {
+    const raw = lookupRawFieldValue(values, field);
+    const parsed = parseSectionInstanceValues(raw);
+    if (parsed !== null && parsed.length > maxLen) {
+      maxLen = parsed.length;
+    }
+  }
+  return maxLen;
+}
+
+/**
+ * Projects global `values` into an instance-local map where every field inside `section`
+ * exposes ONLY its value at `instanceIndex`, allowing intra-section conditional fields
+ * (e.g. a dropdown inside a repeatable section) to operate independently per card!
+ */
+export function buildInstanceEvaluationValues(
+  section: FormSectionDto,
+  globalValues: Record<string, string>,
+  instanceIndex: number
+): Record<string, string> {
+  const next: Record<string, string> = { ...globalValues };
+  for (const field of section.fields || []) {
+    const raw = lookupRawFieldValue(globalValues, field);
+    const instVal = getFieldInstanceValue(raw, instanceIndex);
+    const fid = field.fieldId || field.id || "";
+    if (fid) {
+      next[fid] = instVal;
+      next[fid.toLowerCase()] = instVal;
+    }
+    if (field.id) {
+      next[field.id] = instVal;
+      next[field.id.toLowerCase()] = instVal;
+    }
+    if (field.fieldId) {
+      next[field.fieldId] = instVal;
+      next[field.fieldId.toLowerCase()] = instVal;
+    }
+    if (field.label) {
+      next[field.label] = instVal;
+      next[field.label.toLowerCase().trim()] = instVal;
+    }
+  }
+  return next;
 }
 
 

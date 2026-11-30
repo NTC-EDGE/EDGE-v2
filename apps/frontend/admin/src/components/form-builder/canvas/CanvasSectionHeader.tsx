@@ -6,7 +6,6 @@ import {
   ChevronRight,
   GripVertical,
   FolderKanban,
-  Pencil,
   Copy,
   Trash2,
   Lock,
@@ -58,11 +57,8 @@ export function CanvasSectionHeader({
   const sectionId = group.headerField ? group.headerField.id : "default-section";
   const isContractRequired = Boolean(group.headerField?.contractRequired);
   const accessMode = group.headerField?.accessPolicy?.mode;
-  const convertibleChildCount = group.childFields.filter(
-    (cf) => cf.field.type !== "divider" && cf.field.type !== "repeater"
-  ).length;
-  const hasRepeater = group.childFields.some((cf) => cf.field.type === "repeater");
-  const isPureRepeaterSection = hasRepeater && convertibleChildCount === 0;
+  const repeatConfig = group.headerField?.repeatConfig;
+  const isRepeatableSection = Boolean(repeatConfig?.enabled);
   const sectionCond =
     group.headerField?.condition ??
     (group.headerField?.visibilityCondition
@@ -76,8 +72,9 @@ export function CanvasSectionHeader({
       onDragStart={(e) => {
         if (!isReadOnly && group.headerField) onFieldDragStart(e, group.headerField.id);
       }}
-      onClick={() => {
-        if (group.headerField) onSelectField(group.headerField.id);
+      onClick={(e) => {
+        e.stopPropagation();
+        onSelectField(sectionId);
       }}
       className={`px-5 py-4 flex items-center justify-between border-b transition-colors cursor-pointer select-none ${
         isSectionSelected
@@ -112,10 +109,10 @@ export function CanvasSectionHeader({
         <span className="text-[10px] font-semibold px-2.5 py-0.5 rounded-full bg-slate-200/70 dark:bg-slate-700/60 text-slate-600 dark:text-slate-300 font-mono shrink-0">
           {group.childFields.length} {group.childFields.length === 1 ? "field" : "fields"}
         </span>
-        {hasRepeater && (
+        {isRepeatableSection && (
           <span
-            className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 shrink-0"
-            title="This section contains a multi-row Repeater Table"
+            className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-700 shrink-0"
+            title={`Repeatable section (${repeatConfig?.minInstances ?? 1}–${repeatConfig?.maxInstances ?? 20} entries)`}
           >
             <Repeat className="w-3 h-3" />
             Repeatable
@@ -172,31 +169,22 @@ export function CanvasSectionHeader({
 
       {!isReadOnly && (
         <div className="flex items-center gap-1 shrink-0">
-          {group.headerField && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                if (group.headerField) onSelectField(group.headerField.id);
-              }}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-900/30 transition-colors"
-              title="Configure section properties"
-            >
-              <Pencil className="w-3.5 h-3.5" />
-            </button>
-          )}
-          {onConvertSectionToRepeater && !isPureRepeaterSection && (
+          {onConvertSectionToRepeater && (
             <button
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
                 onConvertSectionToRepeater(sectionId);
               }}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-900/30 transition-colors"
+              className={`p-1.5 rounded-lg transition-colors ${
+                isRepeatableSection
+                  ? "text-emerald-600 bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/50"
+                  : "text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-900/30"
+              }`}
               title={
-                convertibleChildCount > 0
-                  ? `Convert ${convertibleChildCount} field${convertibleChildCount === 1 ? "" : "s"} in this section into a Repeater Table`
-                  : "Convert this empty section into a Repeatable Section (adds a Repeater Table)"
+                isRepeatableSection
+                  ? `Repeatable section active — click to configure`
+                  : `Convert "${group.title}" to a Repeatable Section`
               }
             >
               <Repeat className="w-3.5 h-3.5" />

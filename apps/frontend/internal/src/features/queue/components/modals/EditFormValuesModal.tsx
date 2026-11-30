@@ -88,6 +88,22 @@ function isRepeaterFormField(field: EditFormFieldItem): boolean {
   return false;
 }
 
+function parseSectionInstancesEnvelope(raw: string): string[] | null {
+  const trimmed = (raw || "").trim();
+  if (!trimmed.startsWith("{") || !trimmed.includes("__sectionInstances")) return null;
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (isRecord(parsed) && Array.isArray(parsed["__sectionInstances"])) {
+      return parsed["__sectionInstances"].map((item) =>
+        typeof item === "string" ? item : item !== null && item !== undefined ? String(item) : ""
+      );
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 function extractError(err: unknown): string {
   if (typeof err === "object" && err !== null && Reflect.has(err, "message")) {
     return String(Reflect.get(err, "message"));
@@ -507,6 +523,7 @@ export function EditFormValuesModal({
                     const currentVal = editedValues[f.fieldId] ?? f.value ?? "";
                     const fTypeLower = (f.fieldType || "").toLowerCase().trim();
                     const isRepeater = isRepeaterFormField({ ...f, value: currentVal });
+                    const sectionInstances = parseSectionInstancesEnvelope(currentVal);
                     const isReadOnlyAll = f.accessPolicy?.mode === "readonly_all";
                     const isEvalManaged =
                       f.accessPolicy?.mode === "client_readonly" ||
@@ -562,7 +579,78 @@ export function EditFormValuesModal({
                             )}
                           </View>
                         </View>
-                        {isRepeater ? (
+                        {sectionInstances !== null ? (
+                          <View style={{ gap: 8 }}>
+                            {sectionInstances.map((instVal, instIdx) => (
+                              <View
+                                key={`${f.fieldId}-inst-${instIdx}`}
+                                style={{
+                                  padding: 10,
+                                  borderRadius: 8,
+                                  borderWidth: 1,
+                                  borderColor: isDark ? colors.neutral[700] : colors.neutral[300],
+                                  backgroundColor: isDark ? colors.neutral[900] : colors.neutral[50],
+                                  gap: 6,
+                                }}
+                              >
+                                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+                                  <Text style={{ fontSize: 11, fontWeight: "700", color: isDark ? colors.neutral[300] : colors.neutral[600] }}>
+                                    Section Entry #{instIdx + 1}
+                                  </Text>
+                                  {!isReadOnlyAll && sectionInstances.length > 1 && (
+                                    <TouchableOpacity
+                                      onPress={() => {
+                                        const nextArr = sectionInstances.filter((_, idx) => idx !== instIdx);
+                                        handleFieldChange(f.fieldId, JSON.stringify({ __sectionInstances: nextArr }));
+                                      }}
+                                    >
+                                      <Text style={{ fontSize: 11, fontWeight: "600", color: "#DC2626" }}>Remove</Text>
+                                    </TouchableOpacity>
+                                  )}
+                                </View>
+                                <TextInput
+                                  editable={!isReadOnlyAll}
+                                  value={instVal}
+                                  onChangeText={(txt) => {
+                                    const nextArr = sectionInstances.map((v, idx) => (idx === instIdx ? txt : v));
+                                    handleFieldChange(f.fieldId, JSON.stringify({ __sectionInstances: nextArr }));
+                                  }}
+                                  placeholder={`Enter ${f.fieldLabel} for Entry #${instIdx + 1}...`}
+                                  placeholderTextColor={isDark ? colors.neutral[500] : colors.neutral[400]}
+                                  style={[
+                                    modalStyles.input,
+                                    {
+                                      color: isDark ? colors.neutral[100] : colors.neutral[900],
+                                      backgroundColor: isDark ? colors.neutral[800] : "#FFFFFF",
+                                      borderColor: isDark ? colors.neutral[700] : colors.neutral[300],
+                                    },
+                                  ]}
+                                />
+                              </View>
+                            ))}
+                            {!isReadOnlyAll && (
+                              <TouchableOpacity
+                                onPress={() => {
+                                  const nextArr = [...sectionInstances, ""];
+                                  handleFieldChange(f.fieldId, JSON.stringify({ __sectionInstances: nextArr }));
+                                }}
+                                style={{
+                                  alignSelf: "flex-start",
+                                  paddingHorizontal: 10,
+                                  paddingVertical: 5,
+                                  borderRadius: 6,
+                                  backgroundColor: "#ECFDF5",
+                                  borderWidth: 1,
+                                  borderColor: "#A7F3D0",
+                                }}
+                              >
+                                <Text style={{ fontSize: 11, fontWeight: "700", color: "#047857" }}>
+                                  + Add Section Entry
+                                </Text>
+                              </TouchableOpacity>
+                            )}
+                          </View>
+                        ) : isRepeater ? (
                           <EvaluatorRepeaterEditor
                             fieldLabel={f.fieldLabel}
                             value={currentVal}

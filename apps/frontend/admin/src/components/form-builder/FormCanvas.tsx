@@ -26,6 +26,16 @@ interface FormCanvasProps {
   onReorderFields: (fromIndex: number, toIndex: number) => void;
   onDuplicateField: (id: string) => void;
   onDeleteField: (id: string) => void;
+  onConvertFieldType?: (fieldId: string, targetType: FieldType) => void;
+  onUnpackRepeater?: (repeaterFieldId: string) => void;
+  onEnableRepeatableSection?: (
+    sectionHeaderId: string,
+    config?: {
+      addButtonLabel?: string;
+      minInstances?: number;
+      maxInstances?: number;
+    }
+  ) => void;
   onConvertSectionToRepeater?: (sectionHeaderId: string) => void;
   onSwitchVersion?: (formId: string) => void; onSetActive?: () => void;
   onCreateNewVersion?: () => void; onDeleteVersion?: () => void;
@@ -61,6 +71,9 @@ export function FormCanvas({
   onReorderFields,
   onDuplicateField,
   onDeleteField,
+  onConvertFieldType,
+  onUnpackRepeater,
+  onEnableRepeatableSection,
   onConvertSectionToRepeater,
   onSwitchVersion,
   onSetActive,
@@ -88,6 +101,7 @@ export function FormCanvas({
     contractRequired?: boolean;
   } | null>(null);
   const [sectionConvertTargetId, setSectionConvertTargetId] = useState<string | null>(null);
+  const [fieldRepeaterTargetId, setFieldRepeaterTargetId] = useState<string | null>(null);
 
   const formVariants = useMemo(
     () => collectAllFormVariants(form, catalogServices, apiVariants),
@@ -180,7 +194,7 @@ export function FormCanvas({
             customizedVariantNames={customizedVariantNames}
             onRevertVariantToBase={onRevertVariantToBase}
           />
-          <CanvasSectionsControlBar sectionCount={sectionCount} totalFieldsCount={baseFieldsCount} applicableFieldsCount={applicableFieldsCount} selectedVariant={selectedVariant} hasSections={sectionGroups.length > 0} onCollapseAll={collapseAllSections} onExpandAll={expandAllSections} onOpenResetConfirm={() => setIsResetConfirmOpen(true)} onAddField={onAddField} onAddRepeatableSection={onAddRepeatableSection} canResetVariant={Boolean(onResetFromBaseForm)} />
+          <CanvasSectionsControlBar sectionCount={sectionCount} totalFieldsCount={baseFieldsCount} applicableFieldsCount={applicableFieldsCount} selectedVariant={selectedVariant} hasSections={sectionGroups.length > 0} onCollapseAll={collapseAllSections} onExpandAll={expandAllSections} onOpenResetConfirm={() => setIsResetConfirmOpen(true)} canResetVariant={Boolean(onResetFromBaseForm)} />
           {isLoadingWorkspace ? (
             <div className="py-24 flex flex-col items-center justify-center rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm">
               <Loader2 className="w-8 h-8 text-indigo-500 animate-spin mb-3" />
@@ -210,9 +224,14 @@ export function FormCanvas({
                   onSelectField={onSelectField}
                   onDuplicateField={onDuplicateField}
                   onDeleteField={onDeleteField}
+                  onToggleFieldRepeater={
+                    onConvertFieldType || onUnpackRepeater
+                      ? (fieldId) => setFieldRepeaterTargetId(fieldId)
+                      : undefined
+                  }
                   onRequestDeleteSection={setSectionDeleteTarget}
                   onConvertSectionToRepeater={
-                    onConvertSectionToRepeater
+                    onConvertSectionToRepeater || onEnableRepeatableSection
                       ? (sectionId) => setSectionConvertTargetId(sectionId)
                       : undefined
                   }
@@ -258,9 +277,27 @@ export function FormCanvas({
         onDeleteField={onDeleteField}
         sectionConvertTargetId={sectionConvertTargetId}
         onCloseSectionConvert={() => setSectionConvertTargetId(null)}
-        onConfirmConvertSectionToRepeater={(sectionId) => {
-          onConvertSectionToRepeater?.(sectionId);
+        onConfirmEnableRepeatableSection={(sectionId, cfg) => {
+          onEnableRepeatableSection?.(sectionId, cfg);
           setSectionConvertTargetId(null);
+        }}
+        onConfirmDisableRepeatableSection={(sectionId) => {
+          onUpdateForm({
+            fields: form.fields.map((f) =>
+              f.id === sectionId ? { ...f, repeatConfig: undefined } : f
+            ),
+          });
+          setSectionConvertTargetId(null);
+        }}
+        fieldRepeaterTargetId={fieldRepeaterTargetId}
+        onCloseFieldRepeater={() => setFieldRepeaterTargetId(null)}
+        onConfirmConvertFieldToRepeater={(fieldId) => {
+          onConvertFieldType?.(fieldId, "repeater");
+          setFieldRepeaterTargetId(null);
+        }}
+        onConfirmUnpackFieldRepeater={(fieldId) => {
+          onUnpackRepeater?.(fieldId);
+          setFieldRepeaterTargetId(null);
         }}
       />
     </div>

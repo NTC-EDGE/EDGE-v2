@@ -404,7 +404,15 @@ function PreviewField({ field, value = "", onChange, effectiveState, role }: Pre
   }
 
   if (field.type === "repeater") {
-    return <RepeaterFieldPreview field={field} disabled={disabled} role={role} />;
+    return (
+      <RepeaterFieldPreview
+        field={field}
+        value={value}
+        onChange={onChange}
+        disabled={disabled}
+        role={role}
+      />
+    );
   }
 
   const typeMap: Record<string, string> = {
@@ -437,12 +445,65 @@ function PreviewField({ field, value = "", onChange, effectiveState, role }: Pre
   );
 }
 
+function parsePreviewRepeaterRows(
+  rawValue: string | undefined,
+  minRows: number
+): Array<{ id: string; values: Record<string, string> }> {
+  const safeMin = Math.max(1, minRows);
+  if (rawValue && rawValue.trim().startsWith("[")) {
+    try {
+      const parsed: unknown = JSON.parse(rawValue.trim());
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed.map((entry, idx) => {
+          const vals: Record<string, string> = {};
+          if (typeof entry === "object" && entry !== null && !Array.isArray(entry)) {
+            for (const [k, v] of Object.entries(entry)) {
+              if (k !== "__rowId") {
+                vals[k] = typeof v === "string" ? v : v !== null && v !== undefined ? String(v) : "";
+              }
+            }
+          }
+          const rawId =
+            typeof entry === "object" && entry !== null && "__rowId" in entry
+              ? Reflect.get(entry, "__rowId")
+              : undefined;
+          return {
+            id: typeof rawId === "string" && rawId.length > 0 ? rawId : `row-${idx + 1}`,
+            values: vals,
+          };
+        });
+      }
+    } catch {
+      // Fall through to default empty rows
+    }
+  }
+  return Array.from({ length: safeMin }, (_, i) => ({
+    id: `row-${i + 1}`,
+    values: {},
+  }));
+}
+
+function serializePreviewRepeaterRows(
+  rows: Array<{ id: string; values: Record<string, string> }>
+): string {
+  return JSON.stringify(
+    rows.map((r) => ({
+      __rowId: r.id,
+      ...r.values,
+    }))
+  );
+}
+
 function RepeaterFieldPreview({
   field,
+  value,
+  onChange,
   disabled = false,
   role = "client",
 }: {
   field: FormField;
+  value?: string;
+  onChange?: (val: string) => void;
   disabled?: boolean;
   role?: PreviewRole;
 }) {
@@ -459,19 +520,27 @@ function RepeaterFieldPreview({
   const minRows = field.minRows ?? 1;
   const maxRows = field.maxRows ?? 50;
 
-  const [rows, setRows] = useState<Array<{ id: string; values: Record<string, string> }>>(() =>
-    Array.from({ length: Math.max(1, minRows) }, (_, i) => ({
-      id: `row-${i + 1}`,
-      values: {},
-    }))
+  const [uncontrolledRows, setUncontrolledRows] = useState<Array<{ id: string; values: Record<string, string> }>>(() =>
+    parsePreviewRepeaterRows(value, minRows)
   );
+
+  const isControlled = Boolean(onChange);
+  const rows = isControlled ? parsePreviewRepeaterRows(value, minRows) : uncontrolledRows;
+
+  const commitRows = (nextRows: Array<{ id: string; values: Record<string, string> }>) => {
+    if (isControlled && onChange) {
+      onChange(serializePreviewRepeaterRows(nextRows));
+    } else {
+      setUncontrolledRows(nextRows);
+    }
+  };
 
   const handleAddRow = () => {
     if (rows.length >= maxRows) return;
-    setRows((prev) => [
-      ...prev,
+    commitRows([
+      ...rows,
       {
-        id: `row-${Date.now()}-${prev.length + 1}`,
+        id: `row-${Date.now()}-${rows.length + 1}`,
         values: {},
       },
     ]);
@@ -479,13 +548,13 @@ function RepeaterFieldPreview({
 
   const handleRemoveRow = (rowId: string) => {
     if (rows.length <= minRows) return;
-    setRows((prev) => prev.filter((r) => r.id !== rowId));
+    commitRows(rows.filter((r) => r.id !== rowId));
   };
 
-  const handleCellChange = (rowId: string, colKey: string, value: string) => {
-    setRows((prev) =>
-      prev.map((r) =>
-        r.id === rowId ? { ...r, values: { ...r.values, [colKey]: value } } : r
+  const handleCellChange = (rowId: string, colKey: string, cellValue: string) => {
+    commitRows(
+      rows.map((r) =>
+        r.id === rowId ? { ...r, values: { ...r.values, [colKey]: cellValue } } : r
       )
     );
   };
@@ -670,11 +739,121 @@ export function FormPreviewModal({ open, onOpenChange, form }: FormPreviewModalP
   const [submitted, setSubmitted] = useState(false);
   const [selectedVariant, setSelectedVariant] = useState<string>("ALL");
   const [formValues, setFormValues] = useState<Record<string, string>>({});
+  const [sectionInstanceValues, setSectionInstanceValues] = useState<
+    Record<string, Array<{ instanceId: string; values: Record<string, string> }>>
+  >({});
 
   const availableVariants = React.useMemo(() => {
     const all = collectAllFormVariants(form);
     return all.map((v) => v.name);
   }, [form]);
+
+  const makeInitialInstances = (sectionId: string, minInstances: number) =>
+    Array.from({ length: Math.max(1, minInstances) }, (_, idx) => ({
+      instanceId: `${sectionId}-init-${idx}`,
+      values: {},
+    }));
+
+  const getRepeatableInstances = (
+    sectionId: string,
+    minInstances: number
+  ): Array<{ instanceId: string; values: Record<string, string> }> => {
+    const existing = sectionInstanceValues[sectionId];
+    const targetMin = Math.max(1, minInstances);
+    if (!existing || existing.length === 0) {
+      return makeInitialInstances(sectionId, targetMin);
+    }
+    if (existing.length < targetMin) {
+      return [
+        ...existing,
+        ...Array.from({ length: targetMin - existing.length }, (_, idx) => ({
+          instanceId: `${sectionId}-pad-${existing.length + idx}`,
+          values: {},
+        })),
+      ];
+    }
+    return existing;
+  };
+
+  const handleAddSectionInstance = (sectionId: string, minInstances: number, maxInstances: number) => {
+    setSectionInstanceValues((prev) => {
+      const current = prev[sectionId] ?? makeInitialInstances(sectionId, minInstances);
+      if (current.length >= maxInstances) return prev;
+      return {
+        ...prev,
+        [sectionId]: [
+          ...current,
+          {
+            instanceId: `${sectionId}-${Date.now()}-${current.length + 1}`,
+            values: {},
+          },
+        ],
+      };
+    });
+  };
+
+  const handleRemoveSectionInstance = (sectionId: string, targetInstanceId: string, minInstances: number) => {
+    setSectionInstanceValues((prev) => {
+      const current = prev[sectionId] ?? makeInitialInstances(sectionId, minInstances);
+      if (current.length <= Math.max(1, minInstances)) return prev;
+      return {
+        ...prev,
+        [sectionId]: current.filter((inst) => inst.instanceId !== targetInstanceId),
+      };
+    });
+  };
+
+  const handleSectionInstanceFieldChange = (
+    sectionId: string,
+    sectionHeader: FormField,
+    sectionFields: FormField[],
+    instIdx: number,
+    minInstances: number,
+    fieldId: string,
+    val: string
+  ) => {
+    setSectionInstanceValues((prev) => {
+      const current = prev[sectionId]
+        ? [...prev[sectionId]]
+        : makeInitialInstances(sectionId, minInstances);
+      while (current.length <= instIdx) {
+        current.push({
+          instanceId: `${sectionId}-ext-${current.length}`,
+          values: {},
+        });
+      }
+      const existingEntry = current[instIdx];
+      const nextInst: Record<string, string> = { ...(existingEntry?.values ?? {}), [fieldId]: val };
+
+      // Prune stale hidden intra-section values inside THIS instance only
+      for (let pass = 0; pass < 3; pass++) {
+        let removedAny = false;
+        const merged = { ...formValues, ...nextInst };
+        for (const sf of sectionFields) {
+          if (sf.id === fieldId || !(sf.id in nextInst)) continue;
+          const st = evaluatePreviewFieldState(
+            sf,
+            sectionHeader,
+            previewRole,
+            selectedVariant,
+            applicantType,
+            merged
+          );
+          if (!st.visible) {
+            delete nextInst[sf.id];
+            removedAny = true;
+          }
+        }
+        if (!removedAny) break;
+      }
+
+      current[instIdx] = {
+        instanceId: existingEntry?.instanceId ?? `${sectionId}-slot-${instIdx}`,
+        values: nextInst,
+      };
+      return { ...prev, [sectionId]: current };
+    });
+  };
 
   const handleFieldValueChange = (fieldId: string, val: string) => {
     setFormValues((prev) => {
@@ -719,6 +898,7 @@ export function FormPreviewModal({ open, onOpenChange, form }: FormPreviewModalP
       setPreviewRole("client");
       setApplicantType("all");
       setFormValues({});
+      setSectionInstanceValues({});
       setSubmitted(false);
     }
   }, [open, form.id]);
@@ -745,14 +925,24 @@ export function FormPreviewModal({ open, onOpenChange, form }: FormPreviewModalP
     });
   };
 
-  const visibleFieldEntries = React.useMemo(() => {
-    const entries: Array<{ field: FormField; state: EffectivePreviewFieldState }> = [];
-    let currentSectionHeader: FormField | undefined = undefined;
+  const previewSectionGroups = React.useMemo(() => {
+    const groups: Array<{
+      id: string;
+      header?: FormField;
+      headerState?: EffectivePreviewFieldState;
+      fields: FormField[];
+    }> = [];
+
+    let currentGroup: {
+      id: string;
+      header?: FormField;
+      headerState?: EffectivePreviewFieldState;
+      fields: FormField[];
+    } | null = null;
 
     for (const rawField of form.fields) {
       const resolved = selectedVariant === "ALL" ? rawField : resolveFieldForVariant(rawField, selectedVariant);
       if (resolved.type === "section-header") {
-        currentSectionHeader = resolved;
         const secState = evaluatePreviewFieldState(
           resolved,
           undefined,
@@ -761,38 +951,23 @@ export function FormPreviewModal({ open, onOpenChange, form }: FormPreviewModalP
           applicantType,
           formValues
         );
-        if (secState.visible) {
-          entries.push({ field: resolved, state: secState });
+        currentGroup = {
+          id: resolved.id,
+          header: resolved,
+          headerState: secState,
+          fields: [],
+        };
+        groups.push(currentGroup);
+      } else {
+        if (!currentGroup) {
+          currentGroup = { id: "default-section", fields: [] };
+          groups.push(currentGroup);
         }
-        continue;
-      }
-
-      const fieldState = evaluatePreviewFieldState(
-        resolved,
-        currentSectionHeader,
-        previewRole,
-        selectedVariant,
-        applicantType,
-        formValues
-      );
-      if (fieldState.visible) {
-        entries.push({ field: resolved, state: fieldState });
+        currentGroup.fields.push(resolved);
       }
     }
 
-    if (selectedVariant === "ALL" && previewRole === "evaluator") return entries;
-
-    return entries.filter((entry, idx) => {
-      if (entry.field.type !== "section-header") return true;
-      const nextEntry = entries[idx + 1];
-      const origIdx = form.fields.findIndex((x) => x.id === entry.field.id);
-      const nextOrig = origIdx >= 0 ? form.fields[origIdx + 1] : undefined;
-      const hadChildrenOriginally = Boolean(nextOrig && nextOrig.type !== "section-header");
-      if (hadChildrenOriginally && (!nextEntry || nextEntry.field.type === "section-header")) {
-        return false;
-      }
-      return true;
-    });
+    return groups;
   }, [form.fields, selectedVariant, previewRole, applicantType, formValues]);
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -942,22 +1117,150 @@ export function FormPreviewModal({ open, onOpenChange, form }: FormPreviewModalP
                   <span>Preview Submission Validated: All required fields were entered correctly!</span>
                 </div>
               )}
-              {visibleFieldEntries.map((entry, idx) => {
-                const { field, state } = entry;
-                const nextEntry = visibleFieldEntries[idx + 1];
-                const isEmptySection =
-                  field.type === "section-header" &&
-                  (!nextEntry || nextEntry.field.type === "section-header");
+              {previewSectionGroups.map((group) => {
+                if (group.header && group.headerState && !group.headerState.visible) {
+                  return null;
+                }
+
+                const repeatCfg = group.header?.repeatConfig;
+                if (group.header && repeatCfg?.enabled) {
+                  const minInst = Math.max(1, repeatCfg.minInstances ?? 1);
+                  const maxInst = Math.max(minInst, repeatCfg.maxInstances ?? 20);
+                  const instances = getRepeatableInstances(group.id, minInst);
+                  const baseTitle = group.header.sectionTitle || group.header.label || "Repeatable Section";
+                  const addLabel = repeatCfg.addButtonLabel?.trim() || `Add New ${baseTitle}`;
+
+                  return (
+                    <div
+                      key={group.id}
+                      className="col-span-1 sm:col-span-2 space-y-4 pt-2"
+                    >
+                      {instances.map((instEntry, instIdx) => {
+                        const instVals = instEntry.values;
+                        const mergedVals = { ...formValues, ...instVals };
+                        const visibleInstFields = group.fields
+                          .map((f) => ({
+                            field: f,
+                            state: evaluatePreviewFieldState(
+                              f,
+                              group.header,
+                              previewRole,
+                              selectedVariant,
+                              applicantType,
+                              mergedVals
+                            ),
+                          }))
+                          .filter((item) => item.state.visible);
+
+                        const clonedHeading = `${baseTitle} #${instIdx + 1}`;
+
+                        return (
+                          <div
+                            key={instEntry.instanceId}
+                            className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/70 p-4 space-y-3 shadow-sm"
+                          >
+                            <div className="flex items-center justify-between gap-2 pb-2 border-b border-indigo-200 dark:border-indigo-800">
+                              <h3 className="text-sm font-bold text-slate-900 dark:text-white uppercase tracking-wider">
+                                {clonedHeading}
+                              </h3>
+                              {instances.length > minInst && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveSectionInstance(group.id, instEntry.instanceId, minInst)}
+                                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 hover:text-rose-700 px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 transition-colors"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                  Remove
+                                </button>
+                              )}
+                            </div>
+
+                            {visibleInstFields.length === 0 ? (
+                              <p className="text-xs text-slate-400 italic text-center py-2">
+                                No visible fields inside this section instance.
+                              </p>
+                            ) : (
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+                                {visibleInstFields.map(({ field: sf, state: sfState }) => (
+                                  <PreviewField
+                                    key={`${sf.id}-${instEntry.instanceId}`}
+                                    field={{ ...sf, id: `${sf.id}__${instEntry.instanceId}` }}
+                                    value={instVals[sf.id] ?? ""}
+                                    onChange={(val) =>
+                                      group.header &&
+                                      handleSectionInstanceFieldChange(
+                                        group.id,
+                                        group.header,
+                                        group.fields,
+                                        instIdx,
+                                        minInst,
+                                        sf.id,
+                                        val
+                                      )
+                                    }
+                                    effectiveState={sfState}
+                                    role={previewRole}
+                                  />
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+
+                      {instances.length < maxInst && (
+                        <div className="pt-1">
+                          <button
+                            type="button"
+                            onClick={() => handleAddSectionInstance(group.id, minInst, maxInst)}
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-sm transition-colors"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>{addLabel}</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                }
+
+                const visibleChildren = group.fields
+                  .map((f) => ({
+                    field: f,
+                    state: evaluatePreviewFieldState(
+                      f,
+                      group.header,
+                      previewRole,
+                      selectedVariant,
+                      applicantType,
+                      formValues
+                    ),
+                  }))
+                  .filter((item) => item.state.visible);
+
+                const hadChildrenOriginally = group.fields.length > 0;
+                const hideEmptyNonEvaluator =
+                  !(selectedVariant === "ALL" && previewRole === "evaluator") &&
+                  hadChildrenOriginally &&
+                  visibleChildren.length === 0;
+                if (hideEmptyNonEvaluator) {
+                  return null;
+                }
+
                 return (
-                  <React.Fragment key={field.id}>
-                    <PreviewField
-                      field={field}
-                      value={formValues[field.id]}
-                      onChange={(val) => handleFieldValueChange(field.id, val)}
-                      effectiveState={state}
-                      role={previewRole}
-                    />
-                    {isEmptySection && (
+                  <React.Fragment key={group.id}>
+                    {group.header && group.headerState && (
+                      <PreviewField
+                        field={group.header}
+                        value={formValues[group.header.id]}
+                        onChange={(val) => {
+                          if (group.header) handleFieldValueChange(group.header.id, val);
+                        }}
+                        effectiveState={group.headerState}
+                        role={previewRole}
+                      />
+                    )}
+                    {group.header && visibleChildren.length === 0 && !hadChildrenOriginally && (
                       <div className="col-span-1 sm:col-span-2 p-3 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-dashed border-amber-300 dark:border-amber-800 text-center">
                         <p className="text-xs font-semibold text-amber-800 dark:text-amber-300">
                           Empty Section (0 fields)
@@ -967,6 +1270,16 @@ export function FormPreviewModal({ open, onOpenChange, form }: FormPreviewModalP
                         </p>
                       </div>
                     )}
+                    {visibleChildren.map(({ field, state }) => (
+                      <PreviewField
+                        key={field.id}
+                        field={field}
+                        value={formValues[field.id]}
+                        onChange={(val) => handleFieldValueChange(field.id, val)}
+                        effectiveState={state}
+                        role={previewRole}
+                      />
+                    ))}
                   </React.Fragment>
                 );
               })}

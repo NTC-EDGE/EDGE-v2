@@ -111,6 +111,13 @@ export interface FieldVariantOverride {
   maxRows?: number;
 }
 
+export interface SectionRepeatConfig {
+  enabled: boolean;
+  minInstances?: number;
+  maxInstances?: number;
+  addButtonLabel?: string;
+}
+
 export interface FormField {
   id: string;
   type: FieldType;
@@ -128,6 +135,7 @@ export interface FormField {
   cols?: 1 | 2;
   sectionTitle?: string;
   sectionKey?: string;
+  repeatConfig?: SectionRepeatConfig;
   contractRequired?: boolean;
   // Repeatable table / equipment inventory properties
   repeaterColumns?: RepeaterColumn[];

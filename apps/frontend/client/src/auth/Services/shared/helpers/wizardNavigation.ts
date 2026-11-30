@@ -830,6 +830,53 @@ export function handleWizardNext({
           fieldErrors[id] = fieldLabel
             ? `${fieldLabel} is required and cannot be left blank.`
             : "This required field cannot be left blank.";
+        } else if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+          try {
+            const parsed: unknown = JSON.parse(trimmed);
+            if (typeof parsed === "object" && parsed !== null && "__sectionInstances" in parsed) {
+              const rawInstances: unknown = Reflect.get(parsed, "__sectionInstances");
+              if (Array.isArray(rawInstances)) {
+                const fieldLabel = resolveFriendlyFieldLabel(id, labelMap, dynamicFieldLabels);
+                const missingIndices: number[] = [];
+                rawInstances.forEach((entry: unknown, idx: number) => {
+                  const entryStr = typeof entry === "string" ? entry.trim() : entry !== null && entry !== undefined ? String(entry).trim() : "";
+                  let isEntryMissing = entryStr === "" || entryStr === "false";
+                  if (!isEntryMissing && entryStr.startsWith("[") && entryStr.endsWith("]")) {
+                    try {
+                      const nestedArr: unknown = JSON.parse(entryStr);
+                      if (Array.isArray(nestedArr)) {
+                        const hasFilledRow = nestedArr.some((row: unknown) => {
+                          if (typeof row === "object" && row !== null) {
+                            return Object.values(row).some(
+                              (v: unknown) => typeof v === "string" && v.trim().length > 0
+                            );
+                          }
+                          return false;
+                        });
+                        if (!hasFilledRow) isEntryMissing = true;
+                      }
+                    } catch {
+                      // Non-JSON string
+                    }
+                  }
+                  if (isEntryMissing) {
+                    missingIndices.push(idx);
+                    fieldErrors[`${id}__inst_${idx}`] = fieldLabel
+                      ? `${fieldLabel} (Entry #${idx + 1}) is required and cannot be left blank.`
+                      : `Entry #${idx + 1} is required and cannot be left blank.`;
+                  }
+                });
+                if (missingIndices.length > 0) {
+                  const firstMissing = missingIndices[0] + 1;
+                  fieldErrors[id] = fieldLabel
+                    ? `${fieldLabel} (Entry #${firstMissing}) is required and cannot be left blank.`
+                    : `Entry #${firstMissing} is required and cannot be left blank.`;
+                }
+              }
+            }
+          } catch {
+            // Non-JSON string, treat as normal value
+          }
         } else if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
           try {
             const parsed: unknown = JSON.parse(trimmed);

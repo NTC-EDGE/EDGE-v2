@@ -71,6 +71,14 @@ export function FormBuilderWorkspaceView(props: {
   onForceDeleteField?: (id: string) => void;
   onUpdateField: (updates: Partial<FormField>) => void;
   onConvertFieldType?: (fieldId: string, targetType: FieldType) => void;
+  onEnableRepeatableSection?: (
+    sectionHeaderId: string,
+    config?: {
+      addButtonLabel?: string;
+      minInstances?: number;
+      maxInstances?: number;
+    }
+  ) => void;
   onConvertSectionToRepeater?: (sectionHeaderId: string) => void;
   onUnpackRepeater?: (repeaterFieldId: string) => void;
   optionBranchActions?: OptionBranchActionCallbacks;
@@ -236,6 +244,9 @@ export function FormBuilderWorkspaceView(props: {
             onReorderFields={props.onReorderFields}
             onDuplicateField={props.onDuplicateField}
             onDeleteField={props.onDeleteField}
+            onConvertFieldType={props.onConvertFieldType}
+            onUnpackRepeater={props.onUnpackRepeater}
+            onEnableRepeatableSection={props.onEnableRepeatableSection}
             onConvertSectionToRepeater={props.onConvertSectionToRepeater}
             onSwitchVersion={requestSwitchVersion}
             onSetActive={requestActivateVersion}

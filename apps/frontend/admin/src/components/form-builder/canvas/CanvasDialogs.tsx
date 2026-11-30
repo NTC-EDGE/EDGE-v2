@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useMemo } from "react";
-import { AlertTriangle, Repeat, X } from "lucide-react";
+import React, { useMemo, useState, useEffect } from "react";
+import { Repeat, X, Plus, SplitSquareVertical } from "lucide-react";
 import { FormSchema, LinkedServiceItem } from "../types";
 import { ServiceItem, ServiceCategory } from "@/services/catalogService";
 import { LinkServiceModal } from "../LinkServiceModal";
@@ -24,7 +24,12 @@ export function CanvasDialogs({
   onDeleteField,
   sectionConvertTargetId,
   onCloseSectionConvert,
-  onConfirmConvertSectionToRepeater,
+  onConfirmEnableRepeatableSection,
+  onConfirmDisableRepeatableSection,
+  fieldRepeaterTargetId,
+  onCloseFieldRepeater,
+  onConfirmConvertFieldToRepeater,
+  onConfirmUnpackFieldRepeater,
 }: {
   form: FormSchema;
   catalogServices: ServiceItem[];
@@ -46,8 +51,24 @@ export function CanvasDialogs({
   onDeleteField: (id: string) => void;
   sectionConvertTargetId?: string | null;
   onCloseSectionConvert?: () => void;
-  onConfirmConvertSectionToRepeater?: (sectionHeaderId: string) => void;
+  onConfirmEnableRepeatableSection?: (
+    sectionHeaderId: string,
+    config: {
+      addButtonLabel: string;
+      minInstances: number;
+      maxInstances: number;
+    }
+  ) => void;
+  onConfirmDisableRepeatableSection?: (sectionHeaderId: string) => void;
+  fieldRepeaterTargetId?: string | null;
+  onCloseFieldRepeater?: () => void;
+  onConfirmConvertFieldToRepeater?: (fieldId: string) => void;
+  onConfirmUnpackFieldRepeater?: (fieldId: string) => void;
 }) {
+  const [addButtonLabel, setAddButtonLabel] = useState("");
+  const [minInstances, setMinInstances] = useState(1);
+  const [maxInstances, setMaxInstances] = useState(20);
+
   const contractNotice = sectionDeleteTarget?.contractRequired
     ? " Warning: This section is linked to the Service Contract schema — removing or renaming its key may affect backend contract validation."
     : "";
@@ -56,6 +77,27 @@ export function CanvasDialogs({
     if (!sectionConvertTargetId) return null;
     return analyzeSectionConversionImpact(form.fields, sectionConvertTargetId);
   }, [form.fields, sectionConvertTargetId]);
+
+  const existingSectionHeader = useMemo(() => {
+    if (!sectionConvertTargetId) return null;
+    return form.fields.find((f) => f.id === sectionConvertTargetId && f.type === "section-header") ?? null;
+  }, [form.fields, sectionConvertTargetId]);
+
+  const isSectionAlreadyRepeatable = Boolean(existingSectionHeader?.repeatConfig?.enabled);
+
+  const fieldRepeaterTarget = useMemo(() => {
+    if (!fieldRepeaterTargetId) return null;
+    return form.fields.find((f) => f.id === fieldRepeaterTargetId) ?? null;
+  }, [form.fields, fieldRepeaterTargetId]);
+
+  useEffect(() => {
+    if (sectionConvertTargetId && convertAnalysis) {
+      const secTitle = convertAnalysis.sectionTitle || "Section";
+      setAddButtonLabel(existingSectionHeader?.repeatConfig?.addButtonLabel || `Add New ${secTitle}`);
+      setMinInstances(existingSectionHeader?.repeatConfig?.minInstances ?? 1);
+      setMaxInstances(existingSectionHeader?.repeatConfig?.maxInstances ?? 20);
+    }
+  }, [sectionConvertTargetId, convertAnalysis, existingSectionHeader]);
 
   return (
     <>
@@ -101,7 +143,7 @@ export function CanvasDialogs({
           }
         }}
       />
-      {sectionConvertTargetId && convertAnalysis && onCloseSectionConvert && onConfirmConvertSectionToRepeater && (
+      {sectionConvertTargetId && convertAnalysis && onCloseSectionConvert && onConfirmEnableRepeatableSection && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm"
           onClick={onCloseSectionConvert}
@@ -118,7 +160,7 @@ export function CanvasDialogs({
                 </div>
                 <div>
                   <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                    Convert Section into Repeater Table
+                    {isSectionAlreadyRepeatable ? "Repeatable Section Settings" : "Convert Section to Repeater"}
                   </h2>
                   <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
                     Section: <strong>&ldquo;{convertAnalysis.sectionTitle}&rdquo;</strong>
@@ -134,72 +176,211 @@ export function CanvasDialogs({
               </button>
             </div>
 
-            <div className="p-5 space-y-3 max-h-[60vh] overflow-y-auto">
-              {convertAnalysis.convertibleFields.length > 0 ? (
-                <>
-                  <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                    The following <strong>{convertAnalysis.convertibleFields.length}</strong> field
-                    {convertAnalysis.convertibleFields.length === 1 ? "" : "s"} will be combined into a multi-row Repeater Table inside this section:
-                  </p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {convertAnalysis.convertibleFields.map((cf) => (
-                      <span
-                        key={cf.id}
-                        className="text-[11px] px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 text-indigo-800 dark:text-indigo-200 font-medium"
-                      >
-                        {cf.label} ({cf.type})
-                      </span>
-                    ))}
-                  </div>
-                </>
-              ) : (
-                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                  This section has no normal fields yet. Converting it will insert a ready-to-use <strong>Repeater Table</strong> with a starter column so you can immediately add or customize repeatable columns.
-                </p>
-              )}
-
-              {convertAnalysis.skippedFields.length > 0 && (
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Preserved / skipped:{" "}
-                  {convertAnalysis.skippedFields.map((s) => `${s.field.label} (${s.reason})`).join(", ")}
-                </p>
-              )}
-
-              {convertAnalysis.externalDependencies.length > 0 && (
-                <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 text-[11px] text-amber-800 dark:text-amber-200 flex items-start gap-2">
-                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <span>
-                    <strong>Dependency Warning:</strong>{" "}
-                    {convertAnalysis.externalDependencies
-                      .map((d) => `"${d.dependentFieldLabel}" depends on "${d.targetFieldLabel}"`)
-                      .join("; ")}
-                    . Please update those conditions after conversion.
-                  </span>
+            <div className="p-5 space-y-3.5 max-h-[65vh] overflow-y-auto">
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2.5">
+                <div>
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-1">
+                    Add Button Label
+                  </label>
+                  <input
+                    type="text"
+                    value={addButtonLabel}
+                    onChange={(e) => setAddButtonLabel(e.target.value)}
+                    placeholder={`Add New ${convertAnalysis.sectionTitle}`}
+                    className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
                 </div>
-              )}
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-1">
+                      Min Entries
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={50}
+                      value={minInstances}
+                      onChange={(e) => {
+                        const nextMin = Math.max(1, parseInt(e.target.value, 10) || 1);
+                        setMinInstances(nextMin);
+                        if (maxInstances < nextMin) setMaxInstances(nextMin);
+                      }}
+                      className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-1">
+                      Max Entries
+                    </label>
+                    <input
+                      type="number"
+                      min={minInstances}
+                      max={100}
+                      value={maxInstances}
+                      onChange={(e) => {
+                        const nextMax = Math.max(minInstances, parseInt(e.target.value, 10) || minInstances);
+                        setMaxInstances(nextMax);
+                      }}
+                      className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-3 rounded-xl border border-dashed border-emerald-300 dark:border-emerald-800 bg-emerald-50/40 dark:bg-emerald-950/20 flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-[11px] text-slate-600 dark:text-slate-300">
+                  Button preview:
+                </span>
+                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold shadow-sm">
+                  <Plus className="w-3.5 h-3.5" />
+                  {addButtonLabel.trim() || `Add New ${convertAnalysis.sectionTitle}`}
+                </span>
+              </div>
 
               <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                A new Repeater Field ID will be generated to keep historical client submissions safe. Your section header
-                {convertAnalysis.contractRequired ? " and Service Contract key" : ""} will remain intact.
+                Clients will see <strong>{convertAnalysis.sectionTitle} #1</strong>, and clicking the button re-creates <strong>{convertAnalysis.sectionTitle} #2</strong>, <strong>#3</strong>, etc. below with all fields and nested repeaters intact.
               </p>
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/50 flex items-center justify-between gap-2">
+              <div>
+                {isSectionAlreadyRepeatable && onConfirmDisableRepeatableSection && (
+                  <button
+                    type="button"
+                    onClick={() => onConfirmDisableRepeatableSection(sectionConvertTargetId)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-400 text-xs font-semibold hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer"
+                  >
+                    <SplitSquareVertical className="w-3.5 h-3.5" />
+                    <span>Convert to Standard Section</span>
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onCloseSectionConvert}
+                  className="px-3.5 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 text-xs font-semibold hover:bg-white dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onConfirmEnableRepeatableSection(sectionConvertTargetId, {
+                      addButtonLabel: addButtonLabel.trim() || `Add New ${convertAnalysis.sectionTitle}`,
+                      minInstances,
+                      maxInstances,
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors cursor-pointer"
+                >
+                  <Repeat className="w-3.5 h-3.5" />
+                  <span>{isSectionAlreadyRepeatable ? "Save Repeater Settings" : "Convert Section to Repeater"}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+      {fieldRepeaterTarget && onCloseFieldRepeater && (onConfirmConvertFieldToRepeater || onConfirmUnpackFieldRepeater) && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm"
+          onClick={onCloseFieldRepeater}
+        >
+          <div
+            className="w-full bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-emerald-200 dark:border-emerald-800/70 flex flex-col overflow-hidden"
+            style={{ maxWidth: 520 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-5 border-b border-slate-200 dark:border-slate-800 flex items-start justify-between bg-emerald-50/70 dark:bg-emerald-950/30">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-emerald-100 dark:bg-emerald-950/80 border border-emerald-200 dark:border-emerald-800 flex items-center justify-center text-emerald-600 dark:text-emerald-400 shrink-0">
+                  <Repeat className="w-5 h-5" />
+                </div>
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                    {fieldRepeaterTarget.type === "repeater"
+                      ? "Convert Repeater to Normal Fields"
+                      : "Convert Field to Repeater"}
+                  </h2>
+                  <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+                    Field: <strong>&ldquo;{fieldRepeaterTarget.label}&rdquo;</strong>
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onCloseFieldRepeater}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3">
+              {fieldRepeaterTarget.type === "repeater" ? (
+                <>
+                  <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                    Unpacking this Repeater Table will convert its{" "}
+                    <strong>{fieldRepeaterTarget.repeaterColumns?.length ?? 0}</strong> column
+                    {(fieldRepeaterTarget.repeaterColumns?.length ?? 0) === 1 ? "" : "s"} back into individual normal form fields inside this section while preserving labels, types, options, and access policies.
+                  </p>
+                  {(fieldRepeaterTarget.repeaterColumns?.length ?? 0) > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {(fieldRepeaterTarget.repeaterColumns ?? []).map((col) => (
+                        <span
+                          key={col.id}
+                          className="text-[11px] px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 text-indigo-800 dark:text-indigo-200 font-medium"
+                        >
+                          {col.label} ({col.type})
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                    Converting <strong>&ldquo;{fieldRepeaterTarget.label}&rdquo;</strong> ({fieldRepeaterTarget.type}) into a multi-row <strong>Repeater Table</strong> preserves its label, options, required setting, and access policy as the first column, allowing clients to add multiple rows.
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                    A fresh Field ID will be generated (auto-remapping intra-form dependencies) so existing client submissions remain safe.
+                  </p>
+                </>
+              )}
             </div>
 
             <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/50 flex justify-end gap-2">
               <button
                 type="button"
-                onClick={onCloseSectionConvert}
+                onClick={onCloseFieldRepeater}
                 className="px-3.5 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 text-xs font-semibold hover:bg-white dark:hover:bg-slate-800 transition-colors cursor-pointer"
               >
                 Cancel
               </button>
-              <button
-                type="button"
-                onClick={() => onConfirmConvertSectionToRepeater(sectionConvertTargetId)}
-                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors cursor-pointer"
-              >
-                <Repeat className="w-3.5 h-3.5" />
-                <span>Convert to Repeater Table</span>
-              </button>
+              {fieldRepeaterTarget.type === "repeater" ? (
+                onConfirmUnpackFieldRepeater && (fieldRepeaterTarget.repeaterColumns?.length ?? 0) > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onConfirmUnpackFieldRepeater(fieldRepeaterTarget.id)}
+                    className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition-colors cursor-pointer"
+                  >
+                    <SplitSquareVertical className="w-3.5 h-3.5" />
+                    <span>Unpack to Normal Fields</span>
+                  </button>
+                )
+              ) : (
+                onConfirmConvertFieldToRepeater && (
+                  <button
+                    type="button"
+                    onClick={() => onConfirmConvertFieldToRepeater(fieldRepeaterTarget.id)}
+                    className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors cursor-pointer"
+                  >
+                    <Repeat className="w-3.5 h-3.5" />
+                    <span>Convert Field to Repeater</span>
+                  </button>
+                )
+              )}
             </div>
           </div>
         </div>

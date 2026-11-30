@@ -1,4 +1,4 @@
-import { FieldAccessPolicy, FieldCondition, FormField, LinkedServiceItem } from "../types";
+import { FieldAccessPolicy, FieldCondition, FormField, LinkedServiceItem, SectionRepeatConfig } from "../types";
 import { generateId, isRecord } from "./fieldDefaults";
 import { parseFieldCondition } from "./fieldParsers";
 
@@ -65,6 +65,7 @@ function buildSectionMetadataJson(params: {
   visibilityCondition?: string;
   accessPolicy?: FieldAccessPolicy;
   sectionVariantTitles?: Record<string, string>;
+  repeatConfig?: SectionRepeatConfig;
 }): string | undefined {
   const payload: Record<string, unknown> = {};
   if (params.visibilityCondition && params.visibilityCondition.trim().length > 0) {
@@ -77,6 +78,9 @@ function buildSectionMetadataJson(params: {
   }
   if (params.sectionVariantTitles && Object.keys(params.sectionVariantTitles).length > 0) {
     payload["sectionVariantTitles"] = params.sectionVariantTitles;
+  }
+  if (params.repeatConfig?.enabled) {
+    payload["repeatConfig"] = params.repeatConfig;
   }
   return Object.keys(payload).length > 0 ? JSON.stringify(payload) : undefined;
 }
@@ -166,6 +170,7 @@ export function convertSchemaToBackendSections(
   let hasEncounteredExplicitSection = false;
   let currentSectionVariantTitles: Record<string, string> | undefined = undefined;
   let currentSectionAccessPolicy: FieldAccessPolicy | undefined = undefined;
+  let currentSectionRepeatConfig: SectionRepeatConfig | undefined = undefined;
   let didAttachFormMetadata = false;
 
   for (const field of fields) {
@@ -177,6 +182,7 @@ export function convertSchemaToBackendSections(
       hasEncounteredExplicitSection = true;
       currentSectionVariantTitles = field.variantTitles;
       currentSectionAccessPolicy = field.accessPolicy;
+      currentSectionRepeatConfig = field.repeatConfig?.enabled ? field.repeatConfig : undefined;
       const title = field.sectionTitle || field.label || `Section ${sectionIndex + 1}`;
       const baseKey =
         field.sectionKey && field.sectionKey.trim().length > 0
@@ -204,6 +210,7 @@ export function convertSchemaToBackendSections(
           visibilityCondition: sectionVis,
           accessPolicy: field.accessPolicy,
           sectionVariantTitles: field.variantTitles,
+          repeatConfig: currentSectionRepeatConfig,
         }),
         fields: [],
       };
@@ -298,6 +305,7 @@ export function convertSchemaToBackendSections(
         sectionVisibilityCondition: currentSection.visibilityCondition,
         sectionAccessPolicy: currentSectionAccessPolicy,
         sectionVariantTitles: currentSectionVariantTitles,
+        sectionRepeatConfig: currentSectionRepeatConfig,
         variantOverrides: field.variantOverrides,
         formMetadata: attachMeta ? formMetadata : undefined,
       }),

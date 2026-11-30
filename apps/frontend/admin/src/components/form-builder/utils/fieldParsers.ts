@@ -10,8 +10,35 @@ import {
   LinkedServiceItem,
   RepeaterColumn,
   RepeaterColumnType,
+  SectionRepeatConfig,
 } from "../types";
 import { generateId, isRecord, normalizeFieldType } from "./fieldDefaults";
+
+export function parseSectionRepeatConfig(raw: unknown): SectionRepeatConfig | undefined {
+  if (!isRecord(raw)) return undefined;
+  const enabled = raw["enabled"] === true;
+  if (!enabled) return undefined;
+
+  const minInstances =
+    typeof raw["minInstances"] === "number" && Number.isFinite(raw["minInstances"]) && raw["minInstances"] >= 1
+      ? Math.floor(raw["minInstances"])
+      : 1;
+  const maxInstances =
+    typeof raw["maxInstances"] === "number" && Number.isFinite(raw["maxInstances"]) && raw["maxInstances"] >= minInstances
+      ? Math.floor(raw["maxInstances"])
+      : 20;
+  const addButtonLabel =
+    typeof raw["addButtonLabel"] === "string" && raw["addButtonLabel"].trim().length > 0
+      ? raw["addButtonLabel"].trim()
+      : undefined;
+
+  return {
+    enabled: true,
+    minInstances,
+    maxInstances,
+    addButtonLabel,
+  };
+}
 
 export function parseFieldAccessPolicy(raw: unknown): FieldAccessPolicy | undefined {
   if (!isRecord(raw)) return undefined;

@@ -36,6 +36,13 @@ export interface FieldDto {
   repeaterColumns?: unknown[];
 }
 
+export interface SectionRepeatConfig {
+  enabled: boolean;
+  minInstances?: number;
+  maxInstances?: number;
+  addButtonLabel?: string;
+}
+
 export interface FormSectionDto {
   id?: string;
   key?: string;
