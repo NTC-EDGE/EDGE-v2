@@ -26,41 +26,20 @@ public class GetServiceVariantElementFeesQueryHandler : IRequestHandler<GetServi
 
     public async Task<PaginatedApiResponse<ServiceVariantElementFeeGroupDto>> Handle(GetServiceVariantElementFeesQuery request, CancellationToken cancellationToken)
     {
-        var fees = request.ServiceVariantId.HasValue
-            ? await _repository.GetByServiceVariantIdAsync(request.ServiceVariantId.Value, cancellationToken)
-            : await _repository.GetAllAsync(cancellationToken);
+        int pageNumber = request.PageNumber is > 0 ? request.PageNumber.Value : 1;
+        int pageSize = request.PageSize is > 0 ? request.PageSize.Value : 10;
+
+        var (fees, totalGroupCount) = await _repository.GetPagedByVariantAsync(
+            request.ServiceVariantId,
+            request.ServiceId,
+            request.ElementId,
+            request.ApplicationType,
+            request.SearchTerm,
+            pageNumber,
+            pageSize,
+            cancellationToken);
 
         var elementFormulas = await _formulaRepository.GetAllElementFormulasAsync(cancellationToken);
-
-        if (request.ServiceId.HasValue)
-        {
-            fees = fees.Where(svef => svef.ServiceVariant != null && svef.ServiceVariant.ServiceId == request.ServiceId.Value).ToList();
-        }
-
-        if (request.ElementId.HasValue)
-        {
-            fees = fees.Where(svef => svef.ElementId == request.ElementId.Value).ToList();
-        }
-
-        if (!string.IsNullOrWhiteSpace(request.ApplicationType))
-        {
-            fees = fees.Where(svef => svef.ServiceVariant != null && svef.ServiceVariant.Type.ToString().Equals(request.ApplicationType.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
-        }
-
-        if (!string.IsNullOrWhiteSpace(request.SearchTerm))
-        {
-            var search = request.SearchTerm.Trim().ToLower();
-            fees = fees.Where(svef => 
-                (svef.ServiceVariant?.Service != null && svef.ServiceVariant.Service.Name.ToLower().Contains(search)) || 
-                (svef.ServiceVariant?.Service != null && svef.ServiceVariant.Service.Code != null && svef.ServiceVariant.Service.Code.ToLower().Contains(search)) || 
-                (svef.ServiceVariant != null && svef.ServiceVariant.Type.ToString().ToLower().Contains(search)) || 
-                (svef.ServiceVariant != null && svef.ServiceVariant.Description != null && svef.ServiceVariant.Description.ToLower().Contains(search)) || 
-                (svef.Element != null && svef.Element.Code.ToLower().Contains(search)) || 
-                (svef.Element != null && svef.Element.Name.ToLower().Contains(search)) || 
-                (svef.Fee != null && svef.Fee.Code.ToLower().Contains(search)) || 
-                (svef.Fee != null && svef.Fee.Name.ToLower().Contains(search))
-            ).ToList();
-        }
 
         var allDtos = fees.Select(svef => new ServiceVariantElementFeeDto(
             svef.Id,
@@ -116,13 +95,6 @@ public class GetServiceVariantElementFeesQueryHandler : IRequestHandler<GetServi
             })
             .ToList();
 
-        int totalCount = groups.Count;
-        int pageNumber = request.PageNumber ?? 1;
-        int pageSize = request.PageSize ?? 10;
-        if (pageSize <= 0) pageSize = 1;
-
-        var paginatedGroups = groups.Skip((pageNumber - 1) * pageSize).Take(pageSize).ToList();
-
-        return new PaginatedApiResponse<ServiceVariantElementFeeGroupDto>(paginatedGroups, pageNumber, pageSize, totalCount);
+        return new PaginatedApiResponse<ServiceVariantElementFeeGroupDto>(groups, pageNumber, pageSize, totalGroupCount);
     }
 }

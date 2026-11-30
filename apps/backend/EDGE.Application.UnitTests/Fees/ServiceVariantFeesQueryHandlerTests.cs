@@ -102,8 +102,15 @@ public class ServiceVariantFeesQueryHandlerTests
         };
 
         _feeRepoMock
-            .Setup(r => r.GetAllAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(fees);
+            .Setup(r => r.GetPagedByVariantAsync(
+                null,
+                null,
+                null,
+                null,
+                1,
+                10,
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync((fees, 1));
 
         _formulaRepoMock
             .Setup(r => r.GetAllAsync(It.IsAny<CancellationToken>()))
@@ -115,6 +122,7 @@ public class ServiceVariantFeesQueryHandlerTests
         var result = await handler.Handle(query, CancellationToken.None);
 
         result.Data.Should().HaveCount(1);
+        result.TotalCount.Should().Be(1);
         var group = result.Data.First();
         group.VariantName.Should().Be("Amateur Radio Station License");
         group.ApplicationType.Should().Be("New");
@@ -123,20 +131,10 @@ public class ServiceVariantFeesQueryHandlerTests
     }
 
     [Fact]
-    public async Task GetServiceVariantFees_ShouldFilterBySearchTermMatchingDescription()
+    public async Task GetServiceVariantFees_ShouldDelegateSearchTermAndPaginationToRepository()
     {
-        var fees = new List<ServiceVariantFee>
+        var renewalFees = new List<ServiceVariantFee>
         {
-            new()
-            {
-                Id = Guid.NewGuid(),
-                ServiceVariantId = _variantNew.Id,
-                ServiceVariant = _variantNew,
-                FeeId = _feeRoc.Id,
-                Fee = _feeRoc,
-                Amount = 180m,
-                IsActive = true
-            },
             new()
             {
                 Id = Guid.NewGuid(),
@@ -150,19 +148,30 @@ public class ServiceVariantFeesQueryHandlerTests
         };
 
         _feeRepoMock
-            .Setup(r => r.GetAllAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(fees);
+            .Setup(r => r.GetPagedByVariantAsync(
+                null,
+                null,
+                null,
+                "Renewal",
+                2,
+                5,
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync((renewalFees, 7));
 
         _formulaRepoMock
             .Setup(r => r.GetAllAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<ServiceVariantFormula>());
 
         var handler = new GetServiceVariantFeesQueryHandler(_feeRepoMock.Object, _formulaRepoMock.Object);
-        var query = new GetServiceVariantFeesQuery(SearchTerm: "Renewal");
+        var query = new GetServiceVariantFeesQuery(PageNumber: 2, PageSize: 5, SearchTerm: "Renewal");
 
         var result = await handler.Handle(query, CancellationToken.None);
 
         result.Data.Should().HaveCount(1);
+        result.TotalCount.Should().Be(7);
+        result.PageNumber.Should().Be(2);
+        result.PageSize.Should().Be(5);
+        result.TotalPages.Should().Be(2);
         result.Data.First().ApplicationType.Should().Be("Renewal");
     }
 
@@ -199,8 +208,16 @@ public class ServiceVariantFeesQueryHandlerTests
         };
 
         _elemFeeRepoMock
-            .Setup(r => r.GetAllAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(elemFees);
+            .Setup(r => r.GetPagedByVariantAsync(
+                null,
+                null,
+                null,
+                null,
+                null,
+                1,
+                10,
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync((elemFees, 1));
 
         _formulaRepoMock
             .Setup(r => r.GetAllElementFormulasAsync(It.IsAny<CancellationToken>()))

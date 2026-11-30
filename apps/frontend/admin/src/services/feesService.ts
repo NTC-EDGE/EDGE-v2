@@ -431,11 +431,30 @@ export function useFeesService() {
     createServiceVariantElement,
     updateServiceVariantElement,
     deleteServiceVariantElement,
-    useServices: (enabled = true) => {
-      const query = useQuery<{ succeeded: boolean; data: ServiceCatalogItem[] }>(enabled ? '/api/v2/services?pageSize=9999' : null);
+    useServices: (
+      enabled = true,
+      options?: { pageNumber?: number; pageSize?: number; searchTerm?: string }
+    ) => {
+      let url: string | null = null;
+      if (enabled) {
+        const params = new URLSearchParams();
+        if (options !== undefined) {
+          params.append('pageNumber', (options.pageNumber ?? 1).toString());
+          params.append('pageSize', (options.pageSize ?? 25).toString());
+          if (options.searchTerm && options.searchTerm.trim().length > 0) {
+            params.append('searchTerm', options.searchTerm.trim());
+          }
+        } else {
+          params.append('pageSize', '9999');
+        }
+        url = `/api/v2/services?${params.toString()}`;
+      }
+      const query = useQuery<PaginatedApiResponse<ServiceCatalogItem>>(url);
       return {
         ...query,
-        data: query.data?.data !== undefined && query.data?.data !== null ? query.data.data : []
+        data: query.data?.data !== undefined && query.data?.data !== null ? query.data.data : [],
+        totalCount: query.data?.totalCount ?? 0,
+        totalPages: query.data?.totalPages ?? 0,
       };
     },
     useServiceVariants: (serviceId: string, enabled = true) => {

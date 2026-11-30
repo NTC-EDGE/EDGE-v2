@@ -25,35 +25,22 @@ public class GetServiceVariantFeesQueryHandler : IRequestHandler<GetServiceVaria
 
     public async Task<PaginatedApiResponse<ServiceVariantFeeGroupDto>> Handle(GetServiceVariantFeesQuery request, CancellationToken cancellationToken)
     {
-        var fees = request.ServiceVariantId.HasValue
-            ? await _repository.GetByServiceVariantIdAsync(request.ServiceVariantId.Value, cancellationToken)
-            : await _repository.GetAllAsync(cancellationToken);
+        int pageNumber = request.PageNumber is > 0 ? request.PageNumber.Value : 1;
+        int pageSize = request.PageSize is > 0 ? request.PageSize.Value : 10;
+
+        var (fees, totalGroupCount) = await _repository.GetPagedByVariantAsync(
+            request.ServiceVariantId,
+            request.ServiceId,
+            request.ApplicationType,
+            request.SearchTerm,
+            pageNumber,
+            pageSize,
+            cancellationToken);
 
         var formulas = await _formulaRepository.GetAllAsync(cancellationToken);
-        var formulaDict = formulas.ToDictionary(f => f.ServiceVariantId);
-
-        if (request.ServiceId.HasValue)
-        {
-            fees = fees.Where(svf => svf.ServiceVariant != null && svf.ServiceVariant.ServiceId == request.ServiceId.Value).ToList();
-        }
-
-        if (!string.IsNullOrWhiteSpace(request.ApplicationType))
-        {
-            fees = fees.Where(svf => svf.ServiceVariant != null && svf.ServiceVariant.Type.ToString().Equals(request.ApplicationType.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
-        }
-
-        if (!string.IsNullOrWhiteSpace(request.SearchTerm))
-        {
-            var search = request.SearchTerm.Trim().ToLower();
-            fees = fees.Where(svf => 
-                (svf.ServiceVariant?.Service != null && svf.ServiceVariant.Service.Name.ToLower().Contains(search)) || 
-                (svf.ServiceVariant?.Service != null && svf.ServiceVariant.Service.Code != null && svf.ServiceVariant.Service.Code.ToLower().Contains(search)) || 
-                (svf.ServiceVariant != null && svf.ServiceVariant.Type.ToString().ToLower().Contains(search)) || 
-                (svf.ServiceVariant != null && svf.ServiceVariant.Description != null && svf.ServiceVariant.Description.ToLower().Contains(search)) || 
-                (svf.Fee != null && svf.Fee.Code.ToLower().Contains(search)) || 
-                (svf.Fee != null && svf.Fee.Name.ToLower().Contains(search))
-            ).ToList();
-        }
+        var formulaDict = formulas
+            .GroupBy(f => f.ServiceVariantId)
+            .ToDictionary(g => g.Key, g => g.First());
 
         var allDtos = fees.Select(svf => new ServiceVariantFeeDto(
             svf.Id,
@@ -99,13 +86,6 @@ public class GetServiceVariantFeesQueryHandler : IRequestHandler<GetServiceVaria
             })
             .ToList();
 
-        int totalCount = groups.Count;
-        int pageNumber = request.PageNumber ?? 1;
-        int pageSize = request.PageSize ?? 10;
-        if (pageSize <= 0) pageSize = 1;
-
-        var paginatedGroups = groups.Skip((pageNumber - 1) * pageSize).Take(pageSize).ToList();
-
-        return new PaginatedApiResponse<ServiceVariantFeeGroupDto>(paginatedGroups, pageNumber, pageSize, totalCount);
+        return new PaginatedApiResponse<ServiceVariantFeeGroupDto>(groups, pageNumber, pageSize, totalGroupCount);
     }
 }

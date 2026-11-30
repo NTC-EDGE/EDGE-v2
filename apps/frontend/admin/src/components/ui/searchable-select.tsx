@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useRef, useEffect, useMemo } from "react";
-import { ChevronDown, Check, Search, X } from "lucide-react";
+import { ChevronDown, Check, Search, X, Loader2 } from "lucide-react";
 
 export interface SelectOption {
   value: string;
@@ -19,6 +19,10 @@ export interface SearchableSelectProps {
   searchPlaceholder?: string;
   disabled?: boolean;
   searchable?: boolean;
+  /** When provided, search input delegates filtering to the parent/backend instead of filtering options client-side. */
+  onSearchChange?: (query: string) => void;
+  /** Optional loading indicator shown while server-side search options are loading. */
+  searchLoading?: boolean;
   maxHeight?: string;
   className?: string;
   required?: boolean;
@@ -33,6 +37,8 @@ export function SearchableSelect({
   searchPlaceholder = "Search...",
   disabled = false,
   searchable,
+  onSearchChange,
+  searchLoading = false,
   maxHeight = "max-h-56",
   className = "",
   clearable = false,
@@ -42,14 +48,17 @@ export function SearchableSelect({
   const containerRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
-  // Auto-enable search if there are more than 5 options unless explicitly turned off
-  const isSearchEnabled = searchable ?? (options.length > 5);
+  const isServerSideSearch = onSearchChange !== undefined;
+
+  // Auto-enable search when server-side search is wired, or if there are more than 5 options unless explicitly turned off
+  const isSearchEnabled = searchable ?? (isServerSideSearch || options.length > 5);
 
   const selectedOption = useMemo(() => {
     return options.find((opt) => opt.value === value);
   }, [options, value]);
 
   const filteredOptions = useMemo(() => {
+    if (isServerSideSearch) return options;
     if (!searchQuery.trim()) return options;
     const q = searchQuery.toLowerCase();
     return options.filter((opt) => {
@@ -58,12 +67,23 @@ export function SearchableSelect({
       const matchBadge = opt.badge ? opt.badge.toLowerCase().includes(q) : false;
       return matchLabel || matchDesc || matchBadge;
     });
-  }, [options, searchQuery]);
+  }, [isServerSideSearch, options, searchQuery]);
+
+  const handleSearchInputChange = (nextValue: string) => {
+    setSearchQuery(nextValue);
+    if (onSearchChange !== undefined) {
+      onSearchChange(nextValue);
+    }
+  };
 
   // Click outside listener
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
+      if (
+        containerRef.current !== null &&
+        event.target instanceof Node &&
+        !containerRef.current.contains(event.target)
+      ) {
         setIsOpen(false);
       }
     };
@@ -82,8 +102,11 @@ export function SearchableSelect({
       setTimeout(() => {
         searchInputRef.current?.focus();
       }, 50);
-    } else {
+    } else if (!isOpen) {
       setSearchQuery("");
+      if (onSearchChange !== undefined) {
+        onSearchChange("");
+      }
     }
   }, [isOpen, isSearchEnabled]);
 
@@ -149,19 +172,23 @@ export function SearchableSelect({
           {isSearchEnabled && (
             <div className="p-2 border-b border-slate-200 dark:border-slate-800/80 bg-slate-50/50 dark:bg-slate-950/50">
               <div className="relative flex items-center">
-                <Search className="w-3.5 h-3.5 absolute left-2.5 text-slate-400 dark:text-slate-500" />
+                {searchLoading ? (
+                  <Loader2 className="w-3.5 h-3.5 absolute left-2.5 text-indigo-500 animate-spin" />
+                ) : (
+                  <Search className="w-3.5 h-3.5 absolute left-2.5 text-slate-400 dark:text-slate-500" />
+                )}
                 <input
                   ref={searchInputRef}
                   type="text"
                   value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onChange={(e) => handleSearchInputChange(e.target.value)}
                   placeholder={searchPlaceholder}
                   className="w-full pl-8 pr-7 py-1.5 bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-600 focus:outline-none focus:ring-1 focus:ring-indigo-500 font-medium"
                 />
                 {searchQuery && (
                   <button
                     type="button"
-                    onClick={() => setSearchQuery("")}
+                    onClick={() => handleSearchInputChange("")}
                     className="absolute right-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
                   >
                     <X className="w-3.5 h-3.5" />
@@ -173,7 +200,12 @@ export function SearchableSelect({
 
           {/* Options List with max-height and smooth scrollbar */}
           <div className={`overflow-y-auto ${maxHeight} p-1 space-y-0.5 scrollbar-thin`}>
-            {filteredOptions.length === 0 ? (
+            {searchLoading && filteredOptions.length === 0 ? (
+              <div className="py-6 text-center text-xs text-slate-500 dark:text-slate-400 font-medium flex items-center justify-center gap-1.5">
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-500" />
+                <span>Searching...</span>
+              </div>
+            ) : filteredOptions.length === 0 ? (
               <div className="py-6 text-center text-xs text-slate-500 dark:text-slate-400 font-medium">
                 {searchQuery ? "No matching options found" : "No options available"}
               </div>
