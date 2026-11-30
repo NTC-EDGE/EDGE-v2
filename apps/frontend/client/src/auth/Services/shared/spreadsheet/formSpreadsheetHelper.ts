@@ -3,6 +3,8 @@ import {
   parseOptions,
   FormEvaluationContext,
   buildFormVariantFlags,
+  extractSectionAccessPolicy,
+  extractFieldAccessPolicy,
 } from "../../../../shared/components/dynamic-form/dynamicFormUtils";
 import {
   PERMIT_DETAILS_SERVICE_OPTIONS,
@@ -79,6 +81,14 @@ export function isPersonalInfoSection(sec: FormSectionDto): boolean {
 }
 
 export function isNonInputSystemSection(sec: FormSectionDto): boolean {
+  const secPolicy = extractSectionAccessPolicy(sec);
+  if (
+    secPolicy?.mode === "evaluator_only" ||
+    secPolicy?.mode === "client_readonly" ||
+    secPolicy?.mode === "readonly_all"
+  ) {
+    return true;
+  }
   const k = (sec.key || sec.id || "").trim().toLowerCase();
   const t = (sec.title || "").trim().toLowerCase();
   return (
@@ -107,6 +117,14 @@ export function isStandardApplicantSyncField(field: FieldDto, section?: FormSect
 }
 
 export function isExcludedNonEditableField(field: FieldDto): boolean {
+  const fieldPolicy = extractFieldAccessPolicy(field);
+  if (
+    fieldPolicy?.mode === "evaluator_only" ||
+    fieldPolicy?.mode === "client_readonly" ||
+    fieldPolicy?.mode === "readonly_all"
+  ) {
+    return true;
+  }
   const excludedTypes = new Set([
     "file",
     "upload",

@@ -2,6 +2,8 @@ import React from "react";
 import { View, Text } from "react-native";
 import { TYPOGRAPHY } from "@edge/ui";
 import { FieldDto } from "./dynamicFormTypes";
+import { parseAccessPolicyFromUnknown } from "./dynamicFormUtils";
+import { FormRepeaterColumnType } from "../form-repeater/formRepeaterTypes";
 import { FormCol } from "../FormGrid";
 import { ValidatedInput } from "../ValidatedInput";
 import { Select } from "../Select";
@@ -20,9 +22,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function normalizeColumnType(rawType: unknown): "text" | "number" | "select" | "date" | "serials" | "equipments" | "file" {
+function normalizeColumnType(rawType: unknown): FormRepeaterColumnType {
   if (typeof rawType !== "string") return "text";
   const lower = rawType.toLowerCase().trim();
+  if (lower === "textarea") return "textarea";
+  if (lower === "email") return "email";
+  if (lower === "phone" || lower === "tel") return "phone";
+  if (lower === "time") return "time";
+  if (lower === "radio") return "radio";
+  if (lower === "checkbox") return "checkbox";
   if (lower === "file" || lower === "attachment" || lower === "upload") return "file";
   if (lower === "number" || lower === "numeric") return "number";
   if (lower === "select" || lower === "dropdown") return "select";
@@ -76,6 +84,8 @@ function normalizeRepeaterColumn(value: unknown, index: number): FormRepeaterCol
     }
   }
 
+  const accessPolicy = parseAccessPolicyFromUnknown(value.accessPolicy);
+
   return {
     key: rawKey,
     label: rawLabel,
@@ -83,6 +93,7 @@ function normalizeRepeaterColumn(value: unknown, index: number): FormRepeaterCol
     placeholder,
     required,
     options,
+    accessPolicy,
   };
 }
 
@@ -206,6 +217,8 @@ export interface DynamicFormFieldProps {
   hideAddButton?: boolean;
   maxRows?: number;
   disabled?: boolean;
+  isEvaluatorManaged?: boolean;
+  disabledNotice?: string;
   customRepeaterColumns?: FormRepeaterColumn[];
   customAddButtonLabel?: string;
   onChange: (fieldId: string, label: string, value: string) => void;
@@ -257,6 +270,8 @@ export const DynamicFormField: React.FC<DynamicFormFieldProps> = ({
   hideAddButton,
   maxRows,
   disabled = false,
+  isEvaluatorManaged = false,
+  disabledNotice,
   customRepeaterColumns,
   customAddButtonLabel,
   onChange,
@@ -299,23 +314,42 @@ export const DynamicFormField: React.FC<DynamicFormFieldProps> = ({
             parentMakeTypeModel={parentMakeTypeModel}
             showCallSign={showCallSign}
             hideAddButton={hideAddButton}
+            disabled={disabled}
+            disabledNotice={disabledNotice}
+            actorRole="client"
             onChange={(json) => onChange(targetId, displayLabel, json)}
             error={err}
           />
         </View>
-      ) : isBsdField || isVasRegField ? (
+      ) : isBsdField || isVasRegField || (isEvaluatorManaged && disabled) ? (
         <View style={{ backgroundColor: "#F8FAFC", borderWidth: 1, borderColor: "#CBD5E1", borderRadius: 10, padding: 14, gap: 6 }}>
-          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 6 }}>
             <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 13, fontWeight: "700", color: "#334155" }}>
               {isVasRegField ? "VAS REGISTRATION : TO BE ASSIGNED BY NTC" : displayLabel}
             </Text>
             <View style={{ backgroundColor: "#EFF6FF", borderWidth: 1, borderColor: "#BFDBFE", borderRadius: 6, paddingHorizontal: 8, paddingVertical: 2 }}>
-              <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 10.5, fontWeight: "700", color: "#1D4ED8" }}>OFFICIAL NTC ASSIGNMENT</Text>
+              <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 10.5, fontWeight: "700", color: "#1D4ED8" }}>
+                OFFICIAL NTC USE · EVALUATOR ONLY
+              </Text>
             </View>
           </View>
-          <ValidatedInput value="TO BE ASSIGNED BY NTC" editable={false} onChangeText={() => {}} />
+          <ValidatedInput
+            value={
+              val && val.trim().length > 0
+                ? val
+                : isBsdField || isVasRegField
+                ? "TO BE ASSIGNED BY NTC"
+                : disabledNotice || "To be accomplished by NTC Evaluator"
+            }
+            editable={false}
+            onChangeText={() => {}}
+          />
           <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 11, color: "#64748B", fontStyle: "italic" }}>
-            * Note: {isVasRegField ? "VAS Registration Number" : "BSD No."} is designated and assigned exclusively by the NTC upon evaluation and approval.
+            * {disabledNotice || (isVasRegField
+              ? "VAS Registration Number is designated and assigned exclusively by the NTC upon evaluation and approval."
+              : isBsdField
+              ? "BSD No. is designated and assigned exclusively by the NTC upon evaluation and approval."
+              : "This field is locked for applicants and will be completed by the NTC Evaluator during review.")}
           </Text>
         </View>
       ) : isIntendedUseField ? (
@@ -378,11 +412,12 @@ export const DynamicFormField: React.FC<DynamicFormFieldProps> = ({
           <Select label={displayLabel} required={isRequired} value={val} onValueChange={onDropdownChange} options={dropdownOptions} placeholder={placeholder} error={err} disabled={disabled} />
         </View>
       ) : isDate ? (
-        <DatePickerInput label={displayLabel} required={isRequired} value={val} onChangeText={(v) => onChange(targetId, displayLabel, v)} error={err} />
+        <DatePickerInput label={displayLabel} required={isRequired} value={val} onChangeText={(v) => onChange(targetId, displayLabel, v)} error={err} disabled={disabled} />
       ) : (
         <ValidatedInput
           label={displayLabel}
           required={isRequired}
+          editable={!disabled}
           value={val}
           onChangeText={(v) => {
             onChange(targetId, displayLabel, v);

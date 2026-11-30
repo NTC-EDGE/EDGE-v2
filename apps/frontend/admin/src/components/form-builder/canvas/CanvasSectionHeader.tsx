@@ -11,6 +11,8 @@ import {
   Trash2,
   Lock,
   ShieldCheck,
+  Repeat,
+  EyeOff,
 } from "lucide-react";
 import { SectionGroup } from "./useCanvasSections";
 
@@ -26,6 +28,7 @@ export function CanvasSectionHeader({
   onDuplicateField,
   onRequestDeleteSection,
   onLockedDeleteSection,
+  onConvertSectionToRepeater,
   onFieldDragStart,
 }: {
   group: SectionGroup;
@@ -44,10 +47,15 @@ export function CanvasSectionHeader({
     contractRequired?: boolean;
   }) => void;
   onLockedDeleteSection?: (sectionId: string) => void;
+  onConvertSectionToRepeater?: (sectionHeaderId: string) => void;
   onFieldDragStart: (e: React.DragEvent<HTMLDivElement>, fieldId: string) => void;
 }) {
   const sectionId = group.headerField ? group.headerField.id : "default-section";
   const isContractRequired = Boolean(group.headerField?.contractRequired);
+  const accessMode = group.headerField?.accessPolicy?.mode;
+  const convertibleChildCount = group.childFields.filter(
+    (cf) => cf.field.type !== "divider" && cf.field.type !== "repeater"
+  ).length;
 
   return (
     <div
@@ -100,6 +108,24 @@ export function CanvasSectionHeader({
             Contract Linked
           </span>
         )}
+        {accessMode === "client_readonly" && (
+          <span
+            className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-200 border border-amber-300 dark:border-amber-700 shrink-0"
+            title="Visible but disabled on Client; editable by NTC Evaluator"
+          >
+            <Lock className="w-3 h-3" />
+            Client Disabled · Evaluator
+          </span>
+        )}
+        {accessMode === "evaluator_only" && (
+          <span
+            className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-violet-100 dark:bg-violet-950/70 text-violet-800 dark:text-violet-200 border border-violet-300 dark:border-violet-700 shrink-0"
+            title="Hidden on Client portal; visible & editable by NTC Evaluator only"
+          >
+            <EyeOff className="w-3 h-3" />
+            Evaluator Only
+          </span>
+        )}
         {isCollapsed && (
           <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 font-medium border border-amber-300 dark:border-amber-700 shrink-0">
             Minimized
@@ -122,6 +148,19 @@ export function CanvasSectionHeader({
               >
                 <Pencil className="w-3.5 h-3.5" />
               </button>
+              {onConvertSectionToRepeater && convertibleChildCount > 0 && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (group.headerField) onConvertSectionToRepeater(group.headerField.id);
+                  }}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-900/30 transition-colors"
+                  title={`Convert ${convertibleChildCount} field${convertibleChildCount === 1 ? "" : "s"} in this section into a Repeater Table`}
+                >
+                  <Repeat className="w-3.5 h-3.5" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={(e) => {

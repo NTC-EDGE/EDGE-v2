@@ -12,9 +12,23 @@ import {
   User,
   GitBranch,
   Info,
+  Plus,
+  Trash2,
+  ShieldAlert,
+  AlertTriangle,
 } from "lucide-react";
-import { FormField, FormSchema, FieldCondition, ServiceVariantToolbarItem } from "./types";
-import { parseFieldCondition } from "./utils";
+import {
+  ConditionalAction,
+  ConditionalBehaviorRule,
+  ConditionCombinator,
+  FieldCondition,
+  FieldDependencyRule,
+  FormField,
+  FormSchema,
+  ServiceVariantToolbarItem,
+} from "./types";
+import { generateId, parseFieldCondition } from "./utils";
+import { detectCircularDependency, getDependencyOrderWarnings } from "./utils/conditionGraph";
 import {
   NTC_SERVICES,
   NTC_GLOBAL_VARIANTS,
@@ -59,6 +73,19 @@ function matchesParentField(pf: FormField, rawTargetId: string | undefined): boo
   return normTarget.length > 0 && normLabel === normTarget;
 }
 
+function parseConditionalAction(val: string): ConditionalAction {
+  if (
+    val === "show" ||
+    val === "hide" ||
+    val === "disable_on_client" ||
+    val === "evaluator_only" ||
+    val === "require_on_client"
+  ) {
+    return val;
+  }
+  return "disable_on_client";
+}
+
 interface ConditionBuilderProps {
   field: FormField;
   form?: FormSchema | null;
@@ -73,8 +100,9 @@ export function ConditionBuilder({
   onUpdateField,
 }: ConditionBuilderProps) {
   const [activeTab, setActiveTab] = useState<
-    "services" | "variants" | "elements" | "applicant" | "field" | null
+    "services" | "variants" | "elements" | "applicant" | "field" | "behavior" | null
   >(null);
+  const [cycleError, setCycleError] = useState<string | null>(null);
   const [showAllServices, setShowAllServices] = useState(false);
   const [showAllVariants, setShowAllVariants] = useState(false);
   const [showAllElements, setShowAllElements] = useState(false);
@@ -94,6 +122,8 @@ export function ConditionBuilder({
   const selectedElements = condition.elements ?? [];
   const selectedApplicantTypes = condition.applicantTypes ?? [];
   const fieldDependencies = condition.fieldDependencies ?? [];
+  const combinator: ConditionCombinator = condition.combinator ?? "AND";
+  const behaviorRules = condition.behaviorRules ?? [];
 
   const hasAnyCondition =
     selectedServices.length > 0 ||
@@ -103,7 +133,8 @@ export function ConditionBuilder({
     selectedApplicationTypes.length > 0 ||
     selectedElements.length > 0 ||
     selectedApplicantTypes.length > 0 ||
-    fieldDependencies.length > 0;
+    fieldDependencies.length > 0 ||
+    behaviorRules.length > 0;
 
   // Catalog data for the current form's associated service (case-insensitive & fuzzy match)
   const currentServiceCatalog = useMemo(() => {
@@ -202,6 +233,15 @@ export function ConditionBuilder({
   }, [form?.fields, field.id]);
 
   const updateCondition = (newCondition: FieldCondition) => {
+    if (form?.fields) {
+      const cycleCheck = detectCircularDependency(form.fields, field.id, newCondition);
+      if (cycleCheck.hasCycle) {
+        setCycleError(`Circular dependency blocked: ${cycleCheck.cyclePath.join(" → ")}`);
+        return;
+      }
+    }
+    setCycleError(null);
+
     const hasRules = Boolean(
       (newCondition.services && newCondition.services.length > 0) ||
       (newCondition.variants && newCondition.variants.length > 0) ||
@@ -209,7 +249,8 @@ export function ConditionBuilder({
       (newCondition.applicationTypes && newCondition.applicationTypes.length > 0) ||
       (newCondition.elements && newCondition.elements.length > 0) ||
       (newCondition.applicantTypes && newCondition.applicantTypes.length > 0) ||
-      (newCondition.fieldDependencies && newCondition.fieldDependencies.length > 0)
+      (newCondition.fieldDependencies && newCondition.fieldDependencies.length > 0) ||
+      (newCondition.behaviorRules && newCondition.behaviorRules.length > 0)
     );
 
     if (!hasRules) {
@@ -283,31 +324,82 @@ export function ConditionBuilder({
     }
   };
 
-  const updateParentFieldDep = (
-    parentFieldId: string,
-    operator: "equals" | "not_equals" | "contains" | "is_not_empty" | "is_empty",
-    value: string
-  ) => {
-    if (!parentFieldId) {
-      updateCondition({
-        ...condition,
-        fieldDependencies: undefined,
-      });
-      return;
-    }
+  const setFieldDependenciesList = (nextDeps: FieldDependencyRule[]) => {
+    const cleaned = nextDeps.filter((d) => d.fieldId.trim().length > 0);
     updateCondition({
       ...condition,
-      fieldDependencies: [
-        {
-          fieldId: parentFieldId,
-          operator,
-          value: operator === "is_not_empty" || operator === "is_empty" ? undefined : value,
-        },
-      ],
+      combinator: cleaned.length > 1 ? combinator : undefined,
+      fieldDependencies: cleaned.length > 0 ? cleaned : undefined,
+    });
+  };
+
+  const handleAddDependencyRow = () => {
+    const firstCandidate = candidateParentFields[0];
+    if (!firstCandidate) return;
+    const defaultVal = firstCandidate.options?.[0]?.value || firstCandidate.options?.[0]?.label || "";
+    setFieldDependenciesList([
+      ...fieldDependencies,
+      { fieldId: firstCandidate.id, operator: "equals", value: defaultVal },
+    ]);
+  };
+
+  const handleUpdateDependencyRow = (idx: number, patch: Partial<FieldDependencyRule>) => {
+    const updated = fieldDependencies.map((dep, i) => {
+      if (i !== idx) return dep;
+      const merged: FieldDependencyRule = { ...dep, ...patch };
+      if (merged.operator === "is_empty" || merged.operator === "is_not_empty") {
+        merged.value = undefined;
+      }
+      return merged;
+    });
+    setFieldDependenciesList(updated);
+  };
+
+  const handleRemoveDependencyRow = (idx: number) => {
+    setFieldDependenciesList(fieldDependencies.filter((_, i) => i !== idx));
+  };
+
+  const handleAddBehaviorRule = () => {
+    const defaultParent = candidateParentFields[0];
+    const newRule: ConditionalBehaviorRule = {
+      id: generateId(),
+      action: "disable_on_client",
+      combinator: "AND",
+      fieldDependencies: defaultParent
+        ? [
+            {
+              fieldId: defaultParent.id,
+              operator: "equals",
+              value: defaultParent.options?.[0]?.value || defaultParent.options?.[0]?.label || "",
+            },
+          ]
+        : undefined,
+      noticeText: "Locked on Client — Editable by NTC Evaluator",
+    };
+    updateCondition({
+      ...condition,
+      behaviorRules: [...behaviorRules, newRule],
+    });
+  };
+
+  const handleUpdateBehaviorRule = (ruleId: string, patch: Partial<ConditionalBehaviorRule>) => {
+    const updated = behaviorRules.map((r) => (r.id === ruleId ? { ...r, ...patch } : r));
+    updateCondition({
+      ...condition,
+      behaviorRules: updated.length > 0 ? updated : undefined,
+    });
+  };
+
+  const handleRemoveBehaviorRule = (ruleId: string) => {
+    const updated = behaviorRules.filter((r) => r.id !== ruleId);
+    updateCondition({
+      ...condition,
+      behaviorRules: updated.length > 0 ? updated : undefined,
     });
   };
 
   const clearAllConditions = () => {
+    setCycleError(null);
     onUpdateField({
       condition: undefined,
       visibilityCondition: undefined,
@@ -315,10 +407,10 @@ export function ConditionBuilder({
     setActiveTab(null);
   };
 
-  const activeParentDep = fieldDependencies[0];
-  const selectedParentField = candidateParentFields.find((f) =>
-    matchesParentField(f, activeParentDep?.fieldId)
-  );
+  const dependencyOrderWarnings = useMemo(() => {
+    if (!form?.fields || fieldDependencies.length === 0) return [];
+    return getDependencyOrderWarnings(form.fields, field.id, fieldDependencies);
+  }, [form?.fields, field.id, fieldDependencies]);
 
   return (
     <div className="space-y-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800">
@@ -403,10 +495,25 @@ export function ConditionBuilder({
             )}
             {fieldDependencies.length > 0 && (
               <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] bg-indigo-100 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
-                Depends on {selectedParentField?.label || "Field"}
+                {fieldDependencies.length === 1
+                  ? `Depends on ${candidateParentFields.find((f) => matchesParentField(f, fieldDependencies[0]?.fieldId))?.label || "Field"}`
+                  : `${fieldDependencies.length} Field Rules (${combinator})`}
+              </span>
+            )}
+            {behaviorRules.length > 0 && (
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] bg-teal-100 dark:bg-teal-900/40 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-800">
+                <ShieldAlert className="w-2.5 h-2.5" />
+                {behaviorRules.length} Conditional Action{behaviorRules.length > 1 ? "s" : ""}
               </span>
             )}
           </div>
+        </div>
+      )}
+
+      {cycleError && (
+        <div className="p-2 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-[10px] font-semibold flex items-start gap-1.5">
+          <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+          <span>{cycleError}</span>
         </div>
       )}
 
@@ -689,7 +796,7 @@ export function ConditionBuilder({
           )}
         </div>
 
-        {/* 5. Parent Field Dependency */}
+        {/* 5. Parent Field Dependencies (Multi-Rule AND/OR) */}
         <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden bg-white dark:bg-slate-900">
           <button
             type="button"
@@ -699,11 +806,11 @@ export function ConditionBuilder({
             <div className="flex items-center gap-1.5 min-w-0">
               <Sliders className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
               <span className="text-[11px] font-semibold text-slate-800 dark:text-slate-200 truncate">
-                Field Dependency (Inter-field Rule)
+                Field Dependencies (Inter-field Rules)
               </span>
               {fieldDependencies.length > 0 && (
                 <span className="text-[9px] font-bold px-1.5 py-0.2 rounded-full bg-indigo-100 dark:bg-indigo-900 text-indigo-700 dark:text-indigo-300 font-mono">
-                  1 Rule
+                  {fieldDependencies.length} {fieldDependencies.length === 1 ? "Rule" : `Rules (${combinator})`}
                 </span>
               )}
             </div>
@@ -715,114 +822,390 @@ export function ConditionBuilder({
           </button>
 
           {activeTab === "field" && (
-            <div className="p-2.5 border-t border-slate-100 dark:border-slate-800 space-y-2">
+            <div className="p-2.5 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
               {candidateParentFields.length === 0 ? (
                 <p className="text-[11px] text-amber-600 dark:text-amber-400">
                   Add at least one other field to your form to create dependencies.
                 </p>
               ) : (
                 <>
-                  <div>
-                    <label className="text-[10px] font-semibold text-slate-500 block mb-1">
-                      Parent Field (Controller)
-                    </label>
-                    <select
-                      value={selectedParentField?.id ?? activeParentDep?.fieldId ?? ""}
-                      onChange={(e) => {
-                        const newPid = e.target.value;
-                        const pField = candidateParentFields.find((f) => f.id === newPid);
-                        const defaultVal =
-                          pField?.options?.[0]?.value || pField?.options?.[0]?.label || "";
-                        updateParentFieldDep(
-                          newPid,
-                          activeParentDep?.operator ?? "equals",
-                          defaultVal
-                        );
-                      }}
-                      className="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
-                    >
-                      <option value="">— Select parent field —</option>
-                      {candidateParentFields.map((pf) => (
-                        <option key={pf.id} value={pf.id}>
-                          {pf.label || "Untitled Field"} ({pf.type})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  {fieldDependencies.length > 1 && (
+                    <div className="flex items-center justify-between p-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+                      <span className="text-[10px] font-semibold text-slate-600 dark:text-slate-300">
+                        Match Mode:
+                      </span>
+                      <div className="flex items-center gap-1">
+                        {(["AND", "OR"] as const).map((mode) => (
+                          <button
+                            key={mode}
+                            type="button"
+                            onClick={() => updateCondition({ ...condition, combinator: mode })}
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold transition-colors ${
+                              combinator === mode
+                                ? "bg-indigo-600 text-white"
+                                : "bg-white dark:bg-slate-900 text-slate-500 border border-slate-200 dark:border-slate-700"
+                            }`}
+                          >
+                            {mode === "AND" ? "ALL (AND)" : "ANY (OR)"}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
-                  {activeParentDep?.fieldId && (
-                    <>
-                      <div>
-                        <label className="text-[10px] font-semibold text-slate-500 block mb-1">
-                          Condition Operator
-                        </label>
+                  {fieldDependencies.map((dep, depIdx) => {
+                    const matchedParent = candidateParentFields.find((f) =>
+                      matchesParentField(f, dep.fieldId)
+                    );
+                    return (
+                      <div
+                        key={`dep-${depIdx}`}
+                        className="p-2 rounded-lg bg-slate-50/70 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 space-y-2"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="text-[10px] font-bold text-slate-500">
+                            {depIdx === 0 ? "When" : combinator} Rule #{depIdx + 1}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveDependencyRow(depIdx)}
+                            className="p-0.5 text-slate-400 hover:text-rose-500 rounded"
+                            title="Remove dependency rule"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+
                         <select
-                          value={activeParentDep?.operator ?? "equals"}
+                          value={matchedParent?.id ?? dep.fieldId}
+                          onChange={(e) => {
+                            const newPid = e.target.value;
+                            const pField = candidateParentFields.find((f) => f.id === newPid);
+                            const defaultVal =
+                              pField?.options?.[0]?.value || pField?.options?.[0]?.label || "";
+                            handleUpdateDependencyRow(depIdx, {
+                              fieldId: newPid,
+                              value:
+                                dep.operator === "is_empty" || dep.operator === "is_not_empty"
+                                  ? undefined
+                                  : defaultVal,
+                            });
+                          }}
+                          className="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                        >
+                          <option value="">— Select parent field —</option>
+                          {candidateParentFields.map((pf) => (
+                            <option key={pf.id} value={pf.id}>
+                              {pf.label || "Untitled Field"} ({pf.type})
+                            </option>
+                          ))}
+                        </select>
+
+                        <select
+                          value={dep.operator}
                           onChange={(e) =>
-                            updateParentFieldDep(
-                              selectedParentField?.id ?? activeParentDep.fieldId,
-                              parseDepOperator(e.target.value),
-                              activeParentDep.value ?? ""
-                            )
+                            handleUpdateDependencyRow(depIdx, {
+                              operator: parseDepOperator(e.target.value),
+                            })
                           }
                           className="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
                         >
                           <option value="equals">Equals (Value matches)</option>
-                          <option value="not_equals">Not Equals (Value does not match)</option>
+                          <option value="not_equals">Not Equals (Does not match)</option>
                           <option value="contains">Contains text</option>
                           <option value="is_not_empty">Has Any Value (Not empty)</option>
                           <option value="is_empty">Is Empty</option>
                         </select>
-                      </div>
 
-                      {activeParentDep.operator !== "is_not_empty" &&
-                        activeParentDep.operator !== "is_empty" && (
-                          <div>
-                            <label className="text-[10px] font-semibold text-slate-500 block mb-1">
-                              Trigger Value
-                            </label>
-                            {selectedParentField &&
-                            selectedParentField.options &&
-                            selectedParentField.options.length > 0 ? (
-                              <select
-                                value={activeParentDep.value ?? ""}
-                                onChange={(e) =>
-                                  updateParentFieldDep(
-                                    selectedParentField?.id ?? activeParentDep.fieldId,
-                                    activeParentDep.operator,
-                                    e.target.value
-                                  )
-                                }
-                                className="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
-                              >
-                                <option value="">— Select trigger choice —</option>
-                                {selectedParentField.options.map((opt) => (
-                                  <option key={opt.id} value={opt.value}>
-                                    {opt.label} ({opt.value})
-                                  </option>
-                                ))}
-                              </select>
-                            ) : (
-                              <input
-                                type="text"
-                                value={activeParentDep.value ?? ""}
-                                onChange={(e) =>
-                                  updateParentFieldDep(
-                                    selectedParentField?.id ?? activeParentDep.fieldId,
-                                    activeParentDep.operator,
-                                    e.target.value
-                                  )
-                                }
-                                placeholder="e.g. Option 1, Yes, Verified..."
-                                className="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
-                              />
-                            )}
-                          </div>
+                        {dep.operator !== "is_not_empty" && dep.operator !== "is_empty" && (
+                          matchedParent?.options && matchedParent.options.length > 0 ? (
+                            <select
+                              value={dep.value ?? ""}
+                              onChange={(e) =>
+                                handleUpdateDependencyRow(depIdx, { value: e.target.value })
+                              }
+                              className="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                            >
+                              <option value="">— Select trigger choice —</option>
+                              {matchedParent.options.map((opt) => (
+                                <option key={opt.id} value={opt.value}>
+                                  {opt.label} ({opt.value})
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <input
+                              type="text"
+                              value={dep.value ?? ""}
+                              onChange={(e) =>
+                                handleUpdateDependencyRow(depIdx, { value: e.target.value })
+                              }
+                              placeholder="e.g. Yes, Renewal, Verified..."
+                              className="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                            />
+                          )
                         )}
-                    </>
+                      </div>
+                    );
+                  })}
+
+                  <button
+                    type="button"
+                    onClick={handleAddDependencyRow}
+                    className="w-full flex items-center justify-center gap-1 py-1.5 px-2.5 rounded-lg border border-dashed border-indigo-300 dark:border-indigo-700 text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/30 transition-colors"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    {fieldDependencies.length === 0 ? "Add Field Dependency" : "Add Another Condition Row"}
+                  </button>
+
+                  {dependencyOrderWarnings.length > 0 && (
+                    <div className="p-2 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 space-y-1">
+                      {dependencyOrderWarnings.map((warn, wIdx) => (
+                        <p key={`order-warn-${wIdx}`} className="text-[10px] text-amber-800 dark:text-amber-300 flex items-start gap-1">
+                          <AlertTriangle className="w-3 h-3 shrink-0 mt-0.5" />
+                          <span>{warn}</span>
+                        </p>
+                      ))}
+                    </div>
                   )}
                 </>
               )}
+            </div>
+          )}
+        </div>
+
+        {/* 6. Conditional Behavior / Role-Lock Actions */}
+        <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden bg-white dark:bg-slate-900">
+          <button
+            type="button"
+            onClick={() => setActiveTab(activeTab === "behavior" ? null : "behavior")}
+            className="w-full flex items-center justify-between p-2 text-left hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
+          >
+            <div className="flex items-center gap-1.5 min-w-0">
+              <ShieldAlert className="w-3.5 h-3.5 text-teal-500 shrink-0" />
+              <span className="text-[11px] font-semibold text-slate-800 dark:text-slate-200 truncate">
+                Conditional Lock / Role Actions
+              </span>
+              {behaviorRules.length > 0 && (
+                <span className="text-[9px] font-bold px-1.5 py-0.2 rounded-full bg-teal-100 dark:bg-teal-900 text-teal-700 dark:text-teal-300 font-mono">
+                  {behaviorRules.length}
+                </span>
+              )}
+            </div>
+            {activeTab === "behavior" ? (
+              <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
+            ) : (
+              <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+            )}
+          </button>
+
+          {activeTab === "behavior" && (
+            <div className="p-2.5 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+              <p className="text-[10px] text-slate-400 leading-snug">
+                Conditionally lock this {field.type === "section-header" ? "section" : "field"} on the Client (while keeping it editable for NTC Evaluators), hide it from Client, or require it dynamically when a variant or parent field matches.
+              </p>
+
+              {behaviorRules.map((rule, rIdx) => {
+                const dep = rule.fieldDependencies?.[0];
+                const matchedParent = candidateParentFields.find((f) =>
+                  matchesParentField(f, dep?.fieldId)
+                );
+                return (
+                  <div
+                    key={rule.id}
+                    className="p-2.5 rounded-lg bg-teal-50/40 dark:bg-teal-950/20 border border-teal-200 dark:border-teal-800/60 space-y-2"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-bold text-teal-800 dark:text-teal-300">
+                        Action Rule #{rIdx + 1}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveBehaviorRule(rule.id)}
+                        className="p-0.5 text-slate-400 hover:text-rose-500 rounded"
+                        title="Delete conditional action"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
+
+                    <div>
+                      <label className="text-[9px] font-semibold text-slate-500 block mb-0.5">
+                        Action When Matched
+                      </label>
+                      <select
+                        value={rule.action}
+                        onChange={(e) =>
+                          handleUpdateBehaviorRule(rule.id, {
+                            action: parseConditionalAction(e.target.value),
+                          })
+                        }
+                        className="w-full px-2 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                      >
+                        <option value="disable_on_client">
+                          Disable on Client (Evaluator Editable)
+                        </option>
+                        <option value="evaluator_only">
+                          Evaluator Only (Hide on Client)
+                        </option>
+                        <option value="require_on_client">
+                          Make Mandatory on Client
+                        </option>
+                        <option value="hide">Hide for Everyone</option>
+                      </select>
+                    </div>
+
+                    {availableVariants.length > 0 && (
+                      <div>
+                        <label className="text-[9px] font-semibold text-slate-500 block mb-0.5">
+                          Trigger Variant (Optional)
+                        </label>
+                        <select
+                          value={rule.variants?.[0] ?? ""}
+                          onChange={(e) =>
+                            handleUpdateBehaviorRule(rule.id, {
+                              variants: e.target.value ? [e.target.value] : undefined,
+                            })
+                          }
+                          className="w-full px-2 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                        >
+                          <option value="">— Any Variant —</option>
+                          {availableVariants.map((v) => (
+                            <option key={v} value={v}>
+                              {v}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
+                    {candidateParentFields.length > 0 && (
+                      <div className="space-y-1.5">
+                        <label className="text-[9px] font-semibold text-slate-500 block">
+                          Trigger Parent Field (Optional)
+                        </label>
+                        <select
+                          value={matchedParent?.id ?? dep?.fieldId ?? ""}
+                          onChange={(e) => {
+                            const newPid = e.target.value;
+                            if (!newPid) {
+                              handleUpdateBehaviorRule(rule.id, { fieldDependencies: undefined });
+                              return;
+                            }
+                            const pf = candidateParentFields.find((f) => f.id === newPid);
+                            const defVal = pf?.options?.[0]?.value || pf?.options?.[0]?.label || "";
+                            handleUpdateBehaviorRule(rule.id, {
+                              fieldDependencies: [
+                                {
+                                  fieldId: newPid,
+                                  operator: dep?.operator ?? "equals",
+                                  value: defVal,
+                                },
+                              ],
+                            });
+                          }}
+                          className="w-full px-2 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                        >
+                          <option value="">— Any Field Value —</option>
+                          {candidateParentFields.map((pf) => (
+                            <option key={pf.id} value={pf.id}>
+                              {pf.label || "Untitled Field"} ({pf.type})
+                            </option>
+                          ))}
+                        </select>
+
+                        {dep?.fieldId && (
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <select
+                              value={dep.operator}
+                              onChange={(e) => {
+                                const nextOp = parseDepOperator(e.target.value);
+                                handleUpdateBehaviorRule(rule.id, {
+                                  fieldDependencies: [
+                                    {
+                                      fieldId: dep.fieldId,
+                                      operator: nextOp,
+                                      value:
+                                        nextOp === "is_empty" || nextOp === "is_not_empty"
+                                          ? undefined
+                                          : dep.value,
+                                    },
+                                  ],
+                                });
+                              }}
+                              className="px-2 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                            >
+                              <option value="equals">Equals</option>
+                              <option value="not_equals">Not Equals</option>
+                              <option value="contains">Contains</option>
+                              <option value="is_not_empty">Not Empty</option>
+                              <option value="is_empty">Is Empty</option>
+                            </select>
+                            {dep.operator !== "is_empty" && dep.operator !== "is_not_empty" && (
+                              matchedParent?.options && matchedParent.options.length > 0 ? (
+                                <select
+                                  value={dep.value ?? ""}
+                                  onChange={(e) =>
+                                    handleUpdateBehaviorRule(rule.id, {
+                                      fieldDependencies: [{ ...dep, value: e.target.value }],
+                                    })
+                                  }
+                                  className="px-2 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                                >
+                                  <option value="">— Choice —</option>
+                                  {matchedParent.options.map((o) => (
+                                    <option key={o.id} value={o.value}>
+                                      {o.label}
+                                    </option>
+                                  ))}
+                                </select>
+                              ) : (
+                                <input
+                                  type="text"
+                                  value={dep.value ?? ""}
+                                  onChange={(e) =>
+                                    handleUpdateBehaviorRule(rule.id, {
+                                      fieldDependencies: [{ ...dep, value: e.target.value }],
+                                    })
+                                  }
+                                  placeholder="Value..."
+                                  className="px-2 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                                />
+                              )
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {rule.action === "disable_on_client" && (
+                      <div>
+                        <label className="text-[9px] font-semibold text-slate-500 block mb-0.5">
+                          Client Lock Notice
+                        </label>
+                        <input
+                          type="text"
+                          value={rule.noticeText ?? ""}
+                          onChange={(e) =>
+                            handleUpdateBehaviorRule(rule.id, { noticeText: e.target.value })
+                          }
+                          placeholder="e.g. To be filled by NTC Evaluator"
+                          className="w-full px-2 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                        />
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+              <button
+                type="button"
+                onClick={handleAddBehaviorRule}
+                className="w-full flex items-center justify-center gap-1 py-1.5 px-2.5 rounded-lg border border-dashed border-teal-400 dark:border-teal-700 text-[11px] font-semibold text-teal-700 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-950/30 transition-colors"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Add Conditional Lock / Role Rule
+              </button>
             </div>
           )}
         </div>

@@ -192,6 +192,9 @@ function FormBuilderContent() {
         onDuplicateField={fieldActions.handleDuplicateField}
         onDeleteField={fieldActions.handleDeleteField}
         onUpdateField={fieldActions.handleUpdateField}
+        onConvertFieldType={fieldActions.handleConvertFieldType}
+        onConvertSectionToRepeater={fieldActions.handleConvertSectionToRepeater}
+        onUnpackRepeater={fieldActions.handleUnpackRepeater}
         onSwitchVersion={(id) => void saveNav.handleSwitchVersion(id, isDirty)}
         onSetActiveCurrent={() => saveNav.handleSetActiveCurrent(isDirty)}
         onDuplicateForm={lifecycle.handleDuplicateForm}

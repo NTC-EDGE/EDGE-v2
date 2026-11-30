@@ -25,6 +25,7 @@ export function CanvasSectionCard({
   onDuplicateField,
   onDeleteField,
   onRequestDeleteSection,
+  onConvertSectionToRepeater,
   onFieldDragStart,
   onFieldDragOver,
   onFieldDrop,
@@ -48,6 +49,7 @@ export function CanvasSectionCard({
     childCount: number;
     contractRequired?: boolean;
   }) => void;
+  onConvertSectionToRepeater?: (sectionHeaderId: string) => void;
   onFieldDragStart: (e: React.DragEvent<HTMLDivElement>, fieldId: string) => void;
   onFieldDragOver: (e: React.DragEvent<HTMLDivElement>, index: number) => void;
   onFieldDrop: (e: React.DragEvent<HTMLDivElement>, toIndex: number) => void;
@@ -98,6 +100,7 @@ export function CanvasSectionCard({
           onDuplicateField={onDuplicateField}
           onRequestDeleteSection={onRequestDeleteSection}
           onLockedDeleteSection={onDeleteField}
+          onConvertSectionToRepeater={onConvertSectionToRepeater}
           onFieldDragStart={onFieldDragStart}
         />
 

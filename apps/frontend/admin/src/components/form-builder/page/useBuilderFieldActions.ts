@@ -2,6 +2,11 @@ import { useCallback, MutableRefObject } from "react";
 import { FormSchema, FormField, FieldType, ServiceVariantToolbarItem } from "../types";
 import { createDefaultField, isFormSchema } from "../utils/fieldDefaults";
 import { reorderFieldsWithSections, duplicateFieldWithSection } from "../utils/fieldOperations";
+import {
+  convertFieldType,
+  convertSectionToRepeater,
+  unpackRepeaterToSectionFields,
+} from "../utils/fieldConversions";
 import { convertBackendFormToSchema } from "../utils/schemaFromBackend";
 import {
   deleteFieldWithSection,
@@ -615,6 +620,86 @@ export function useBuilderFieldActions(params: {
     }
   }, [originalFormRef, selectedVariant, setActiveForm, setMasterBaseForm, setSelectedFieldId, setIsDirty, setToast]);
 
+  const handleConvertFieldType = useCallback(
+    (fieldId: string, targetType: FieldType, sourceColumnIndex?: number) => {
+      if (!activeForm) return;
+      const result = convertFieldType(activeForm.fields, fieldId, targetType, { sourceColumnIndex });
+      if (result.fields === activeForm.fields) return;
+      const nextForm: FormSchema = {
+        ...activeForm,
+        fields: result.fields,
+        updatedAt: new Date().toISOString(),
+      };
+      setActiveForm(nextForm);
+      if (!isDedicatedVariantLoaded && (!selectedVariant || selectedVariant === "ALL")) {
+        setMasterBaseForm?.(nextForm);
+      }
+      setSelectedFieldId(result.newFieldId);
+      setIsDirty(true);
+      setToast({
+        message: result.mintedFreshId
+          ? `Converted field to "${targetType}" with a fresh Field ID to protect historical submissions.`
+          : `Converted field type to "${targetType}".`,
+        type: "success",
+      });
+    },
+    [activeForm, isDedicatedVariantLoaded, selectedVariant, setActiveForm, setMasterBaseForm, setSelectedFieldId, setIsDirty, setToast]
+  );
+
+  const handleConvertSectionToRepeater = useCallback(
+    (sectionHeaderId: string) => {
+      if (!activeForm) return;
+      const result = convertSectionToRepeater(activeForm.fields, sectionHeaderId);
+      if (!result) {
+        setToast({
+          message: "This section has no convertible normal fields to turn into a repeater.",
+          type: "info",
+        });
+        return;
+      }
+      const nextForm: FormSchema = {
+        ...activeForm,
+        fields: result.fields,
+        updatedAt: new Date().toISOString(),
+      };
+      setActiveForm(nextForm);
+      if (!isDedicatedVariantLoaded && (!selectedVariant || selectedVariant === "ALL")) {
+        setMasterBaseForm?.(nextForm);
+      }
+      setSelectedFieldId(result.repeaterFieldId);
+      setIsDirty(true);
+      setToast({
+        message: `Converted section into a Repeater Table with ${result.columnsCreated} column${result.columnsCreated === 1 ? "" : "s"}.`,
+        type: "success",
+      });
+    },
+    [activeForm, isDedicatedVariantLoaded, selectedVariant, setActiveForm, setMasterBaseForm, setSelectedFieldId, setIsDirty, setToast]
+  );
+
+  const handleUnpackRepeater = useCallback(
+    (repeaterFieldId: string) => {
+      if (!activeForm) return;
+      const result = unpackRepeaterToSectionFields(activeForm.fields, repeaterFieldId);
+      if (!result) return;
+      const nextForm: FormSchema = {
+        ...activeForm,
+        fields: result.fields,
+        updatedAt: new Date().toISOString(),
+      };
+      setActiveForm(nextForm);
+      if (!isDedicatedVariantLoaded && (!selectedVariant || selectedVariant === "ALL")) {
+        setMasterBaseForm?.(nextForm);
+      }
+      setSelectedFieldId(result.firstFieldId);
+      setIsDirty(true);
+      setToast({
+        message: `Unpacked repeater into ${result.fieldsCreated} normal field${result.fieldsCreated === 1 ? "" : "s"}.`,
+        type: "success",
+      });
+    },
+    [activeForm, isDedicatedVariantLoaded, selectedVariant, setActiveForm, setMasterBaseForm, setSelectedFieldId, setIsDirty, setToast]
+  );
+
   return {
     executeSelectVariant,
     handleSelectVariant,
@@ -627,6 +712,9 @@ export function useBuilderFieldActions(params: {
     handleDuplicateField,
     handleDeleteField,
     handleUpdateField,
+    handleConvertFieldType,
+    handleConvertSectionToRepeater,
+    handleUnpackRepeater,
     handleResetChanges,
   };
 }

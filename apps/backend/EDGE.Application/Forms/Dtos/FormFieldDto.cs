@@ -86,6 +86,10 @@ public class FormFieldDto
                         {
                             label = lblEl.GetString()!;
                         }
+                        if (ov.TryGetProperty("type", out var typeEl) && typeEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(typeEl.GetString()))
+                        {
+                            type = typeEl.GetString()!;
+                        }
                         if (ov.TryGetProperty("required", out var reqEl) && (reqEl.ValueKind == JsonValueKind.True || reqEl.ValueKind == JsonValueKind.False))
                         {
                             isRequired = reqEl.GetBoolean();
@@ -100,6 +104,26 @@ public class FormFieldDto
                                 updatedNode["helpText"] = htEl.GetString();
                             if (ov.TryGetProperty("options", out var optEl) && optEl.ValueKind == JsonValueKind.Array)
                                 updatedNode["options"] = JsonNode.Parse(optEl.GetRawText());
+                            if (ov.TryGetProperty("accessPolicy", out var apEl) && apEl.ValueKind == JsonValueKind.Object)
+                                updatedNode["accessPolicy"] = JsonNode.Parse(apEl.GetRawText());
+                            if (ov.TryGetProperty("repeaterColumns", out var rcEl) && rcEl.ValueKind == JsonValueKind.Array)
+                                updatedNode["repeaterColumns"] = JsonNode.Parse(rcEl.GetRawText());
+                            if (ov.TryGetProperty("addButtonLabel", out var ablEl) && ablEl.ValueKind == JsonValueKind.String)
+                                updatedNode["addButtonLabel"] = ablEl.GetString();
+                            if (ov.TryGetProperty("minRows", out var minR) && minR.ValueKind == JsonValueKind.Number)
+                                updatedNode["minRows"] = minR.GetInt32();
+                            if (ov.TryGetProperty("maxRows", out var maxR) && maxR.ValueKind == JsonValueKind.Number)
+                                updatedNode["maxRows"] = maxR.GetInt32();
+                            if (ov.TryGetProperty("minLength", out var minL) && minL.ValueKind == JsonValueKind.Number)
+                                updatedNode["minLength"] = minL.GetInt32();
+                            if (ov.TryGetProperty("maxLength", out var maxL) && maxL.ValueKind == JsonValueKind.Number)
+                                updatedNode["maxLength"] = maxL.GetInt32();
+                            if (ov.TryGetProperty("min", out var minV) && minV.ValueKind == JsonValueKind.Number)
+                                updatedNode["min"] = minV.GetDouble();
+                            if (ov.TryGetProperty("max", out var maxV) && maxV.ValueKind == JsonValueKind.Number)
+                                updatedNode["max"] = maxV.GetDouble();
+                            if (ov.TryGetProperty("pattern", out var patEl) && patEl.ValueKind == JsonValueKind.String)
+                                updatedNode["pattern"] = patEl.GetString();
                             updatedNode.Remove("variantOverrides");
                             updatedNode.Remove("sectionVariantTitles");
                             validationRules = updatedNode.ToJsonString();

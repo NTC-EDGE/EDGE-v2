@@ -46,8 +46,14 @@ export function FormRepeaterTable({
   parentMakeTypeModel,
   showCallSign = false,
   hideAddButton = false,
+  disabled = false,
+  disabledNotice,
+  actorRole = "client",
 }: FormRepeaterTableProps) {
-  const resolvedColumns = resolveRepeaterColumns(fieldKey, label, columns);
+  const allResolvedColumns = resolveRepeaterColumns(fieldKey, label, columns);
+  const resolvedColumns = allResolvedColumns.filter(
+    (col) => !(actorRole === "client" && col.accessPolicy?.mode === "evaluator_only")
+  );
   const {
     rows,
     handleCellChange,
@@ -92,12 +98,26 @@ export function FormRepeaterTable({
             <Icon name="layers" size={14} color="#0F2C59" />
           </View>
           <Text style={styles.mainLabel}>{label}</Text>
-          {isRequired && <Text style={styles.requiredAsterisk}>*</Text>}
+          {isRequired && !disabled && <Text style={styles.requiredAsterisk}>*</Text>}
         </View>
-        <Text style={styles.rowCountBadge}>
-          {rows.length} {rows.length === 1 ? rowUnit : rowUnitPlural}
-        </Text>
+        {disabled ? (
+          <View style={{ backgroundColor: "#EFF6FF", borderWidth: 1, borderColor: "#BFDBFE", borderRadius: 6, paddingHorizontal: 8, paddingVertical: 2 }}>
+            <Text style={{ fontSize: 10.5, fontWeight: "700", color: "#1D4ED8" }}>
+              OFFICIAL NTC USE · LOCKED
+            </Text>
+          </View>
+        ) : (
+          <Text style={styles.rowCountBadge}>
+            {rows.length} {rows.length === 1 ? rowUnit : rowUnitPlural}
+          </Text>
+        )}
       </View>
+
+      {disabled && disabledNotice ? (
+        <Text style={[styles.instructionText, { color: "#1D4ED8", fontStyle: "italic" }]}>
+          {disabledNotice}
+        </Text>
+      ) : null}
 
       {instruction && instruction.length > 0 && (
         <Text style={styles.instructionText}>{instruction}</Text>
@@ -115,6 +135,8 @@ export function FormRepeaterTable({
             isEquipmentsTable={isEquipmentsTable}
             resolvedColumns={resolvedColumns}
             showCallSign={showCallSign}
+            disabled={disabled}
+            actorRole={actorRole}
             onRemoveRow={handleRemoveRow}
             onCellChange={handleCellChange}
             onEquipmentUnitChange={handleEquipmentUnitChange}
@@ -127,7 +149,7 @@ export function FormRepeaterTable({
         ))}
       </View>
 
-      {!shouldHideAddButton && rows.length < maxRows && (
+      {!disabled && !shouldHideAddButton && rows.length < maxRows && (
         <TouchableOpacity
           onPress={handleAddRow}
           style={styles.addButton}

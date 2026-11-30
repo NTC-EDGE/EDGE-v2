@@ -116,6 +116,8 @@ public class DuplicateFormCommandHandler : IRequestHandler<DuplicateFormCommand,
                 Title = s.Title,
                 Required = true,
                 OrderIndex = s.OrderIndex,
+                VisibilityCondition = FormSectionDto.ExtractSectionVisibilityCondition(s),
+                MetadataJson = FormSectionDto.ExtractEffectiveMetadataJson(s),
                 Fields = s.SectionFields.Select(sf => new FormFieldDto
                 {
                     FieldId = sf.FieldId,

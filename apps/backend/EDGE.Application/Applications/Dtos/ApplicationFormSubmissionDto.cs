@@ -28,6 +28,7 @@ public class ApplicationFormSectionDto
     public bool Required { get; set; }
     public int OrderIndex { get; set; }
     public string? VisibilityCondition { get; set; }
+    public string? MetadataJson { get; set; }
     public List<ApplicationFormFieldValueDto> Fields { get; set; } = new();
 }
 

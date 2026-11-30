@@ -452,16 +452,12 @@ public class FormRepository : IFormRepository
                     if (!string.IsNullOrEmpty(normLbl))
                     {
                         var lKey = $"{normLbl}::{normType}";
+                        // If a legacy non-canonical duplicate exists alongside the canonical seeded fd000000-... field,
+                        // prefer the canonical seeded field; otherwise preserve distinct admin-created FieldIds even when labels match!
                         if (!isCanonicalFieldId && canonicalLabelMap.TryGetValue(lKey, out var canonicalSf))
                         {
                             sf = canonicalSf;
                             isCanonicalFieldId = true;
-                        }
-                        // Two distinct canonical fd000000-... fields (e.g. targetPermitType and targetCertificateType in NTC_1_21)
-                        // are distinct pool fields even if they share a short display label ("Type").
-                        if (!isCanonicalFieldId && !seenLabelTypes.Add(lKey))
-                        {
-                            continue;
                         }
                         seenLabelTypes.Add(lKey);
                     }
@@ -504,24 +500,20 @@ public class FormRepository : IFormRepository
 
         foreach (var sec in form.Sections.Where(s => !s.IsDeleted).OrderBy(s => s.OrderIndex))
         {
-            var secVis = FormSectionDto.ExtractSectionVisibilityCondition(sec.SectionFields);
+            var secVis = FormSectionDto.ExtractSectionVisibilityCondition(sec);
             if (!IsConditionApplicableToVariant(secVis, variant))
             {
                 continue;
             }
 
+            var resolvedSecTitle = FormSectionDto.ResolveTitle(sec, variant);
+            if (!string.IsNullOrWhiteSpace(resolvedSecTitle))
+            {
+                sec.Title = resolvedSecTitle;
+            }
+
             if (sec.SectionFields != null)
             {
-                // Apply sectionVariantTitles if configured on any field in section
-                foreach (var sf in sec.SectionFields)
-                {
-                    var customSecTitle = TryExtractVariantSectionTitle(sf.Field?.ValidationRules, variant);
-                    if (!string.IsNullOrWhiteSpace(customSecTitle))
-                    {
-                        sec.Title = customSecTitle!;
-                        break;
-                    }
-                }
 
                 var rawCount = sec.SectionFields.Count;
                 var applicableSfs = sec.SectionFields
@@ -615,6 +607,9 @@ public class FormRepository : IFormRepository
                 var projectedLabel = ov.TryGetProperty("label", out var lblEl) && lblEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(lblEl.GetString())
                     ? lblEl.GetString()!
                     : sf.Field.Label;
+                var projectedType = ov.TryGetProperty("type", out var typeEl) && typeEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(typeEl.GetString())
+                    ? typeEl.GetString()!
+                    : sf.Field.FieldType;
 
                 var updatedNode = JsonNode.Parse(trimmed) as JsonObject;
                 if (updatedNode != null)
@@ -625,13 +620,33 @@ public class FormRepository : IFormRepository
                         updatedNode["helpText"] = htEl.GetString();
                     if (ov.TryGetProperty("options", out var optEl) && optEl.ValueKind == JsonValueKind.Array)
                         updatedNode["options"] = JsonNode.Parse(optEl.GetRawText());
+                    if (ov.TryGetProperty("accessPolicy", out var apEl) && apEl.ValueKind == JsonValueKind.Object)
+                        updatedNode["accessPolicy"] = JsonNode.Parse(apEl.GetRawText());
+                    if (ov.TryGetProperty("repeaterColumns", out var rcEl) && rcEl.ValueKind == JsonValueKind.Array)
+                        updatedNode["repeaterColumns"] = JsonNode.Parse(rcEl.GetRawText());
+                    if (ov.TryGetProperty("addButtonLabel", out var ablEl) && ablEl.ValueKind == JsonValueKind.String)
+                        updatedNode["addButtonLabel"] = ablEl.GetString();
+                    if (ov.TryGetProperty("minRows", out var minR) && minR.ValueKind == JsonValueKind.Number)
+                        updatedNode["minRows"] = minR.GetInt32();
+                    if (ov.TryGetProperty("maxRows", out var maxR) && maxR.ValueKind == JsonValueKind.Number)
+                        updatedNode["maxRows"] = maxR.GetInt32();
+                    if (ov.TryGetProperty("minLength", out var minL) && minL.ValueKind == JsonValueKind.Number)
+                        updatedNode["minLength"] = minL.GetInt32();
+                    if (ov.TryGetProperty("maxLength", out var maxL) && maxL.ValueKind == JsonValueKind.Number)
+                        updatedNode["maxLength"] = maxL.GetInt32();
+                    if (ov.TryGetProperty("min", out var minV) && minV.ValueKind == JsonValueKind.Number)
+                        updatedNode["min"] = minV.GetDouble();
+                    if (ov.TryGetProperty("max", out var maxV) && maxV.ValueKind == JsonValueKind.Number)
+                        updatedNode["max"] = maxV.GetDouble();
+                    if (ov.TryGetProperty("pattern", out var patEl) && patEl.ValueKind == JsonValueKind.String)
+                        updatedNode["pattern"] = patEl.GetString();
                 }
 
                 sf.Field = new Field
                 {
                     Id = sf.Field.Id,
                     Label = projectedLabel,
-                    FieldType = sf.Field.FieldType,
+                    FieldType = projectedType,
                     ValidationRules = updatedNode != null ? updatedNode.ToJsonString() : sf.Field.ValidationRules,
                     IsOtherEnabled = sf.Field.IsOtherEnabled,
                     SyncBackOnSubmit = sf.Field.SyncBackOnSubmit
@@ -700,6 +715,7 @@ public class FormRepository : IFormRepository
                         Key = secKey,
                         Title = vSec.Title,
                         OrderIndex = ++maxSecOrder,
+                        MetadataJson = vSec.MetadataJson,
                         SectionFields = new List<SectionField>()
                     };
                     baseForm.Sections.Add(targetSec);
@@ -1722,12 +1738,15 @@ public class FormRepository : IFormRepository
                 }
             }
 
+            var normalizedSecMeta = FormSectionDto.BuildNormalizedMetadataJson(secDto.MetadataJson, secDto.VisibilityCondition);
+
             if (existingSec != null)
             {
                 usedExistingSectionIds.Add(existingSec.Id);
                 existingSec.Key = uniqueKey;
                 existingSec.Title = string.IsNullOrWhiteSpace(secDto.Title) ? $"Section {secIndex + 1}" : secDto.Title.Trim();
                 existingSec.OrderIndex = secIndex;
+                existingSec.MetadataJson = normalizedSecMeta;
                 existingSec.IsDeleted = false;
                 existingSec.LastModifiedAt = DateTime.UtcNow;
                 targetSections.Add(existingSec);
@@ -1741,6 +1760,7 @@ public class FormRepository : IFormRepository
                     Key = uniqueKey,
                     Title = string.IsNullOrWhiteSpace(secDto.Title) ? $"Section {secIndex + 1}" : secDto.Title.Trim(),
                     OrderIndex = secIndex,
+                    MetadataJson = normalizedSecMeta,
                     IsDeleted = false,
                     CreatedAt = DateTime.UtcNow,
                     LastModifiedAt = DateTime.UtcNow
@@ -1798,22 +1818,11 @@ public class FormRepository : IFormRepository
 
             int fIdx = 0;
             var seenFieldIdsInSec = new HashSet<Guid>();
-            var seenLabelTypesInSec = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var fDto in secDto.Fields ?? new List<FormFieldDto>())
             {
                 if (fDto.FieldId == Guid.Empty || !seenFieldIdsInSec.Add(fDto.FieldId))
                 {
                     continue;
-                }
-
-                if (!string.Equals(fDto.Type, "divider", StringComparison.OrdinalIgnoreCase))
-                {
-                    var normLbl = NormalizeAlphaNum(fDto.Label);
-                    var normType = (fDto.Type ?? "text").Trim().ToLowerInvariant();
-                    if (!string.IsNullOrEmpty(normLbl) && !seenLabelTypesInSec.Add($"{normLbl}::{normType}"))
-                    {
-                        continue;
-                    }
                 }
 
                 newSectionFields.Add(new SectionField
@@ -2012,6 +2021,7 @@ public class FormRepository : IFormRepository
                     Key = secKey,
                     Title = vSec.Title,
                     OrderIndex = insertAt,
+                    MetadataJson = vSec.MetadataJson,
                     IsDeleted = false,
                     CreatedAt = DateTime.UtcNow,
                     LastModifiedAt = DateTime.UtcNow,
@@ -2268,6 +2278,7 @@ public class FormRepository : IFormRepository
                         Required = true,
                         OrderIndex = sOrder++,
                         VisibilityCondition = secVis,
+                        MetadataJson = FormSectionDto.ExtractEffectiveMetadataJson(bSec),
                         Fields = applicableFields
                     });
                 }
@@ -2297,6 +2308,7 @@ public class FormRepository : IFormRepository
                     Key = pSec.Key,
                     Title = pSec.Title,
                     OrderIndex = pSec.OrderIndex,
+                    MetadataJson = FormSectionDto.BuildNormalizedMetadataJson(pSec.MetadataJson, pSec.VisibilityCondition),
                     IsDeleted = false,
                     CreatedAt = DateTime.UtcNow,
                     LastModifiedAt = DateTime.UtcNow
@@ -2535,6 +2547,17 @@ public class FormRepository : IFormRepository
             entry.Remove("label");
         }
 
+        var dtoType = (variantDto.Type ?? string.Empty).Trim();
+        var baseType = (baseField.FieldType ?? string.Empty).Trim();
+        if (!string.IsNullOrEmpty(dtoType) && !string.Equals(dtoType, baseType, StringComparison.OrdinalIgnoreCase))
+        {
+            entry["type"] = dtoType;
+        }
+        else
+        {
+            entry.Remove("type");
+        }
+
         if (incomingObj != null)
         {
             var incPh = incomingObj["placeholder"]?.GetValue<string>();
@@ -2558,6 +2581,23 @@ public class FormRepository : IFormRepository
                 if (!string.Equals(baseOptsRaw, incOptsRaw, StringComparison.Ordinal))
                 {
                     entry["options"] = JsonNode.Parse(incOptsRaw);
+                }
+            }
+
+            foreach (var jsonProp in new[] { "accessPolicy", "repeaterColumns", "addButtonLabel", "minRows", "maxRows", "minLength", "maxLength", "min", "max", "pattern" })
+            {
+                var incNode = incomingObj[jsonProp];
+                var baseNode = baseObj[jsonProp];
+                var incRaw = incNode?.ToJsonString() ?? string.Empty;
+                var baseRaw = baseNode?.ToJsonString() ?? string.Empty;
+                if (!string.Equals(incRaw, baseRaw, StringComparison.Ordinal))
+                {
+                    if (incNode != null) entry[jsonProp] = JsonNode.Parse(incRaw);
+                    else entry.Remove(jsonProp);
+                }
+                else
+                {
+                    entry.Remove(jsonProp);
                 }
             }
         }

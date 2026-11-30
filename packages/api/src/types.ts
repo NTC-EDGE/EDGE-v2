@@ -1538,6 +1538,8 @@ export interface FormSectionDto {
   title: string;
   required: boolean;
   orderIndex: number;
+  visibilityCondition?: string | null;
+  metadataJson?: string | null;
   fields: FormFieldDto[];
 }
 
@@ -1566,6 +1568,8 @@ export interface ApplicationFormSectionDto {
   title: string;
   required: boolean;
   orderIndex: number;
+  visibilityCondition?: string | null;
+  metadataJson?: string | null;
   fields: ApplicationFormFieldValueDto[];
 }
 

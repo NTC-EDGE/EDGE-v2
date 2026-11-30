@@ -12,6 +12,81 @@ import {
 import { useTheme, COLORS, SPACING, RADIUS, TYPOGRAPHY, Icon, toast, DatePickerInput } from "@edge/ui";
 import { applicationService, useGeographicLocations } from "@edge/api";
 import { LocationSuggestionInput } from "./LocationSuggestionInput";
+import { EvaluatorRepeaterEditor } from "./EvaluatorRepeaterEditor";
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+interface ParsedAccessPolicy {
+  mode: "client_editable" | "client_readonly" | "evaluator_only" | "readonly_all";
+  clientDisabledNotice?: string;
+  requiredForEvaluator?: boolean;
+}
+
+function parseJsonObj(raw?: string | null): Record<string, unknown> | null {
+  if (!raw || typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("{")) return null;
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    return isRecord(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function parseAccessPolicy(raw: unknown): ParsedAccessPolicy | undefined {
+  if (!isRecord(raw)) return undefined;
+  const rawMode = typeof raw["mode"] === "string" ? raw["mode"].trim().toLowerCase() : "";
+  if (
+    rawMode !== "client_editable" &&
+    rawMode !== "client_readonly" &&
+    rawMode !== "evaluator_only" &&
+    rawMode !== "readonly_all"
+  ) {
+    return undefined;
+  }
+  return {
+    mode: rawMode,
+    clientDisabledNotice:
+      typeof raw["clientDisabledNotice"] === "string" ? raw["clientDisabledNotice"] : undefined,
+    requiredForEvaluator:
+      typeof raw["requiredForEvaluator"] === "boolean" ? raw["requiredForEvaluator"] : undefined,
+  };
+}
+
+function extractFieldOptionsFromRules(validationRules?: string | null): Array<{ label: string; value: string }> {
+  const obj = parseJsonObj(validationRules);
+  if (!obj || !Array.isArray(obj["options"])) return [];
+  const opts: Array<{ label: string; value: string }> = [];
+  for (const item of obj["options"]) {
+    if (typeof item === "string" && item.trim().length > 0) {
+      opts.push({ label: item.trim(), value: item.trim() });
+    } else if (isRecord(item)) {
+      const lbl = typeof item["label"] === "string" ? item["label"] : typeof item["value"] === "string" ? item["value"] : "";
+      const val = typeof item["value"] === "string" ? item["value"] : lbl;
+      if (lbl.length > 0 || val.length > 0) {
+        opts.push({ label: lbl || val, value: val || lbl });
+      }
+    }
+  }
+  return opts;
+}
+
+function isRepeaterFormField(field: EditFormFieldItem): boolean {
+  const fType = (field.fieldType || "").toLowerCase().trim();
+  if (fType === "repeater" || fType === "table" || fType === "array") return true;
+  const obj = parseJsonObj(field.validationRules);
+  if (obj && (Array.isArray(obj["repeaterColumns"]) || Array.isArray(obj["columns"]))) {
+    return true;
+  }
+  const trimmedVal = (field.value || "").trim();
+  if (trimmedVal.startsWith("[{") && trimmedVal.endsWith("}]")) {
+    return true;
+  }
+  return false;
+}
 
 function extractError(err: unknown): string {
   if (typeof err === "object" && err !== null && Reflect.has(err, "message")) {
@@ -25,6 +100,10 @@ interface EditFormFieldItem {
   fieldId: string;
   fieldLabel: string;
   fieldType?: string;
+  validationRules?: string | null;
+  visibilityCondition?: string | null;
+  isRequired?: boolean;
+  accessPolicy?: ParsedAccessPolicy;
   value: string;
 }
 
@@ -81,6 +160,7 @@ interface EditFormSectionItem {
   id?: string;
   title?: string;
   description?: string;
+  accessPolicy?: ParsedAccessPolicy;
   fields: EditFormFieldItem[];
 }
 
@@ -95,11 +175,16 @@ interface EditFormValuesModalProps {
     id?: string;
     title?: string;
     description?: string;
+    metadataJson?: string | null;
+    visibilityCondition?: string | null;
     fields: Array<{
       fieldId?: string;
       id?: string;
       label?: string;
       type?: string;
+      isRequired?: boolean;
+      validationRules?: string | null;
+      visibilityCondition?: string | null;
       value?: string | null;
     }>;
   }>;
@@ -160,20 +245,35 @@ export function EditFormValuesModal({
   // Build display sections
   const displaySections: EditFormSectionItem[] = React.useMemo(() => {
     if (formSections && formSections.length > 0) {
-      return formSections.map((sec, idx) => ({
-        id: sec.id || `sec-${idx}`,
-        title: sec.title || `Section ${idx + 1}`,
-        description: sec.description,
-        fields: sec.fields.map((f, fIdx) => {
-          const fid = f.fieldId || f.id || `field-${idx}-${fIdx}`;
-          return {
-            fieldId: fid,
-            fieldLabel: f.label || "Field",
-            fieldType: f.type,
-            value: editedValues[fid] ?? f.value ?? "",
-          };
-        }),
-      }));
+      return formSections.map((sec, idx) => {
+        const secMeta = parseJsonObj(sec.metadataJson);
+        const firstRules = parseJsonObj(sec.fields?.[0]?.validationRules);
+        const secPolicy =
+          parseAccessPolicy(secMeta?.["accessPolicy"]) ??
+          parseAccessPolicy(firstRules?.["sectionAccessPolicy"]);
+
+        return {
+          id: sec.id || `sec-${idx}`,
+          title: sec.title || `Section ${idx + 1}`,
+          description: sec.description,
+          accessPolicy: secPolicy,
+          fields: sec.fields.map((f, fIdx) => {
+            const fid = f.fieldId || f.id || `field-${idx}-${fIdx}`;
+            const rulesObj = parseJsonObj(f.validationRules);
+            const fieldPolicy = parseAccessPolicy(rulesObj?.["accessPolicy"]) ?? secPolicy;
+            return {
+              fieldId: fid,
+              fieldLabel: f.label || "Field",
+              fieldType: f.type,
+              validationRules: f.validationRules,
+              visibilityCondition: f.visibilityCondition,
+              isRequired: f.isRequired,
+              accessPolicy: fieldPolicy,
+              value: editedValues[fid] ?? f.value ?? "",
+            };
+          }),
+        };
+      });
     }
 
     // Fallback if no schema sections: group all flatFormValues
@@ -371,14 +471,26 @@ export function EditFormValuesModal({
           >
             {displaySections.map((sec, secIdx) => (
               <View key={sec.id || `sec-${secIdx}`} style={modalStyles.sectionBlock}>
-                <Text
-                  style={[
-                    modalStyles.sectionHeader,
-                    { color: isDark ? colors.brand[400] : colors.brand[700] },
-                  ]}
-                >
-                  {sec.title}
-                </Text>
+                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 6 }}>
+                  <Text
+                    style={[
+                      modalStyles.sectionHeader,
+                      { color: isDark ? colors.brand[400] : colors.brand[700] },
+                    ]}
+                  >
+                    {sec.title}
+                  </Text>
+                  {sec.accessPolicy?.mode === "evaluator_only" && (
+                    <View style={{ backgroundColor: "#F3E8FF", borderColor: "#D8B4FE", borderWidth: 1, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 2 }}>
+                      <Text style={{ fontSize: 10, fontWeight: "700", color: "#6B21A8" }}>EVALUATOR ONLY SECTION</Text>
+                    </View>
+                  )}
+                  {sec.accessPolicy?.mode === "client_readonly" && (
+                    <View style={{ backgroundColor: "#EFF6FF", borderColor: "#BFDBFE", borderWidth: 1, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 2 }}>
+                      <Text style={{ fontSize: 10, fontWeight: "700", color: "#1D4ED8" }}>OFFICIAL USE · EVALUATOR EDITABLE</Text>
+                    </View>
+                  )}
+                </View>
                 {sec.description ? (
                   <Text
                     style={[
@@ -393,9 +505,26 @@ export function EditFormValuesModal({
                 <View style={{ gap: 12, marginTop: 8 }}>
                   {sec.fields.map((f, fIdx) => {
                     const currentVal = editedValues[f.fieldId] ?? f.value ?? "";
-                    const locationKind = getLocationFieldKind(f);
-                    const isDate = !locationKind && isDateFormField({ ...f, value: currentVal });
-                    const isLongText = !locationKind && !isDate && (currentVal.length > 50 || currentVal.includes("\n"));
+                    const fTypeLower = (f.fieldType || "").toLowerCase().trim();
+                    const isRepeater = isRepeaterFormField({ ...f, value: currentVal });
+                    const isReadOnlyAll = f.accessPolicy?.mode === "readonly_all";
+                    const isEvalManaged =
+                      f.accessPolicy?.mode === "client_readonly" ||
+                      f.accessPolicy?.mode === "evaluator_only";
+                    const isEvalActionNeeded =
+                      Boolean(f.accessPolicy?.requiredForEvaluator) && currentVal.trim().length === 0;
+                    const choiceOptions = !isRepeater ? extractFieldOptionsFromRules(f.validationRules) : [];
+                    const isSingleChoice =
+                      (fTypeLower === "select" || fTypeLower === "dropdown" || fTypeLower === "radio") &&
+                      choiceOptions.length > 0;
+                    const isMultiCheckbox = fTypeLower === "checkbox" && choiceOptions.length > 0;
+                    const locationKind = !isRepeater && !isSingleChoice && !isMultiCheckbox ? getLocationFieldKind(f) : null;
+                    const isDate = !isRepeater && !isSingleChoice && !isMultiCheckbox && !locationKind && isDateFormField({ ...f, value: currentVal });
+                    const isLongText =
+                      !isRepeater &&
+                      !locationKind &&
+                      !isDate &&
+                      (fTypeLower === "textarea" || currentVal.length > 50 || currentVal.includes("\n"));
 
                     return (
                       <View
@@ -405,15 +534,108 @@ export function EditFormValuesModal({
                           locationKind ? { zIndex: 100 - fIdx } : undefined,
                         ]}
                       >
-                        <Text
-                          style={[
-                            modalStyles.fieldLabel,
-                            { color: isDark ? colors.neutral[300] : colors.neutral[700] },
-                          ]}
-                        >
-                          {f.fieldLabel}
-                        </Text>
-                        {locationKind === "province" ? (
+                        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 6 }}>
+                          <Text
+                            style={[
+                              modalStyles.fieldLabel,
+                              { color: isDark ? colors.neutral[300] : colors.neutral[700] },
+                            ]}
+                          >
+                            {f.fieldLabel}
+                            {f.accessPolicy?.requiredForEvaluator ? " *" : ""}
+                          </Text>
+                          <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                            {f.accessPolicy?.mode === "evaluator_only" && (
+                              <View style={{ backgroundColor: "#F3E8FF", borderColor: "#D8B4FE", borderWidth: 1, borderRadius: 4, paddingHorizontal: 6, paddingVertical: 1 }}>
+                                <Text style={{ fontSize: 9.5, fontWeight: "700", color: "#6B21A8" }}>Evaluator Only</Text>
+                              </View>
+                            )}
+                            {f.accessPolicy?.mode === "client_readonly" && (
+                              <View style={{ backgroundColor: "#EFF6FF", borderColor: "#BFDBFE", borderWidth: 1, borderRadius: 4, paddingHorizontal: 6, paddingVertical: 1 }}>
+                                <Text style={{ fontSize: 9.5, fontWeight: "700", color: "#1D4ED8" }}>Client Locked · Evaluator</Text>
+                              </View>
+                            )}
+                            {isEvalActionNeeded && (
+                              <View style={{ backgroundColor: "#FEF3C7", borderColor: "#FCD34D", borderWidth: 1, borderRadius: 4, paddingHorizontal: 6, paddingVertical: 1 }}>
+                                <Text style={{ fontSize: 9.5, fontWeight: "700", color: "#92400E" }}>Action Needed</Text>
+                              </View>
+                            )}
+                          </View>
+                        </View>
+                        {isRepeater ? (
+                          <EvaluatorRepeaterEditor
+                            fieldLabel={f.fieldLabel}
+                            value={currentVal}
+                            validationRules={f.validationRules}
+                            disabled={isReadOnlyAll}
+                            onChange={(nextJson) => handleFieldChange(f.fieldId, nextJson)}
+                          />
+                        ) : isSingleChoice ? (
+                          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                            {choiceOptions.map((opt) => {
+                              const selected = currentVal.trim().toLowerCase() === opt.value.trim().toLowerCase();
+                              return (
+                                <TouchableOpacity
+                                  key={opt.value}
+                                  disabled={isReadOnlyAll}
+                                  onPress={() => handleFieldChange(f.fieldId, opt.value)}
+                                  style={{
+                                    paddingHorizontal: 10,
+                                    paddingVertical: 6,
+                                    borderRadius: 8,
+                                    borderWidth: 1,
+                                    borderColor: selected ? "#1D4ED8" : isDark ? colors.neutral[700] : colors.neutral[300],
+                                    backgroundColor: selected ? "#EFF6FF" : isDark ? colors.neutral[800] : colors.neutral[50],
+                                    opacity: isReadOnlyAll ? 0.6 : 1,
+                                  }}
+                                >
+                                  <Text style={{ fontSize: 12, fontWeight: selected ? "700" : "500", color: selected ? "#1D4ED8" : isDark ? colors.neutral[200] : colors.neutral[800] }}>
+                                    {opt.label}
+                                  </Text>
+                                </TouchableOpacity>
+                              );
+                            })}
+                          </View>
+                        ) : isMultiCheckbox ? (
+                          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                            {choiceOptions.map((opt) => {
+                              const selectedList = currentVal
+                                .split(",")
+                                .map((s) => s.trim())
+                                .filter(Boolean);
+                              const isChecked = selectedList.some(
+                                (s) => s.toLowerCase() === opt.value.trim().toLowerCase()
+                              );
+                              const toggleChoice = () => {
+                                const next = isChecked
+                                  ? selectedList.filter((s) => s.toLowerCase() !== opt.value.trim().toLowerCase())
+                                  : [...selectedList, opt.value];
+                                handleFieldChange(f.fieldId, next.join(", "));
+                              };
+                              return (
+                                <TouchableOpacity
+                                  key={opt.value}
+                                  disabled={isReadOnlyAll}
+                                  onPress={toggleChoice}
+                                  style={{
+                                    paddingHorizontal: 10,
+                                    paddingVertical: 6,
+                                    borderRadius: 8,
+                                    borderWidth: 1,
+                                    borderColor: isChecked ? "#1D4ED8" : isDark ? colors.neutral[700] : colors.neutral[300],
+                                    backgroundColor: isChecked ? "#EFF6FF" : isDark ? colors.neutral[800] : colors.neutral[50],
+                                    opacity: isReadOnlyAll ? 0.6 : 1,
+                                  }}
+                                >
+                                  <Text style={{ fontSize: 12, fontWeight: isChecked ? "700" : "500", color: isChecked ? "#1D4ED8" : isDark ? colors.neutral[200] : colors.neutral[800] }}>
+                                    {isChecked ? "☑ " : "☐ "}
+                                    {opt.label}
+                                  </Text>
+                                </TouchableOpacity>
+                              );
+                            })}
+                          </View>
+                        ) : locationKind === "province" ? (
                           <LocationSuggestionInput
                             value={currentVal}
                             onChangeText={(text) => handleFieldChange(f.fieldId, text)}
@@ -469,12 +691,17 @@ export function EditFormValuesModal({
                               modalStyles.input,
                               isLongText && modalStyles.textArea,
                               {
-                                backgroundColor: isDark ? colors.neutral[800] : colors.neutral[50],
+                                backgroundColor: isReadOnlyAll
+                                  ? isDark ? colors.neutral[800] : "#F1F5F9"
+                                  : isDark ? colors.neutral[800] : colors.neutral[50],
                                 color: isDark ? colors.neutral[100] : colors.neutral[900],
-                                borderColor: isDark ? colors.neutral[700] : colors.neutral[300],
+                                borderColor: isEvalManaged
+                                  ? "#6366F1"
+                                  : isDark ? colors.neutral[700] : colors.neutral[300],
                               },
                             ]}
                             value={currentVal}
+                            editable={!isReadOnlyAll}
                             onChangeText={(text) => handleFieldChange(f.fieldId, text)}
                             placeholder={`Enter ${f.fieldLabel.toLowerCase()}`}
                             placeholderTextColor="#94A3B8"

@@ -24,6 +24,7 @@ interface FormCanvasProps {
   onReorderFields: (fromIndex: number, toIndex: number) => void;
   onDuplicateField: (id: string) => void;
   onDeleteField: (id: string) => void;
+  onConvertSectionToRepeater?: (sectionHeaderId: string) => void;
   onSwitchVersion?: (formId: string) => void; onSetActive?: () => void;
   onCreateNewVersion?: () => void; onDeleteVersion?: () => void;
   catalogServices?: ServiceItem[]; catalogCategories?: ServiceCategory[];
@@ -56,6 +57,7 @@ export function FormCanvas({
   onReorderFields,
   onDuplicateField,
   onDeleteField,
+  onConvertSectionToRepeater,
   onSwitchVersion,
   onSetActive,
   onCreateNewVersion,
@@ -197,6 +199,7 @@ export function FormCanvas({
                   onDuplicateField={onDuplicateField}
                   onDeleteField={onDeleteField}
                   onRequestDeleteSection={setSectionDeleteTarget}
+                  onConvertSectionToRepeater={onConvertSectionToRepeater}
                   onFieldDragStart={(e, id) => { e.dataTransfer.setData("canvasFieldId", id); e.dataTransfer.effectAllowed = "move"; }}
                   onFieldDragOver={(e, idx) => { e.preventDefault(); e.stopPropagation(); setDragOverIndex(idx); }}
                   onFieldDrop={handleFieldDrop}

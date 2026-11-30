@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { Building2, Layers, CheckCircle2, Code2, Eye, Plus, Trash2, Sliders } from "lucide-react";
+import { Building2, Layers, CheckCircle2, Code2, Eye, Plus, Trash2, Sliders, Lock, ShieldCheck, User } from "lucide-react";
 import { parseFieldCondition } from "./utils";
 import {
   isFieldApplicableForVariant as checkFieldApplicableForVariant,
@@ -14,7 +14,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { FormSchema, FormField } from "./types";
+import { FieldAccessPolicy, FieldCondition, FieldDependencyRule, FormSchema, FormField } from "./types";
 
 interface FormPreviewModalProps {
   open: boolean;
@@ -22,33 +22,244 @@ interface FormPreviewModalProps {
   form: FormSchema;
 }
 
+type PreviewRole = "client" | "evaluator";
+
+interface EffectivePreviewFieldState {
+  visible: boolean;
+  disabled: boolean;
+  required: boolean;
+  isEvaluatorManaged: boolean;
+  disabledNotice?: string;
+}
+
+function evaluateDepRule(dep: FieldDependencyRule, formValues: Record<string, string>): boolean {
+  const parentVal = (formValues[dep.fieldId] ?? formValues[dep.fieldId.toLowerCase()] ?? "").trim();
+  const targetVal = (dep.value ?? "").trim();
+  const normParent = parentVal.toLowerCase();
+  const normTarget = targetVal.toLowerCase();
+
+  if (dep.operator === "is_not_empty") return parentVal.length > 0;
+  if (dep.operator === "is_empty") return parentVal.length === 0;
+  if (dep.operator === "equals") {
+    if (!normTarget) return true;
+    // Support comma-separated checkbox selections too
+    const parts = normParent.split(",").map((p) => p.trim()).filter(Boolean);
+    return normParent === normTarget || parts.includes(normTarget);
+  }
+  if (dep.operator === "not_equals") {
+    if (!normTarget) return true;
+    const parts = normParent.split(",").map((p) => p.trim()).filter(Boolean);
+    return normParent !== normTarget && !parts.includes(normTarget);
+  }
+  if (dep.operator === "contains") {
+    if (!normTarget) return true;
+    return normParent.includes(normTarget);
+  }
+  return true;
+}
+
+function evaluateDependencies(
+  deps: FieldDependencyRule[] | undefined,
+  combinator: "AND" | "OR" | undefined,
+  formValues: Record<string, string>
+): boolean {
+  if (!deps || deps.length === 0) return true;
+  if (combinator === "OR") {
+    return deps.some((d) => evaluateDepRule(d, formValues));
+  }
+  return deps.every((d) => evaluateDepRule(d, formValues));
+}
+
+function evaluatePreviewFieldState(
+  field: FormField,
+  sectionHeader: FormField | undefined,
+  role: PreviewRole,
+  selectedVariant: string,
+  applicantType: "all" | "individual" | "company",
+  formValues: Record<string, string>
+): EffectivePreviewFieldState {
+  if (field.type === "divider") {
+    return { visible: true, disabled: false, required: false, isEvaluatorManaged: false };
+  }
+
+  const checkCondVisible = (f: FormField): boolean => {
+    if (!checkFieldApplicableForVariant(f, selectedVariant)) return false;
+    const cond: FieldCondition | undefined =
+      f.condition ?? (f.visibilityCondition ? parseFieldCondition(f.visibilityCondition) : undefined);
+    if (!cond) return true;
+    if (applicantType !== "all" && cond.applicantTypes && cond.applicantTypes.length > 0) {
+      if (!cond.applicantTypes.includes(applicantType)) return false;
+    }
+    if (!evaluateDependencies(cond.fieldDependencies, cond.combinator, formValues)) {
+      return false;
+    }
+    return true;
+  };
+
+  if (sectionHeader && !checkCondVisible(sectionHeader)) {
+    return { visible: false, disabled: false, required: false, isEvaluatorManaged: false };
+  }
+  if (!checkCondVisible(field)) {
+    return { visible: false, disabled: false, required: false, isEvaluatorManaged: false };
+  }
+
+  // Merge section accessPolicy and field accessPolicy (field overrides section, except evaluator_only on section hides on client)
+  const effectivePolicy: FieldAccessPolicy | undefined =
+    field.accessPolicy ?? sectionHeader?.accessPolicy;
+  let visible = true;
+  let disabled = false;
+  let required = Boolean(field.required);
+  let isEvaluatorManaged = false;
+  let disabledNotice = effectivePolicy?.clientDisabledNotice;
+
+  const mode = effectivePolicy?.mode ?? "client_editable";
+  if (sectionHeader?.accessPolicy?.mode === "evaluator_only" && role === "client") {
+    visible = false;
+  } else if (mode === "evaluator_only") {
+    isEvaluatorManaged = true;
+    if (role === "client") {
+      visible = false;
+      required = false;
+    } else {
+      disabled = false;
+      required = Boolean(effectivePolicy?.requiredForEvaluator ?? field.required);
+    }
+  } else if (mode === "client_readonly") {
+    isEvaluatorManaged = true;
+    if (role === "client") {
+      disabled = true;
+      required = false;
+      disabledNotice = disabledNotice || "To be accomplished by NTC Evaluator";
+    } else {
+      disabled = false;
+      required = Boolean(effectivePolicy?.requiredForEvaluator ?? field.required);
+    }
+  } else if (mode === "readonly_all") {
+    disabled = true;
+    required = false;
+  }
+
+  // Evaluate conditional behaviorRules on section and field
+  const allBehaviorRules = [
+    ...(sectionHeader?.condition?.behaviorRules ?? []),
+    ...(field.condition?.behaviorRules ?? []),
+  ];
+  for (const rule of allBehaviorRules) {
+    const varMatch =
+      !rule.variants ||
+      rule.variants.length === 0 ||
+      selectedVariant === "ALL" ||
+      rule.variants.some((v) => v.toLowerCase().trim() === selectedVariant.toLowerCase().trim());
+    const appTypeMatch =
+      !rule.applicantTypes ||
+      rule.applicantTypes.length === 0 ||
+      applicantType === "all" ||
+      rule.applicantTypes.includes(applicantType);
+    const depMatch = evaluateDependencies(rule.fieldDependencies, rule.combinator, formValues);
+    if (varMatch && appTypeMatch && depMatch) {
+      if (rule.action === "hide") {
+        visible = false;
+      } else if (rule.action === "evaluator_only") {
+        isEvaluatorManaged = true;
+        if (role === "client") {
+          visible = false;
+          required = false;
+        }
+      } else if (rule.action === "disable_on_client") {
+        isEvaluatorManaged = true;
+        if (role === "client") {
+          disabled = true;
+          required = false;
+          disabledNotice = rule.noticeText || disabledNotice || "Locked on Client — Editable by NTC Evaluator";
+        }
+      } else if (rule.action === "require_on_client" && role === "client" && !disabled) {
+        required = true;
+      }
+    }
+  }
+
+  return { visible, disabled, required, isEvaluatorManaged, disabledNotice };
+}
+
 interface PreviewFieldProps {
   field: FormField;
   value?: string;
   onChange?: (val: string) => void;
+  effectiveState: EffectivePreviewFieldState;
+  role: PreviewRole;
 }
 
-function PreviewField({ field, value = "", onChange }: PreviewFieldProps) {
+function PreviewField({ field, value = "", onChange, effectiveState, role }: PreviewFieldProps) {
+  const { disabled, required, isEvaluatorManaged, disabledNotice } = effectiveState;
+
   const labelEl = (
-    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-      {field.label}
-      {field.required && <span className="text-rose-500 ml-1 font-bold">*</span>}
-    </label>
+    <div className="flex flex-wrap items-center justify-between gap-1.5 mb-1.5">
+      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+        {field.label}
+        {required && <span className="text-rose-500 ml-1 font-bold">*</span>}
+      </label>
+      {isEvaluatorManaged && role === "client" && (
+        <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700">
+          <Lock className="w-2.5 h-2.5" />
+          For NTC Evaluator
+        </span>
+      )}
+      {isEvaluatorManaged && role === "evaluator" && (
+        <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-violet-100 dark:bg-violet-950/60 text-violet-800 dark:text-violet-300 border border-violet-300 dark:border-violet-700">
+          <ShieldCheck className="w-2.5 h-2.5" />
+          Evaluator Editable
+        </span>
+      )}
+    </div>
   );
 
-  const inputClass =
-    "w-full px-3 py-2 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all";
+  const inputClass = `w-full px-3 py-2 text-xs border rounded-lg transition-all focus:outline-none focus:ring-2 focus:ring-indigo-500 ${
+    disabled
+      ? "bg-slate-100 dark:bg-slate-800/70 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 cursor-not-allowed"
+      : "bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white placeholder-slate-400"
+  }`;
 
-  const helpText = field.helpText ? (
-    <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-1">{field.helpText}</p>
-  ) : null;
+  const helpText = (
+    <>
+      {disabled && disabledNotice && (
+        <p className="text-[11px] text-amber-700 dark:text-amber-300 mt-1 flex items-center gap-1">
+          <Lock className="w-3 h-3 shrink-0" />
+          <span>{disabledNotice}</span>
+        </p>
+      )}
+      {field.helpText && (
+        <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-1">{field.helpText}</p>
+      )}
+    </>
+  );
 
   if (field.type === "section-header") {
     return (
-      <div className="col-span-2 pt-3 pb-1 border-b border-indigo-200 dark:border-indigo-800">
+      <div className="col-span-2 pt-3 pb-1 border-b border-indigo-200 dark:border-indigo-800 flex items-center justify-between gap-2">
         <h3 className="text-sm font-bold text-slate-900 dark:text-white uppercase tracking-wider">
           {field.sectionTitle || field.label}
         </h3>
+        {isEvaluatorManaged && (
+          <span
+            className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
+              role === "client"
+                ? "bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-700"
+                : "bg-violet-100 dark:bg-violet-950/60 text-violet-800 dark:text-violet-300 border-violet-300 dark:border-violet-700"
+            }`}
+          >
+            {role === "client" ? (
+              <>
+                <Lock className="w-2.5 h-2.5" />
+                Official Use Section (Locked)
+              </>
+            ) : (
+              <>
+                <ShieldCheck className="w-2.5 h-2.5" />
+                Evaluator Section
+              </>
+            )}
+          </span>
+        )}
       </div>
     );
   }
@@ -64,11 +275,12 @@ function PreviewField({ field, value = "", onChange }: PreviewFieldProps) {
       <div className={colSpanClass}>
         {labelEl}
         <textarea
-          placeholder={field.placeholder || "Enter detailed text..."}
+          placeholder={disabled && disabledNotice ? disabledNotice : field.placeholder || "Enter detailed text..."}
           className={`${inputClass} h-20 resize-vertical`}
           minLength={field.minLength}
           maxLength={field.maxLength}
-          required={field.required}
+          required={required}
+          disabled={disabled}
           value={value}
           onChange={(e) => onChange?.(e.target.value)}
         />
@@ -81,9 +293,9 @@ function PreviewField({ field, value = "", onChange }: PreviewFieldProps) {
     return (
       <div className={colSpanClass}>
         {labelEl}
-        <select className={inputClass} required={field.required} value={value} onChange={(e) => onChange?.(e.target.value)}>
+        <select className={inputClass} required={required} disabled={disabled} value={value} onChange={(e) => onChange?.(e.target.value)}>
           <option value="" disabled>
-            {field.placeholder || "-- Please Select --"}
+            {disabled && disabledNotice ? disabledNotice : field.placeholder || "-- Please Select --"}
           </option>
           {(field.options ?? []).map((opt) => (
             <option key={opt.id} value={opt.value}>
@@ -102,14 +314,15 @@ function PreviewField({ field, value = "", onChange }: PreviewFieldProps) {
         {labelEl}
         <div className="space-y-1.5 pt-1">
           {(field.options ?? []).map((opt) => (
-            <label key={opt.id} className="flex items-center gap-2.5 cursor-pointer text-xs text-slate-700 dark:text-slate-300">
+            <label key={opt.id} className={`flex items-center gap-2.5 text-xs ${disabled ? "text-slate-400 cursor-not-allowed" : "text-slate-700 dark:text-slate-300 cursor-pointer"}`}>
               <input
                 type="radio"
                 name={field.id}
                 value={opt.value}
                 checked={value === opt.value}
+                disabled={disabled}
                 onChange={() => onChange?.(opt.value)}
-                required={field.required}
+                required={required}
                 className="w-3.5 h-3.5 text-indigo-600 border-slate-300 focus:ring-indigo-500"
               />
               <span>{opt.label}</span>
@@ -122,28 +335,45 @@ function PreviewField({ field, value = "", onChange }: PreviewFieldProps) {
   }
 
   if (field.type === "checkbox") {
+    const selectedItems = value
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const toggleItem = (optVal: string) => {
+      const next = selectedItems.includes(optVal)
+        ? selectedItems.filter((v) => v !== optVal)
+        : [...selectedItems, optVal];
+      onChange?.(next.join(", "));
+    };
+
     return (
       <div className={colSpanClass}>
         {labelEl}
         <div className="space-y-1.5 pt-1">
           {(field.options ?? []).map((opt) => (
-            <label key={opt.id} className="flex items-center gap-2.5 cursor-pointer text-xs text-slate-700 dark:text-slate-300">
+            <label key={opt.id} className={`flex items-center gap-2.5 text-xs ${disabled ? "text-slate-400 cursor-not-allowed" : "text-slate-700 dark:text-slate-300 cursor-pointer"}`}>
               <input
                 type="checkbox"
                 value={opt.value}
+                disabled={disabled}
+                checked={selectedItems.includes(opt.value)}
+                onChange={() => toggleItem(opt.value)}
                 className="w-3.5 h-3.5 text-indigo-600 border-slate-300 rounded focus:ring-indigo-500"
               />
               <span>{opt.label}</span>
             </label>
           ))}
           {(field.options ?? []).length === 0 && (
-            <label className="flex items-center gap-2.5 cursor-pointer text-xs text-slate-700 dark:text-slate-300">
+            <label className={`flex items-center gap-2.5 text-xs ${disabled ? "text-slate-400 cursor-not-allowed" : "text-slate-700 dark:text-slate-300 cursor-pointer"}`}>
               <input
                 type="checkbox"
                 value="true"
+                disabled={disabled}
+                checked={value === "true"}
+                onChange={(e) => onChange?.(e.target.checked ? "true" : "")}
                 className="w-3.5 h-3.5 text-indigo-600 border-slate-300 rounded focus:ring-indigo-500"
               />
-              <span>{field.placeholder || field.label || 'Checkbox option'}</span>
+              <span>{field.placeholder || field.label || "Checkbox option"}</span>
             </label>
           )}
         </div>
@@ -160,8 +390,9 @@ function PreviewField({ field, value = "", onChange }: PreviewFieldProps) {
           <input
             type="file"
             accept={field.acceptedFileTypes}
-            required={field.required}
-            className="w-full text-xs text-slate-500 dark:text-slate-400 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-indigo-50 dark:file:bg-indigo-900/30 file:text-indigo-600 dark:file:text-indigo-300 hover:file:bg-indigo-100 cursor-pointer border border-slate-200 dark:border-slate-700 rounded-lg p-1.5"
+            required={required}
+            disabled={disabled}
+            className="w-full text-xs text-slate-500 dark:text-slate-400 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-indigo-50 dark:file:bg-indigo-900/30 file:text-indigo-600 dark:file:text-indigo-300 hover:file:bg-indigo-100 cursor-pointer border border-slate-200 dark:border-slate-700 rounded-lg p-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
           />
         </div>
         {field.maxFileSizeMb && (
@@ -173,7 +404,7 @@ function PreviewField({ field, value = "", onChange }: PreviewFieldProps) {
   }
 
   if (field.type === "repeater") {
-    return <RepeaterFieldPreview field={field} />;
+    return <RepeaterFieldPreview field={field} disabled={disabled} role={role} />;
   }
 
   const typeMap: Record<string, string> = {
@@ -190,8 +421,11 @@ function PreviewField({ field, value = "", onChange }: PreviewFieldProps) {
       {labelEl}
       <input
         type={typeMap[field.type] ?? "text"}
-        placeholder={field.placeholder || `Enter ${field.label.toLowerCase()}...`}
-        required={field.required}
+        placeholder={disabled && disabledNotice ? disabledNotice : field.placeholder || `Enter ${field.label.toLowerCase()}...`}
+        required={required}
+        disabled={disabled}
+        value={value}
+        onChange={(e) => onChange?.(e.target.value)}
         min={field.min}
         max={field.max}
         minLength={field.minLength}
@@ -203,7 +437,15 @@ function PreviewField({ field, value = "", onChange }: PreviewFieldProps) {
   );
 }
 
-function RepeaterFieldPreview({ field }: { field: FormField }) {
+function RepeaterFieldPreview({
+  field,
+  disabled = false,
+  role = "client",
+}: {
+  field: FormField;
+  disabled?: boolean;
+  role?: PreviewRole;
+}) {
   const columns =
     field.repeaterColumns && field.repeaterColumns.length > 0
       ? field.repeaterColumns
@@ -251,13 +493,25 @@ function RepeaterFieldPreview({ field }: { field: FormField }) {
   const inputClass =
     "w-full px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-indigo-500 transition-all";
 
+  const visibleColumns = columns.filter(
+    (col) => !(role === "client" && col.accessPolicy?.mode === "evaluator_only")
+  );
+
   return (
     <div className="col-span-2 space-y-2 pt-1">
-      <div className="flex items-center justify-between">
-        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-          {field.label}
-          {field.required && <span className="text-rose-500 ml-1 font-bold">*</span>}
-        </label>
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <div className="flex items-center gap-2">
+          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+            {field.label}
+            {field.required && !disabled && <span className="text-rose-500 ml-1 font-bold">*</span>}
+          </label>
+          {disabled && role === "client" && (
+            <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700">
+              <Lock className="w-2.5 h-2.5" />
+              Locked on Client
+            </span>
+          )}
+        </div>
         <span className="text-[10px] text-slate-400">
           {rows.length} {rows.length === 1 ? "entry" : "entries"}
           {field.maxRows ? ` (Max: ${field.maxRows})` : ""}
@@ -274,13 +528,25 @@ function RepeaterFieldPreview({ field }: { field: FormField }) {
             <thead className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-semibold border-b border-slate-200 dark:border-slate-700">
               <tr>
                 <th className="px-3 py-2 w-10 text-center text-slate-400">#</th>
-                {columns.map((col) => (
+                {visibleColumns.map((col) => (
                   <th key={col.id} className="px-3 py-2 min-w-[130px]">
-                    {col.label}
-                    {col.required && <span className="text-rose-500 ml-0.5">*</span>}
+                    <span>{col.label}</span>
+                    {col.required && !disabled && col.accessPolicy?.mode !== "client_readonly" && (
+                      <span className="text-rose-500 ml-0.5">*</span>
+                    )}
+                    {col.accessPolicy?.mode === "client_readonly" && (
+                      <span className="ml-1 text-[9px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">
+                        {role === "client" ? "Locked" : "Eval"}
+                      </span>
+                    )}
+                    {col.accessPolicy?.mode === "evaluator_only" && role === "evaluator" && (
+                      <span className="ml-1 text-[9px] font-semibold px-1.5 py-0.5 rounded bg-violet-100 text-violet-800">
+                        Eval Only
+                      </span>
+                    )}
                   </th>
                 ))}
-                <th className="px-2 py-2 w-12 text-center text-slate-400"></th>
+                {!disabled && <th className="px-2 py-2 w-12 text-center text-slate-400"></th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -292,82 +558,106 @@ function RepeaterFieldPreview({ field }: { field: FormField }) {
                   <td className="px-3 py-2 text-center text-slate-400 font-mono text-[11px]">
                     {idx + 1}
                   </td>
-                  {columns.map((col) => (
-                    <td key={col.id} className="px-2 py-1.5">
-                      {col.type === "select" ? (
-                        <select
-                          value={row.values[col.key] ?? ""}
-                          onChange={(e) => handleCellChange(row.id, col.key, e.target.value)}
-                          required={col.required}
-                          className={inputClass}
-                        >
-                          <option value="">-- Select --</option>
-                          {(col.options ?? []).map((o) => (
-                            <option key={o.id} value={o.value}>
-                              {o.label}
-                            </option>
-                          ))}
-                        </select>
-                      ) : col.type === "file" ? (
-                        <input
-                          type="file"
-                          onChange={(e) => handleCellChange(row.id, col.key, e.target.files?.[0]?.name ?? "")}
-                          required={col.required}
-                          className={`${inputClass} cursor-pointer file:mr-2 file:py-0.5 file:px-2 file:rounded file:border-0 file:text-[11px] file:bg-slate-100 dark:file:bg-slate-800`}
-                        />
-                      ) : (
-                        <input
-                          type={
-                            col.type === "number"
-                              ? "number"
-                              : col.type === "date"
-                              ? "date"
-                              : "text"
-                          }
-                          value={row.values[col.key] ?? ""}
-                          onChange={(e) => handleCellChange(row.id, col.key, e.target.value)}
-                          placeholder={col.placeholder || col.label}
-                          required={col.required}
-                          className={inputClass}
-                        />
-                      )}
+                  {visibleColumns.map((col) => {
+                    const colDisabled =
+                      disabled ||
+                      col.accessPolicy?.mode === "readonly_all" ||
+                      (role === "client" && col.accessPolicy?.mode === "client_readonly");
+                    const colRequired = Boolean(col.required) && !colDisabled;
+                    const colInputClass = colDisabled
+                      ? `${inputClass} bg-slate-100 dark:bg-slate-800 text-slate-400 cursor-not-allowed`
+                      : inputClass;
+
+                    return (
+                      <td key={col.id} className="px-2 py-1.5">
+                        {col.type === "select" || col.type === "radio" ? (
+                          <select
+                            value={row.values[col.key] ?? ""}
+                            onChange={(e) => handleCellChange(row.id, col.key, e.target.value)}
+                            required={colRequired}
+                            disabled={colDisabled}
+                            className={colInputClass}
+                          >
+                            <option value="">-- Select --</option>
+                            {(col.options ?? []).map((o) => (
+                              <option key={o.id} value={o.value}>
+                                {o.label}
+                              </option>
+                            ))}
+                          </select>
+                        ) : col.type === "file" ? (
+                          <input
+                            type="file"
+                            disabled={colDisabled}
+                            onChange={(e) => handleCellChange(row.id, col.key, e.target.files?.[0]?.name ?? "")}
+                            required={colRequired}
+                            className={`${colInputClass} cursor-pointer file:mr-2 file:py-0.5 file:px-2 file:rounded file:border-0 file:text-[11px] file:bg-slate-100 dark:file:bg-slate-800`}
+                          />
+                        ) : (
+                          <input
+                            type={
+                              col.type === "number"
+                                ? "number"
+                                : col.type === "date"
+                                ? "date"
+                                : col.type === "time"
+                                ? "time"
+                                : col.type === "email"
+                                ? "email"
+                                : col.type === "phone"
+                                ? "tel"
+                                : "text"
+                            }
+                            value={row.values[col.key] ?? ""}
+                            onChange={(e) => handleCellChange(row.id, col.key, e.target.value)}
+                            placeholder={colDisabled ? "NTC Evaluator only" : col.placeholder || col.label}
+                            required={colRequired}
+                            disabled={colDisabled}
+                            className={colInputClass}
+                          />
+                        )}
+                      </td>
+                    );
+                  })}
+                  {!disabled && (
+                    <td className="px-2 py-1.5 text-center">
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveRow(row.id)}
+                        disabled={rows.length <= minRows}
+                        className="p-1 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-900/20 disabled:opacity-20 disabled:cursor-not-allowed transition-colors"
+                        title={
+                          rows.length <= minRows
+                            ? `Minimum ${minRows} row(s) required`
+                            : "Delete row"
+                        }
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
                     </td>
-                  ))}
-                  <td className="px-2 py-1.5 text-center">
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveRow(row.id)}
-                      disabled={rows.length <= minRows}
-                      className="p-1 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-900/20 disabled:opacity-20 disabled:cursor-not-allowed transition-colors"
-                      title={
-                        rows.length <= minRows
-                          ? `Minimum ${minRows} row(s) required`
-                          : "Delete row"
-                      }
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </td>
+                  )}
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
 
-        <div className="p-2.5 bg-slate-100/60 dark:bg-slate-800/50 border-t border-slate-200 dark:border-slate-700 flex items-center justify-between">
-          <button
-            type="button"
-            onClick={handleAddRow}
-            disabled={rows.length >= maxRows}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-semibold shadow-sm transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>{field.addButtonLabel || "Add Equipment"}</span>
-          </button>
-          <span className="text-[10px] text-slate-400">
-            Min: {minRows} {minRows === 1 ? "row" : "rows"}
-          </span>
-        </div>
+        {!disabled && (
+          <div className="p-2.5 bg-slate-100/60 dark:bg-slate-800/50 border-t border-slate-200 dark:border-slate-700 flex items-center justify-between">
+            <button
+              type="button"
+              onClick={handleAddRow}
+              disabled={rows.length >= maxRows}
+              className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-semibold shadow-sm transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>{field.addButtonLabel || `Add ${field.label || "Row"}`}</span>
+            </button>
+            <span className="text-[10px] text-slate-400">
+              Min: {minRows} {minRows === 1 ? "row" : "rows"}
+            </span>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -375,6 +665,8 @@ function RepeaterFieldPreview({ field }: { field: FormField }) {
 
 export function FormPreviewModal({ open, onOpenChange, form }: FormPreviewModalProps) {
   const [tab, setTab] = useState<"form" | "json">("form");
+  const [previewRole, setPreviewRole] = useState<PreviewRole>("client");
+  const [applicantType, setApplicantType] = useState<"all" | "individual" | "company">("all");
   const [submitted, setSubmitted] = useState(false);
   const [selectedVariant, setSelectedVariant] = useState<string>("ALL");
   const [formValues, setFormValues] = useState<Record<string, string>>({});
@@ -394,6 +686,8 @@ export function FormPreviewModal({ open, onOpenChange, form }: FormPreviewModalP
   React.useEffect(() => {
     if (open) {
       setSelectedVariant("ALL");
+      setPreviewRole("client");
+      setApplicantType("all");
       setFormValues({});
       setSubmitted(false);
     }
@@ -406,7 +700,6 @@ export function FormPreviewModal({ open, onOpenChange, form }: FormPreviewModalP
   const handleVariantChange = (newVariant: string) => {
     setSelectedVariant(newVariant);
     setSubmitted(false);
-    // Prune values for fields not applicable to newly selected variant to prevent stale conditional fields from lingering
     setFormValues((prev) => {
       if (newVariant === "ALL") return prev;
       const next: Record<string, string> = {};
@@ -422,51 +715,55 @@ export function FormPreviewModal({ open, onOpenChange, form }: FormPreviewModalP
     });
   };
 
-  const isFieldVisibleInPreview = (f: FormField): boolean => {
-    if (f.type === "divider") return true;
-    if (!isFieldApplicableForVariant(f, selectedVariant)) return false;
+  const visibleFieldEntries = React.useMemo(() => {
+    const entries: Array<{ field: FormField; state: EffectivePreviewFieldState }> = [];
+    let currentSectionHeader: FormField | undefined = undefined;
 
-    const cond = f.condition ?? (f.visibilityCondition ? parseFieldCondition(f.visibilityCondition) : undefined);
-    if (!cond) return true;
+    for (const rawField of form.fields) {
+      const resolved = selectedVariant === "ALL" ? rawField : resolveFieldForVariant(rawField, selectedVariant);
+      if (resolved.type === "section-header") {
+        currentSectionHeader = resolved;
+        const secState = evaluatePreviewFieldState(
+          resolved,
+          undefined,
+          previewRole,
+          selectedVariant,
+          applicantType,
+          formValues
+        );
+        if (secState.visible) {
+          entries.push({ field: resolved, state: secState });
+        }
+        continue;
+      }
 
-    // Parent-child dependencies
-    if (cond.fieldDependencies && cond.fieldDependencies.length > 0) {
-      for (const dep of cond.fieldDependencies) {
-        const parentVal = formValues[dep.fieldId] ?? formValues[dep.fieldId.toLowerCase()] ?? "";
-        if (dep.operator === "equals" && dep.value && parentVal !== dep.value) return false;
-        if (dep.operator === "not_equals" && dep.value && parentVal === dep.value) return false;
-        if (dep.operator === "is_not_empty" && !parentVal.trim()) return false;
-        if (dep.operator === "is_empty" && parentVal.trim().length > 0) return false;
-        if (dep.operator === "contains" && dep.value && !parentVal.includes(dep.value)) return false;
+      const fieldState = evaluatePreviewFieldState(
+        resolved,
+        currentSectionHeader,
+        previewRole,
+        selectedVariant,
+        applicantType,
+        formValues
+      );
+      if (fieldState.visible) {
+        entries.push({ field: resolved, state: fieldState });
       }
     }
 
-    return true;
-  };
+    if (selectedVariant === "ALL" && previewRole === "evaluator") return entries;
 
-  const visibleFields = React.useMemo(() => {
-    const rawVisible = form.fields
-      .filter(isFieldVisibleInPreview)
-      .map((f) => (selectedVariant === "ALL" ? f : resolveFieldForVariant(f, selectedVariant)));
-
-    if (selectedVariant === "ALL") return rawVisible;
-
-    // Omit section-headers when all child fields in that section were excluded for selectedVariant
-    return rawVisible.filter((field, idx) => {
-      if (field.type !== "section-header") return true;
-      const nextField = rawVisible[idx + 1];
-      const hadChildrenOriginally = (() => {
-        const origIdx = form.fields.findIndex((x) => x.id === field.id);
-        if (origIdx < 0) return false;
-        const nextOrig = form.fields[origIdx + 1];
-        return Boolean(nextOrig && nextOrig.type !== "section-header");
-      })();
-      if (hadChildrenOriginally && (!nextField || nextField.type === "section-header")) {
+    return entries.filter((entry, idx) => {
+      if (entry.field.type !== "section-header") return true;
+      const nextEntry = entries[idx + 1];
+      const origIdx = form.fields.findIndex((x) => x.id === entry.field.id);
+      const nextOrig = origIdx >= 0 ? form.fields[origIdx + 1] : undefined;
+      const hadChildrenOriginally = Boolean(nextOrig && nextOrig.type !== "section-header");
+      if (hadChildrenOriginally && (!nextEntry || nextEntry.field.type === "section-header")) {
         return false;
       }
       return true;
     });
-  }, [form.fields, selectedVariant, formValues]);
+  }, [form.fields, selectedVariant, previewRole, applicantType, formValues]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -501,7 +798,35 @@ export function FormPreviewModal({ open, onOpenChange, form }: FormPreviewModalP
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 break-words">{form.description}</p>
               )}
             </div>
-            <div className="flex items-center gap-2 self-start sm:self-auto shrink-0">
+            <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto shrink-0">
+              {tab === "form" && (
+                <div className="flex items-center rounded-lg bg-slate-200 dark:bg-slate-800 p-0.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setPreviewRole("client")}
+                    className={`px-2.5 py-1 rounded-md font-medium flex items-center gap-1 transition-colors ${
+                      previewRole === "client"
+                        ? "bg-white dark:bg-slate-700 text-indigo-700 dark:text-indigo-300 shadow-sm font-semibold"
+                        : "text-slate-500 hover:text-slate-900 dark:hover:text-white"
+                    }`}
+                  >
+                    <User className="w-3 h-3" />
+                    Client View
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewRole("evaluator")}
+                    className={`px-2.5 py-1 rounded-md font-medium flex items-center gap-1 transition-colors ${
+                      previewRole === "evaluator"
+                        ? "bg-violet-600 text-white shadow-sm font-semibold"
+                        : "text-slate-500 hover:text-slate-900 dark:hover:text-white"
+                    }`}
+                  >
+                    <ShieldCheck className="w-3 h-3" />
+                    Evaluator View
+                  </button>
+                </div>
+              )}
               <div className="flex items-center rounded-lg bg-slate-200 dark:bg-slate-800 p-0.5 text-xs">
                 <button
                   type="button"
@@ -587,14 +912,21 @@ export function FormPreviewModal({ open, onOpenChange, form }: FormPreviewModalP
                   <span>Preview Submission Validated: All required fields were entered correctly!</span>
                 </div>
               )}
-              {visibleFields.map((field, idx) => {
-                const nextField = visibleFields[idx + 1];
+              {visibleFieldEntries.map((entry, idx) => {
+                const { field, state } = entry;
+                const nextEntry = visibleFieldEntries[idx + 1];
                 const isEmptySection =
                   field.type === "section-header" &&
-                  (!nextField || nextField.type === "section-header");
+                  (!nextEntry || nextEntry.field.type === "section-header");
                 return (
                   <React.Fragment key={field.id}>
-                    <PreviewField field={field} value={formValues[field.id]} onChange={(val) => handleFieldValueChange(field.id, val)} />
+                    <PreviewField
+                      field={field}
+                      value={formValues[field.id]}
+                      onChange={(val) => handleFieldValueChange(field.id, val)}
+                      effectiveState={state}
+                      role={previewRole}
+                    />
                     {isEmptySection && (
                       <div className="col-span-1 sm:col-span-2 p-3 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-dashed border-amber-300 dark:border-amber-800 text-center">
                         <p className="text-xs font-semibold text-amber-800 dark:text-amber-300">

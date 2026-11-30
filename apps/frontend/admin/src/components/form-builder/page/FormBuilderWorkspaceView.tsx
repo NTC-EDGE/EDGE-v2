@@ -66,6 +66,9 @@ export function FormBuilderWorkspaceView(props: {
   onDuplicateField: (id: string) => void;
   onDeleteField: (id: string) => void;
   onUpdateField: (updates: Partial<FormField>) => void;
+  onConvertFieldType?: (fieldId: string, targetType: FieldType) => void;
+  onConvertSectionToRepeater?: (sectionHeaderId: string) => void;
+  onUnpackRepeater?: (repeaterFieldId: string) => void;
   onSwitchVersion: (id: string) => Promise<void> | void;
   onSetActiveCurrent: () => Promise<void> | void;
   onDuplicateForm: (form: FormSchema) => Promise<void> | void;
@@ -217,6 +220,10 @@ export function FormBuilderWorkspaceView(props: {
             onReorderFields={props.onReorderFields}
             onDuplicateField={props.onDuplicateField}
             onDeleteField={props.onDeleteField}
+            onConvertSectionToRepeater={(sectionId) => {
+              props.onSelectField(sectionId);
+              props.onSetRightPanelOpen(true);
+            }}
             onSwitchVersion={requestSwitchVersion}
             onSetActive={requestActivateVersion}
             onCreateNewVersion={requestCreateNewVersion}
@@ -239,6 +246,9 @@ export function FormBuilderWorkspaceView(props: {
               form={activeForm}
               formVariants={props.currentFormVariants}
               onUpdateField={props.onUpdateField}
+              onConvertFieldType={props.onConvertFieldType}
+              onConvertSectionToRepeater={props.onConvertSectionToRepeater}
+              onUnpackRepeater={props.onUnpackRepeater}
               onUpdateForm={props.onUpdateForm}
               onSelectField={props.onSelectField}
               onRequestSetActive={requestActivateVersion}

@@ -7,6 +7,7 @@ import {
   evaluateContextOnlyVisibility,
   isFieldContextVisible,
   isFieldRowVisible,
+  resolveEffectiveFieldPolicy,
   extractFieldDependencyRules,
   hasExplicitVariantCondition,
 } from "../../../../shared/components/dynamic-form/dynamicFormUtils";
@@ -1059,7 +1060,10 @@ export function parseSpreadsheetContent(
         }
       }
 
-      const isMandatory = visibleCandidates.some((vc) => vc.field.isRequired === true);
+      const isMandatory = visibleCandidates.some((vc) => {
+        const policy = resolveEffectiveFieldPolicy(vc.field, vc.section, rowContext, "client");
+        return policy.visible && !policy.disabled && policy.required;
+      });
       if (isMandatory && cellVal.length === 0) {
         remarks.push(`${fieldLabel} is required.`);
       }
@@ -1067,7 +1071,8 @@ export function parseSpreadsheetContent(
 
     // 2. Parse Repeater Form Builder fields from their expanded sub-columns
     for (const rep of repeaterFields) {
-      if (!isFieldRowVisible(rep.field, rep.section, rowContext)) {
+      const repPolicy = resolveEffectiveFieldPolicy(rep.field, rep.section, rowContext, "client");
+      if (!repPolicy.visible || repPolicy.disabled) {
         continue;
       }
 

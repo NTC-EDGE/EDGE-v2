@@ -1,4 +1,12 @@
-import { FieldDto, FormSectionDto, FormVariantFlags, DynamicFormRendererProps } from "./dynamicFormTypes";
+import {
+  EffectiveFieldState,
+  FieldAccessMode,
+  FieldAccessPolicy,
+  FieldDto,
+  FormSectionDto,
+  FormVariantFlags,
+  DynamicFormRendererProps,
+} from "./dynamicFormTypes";
 import {
   FIELD_ID_FULL_NAME,
   FIELD_ID_BIRTH_DATE,
@@ -645,12 +653,35 @@ export function matchesVariantRule(v: string, context: FormEvaluationContext): b
   }
 
   // 4. Containment match for non-parenthesized rules (e.g. v = "Commercial Broadcast")
-  // Both sides must have meaningful length >= 3 to prevent empty substring matching
-  if (normV.length >= 3) {
+  // Prevent short application-type words like "new" from falsely matching "renewal" via substring containment!
+  const DISTINCT_VARIANT_TYPES = new Set([
+    "new",
+    "renewal",
+    "modification",
+    "duplicate",
+    "reissuance",
+    "transfer",
+    "upgrade",
+    "storage",
+    "purchase",
+    "possess",
+  ]);
+  const isDistinctTypeWord = (tok: string): boolean => DISTINCT_VARIANT_TYPES.has(tok);
+
+  if (normV.length >= 4 && !isDistinctTypeWord(normV)) {
+    const canContain = (candidate: string): boolean => {
+      if (candidate.length < 4 || isDistinctTypeWord(candidate)) return false;
+      return candidate.includes(normV) || normV.includes(candidate);
+    };
+    if (canContain(normDesc) || canContain(normName) || canContain(normCombined)) {
+      return true;
+    }
+  } else if (isDistinctTypeWord(normV)) {
+    const wordRe = new RegExp(`\\b${normV}\\b`, "i");
     if (
-      (normDesc.length >= 3 && (normDesc.includes(normV) || normV.includes(normDesc))) ||
-      (normName.length >= 3 && (normName.includes(normV) || normV.includes(normName))) ||
-      (normCombined.length >= 3 && (normCombined.includes(normV) || normV.includes(normCombined)))
+      (vDesc.length > 0 && wordRe.test(vDesc)) ||
+      (vName.length > 0 && wordRe.test(vName)) ||
+      (vCombined.length > 0 && wordRe.test(vCombined))
     ) {
       return true;
     }
@@ -841,8 +872,19 @@ export function evaluateVisibilityCondition(
         }
         if (validDeps.length > 0) {
           if (!context.formValues) return false;
-          for (const singleDep of validDeps) {
-            if (!checkSingleDependency(singleDep, context.formValues)) return false;
+          const combinator =
+            typeof rule.combinator === "string" && rule.combinator.trim().toUpperCase() === "OR"
+              ? "OR"
+              : "AND";
+          if (combinator === "OR") {
+            const anyMatch = validDeps.some((singleDep) =>
+              checkSingleDependency(singleDep, context.formValues ?? {})
+            );
+            if (!anyMatch) return false;
+          } else {
+            for (const singleDep of validDeps) {
+              if (!checkSingleDependency(singleDep, context.formValues)) return false;
+            }
           }
         }
       } else if (typeof rule.field === "string" && rule.field.trim().length > 0) {
@@ -1055,6 +1097,21 @@ export function resolveFieldForContext(
     if (Array.isArray(matchedOverride["options"])) {
       updatedRulesObj["options"] = matchedOverride["options"];
     }
+    if (isRecord(matchedOverride["accessPolicy"])) {
+      updatedRulesObj["accessPolicy"] = matchedOverride["accessPolicy"];
+    }
+    if (Array.isArray(matchedOverride["repeaterColumns"])) {
+      updatedRulesObj["repeaterColumns"] = matchedOverride["repeaterColumns"];
+    }
+    if (typeof matchedOverride["addButtonLabel"] === "string") {
+      updatedRulesObj["addButtonLabel"] = matchedOverride["addButtonLabel"];
+    }
+    if (typeof matchedOverride["minRows"] === "number") {
+      updatedRulesObj["minRows"] = matchedOverride["minRows"];
+    }
+    if (typeof matchedOverride["maxRows"] === "number") {
+      updatedRulesObj["maxRows"] = matchedOverride["maxRows"];
+    }
 
     const nextField: FieldDto = {
       ...field,
@@ -1062,6 +1119,14 @@ export function resolveFieldForContext(
         typeof matchedOverride["label"] === "string" && matchedOverride["label"].trim().length > 0
           ? matchedOverride["label"]
           : field.label,
+      fieldType:
+        typeof matchedOverride["type"] === "string" && matchedOverride["type"].trim().length > 0
+          ? matchedOverride["type"]
+          : field.fieldType,
+      type:
+        typeof matchedOverride["type"] === "string" && matchedOverride["type"].trim().length > 0
+          ? matchedOverride["type"]
+          : field.type,
       isRequired:
         typeof matchedOverride["required"] === "boolean"
           ? matchedOverride["required"]
@@ -1078,11 +1143,249 @@ export function resolveFieldForContext(
   }
 }
 
+function parseJsonObjectSafe(raw: unknown): Record<string, unknown> | null {
+  if (isRecord(raw)) return raw;
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("{")) return null;
+  try {
+    let parsed: unknown = JSON.parse(trimmed);
+    if (typeof parsed === "string" && parsed.trim().startsWith("{")) {
+      parsed = JSON.parse(parsed.trim());
+    }
+    return isRecord(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function parseAccessPolicyFromUnknown(raw: unknown): FieldAccessPolicy | undefined {
+  if (!isRecord(raw)) return undefined;
+  const modeRaw = typeof raw["mode"] === "string" ? raw["mode"].trim().toLowerCase() : "";
+  let mode: FieldAccessMode | undefined;
+  if (modeRaw === "client_editable") mode = "client_editable";
+  else if (modeRaw === "client_readonly") mode = "client_readonly";
+  else if (modeRaw === "evaluator_only") mode = "evaluator_only";
+  else if (modeRaw === "readonly_all") mode = "readonly_all";
+  if (!mode) return undefined;
+
+  return {
+    mode,
+    clientDisabledNotice:
+      typeof raw["clientDisabledNotice"] === "string" && raw["clientDisabledNotice"].trim().length > 0
+        ? raw["clientDisabledNotice"].trim()
+        : undefined,
+    requiredForEvaluator:
+      typeof raw["requiredForEvaluator"] === "boolean" ? raw["requiredForEvaluator"] : undefined,
+  };
+}
+
+export function extractSectionAccessPolicy(section?: FormSectionDto): FieldAccessPolicy | undefined {
+  if (!section) return undefined;
+  const metaObj = parseJsonObjectSafe(section.metadataJson);
+  if (metaObj) {
+    const fromMeta = parseAccessPolicyFromUnknown(metaObj["accessPolicy"]);
+    if (fromMeta) return fromMeta;
+  }
+  const firstRules = parseJsonObjectSafe(section.fields?.[0]?.validationRules);
+  if (firstRules) {
+    return parseAccessPolicyFromUnknown(firstRules["sectionAccessPolicy"]);
+  }
+  return undefined;
+}
+
+export function extractFieldAccessPolicy(field: FieldDto): FieldAccessPolicy | undefined {
+  const rulesObj = parseJsonObjectSafe(field.validationRules);
+  if (!rulesObj) return undefined;
+  return parseAccessPolicyFromUnknown(rulesObj["accessPolicy"]);
+}
+
+export function isSectionVisibleForRole(
+  section: FormSectionDto,
+  context: FormEvaluationContext,
+  actorRole: "client" | "evaluator" = "client"
+): boolean {
+  const metaObj = parseJsonObjectSafe(section.metadataJson);
+  const metaVis =
+    typeof metaObj?.["visibilityCondition"] === "string"
+      ? metaObj["visibilityCondition"]
+      : isRecord(metaObj?.["visibilityCondition"])
+      ? JSON.stringify(metaObj["visibilityCondition"])
+      : undefined;
+  const effectiveSecVis = section.visibilityCondition || metaVis;
+  if (effectiveSecVis && !evaluateVisibilityCondition(effectiveSecVis, context)) {
+    return false;
+  }
+
+  const secPolicy = extractSectionAccessPolicy(section);
+  if (actorRole === "client" && secPolicy?.mode === "evaluator_only") {
+    return false;
+  }
+
+  return true;
+}
+
+/**
+ * Evaluates the effective visibility, disabled state, and required state for a field
+ * by merging:
+ * 1. Section & field visibility conditions (variants, services, elements, applicantType, AND/OR dependencies)
+ * 2. Section & field accessPolicy (`client_editable`, `client_readonly`, `evaluator_only`, `readonly_all`)
+ * 3. Conditional `behaviorRules` (`disable_on_client`, `evaluator_only`, `require_on_client`, `hide`)
+ *
+ * Guarantees that `client_readonly` and `evaluator_only` fields NEVER block Client submission validation!
+ */
+export function resolveEffectiveFieldPolicy(
+  field: FieldDto,
+  section: FormSectionDto | undefined,
+  context: FormEvaluationContext,
+  actorRole: "client" | "evaluator" = "client"
+): EffectiveFieldState {
+  if (section && !isSectionVisibleForRole(section, context, actorRole)) {
+    return { visible: false, disabled: false, required: false, isEvaluatorManaged: false };
+  }
+
+  if (!isFieldRowVisible(field, section, context)) {
+    return { visible: false, disabled: false, required: false, isEvaluatorManaged: false };
+  }
+
+  const secPolicy = extractSectionAccessPolicy(section);
+  const fieldPolicy = extractFieldAccessPolicy(field);
+  const effectivePolicy = fieldPolicy ?? secPolicy;
+
+  let visible = true;
+  let disabled = false;
+  let required = Boolean(field.isRequired);
+  let isEvaluatorManaged = false;
+  let disabledNotice = effectivePolicy?.clientDisabledNotice;
+
+  const mode = effectivePolicy?.mode ?? "client_editable";
+  if (mode === "evaluator_only") {
+    isEvaluatorManaged = true;
+    if (actorRole === "client") {
+      visible = false;
+      required = false;
+    } else {
+      disabled = false;
+      required = Boolean(effectivePolicy?.requiredForEvaluator ?? field.isRequired);
+    }
+  } else if (mode === "client_readonly") {
+    isEvaluatorManaged = true;
+    if (actorRole === "client") {
+      disabled = true;
+      required = false;
+      disabledNotice = disabledNotice || "To be accomplished by NTC Evaluator";
+    } else {
+      disabled = false;
+      required = Boolean(effectivePolicy?.requiredForEvaluator ?? field.isRequired);
+    }
+  } else if (mode === "readonly_all") {
+    disabled = true;
+    required = false;
+  }
+
+  // Evaluate conditional behaviorRules from section and field conditions
+  const condStrings = extractFieldConditions(field, section);
+  for (const condStr of condStrings) {
+    const condObj = parseJsonObjectSafe(condStr);
+    if (!condObj || !Array.isArray(condObj["behaviorRules"])) continue;
+
+    for (const rawRule of condObj["behaviorRules"]) {
+      if (!isRecord(rawRule)) continue;
+      const action = typeof rawRule["action"] === "string" ? rawRule["action"].trim().toLowerCase() : "";
+      if (!action) continue;
+
+      const ruleVariants = toStringArray(rawRule["variants"]);
+      const varMatched =
+        ruleVariants.length === 0 || ruleVariants.some((tok) => matchesVariantRule(tok, context));
+
+      const ruleAppTypes = toStringArray(rawRule["applicantTypes"]);
+      const appTypeMatched =
+        ruleAppTypes.length === 0 ||
+        !context.applicantType ||
+        ruleAppTypes.some((t) => t.toLowerCase() === context.applicantType?.toLowerCase());
+
+      let depsMatched = true;
+      const rawDeps = rawRule["fieldDependencies"];
+      if (Array.isArray(rawDeps) && rawDeps.length > 0) {
+        const parsedDeps: SingleDependencyRule[] = [];
+        for (const depItem of rawDeps) {
+          if (!isRecord(depItem)) continue;
+          const fId =
+            typeof depItem["fieldId"] === "string"
+              ? depItem["fieldId"].trim()
+              : typeof depItem["field"] === "string"
+              ? depItem["field"].trim()
+              : undefined;
+          if (fId && fId.length > 0) {
+            parsedDeps.push({
+              fieldId: fId,
+              operator: typeof depItem["operator"] === "string" ? depItem["operator"] : "equals",
+              value: depItem["value"],
+            });
+          }
+        }
+        if (parsedDeps.length > 0) {
+          if (!context.formValues) {
+            depsMatched = false;
+          } else {
+            const ruleComb =
+              typeof rawRule["combinator"] === "string" &&
+              rawRule["combinator"].trim().toUpperCase() === "OR"
+                ? "OR"
+                : "AND";
+            depsMatched =
+              ruleComb === "OR"
+                ? parsedDeps.some((d) => checkSingleDependency(d, context.formValues ?? {}))
+                : parsedDeps.every((d) => checkSingleDependency(d, context.formValues ?? {}));
+          }
+        }
+      }
+
+      if (varMatched && appTypeMatched && depsMatched) {
+        const noticeText =
+          typeof rawRule["noticeText"] === "string" && rawRule["noticeText"].trim().length > 0
+            ? rawRule["noticeText"].trim()
+            : undefined;
+        if (action === "hide") {
+          visible = false;
+          required = false;
+        } else if (action === "evaluator_only") {
+          isEvaluatorManaged = true;
+          if (actorRole === "client") {
+            visible = false;
+            required = false;
+          }
+        } else if (action === "disable_on_client") {
+          isEvaluatorManaged = true;
+          if (actorRole === "client") {
+            disabled = true;
+            required = false;
+            disabledNotice = noticeText || disabledNotice || "Locked on Client — Editable by NTC Evaluator";
+          }
+        } else if (action === "require_on_client" && actorRole === "client" && !disabled) {
+          required = true;
+        }
+      }
+    }
+  }
+
+  return { visible, disabled, required, isEvaluatorManaged, disabledNotice };
+}
+
 export function resolveSectionTitleForContext(
   section: FormSectionDto,
   context: FormEvaluationContext
 ): string {
   const baseTitle = section.title || "";
+  const metaObj = parseJsonObjectSafe(section.metadataJson);
+  if (metaObj && isRecord(metaObj["sectionVariantTitles"])) {
+    for (const [key, val] of Object.entries(metaObj["sectionVariantTitles"])) {
+      if (matchesVariantRule(key, context) && typeof val === "string" && val.trim().length > 0) {
+        return val.trim();
+      }
+    }
+  }
+
   const firstRules = section.fields?.[0]?.validationRules;
   if (!firstRules || typeof firstRules !== "string") {
     return baseTitle;

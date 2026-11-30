@@ -28,6 +28,8 @@ export interface AdminFormSectionDto {
   title: string;
   required: boolean;
   orderIndex: number;
+  visibilityCondition?: string | null;
+  metadataJson?: string | null;
   fields: AdminFormFieldDto[];
 }
 

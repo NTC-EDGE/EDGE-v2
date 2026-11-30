@@ -101,7 +101,8 @@ public class GetFormByIdQueryHandler : IRequestHandler<GetFormByIdQuery, ApiResp
                     Title = fs.Title,
                     Required = requiredSectionKeys.Contains(fs.Key),
                     OrderIndex = fs.OrderIndex,
-                    VisibilityCondition = FormSectionDto.ExtractSectionVisibilityCondition(fs.SectionFields),
+                    VisibilityCondition = FormSectionDto.ExtractSectionVisibilityCondition(fs),
+                    MetadataJson = FormSectionDto.ExtractEffectiveMetadataJson(fs),
                     Fields = fs.SectionFields
                         .OrderBy(sf => sf.OrderIndex)
                         .Select(sf => new FormFieldDto

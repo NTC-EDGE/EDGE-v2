@@ -7,6 +7,9 @@ import {
   parseValidationRulesMetadata,
   evaluateVisibilityCondition,
   isFieldRowVisible,
+  isSectionVisibleForRole,
+  resolveEffectiveFieldPolicy,
+  extractSectionAccessPolicy,
   resolveFieldForContext,
   resolveSectionTitleForContext,
   FormEvaluationContext,
@@ -401,7 +404,9 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
       dropdownOptions = fallbackNatures.map((n) => ({ label: n, value: n }));
     }
 
-    const isFieldRequired = field.isRequired ?? false;
+    const effectivePolicy = resolveEffectiveFieldPolicy(field, section, evaluationContext, "client");
+    const isFieldRequired = effectivePolicy.required;
+    const isFieldDisabled = effectivePolicy.disabled || (isActionRequestedField && isBlockingOrUnblocking);
 
     const isAmateurPurchaseParticulars =
       (flags.isAmateurPurchasePossessVariant || flags.isAmateurPurchaseVariant) &&
@@ -456,7 +461,9 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
         field={field}
         targetId={rawTargetId}
         val={val}
-        disabled={isActionRequestedField && isBlockingOrUnblocking}
+        disabled={isFieldDisabled}
+        isEvaluatorManaged={effectivePolicy.isEvaluatorManaged}
+        disabledNotice={effectivePolicy.disabledNotice}
         err={
           errors?.[rawTargetId] ||
           errors?.[field.label] ||
@@ -613,8 +620,10 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
       "municipality",
       "barangay",
       "street",
-      "unit",
-      "building",
+      "unit no",
+      "unit number",
+      "building name",
+      "bldg",
       "address",
       "zip",
       "postal",
@@ -633,10 +642,16 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
     const t = (sec.title || "").trim().toLowerCase();
     if (hideSections.includes(k) || hideSections.includes(t)) return false;
 
+    if (!isSectionVisibleForRole(sec, evaluationContext, "client")) {
+      return false;
+    }
+
     if (isPersonalInfoSection(sec)) {
-      const hasCustomFields = (sec.fields || []).some(
-        (f) => !isStandardPersonalProfileField(f) && isFieldRowVisible(f, sec, evaluationContext)
-      );
+      const hasCustomFields = (sec.fields || []).some((f) => {
+        if (isStandardPersonalProfileField(f)) return false;
+        const resolved = resolveFieldForContext(f, evaluationContext);
+        return resolveEffectiveFieldPolicy(resolved, sec, evaluationContext, "client").visible;
+      });
       if (!hasCustomFields) {
         return false;
       }
@@ -649,22 +664,22 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
     <View style={styles.container}>
       {visibleSections.map((section, sIdx) => {
         const isPersonalSec = isPersonalInfoSection(section);
+        const sectionPolicy = extractSectionAccessPolicy(section);
         const rawFields = (section.fields || []).filter(
           (f) => !isPersonalSec || !isStandardPersonalProfileField(f)
         );
         const candidateFields = rawFields
-          .filter((f) => isFieldRowVisible(f, section, evaluationContext))
-          .map((f) => resolveFieldForContext(f, evaluationContext));
+          .map((f) => resolveFieldForContext(f, evaluationContext))
+          .filter((f) => resolveEffectiveFieldPolicy(f, section, evaluationContext, "client").visible);
 
-        // Deduplicate fields in the same section sharing the same normalized label & type (keep the latest/variant-forked entry)
-        const dedupedByLabel = new Map<string, FieldDto>();
+        // Deduplicate strictly by FieldId so distinct admin-created fields sharing a label/type are never dropped
+        const dedupedById = new Map<string, FieldDto>();
         candidateFields.forEach((f, idx) => {
-          const lblKey = (f.label || "").trim().toLowerCase();
-          const typeKey = (f.fieldType || f.type || "text").trim().toLowerCase();
-          const mapKey = lblKey.length > 0 ? `${lblKey}::${typeKey}` : `idx-${idx}`;
-          dedupedByLabel.set(mapKey, f);
+          const fid = (f.fieldId || f.id || "").trim().toLowerCase();
+          const mapKey = fid.length > 0 ? fid : `idx-${idx}`;
+          dedupedById.set(mapKey, f);
         });
-        const visibleFields = Array.from(dedupedByLabel.values());
+        const visibleFields = Array.from(dedupedById.values());
 
         if (visibleFields.length === 0) {
           // If all fields in this section are conditionally hidden for the current variant, hide the section
@@ -716,7 +731,16 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
                   <Text style={styles.iconCircleText}>{sectionDisplayNum}</Text>
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.sectionTitle}>{displaySectionTitle}</Text>
+                  <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+                    <Text style={styles.sectionTitle}>{displaySectionTitle}</Text>
+                    {sectionPolicy?.mode === "client_readonly" && (
+                      <View style={{ backgroundColor: "#EFF6FF", borderWidth: 1, borderColor: "#BFDBFE", borderRadius: 6, paddingHorizontal: 8, paddingVertical: 2 }}>
+                        <Text style={{ fontSize: 10.5, fontWeight: "700", color: "#1D4ED8" }}>
+                          FOR NTC OFFICIAL USE · EVALUATOR ONLY
+                        </Text>
+                      </View>
+                    )}
+                  </View>
                   {displaySectionDesc ? (
                     <Text style={styles.sectionBadgeText}>{displaySectionDesc}</Text>
                   ) : null}

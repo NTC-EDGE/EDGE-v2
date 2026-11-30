@@ -130,7 +130,7 @@ public class GetFormByVariantIdQueryHandler : IRequestHandler<GetFormByVariantId
         var projectedSections = new List<FormSectionDto>();
         foreach (var fs in form.Sections.Where(s => !s.IsDeleted).OrderBy(s => s.OrderIndex))
         {
-            var secVis = FormSectionDto.ExtractSectionVisibilityCondition(fs.SectionFields);
+            var secVis = FormSectionDto.ExtractSectionVisibilityCondition(fs);
             if (!isCustomized && !IsVariantConditionApplicable(secVis, variant))
             {
                 continue;
@@ -157,6 +157,7 @@ public class GetFormByVariantIdQueryHandler : IRequestHandler<GetFormByVariantId
                 Required = requiredSectionKeys.Contains(fs.Key),
                 OrderIndex = projectedSections.Count,
                 VisibilityCondition = isCustomized ? secVis : null,
+                MetadataJson = FormSectionDto.ExtractEffectiveMetadataJson(fs),
                 Fields = filteredSfs
                     .Select((sf, idx) =>
                     {

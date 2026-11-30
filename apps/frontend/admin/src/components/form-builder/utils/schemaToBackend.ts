@@ -1,4 +1,4 @@
-import { FormField, LinkedServiceItem } from "../types";
+import { FieldAccessPolicy, FormField, LinkedServiceItem } from "../types";
 import { generateId } from "./fieldDefaults";
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -7,6 +7,26 @@ export interface FormBackendMetadata {
   description?: string;
   linkedServices?: LinkedServiceItem[];
   linkedVariants?: string[];
+}
+
+function buildSectionMetadataJson(params: {
+  visibilityCondition?: string;
+  accessPolicy?: FieldAccessPolicy;
+  sectionVariantTitles?: Record<string, string>;
+}): string | undefined {
+  const payload: Record<string, unknown> = {};
+  if (params.visibilityCondition && params.visibilityCondition.trim().length > 0) {
+    payload["visibilityCondition"] = params.visibilityCondition.trim();
+  }
+  if (params.accessPolicy && params.accessPolicy.mode !== "client_editable") {
+    payload["accessPolicy"] = params.accessPolicy;
+  } else if (params.accessPolicy?.requiredForEvaluator || params.accessPolicy?.clientDisabledNotice) {
+    payload["accessPolicy"] = params.accessPolicy;
+  }
+  if (params.sectionVariantTitles && Object.keys(params.sectionVariantTitles).length > 0) {
+    payload["sectionVariantTitles"] = params.sectionVariantTitles;
+  }
+  return Object.keys(payload).length > 0 ? JSON.stringify(payload) : undefined;
 }
 
 export function convertSchemaToBackendSections(
@@ -20,6 +40,7 @@ export function convertSchemaToBackendSections(
     required: boolean;
     orderIndex: number;
     visibilityCondition?: string;
+    metadataJson?: string;
     fields: Array<{
       fieldId: string;
       label: string;
@@ -51,6 +72,7 @@ export function convertSchemaToBackendSections(
     required: true,
     orderIndex: 0,
     visibilityCondition: undefined,
+    metadataJson: undefined,
     fields: [],
   };
 
@@ -59,6 +81,7 @@ export function convertSchemaToBackendSections(
   const seenFieldIds = new Set<string>();
   let hasEncounteredExplicitSection = false;
   let currentSectionVariantTitles: Record<string, string> | undefined = undefined;
+  let currentSectionAccessPolicy: FieldAccessPolicy | undefined = undefined;
   let didAttachFormMetadata = false;
 
   for (const field of fields) {
@@ -69,6 +92,7 @@ export function convertSchemaToBackendSections(
       }
       hasEncounteredExplicitSection = true;
       currentSectionVariantTitles = field.variantTitles;
+      currentSectionAccessPolicy = field.accessPolicy;
       const title = field.sectionTitle || field.label || `Section ${sectionIndex + 1}`;
       const baseKey =
         field.sectionKey && field.sectionKey.trim().length > 0
@@ -78,15 +102,21 @@ export function convertSchemaToBackendSections(
               .replace(/[^a-z0-9]+/g, "-")
               .replace(/(^-|-$)/g, "") || `section-${sectionIndex}`;
       const key = getUniqueSectionKey(baseKey);
+      const sectionVis = field.condition
+        ? JSON.stringify(field.condition)
+        : field.visibilityCondition;
 
       currentSection = {
         key,
         title,
         required: true,
         orderIndex: sectionIndex,
-        visibilityCondition: field.condition
-          ? JSON.stringify(field.condition)
-          : field.visibilityCondition,
+        visibilityCondition: sectionVis,
+        metadataJson: buildSectionMetadataJson({
+          visibilityCondition: sectionVis,
+          accessPolicy: field.accessPolicy,
+          sectionVariantTitles: field.variantTitles,
+        }),
         fields: [],
       };
       fieldIndex = 0;
@@ -168,8 +198,10 @@ export function convertSchemaToBackendSections(
         minRows: field.minRows,
         maxRows: field.maxRows,
         addButtonLabel: field.addButtonLabel,
+        accessPolicy: field.accessPolicy,
         condition: resolvedCondition,
         sectionVisibilityCondition: currentSection.visibilityCondition,
+        sectionAccessPolicy: currentSectionAccessPolicy,
         sectionVariantTitles: currentSectionVariantTitles,
         variantOverrides: field.variantOverrides,
         formMetadata: attachMeta ? formMetadata : undefined,

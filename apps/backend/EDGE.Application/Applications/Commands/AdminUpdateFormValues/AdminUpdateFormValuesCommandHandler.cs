@@ -37,7 +37,11 @@ public class AdminUpdateFormValuesCommandHandler : IRequestHandler<AdminUpdateFo
             return ApiResponse<Guid>.Fail($"Application with ID {request.ApplicationId} was not found.");
         }
 
-        var staffName = _currentUserService.UserId ?? "NTC Agency Staff";
+        var staffName = !string.IsNullOrWhiteSpace(_currentUserService.FullName)
+            ? _currentUserService.FullName!
+            : (!string.IsNullOrWhiteSpace(_currentUserService.UserId)
+                ? _currentUserService.UserId!
+                : "NTC Agency Staff");
 
         await _unitOfWork.BeginTransactionAsync(cancellationToken);
         try

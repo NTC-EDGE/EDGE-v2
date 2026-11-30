@@ -436,6 +436,29 @@ export function buildDynamicSections(
           );
         });
 
+        const isEvaluatorManaged = (() => {
+          const checkPolicyJson = (raw?: string | null): boolean => {
+            if (!raw || typeof raw !== 'string' || !raw.trim().startsWith('{')) return false;
+            try {
+              const obj: unknown = JSON.parse(raw.trim());
+              if (typeof obj !== 'object' || obj === null || Array.isArray(obj)) return false;
+              const pol: unknown = Reflect.get(obj, 'accessPolicy') ?? Reflect.get(obj, 'sectionAccessPolicy');
+              if (typeof pol === 'object' && pol !== null && !Array.isArray(pol)) {
+                const mode = Reflect.get(pol, 'mode');
+                return mode === 'client_readonly' || mode === 'evaluator_only';
+              }
+              return false;
+            } catch {
+              return false;
+            }
+          };
+          const secMeta = Reflect.get(section, 'metadataJson');
+          return (
+            checkPolicyJson(typeof field.validationRules === 'string' ? field.validationRules : undefined) ||
+            checkPolicyJson(typeof secMeta === 'string' ? secMeta : undefined)
+          );
+        })();
+
         if (matchedFv?.value && !isSuppressedValue(matchedFv.value)) {
           const val = matchedFv.value.trim();
           sectionFields.push({ fieldId, label: resolvedLabel || matchedFv.fieldLabel, value: val });
@@ -447,6 +470,16 @@ export function buildDynamicSections(
           renderedIds.add(labelLower);
           renderedIds.add(matchedFv.fieldLabel);
           renderedIds.add((matchedFv.fieldLabel || '').toLowerCase().trim());
+        } else if (isEvaluatorManaged && (resolvedLabel || fieldLabel)) {
+          sectionFields.push({
+            fieldId,
+            label: resolvedLabel || fieldLabel,
+            value: 'Pending Evaluator Input',
+          });
+          renderedIds.add(fieldId);
+          renderedIds.add(idLower);
+          renderedIds.add(fieldLabel);
+          renderedIds.add(labelLower);
         }
       });
 

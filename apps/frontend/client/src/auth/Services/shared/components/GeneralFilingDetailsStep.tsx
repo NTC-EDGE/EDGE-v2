@@ -12,6 +12,8 @@ import {
   evaluateVisibilityCondition,
   isFieldContextVisible,
   isFieldRowVisible,
+  isSectionVisibleForRole,
+  resolveEffectiveFieldPolicy,
   resolveFieldForContext,
   FormEvaluationContext,
   parseOptions,
@@ -267,6 +269,9 @@ export function GeneralFilingDetailsStep({
         return;
       }
 
+      if (!isSectionVisibleForRole(sec, evaluationContext, "client")) {
+        return;
+      }
       if (!evaluateVisibilityCondition(sec.visibilityCondition, evaluationContext)) {
         return;
       }
@@ -288,11 +293,12 @@ export function GeneralFilingDetailsStep({
           fieldLabels[field.fieldId.toLowerCase().trim()] = field.label;
         }
 
-        if (!isFieldRowVisible(field, sec, evaluationContext)) {
+        const effectivePolicy = resolveEffectiveFieldPolicy(field, sec, evaluationContext, "client");
+        if (!effectivePolicy.visible) {
           return;
         }
 
-        if (rawTargetId && field.label) {
+        if (rawTargetId && field.label && !effectivePolicy.disabled) {
           const idLower = rawTargetId.toLowerCase().trim();
           const lblLower = field.label.toLowerCase().trim();
           const prefilledVal =
@@ -309,7 +315,7 @@ export function GeneralFilingDetailsStep({
           }
         }
 
-        if (!field.isRequired) return;
+        if (!effectivePolicy.required) return;
 
         if (rawTargetId) {
           requiredFieldIds.push(rawTargetId);

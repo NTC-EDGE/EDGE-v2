@@ -21,9 +21,15 @@ export const FIELDS_WITH_OPTIONS: FieldType[] = ["select", "radio", "checkbox"];
 export function parseRepeaterColType(val: string): RepeaterColumn["type"] {
   if (
     val === "text" ||
+    val === "textarea" ||
     val === "number" ||
-    val === "select" ||
+    val === "email" ||
+    val === "phone" ||
     val === "date" ||
+    val === "time" ||
+    val === "select" ||
+    val === "radio" ||
+    val === "checkbox" ||
     val === "file" ||
     val === "equipments" ||
     val === "serials"

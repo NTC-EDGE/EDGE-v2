@@ -8,7 +8,18 @@ import { isFieldUnusedByAllVariants } from "../utils/variantConditionUtils";
 export interface FieldBadgeItem {
   label: string;
   tooltip?: string;
-  type: "parent" | "variant" | "excluded" | "override" | "unused" | "service" | "applicant" | "generic";
+  type:
+    | "parent"
+    | "variant"
+    | "excluded"
+    | "override"
+    | "unused"
+    | "service"
+    | "applicant"
+    | "access_readonly"
+    | "access_evaluator"
+    | "behavior"
+    | "generic";
 }
 
 export function CanvasFieldBadges({
@@ -31,6 +42,36 @@ export function CanvasFieldBadges({
   const badges = useMemo(() => {
     const result: FieldBadgeItem[] = [];
     const isAllView = !selectedVariant || selectedVariant === "ALL";
+
+    if (field.accessPolicy?.mode === "client_readonly") {
+      result.push({
+        label: "🔒 Client Disabled · Evaluator",
+        tooltip:
+          field.accessPolicy.clientDisabledNotice ||
+          "Locked/disabled on Client portal; editable by NTC Evaluator.",
+        type: "access_readonly",
+      });
+    } else if (field.accessPolicy?.mode === "evaluator_only") {
+      result.push({
+        label: "👁️‍🗨️ Evaluator Only",
+        tooltip: "Hidden from Client portal & bulk CSV; editable exclusively by NTC Evaluator.",
+        type: "access_evaluator",
+      });
+    } else if (field.accessPolicy?.mode === "readonly_all") {
+      result.push({
+        label: "🔒 Read-Only",
+        tooltip: "Display-only field for both Client and Evaluator.",
+        type: "generic",
+      });
+    }
+
+    if (condition?.behaviorRules && condition.behaviorRules.length > 0) {
+      result.push({
+        label: `⚡ ${condition.behaviorRules.length} Role/Lock Rule${condition.behaviorRules.length > 1 ? "s" : ""}`,
+        tooltip: condition.behaviorRules.map((r) => r.action.replace(/_/g, " ")).join(", "),
+        type: "behavior",
+      });
+    }
 
     if (isAllView && formVariants.length > 0 && isFieldUnusedByAllVariants(field, formVariants)) {
       result.push({
@@ -164,6 +205,12 @@ export function CanvasFieldBadges({
               ? "bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-300 dark:border-emerald-700"
               : badge.type === "service"
               ? "bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800/60"
+              : badge.type === "access_readonly"
+              ? "bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-200 border-amber-300 dark:border-amber-700"
+              : badge.type === "access_evaluator"
+              ? "bg-violet-100 dark:bg-violet-950/70 text-violet-800 dark:text-violet-200 border-violet-300 dark:border-violet-700"
+              : badge.type === "behavior"
+              ? "bg-teal-100 dark:bg-teal-950/70 text-teal-800 dark:text-teal-200 border-teal-300 dark:border-teal-700"
               : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700"
           }`}
         >

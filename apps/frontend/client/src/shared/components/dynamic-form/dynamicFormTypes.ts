@@ -1,5 +1,25 @@
 import { StructuredNameData } from "../ApplicantNameField";
 
+export type FieldAccessMode =
+  | "client_editable"
+  | "client_readonly"
+  | "evaluator_only"
+  | "readonly_all";
+
+export interface FieldAccessPolicy {
+  mode: FieldAccessMode;
+  clientDisabledNotice?: string;
+  requiredForEvaluator?: boolean;
+}
+
+export interface EffectiveFieldState {
+  visible: boolean;
+  disabled: boolean;
+  required: boolean;
+  isEvaluatorManaged: boolean;
+  disabledNotice?: string;
+}
+
 export interface FieldDto {
   id?: string;
   fieldId?: string;
@@ -23,6 +43,7 @@ export interface FormSectionDto {
   description?: string;
   orderIndex?: number;
   visibilityCondition?: string;
+  metadataJson?: string | null;
   fields: FieldDto[];
 }
 

@@ -59,6 +59,8 @@ public class SaveVariantFormCommandHandler : IRequestHandler<SaveVariantFormComm
                     Title = FormSectionDto.ResolveTitle(s, variant),
                     Required = true,
                     OrderIndex = s.OrderIndex,
+                    VisibilityCondition = FormSectionDto.ExtractSectionVisibilityCondition(s),
+                    MetadataJson = FormSectionDto.ExtractEffectiveMetadataJson(s),
                     Fields = (s.SectionFields ?? Enumerable.Empty<SectionField>())
                         .OrderBy(sf => sf.OrderIndex)
                         .Select(sf => FormFieldDto.FromSectionField(sf, variant))
@@ -193,7 +195,8 @@ public class SaveVariantFormCommandHandler : IRequestHandler<SaveVariantFormComm
                     Title = FormSectionDto.ResolveTitle(s, variant),
                     Required = true,
                     OrderIndex = s.OrderIndex,
-                    VisibilityCondition = FormSectionDto.ExtractSectionVisibilityCondition(s.SectionFields),
+                    VisibilityCondition = FormSectionDto.ExtractSectionVisibilityCondition(s),
+                    MetadataJson = FormSectionDto.ExtractEffectiveMetadataJson(s),
                     Fields = s.SectionFields
                         .OrderBy(sf => sf.OrderIndex)
                         .Select(sf => FormFieldDto.FromSectionField(sf, variant, savedForm.Id)).ToList()

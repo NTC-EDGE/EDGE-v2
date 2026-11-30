@@ -1,4 +1,5 @@
 using FluentValidation;
+using EDGE.Application.Forms.Validators;
 
 namespace EDGE.Application.Forms.Commands.SaveVariantForm;
 
@@ -8,5 +9,31 @@ public class SaveVariantFormCommandValidator : AbstractValidator<SaveVariantForm
     {
         RuleFor(x => x.VariantId)
             .NotEmpty().WithMessage("VariantId is required.");
+
+        RuleFor(x => x.Sections)
+            .Must(FormStructureValidationHelper.HasNoCircularFieldDependencies)
+            .WithMessage("Circular field dependency detected. Please remove cyclic visibility or behavior rules.");
+
+        RuleForEach(x => x.Sections).ChildRules(section =>
+        {
+            section.RuleFor(s => s.MetadataJson)
+                .Must(FormStructureValidationHelper.IsStrictJsonObjectOrNull)
+                .WithMessage("Section MetadataJson must be a valid JSON object.");
+
+            section.RuleFor(s => s.VisibilityCondition)
+                .Must(FormStructureValidationHelper.IsNullOrValidJson)
+                .WithMessage("Section VisibilityCondition contains malformed JSON.");
+
+            section.RuleForEach(s => s.Fields).ChildRules(field =>
+            {
+                field.RuleFor(f => f.ValidationRules)
+                    .Must(FormStructureValidationHelper.IsNullOrValidJson)
+                    .WithMessage("Field ValidationRules contains malformed JSON.");
+
+                field.RuleFor(f => f.VisibilityCondition)
+                    .Must(FormStructureValidationHelper.IsNullOrValidJson)
+                    .WithMessage("Field VisibilityCondition contains malformed JSON.");
+            });
+        });
     }
 }

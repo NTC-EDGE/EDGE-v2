@@ -20,6 +20,8 @@ interface FormRepeaterRowProps {
   isEquipmentsTable: boolean;
   resolvedColumns: FormRepeaterColumn[];
   showCallSign?: boolean;
+  disabled?: boolean;
+  actorRole?: "client" | "evaluator";
   onRemoveRow: (rowIndex: number) => void;
   onCellChange: (rowIndex: number, columnKey: string, cellValue: string) => void;
   onEquipmentUnitChange: (
@@ -45,6 +47,8 @@ export const FormRepeaterRow: React.FC<FormRepeaterRowProps> = ({
   isEquipmentsTable,
   resolvedColumns,
   showCallSign = false,
+  disabled = false,
+  actorRole = "client",
   onRemoveRow,
   onCellChange,
   onEquipmentUnitChange,
@@ -79,7 +83,7 @@ export const FormRepeaterRow: React.FC<FormRepeaterRowProps> = ({
                 : `#${rowIndex + 1}`}
             </Text>
           </View>
-          {totalRows > minRows && (
+          {!disabled && totalRows > minRows && (
             <TouchableOpacity
               onPress={() => onRemoveRow(rowIndex)}
               style={styles.deleteButton}
@@ -143,10 +147,21 @@ export const FormRepeaterRow: React.FC<FormRepeaterRowProps> = ({
               : "";
           const isEquipments = col.type === "equipments";
           const isSerials = col.type === "serials";
-          const isSelect = col.type === "select";
+          const isSelect = col.type === "select" || col.type === "radio";
           const isDate = col.type === "date";
           const isNumber = col.type === "number";
+          const isEmail = col.type === "email";
+          const isPhone = col.type === "phone";
+          const isTextarea = col.type === "textarea";
           const isFile = col.type === "file" || col.key === "attachment_file" || col.key === "attachment" || col.key === "file_name";
+          const colDisabled =
+            disabled ||
+            col.accessPolicy?.mode === "readonly_all" ||
+            (actorRole === "client" && col.accessPolicy?.mode === "client_readonly");
+          const colRequired = Boolean(col.required) && !colDisabled;
+          const colPlaceholder = colDisabled
+            ? col.accessPolicy?.clientDisabledNotice || "To be filled by NTC Evaluator"
+            : col.placeholder || `Enter ${col.label}...`;
 
           if (isEquipments) {
             return (
@@ -220,36 +235,44 @@ export const FormRepeaterRow: React.FC<FormRepeaterRowProps> = ({
                   </View>
                 </FormCol>
               )}
-              <FormCol span={isFullWidth ? 12 : 6}>
+              <FormCol span={isFullWidth || isTextarea ? 12 : 6}>
                 {isFile ? (
                   <FormRepeaterFileField
                     col={col}
                     value={cellVal}
-                    onChange={(v) => onCellChange(rowIndex, col.key, v)}
+                    onChange={(v) => {
+                      if (!colDisabled) onCellChange(rowIndex, col.key, v);
+                    }}
                   />
                 ) : isSelect ? (
                   <Select
                     label={col.label}
-                    required={col.required}
+                    required={colRequired}
                     value={cellVal}
                     options={col.options || []}
-                    placeholder={col.placeholder || `Select ${col.label}...`}
+                    placeholder={colDisabled ? colPlaceholder : col.placeholder || `Select ${col.label}...`}
+                    disabled={colDisabled}
                     onValueChange={(v) => onCellChange(rowIndex, col.key, v)}
                   />
                 ) : isDate ? (
                   <DatePickerInput
                     label={col.label}
-                    required={col.required}
+                    required={colRequired}
                     value={cellVal}
+                    disabled={colDisabled}
                     onChangeText={(v) => onCellChange(rowIndex, col.key, v)}
                   />
                 ) : (
                   <ValidatedInput
                     label={col.label}
-                    required={col.required}
-                    placeholder={col.placeholder || `Enter ${col.label}...`}
+                    required={colRequired}
+                    editable={!colDisabled}
+                    placeholder={colPlaceholder}
                     value={cellVal}
-                    keyboardType={isNumber ? "numeric" : "default"}
+                    multiline={isTextarea}
+                    keyboardType={
+                      isNumber ? "numeric" : isPhone ? "phone-pad" : isEmail ? "email-address" : "default"
+                    }
                     onChangeText={(v) => onCellChange(rowIndex, col.key, v)}
                   />
                 )}

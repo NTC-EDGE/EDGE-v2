@@ -137,6 +137,8 @@ public class GetApplicationFormWithSubmissionQueryHandler : IRequestHandler<GetA
                     Title = fs.Title,
                     Required = requiredSectionKeys.Contains(fs.Key),
                     OrderIndex = fs.OrderIndex,
+                    VisibilityCondition = EDGE.Application.Forms.Dtos.FormSectionDto.ExtractSectionVisibilityCondition(fs),
+                    MetadataJson = EDGE.Application.Forms.Dtos.FormSectionDto.ExtractEffectiveMetadataJson(fs),
                     Fields = fs.SectionFields
                         .OrderBy(sf => sf.OrderIndex)
                         .Select(sf => new ApplicationFormFieldValueDto
