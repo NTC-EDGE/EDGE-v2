@@ -306,7 +306,6 @@ export function ApplicationDetailsTab({
   };
 
   const accountableForms = app.forms.filter((f: ApplicationFormAttachment) => f.section === "ACCOUNTABLE FORM");
-  const existingDownloadForms = app.forms.filter((f: ApplicationFormAttachment) => f.section === "DOWNLOAD FORM");
 
   const canonicalForm = useMemo(() => {
     return detectCanonicalForm(
@@ -318,21 +317,6 @@ export function ApplicationDetailsTab({
       effectiveVariant || app.serviceVariantName
     );
   }, [app.serviceId, app.services, app.serviceName, app.permitTitle, app.serviceCategory, app.category, effectiveVariant, app.serviceVariantName]);
-
-  const downloadForms = useMemo<ApplicationFormAttachment[]>(() => {
-    if (existingDownloadForms.length > 0) return existingDownloadForms;
-    if (!canonicalForm) return [];
-    return [
-      {
-        name: `${canonicalForm.formNumber} — ${canonicalForm.title}.pdf`,
-        section: "DOWNLOAD FORM",
-        canView: true,
-        canPrint: true,
-        canDownload: true,
-        canRefresh: false,
-      },
-    ];
-  }, [existingDownloadForms, canonicalForm]);
 
   const [isFormPdfPreviewOpen, setIsFormPdfPreviewOpen] = useState(false);
 
@@ -476,7 +460,6 @@ export function ApplicationDetailsTab({
 
       <FormsAttachmentSection
         accountableForms={accountableForms}
-        downloadForms={downloadForms}
         onViewForm={() => setIsFormPdfPreviewOpen(true)}
         onPrintForm={(form) => void handlePrintFormAction(form)}
         onDownloadForm={() => void handleDownloadFormAction()}
