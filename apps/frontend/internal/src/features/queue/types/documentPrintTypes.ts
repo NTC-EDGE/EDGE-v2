@@ -44,11 +44,35 @@ export const PAPER_DIMENSIONS: Record<PaperSize, PaperDimensions> = {
   },
 };
 
+export interface FieldCoordinateOverride {
+  topMm?: number;
+  leftMm?: number;
+  widthMm?: number;
+  heightMm?: number;
+  fontSizePt?: number;
+  hidden?: boolean;
+}
+
 export interface PrinterCalibration {
   offsetXmm: number;
   offsetYmm: number;
   scalePercent: number;
+  fieldOverrides?: Record<string, FieldCoordinateOverride>;
 }
+
+export interface NamedPrinterProfile {
+  id: string;
+  name: string;
+  updatedAt: string;
+}
+
+export const DEFAULT_PRINTER_PROFILE_ID = 'default';
+
+export const DEFAULT_PRINTER_PROFILE: NamedPrinterProfile = {
+  id: DEFAULT_PRINTER_PROFILE_ID,
+  name: 'Default Printer',
+  updatedAt: '',
+};
 
 export interface DocumentPrintOptions {
   paperSize: PaperSize;
@@ -334,26 +358,357 @@ export const REPORT_PRINT_PROFILES: ReportPrintProfile[] = [
 ];
 
 const STORAGE_PROFILE_PREFIX = 'ntc_edge_printer_profile_';
+const STORAGE_PRINTER_LIST_PREFIX = 'ntc_edge_printer_devices_';
+const STORAGE_ACTIVE_PRINTER_PREFIX = 'ntc_edge_active_printer_';
 
-export function getReportProfileStorageKey(profileId: string, userId?: string | null): string {
-  const userSegment = userId && userId.trim() ? `${userId.trim()}_` : '';
-  return `${STORAGE_PROFILE_PREFIX}${userSegment}${profileId}`;
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isPaperSize(value: unknown): value is PaperSize {
+  return value === 'letter' || value === 'a4' || value === 'legal' || value === 'folio' || value === 'custom';
+}
+
+function isPrintOutputMode(value: unknown): value is PrintOutputMode {
+  return value === 'plain_paper' || value === 'accountable_form' || value === 'alignment_test';
+}
+
+function isPageOrientation(value: unknown): value is PageOrientation {
+  return value === 'portrait' || value === 'landscape';
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function sanitizeSegment(raw: string): string {
+  return raw.trim().replace(/[^a-zA-Z0-9_-]/g, '_');
+}
+
+function parseFieldOverride(raw: unknown): FieldCoordinateOverride | null {
+  if (!isRecord(raw)) return null;
+  const parsed: FieldCoordinateOverride = {};
+  let hasAny = false;
+  if (isFiniteNumber(raw.topMm)) {
+    parsed.topMm = raw.topMm;
+    hasAny = true;
+  }
+  if (isFiniteNumber(raw.leftMm)) {
+    parsed.leftMm = raw.leftMm;
+    hasAny = true;
+  }
+  if (isFiniteNumber(raw.widthMm) && raw.widthMm > 0) {
+    parsed.widthMm = raw.widthMm;
+    hasAny = true;
+  }
+  if (isFiniteNumber(raw.heightMm) && raw.heightMm > 0) {
+    parsed.heightMm = raw.heightMm;
+    hasAny = true;
+  }
+  if (isFiniteNumber(raw.fontSizePt) && raw.fontSizePt > 0) {
+    parsed.fontSizePt = raw.fontSizePt;
+    hasAny = true;
+  }
+  if (typeof raw.hidden === 'boolean') {
+    parsed.hidden = raw.hidden;
+    hasAny = true;
+  }
+  return hasAny ? parsed : null;
+}
+
+function parseFieldOverridesMap(raw: unknown): Record<string, FieldCoordinateOverride> | undefined {
+  if (!isRecord(raw)) return undefined;
+  const result: Record<string, FieldCoordinateOverride> = {};
+  let count = 0;
+  for (const [fieldId, value] of Object.entries(raw)) {
+    const parsed = parseFieldOverride(value);
+    if (parsed !== null) {
+      result[fieldId] = parsed;
+      count += 1;
+    }
+  }
+  return count > 0 ? result : undefined;
+}
+
+export interface StoredUserReportPrintConfig {
+  paperSize?: PaperSize;
+  outputMode?: PrintOutputMode;
+  orientation?: PageOrientation;
+  customWidthMm?: number;
+  customHeightMm?: number;
+  calibration: PrinterCalibration;
+  updatedAt?: string;
+}
+
+/**
+ * Safely parses both the structured calibration schema and legacy flat offset storage.
+ */
+export function parseStoredPrintConfig(raw: unknown): StoredUserReportPrintConfig | null {
+  if (!isRecord(raw)) return null;
+
+  const nestedCalib = isRecord(raw.calibration) ? raw.calibration : null;
+  const offsetXmm = isFiniteNumber(nestedCalib?.offsetXmm)
+    ? nestedCalib.offsetXmm
+    : isFiniteNumber(raw.offsetXmm)
+      ? raw.offsetXmm
+      : 0;
+  const offsetYmm = isFiniteNumber(nestedCalib?.offsetYmm)
+    ? nestedCalib.offsetYmm
+    : isFiniteNumber(raw.offsetYmm)
+      ? raw.offsetYmm
+      : 0;
+  const rawScale = isFiniteNumber(nestedCalib?.scalePercent)
+    ? nestedCalib.scalePercent
+    : isFiniteNumber(raw.scalePercent)
+      ? raw.scalePercent
+      : 100;
+  const scalePercent = Math.min(120, Math.max(80, rawScale));
+  const fieldOverrides =
+    parseFieldOverridesMap(nestedCalib?.fieldOverrides) ?? parseFieldOverridesMap(raw.fieldOverrides);
+
+  const parsed: StoredUserReportPrintConfig = {
+    calibration: {
+      offsetXmm,
+      offsetYmm,
+      scalePercent,
+      ...(fieldOverrides !== undefined ? { fieldOverrides } : {}),
+    },
+  };
+
+  if (isPaperSize(raw.paperSize)) parsed.paperSize = raw.paperSize;
+  if (isPrintOutputMode(raw.outputMode)) parsed.outputMode = raw.outputMode;
+  if (isPageOrientation(raw.orientation)) parsed.orientation = raw.orientation;
+  if (isFiniteNumber(raw.customWidthMm) && raw.customWidthMm > 0) {
+    parsed.customWidthMm = raw.customWidthMm;
+  }
+  if (isFiniteNumber(raw.customHeightMm) && raw.customHeightMm > 0) {
+    parsed.customHeightMm = raw.customHeightMm;
+  }
+  if (typeof raw.updatedAt === 'string') parsed.updatedAt = raw.updatedAt;
+
+  return parsed;
+}
+
+function getPrinterListStorageKey(userId?: string | null): string {
+  const userSegment = userId !== null && userId !== undefined && userId.trim() !== ''
+    ? sanitizeSegment(userId)
+    : 'global';
+  return `${STORAGE_PRINTER_LIST_PREFIX}${userSegment}`;
+}
+
+function getActivePrinterStorageKey(userId?: string | null): string {
+  const userSegment = userId !== null && userId !== undefined && userId.trim() !== ''
+    ? sanitizeSegment(userId)
+    : 'global';
+  return `${STORAGE_ACTIVE_PRINTER_PREFIX}${userSegment}`;
+}
+
+export function getReportProfileStorageKey(
+  profileId: string,
+  userId?: string | null,
+  printerProfileId?: string | null
+): string {
+  const userSegment =
+    userId !== null && userId !== undefined && userId.trim() !== '' ? `${userId.trim()}_` : '';
+  const normalizedPrinter =
+    printerProfileId !== null &&
+    printerProfileId !== undefined &&
+    printerProfileId.trim() !== '' &&
+    printerProfileId.trim() !== DEFAULT_PRINTER_PROFILE_ID
+      ? `__printer_${sanitizeSegment(printerProfileId)}`
+      : '';
+  return `${STORAGE_PROFILE_PREFIX}${userSegment}${profileId}${normalizedPrinter}`;
+}
+
+export function listNamedPrinterProfiles(userId?: string | null): NamedPrinterProfile[] {
+  const fallbackList: NamedPrinterProfile[] = [DEFAULT_PRINTER_PROFILE];
+  if (typeof localStorage === 'undefined') return fallbackList;
+  try {
+    const rawJson = localStorage.getItem(getPrinterListStorageKey(userId));
+    if (rawJson === null) return fallbackList;
+    const parsed: unknown = JSON.parse(rawJson);
+    if (!Array.isArray(parsed)) return fallbackList;
+    const profiles: NamedPrinterProfile[] = [];
+    for (const item of parsed) {
+      if (isRecord(item) && typeof item.id === 'string' && typeof item.name === 'string') {
+        const trimmedId = item.id.trim();
+        const trimmedName = item.name.trim();
+        if (trimmedId !== '' && trimmedName !== '') {
+          profiles.push({
+            id: trimmedId,
+            name: trimmedName,
+            updatedAt: typeof item.updatedAt === 'string' ? item.updatedAt : '',
+          });
+        }
+      }
+    }
+    const hasDefault = profiles.some((p) => p.id === DEFAULT_PRINTER_PROFILE_ID);
+    return hasDefault ? profiles : [DEFAULT_PRINTER_PROFILE, ...profiles];
+  } catch {
+    return fallbackList;
+  }
+}
+
+function saveNamedPrinterProfilesList(
+  profiles: NamedPrinterProfile[],
+  userId?: string | null
+): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(getPrinterListStorageKey(userId), JSON.stringify(profiles));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function getActivePrinterProfileId(userId?: string | null): string {
+  if (typeof localStorage === 'undefined') return DEFAULT_PRINTER_PROFILE_ID;
+  try {
+    const saved = localStorage.getItem(getActivePrinterStorageKey(userId));
+    if (saved !== null && saved.trim() !== '') {
+      const profiles = listNamedPrinterProfiles(userId);
+      if (profiles.some((p) => p.id === saved.trim())) {
+        return saved.trim();
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return DEFAULT_PRINTER_PROFILE_ID;
+}
+
+export function setActivePrinterProfileId(
+  printerProfileId: string,
+  userId?: string | null
+): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(getActivePrinterStorageKey(userId), printerProfileId);
+  } catch {
+    // ignore
+  }
+}
+
+export function createNamedPrinterProfile(
+  name: string,
+  userId?: string | null,
+  duplicateFromPrinterId?: string | null
+): NamedPrinterProfile {
+  const trimmedName = name.trim() || 'Custom Printer';
+  const id = `printer_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  const created: NamedPrinterProfile = {
+    id,
+    name: trimmedName,
+    updatedAt: new Date().toISOString(),
+  };
+  const existing = listNamedPrinterProfiles(userId);
+  saveNamedPrinterProfilesList([...existing, created], userId);
+
+  if (
+    duplicateFromPrinterId !== null &&
+    duplicateFromPrinterId !== undefined &&
+    duplicateFromPrinterId.trim() !== '' &&
+    typeof localStorage !== 'undefined'
+  ) {
+    const allProfileIds = new Set<string>([
+      ...ACCOUNTABLE_FORM_TEMPLATES.map((t) => t.id),
+      ...REPORT_PRINT_PROFILES.map((p) => p.id),
+    ]);
+    for (const templateId of allProfileIds) {
+      const sourceConfig = loadUserReportPrintConfig(templateId, userId, duplicateFromPrinterId);
+      if (sourceConfig !== null) {
+        saveUserReportPrintConfig(
+          templateId,
+          {
+            paperSize: sourceConfig.paperSize ?? 'letter',
+            outputMode: sourceConfig.outputMode ?? 'accountable_form',
+            orientation: sourceConfig.orientation ?? 'portrait',
+            customWidthMm: sourceConfig.customWidthMm,
+            customHeightMm: sourceConfig.customHeightMm,
+            offsetXmm: sourceConfig.calibration.offsetXmm,
+            offsetYmm: sourceConfig.calibration.offsetYmm,
+            scalePercent: sourceConfig.calibration.scalePercent,
+            fieldOverrides: sourceConfig.calibration.fieldOverrides,
+          },
+          userId,
+          id
+        );
+      }
+    }
+  }
+
+  return created;
+}
+
+export function renameNamedPrinterProfile(
+  printerProfileId: string,
+  newName: string,
+  userId?: string | null
+): NamedPrinterProfile[] {
+  const trimmedName = newName.trim();
+  const existing = listNamedPrinterProfiles(userId);
+  if (trimmedName === '') return existing;
+  const updated = existing.map((profile) =>
+    profile.id === printerProfileId
+      ? { ...profile, name: trimmedName, updatedAt: new Date().toISOString() }
+      : profile
+  );
+  saveNamedPrinterProfilesList(updated, userId);
+  return updated;
+}
+
+export function deleteNamedPrinterProfile(
+  printerProfileId: string,
+  userId?: string | null
+): NamedPrinterProfile[] {
+  const existing = listNamedPrinterProfiles(userId);
+  if (printerProfileId === DEFAULT_PRINTER_PROFILE_ID) return existing;
+  const filtered = existing.filter((p) => p.id !== printerProfileId);
+  saveNamedPrinterProfilesList(filtered, userId);
+
+  if (typeof localStorage !== 'undefined') {
+    const allProfileIds = new Set<string>([
+      ...ACCOUNTABLE_FORM_TEMPLATES.map((t) => t.id),
+      ...REPORT_PRINT_PROFILES.map((p) => p.id),
+    ]);
+    for (const templateId of allProfileIds) {
+      try {
+        localStorage.removeItem(getReportProfileStorageKey(templateId, userId, printerProfileId));
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  if (getActivePrinterProfileId(userId) === printerProfileId) {
+    setActivePrinterProfileId(DEFAULT_PRINTER_PROFILE_ID, userId);
+  }
+  return filtered;
 }
 
 export function loadUserReportPrintConfig(
   profileId: string,
-  userId?: string | null
-): Partial<DocumentPrintOptions> | null {
+  userId?: string | null,
+  printerProfileId?: string | null
+): StoredUserReportPrintConfig | null {
   if (typeof localStorage === 'undefined') return null;
   try {
-    const key = getReportProfileStorageKey(profileId, userId);
+    const key = getReportProfileStorageKey(profileId, userId, printerProfileId);
     const saved = localStorage.getItem(key);
-    if (saved) {
-      return JSON.parse(saved);
+    if (saved !== null) {
+      const parsed: unknown = JSON.parse(saved);
+      const normalized = parseStoredPrintConfig(parsed);
+      if (normalized !== null) return normalized;
     }
-    if (userId) {
-      const globalSaved = localStorage.getItem(getReportProfileStorageKey(profileId));
-      if (globalSaved) return JSON.parse(globalSaved);
+    if (userId !== null && userId !== undefined && userId.trim() !== '') {
+      const globalSaved = localStorage.getItem(
+        getReportProfileStorageKey(profileId, null, printerProfileId)
+      );
+      if (globalSaved !== null) {
+        const parsed: unknown = JSON.parse(globalSaved);
+        const normalized = parseStoredPrintConfig(parsed);
+        if (normalized !== null) return normalized;
+      }
     }
   } catch {
     // ignore
@@ -361,30 +716,135 @@ export function loadUserReportPrintConfig(
   return null;
 }
 
+export interface SaveUserReportPrintConfigOptions {
+  paperSize: PaperSize;
+  outputMode: PrintOutputMode;
+  orientation: PageOrientation;
+  customWidthMm?: number;
+  customHeightMm?: number;
+  offsetXmm: number;
+  offsetYmm: number;
+  scalePercent?: number;
+  fieldOverrides?: Record<string, FieldCoordinateOverride>;
+}
+
 export function saveUserReportPrintConfig(
   profileId: string,
-  options: {
-    paperSize: PaperSize;
-    outputMode: PrintOutputMode;
-    orientation: PageOrientation;
-    customWidthMm?: number;
-    customHeightMm?: number;
-    offsetXmm: number;
-    offsetYmm: number;
-  },
-  userId?: string | null
+  options: SaveUserReportPrintConfigOptions,
+  userId?: string | null,
+  printerProfileId?: string | null
 ): void {
   if (typeof localStorage === 'undefined') return;
   try {
-    const key = getReportProfileStorageKey(profileId, userId);
+    const key = getReportProfileStorageKey(profileId, userId, printerProfileId);
+    const scalePercent = isFiniteNumber(options.scalePercent)
+      ? Math.min(120, Math.max(80, options.scalePercent))
+      : 100;
+    const cleanedOverrides = parseFieldOverridesMap(options.fieldOverrides);
+    const calibration: PrinterCalibration = {
+      offsetXmm: options.offsetXmm,
+      offsetYmm: options.offsetYmm,
+      scalePercent,
+      ...(cleanedOverrides !== undefined ? { fieldOverrides: cleanedOverrides } : {}),
+    };
+
     localStorage.setItem(
       key,
       JSON.stringify({
-        ...options,
+        paperSize: options.paperSize,
+        outputMode: options.outputMode,
+        orientation: options.orientation,
+        ...(isFiniteNumber(options.customWidthMm) ? { customWidthMm: options.customWidthMm } : {}),
+        ...(isFiniteNumber(options.customHeightMm) ? { customHeightMm: options.customHeightMm } : {}),
+        offsetXmm: options.offsetXmm,
+        offsetYmm: options.offsetYmm,
+        scalePercent,
+        calibration,
         updatedAt: new Date().toISOString(),
       })
     );
   } catch {
     // ignore
+  }
+}
+
+export function exportPrinterProfileBundle(
+  printerProfileId: string,
+  userId?: string | null
+): string {
+  const profiles = listNamedPrinterProfiles(userId);
+  const activeProfile =
+    profiles.find((p) => p.id === printerProfileId) ?? DEFAULT_PRINTER_PROFILE;
+  const templates: Record<string, StoredUserReportPrintConfig> = {};
+  const allProfileIds = new Set<string>([
+    ...ACCOUNTABLE_FORM_TEMPLATES.map((t) => t.id),
+    ...REPORT_PRINT_PROFILES.map((p) => p.id),
+  ]);
+
+  for (const templateId of allProfileIds) {
+    const config = loadUserReportPrintConfig(templateId, userId, printerProfileId);
+    if (config !== null) {
+      templates[templateId] = config;
+    }
+  }
+
+  return JSON.stringify(
+    {
+      schemaVersion: 1,
+      exportedAt: new Date().toISOString(),
+      printerName: activeProfile.name,
+      templates,
+    },
+    null,
+    2
+  );
+}
+
+export type ImportPrinterProfileResult =
+  | { ok: true; profile: NamedPrinterProfile; importedCount: number }
+  | { ok: false; error: string };
+
+export function importPrinterProfileBundle(
+  jsonText: string,
+  userId?: string | null
+): ImportPrinterProfileResult {
+  try {
+    const raw: unknown = JSON.parse(jsonText);
+    if (!isRecord(raw) || !isRecord(raw.templates)) {
+      return { ok: false, error: 'Invalid calibration JSON: missing templates object.' };
+    }
+    const printerName =
+      typeof raw.printerName === 'string' && raw.printerName.trim() !== ''
+        ? `${raw.printerName.trim()} (Imported)`
+        : 'Imported Printer Profile';
+    const profile = createNamedPrinterProfile(printerName, userId);
+    let importedCount = 0;
+
+    for (const [templateId, rawConfig] of Object.entries(raw.templates)) {
+      const parsed = parseStoredPrintConfig(rawConfig);
+      if (parsed !== null) {
+        saveUserReportPrintConfig(
+          templateId,
+          {
+            paperSize: parsed.paperSize ?? 'letter',
+            outputMode: parsed.outputMode ?? 'accountable_form',
+            orientation: parsed.orientation ?? 'portrait',
+            customWidthMm: parsed.customWidthMm,
+            customHeightMm: parsed.customHeightMm,
+            offsetXmm: parsed.calibration.offsetXmm,
+            offsetYmm: parsed.calibration.offsetYmm,
+            scalePercent: parsed.calibration.scalePercent,
+            fieldOverrides: parsed.calibration.fieldOverrides,
+          },
+          userId,
+          profile.id
+        );
+        importedCount += 1;
+      }
+    }
+
+    return { ok: true, profile, importedCount };
+  } catch {
+    return { ok: false, error: 'Unable to parse calibration JSON file.' };
   }
 }

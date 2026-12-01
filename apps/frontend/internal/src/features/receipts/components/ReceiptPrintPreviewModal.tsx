@@ -13,6 +13,7 @@ import { Icon as Lucide, useTheme } from '@edge/ui';
 import { OfficialReceiptDto, receiptService } from '@edge/api';
 import {
   PrintOutputMode,
+  getActivePrinterProfileId,
   loadUserReportPrintConfig,
   saveUserReportPrintConfig,
 } from '../../queue/types/documentPrintTypes';
@@ -55,15 +56,17 @@ export function ReceiptPrintPreviewModal({
       setViewFormat('pdf');
       setOrTemplate('landscape');
       setShowActionMenu(false);
-      const savedConfig = loadUserReportPrintConfig('AF-51', userId);
-      if (savedConfig !== null && savedConfig !== undefined) {
-        if (savedConfig.outputMode !== null && savedConfig.outputMode !== undefined) {
+      const activePrinterId = getActivePrinterProfileId(userId);
+      const savedConfig = loadUserReportPrintConfig('AF-51', userId, activePrinterId);
+      if (savedConfig !== null) {
+        if (savedConfig.outputMode !== undefined) {
           setOutputMode(savedConfig.outputMode);
         }
-        if (savedConfig.calibration !== null && savedConfig.calibration !== undefined) {
-          setOffsetX(savedConfig.calibration.offsetXmm || 0);
-          setOffsetY(savedConfig.calibration.offsetYmm || 0);
-        }
+        setOffsetX(savedConfig.calibration.offsetXmm);
+        setOffsetY(savedConfig.calibration.offsetYmm);
+      } else {
+        setOffsetX(0);
+        setOffsetY(0);
       }
     }
   }, [visible, userId]);
@@ -140,16 +143,23 @@ export function ReceiptPrintPreviewModal({
   if (receipt === null) return null;
 
   const handleSaveCalibration = () => {
+    const activePrinterId = getActivePrinterProfileId(userId);
+    const existing = loadUserReportPrintConfig('AF-51', userId, activePrinterId);
     saveUserReportPrintConfig(
       'AF-51',
       {
-        paperSize: 'letter',
+        paperSize: existing?.paperSize ?? 'letter',
         outputMode,
-        orientation: 'portrait',
+        orientation: existing?.orientation ?? 'portrait',
+        customWidthMm: existing?.customWidthMm,
+        customHeightMm: existing?.customHeightMm,
         offsetXmm: offsetX,
         offsetYmm: offsetY,
+        scalePercent: existing?.calibration.scalePercent ?? 100,
+        fieldOverrides: existing?.calibration.fieldOverrides,
       },
-      userId
+      userId,
+      activePrinterId
     );
     setIsSavedFeedback(true);
     setTimeout(() => {

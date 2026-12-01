@@ -36,20 +36,20 @@ import {
   PrintOutputMode,
   PageOrientation,
   DocumentPrintOptions,
-  PAPER_DIMENSIONS,
   ACCOUNTABLE_FORM_TEMPLATES,
-  AccountableFormTemplate,
-  loadUserReportPrintConfig,
-  saveUserReportPrintConfig,
 } from '../../types/documentPrintTypes';
 import {
   findMatchingTemplate,
   getEligibleTemplatesForApplication,
-  generateStatutoryDocumentHtml,
+  buildAccountableFieldValuesMap,
   generateAccountableFormOverlayHtml,
   generateAlignmentTestSheetHtml,
   openDocumentPrintWindow,
 } from '../../utils/documentPrintGenerator';
+import { usePrinterCalibration } from '../../hooks/usePrinterCalibration';
+import { AccountableFormCalibrationCanvas } from '../calibration/AccountableFormCalibrationCanvas';
+import { CalibrationInspectorPanel } from '../calibration/CalibrationInspectorPanel';
+import { countModifiedFields } from '../../utils/calibrationGeometry';
 
 const AVAILABLE_PAPER_SIZES: readonly PaperSize[] = ['letter', 'a4', 'folio', 'legal'];
 
@@ -186,14 +186,43 @@ export function IssuedDocumentPrintModal({
     initialOptions?.selectedTemplateId || defaultTemplate.id
   );
 
-  // Calibration Offsets
-  const [offsetXmm, setOffsetXmm] = useState<number>(initialOptions?.calibration?.offsetXmm || 0);
-  const [offsetYmm, setOffsetYmm] = useState<number>(initialOptions?.calibration?.offsetYmm || 0);
   const [showGhostWatermark, setShowGhostWatermark] = useState<boolean>(true);
 
   // Custom Size Inputs
   const [customWidthMm, setCustomWidthMm] = useState<string>('215.9');
   const [customHeightMm, setCustomHeightMm] = useState<string>('279.4');
+
+  const activeTemplate = useMemo(() => {
+    return ACCOUNTABLE_FORM_TEMPLATES.find((t) => t.id === selectedTemplateId) || defaultTemplate;
+  }, [selectedTemplateId, defaultTemplate]);
+
+  const parsedCustomWidthMm = parseFloat(customWidthMm);
+  const parsedCustomHeightMm = parseFloat(customHeightMm);
+
+  const calib = usePrinterCalibration({
+    profileId: selectedTemplateId,
+    template: activeTemplate,
+    userId: activeUserId,
+    paperSize,
+    orientation,
+    customWidthMm: Number.isNaN(parsedCustomWidthMm) ? 215.9 : parsedCustomWidthMm,
+    customHeightMm: Number.isNaN(parsedCustomHeightMm) ? 279.4 : parsedCustomHeightMm,
+    enabled: visible,
+    onHydratePaperOptions: (loaded) => {
+      if (loaded !== null) {
+        if (loaded.paperSize !== undefined) setPaperSize(loaded.paperSize);
+        if (loaded.outputMode !== undefined) setOutputMode(loaded.outputMode);
+        if (loaded.orientation !== undefined) setOrientation(loaded.orientation);
+        if (typeof loaded.customWidthMm === 'number') setCustomWidthMm(String(loaded.customWidthMm));
+        if (typeof loaded.customHeightMm === 'number') setCustomHeightMm(String(loaded.customHeightMm));
+      } else {
+        setPaperSize(activeTemplate.defaultPaperSize);
+        setOrientation(activeTemplate.defaultOrientation);
+        setCustomWidthMm(String(activeTemplate.dimensions.widthMm));
+        setCustomHeightMm(String(activeTemplate.dimensions.heightMm));
+      }
+    },
+  });
 
   // Real Cloud PDF Preview State
   const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
@@ -458,36 +487,13 @@ export function IssuedDocumentPrintModal({
     };
   }, [visible, app.id, app.requirements, applicantsList, app.tenantId, isBulkApp, effectiveApplicantId]);
 
-  // Load workstation saved preferences for this specific report/template and user
-  useEffect(() => {
-    if (!visible) return;
-    const saved = loadUserReportPrintConfig(selectedTemplateId, activeUserId);
-    if (saved) {
-      if (saved.paperSize) setPaperSize(saved.paperSize);
-      if (saved.outputMode) setOutputMode(saved.outputMode);
-      if (saved.orientation) setOrientation(saved.orientation);
-      if (typeof saved.customWidthMm === 'number') setCustomWidthMm(String(saved.customWidthMm));
-      if (typeof saved.customHeightMm === 'number') setCustomHeightMm(String(saved.customHeightMm));
-      if (typeof saved.calibration?.offsetXmm === 'number') setOffsetXmm(saved.calibration.offsetXmm);
-      if (typeof saved.calibration?.offsetYmm === 'number') setOffsetYmm(saved.calibration.offsetYmm);
-    }
-  }, [visible, selectedTemplateId, activeUserId]);
-
-  const activeTemplate = useMemo(() => {
-    return ACCOUNTABLE_FORM_TEMPLATES.find((t) => t.id === selectedTemplateId) || defaultTemplate;
-  }, [selectedTemplateId, defaultTemplate]);
-
   const currentPrintOptions = useMemo<DocumentPrintOptions>(() => ({
     paperSize,
     outputMode: activeTarget === 'accountable' ? 'accountable_form' : outputMode,
     orientation,
-    customWidthMm: parseFloat(customWidthMm) || 215.9,
-    customHeightMm: parseFloat(customHeightMm) || 279.4,
-    calibration: {
-      offsetXmm,
-      offsetYmm,
-      scalePercent: 100,
-    },
+    customWidthMm: Number.isNaN(parsedCustomWidthMm) ? 215.9 : parsedCustomWidthMm,
+    customHeightMm: Number.isNaN(parsedCustomHeightMm) ? 279.4 : parsedCustomHeightMm,
+    calibration: calib.calibration,
     showGhostWatermark,
     selectedTemplateId: activeTemplate.id,
     issuedDocumentType: initialOptions?.issuedDocumentType || app.serviceName || 'Statutory License & Certificate',
@@ -512,10 +518,9 @@ export function IssuedDocumentPrintModal({
     outputMode,
     activeTarget,
     orientation,
-    customWidthMm,
-    customHeightMm,
-    offsetXmm,
-    offsetYmm,
+    parsedCustomWidthMm,
+    parsedCustomHeightMm,
+    calib.calibration,
     showGhostWatermark,
     activeTemplate.id,
     effectiveApplicantId,
@@ -525,6 +530,16 @@ export function IssuedDocumentPrintModal({
     app,
   ]);
 
+  const liveCalibrationSampleValues = useMemo<Record<string, string>>(
+    () => buildAccountableFieldValuesMap(effectiveApp, currentPrintOptions),
+    [effectiveApp, currentPrintOptions]
+  );
+
+  const modifiedFieldCount = useMemo<number>(
+    () => countModifiedFields(activeTemplate, calib.fieldOverrides),
+    [activeTemplate, calib.fieldOverrides]
+  );
+
   // Accountable Form Overlay HTML
   const accountableOverlayHtml = useMemo(() => {
     try {
@@ -533,15 +548,6 @@ export function IssuedDocumentPrintModal({
       return '';
     }
   }, [effectiveApp, currentPrintOptions, activeTemplate]);
-
-  // Alignment test sheet HTML
-  const alignmentTestHtml = useMemo(() => {
-    try {
-      return generateAlignmentTestSheetHtml(currentPrintOptions, activeTemplate);
-    } catch {
-      return '';
-    }
-  }, [currentPrintOptions, activeTemplate]);
 
   const handlePrint = async () => {
     if (activeTarget === 'pdf') {
@@ -635,30 +641,14 @@ export function IssuedDocumentPrintModal({
   };
 
   const handleSavePreferences = () => {
-    const widthNum = parseFloat(customWidthMm);
-    const heightNum = parseFloat(customHeightMm);
-
-    saveUserReportPrintConfig(
-      selectedTemplateId,
-      {
-        paperSize,
-        outputMode,
-        orientation,
-        customWidthMm: Number.isNaN(widthNum) ? 215.9 : widthNum,
-        customHeightMm: Number.isNaN(heightNum) ? 279.4 : heightNum,
-        offsetXmm,
-        offsetYmm,
-      },
-      activeUserId
-    );
-
-    toast.success(`Print settings saved for ${activeTemplate.title}!`);
-  };
-
-  const handleResetCalibration = () => {
-    setOffsetXmm(0);
-    setOffsetYmm(0);
-    toast.info('Calibration offsets reset to 0 mm.');
+    calib.saveCurrentCalibration({
+      paperSize,
+      outputMode,
+      orientation,
+      customWidthMm: Number.isNaN(parsedCustomWidthMm) ? 215.9 : parsedCustomWidthMm,
+      customHeightMm: Number.isNaN(parsedCustomHeightMm) ? 279.4 : parsedCustomHeightMm,
+      displayLabel: activeTemplate.title,
+    });
   };
 
   return (
@@ -953,8 +943,8 @@ export function IssuedDocumentPrintModal({
                 {activeTarget === 'pdf'
                   ? 'Official PDF Template • Pre-formatted Cloud Document'
                   : activeTarget === 'accountable'
-                    ? `Pre-Printed Stationery Overlay • ${activeTemplate.code} (${activeTemplate.defaultPaperSize.toUpperCase()})`
-                    : `Hardware Tray Feed Offsets • X: ${offsetXmm > 0 ? `+${offsetXmm}` : offsetXmm} mm, Y: ${offsetYmm > 0 ? `+${offsetYmm}` : offsetYmm} mm`}
+                    ? `${calib.activePrinterName} • ${activeTemplate.code} (${paperSize.toUpperCase()})${modifiedFieldCount > 0 ? ` • ${modifiedFieldCount} custom field${modifiedFieldCount === 1 ? '' : 's'}` : ''}`
+                    : `${calib.activePrinterName} • Tray X: ${calib.offsetXmm > 0 ? `+${calib.offsetXmm}` : calib.offsetXmm} mm, Y: ${calib.offsetYmm > 0 ? `+${calib.offsetYmm}` : calib.offsetYmm} mm${modifiedFieldCount > 0 ? ` • ${modifiedFieldCount} custom field${modifiedFieldCount === 1 ? '' : 's'}` : ''}`}
               </Text>
             </View>
           </View>
@@ -1340,6 +1330,79 @@ export function IssuedDocumentPrintModal({
                       })}
                     </View>
                   </View>
+
+                  {/* Active Printer Profile & Quick Calibration Shortcut */}
+                  <View style={{ marginTop: SPACING[16], gap: SPACING[8] }}>
+                    <Text
+                      style={[
+                        styles.sectionHeading,
+                        { color: isDark ? colors.neutral[300] : colors.neutral[700] },
+                      ]}
+                    >
+                      ACTIVE PRINTER PROFILE
+                    </Text>
+                    <View style={styles.paperSizePillsWrap}>
+                      {calib.printerProfiles.map((profile) => {
+                        const isSelected = profile.id === calib.activePrinterProfileId;
+                        return (
+                          <TouchableOpacity
+                            key={profile.id}
+                            onPress={() => calib.handleSelectPrinterProfile(profile.id)}
+                            style={[
+                              styles.paperPill,
+                              {
+                                backgroundColor: isSelected
+                                  ? isDark
+                                    ? colors.brand[900]
+                                    : colors.brand[50]
+                                  : isDark
+                                    ? colors.neutral[800]
+                                    : colors.neutral[100],
+                                borderColor: isSelected
+                                  ? colors.brand[600]
+                                  : isDark
+                                    ? colors.neutral[700]
+                                    : colors.neutral[200],
+                              },
+                            ]}
+                            activeOpacity={0.7}
+                          >
+                            <Text
+                              style={[
+                                styles.paperPillText,
+                                isSelected && { color: colors.brand[600], fontWeight: '700' },
+                              ]}
+                            >
+                              {profile.name}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+                    <TouchableOpacity
+                      onPress={() => setActiveTarget('calibration')}
+                      style={[
+                        styles.savePrefsBtn,
+                        {
+                          backgroundColor: isDark ? colors.neutral[800] : '#EFF6FF',
+                          borderWidth: 1,
+                          borderColor: colors.brand[400],
+                          marginTop: 4,
+                        },
+                      ]}
+                      activeOpacity={0.75}
+                    >
+                      <Lucide name="sliders" size={13} color={colors.brand[600]} />
+                      <Text
+                        style={[
+                          styles.savePrefsBtnText,
+                          { color: isDark ? colors.brand[300] : colors.brand[700] },
+                        ]}
+                      >
+                        Adjust Field Positions (Arrow Keys)
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
                 </View>
 
                 {/* Right Frame: Live HTML Stationery Overlay */}
@@ -1368,165 +1431,59 @@ export function IssuedDocumentPrintModal({
               </View>
             )}
 
-            {/* Mode 3: Workstation Tray Calibration & Alignment Sheet */}
+            {/* Mode 3: Interactive Workstation Printer Calibration & Field Positioning */}
             {activeTarget === 'calibration' && (
               <View style={[styles.splitBody, isDesktop ? styles.desktopSplit : styles.mobileSplit]}>
-                {/* Calibration Controls Panel */}
-                <View
-                  style={[
-                    styles.sideConfigPanel,
-                    {
-                      backgroundColor: isDark ? colors.neutral[900] : colors.neutral[50],
-                      borderColor: isDark ? colors.neutral[800] : colors.neutral[200],
-                    },
-                    isDesktop && { width: 360 },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.sectionHeading,
-                      { color: isDark ? colors.neutral[300] : colors.neutral[700] },
-                    ]}
-                  >
-                    WORKSTATION TRAY OFFSET CALIBRATION
-                  </Text>
-                  <Text
-                    style={[
-                      styles.calibrationHelperText,
-                      { color: isDark ? colors.neutral[400] : colors.neutral[500] },
-                    ]}
-                  >
-                    Fine-tune hardware margins to compensate for printer tractor feed or paper guide variance.
-                  </Text>
+                {/* Left Panel: Printer Profiles, Field Positioning & Global Tray Controls */}
+                <CalibrationInspectorPanel
+                  template={activeTemplate}
+                  eligibleTemplates={eligibleTemplates}
+                  onSelectTemplate={setSelectedTemplateId}
+                  paperSize={paperSize}
+                  onChangePaperSize={setPaperSize}
+                  printerProfiles={calib.printerProfiles}
+                  activePrinterProfileId={calib.activePrinterProfileId}
+                  onSelectPrinterProfile={calib.handleSelectPrinterProfile}
+                  onCreatePrinterProfile={calib.handleCreatePrinterProfile}
+                  onRenamePrinterProfile={calib.handleRenamePrinterProfile}
+                  onDeletePrinterProfile={calib.handleDeletePrinterProfile}
+                  onExportPrinterProfile={calib.handleExportPrinterProfile}
+                  onImportPrinterProfileJson={calib.handleImportPrinterProfileJson}
+                  calibration={calib.calibration}
+                  selectedFieldId={calib.selectedFieldId}
+                  onSelectField={calib.setSelectedFieldId}
+                  onUpdateFieldOverride={calib.handleUpdateFieldOverride}
+                  onNudgeField={calib.handleNudgeField}
+                  onResetField={calib.handleResetField}
+                  onChangeOffsetX={calib.handleChangeOffsetX}
+                  onChangeOffsetY={calib.handleChangeOffsetY}
+                  onChangeScalePercent={calib.handleChangeScalePercent}
+                  onResetAll={calib.handleResetAll}
+                  onSavePreferences={handleSavePreferences}
+                  nudgeStepMm={calib.nudgeStepMm}
+                  width={isDesktop ? 360 : undefined}
+                />
 
-                  {/* Horizontal Offset X */}
-                  <View style={styles.nudgeControlRow}>
-                    <Text
-                      style={[
-                        styles.nudgeLabel,
-                        { color: isDark ? colors.neutral[300] : colors.neutral[700] },
-                      ]}
-                    >
-                      X Offset (Horizontal)
-                    </Text>
-                    <View style={styles.nudgeBtnGroup}>
-                      <TouchableOpacity
-                        onPress={() => setOffsetXmm((v) => Math.round((v - 0.5) * 10) / 10)}
-                        style={styles.nudgeBtn}
-                      >
-                        <Text style={styles.nudgeBtnText}>-0.5</Text>
-                      </TouchableOpacity>
-                      <View style={styles.nudgeValueDisplay}>
-                        <Text
-                          style={[
-                            styles.nudgeValueText,
-                            { color: offsetXmm !== 0 ? colors.brand[600] : '#334155' },
-                          ]}
-                        >
-                          {offsetXmm > 0 ? `+${offsetXmm}` : offsetXmm} mm
-                        </Text>
-                      </View>
-                      <TouchableOpacity
-                        onPress={() => setOffsetXmm((v) => Math.round((v + 0.5) * 10) / 10)}
-                        style={styles.nudgeBtn}
-                      >
-                        <Text style={styles.nudgeBtnText}>+0.5</Text>
-                      </TouchableOpacity>
-                    </View>
-                  </View>
-
-                  {/* Vertical Offset Y */}
-                  <View style={styles.nudgeControlRow}>
-                    <Text
-                      style={[
-                        styles.nudgeLabel,
-                        { color: isDark ? colors.neutral[300] : colors.neutral[700] },
-                      ]}
-                    >
-                      Y Offset (Vertical)
-                    </Text>
-                    <View style={styles.nudgeBtnGroup}>
-                      <TouchableOpacity
-                        onPress={() => setOffsetYmm((v) => Math.round((v - 0.5) * 10) / 10)}
-                        style={styles.nudgeBtn}
-                      >
-                        <Text style={styles.nudgeBtnText}>-0.5</Text>
-                      </TouchableOpacity>
-                      <View style={styles.nudgeValueDisplay}>
-                        <Text
-                          style={[
-                            styles.nudgeValueText,
-                            { color: offsetYmm !== 0 ? colors.brand[600] : '#334155' },
-                          ]}
-                        >
-                          {offsetYmm > 0 ? `+${offsetYmm}` : offsetYmm} mm
-                        </Text>
-                      </View>
-                      <TouchableOpacity
-                        onPress={() => setOffsetYmm((v) => Math.round((v + 0.5) * 10) / 10)}
-                        style={styles.nudgeBtn}
-                      >
-                        <Text style={styles.nudgeBtnText}>+0.5</Text>
-                      </TouchableOpacity>
-                    </View>
-                  </View>
-
-                  <View style={styles.calibActionButtonsRow}>
-                    <TouchableOpacity
-                      onPress={handleResetCalibration}
-                      style={[
-                        styles.resetBtn,
-                        {
-                          backgroundColor: isDark ? colors.neutral[800] : colors.neutral[100],
-                          borderColor: isDark ? colors.neutral[700] : colors.neutral[300],
-                        },
-                      ]}
-                      activeOpacity={0.7}
-                    >
-                      <Text
-                        style={[
-                          styles.resetBtnText,
-                          { color: isDark ? colors.neutral[300] : colors.neutral[700] },
-                        ]}
-                      >
-                        Reset Offsets
-                      </Text>
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                      onPress={handleSavePreferences}
-                      style={[styles.savePrefsBtn, { backgroundColor: colors.brand[600] }]}
-                      activeOpacity={0.8}
-                    >
-                      <Lucide name="save" size={13} color={COLORS.neutral.white} />
-                      <Text style={styles.savePrefsBtnText}>Save Preferences</Text>
-                    </TouchableOpacity>
-                  </View>
-                </View>
-
-                {/* Right Frame: Live Alignment Test Sheet */}
-                <View style={styles.overlayFrameHolder}>
-                  {Platform.OS === 'web' ? (
-                    React.createElement('iframe', {
-                      srcDoc: alignmentTestHtml,
-                      style: {
-                        width: '100%',
-                        height: '100%',
-                        minHeight: '640px',
-                        border: 'none',
-                        borderRadius: '8px',
-                        backgroundColor: '#FFFFFF',
-                      },
-                      title: 'Printer Alignment Test Sheet Preview',
-                    })
-                  ) : (
-                    <View style={styles.pdfLoadingCard}>
-                      <Text style={styles.loadingDesc}>
-                        Alignment test sheet preview is available on web.
-                      </Text>
-                    </View>
-                  )}
-                </View>
+                {/* Right Canvas: Interactive Red-Border Field Calibration Sheet */}
+                <AccountableFormCalibrationCanvas
+                  template={activeTemplate}
+                  paperSize={paperSize}
+                  orientation={orientation}
+                  customWidthMm={Number.isNaN(parsedCustomWidthMm) ? 215.9 : parsedCustomWidthMm}
+                  customHeightMm={Number.isNaN(parsedCustomHeightMm) ? 279.4 : parsedCustomHeightMm}
+                  calibration={calib.calibration}
+                  selectedFieldId={calib.selectedFieldId}
+                  onSelectField={calib.setSelectedFieldId}
+                  onUpdateFieldOverride={calib.handleUpdateFieldOverride}
+                  onNudgeField={calib.handleNudgeField}
+                  onNudgeGlobalTray={calib.handleNudgeGlobalTray}
+                  onUndo={calib.handleUndo}
+                  canUndo={calib.canUndo}
+                  nudgeStepMm={calib.nudgeStepMm}
+                  onChangeNudgeStepMm={calib.setNudgeStepMm}
+                  sampleValues={liveCalibrationSampleValues}
+                  keyboardActive={visible && activeTarget === 'calibration'}
+                />
               </View>
             )}
           </View>
