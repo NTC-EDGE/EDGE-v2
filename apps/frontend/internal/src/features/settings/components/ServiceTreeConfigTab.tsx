@@ -165,12 +165,38 @@ function parseVariants(raw: unknown): BackendServiceVariant[] {
     parsed.push({
       id,
       serviceId: readString(row, ['serviceId', 'ServiceId']),
-      type: readString(row, ['type', 'Type', 'name', 'Name']) || 'Standard Variant',
-      description: readString(row, ['description', 'Description']),
+      type: readString(row, ['type', 'Type', 'applicationType', 'ApplicationType']),
+      description: readString(row, ['description', 'Description', 'name', 'Name']),
       isIndividual: readBoolean(row, ['isIndividual', 'IsIndividual'], true),
     });
   }
   return parsed;
+}
+
+interface VariantDisplayInfo {
+  title: string;
+  applicationType: string | null;
+  fullLabel: string;
+}
+
+function formatVariantDisplay(variant: BackendServiceVariant): VariantDisplayInfo {
+  const desc = variant.description.trim();
+  const rawType = variant.type.trim();
+  const upperType = rawType.toUpperCase();
+  const applicationType =
+    rawType.length > 0 && upperType !== 'NA' && upperType !== 'N/A'
+      ? rawType
+      : null;
+
+  const title = desc.length > 0 ? desc : applicationType ?? 'Standard Variant';
+  const showTypeInFull =
+    applicationType !== null &&
+    desc.length > 0 &&
+    desc.toLowerCase() !== applicationType.toLowerCase() &&
+    !desc.toLowerCase().includes(`(${applicationType.toLowerCase()})`);
+
+  const fullLabel = showTypeInFull ? `${desc} (${applicationType})` : title;
+  return { title, applicationType, fullLabel };
 }
 
 function parseRequirements(raw: unknown): BackendRequirementItem[] {
@@ -426,7 +452,8 @@ export function ServiceTreeConfigTab({ tenantId, tenantName }: ServiceTreeConfig
           const servicePrefix =
             services.find((s) => s.id === selectedServiceId)?.name ?? 'Service';
           for (const v of parsedVariants) {
-            next[v.id] = `${servicePrefix} — ${v.type}`;
+            const display = formatVariantDisplay(v);
+            next[v.id] = `${servicePrefix} — ${display.fullLabel}`;
           }
           return next;
         });
@@ -523,6 +550,11 @@ export function ServiceTreeConfigTab({ tenantId, tenantName }: ServiceTreeConfig
   const activeVariant = useMemo(
     () => variants.find((v) => v.id === selectedVariantId) ?? null,
     [variants, selectedVariantId]
+  );
+
+  const activeVariantDisplay = useMemo(
+    () => (activeVariant !== null ? formatVariantDisplay(activeVariant) : null),
+    [activeVariant]
   );
 
   // Notes scoped to either the active service (global) or the active variant
@@ -1066,6 +1098,7 @@ export function ServiceTreeConfigTab({ tenantId, tenantName }: ServiceTreeConfig
                         savedVisibility.hiddenVariantIds,
                         draftVisibility.hiddenVariantIds
                       );
+                      const display = formatVariantDisplay(variant);
 
                       return (
                         <Pressable
@@ -1089,9 +1122,34 @@ export function ServiceTreeConfigTab({ tenantId, tenantName }: ServiceTreeConfig
                         >
                           <View style={styles.variantCardInfo}>
                             <Text style={[styles.variantName, { color: colors.text }]}>
-                              {variant.type}
+                              {display.title}
                             </Text>
                             <View style={styles.badgeRow}>
+                              {display.applicationType !== null && (
+                                <View
+                                  style={[
+                                    styles.appTypeBadge,
+                                    {
+                                      backgroundColor: isDark
+                                        ? colors.brand[900]
+                                        : '#DBEAFE',
+                                    },
+                                  ]}
+                                >
+                                  <Text
+                                    style={[
+                                      styles.appTypeBadgeText,
+                                      {
+                                        color: isDark
+                                          ? colors.brand[300]
+                                          : '#1D4ED8',
+                                      },
+                                    ]}
+                                  >
+                                    {display.applicationType}
+                                  </Text>
+                                </View>
+                              )}
                               <View
                                 style={[
                                   styles.statusBadge,
@@ -1207,7 +1265,7 @@ export function ServiceTreeConfigTab({ tenantId, tenantName }: ServiceTreeConfig
                       ) : requirements.length === 0 ? (
                         <View style={[styles.inlineEmpty, { backgroundColor: surfaceBg }]}>
                           <Text style={[styles.emptySubtitle, { color: colors.textMuted }]}>
-                            No documentary requirements linked to "{activeVariant.type}".
+                            No documentary requirements linked to &ldquo;{activeVariantDisplay?.fullLabel ?? activeVariant.type}&rdquo;.
                           </Text>
                         </View>
                       ) : (
@@ -1320,7 +1378,7 @@ export function ServiceTreeConfigTab({ tenantId, tenantName }: ServiceTreeConfig
                       ) : activeNotes.length === 0 ? (
                         <View style={[styles.inlineEmpty, { backgroundColor: surfaceBg }]}>
                           <Text style={[styles.emptySubtitle, { color: colors.textMuted }]}>
-                            No guidance notes configured for "{activeVariant.type}".
+                            No guidance notes configured for &ldquo;{activeVariantDisplay?.fullLabel ?? activeVariant.type}&rdquo;.
                           </Text>
                         </View>
                       ) : (
@@ -1369,7 +1427,7 @@ export function ServiceTreeConfigTab({ tenantId, tenantName }: ServiceTreeConfig
                                     >
                                       {note.serviceVariantId === null
                                         ? 'All Variants'
-                                        : activeVariant.type}
+                                        : activeVariantDisplay?.fullLabel ?? activeVariant.type}
                                     </Text>
                                   </View>
                                   <View
@@ -1425,7 +1483,7 @@ export function ServiceTreeConfigTab({ tenantId, tenantName }: ServiceTreeConfig
                       ) : elements.length === 0 ? (
                         <View style={[styles.inlineEmpty, { backgroundColor: surfaceBg }]}>
                           <Text style={[styles.emptySubtitle, { color: colors.textMuted }]}>
-                            No elements attached to "{activeVariant.type}".
+                            No elements attached to &ldquo;{activeVariantDisplay?.fullLabel ?? activeVariant.type}&rdquo;.
                           </Text>
                         </View>
                       ) : (
@@ -1602,8 +1660,6 @@ export function ServiceTreeConfigTab({ tenantId, tenantName }: ServiceTreeConfig
 const styles = StyleSheet.create({
   rootContainer: {
     width: '100%',
-    maxWidth: 1280,
-    alignSelf: 'center',
     padding: SPACING[16],
     gap: SPACING[16],
   },
@@ -1959,6 +2015,16 @@ const styles = StyleSheet.create({
   },
   variantName: {
     fontSize: TYPOGRAPHY.sizes.body,
+    fontWeight: '700',
+    lineHeight: 19,
+  },
+  appTypeBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: RADIUS.circle,
+  },
+  appTypeBadgeText: {
+    fontSize: 11,
     fontWeight: '700',
   },
   subTabsBar: {

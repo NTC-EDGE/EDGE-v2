@@ -752,8 +752,6 @@ export function ReportSignatoriesCard({
 const styles = StyleSheet.create({
   wrapper: {
     width: '100%',
-    maxWidth: 1200,
-    alignSelf: 'center',
     borderRadius: RADIUS.card,
     borderWidth: 1,
     padding: SPACING[16],

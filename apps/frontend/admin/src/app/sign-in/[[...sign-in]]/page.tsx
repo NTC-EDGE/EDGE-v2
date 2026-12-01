@@ -7,9 +7,8 @@ import { isGoogleSsoEnabled } from "@edge/api";
 import {
   Shield,
   Lock,
-  Building2,
-  Sliders,
-  Activity,
+  Zap,
+  Lightbulb,
   X,
   ShieldCheck,
 } from "lucide-react";
@@ -71,65 +70,90 @@ export default function SignInPage() {
       {/* Main Two-Column Content */}
       <div className="relative z-10 flex-1 flex items-center justify-center px-4 sm:px-6 lg:px-8 py-8 lg:py-12">
         <div className="w-full max-w-[1200px] mx-auto flex flex-col lg:flex-row items-center justify-between gap-10 lg:gap-12">
-          {/* Left Hero Column */}
-          <div className="w-full lg:flex-1 lg:max-w-[560px] flex flex-col items-center lg:items-start text-center lg:text-left">
-            <div className="inline-flex items-center gap-2 rounded-full border border-blue-500/30 bg-blue-500/10 px-3.5 py-1.5 mb-5">
-              <span className="h-2 w-2 rounded-full bg-blue-600 dark:bg-blue-400" />
-              <span className="text-[11px] font-bold tracking-wider uppercase text-blue-700 dark:text-blue-400">
-                OFFICIAL GOV PORTAL • EDGE V2 SYSTEM ADMIN
-              </span>
-            </div>
+          {/* Left Hero Column — Concise Institutional Identity Card */}
+          <div className="w-full lg:flex-1 lg:max-w-[580px]">
+            <div className="w-full rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white/95 dark:bg-slate-900/90 p-7 sm:p-9 shadow-sm backdrop-blur-sm">
+              <p className="text-xs font-semibold tracking-wider uppercase text-blue-700 dark:text-blue-400">
+                OFFICIAL NTC DIGITAL PLATFORM
+              </p>
 
-            <h1 className="text-2xl sm:text-3xl lg:text-[38px] font-bold tracking-tight text-slate-900 dark:text-white leading-tight lg:leading-[1.18] mb-4">
-              National Telecommunications Commission
-            </h1>
+              <h1 className="mt-3 text-2xl sm:text-[30px] font-bold tracking-tight text-slate-900 dark:text-white leading-snug">
+                National Telecommunications Commission
+              </h1>
 
-            <p className="text-sm sm:text-[15px] text-slate-600 dark:text-slate-400 leading-relaxed mb-8 max-w-[600px]">
-              Centralized System Administration &amp; Governance Console for Regional Tenants, Dynamic Form Builder, Statutory Fee Rules, Service Catalogs, and Security Audit Trails.
-            </p>
+              <p className="mt-3 text-2xl sm:text-[26px] font-bold tracking-tight text-blue-700 dark:text-blue-400">
+                NTC-EDGE 2.0
+              </p>
 
-            {/* Feature Highlights Grid */}
-            <div className="w-full space-y-3.5 text-left">
-              <div className="flex items-center gap-3.5 p-4 rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white/90 dark:bg-slate-900/80 shadow-sm backdrop-blur-sm">
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-blue-500/10 text-blue-600 dark:text-blue-400">
-                  <Building2 className="h-5 w-5" />
+              <p className="mt-1.5 text-sm sm:text-[15px] font-medium text-slate-600 dark:text-slate-300">
+                Electronic Data Governance and Evaluation
+              </p>
+
+              <div className="mt-4 h-[3px] w-12 rounded-full bg-blue-700 dark:bg-blue-400" />
+
+              <div className="mt-5 space-y-2">
+                <p className="text-base sm:text-[17px] font-semibold text-slate-900 dark:text-white">
+                  Advancing Digital Governance.
+                </p>
+                <p className="text-base sm:text-[17px] font-semibold text-slate-900 dark:text-white">
+                  Empowering Public Service.
+                </p>
+              </div>
+
+              <p className="mt-4 text-sm sm:text-[15px] text-slate-600 dark:text-slate-400 leading-relaxed">
+                A unified digital platform supporting the National Telecommunications Commission&apos;s commitment to operational excellence, good governance, and continuous digital transformation.
+              </p>
+
+              <div className="my-6 border-t border-slate-200/90 dark:border-slate-800" />
+
+              {/* Core Pillars */}
+              <div className="space-y-4">
+                <div className="flex items-start gap-3.5">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 dark:bg-blue-500/15 text-blue-600 dark:text-blue-400">
+                    <Zap className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                      Efficiency
+                    </h3>
+                    <p className="text-xs sm:text-[13px] text-slate-600 dark:text-slate-400 mt-0.5 leading-relaxed">
+                      Enabling smarter and streamlined operations.
+                    </p>
+                  </div>
                 </div>
-                <div className="min-w-0 flex-1">
-                  <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-                    Multi-Tenant &amp; Regional Branch Governance
-                  </h3>
-                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5 leading-relaxed">
-                    Configure NTC Regional Offices, Field Offices, staff role assignments, and granular RBAC permissions.
-                  </p>
+
+                <div className="flex items-start gap-3.5">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 dark:bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                    <ShieldCheck className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                      Integrity
+                    </h3>
+                    <p className="text-xs sm:text-[13px] text-slate-600 dark:text-slate-400 mt-0.5 leading-relaxed">
+                      Promoting trust, accountability, and responsible governance.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-start gap-3.5">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-violet-50 dark:bg-violet-500/15 text-violet-600 dark:text-violet-400">
+                    <Lightbulb className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                      Innovation
+                    </h3>
+                    <p className="text-xs sm:text-[13px] text-slate-600 dark:text-slate-400 mt-0.5 leading-relaxed">
+                      Embracing technology for continuous improvement.
+                    </p>
+                  </div>
                 </div>
               </div>
 
-              <div className="flex items-center gap-3.5 p-4 rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white/90 dark:bg-slate-900/80 shadow-sm backdrop-blur-sm">
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
-                  <Sliders className="h-5 w-5" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-                    Dynamic Form Builder &amp; Service Catalogs
-                  </h3>
-                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5 leading-relaxed">
-                    Manage application variants, documentary requirement mappings, statutory fee formulas, and SOA notes.
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-3.5 p-4 rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white/90 dark:bg-slate-900/80 shadow-sm backdrop-blur-sm">
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400">
-                  <Activity className="h-5 w-5" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-                    System Diagnostics &amp; Security Auditing
-                  </h3>
-                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5 leading-relaxed">
-                    Monitor real-time audit trails, error logs, global user directory, and regional client feedback reports.
-                  </p>
-                </div>
+              <div className="mt-6 pt-5 border-t border-slate-200/90 dark:border-slate-800 flex items-center justify-center gap-2 text-xs sm:text-[13px] text-slate-500 dark:text-slate-400">
+                <Lock className="h-3.5 w-3.5 shrink-0" />
+                <span>For authorized NTC personnel only.</span>
               </div>
             </div>
           </div>

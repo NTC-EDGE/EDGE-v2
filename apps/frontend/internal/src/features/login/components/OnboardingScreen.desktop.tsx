@@ -19,19 +19,19 @@ interface OnboardingStep {
 
 const ONBOARDING_STEPS: ReadonlyArray<OnboardingStep> = [
   {
-    title: "Regional RBAC & Tenant Access",
-    description: "Sign in with your NTC staff credentials; your regional office, field office, and role permissions are resolved automatically.",
+    title: "Efficiency",
+    description: "Enabling smarter and streamlined operations across the Commission.",
+    icon: "zap",
+  },
+  {
+    title: "Integrity",
+    description: "Promoting trust, accountability, and responsible governance.",
     icon: "shield",
   },
   {
-    title: "Accountable Evaluation & SOA/OP",
-    description: "Claim applications in queue, verify requirements, generate Statements of Account (SOA), and approve Orders of Payment (OP).",
-    icon: "layers",
-  },
-  {
-    title: "Cashiering, Issuance & Collaboration",
-    description: "Manage Official Receipt (OR) booklets, issue statutory licenses/permits, schedule exams, and collaborate via staff Chat & Meet.",
-    icon: "bar-chart-2",
+    title: "Innovation",
+    description: "Embracing technology for continuous improvement in public service.",
+    icon: "sun",
   },
 ];
 

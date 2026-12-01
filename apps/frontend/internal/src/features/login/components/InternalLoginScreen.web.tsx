@@ -17,6 +17,7 @@ import {
   AnimatedCard,
 } from "@edge/ui";
 import { NtcLogo } from "./NtcLogo";
+import { EdgeBrandHeroCard } from "./EdgeBrandHeroCard";
 import { useLoginForm } from "../hooks/useLoginForm";
 import { LoginForm } from "../forms/LoginForm";
 import { ForgotPasswordScreen } from "./ForgotPasswordScreen";
@@ -61,7 +62,7 @@ export function InternalLoginScreen(): React.ReactElement {
           ]}
         >
           <View style={[styles.contentRow, isStacked && styles.contentRowMobile]}>
-            {/* Left Hero Column */}
+            {/* Left Hero Column — Concise Institutional Identity Card */}
             <View
               style={[
                 styles.heroLeftCol,
@@ -69,108 +70,7 @@ export function InternalLoginScreen(): React.ReactElement {
                 isTablet && { maxWidth: 640 },
               ]}
             >
-              <View style={[styles.portalBadge, isStacked && { alignSelf: "center" }]}>
-                <View style={[styles.badgePulseDot, { backgroundColor: colors.semantic.success }]} />
-                <Text style={[styles.badgeLabel, { color: isDark ? colors.brand.primary : colors.brand.secondary }]}>
-                  OFFICIAL GOV PORTAL • EDGE V2
-                </Text>
-              </View>
-
-              <Text
-                style={[
-                  styles.heroTitle,
-                  { color: colors.text },
-                  isMobile
-                    ? styles.heroTitleMobile
-                    : isTablet
-                    ? [styles.heroTitleTablet, { textAlign: "center" }]
-                    : null,
-                ]}
-              >
-                National Telecommunications Commission
-              </Text>
-
-              <Text style={[styles.heroSubtitle, { color: colors.textMuted }, isStacked && styles.heroSubtitleMobile]}>
-                Next-Generation Internal Governance Platform for Multi-Role Application Evaluation, Statement of Account (SOA) & Order of Payment Processing, Cashier Receipting, and Regional Operations.
-              </Text>
-
-              {/* Feature Highlights Grid */}
-              <View style={styles.featureGrid}>
-                <View
-                  style={[
-                    styles.featureCard,
-                    {
-                      backgroundColor: isDark ? colors.neutral[800] : colors.cardBg,
-                      borderColor: colors.border,
-                    },
-                  ]}
-                >
-                  <View
-                    style={[
-                      styles.featureIconCircle,
-                      { backgroundColor: isDark ? colors.neutral[700] : colors.brand.light },
-                    ]}
-                  >
-                    <LucideIcon name="shield" size={20} color={isDark ? colors.brand.primary : colors.brand.secondary} />
-                  </View>
-                  <View style={styles.featureTextWrapper}>
-                    <Text style={[styles.featureCardTitle, { color: colors.text }]}>RBAC & Regional Tenant Isolation</Text>
-                    <Text style={[styles.featureCardDesc, { color: colors.textMuted }]}>
-                      Role-scoped access for Evaluators, Accountants, Cashiers, EOD Chiefs, Legal, and Regional Directors.
-                    </Text>
-                  </View>
-                </View>
-
-                <View
-                  style={[
-                    styles.featureCard,
-                    {
-                      backgroundColor: isDark ? colors.neutral[800] : colors.cardBg,
-                      borderColor: colors.border,
-                    },
-                  ]}
-                >
-                  <View
-                    style={[
-                      styles.featureIconCircle,
-                      { backgroundColor: colors.semantic.successBg },
-                    ]}
-                  >
-                    <LucideIcon name="zap" size={20} color={colors.semantic.success} />
-                  </View>
-                  <View style={styles.featureTextWrapper}>
-                    <Text style={[styles.featureCardTitle, { color: colors.text }]}>End-to-End Evaluation, SOA, OP & OR</Text>
-                    <Text style={[styles.featureCardDesc, { color: colors.textMuted }]}>
-                      Accountable application claiming, inline SOA billing, OP approval, OR receipting, and statutory issuance.
-                    </Text>
-                  </View>
-                </View>
-
-                <View
-                  style={[
-                    styles.featureCard,
-                    {
-                      backgroundColor: isDark ? colors.neutral[800] : colors.cardBg,
-                      borderColor: colors.border,
-                    },
-                  ]}
-                >
-                  <View
-                    style={[
-                      styles.featureIconCircle,
-                      { backgroundColor: colors.semantic.warningBg },
-                    ]}
-                  >
-                    <LucideIcon name="video" size={20} color={colors.semantic.warning} />
-                  </View>
-                  <View style={styles.featureTextWrapper}>
-                    <Text style={[styles.featureCardTitle, { color: colors.text }]}>Exam Schedules & Live Collaboration</Text>
-                    <Text style={[styles.featureCardDesc, { color: colors.textMuted }]}>
-                      Regional exam venue scheduling, real-time staff Chat & Video Meet, and full correction audit trails.
-                    </Text>
-                  </View>
-                </View>
-              </View>
+              <EdgeBrandHeroCard compact={isMobile} />
             </View>
 
             {/* Right Form Glass Card Column (enforced maxWidth: 440) */}

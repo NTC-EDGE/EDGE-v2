@@ -505,7 +505,7 @@ export default function SystemConfigPage() {
   };
 
   return (
-    <div className="p-6 md:p-8 pb-28 space-y-6 max-w-[1400px] mx-auto transition-colors duration-200">
+    <div className="w-full p-6 md:p-8 pb-28 space-y-6 transition-colors duration-200">
       {/* ── 1. Page Header ─────────────────────────────────────────────────── */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5 bg-gradient-to-br from-white via-white to-indigo-50/40 dark:from-slate-900 dark:via-slate-900 dark:to-indigo-950/30 p-6 md:p-7 rounded-2xl border border-slate-200/90 dark:border-slate-800 backdrop-blur-md shadow-sm">
         <div className="flex items-start sm:items-center gap-4">
@@ -815,7 +815,7 @@ export default function SystemConfigPage() {
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 md:p-8 space-y-6 shadow-sm">
           {/* ── TAB 1: GENERAL ─────────────────────────────────────────────── */}
           {activeTab === "General" && (
-            <div className="space-y-6 max-w-3xl">
+            <div className="space-y-6 w-full">
               <div className="pb-4 border-b border-slate-200 dark:border-slate-800">
                 <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
                   <Globe className="h-5 w-5 text-indigo-500 dark:text-indigo-400" /> General Portal Identity &amp; Helpdesk
@@ -879,7 +879,7 @@ export default function SystemConfigPage() {
 
           {/* ── TAB 2: RENEWAL ─────────────────────────────────────────────── */}
           {activeTab === "Renewal" && (
-            <div className="space-y-6 max-w-3xl">
+            <div className="space-y-6 w-full">
               <div className="pb-4 border-b border-slate-200 dark:border-slate-800">
                 <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
                   <RefreshCw className="h-5 w-5 text-indigo-500 dark:text-indigo-400" /> Statutory Renewal &amp; Expiration Reminders
@@ -961,7 +961,7 @@ export default function SystemConfigPage() {
 
           {/* ── TAB 3: SECURITY ────────────────────────────────────────────── */}
           {activeTab === "Security" && (
-            <div className="space-y-6 max-w-3xl">
+            <div className="space-y-6 w-full">
               <div className="pb-4 border-b border-slate-200 dark:border-slate-800">
                 <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
                   <Shield className="h-5 w-5 text-indigo-500 dark:text-indigo-400" /> Security &amp; Account Lockout Policies
@@ -1027,7 +1027,7 @@ export default function SystemConfigPage() {
 
           {/* ── TAB 4: EMAIL / SMTP ────────────────────────────────────────── */}
           {activeTab === "Email" && (
-            <div className="space-y-6 max-w-4xl">
+            <div className="space-y-6 w-full">
               {/* Master Email Delivery Slider Card */}
               <div
                 className={`p-5 rounded-2xl border transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
@@ -1175,7 +1175,7 @@ export default function SystemConfigPage() {
 
           {/* ── TAB 5: UPLOAD ──────────────────────────────────────────────── */}
           {activeTab === "Upload" && (
-            <div className="space-y-6 max-w-3xl">
+            <div className="space-y-6 w-full">
               <div className="pb-4 border-b border-slate-200 dark:border-slate-800">
                 <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
                   <UploadCloud className="h-5 w-5 text-indigo-500 dark:text-indigo-400" /> File Storage &amp; Attachment Constraints
@@ -1256,7 +1256,7 @@ export default function SystemConfigPage() {
 
           {/* ── TAB 6: MAINTENANCE MODE ────────────────────────────────────── */}
           {activeTab === "Maintenance" && (
-            <div className="space-y-6 max-w-3xl">
+            <div className="space-y-6 w-full">
               <div className="pb-4 border-b border-slate-200 dark:border-slate-800">
                 <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
                   <Power className="h-5 w-5 text-indigo-500 dark:text-indigo-400" /> Portal Maintenance Mode &amp; Account Lockout Controls
