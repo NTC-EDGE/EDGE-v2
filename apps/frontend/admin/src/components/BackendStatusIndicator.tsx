@@ -22,8 +22,8 @@ export function BackendStatusIndicator() {
     const handleOffline = () => {
       setIsOffline(true);
       setShowToast(true);
-      // Clear cached SWR query data immediately so stale responses are never displayed while offline
-      void mutate(() => true, undefined, { revalidate: false });
+      // Clear non-identity cached SWR data while preserving /api/v2/users/me so AdminAuthGuard never kicks out an active admin
+      void mutate((key) => key !== "/api/v2/users/me", undefined, { revalidate: false });
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => setShowToast(false), 5000);
     };

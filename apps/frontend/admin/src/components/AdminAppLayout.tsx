@@ -1,7 +1,9 @@
 "use client";
 
+import { useEffect } from "react";
 import { usePathname } from "next/navigation";
 import { Toaster } from "sonner";
+import { recordSharedActivity } from "@edge/api";
 import { SidebarNav } from "@/components/SidebarNav";
 import { BackendStatusIndicator } from "@/components/BackendStatusIndicator";
 import { ForbiddenAccessToast } from "@/components/ForbiddenAccessToast";
@@ -13,6 +15,35 @@ import { AdminAuthGuard } from "@/components/AdminAuthGuard";
 export function AdminAppLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const isAuthPage = pathname.startsWith("/sign-in") || pathname.startsWith("/sign-up");
+
+  // Broadcast throttled admin user activity to shared localStorage so background Internal/Client tabs never kill the Clerk session
+  useEffect(() => {
+    if (isAuthPage || typeof window === "undefined") {
+      return;
+    }
+
+    recordSharedActivity(Date.now(), { force: true });
+    const markActive = () => {
+      recordSharedActivity(Date.now());
+    };
+
+    const windowEvents = ["mousemove", "keydown", "pointerdown", "touchstart", "input", "focus"];
+    for (const evt of windowEvents) {
+      window.addEventListener(evt, markActive, { passive: true });
+    }
+    if (typeof document !== "undefined") {
+      document.addEventListener("scroll", markActive, { capture: true, passive: true });
+    }
+
+    return () => {
+      for (const evt of windowEvents) {
+        window.removeEventListener(evt, markActive);
+      }
+      if (typeof document !== "undefined") {
+        document.removeEventListener("scroll", markActive, { capture: true });
+      }
+    };
+  }, [isAuthPage]);
 
   if (isAuthPage) {
     return (

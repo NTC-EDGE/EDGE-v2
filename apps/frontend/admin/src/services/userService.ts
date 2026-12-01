@@ -73,8 +73,13 @@ export function useUserService() {
     return useQuery<User>(id !== null && id.length > 0 ? `/api/v2/users/${id}` : null);
   };
 
-  const useCurrentUserProfile = () => {
-    return useQuery<CurrentUserProfile>('/api/v2/users/me');
+  const useCurrentUserProfile = (enabled: boolean = true) => {
+    return useQuery<CurrentUserProfile>(enabled ? '/api/v2/users/me' : null, {
+      revalidateOnFocus: false,
+      revalidateOnReconnect: true,
+      keepPreviousData: true,
+      shouldRetryOnError: true,
+    });
   };
 
   /**

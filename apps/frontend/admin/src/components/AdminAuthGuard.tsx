@@ -3,7 +3,7 @@
 import React from "react";
 import { useClerk, useAuth, useUser } from "@clerk/nextjs";
 import { usePublicSystemConfig } from "@edge/api";
-import { ShieldAlert, LogOut, ExternalLink, Loader2 } from "lucide-react";
+import { ShieldAlert, LogOut, ExternalLink, Loader2, RefreshCw } from "lucide-react";
 import { useAdminScope } from "@/lib/admin-scope-context";
 
 function isLocalhostAddress(rawUrl: string): boolean {
@@ -24,7 +24,7 @@ export function AdminAuthGuard({ children }: AdminAuthGuardProps) {
   const { signOut } = useClerk();
   const { isLoaded: isAuthLoaded, isSignedIn } = useAuth();
   const { user } = useUser();
-  const { currentUser, isLoadingUser, isSuperAdmin } = useAdminScope();
+  const { currentUser, isLoadingUser, isSuperAdmin, userProfileError, retryUserProfile } = useAdminScope();
   const { config: publicConfig } = usePublicSystemConfig({ revalidateOnFocus: false });
 
   const envInternalUrl = (process.env.NEXT_PUBLIC_INTERNAL_APP_URL ?? "").trim();
@@ -42,8 +42,8 @@ export function AdminAuthGuard({ children }: AdminAuthGuardProps) {
         ? configuredInternalUrl
         : "/";
 
-  // 1. Loading State
-  if (!isAuthLoaded || isLoadingUser) {
+  // 1. Loading State (only before initial verification; never unmount an already-verified workspace)
+  if (!isAuthLoaded || (isSignedIn && currentUser === null && (isLoadingUser || userProfileError === undefined))) {
     return (
       <div className="flex h-screen w-full flex-col items-center justify-center bg-background px-4">
         <div className="flex flex-col items-center space-y-4 text-center">
@@ -67,8 +67,49 @@ export function AdminAuthGuard({ children }: AdminAuthGuardProps) {
     return null;
   }
 
-  // 3. Authenticated but NOT a SuperAdmin -> Access Denied
-  if (!isSuperAdmin) {
+  // 2b. Transient error while loading profile on initial boot -> offer retry instead of misreporting Access Denied
+  if (currentUser === null && userProfileError !== undefined) {
+    return (
+      <div className="flex min-h-screen w-full flex-col items-center justify-center bg-background px-4 py-8">
+        <div className="w-full max-w-md space-y-5 rounded-2xl border border-amber-500/30 bg-card p-6 shadow-2xl sm:p-8 text-center">
+          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-600 dark:text-amber-400">
+            <RefreshCw className="h-7 w-7" />
+          </div>
+          <div className="space-y-2">
+            <h1 className="text-xl font-bold tracking-tight text-foreground">
+              Unable to Verify Admin Session
+            </h1>
+            <p className="text-sm text-muted-foreground leading-relaxed">
+              The administration service did not respond while verifying your privileges. Your sign-in session is still active.
+            </p>
+          </div>
+          <div className="flex flex-col sm:flex-row gap-3 pt-1">
+            <button
+              type="button"
+              onClick={retryUserProfile}
+              className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground shadow-sm hover:bg-primary/90 transition-colors cursor-pointer"
+            >
+              <RefreshCw className="h-4 w-4" />
+              Retry Verification
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                void signOut({ redirectUrl: "/sign-in" });
+              }}
+              className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl border border-border bg-background px-4 py-2.5 text-sm font-medium text-foreground shadow-sm hover:bg-muted transition-colors cursor-pointer"
+            >
+              <LogOut className="h-4 w-4 text-muted-foreground" />
+              Sign Out
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // 3. Authenticated and definitively confirmed NOT a SuperAdmin -> Access Denied
+  if (currentUser !== null && !isSuperAdmin) {
     const displayName =
       currentUser !== null && (currentUser.firstName.length > 0 || currentUser.lastName.length > 0)
         ? `${currentUser.firstName} ${currentUser.lastName}`.trim()

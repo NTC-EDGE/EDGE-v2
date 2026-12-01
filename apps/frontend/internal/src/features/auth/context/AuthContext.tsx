@@ -1,5 +1,5 @@
 import { createContext, useContext, ReactNode, useState, useEffect, useCallback, useRef } from "react";
-import { Platform, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { Modal, Platform, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import * as SecureStore from "expo-secure-store";
 import { useAuth, useClerk, useUser, useSignIn, useSignUp } from "@clerk/expo";
 import { Icon, TYPOGRAPHY } from "@edge/ui";
@@ -9,11 +9,15 @@ import {
   fetchMyTenantMemberships,
   usePublicSystemConfig,
   setTokenProvider,
-  setAuthToken,
   setTenantId,
   clearTokenState,
   clearApiCache,
   subscribeUnauthorized,
+  refreshAuthToken,
+  TokenProviderOptions,
+  getSharedLastActivityTs,
+  recordSharedActivity,
+  subscribeSharedActivity,
   generateSafeUsername,
   isClerkUnknownParamError,
 } from "@edge/api";
@@ -229,20 +233,35 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const isMembershipVerifiedRef = useRef(isMembershipVerified);
   isMembershipVerifiedRef.current = isMembershipVerified;
 
-  const isLoggingOutRef = useRef(false);
+  const selectedRegionRef = useRef<string | undefined>(selectedRegionState);
+  selectedRegionRef.current = selectedRegionState;
 
-  // Register Clerk's getToken callback with the API tokenManager service
+  const isLoggingOutRef = useRef(false);
+  const isVerifyingUnauthorizedRef = useRef(false);
+  const [idleWarningSecondsLeft, setIdleWarningSecondsLeft] = useState<number | null>(null);
+  const idleWarningVisibleRef = useRef(false);
+  idleWarningVisibleRef.current = idleWarningSecondsLeft !== null;
+  const localLastActivityRef = useRef<number>(Date.now());
+
+  // Register a stable ref-backed token provider so Clerk re-renders never leave activeTokenProvider null mid-request
   useEffect(() => {
-    if (isClerkEnabled && clerkAuth.isSignedIn && clerkAuth.getToken !== undefined) {
-      setTokenProvider(clerkAuth.getToken);
-    } else {
+    if (isClerkEnabled && clerkAuth.isSignedIn) {
+      setTokenProvider((opts?: TokenProviderOptions) => {
+        const provider = getTokenRef.current;
+        if (provider === undefined) {
+          return Promise.resolve(null);
+        }
+        return provider(opts);
+      });
+    } else if (!isClerkEnabled || clerkAuth.isLoaded) {
       setTokenProvider(null);
     }
-  }, [isClerkEnabled, clerkAuth.isSignedIn, clerkAuth.getToken]);
+  }, [isClerkEnabled, clerkAuth.isLoaded, clerkAuth.isSignedIn]);
 
   const logout = useCallback(async () => {
     if (isLoggingOutRef.current) return;
     isLoggingOutRef.current = true;
+    setIdleWarningSecondsLeft(null);
 
     if (Platform.OS === "web" && typeof window !== "undefined" && window.history !== undefined) {
       window.history.replaceState(null, "", "/internal/login");
@@ -276,12 +295,46 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [isClerkEnabled]);
 
-  // Automatically evict stale/unauthorized sessions on terminal 401 while inside the portal
+  // Verify whether Clerk session / tenant membership is truly expired before evicting on 401
   useEffect(() => {
     return subscribeUnauthorized(() => {
-      if (isMembershipVerifiedRef.current) {
-        void logout();
+      if (!isMembershipVerifiedRef.current || isLoggingOutRef.current || isVerifyingUnauthorizedRef.current) {
+        return;
       }
+
+      isVerifyingUnauthorizedRef.current = true;
+      void (async () => {
+        try {
+          const freshToken = await refreshAuthToken();
+          if (freshToken === null || freshToken.length === 0) {
+            await logout();
+            return;
+          }
+
+          const activeRegion = selectedRegionRef.current;
+          if (activeRegion === undefined || activeRegion.trim().length === 0) {
+            return;
+          }
+
+          const verifiedClaims = await verifyStaffMembership(freshToken, activeRegion);
+          setTenantId(verifiedClaims.tenantId ?? null);
+          setBackendStaffClaims({
+            userId: verifiedClaims.userId,
+            tenantId: verifiedClaims.tenantId,
+            tenantName: verifiedClaims.tenantName,
+            roles: verifiedClaims.assignedRoles,
+            permissions: verifiedClaims.effectivePermissions,
+            isSuperAdmin: verifiedClaims.isSuperAdmin === true,
+          });
+        } catch (err: unknown) {
+          if (isHttpStatusError(err, 401) || isHttpStatusError(err, 403)) {
+            await logout();
+          }
+          // Transient network/5xx errors must not evict an active staff session
+        } finally {
+          isVerifyingUnauthorizedRef.current = false;
+        }
+      })();
     });
   }, [logout]);
 
@@ -298,7 +351,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const failedLoginCountRef = useRef<number>(0);
   const lockoutUntilMsRef = useRef<number>(0);
 
-  // Enforce configured SESSION_TIMEOUT_MINS idle session timeout for authenticated internal officers
+  const handleStaySignedIn = useCallback(() => {
+    const now = Date.now();
+    localLastActivityRef.current = now;
+    recordSharedActivity(now, { force: true });
+    setIdleWarningSecondsLeft(null);
+  }, []);
+
+  // Enforce configured SESSION_TIMEOUT_MINS idle timeout with cross-tab activity sync & warning countdown
   useEffect(() => {
     if (
       Platform.OS !== "web" ||
@@ -306,35 +366,70 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       !isMembershipVerified ||
       publicConfig.sessionTimeoutMins <= 0
     ) {
+      setIdleWarningSecondsLeft(null);
       return;
     }
 
     const timeoutMs = publicConfig.sessionTimeoutMins * 60 * 1000;
-    let idleTimerId: ReturnType<typeof setTimeout> | null = null;
+    const warningLeadMs = Math.min(2 * 60 * 1000, Math.max(15 * 1000, Math.floor(timeoutMs / 3)));
 
-    const resetIdleTimer = () => {
-      if (idleTimerId !== null) {
-        clearTimeout(idleTimerId);
+    const initialNow = Date.now();
+    localLastActivityRef.current = initialNow;
+    recordSharedActivity(initialNow, { force: true });
+
+    const markActive = () => {
+      if (idleWarningVisibleRef.current) {
+        return;
       }
-      idleTimerId = setTimeout(() => {
-        if (isMembershipVerifiedRef.current) {
-          void logout();
-        }
-      }, timeoutMs);
+      const now = Date.now();
+      localLastActivityRef.current = now;
+      recordSharedActivity(now);
     };
 
-    const activityEvents = ["mousemove", "keydown", "click", "touchstart", "scroll"];
-    for (const evt of activityEvents) {
-      window.addEventListener(evt, resetIdleTimer, { passive: true });
+    const windowEvents = ["mousemove", "keydown", "pointerdown", "touchstart", "input", "focus"];
+    for (const evt of windowEvents) {
+      window.addEventListener(evt, markActive, { passive: true });
     }
-    resetIdleTimer();
+    if (typeof document !== "undefined") {
+      document.addEventListener("scroll", markActive, { capture: true, passive: true });
+    }
+
+    const unsubscribeCrossTab = subscribeSharedActivity((sharedTs) => {
+      if (sharedTs > localLastActivityRef.current) {
+        localLastActivityRef.current = sharedTs;
+      }
+      if (idleWarningVisibleRef.current) {
+        setIdleWarningSecondsLeft(null);
+      }
+    });
+
+    const intervalId = setInterval(() => {
+      if (!isMembershipVerifiedRef.current || isLoggingOutRef.current) {
+        return;
+      }
+
+      const lastActivity = Math.max(localLastActivityRef.current, getSharedLastActivityTs());
+      const elapsedMs = Date.now() - lastActivity;
+      const remainingMs = timeoutMs - elapsedMs;
+
+      if (remainingMs <= 0) {
+        setIdleWarningSecondsLeft(null);
+        void logout();
+      } else if (remainingMs <= warningLeadMs) {
+        setIdleWarningSecondsLeft(Math.max(1, Math.ceil(remainingMs / 1000)));
+      } else if (idleWarningVisibleRef.current) {
+        setIdleWarningSecondsLeft(null);
+      }
+    }, 1000);
 
     return () => {
-      if (idleTimerId !== null) {
-        clearTimeout(idleTimerId);
+      clearInterval(intervalId);
+      unsubscribeCrossTab();
+      for (const evt of windowEvents) {
+        window.removeEventListener(evt, markActive);
       }
-      for (const evt of activityEvents) {
-        window.removeEventListener(evt, resetIdleTimer);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("scroll", markActive, { capture: true });
       }
     };
   }, [isMembershipVerified, publicConfig.sessionTimeoutMins, logout]);
@@ -374,12 +469,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const storedRegion = await getStoredRegionCode();
 
       try {
-        if (getTokenRef.current !== undefined) {
-          setTokenProvider(getTokenRef.current);
-        }
-        const token = getTokenRef.current ? await getTokenRef.current() : null;
-        if (token !== null && token.length > 0) {
-          setAuthToken(token);
+        setTokenProvider((opts?: TokenProviderOptions) => {
+          const provider = getTokenRef.current;
+          if (provider === undefined) {
+            return Promise.resolve(null);
+          }
+          return provider(opts);
+        });
+        let token = getTokenRef.current ? await getTokenRef.current() : null;
+        if (token === null || token.length === 0) {
+          token = await refreshAuthToken();
         }
 
         let targetRegionCode = storedRegion !== null && storedRegion.trim().length > 0 ? storedRegion.trim() : null;
@@ -401,7 +500,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           return;
         }
 
-        const verifiedClaims = await verifyStaffMembership(token, targetRegionCode);
+        let verifiedClaims;
+        try {
+          verifiedClaims = await verifyStaffMembership(token, targetRegionCode);
+        } catch (verifyErr: unknown) {
+          if (isHttpStatusError(verifyErr, 401)) {
+            const freshToken = await refreshAuthToken();
+            if (freshToken !== null && freshToken.length > 0) {
+              verifiedClaims = await verifyStaffMembership(freshToken, targetRegionCode);
+            } else {
+              throw verifyErr;
+            }
+          } else {
+            throw verifyErr;
+          }
+        }
+
         const confirmedRegionCode = verifiedClaims.regionCode || targetRegionCode;
         if (isMounted) {
           setTenantId(verifiedClaims.tenantId ?? null);
@@ -420,15 +534,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
       } catch (err: unknown) {
         if (isMounted) {
+          const isUnauthorized = isHttpStatusError(err, 401);
+          const isForbidden = isHttpStatusError(err, 403);
+
           setTenantId(null);
-          setAuthToken(null);
-          await removeStoredRegionCode();
-          clearStoredActiveRole();
           setIsMembershipVerified(false);
-          setSelectedRegionState(undefined);
           setBackendStaffClaims({});
 
-          if (isHttpStatusError(err, 401)) {
+          if (isUnauthorized || isForbidden) {
+            await removeStoredRegionCode();
+            clearStoredActiveRole();
+            setSelectedRegionState(undefined);
+          }
+
+          if (isUnauthorized) {
             try {
               if (signOutRef.current !== undefined) {
                 await signOutRef.current();
@@ -622,12 +741,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const handleConfirmRegion = async (selectedRegionCode: string) => {
     try {
-      if (clerkAuth.getToken !== undefined) {
-        setTokenProvider(clerkAuth.getToken);
-      }
-      const token = clerkAuth.getToken ? await clerkAuth.getToken() : null;
-      if (token !== null && token.length > 0) {
-        setAuthToken(token);
+      setTokenProvider((opts?: TokenProviderOptions) => {
+        const provider = getTokenRef.current;
+        if (provider === undefined) {
+          return Promise.resolve(null);
+        }
+        return provider(opts);
+      });
+      let token = getTokenRef.current ? await getTokenRef.current() : null;
+      if (token === null || token.length === 0) {
+        token = await refreshAuthToken();
       }
       const verifiedClaims = await verifyStaffMembership(token, selectedRegionCode);
 
@@ -874,11 +997,137 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               onSignOut={logout}
             />
           ) : null}
+          <Modal
+            visible={idleWarningSecondsLeft !== null}
+            transparent
+            animationType="fade"
+            onRequestClose={handleStaySignedIn}
+          >
+            <View style={idleWarningStyles.backdrop}>
+              <View style={idleWarningStyles.card}>
+                <View style={idleWarningStyles.iconCircle}>
+                  <Icon name="clock" size={26} color="#D97706" />
+                </View>
+                <Text style={idleWarningStyles.title}>Session Expiring Soon</Text>
+                <Text style={idleWarningStyles.description}>
+                  For security, you will be signed out in{" "}
+                  <Text style={idleWarningStyles.countdown}>
+                    {idleWarningSecondsLeft ?? 0}s
+                  </Text>{" "}
+                  due to inactivity. Any unsaved work may be lost.
+                </Text>
+                <View style={idleWarningStyles.buttonRow}>
+                  <TouchableOpacity
+                    onPress={handleStaySignedIn}
+                    style={idleWarningStyles.stayBtn}
+                    activeOpacity={0.85}
+                  >
+                    <Text style={idleWarningStyles.stayBtnText}>Stay Signed In</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={() => {
+                      void logout();
+                    }}
+                    style={idleWarningStyles.signOutBtn}
+                    activeOpacity={0.85}
+                  >
+                    <Text style={idleWarningStyles.signOutBtnText}>Sign Out Now</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            </View>
+          </Modal>
         </>
       )}
     </AuthContext.Provider>
   );
 }
+
+const idleWarningStyles = StyleSheet.create({
+  backdrop: {
+    flex: 1,
+    backgroundColor: "rgba(15, 23, 42, 0.65)",
+    justifyContent: "center",
+    alignItems: "center",
+    padding: 20,
+  },
+  card: {
+    width: "100%",
+    maxWidth: 420,
+    alignSelf: "center",
+    backgroundColor: "#FFFFFF",
+    borderRadius: 16,
+    padding: 24,
+    alignItems: "center",
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+  },
+  iconCircle: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: "#FFFBEB",
+    borderWidth: 1,
+    borderColor: "#FDE68A",
+    justifyContent: "center",
+    alignItems: "center",
+    marginBottom: 14,
+  },
+  title: {
+    fontFamily: TYPOGRAPHY.fonts.primary,
+    fontSize: 18,
+    fontWeight: "800",
+    color: "#0F172A",
+    textAlign: "center",
+    marginBottom: 8,
+  },
+  description: {
+    fontFamily: TYPOGRAPHY.fonts.primary,
+    fontSize: 13,
+    lineHeight: 20,
+    color: "#475569",
+    textAlign: "center",
+    marginBottom: 20,
+  },
+  countdown: {
+    fontWeight: "800",
+    color: "#B45309",
+  },
+  buttonRow: {
+    width: "100%",
+    gap: 10,
+  },
+  stayBtn: {
+    width: "100%",
+    backgroundColor: "#0F2C59",
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    borderRadius: 10,
+    alignItems: "center",
+  },
+  stayBtnText: {
+    fontFamily: TYPOGRAPHY.fonts.primary,
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#FFFFFF",
+  },
+  signOutBtn: {
+    width: "100%",
+    backgroundColor: "#F8FAFC",
+    borderWidth: 1,
+    borderColor: "#CBD5E1",
+    paddingVertical: 11,
+    paddingHorizontal: 16,
+    borderRadius: 10,
+    alignItems: "center",
+  },
+  signOutBtnText: {
+    fontFamily: TYPOGRAPHY.fonts.primary,
+    fontSize: 13,
+    fontWeight: "600",
+    color: "#475569",
+  },
+});
 
 const internalMaintenanceStyles = StyleSheet.create({
   overlayContainer: {

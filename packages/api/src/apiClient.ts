@@ -1,6 +1,6 @@
 import axios from 'axios';
 import useSWR, { mutate as globalMutate, SWRConfiguration, SWRResponse } from 'swr';
-import { attachTokenInterceptor } from './services/tokenManager';
+import { attachTokenInterceptor, getLatestToken } from './services/tokenManager';
 
 const getApiUrl = (): string => {
   const envUrl = process.env.EXPO_PUBLIC_API_URL || process.env.NEXT_PUBLIC_API_URL;
@@ -128,8 +128,11 @@ export function useAuthenticatedSWR<Data = unknown, Error = unknown>(
         await new Promise((res) => setTimeout(res, 300));
         token = await clerkGetToken();
       }
+      if (!token) {
+        token = await getLatestToken();
+      }
     } catch {
-      token = null;
+      token = await getLatestToken();
     }
     const headers: Record<string, string> = {};
     if (token !== null && token.length > 0) {
@@ -175,8 +178,8 @@ export function useAuthenticatedSWR<Data = unknown, Error = unknown>(
 
   const swrResponse = useSWR<Data, Error>(key, customFetcher, defaultConfig);
 
-  // Never expose stale in-memory cached data when a request fails or the server is unreachable
-  if (swrResponse.error || isServerUnreachable) {
+  // Preserve verified cached data when caller explicitly opts into keepPreviousData (e.g. /users/me identity)
+  if (config?.keepPreviousData !== true && (swrResponse.error || isServerUnreachable)) {
     return {
       ...swrResponse,
       data: undefined,

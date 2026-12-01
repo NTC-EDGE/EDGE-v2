@@ -18,6 +18,9 @@ import {
   useAdminAnnouncements,
   usePublicSystemConfig,
   SystemAnnouncementDto,
+  getSharedLastActivityTs,
+  recordSharedActivity,
+  subscribeSharedActivity,
 } from "@edge/api";
 import { useUser, useAuth } from "@clerk/expo";
 import { useApi } from "../hooks/useApi";
@@ -125,7 +128,7 @@ export function ClientAppLayout({
     setConfiguredRenewalWindowDays(publicConfig.renewalMaxDaysBeforeExpiration);
   }, [publicConfig.renewalMaxDaysBeforeExpiration]);
 
-  // Enforce configured SESSION_TIMEOUT_MINS idle session timeout on web
+  // Enforce configured SESSION_TIMEOUT_MINS idle session timeout on web with cross-tab activity sync
   useEffect(() => {
     if (
       Platform.OS !== "web" ||
@@ -138,29 +141,45 @@ export function ClientAppLayout({
     }
 
     const timeoutMs = publicConfig.sessionTimeoutMins * 60 * 1000;
-    let idleTimerId: ReturnType<typeof setTimeout> | null = null;
+    let localLastActivityMs = Date.now();
+    recordSharedActivity(localLastActivityMs, { force: true });
 
-    const resetIdleTimer = () => {
-      if (idleTimerId !== null) {
-        clearTimeout(idleTimerId);
-      }
-      idleTimerId = setTimeout(() => {
-        void signOut();
-      }, timeoutMs);
+    const markActive = () => {
+      const now = Date.now();
+      localLastActivityMs = now;
+      recordSharedActivity(now);
     };
 
-    const activityEvents = ["mousemove", "keydown", "click", "touchstart", "scroll"];
-    for (const evt of activityEvents) {
-      window.addEventListener(evt, resetIdleTimer, { passive: true });
+    const windowEvents = ["mousemove", "keydown", "pointerdown", "touchstart", "input", "focus"];
+    for (const evt of windowEvents) {
+      window.addEventListener(evt, markActive, { passive: true });
     }
-    resetIdleTimer();
+    if (typeof document !== "undefined") {
+      document.addEventListener("scroll", markActive, { capture: true, passive: true });
+    }
+
+    const unsubscribeCrossTab = subscribeSharedActivity((sharedTs) => {
+      if (sharedTs > localLastActivityMs) {
+        localLastActivityMs = sharedTs;
+      }
+    });
+
+    const intervalId = setInterval(() => {
+      const lastActivity = Math.max(localLastActivityMs, getSharedLastActivityTs());
+      if (Date.now() - lastActivity >= timeoutMs) {
+        clearInterval(intervalId);
+        void signOut();
+      }
+    }, 5000);
 
     return () => {
-      if (idleTimerId !== null) {
-        clearTimeout(idleTimerId);
+      clearInterval(intervalId);
+      unsubscribeCrossTab();
+      for (const evt of windowEvents) {
+        window.removeEventListener(evt, markActive);
       }
-      for (const evt of activityEvents) {
-        window.removeEventListener(evt, resetIdleTimer);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("scroll", markActive, { capture: true });
       }
     };
   }, [clerkUser, publicConfig.sessionTimeoutMins, signOut]);

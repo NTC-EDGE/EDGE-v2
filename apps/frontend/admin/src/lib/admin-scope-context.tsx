@@ -1,8 +1,8 @@
 "use client";
 
-import React, { createContext, useContext, useState, ReactNode, useEffect } from "react";
+import React, { createContext, useContext, useState, ReactNode, useEffect, useRef, useCallback } from "react";
 import { useAuth } from "@clerk/nextjs";
-import { setTokenProvider } from "@edge/api";
+import { setTokenProvider, TokenProviderOptions } from "@edge/api";
 import { useUserService, CurrentUserProfile } from "@/services/userService";
 
 export type AdminRoleType = "system_admin";
@@ -16,6 +16,8 @@ export interface AdminScopeContextType {
   setSelectedTenantId: (tenantId: string | null) => void;
   currentUser: CurrentUserProfile | null;
   isLoadingUser: boolean;
+  userProfileError: unknown;
+  retryUserProfile: () => void;
   isSuperAdmin: boolean;
   isSystemAdmin: boolean;
   isRegionAdmin: boolean;
@@ -31,18 +33,71 @@ export function AdminScopeProvider({ children }: { children: ReactNode }) {
   const [activeRole, setActiveRole] = useState<AdminRoleType>("system_admin");
   const [selectedRegionId, setSelectedRegionId] = useState<string | null>(null);
   const [selectedTenantId, setSelectedTenantId] = useState<string | null>(null);
+  const [verifiedProfileState, setVerifiedProfileState] = useState<{
+    clerkUserId: string;
+    profile: CurrentUserProfile;
+  } | null>(null);
 
   const clerkAuth = useAuth();
-  const { useCurrentUserProfile } = useUserService();
-  const { data: currentUser, isLoading: isLoadingUser } = useCurrentUserProfile();
+  const getTokenRef = useRef(clerkAuth.getToken);
+  getTokenRef.current = clerkAuth.getToken;
 
+  const isClerkSignedIn = Boolean(clerkAuth.isLoaded && clerkAuth.isSignedIn);
+  const currentClerkUserId = typeof clerkAuth.userId === "string" ? clerkAuth.userId : null;
+
+  // Register a stable ref-backed token provider so Clerk re-renders never null out activeTokenProvider mid-request
   useEffect(() => {
-    if (clerkAuth.getToken) {
-      setTokenProvider(clerkAuth.getToken);
+    if (isClerkSignedIn) {
+      setTokenProvider((opts?: TokenProviderOptions) => {
+        const provider = getTokenRef.current;
+        if (provider === undefined) {
+          return Promise.resolve(null);
+        }
+        return provider(opts);
+      });
+    } else if (clerkAuth.isLoaded) {
+      setTokenProvider(null);
     }
-  }, [clerkAuth.getToken]);
+  }, [isClerkSignedIn, clerkAuth.isLoaded]);
 
-  const isSuperAdmin = !!currentUser?.isSuperAdmin;
+  const { useCurrentUserProfile } = useUserService();
+  const {
+    data: fetchedUser,
+    error: userProfileError,
+    isLoading: isLoadingUserQuery,
+    mutate: mutateUserProfile,
+  } = useCurrentUserProfile(isClerkSignedIn);
+
+  // Retain the last verified user profile for the active Clerk user across transient network/revalidation errors
+  useEffect(() => {
+    if (!isClerkSignedIn || currentClerkUserId === null) {
+      setVerifiedProfileState(null);
+      return;
+    }
+
+    if (fetchedUser !== undefined) {
+      setVerifiedProfileState({
+        clerkUserId: currentClerkUserId,
+        profile: fetchedUser,
+      });
+    }
+  }, [isClerkSignedIn, currentClerkUserId, fetchedUser]);
+
+  const retainedProfile =
+    verifiedProfileState !== null &&
+    currentClerkUserId !== null &&
+    verifiedProfileState.clerkUserId === currentClerkUserId
+      ? verifiedProfileState.profile
+      : null;
+
+  const currentUser = fetchedUser ?? retainedProfile;
+  const isLoadingUser = isClerkSignedIn && currentUser === null && isLoadingUserQuery;
+
+  const retryUserProfile = useCallback(() => {
+    void mutateUserProfile();
+  }, [mutateUserProfile]);
+
+  const isSuperAdmin = Boolean(currentUser?.isSuperAdmin);
 
   // Real permission evaluation based on super admin or active admin role
   const isSystemAdmin = isSuperAdmin || activeRole === "system_admin";
@@ -62,8 +117,10 @@ export function AdminScopeProvider({ children }: { children: ReactNode }) {
         setSelectedRegionId,
         selectedTenantId,
         setSelectedTenantId,
-        currentUser: currentUser ?? null,
+        currentUser,
         isLoadingUser,
+        userProfileError,
+        retryUserProfile,
         isSuperAdmin,
         isSystemAdmin,
         isRegionAdmin,

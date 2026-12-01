@@ -63,5 +63,6 @@ export * from './services/soaNoteService';
 
 export * from './utils/orNumberUtils';
 export * from './utils/ssoConfig';
+export * from './utils/sessionActivity';
 export * from './constants/formFieldConstants';
 export * from './constants/applicationStatusConstants';
