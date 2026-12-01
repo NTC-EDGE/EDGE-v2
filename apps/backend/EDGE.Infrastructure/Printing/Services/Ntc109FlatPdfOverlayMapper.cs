@@ -156,6 +156,7 @@ public static class Ntc109FlatPdfOverlayMapper
         if (!string.IsNullOrWhiteSpace(app.Declaration.SignatoryName))
         {
             items.Add(new TextFieldOverlay(Ntc109Fields.Declaration.SignatoryName, app.Declaration.SignatoryName));
+            OverlaySignatureHelper.AddSignatureAboveField(items, Ntc109Fields.Declaration.SignatoryName, app.Declaration.SignatureBytes);
         }
         if (app.Declaration.DateAccomplished != default)
         {
@@ -163,20 +164,14 @@ public static class Ntc109FlatPdfOverlayMapper
         }
 
         // 10. OFFICIAL RECEIPT BOX
-        if (app.Payment != null)
-        {
-            items.Add(new TextFieldOverlay(Ntc109Fields.Payment.OrNo, app.Payment.OrNo));
-            if (app.Payment.OrDate != default)
-            {
-                items.Add(new TextFieldOverlay(Ntc109Fields.Payment.OrDateMonthDay, app.Payment.OrDate.ToString("MM/dd")));
-                items.Add(new TextFieldOverlay(Ntc109Fields.Payment.OrDateYear, app.Payment.OrDate.ToString("yy")));
-            }
-            items.Add(new TextFieldOverlay(Ntc109Fields.Payment.Amount, $"PHP {app.Payment.Amount:N2}"));
-            if (!string.IsNullOrWhiteSpace(app.Payment.CollectingOfficer))
-            {
-                items.Add(new TextFieldOverlay(Ntc109Fields.Payment.CollectingOfficer, app.Payment.CollectingOfficer));
-            }
-        }
+        OverlaySignatureHelper.AddPaymentOverlays(
+            items,
+            app.Payment,
+            Ntc109Fields.Payment.OrNo,
+            Ntc109Fields.Payment.OrDateMonthDay,
+            Ntc109Fields.Payment.OrDateYear,
+            Ntc109Fields.Payment.Amount,
+            Ntc109Fields.Payment.CollectingOfficer);
 
         return items;
     }

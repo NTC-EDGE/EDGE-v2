@@ -104,6 +104,7 @@ public static class Ntc114FlatPdfOverlayMapper
         if (!string.IsNullOrWhiteSpace(app.Declaration.SignatoryName))
         {
             items.Add(new TextFieldOverlay(Ntc114Fields.Declaration.SignatoryName, app.Declaration.SignatoryName));
+            OverlaySignatureHelper.AddSignatureAboveField(items, Ntc114Fields.Declaration.SignatoryName, app.Declaration.SignatureBytes);
         }
 
         if (app.Declaration.DateAccomplished != default)
@@ -112,35 +113,14 @@ public static class Ntc114FlatPdfOverlayMapper
         }
 
         // 8. PAYMENT / OR BOX
-        if (app.Payment != null)
-        {
-            items.Add(new TextFieldOverlay(Ntc114Fields.Payment.OrNo, app.Payment.OrNo));
-
-            if (app.Payment.OrDate != default)
-            {
-                string dateStr = app.Payment.OrDate.ToString("MM/dd/yyyy");
-                string[] parts = dateStr.Split('/');
-                if (parts.Length == 3)
-                {
-                    items.Add(new TextFieldOverlay(Ntc114Fields.Payment.OrDateMonthDay, $"{parts[0]}/{parts[1]}"));
-                    items.Add(new TextFieldOverlay(Ntc114Fields.Payment.OrDateYear, parts[2].Length == 4 ? parts[2].Substring(2) : parts[2]));
-                }
-                else
-                {
-                    items.Add(new TextFieldOverlay(Ntc114Fields.Payment.OrDateMonthDay, dateStr));
-                }
-            }
-
-            if (app.Payment.Amount > 0)
-            {
-                items.Add(new TextFieldOverlay(Ntc114Fields.Payment.Amount, app.Payment.Amount.ToString("N2")));
-            }
-
-            if (!string.IsNullOrWhiteSpace(app.Payment.CollectingOfficer))
-            {
-                items.Add(new TextFieldOverlay(Ntc114Fields.Payment.CollectingOfficer, app.Payment.CollectingOfficer));
-            }
-        }
+        OverlaySignatureHelper.AddPaymentOverlays(
+            items,
+            app.Payment,
+            Ntc114Fields.Payment.OrNo,
+            Ntc114Fields.Payment.OrDateMonthDay,
+            Ntc114Fields.Payment.OrDateYear,
+            Ntc114Fields.Payment.Amount,
+            Ntc114Fields.Payment.CollectingOfficer);
 
         return items;
     }

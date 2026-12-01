@@ -26,7 +26,16 @@ public sealed record CheckboxFieldOverlay(
     int ZIndex = 0,
     bool DrawBox = false) : FieldOverlay(Field, ZIndex);
 
+public enum ImageScaleMode
+{
+    FitCentered,
+    FillCrop,
+    Stretch
+}
+
 public sealed record ImageFieldOverlay(
     PdfField Field,
     byte[] ImageBytes,
-    int ZIndex = 0) : FieldOverlay(Field, ZIndex);
+    int ZIndex = 0,
+    ImageScaleMode ScaleMode = ImageScaleMode.FitCentered,
+    double Padding = 0) : FieldOverlay(Field, ZIndex);

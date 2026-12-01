@@ -14,6 +14,12 @@ public class RegionalSignatoriesDto
     public string? AccountantName { get; set; }
     public string? AccountantTitle { get; set; }
     public string? AccountantSignature { get; set; }
+    public string? CollectingOfficerName { get; set; }
+    public string? CollectingOfficerTitle { get; set; }
+    public string? CollectingOfficerSignature { get; set; }
+    public string? ExamProctorName { get; set; }
+    public string? ExamProctorTitle { get; set; }
+    public string? ExamProctorSignature { get; set; }
     public string? RegionName { get; set; }
     public string? RegionCode { get; set; }
     public string? OfficeName { get; set; }
@@ -104,6 +110,9 @@ public class RegionalSignatoriesDto
     {
         if (!string.IsNullOrWhiteSpace(staffName))
             return staffName;
+
+        if (!string.IsNullOrWhiteSpace(CollectingOfficerName))
+            return CollectingOfficerName;
 
         var regionLabel = GetRegionLabel();
         return regionLabel != "NTC" ? $"Special Collecting Officer, {regionLabel}" : "Special Collecting Officer";

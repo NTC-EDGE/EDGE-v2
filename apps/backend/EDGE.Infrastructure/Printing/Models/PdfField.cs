@@ -60,4 +60,5 @@ public sealed record PdfField(
     TextTransform TextTransform = TextTransform.None,
     OverflowBehavior OverflowBehavior = OverflowBehavior.None,
     double? MinFontSize = null,
-    string? TextColor = null);
+    string? TextColor = null,
+    double? LineHeight = null);

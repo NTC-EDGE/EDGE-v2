@@ -84,6 +84,7 @@ public static class Ntc101FlatPdfOverlayMapper
         if (!string.IsNullOrWhiteSpace(app.Declaration.SignatoryName))
         {
             items.Add(new TextFieldOverlay(Ntc101Fields.Declaration.SignatoryName, app.Declaration.SignatoryName));
+            OverlaySignatureHelper.AddSignatureAboveField(items, Ntc101Fields.Declaration.SignatoryName, app.Declaration.SignatureBytes);
         }
         if (app.Declaration.DateAccomplished != default)
         {
@@ -91,19 +92,33 @@ public static class Ntc101FlatPdfOverlayMapper
         }
 
         // 5. Payment Box
-        if (app.Payment != null)
+        OverlaySignatureHelper.AddPaymentOverlays(
+            items,
+            app.Payment,
+            Ntc101Fields.Payment.OrNo,
+            Ntc101Fields.Payment.OrDateMonthDay,
+            Ntc101Fields.Payment.OrDateYear,
+            Ntc101Fields.Payment.Amount,
+            Ntc101Fields.Payment.CollectingOfficer);
+
+        // 6. Applicant 1"x1" ID Photo (stamped into BOTH top-right Application header and bottom-right Admission Slip)
+        if (app.ApplicantPhotoBytes != null && app.ApplicantPhotoBytes.Length >= 8)
         {
-            items.Add(new TextFieldOverlay(Ntc101Fields.Payment.OrNo, app.Payment.OrNo));
-            if (app.Payment.OrDate != default)
-            {
-                items.Add(new TextFieldOverlay(Ntc101Fields.Payment.OrDateMonthDay, app.Payment.OrDate.ToString("MM/dd")));
-                items.Add(new TextFieldOverlay(Ntc101Fields.Payment.OrDateYear, app.Payment.OrDate.ToString("yy")));
-            }
-            items.Add(new TextFieldOverlay(Ntc101Fields.Payment.Amount, $"PHP {app.Payment.Amount:N2}"));
-            items.Add(new TextFieldOverlay(Ntc101Fields.Payment.CollectingOfficer, app.Payment.CollectingOfficer));
+            items.Add(new ImageFieldOverlay(
+                Ntc101Fields.Applicant.Photo,
+                app.ApplicantPhotoBytes,
+                ZIndex: 1,
+                ScaleMode: ImageScaleMode.FillCrop,
+                Padding: 2.0));
+            items.Add(new ImageFieldOverlay(
+                Ntc101Fields.AdmissionSlip.ApplicantPhoto,
+                app.ApplicantPhotoBytes,
+                ZIndex: 1,
+                ScaleMode: ImageScaleMode.FillCrop,
+                Padding: 2.0));
         }
 
-        // 6. Examination Admission Slip
+        // 7. Examination Admission Slip
         var slip = app.AdmissionSlip;
         items.Add(new TextFieldOverlay(Ntc101Fields.AdmissionSlip.ExamineeName, slip.ExamineeName));
         items.Add(new TextFieldOverlay(Ntc101Fields.AdmissionSlip.MailingAddressLine1, slip.MailingAddressLine1));
@@ -120,6 +135,15 @@ public static class Ntc101FlatPdfOverlayMapper
         if (!string.IsNullOrWhiteSpace(slip.AuthorizedOfficer))
         {
             items.Add(new TextFieldOverlay(Ntc101Fields.AdmissionSlip.AuthorizedOfficer, slip.AuthorizedOfficer));
+        }
+        if (slip.AuthorizedOfficerSignatureBytes != null && slip.AuthorizedOfficerSignatureBytes.Length >= 8)
+        {
+            items.Add(new ImageFieldOverlay(
+                Ntc101Fields.AdmissionSlip.AuthorizedOfficerSignature,
+                slip.AuthorizedOfficerSignatureBytes,
+                ZIndex: 2,
+                ScaleMode: ImageScaleMode.FitCentered,
+                Padding: 0.5));
         }
 
         return items;

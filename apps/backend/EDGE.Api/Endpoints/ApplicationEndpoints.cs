@@ -1227,33 +1227,41 @@ public static class ApplicationEndpoints
             try
             {
                 var seenReceiptIds = new HashSet<Guid>();
-                var activeOpIds = (app.OrdersOfPayment ?? Enumerable.Empty<EDGE.Domain.Entities.OrderOfPayment>())
-                    .Where(o => !o.IsDeleted && o.Id != Guid.Empty)
-                    .Select(o => o.Id)
-                    .Distinct()
-                    .ToList();
 
-                foreach (var opId in activeOpIds)
+                // Fast indexed per-application query (covers direct ApplicationId AND linked OrderOfPayment.ApplicationId)
+                var appReceipts = await receiptRepository.GetByApplicationIdAsync(app.Id, cancellationToken);
+                if (appReceipts != null)
                 {
-                    var opReceipts = await receiptRepository.GetByOrderOfPaymentIdAsync(opId, cancellationToken);
-                    foreach (var r in opReceipts)
+                    foreach (var r in appReceipts)
                     {
-                        if (seenReceiptIds.Add(r.Id))
+                        if (r != null && seenReceiptIds.Add(r.Id))
                         {
                             matchingReceipts.Add(r);
                         }
                     }
                 }
 
-                if (app.TenantId != Guid.Empty)
+                // Fallback per-OP lookup (supports mocked repositories or legacy rows)
+                if (matchingReceipts.Count == 0)
                 {
-                    var tenantReceipts = await receiptRepository.GetByTenantAsync(app.TenantId, cancellationToken: cancellationToken);
-                    foreach (var r in tenantReceipts)
+                    var activeOpIds = (app.OrdersOfPayment ?? Enumerable.Empty<EDGE.Domain.Entities.OrderOfPayment>())
+                        .Where(o => !o.IsDeleted && o.Id != Guid.Empty)
+                        .Select(o => o.Id)
+                        .Distinct()
+                        .ToList();
+
+                    foreach (var opId in activeOpIds)
                     {
-                        if ((r.ApplicationId == app.Id || (r.OrderOfPaymentId.HasValue && activeOpIds.Contains(r.OrderOfPaymentId.Value))) &&
-                            seenReceiptIds.Add(r.Id))
+                        var opReceipts = await receiptRepository.GetByOrderOfPaymentIdAsync(opId, cancellationToken);
+                        if (opReceipts != null)
                         {
-                            matchingReceipts.Add(r);
+                            foreach (var r in opReceipts)
+                            {
+                                if (r != null && seenReceiptIds.Add(r.Id))
+                                {
+                                    matchingReceipts.Add(r);
+                                }
+                            }
                         }
                     }
                 }
@@ -1264,7 +1272,57 @@ public static class ApplicationEndpoints
             }
         }
 
-        var (pdfBytes, rawFileName, formCode) = ApplicationFormPrintMapper.PrintApplicationForm(app, printingService, applicantId, matchingReceipts);
+        // Resolve regional & configured officer signatories, cashier/proctor e-signatures, and submitted 1x1 photo
+        EDGE.Application.Applications.Dtos.RegionalSignatoriesDto? regionalSignatories = null;
+        try
+        {
+            regionalSignatories = await repository.GetRegionalSignatoriesAsync(app.TenantId, app.RegionId, cancellationToken);
+        }
+        catch
+        {
+            // Keep printing even if optional regional signatory lookup fails
+        }
+
+        ReportSignatoriesDto? configuredSignatories = null;
+        try
+        {
+            var configService = httpContext.RequestServices?.GetService<IRegionalConfigurationService>();
+            if (configService != null && app.TenantId != Guid.Empty)
+            {
+                var regionalConfig = await configService.GetConfigurationAsync(app.TenantId, cancellationToken);
+                configuredSignatories = regionalConfig?.ReportSignatories;
+            }
+        }
+        catch
+        {
+            // Keep printing even if optional tenant signatory config lookup fails
+        }
+
+        var mediator = httpContext.RequestServices?.GetService<IMediator>();
+        ApplicationFormPrintContext printContext;
+        try
+        {
+            printContext = await ApplicationFormMediaResolver.BuildPrintContextAsync(
+                app,
+                applicantId,
+                matchingReceipts,
+                regionalSignatories,
+                configuredSignatories,
+                userRepository,
+                mediator,
+                cancellationToken);
+        }
+        catch
+        {
+            printContext = new ApplicationFormPrintContext
+            {
+                OfficialReceipts = matchingReceipts,
+                RegionalSignatories = regionalSignatories,
+                ConfiguredSignatories = configuredSignatories
+            };
+        }
+
+        var (pdfBytes, rawFileName, formCode) = ApplicationFormPrintMapper.PrintApplicationForm(app, printingService, applicantId, printContext);
         var safeFileName = SanitizePdfFileName(rawFileName);
 
         httpContext.Response.Headers["X-Edge-Form-Code"] = formCode;

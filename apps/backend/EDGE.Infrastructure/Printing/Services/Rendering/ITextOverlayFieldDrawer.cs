@@ -14,6 +14,7 @@ using iText.Kernel.Geom;
 using iText.Kernel.Pdf;
 using iText.Kernel.Pdf.Canvas;
 using Microsoft.Extensions.Logging;
+using SkiaSharp;
 
 namespace EDGE.Infrastructure.Printing.Services.Rendering;
 
@@ -193,16 +194,44 @@ public static class ITextOverlayFieldDrawer
 
         var font = field.IsBold ? boldFont : regularFont;
         float safeFontSize = (float)(field.FontSize > 0 ? field.FontSize : 8.0);
+        float minFontSize = (float)(field.MinFontSize.HasValue && field.MinFontSize.Value > 0 ? field.MinFontSize.Value : 5.5);
         var color = ResolveColor(field.TextColor);
 
-        if (field.Width.HasValue && field.Height.HasValue && field.Height.Value > safeFontSize * 1.8)
+        // Multi-line wrapping activates only for genuinely tall boxes (>= 2.2x font size)
+        // OR fields that explicitly request OverflowBehavior.Wrap. This prevents single-row
+        // 15pt boxes (e.g. NTC 1-20 at 7.5pt) from accidentally wrapping onto the row below.
+        bool isTallMultiRowBox = field.Width.HasValue && field.Height.HasValue && field.Height.Value >= safeFontSize * 2.2;
+        bool isExplicitWrap = field.Width.HasValue && field.Height.HasValue && field.OverflowBehavior == OverflowBehavior.Wrap;
+
+        if (isTallMultiRowBox)
         {
-            DrawMultiLineText(canvas, font, safeFontSize, color, originX, topY, text, field);
+            DrawMultiLineText(canvas, font, safeFontSize, minFontSize, color, originX, topY, text, field);
             return;
         }
 
+        if (isExplicitWrap)
+        {
+            // Compact single-row box with explicit Wrap (e.g. ~15pt tall address row on NTC 1-25):
+            // 1. Try single-line shrink down to 6.0pt first for clean single-line legibility.
+            // 2. If it still exceeds box width, render 2 compact lines at 5.5pt centered vertically inside the row
+            //    so long Philippine addresses never lose City/Province to ellipsis truncation.
+            float maxWidth = (float)field.Width!.Value;
+            float compactSingleMin = Math.Max(minFontSize, 6.0f);
+            if (font.GetWidth(text, compactSingleMin) > maxWidth && field.Height!.Value >= 12.0)
+            {
+                float twoLineSize = Math.Min(minFontSize, 5.5f);
+                double twoLineLeading = Math.Min(twoLineSize * 1.15, field.Height.Value / 2.0);
+                var compactField = field with
+                {
+                    Y = field.Y - (twoLineLeading * 0.62),
+                    LineHeight = twoLineLeading
+                };
+                DrawMultiLineText(canvas, font, twoLineSize, twoLineSize, color, originX, topY, text, compactField, maxLinesOverride: 2);
+                return;
+            }
+        }
+
         float fontSize = safeFontSize;
-        float minFontSize = (float)(field.MinFontSize.HasValue && field.MinFontSize.Value > 0 ? field.MinFontSize.Value : 5.5);
         float textWidth = font.GetWidth(text, fontSize);
 
         if (field.Width.HasValue && textWidth > (float)field.Width.Value)
@@ -225,28 +254,7 @@ public static class ITextOverlayFieldDrawer
             }
         }
 
-        double drawX;
-        if (field.Width.HasValue)
-        {
-            double width = field.Width.Value;
-            double boxLeft = IsCentered(field.Anchor)
-                ? field.X - (width / 2.0)
-                : field.X;
-
-            drawX = field.HorizontalAlignment switch
-            {
-                HorizontalAlignment.Center => boxLeft + ((width - textWidth) / 2.0),
-                HorizontalAlignment.Right => boxLeft + (width - textWidth),
-                _ => boxLeft
-            };
-        }
-        else
-        {
-            drawX = IsCentered(field.Anchor)
-                ? field.X - (textWidth / 2.0)
-                : field.X;
-        }
-
+        double drawX = ResolveAlignedX(field, textWidth);
         float pdfX = originX + (float)drawX;
         float pdfY = topY - (float)field.Y;
 
@@ -260,74 +268,160 @@ public static class ITextOverlayFieldDrawer
         canvas.RestoreState();
     }
 
+    private static double ResolveAlignedX(PdfField field, float textWidth)
+    {
+        if (field.Width.HasValue)
+        {
+            double width = field.Width.Value;
+            double boxLeft = IsCentered(field.Anchor)
+                ? field.X - (width / 2.0)
+                : field.X;
+
+            return field.HorizontalAlignment switch
+            {
+                HorizontalAlignment.Center => boxLeft + ((width - textWidth) / 2.0),
+                HorizontalAlignment.Right => boxLeft + (width - textWidth),
+                _ => boxLeft
+            };
+        }
+
+        return IsCentered(field.Anchor)
+            ? field.X - (textWidth / 2.0)
+            : field.X;
+    }
+
     private static void DrawMultiLineText(
         PdfCanvas canvas,
         PdfFont font,
-        float fontSize,
+        float startFontSize,
+        float minFontSize,
         Color color,
         float originX,
         float topY,
         string text,
-        PdfField field)
+        PdfField field,
+        int? maxLinesOverride = null)
     {
         float maxWidth = (float)field.Width!.Value;
         double maxHeight = field.Height!.Value;
-        double startX = field.X;
+        float fontSize = startFontSize;
+
+        List<string> lines;
+        double lineHeight;
+        int maxLines;
+
+        while (true)
+        {
+            lineHeight = field.LineHeight.HasValue && field.LineHeight.Value > 0
+                ? field.LineHeight.Value
+                : fontSize * 1.25;
+            maxLines = maxLinesOverride
+                ?? Math.Max(1, (int)Math.Floor((maxHeight + (lineHeight * 0.25)) / lineHeight));
+
+            lines = WrapTextToLines(font, fontSize, maxWidth, text);
+            if (lines.Count <= maxLines || fontSize <= minFontSize)
+            {
+                break;
+            }
+
+            fontSize = Math.Max(minFontSize, fontSize - 0.5f);
+        }
+
+        if (lines.Count > maxLines)
+        {
+            lines = lines.Take(maxLines).ToList();
+            if (lines.Count > 0)
+            {
+                var last = lines[^1];
+                while (last.Length > 3 && font.GetWidth(last + "...", fontSize) > maxWidth)
+                {
+                    last = last[..^1].TrimEnd();
+                }
+                lines[^1] = last.EndsWith("...", StringComparison.Ordinal) ? last : last + "...";
+            }
+        }
+
         double currentY = field.Y;
-        double lineHeight = (field.FontSize > 0 ? field.FontSize : fontSize) * 1.25;
-
-        var paragraphs = text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
-
         canvas.SaveState();
         canvas.SetFillColor(color);
+
+        foreach (var line in lines)
+        {
+            if (!string.IsNullOrEmpty(line))
+            {
+                float lineWidth = font.GetWidth(line, fontSize);
+                double drawX = ResolveAlignedX(field, lineWidth);
+                DrawSingleLineAt(canvas, font, fontSize, originX + (float)drawX, topY - (float)currentY, line);
+            }
+            currentY += lineHeight;
+        }
+
+        canvas.RestoreState();
+    }
+
+    private static List<string> WrapTextToLines(PdfFont font, float fontSize, float maxWidth, string text)
+    {
+        var result = new List<string>();
+        var paragraphs = text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
 
         foreach (var paragraph in paragraphs)
         {
             var words = paragraph.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
             if (words.Length == 0)
             {
-                currentY += lineHeight;
-                if (currentY > field.Y + maxHeight) break;
+                result.Add(string.Empty);
                 continue;
             }
 
             var currentLine = string.Empty;
-            foreach (var word in words)
+            foreach (var rawWord in words)
             {
-                var testLine = string.IsNullOrEmpty(currentLine) ? word : $"{currentLine} {word}";
+                var testLine = string.IsNullOrEmpty(currentLine) ? rawWord : $"{currentLine} {rawWord}";
                 if (font.GetWidth(testLine, fontSize) <= maxWidth)
                 {
                     currentLine = testLine;
+                    continue;
+                }
+
+                if (!string.IsNullOrEmpty(currentLine))
+                {
+                    result.Add(currentLine);
+                    currentLine = string.Empty;
+                }
+
+                // Handle a single token longer than maxWidth by slicing cleanly across lines
+                if (font.GetWidth(rawWord, fontSize) > maxWidth)
+                {
+                    var remaining = rawWord;
+                    while (remaining.Length > 0)
+                    {
+                        int take = remaining.Length;
+                        while (take > 1 && font.GetWidth(remaining[..take], fontSize) > maxWidth)
+                        {
+                            take--;
+                        }
+                        if (take >= remaining.Length)
+                        {
+                            currentLine = remaining;
+                            break;
+                        }
+                        result.Add(remaining[..take]);
+                        remaining = remaining[take..];
+                    }
                 }
                 else
                 {
-                    if (!string.IsNullOrEmpty(currentLine))
-                    {
-                        DrawSingleLineAt(canvas, font, fontSize, originX + (float)startX, topY - (float)currentY, currentLine);
-                        currentY += lineHeight;
-                        if (currentY > field.Y + maxHeight)
-                        {
-                            canvas.RestoreState();
-                            return;
-                        }
-                    }
-                    currentLine = word;
+                    currentLine = rawWord;
                 }
             }
 
             if (!string.IsNullOrEmpty(currentLine))
             {
-                DrawSingleLineAt(canvas, font, fontSize, originX + (float)startX, topY - (float)currentY, currentLine);
-                currentY += lineHeight;
-                if (currentY > field.Y + maxHeight)
-                {
-                    canvas.RestoreState();
-                    return;
-                }
+                result.Add(currentLine);
             }
         }
 
-        canvas.RestoreState();
+        return result;
     }
 
     private static void DrawSingleLineAt(PdfCanvas canvas, PdfFont font, float fontSize, float pdfX, float pdfY, string text)
@@ -426,13 +520,138 @@ public static class ITextOverlayFieldDrawer
         }
 
         var field = imageOverlay.Field;
-        var imageData = ImageDataFactory.Create(imageOverlay.ImageBytes);
-        float width = (float)(field.Width ?? imageData.GetWidth());
-        float height = (float)(field.Height ?? imageData.GetHeight());
-        float pdfX = originX + (float)field.X;
-        float pdfY = topY - (float)(field.Y + height);
+        float pad = (float)Math.Max(0, imageOverlay.Padding);
+        float boxWidth = (float)(field.Width ?? 0);
+        float boxHeight = (float)(field.Height ?? 0);
 
-        canvas.AddImageFittedIntoRectangle(imageData, new Rectangle(pdfX, pdfY, width, height), false);
+        byte[] renderBytes = imageOverlay.ImageBytes;
+        if (imageOverlay.ScaleMode == ImageScaleMode.FillCrop && boxWidth > 4f && boxHeight > 4f)
+        {
+            renderBytes = CenterCropToAspectRatio(renderBytes, boxWidth / boxHeight) ?? renderBytes;
+        }
+        else if (!IsNativeITextRaster(renderBytes))
+        {
+            renderBytes = ConvertToPngBytes(renderBytes) ?? renderBytes;
+        }
+
+        var imageData = ImageDataFactory.Create(renderBytes);
+        float imgW = imageData.GetWidth();
+        float imgH = imageData.GetHeight();
+        if (imgW <= 0 || imgH <= 0)
+        {
+            return;
+        }
+
+        float targetW = boxWidth > 0 ? boxWidth : imgW;
+        float targetH = boxHeight > 0 ? boxHeight : imgH;
+
+        float availW = Math.Max(2f, targetW - (pad * 2f));
+        float availH = Math.Max(2f, targetH - (pad * 2f));
+        float boxLeft = originX + (float)field.X + pad;
+        float boxBottom = topY - (float)(field.Y + targetH) + pad;
+
+        Rectangle drawRect;
+        if (imageOverlay.ScaleMode == ImageScaleMode.FitCentered)
+        {
+            float scale = Math.Min(availW / imgW, availH / imgH);
+            float drawW = imgW * scale;
+            float drawH = imgH * scale;
+            float drawX = boxLeft + ((availW - drawW) / 2f);
+            float drawY = boxBottom + ((availH - drawH) / 2f);
+            drawRect = new Rectangle(drawX, drawY, drawW, drawH);
+        }
+        else
+        {
+            drawRect = new Rectangle(boxLeft, boxBottom, availW, availH);
+        }
+
+        canvas.SaveState();
+        canvas.AddImageFittedIntoRectangle(imageData, drawRect, false);
+        canvas.RestoreState();
+    }
+
+    private static bool IsNativeITextRaster(byte[] bytes)
+    {
+        if (bytes.Length < 8) return false;
+        bool isPng = bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47;
+        bool isJpeg = bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF;
+        return isPng || isJpeg;
+    }
+
+    private static byte[]? ConvertToPngBytes(byte[] rawBytes)
+    {
+        try
+        {
+            using var bitmap = SKBitmap.Decode(rawBytes);
+            if (bitmap == null || bitmap.Width <= 0 || bitmap.Height <= 0) return null;
+            using var image = SKImage.FromBitmap(bitmap);
+            using var encoded = image.Encode(SKEncodedImageFormat.Png, 95);
+            return encoded?.ToArray();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static byte[]? CenterCropToAspectRatio(byte[] rawBytes, float targetAspect)
+    {
+        if (targetAspect <= 0) return null;
+        try
+        {
+            using var bitmap = SKBitmap.Decode(rawBytes);
+            if (bitmap == null || bitmap.Width <= 0 || bitmap.Height <= 0) return null;
+
+            float srcW = bitmap.Width;
+            float srcH = bitmap.Height;
+            float srcAspect = srcW / srcH;
+
+            int cropX = 0;
+            int cropY = 0;
+            int cropW = bitmap.Width;
+            int cropH = bitmap.Height;
+
+            if (srcAspect > targetAspect + 0.01f)
+            {
+                cropW = Math.Max(1, (int)Math.Round(srcH * targetAspect));
+                cropX = (bitmap.Width - cropW) / 2;
+            }
+            else if (srcAspect < targetAspect - 0.01f)
+            {
+                cropH = Math.Max(1, (int)Math.Round(srcW / targetAspect));
+                // Bias slightly upward (1/3 from top) for portrait headshots so heads are never clipped
+                cropY = Math.Max(0, (bitmap.Height - cropH) / 3);
+            }
+
+            // Cap output resolution at 600px on longest edge to keep PDFs lightweight and crisp
+            int outW = cropW;
+            int outH = cropH;
+            const int maxDim = 600;
+            if (outW > maxDim || outH > maxDim)
+            {
+                float shrink = Math.Min((float)maxDim / outW, (float)maxDim / outH);
+                outW = Math.Max(1, (int)Math.Round(outW * shrink));
+                outH = Math.Max(1, (int)Math.Round(outH * shrink));
+            }
+
+            using var dest = new SKBitmap(outW, outH);
+            using (var skCanvas = new SKCanvas(dest))
+            {
+                skCanvas.Clear(SKColors.White);
+                var srcRect = new SKRect(cropX, cropY, cropX + cropW, cropY + cropH);
+                var dstRect = new SKRect(0, 0, outW, outH);
+                using var paint = new SKPaint { FilterQuality = SKFilterQuality.High, IsAntialias = true };
+                skCanvas.DrawBitmap(bitmap, srcRect, dstRect, paint);
+            }
+
+            using var image = SKImage.FromBitmap(dest);
+            using var encoded = image.Encode(SKEncodedImageFormat.Jpeg, 92);
+            return encoded?.ToArray();
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private static void DrawDebugGrid(

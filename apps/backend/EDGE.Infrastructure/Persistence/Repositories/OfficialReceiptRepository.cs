@@ -289,6 +289,24 @@ public class OfficialReceiptRepository : IOfficialReceiptRepository
             .ToListAsync(cancellationToken);
     }
 
+    public async Task<List<OfficialReceipt>> GetByApplicationIdAsync(Guid applicationId, CancellationToken cancellationToken = default)
+    {
+        if (applicationId == Guid.Empty)
+        {
+            return new List<OfficialReceipt>();
+        }
+
+        return await _context.OfficialReceipts
+            .AsNoTracking()
+            .Include(r => r.LineItems)
+            .Include(r => r.IssuedByUser)
+            .Include(r => r.OrderOfPayment)
+            .Where(r => r.ApplicationId == applicationId ||
+                        (r.OrderOfPayment != null && r.OrderOfPayment.ApplicationId == applicationId))
+            .OrderBy(r => r.IssuedAt)
+            .ToListAsync(cancellationToken);
+    }
+
     public async Task<bool> ExistsOrNumberAsync(Guid tenantId, string orNumber, Guid? excludeId = null, CancellationToken cancellationToken = default)
     {
         var query = _context.OfficialReceipts

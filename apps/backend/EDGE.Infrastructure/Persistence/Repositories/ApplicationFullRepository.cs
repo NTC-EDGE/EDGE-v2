@@ -2231,6 +2231,46 @@ public class ApplicationFullRepository : IApplicationFullRepository
             dto.AccountantSignature = u.ESignature;
         }
 
+        // 4. Resolve Cashier / Special Collecting Officer
+        var cashierMember = members.FirstOrDefault(m =>
+            (m.Role != null && (string.Equals(m.Role.Key, "cashier", StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(m.Role.Key, "collecting_officer", StringComparison.OrdinalIgnoreCase) ||
+                                (!string.IsNullOrWhiteSpace(m.Role.Name) && (m.Role.Name.Contains("Cashier", StringComparison.OrdinalIgnoreCase) || m.Role.Name.Contains("Collecting Officer", StringComparison.OrdinalIgnoreCase))))) ||
+            (!string.IsNullOrWhiteSpace(m.Position) && (m.Position.Contains("Cashier", StringComparison.OrdinalIgnoreCase) || m.Position.Contains("Collecting Officer", StringComparison.OrdinalIgnoreCase))) ||
+            (!string.IsNullOrWhiteSpace(m.Designation) && (m.Designation.Contains("Cashier", StringComparison.OrdinalIgnoreCase) || m.Designation.Contains("Collecting Officer", StringComparison.OrdinalIgnoreCase))));
+
+        if (cashierMember?.User != null)
+        {
+            var u = cashierMember.User;
+            var middleInitial = !string.IsNullOrWhiteSpace(u.MiddleName) ? $" {u.MiddleName[0]}." : "";
+            var suffix = !string.IsNullOrWhiteSpace(u.Suffix) ? $" {u.Suffix}" : "";
+            dto.CollectingOfficerName = $"{u.FirstName}{middleInitial} {u.LastName}{suffix}".Trim();
+            dto.CollectingOfficerTitle = !string.IsNullOrWhiteSpace(cashierMember.Designation)
+                ? cashierMember.Designation
+                : (!string.IsNullOrWhiteSpace(cashierMember.Position) ? cashierMember.Position : (!string.IsNullOrWhiteSpace(cashierMember.JobTitle) ? cashierMember.JobTitle : null));
+            dto.CollectingOfficerSignature = u.ESignature;
+        }
+
+        // 5. Resolve Examination Proctor / Authorized Examination Officer
+        var proctorMember = members.FirstOrDefault(m =>
+            (m.Role != null && (string.Equals(m.Role.Key, "exam_proctor", StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(m.Role.Key, "proctor", StringComparison.OrdinalIgnoreCase) ||
+                                (!string.IsNullOrWhiteSpace(m.Role.Name) && (m.Role.Name.Contains("Proctor", StringComparison.OrdinalIgnoreCase) || m.Role.Name.Contains("Examination", StringComparison.OrdinalIgnoreCase))))) ||
+            (!string.IsNullOrWhiteSpace(m.Position) && (m.Position.Contains("Proctor", StringComparison.OrdinalIgnoreCase) || m.Position.Contains("Examination", StringComparison.OrdinalIgnoreCase))) ||
+            (!string.IsNullOrWhiteSpace(m.Designation) && (m.Designation.Contains("Proctor", StringComparison.OrdinalIgnoreCase) || m.Designation.Contains("Examination", StringComparison.OrdinalIgnoreCase))));
+
+        if (proctorMember?.User != null)
+        {
+            var u = proctorMember.User;
+            var middleInitial = !string.IsNullOrWhiteSpace(u.MiddleName) ? $" {u.MiddleName[0]}." : "";
+            var suffix = !string.IsNullOrWhiteSpace(u.Suffix) ? $" {u.Suffix}" : "";
+            dto.ExamProctorName = $"{u.FirstName}{middleInitial} {u.LastName}{suffix}".Trim();
+            dto.ExamProctorTitle = !string.IsNullOrWhiteSpace(proctorMember.Designation)
+                ? proctorMember.Designation
+                : (!string.IsNullOrWhiteSpace(proctorMember.Position) ? proctorMember.Position : (!string.IsNullOrWhiteSpace(proctorMember.JobTitle) ? proctorMember.JobTitle : null));
+            dto.ExamProctorSignature = u.ESignature;
+        }
+
         return dto;
     }
 
