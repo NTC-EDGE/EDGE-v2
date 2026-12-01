@@ -86,7 +86,7 @@ export function ApplicationReviewScreenContent({
   const { applicationDto, isLoading: isDetailsLoading, refetch } = useAdminApplicationDetails(propApplicationId);
   const { user, clerkUser } = useAuthContext();
   const { currentRole } = useRole();
-  const { canApprove, canDecline, canEndorse, canForwardToAccountant, canApproveAsAccountant, canVerifyCashier } = usePermissions();
+  const { canEvaluate, canApprove, canDecline, canEndorse, canForwardToAccountant, canApproveAsAccountant, canVerifyCashier, canIssueDocument } = usePermissions();
   const isAdmin = currentRole === 'Admin';
   const rawUserName = user?.name?.trim();
   const nonGenericUserName = rawUserName && rawUserName.toLowerCase() !== 'user' ? rawUserName : '';
@@ -111,9 +111,19 @@ export function ApplicationReviewScreenContent({
     [currentUserIdentifiers]
   );
 
+  const workflowCapabilities = useMemo(
+    () => ({
+      canEvaluate,
+      canAccountant: canApproveAsAccountant,
+      canCashier: canVerifyCashier,
+      canIssue: canIssueDocument,
+    }),
+    [canEvaluate, canApproveAsAccountant, canVerifyCashier, canIssueDocument]
+  );
+
   const selectedApplication = useMemo(() => {
-    return applicationDto ? mapApplicationDtoToUI(applicationDto, currentRole) : null;
-  }, [applicationDto, currentRole]);
+    return applicationDto ? mapApplicationDtoToUI(applicationDto, currentRole, workflowCapabilities) : null;
+  }, [applicationDto, currentRole, workflowCapabilities]);
 
   const updateApplication = useCallback(async (id: string, patch: Partial<ApplicationData>) => {
     try {
@@ -548,7 +558,7 @@ export function ApplicationReviewScreenContent({
        app.permitTitle.toLowerCase().includes('complaint') ||
        app.permitTitle.toLowerCase().includes('blocking')));
   const canActAsLegal = currentRole === 'Legal' || isAdmin;
-  const canEvaluateApplication = isEvaluatorOrSupervisorRole(currentRole) || (isComplaintOrRequest && canActAsLegal) || isAdmin;
+  const canEvaluateApplication = canEvaluate || isEvaluatorOrSupervisorRole(currentRole) || (isComplaintOrRequest && canActAsLegal) || isAdmin;
 
   // An evaluator is only actively evaluating (and allowed to edit details/requirements/crop attachments)
   // AFTER they have explicitly taken/claimed the application in the Evaluating stage.
@@ -582,7 +592,7 @@ export function ApplicationReviewScreenContent({
         ? (isReturning ? 'Legal Review Resumed' : 'Legal Review Started')
         : (isReturning ? 'Evaluation Resumed' : 'Evaluating'),
       staffName: officerName,
-      staffRole: currentRole || (isComplaintOrRequest ? 'Legal Officer' : 'Evaluator'),
+      staffRole: isComplaintOrRequest && canActAsLegal && !canEvaluate ? 'Legal Officer' : 'Evaluator',
       remarks: isComplaintOrRequest
         ? (isReturning ? `Legal review resumed by ${officerName}.` : `Legal review started by ${officerName}.`)
         : (isReturning ? `Evaluation resumed by ${officerName}.` : `Evaluation started by ${officerName}.`),
@@ -683,7 +693,7 @@ export function ApplicationReviewScreenContent({
       targetStatus = 'ForIssuance';
     } else if (isEvaluating || isReturned) {
       actionTitle = 'Evaluation Released';
-      roleLabel = currentRole || 'Evaluating Officer';
+      roleLabel = 'Evaluator';
       remarks = `Evaluation released by ${officerName}. Returned to queue for reassignment.`;
       targetStatus = isReturned ? 'Returned' : 'Submitted';
     }
@@ -1057,7 +1067,7 @@ export function ApplicationReviewScreenContent({
   );
   const canActAsAccountant = currentRole === 'Accountant' || canApproveAsAccountant || isAdmin;
   const canActAsCashier = currentRole === 'Cashier' || canVerifyCashier || isAdmin;
-  const canActAsReleasing = isEvaluatorOrSupervisorRole(currentRole) || isAdmin;
+  const canActAsReleasing = canIssueDocument || isEvaluatorOrSupervisorRole(currentRole) || isAdmin;
 
   /** Claim button for unclaimed stages */
   const showClaimBtn = !isEndorsedAwayFromMe && !isStageClaimedByOther && (

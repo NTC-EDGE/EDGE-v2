@@ -46,6 +46,8 @@ export interface RegionalConfigDto {
   allowManualSoaNumber?: boolean;
   allowManualOpNumber?: boolean;
   enableInternalEmailNotifications?: boolean;
+  allowCrossFieldOfficeCashier?: boolean;
+  allowCrossFieldOfficeAccountant?: boolean;
   reportSignatories?: ReportSignatoriesDto;
 }
 

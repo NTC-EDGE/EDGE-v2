@@ -36,7 +36,10 @@ public class TenantMemberRepository : ITenantMemberRepository
     public async Task<TenantMember?> GetByTenantAndUserAsync(Guid tenantId, Guid userId, CancellationToken cancellationToken = default)
     {
         var local = _context.TenantMembers.Local
-            .FirstOrDefault(m => m.TenantId == tenantId && m.UserId == userId);
+            .Where(m => m.TenantId == tenantId && m.UserId == userId)
+            .OrderBy(m => m.IsDeleted ? 1 : 0)
+            .ThenBy(m => m.IsVacant ? 1 : 0)
+            .FirstOrDefault();
         if (local != null) return local;
 
         return await _context.TenantMembers
@@ -46,7 +49,10 @@ public class TenantMemberRepository : ITenantMemberRepository
             .Include(m => m.Role)
                 .ThenInclude(r => r.RolePermissions)
             .Include(m => m.FieldOffice)
-            .FirstOrDefaultAsync(m => m.TenantId == tenantId && m.UserId == userId, cancellationToken);
+            .Where(m => m.TenantId == tenantId && m.UserId == userId)
+            .OrderBy(m => m.IsDeleted ? 1 : 0)
+            .ThenBy(m => m.IsVacant ? 1 : 0)
+            .FirstOrDefaultAsync(cancellationToken);
     }
 
     public Task<List<TenantMember>> GetMembersByTenantAsync(Guid tenantId, CancellationToken cancellationToken = default)

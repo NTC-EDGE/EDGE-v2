@@ -124,4 +124,42 @@ public static class AdministrativeIdentityPolicy
         var clean = email.Trim().ToLowerInvariant();
         return SeedSuperAdminEmails.Contains(clean);
     }
+
+    /// <summary>
+    /// Checks whether a role key or display name indicates a Cashier / Collecting Officer role,
+    /// including tenant-prefixed custom roles (e.g. "r4a.cashier", "Regional Cashier III").
+    /// </summary>
+    public static bool IsCashierRole(string? roleKeyOrName)
+    {
+        if (string.IsNullOrWhiteSpace(roleKeyOrName)) return false;
+        var tokens = roleKeyOrName.Trim().ToLowerInvariant()
+            .Split(new[] { '.', '-', '_', ' ', '(', ')' }, StringSplitOptions.RemoveEmptyEntries);
+        foreach (var token in tokens)
+        {
+            if (token is "cashier" or "cashiering" or "collecting" or "collector")
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Checks whether a role key or display name indicates an Accountant / Accounting Officer role,
+    /// including tenant-prefixed custom roles (e.g. "ntcr7.accountant", "Regional Accountant III").
+    /// </summary>
+    public static bool IsAccountantRole(string? roleKeyOrName)
+    {
+        if (string.IsNullOrWhiteSpace(roleKeyOrName)) return false;
+        var tokens = roleKeyOrName.Trim().ToLowerInvariant()
+            .Split(new[] { '.', '-', '_', ' ', '(', ')' }, StringSplitOptions.RemoveEmptyEntries);
+        foreach (var token in tokens)
+        {
+            if (token is "accountant" or "accounting")
+            {
+                return true;
+            }
+        }
+        return false;
+    }
 }

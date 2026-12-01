@@ -231,12 +231,9 @@ export function canEvaluatorEditAttachment(params: {
   currentRole?: string | null;
   canEvaluateApplication: boolean;
 }): boolean {
-  const { application, evaluationState, currentRole, canEvaluateApplication } = params;
+  const { application, evaluationState, canEvaluateApplication } = params;
   if (!canEvaluateApplication) return false;
   if (application.queueTab === "history") return false;
-
-  const roleLower = (currentRole ?? "").trim().toLowerCase();
-  if (roleLower === "accountant" || roleLower === "cashier") return false;
 
   // Evaluator must have actively taken/started the evaluation (status must be "Evaluating", not "Submitted" or "Returned")
   const statusLower = (application.status ?? "").trim().toLowerCase();

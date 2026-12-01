@@ -127,9 +127,13 @@ public class AdminUpdateUserCommandHandler : IRequestHandler<AdminUpdateUserComm
                     if (_fieldOfficeRepository != null)
                     {
                         var requestedOffice = await _fieldOfficeRepository.GetByIdAsync(request.FieldOfficeId.Value, cancellationToken);
-                        if (requestedOffice == null || requestedOffice.TenantId != request.TenantId.Value)
+                        if (requestedOffice == null || requestedOffice.IsDeleted || requestedOffice.TenantId != request.TenantId.Value)
                         {
                             throw new InvalidOperationException("The selected Field Office does not exist or does not belong to the employee's assigned Tenant.");
+                        }
+                        if (membership.FieldOfficeId != requestedOffice.Id && !requestedOffice.IsActive)
+                        {
+                            throw new InvalidOperationException("Cannot reassign an employee to an inactive Field Office.");
                         }
                     }
                     membership.FieldOfficeId = request.FieldOfficeId.Value;

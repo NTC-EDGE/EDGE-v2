@@ -88,11 +88,19 @@ public class RegionalConfigurationService : IRegionalConfigurationService
         var enableInternalEmailConfig = await _systemConfigRepository.GetByKeyAsync($"TenantConfig:{resolvedTenantId}:EnableInternalEmailNotifications", cancellationToken)
             ?? await _systemConfigRepository.GetByKeyAsync($"RegionalConfig:{cleanCode}:EnableInternalEmailNotifications", cancellationToken);
 
+        var allowCrossFieldOfficeCashierConfig = await _systemConfigRepository.GetByKeyAsync($"TenantConfig:{resolvedTenantId}:AllowCrossFieldOfficeCashier", cancellationToken)
+            ?? await _systemConfigRepository.GetByKeyAsync($"RegionalConfig:{cleanCode}:AllowCrossFieldOfficeCashier", cancellationToken);
+
+        var allowCrossFieldOfficeAccountantConfig = await _systemConfigRepository.GetByKeyAsync($"TenantConfig:{resolvedTenantId}:AllowCrossFieldOfficeAccountant", cancellationToken)
+            ?? await _systemConfigRepository.GetByKeyAsync($"RegionalConfig:{cleanCode}:AllowCrossFieldOfficeAccountant", cancellationToken);
+
         var allowManualSoa = bool.TryParse(allowManualSoaConfig?.Value, out var parsedManualSoa) && parsedManualSoa;
         var allowManualOp = bool.TryParse(allowManualOpConfig?.Value, out var parsedManualOp) && parsedManualOp;
         var enableInternalEmail = enableInternalEmailConfig == null
             || !bool.TryParse(enableInternalEmailConfig.Value, out var parsedInternalEmail)
             || parsedInternalEmail;
+        var allowCrossFieldOfficeCashier = bool.TryParse(allowCrossFieldOfficeCashierConfig?.Value, out var parsedCrossCashier) && parsedCrossCashier;
+        var allowCrossFieldOfficeAccountant = bool.TryParse(allowCrossFieldOfficeAccountantConfig?.Value, out var parsedCrossAccountant) && parsedCrossAccountant;
 
         async Task<string> ReadSignatoryAsync(string fieldKey, string defaultValue)
         {
@@ -167,6 +175,8 @@ public class RegionalConfigurationService : IRegionalConfigurationService
             AllowManualSoaNumber = allowManualSoa,
             AllowManualOpNumber = allowManualOp,
             EnableInternalEmailNotifications = enableInternalEmail,
+            AllowCrossFieldOfficeCashier = allowCrossFieldOfficeCashier,
+            AllowCrossFieldOfficeAccountant = allowCrossFieldOfficeAccountant,
             ReportSignatories = signatories
         };
     }
@@ -186,6 +196,8 @@ public class RegionalConfigurationService : IRegionalConfigurationService
         await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:AllowManualSoaNumber", dto.AllowManualSoaNumber.ToString().ToLowerInvariant(), $"Whether manual SOA number entry and editing is allowed for tenant {tenantId}", cancellationToken, "Boolean");
         await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:AllowManualOpNumber", dto.AllowManualOpNumber.ToString().ToLowerInvariant(), $"Whether manual OP number entry and editing is allowed for tenant {tenantId}", cancellationToken, "Boolean");
         await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:EnableInternalEmailNotifications", dto.EnableInternalEmailNotifications.ToString().ToLowerInvariant(), $"Whether automated email alerts are enabled for internal officers of tenant {tenantId}", cancellationToken, "Boolean");
+        await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:AllowCrossFieldOfficeCashier", dto.AllowCrossFieldOfficeCashier.ToString().ToLowerInvariant(), $"Whether Cashiers in any field office can access and process pending payments across all field offices in tenant {tenantId}", cancellationToken, "Boolean");
+        await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:AllowCrossFieldOfficeAccountant", dto.AllowCrossFieldOfficeAccountant.ToString().ToLowerInvariant(), $"Whether Accountants in any field office can access and process applications/billing across all field offices in tenant {tenantId}", cancellationToken, "Boolean");
 
         if (!string.IsNullOrWhiteSpace(dto.SupportEmail))
         {

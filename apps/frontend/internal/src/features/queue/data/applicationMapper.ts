@@ -16,6 +16,7 @@ import {
   isCashierRole,
   isEvaluatorOrSupervisorRole,
   deriveQueueTab,
+  WorkflowCapabilities,
   parseEndorsementState,
   resolveEvaluatingOfficer,
   resolveAccountingOfficer,
@@ -39,6 +40,7 @@ export {
   isCashierRole,
   isEvaluatorOrSupervisorRole,
   deriveQueueTab,
+  WorkflowCapabilities,
   hasExplicitAccountantClaim,
   hasExplicitCashierClaim,
 };
@@ -203,7 +205,8 @@ function parseAddressSegments(rawAddress?: string | null): {
 
 export function mapApplicationDtoToUI(
   dto: ApplicationDto | ApplicationSummaryDto,
-  role?: string
+  role?: string,
+  capabilities?: WorkflowCapabilities
 ): ApplicationData {
   const rawFilingUser = dto.filingUser;
 
@@ -1000,8 +1003,13 @@ export function mapApplicationDtoToUI(
     category: resolvedCategory,
     status: feStatus,
     queueTab:
-      (hasUnpaidOpInDto && dto.queueTab === 'issuance' ? undefined : parseBackendQueueTab(dto.queueTab)) ??
+      (capabilities !== undefined
+        ? undefined
+        : hasUnpaidOpInDto && dto.queueTab === 'issuance'
+          ? undefined
+          : parseBackendQueueTab(dto.queueTab)) ??
       deriveQueueTab(feStatus, role, {
+      capabilities,
       hasSoa: Boolean(activeSoa || (dto.statementsOfAccount && dto.statementsOfAccount.length > 0)),
       hasOp: Boolean(dto.ordersOfPayment && dto.ordersOfPayment.length > 0),
       hasAccountantHistory: histories.some((h) => {
@@ -1230,7 +1238,8 @@ export function mapApplicationDtoToUI(
 
 export function mapActivityDtoToUI(
   dto: ApplicationActivityDto,
-  role?: string
+  role?: string,
+  capabilities?: WorkflowCapabilities
 ): ApplicationData {
   const feStatus = mapBEStatusToFE(dto.status);
   const applicantType: 'Individual' | 'Company' = dto.applicantType === 'Company' ? 'Company' : 'Individual';
@@ -1241,7 +1250,9 @@ export function mapActivityDtoToUI(
     ? `${dto.serviceName} - ${dto.serviceVariantName}`
     : dto.serviceName;
 
-  const queueTab = parseBackendQueueTab(dto.queueTab) ?? deriveQueueTab(feStatus, role);
+  const queueTab =
+    (capabilities !== undefined ? undefined : parseBackendQueueTab(dto.queueTab)) ??
+    deriveQueueTab(feStatus, role, { capabilities });
 
   return {
     id: dto.id,

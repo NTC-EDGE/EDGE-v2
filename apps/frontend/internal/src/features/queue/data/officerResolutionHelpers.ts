@@ -122,6 +122,13 @@ export function isEvaluatorOrSupervisorRole(role?: string): boolean {
   );
 }
 
+export interface WorkflowCapabilities {
+  canEvaluate?: boolean;
+  canAccountant?: boolean;
+  canCashier?: boolean;
+  canIssue?: boolean;
+}
+
 export function deriveQueueTab(
   status: ApplicationStatus,
   role?: string,
@@ -132,8 +139,48 @@ export function deriveQueueTab(
     hasCashierHistory?: boolean;
     remarks?: string;
     category?: string;
+    capabilities?: WorkflowCapabilities;
   }
 ): QueueTab {
+  const caps = context?.capabilities;
+  if (caps !== undefined) {
+    const stageCount =
+      (caps.canEvaluate === true ? 1 : 0) +
+      (caps.canAccountant === true ? 1 : 0) +
+      (caps.canCashier === true ? 1 : 0);
+
+    if (status === 'ForIssuance' && caps.canIssue === true) {
+      return 'issuance';
+    }
+
+    if (stageCount >= 2 || (stageCount === 1 && (
+      (caps.canEvaluate === true && (status === 'Submitted' || status === 'Evaluating' || status === 'Returned')) ||
+      (caps.canAccountant === true && status === 'ForAccountant') ||
+      (caps.canCashier === true && status === 'PendingPayment')
+    ))) {
+      if (caps.canEvaluate === true && (status === 'Submitted' || status === 'Evaluating' || status === 'Returned')) {
+        return 'pending';
+      }
+      if (caps.canAccountant === true && status === 'ForAccountant') {
+        return 'pending';
+      }
+      if (caps.canCashier === true && status === 'PendingPayment') {
+        return 'pending';
+      }
+      if (
+        status === 'Approved' ||
+        status === 'Completed' ||
+        status === 'ForIssuance' ||
+        (caps.canEvaluate === true && (status === 'ForAccountant' || status === 'PendingPayment')) ||
+        (caps.canAccountant === true && (context?.hasSoa === true || context?.hasAccountantHistory === true || status === 'PendingPayment' || status === 'Returned')) ||
+        (caps.canCashier === true && (context?.hasOp === true || context?.hasCashierHistory === true || status === 'Returned'))
+      ) {
+        return 'history';
+      }
+      return 'activity';
+    }
+  }
+
   if (role?.toLowerCase().includes('legal')) {
     if (context?.category === 'Complaints and Request') {
       if (status === 'Submitted' || status === 'Evaluating' || status === 'Returned') return 'pending';

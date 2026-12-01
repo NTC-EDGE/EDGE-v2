@@ -383,6 +383,36 @@ export function AdminSettingsScreen(): React.ReactElement {
               branchOffices={branchOffices}
               stats={stats}
               enableInternalEmailNotifications={tenantConfig.enableInternalEmailNotifications !== false}
+              allowCrossFieldOfficeCashier={tenantConfig.allowCrossFieldOfficeCashier === true}
+              allowCrossFieldOfficeAccountant={tenantConfig.allowCrossFieldOfficeAccountant === true}
+              onToggleCrossFieldOfficeAccess={async (role, enabled) => {
+                if (effectiveTenantId === undefined || effectiveTenantId.length === 0) {
+                  showToast('Active regional office context is required to update settings.', 'error');
+                  return;
+                }
+                const targetTenantId = effectiveTenantId;
+                const patch =
+                  role === 'cashier'
+                    ? { allowCrossFieldOfficeCashier: enabled }
+                    : { allowCrossFieldOfficeAccountant: enabled };
+                const [res, err] = await safeAsync(
+                  updateTenantConfig({
+                    ...tenantConfig,
+                    tenantId: targetTenantId,
+                    ...patch,
+                  })
+                );
+                if (err || !res) {
+                  showToast(err || 'Failed to update cross-field office access setting.', 'error');
+                  return;
+                }
+                const roleLabel = role === 'cashier' ? 'Cashiers' : 'Accountants';
+                showToast(
+                  `${roleLabel} cross-field office access ${enabled ? 'enabled for all regional field offices' : 'restricted to assigned field office'}.`,
+                  'success'
+                );
+                void refetchTenantConfig();
+              }}
               onToggleInternalEmailNotifications={async (enabled) => {
                 if (effectiveTenantId === undefined || effectiveTenantId.length === 0) {
                   showToast('Active regional office context is required to update settings.', 'error');

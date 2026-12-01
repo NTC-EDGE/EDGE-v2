@@ -176,13 +176,23 @@ export function ActivitiesFeedPane({
   activeQueueTab = "activity",
   onSelectQueueTab: setActiveQueueTab,
 }: ActivitiesFeedPaneProps) {
-  const { visibleTabs } = usePermissions();
+  const { visibleTabs, canEvaluate, canApproveAsAccountant, canVerifyCashier, canIssueDocument } = usePermissions();
   const { colors, isDark } = useTheme();
   const { user } = useAuthContext();
   const { currentRole } = useRole();
   const isAdmin = currentRole === "Admin";
   const officerName = user?.name || user?.email || "Evaluating Officer";
   const { config: tenantConfig } = useTenantConfig(user?.tenantId);
+
+  const workflowCapabilities = useMemo(
+    () => ({
+      canEvaluate,
+      canAccountant: canApproveAsAccountant,
+      canCashier: canVerifyCashier,
+      canIssue: canIssueDocument,
+    }),
+    [canEvaluate, canApproveAsAccountant, canVerifyCashier, canIssueDocument]
+  );
 
   const PAGE_SIZE_STEP = 15;
   const [pageSize, setPageSize] = useState(PAGE_SIZE_STEP);
@@ -213,8 +223,8 @@ export function ActivitiesFeedPane({
 
   const applications = useMemo(() => {
     if (!Array.isArray(rawDtos)) return [];
-    return rawDtos.map((dto) => mapActivityDtoToUI(dto, currentRole));
-  }, [rawDtos, currentRole]);
+    return rawDtos.map((dto) => mapActivityDtoToUI(dto, currentRole, workflowCapabilities));
+  }, [rawDtos, currentRole, workflowCapabilities]);
 
   useEffect(() => {
     setPageSize(PAGE_SIZE_STEP);
@@ -818,7 +828,8 @@ export function ActivitiesFeedPane({
                           app.permitTitle.includes("1-25") ||
                           app.permitTitle.toLowerCase().includes("complaint") ||
                           app.permitTitle.toLowerCase().includes("blocking")));
-                    const canEvaluate =
+                    const canEvaluateCard =
+                      canEvaluate ||
                       isEvaluatorOrSupervisorRole(currentRole) ||
                       (isComplaintOrRequest && currentRole === "Legal") ||
                       isAdmin;
@@ -831,7 +842,7 @@ export function ActivitiesFeedPane({
                         onPress={() => setSelectedId?.(app.id)}
                         currentUserName={officerName}
                         isAdmin={isAdmin}
-                        canEvaluate={canEvaluate}
+                        canEvaluate={canEvaluateCard}
                         onMenuAction={(action, id) => {
                           if (action === "evaluate") {
                             void evaluateApplication(id);

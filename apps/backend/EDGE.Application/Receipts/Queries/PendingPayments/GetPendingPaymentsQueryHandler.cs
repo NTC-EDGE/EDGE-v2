@@ -81,6 +81,8 @@ public class GetPendingPaymentsQueryHandler : IRequestHandler<GetPendingPayments
     private readonly ITenantMemberRepository _tenantMemberRepository;
     private readonly ITenantContextService _tenantContextService;
     private readonly IFieldOfficeRepository _fieldOfficeRepository;
+    private readonly IRegionalConfigurationService? _regionalConfigurationService;
+    private readonly IUserAuthorizationService? _userAuthorizationService;
 
     public GetPendingPaymentsQueryHandler(
         IOfficialReceiptRepository receiptRepository,
@@ -88,7 +90,9 @@ public class GetPendingPaymentsQueryHandler : IRequestHandler<GetPendingPayments
         IUserRepository userRepository,
         ITenantMemberRepository tenantMemberRepository,
         ITenantContextService tenantContextService,
-        IFieldOfficeRepository fieldOfficeRepository)
+        IFieldOfficeRepository fieldOfficeRepository,
+        IRegionalConfigurationService? regionalConfigurationService = null,
+        IUserAuthorizationService? userAuthorizationService = null)
     {
         _receiptRepository = receiptRepository;
         _currentUserService = currentUserService;
@@ -96,6 +100,8 @@ public class GetPendingPaymentsQueryHandler : IRequestHandler<GetPendingPayments
         _tenantMemberRepository = tenantMemberRepository;
         _tenantContextService = tenantContextService;
         _fieldOfficeRepository = fieldOfficeRepository;
+        _regionalConfigurationService = regionalConfigurationService;
+        _userAuthorizationService = userAuthorizationService;
     }
 
     public async Task<ApiResponse<List<PendingPaymentDto>>> Handle(GetPendingPaymentsQuery request, CancellationToken cancellationToken)
@@ -169,7 +175,46 @@ public class GetPendingPaymentsQueryHandler : IRequestHandler<GetPendingPayments
                 isAdministrative = true;
             }
 
-            if (!isAdministrative)
+            bool hasCrossFieldOfficeOverride = false;
+            if (!isAdministrative && _regionalConfigurationService != null && targetTenantId != Guid.Empty)
+            {
+                var roleKey = currentMembership?.Role?.Key;
+                var roleName = currentMembership?.Role?.Name;
+                var rolePerms = currentMembership?.Role?.RolePermissions?
+                    .Where(rp => !rp.IsDeleted)
+                    .Select(rp => rp.PermissionKey)
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase) ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                if (rolePerms.Count == 0 && _userAuthorizationService != null)
+                {
+                    var livePerms = await _userAuthorizationService.GetUserPermissionsAsync(cancellationToken);
+                    foreach (var p in livePerms) rolePerms.Add(p);
+                }
+
+                var actsAsCashier =
+                    AdministrativeIdentityPolicy.IsCashierRole(roleKey) ||
+                    AdministrativeIdentityPolicy.IsCashierRole(roleName) ||
+                    rolePerms.Contains(Permissions.CollectPayment) ||
+                    rolePerms.Contains(Permissions.ReceiptsIssue);
+
+                var actsAsAccountant =
+                    AdministrativeIdentityPolicy.IsAccountantRole(roleKey) ||
+                    AdministrativeIdentityPolicy.IsAccountantRole(roleName) ||
+                    rolePerms.Contains(Permissions.ApproveSoa) ||
+                    rolePerms.Contains(Permissions.CreateBilling);
+
+                if (actsAsCashier || actsAsAccountant)
+                {
+                    var regionalConfig = await _regionalConfigurationService.GetConfigurationAsync(targetTenantId, cancellationToken);
+                    if ((actsAsCashier && regionalConfig.AllowCrossFieldOfficeCashier) ||
+                        (actsAsAccountant && regionalConfig.AllowCrossFieldOfficeAccountant))
+                    {
+                        hasCrossFieldOfficeOverride = true;
+                    }
+                }
+            }
+
+            if (!isAdministrative && !hasCrossFieldOfficeOverride)
             {
                 if (currentMembership?.FieldOffice != null &&
                     currentMembership.FieldOffice.Category != FieldOfficeCategory.Main &&

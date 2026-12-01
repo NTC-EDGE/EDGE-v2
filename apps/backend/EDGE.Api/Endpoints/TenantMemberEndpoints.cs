@@ -86,6 +86,16 @@ public static class TenantMemberEndpoints
             .Produces(StatusCodes.Status404NotFound)
             .Produces(StatusCodes.Status409Conflict);
 
+        members.MapPatch("/{memberId:guid}/field-office", ReassignMemberFieldOffice)
+            .WithName("ReassignMemberFieldOffice")
+            .WithTags("Tenant Members")
+            .WithSummary("Reassign tenant employee to another field office")
+            .WithDescription("Moves an active employee from their current field office to another active field office within the same regional tenant.")
+            .Produces<ReassignFieldOfficeResultDto>(StatusCodes.Status200OK)
+            .Produces<HttpValidationProblemDetails>(StatusCodes.Status400BadRequest)
+            .Produces(StatusCodes.Status404NotFound)
+            .Produces(StatusCodes.Status409Conflict);
+
         return group;
     }
 
@@ -234,6 +244,36 @@ public static class TenantMemberEndpoints
         Guid memberId,
         FillVacantPositionCommand command,
         IValidator<FillVacantPositionCommand> validator,
+        IMediator mediator)
+    {
+        var effectiveCommand = command with { TenantId = tenantId, MemberId = memberId };
+        var validationResult = await validator.ValidateAsync(effectiveCommand);
+        if (!validationResult.IsValid)
+        {
+            return Results.ValidationProblem(validationResult.ToDictionary());
+        }
+
+        try
+        {
+            var result = await mediator.Send(effectiveCommand);
+            return Results.Ok(result);
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return Results.NotFound(new { message = ex.Message });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Results.Conflict(new { message = ex.Message });
+        }
+    }
+
+    [HasPermission(Permissions.ManageTenantMembers)]
+    public static async Task<IResult> ReassignMemberFieldOffice(
+        Guid tenantId,
+        Guid memberId,
+        ReassignMemberFieldOfficeCommand command,
+        IValidator<ReassignMemberFieldOfficeCommand> validator,
         IMediator mediator)
     {
         var effectiveCommand = command with { TenantId = tenantId, MemberId = memberId };

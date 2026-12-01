@@ -1,5 +1,11 @@
 import { apiClient } from '../apiClient';
-import { TenantMember, AssignUserToTenantCommand, UpdateMemberDetailsCommand } from '../types';
+import {
+  TenantMember,
+  AssignUserToTenantCommand,
+  UpdateMemberDetailsCommand,
+  ReassignMemberFieldOfficeCommand,
+  ReassignFieldOfficeResultDto,
+} from '../types';
 import { safeAsync } from '../utils/safeAsync';
 
 export const tenantMemberService = {
@@ -21,6 +27,29 @@ export const tenantMemberService = {
       const response = await apiClient.put<TenantMember>(`/api/v2/tenants/${tenantId}/members/${memberId}`, data);
       return response.data;
     }, 'Failed to update tenant member details');
+  },
+
+  /**
+   * Reassign an employee from one field office to another within the same regional tenant
+   */
+  async reassignFieldOffice(
+    tenantId: string,
+    memberId: string,
+    payload: Omit<ReassignMemberFieldOfficeCommand, 'tenantId' | 'memberId'>
+  ) {
+    return safeAsync(async () => {
+      const response = await apiClient.patch<ReassignFieldOfficeResultDto>(
+        `/api/v2/tenants/${tenantId}/members/${memberId}/field-office`,
+        {
+          tenantId,
+          memberId,
+          targetFieldOfficeId: payload.targetFieldOfficeId,
+          reason: payload.reason ?? null,
+          remarks: payload.remarks ?? null,
+        }
+      );
+      return response.data;
+    }, 'Failed to reassign employee field office');
   },
 
   /**

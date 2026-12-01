@@ -13,6 +13,12 @@ interface EmployeesToolbarProps {
   isRoleDropdownOpen: boolean;
   onToggleRoleDropdown: () => void;
   onCloseRoleDropdown: () => void;
+  selectedFieldOffice: string;
+  onFieldOfficeSelect: (office: string) => void;
+  fieldOfficeOptions: string[];
+  isFieldOfficeDropdownOpen: boolean;
+  onToggleFieldOfficeDropdown: () => void;
+  onCloseFieldOfficeDropdown: () => void;
 }
 
 export function EmployeesToolbar({
@@ -25,6 +31,12 @@ export function EmployeesToolbar({
   isRoleDropdownOpen,
   onToggleRoleDropdown,
   onCloseRoleDropdown,
+  selectedFieldOffice,
+  onFieldOfficeSelect,
+  fieldOfficeOptions,
+  isFieldOfficeDropdownOpen,
+  onToggleFieldOfficeDropdown,
+  onCloseFieldOfficeDropdown,
 }: EmployeesToolbarProps) {
   const { colors, isDark } = useTheme();
 
@@ -137,8 +149,92 @@ export function EmployeesToolbar({
           )}
         </View>
 
+        {/* Field Office Dropdown */}
+        {fieldOfficeOptions.length > 0 && (
+          <View style={styles.dropdownContainer}>
+            <Text style={[styles.dropdownLabel, { color: colors.textMuted }]}>Office:</Text>
+            <Pressable
+              style={[
+                styles.dropdownTrigger,
+                { backgroundColor: isDark ? colors.neutral[800] : colors.neutral[50], borderColor: colors.border },
+                isFieldOfficeDropdownOpen && { borderColor: isDark ? colors.brand[400] : colors.brand[700] },
+              ]}
+              onPress={() => {
+                onCloseRoleDropdown();
+                onToggleFieldOfficeDropdown();
+              }}
+            >
+              <Text style={[styles.dropdownTriggerText, { color: colors.text }]} numberOfLines={1}>
+                {selectedFieldOffice === 'All' ? 'All Field Offices' : selectedFieldOffice}
+              </Text>
+              <Lucide
+                name={isFieldOfficeDropdownOpen ? 'chevron-up' : 'chevron-down'}
+                size={14}
+                color={colors.textMuted}
+              />
+            </Pressable>
+
+            {isFieldOfficeDropdownOpen && (
+              <View
+                style={[
+                  styles.dropdownMenu,
+                  SHADOWS.modal,
+                  { backgroundColor: isDark ? colors.neutral[800] : colors.cardBg, borderColor: colors.border },
+                ]}
+              >
+                <Pressable
+                  style={[
+                    styles.dropdownOption,
+                    selectedFieldOffice === 'All' && {
+                      backgroundColor: isDark ? colors.brand[800] : colors.brand[500],
+                    },
+                  ]}
+                  onPress={() => {
+                    onFieldOfficeSelect('All');
+                    onCloseFieldOfficeDropdown();
+                  }}
+                >
+                  <Text
+                    style={[
+                      styles.dropdownOptionText,
+                      { color: selectedFieldOffice === 'All' ? '#FFFFFF' : colors.text },
+                    ]}
+                  >
+                    All Field Offices
+                  </Text>
+                </Pressable>
+                {fieldOfficeOptions.map((office) => (
+                  <Pressable
+                    key={office}
+                    style={[
+                      styles.dropdownOption,
+                      selectedFieldOffice === office && {
+                        backgroundColor: isDark ? colors.brand[800] : colors.brand[500],
+                      },
+                    ]}
+                    onPress={() => {
+                      onFieldOfficeSelect(office);
+                      onCloseFieldOfficeDropdown();
+                    }}
+                  >
+                    <Text
+                      style={[
+                        styles.dropdownOptionText,
+                        { color: selectedFieldOffice === office ? '#FFFFFF' : colors.text },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {office}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            )}
+          </View>
+        )}
+
         {/* Reset Filters Button */}
-        {(selectedRole !== 'All' || searchQuery.length > 0) && (
+        {(selectedRole !== 'All' || selectedFieldOffice !== 'All' || searchQuery.length > 0) && (
           <Pressable
             style={[
               styles.resetFiltersBtn,
@@ -146,8 +242,10 @@ export function EmployeesToolbar({
             ]}
             onPress={() => {
               onRoleSelect('All');
+              onFieldOfficeSelect('All');
               onSearchChange('');
               onCloseRoleDropdown();
+              onCloseFieldOfficeDropdown();
             }}
           >
             <Lucide

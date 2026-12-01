@@ -61,9 +61,13 @@ public class UpdateMemberDetailsCommandHandler : IRequestHandler<UpdateMemberDet
             {
                 var selectedOffice = tenantOffices.FirstOrDefault(f => f.Id == request.FieldOfficeId.Value)
                                      ?? await _fieldOfficeRepository.GetByIdAsync(request.FieldOfficeId.Value, cancellationToken);
-                if (selectedOffice == null || selectedOffice.TenantId != request.TenantId)
+                if (selectedOffice == null || selectedOffice.IsDeleted || selectedOffice.TenantId != request.TenantId)
                 {
                     throw new InvalidOperationException("The selected field office does not belong to the specified regional tenant.");
+                }
+                if (member.FieldOfficeId != selectedOffice.Id && !selectedOffice.IsActive)
+                {
+                    throw new InvalidOperationException("Cannot assign an employee to an inactive field office.");
                 }
                 member.FieldOfficeId = selectedOffice.Id;
                 resolvedFieldOfficeName = selectedOffice.Name;

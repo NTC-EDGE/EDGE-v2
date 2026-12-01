@@ -23,6 +23,9 @@ interface RegionalConfigTabProps {
   tenantId?: string;
   enableInternalEmailNotifications?: boolean;
   onToggleInternalEmailNotifications?: (enabled: boolean) => Promise<void> | void;
+  allowCrossFieldOfficeCashier?: boolean;
+  allowCrossFieldOfficeAccountant?: boolean;
+  onToggleCrossFieldOfficeAccess?: (role: 'cashier' | 'accountant', enabled: boolean) => Promise<void> | void;
   reportSignatories?: ReportSignatoriesDto;
   onSaveReportSignatories?: (signatories: ReportSignatoriesDto) => Promise<void> | void;
   onEditConfig: (config: RegionalConfigCard) => void;
@@ -48,6 +51,9 @@ export function RegionalConfigTab({
   tenantId,
   enableInternalEmailNotifications = true,
   onToggleInternalEmailNotifications,
+  allowCrossFieldOfficeCashier = false,
+  allowCrossFieldOfficeAccountant = false,
+  onToggleCrossFieldOfficeAccess,
   reportSignatories,
   onSaveReportSignatories,
   onEditConfig,
@@ -63,10 +69,42 @@ export function RegionalConfigTab({
   const [isEmailNotificationActive, setIsEmailNotificationActive] = useState(
     enableInternalEmailNotifications !== false
   );
+  const [isCrossCashierEnabled, setIsCrossCashierEnabled] = useState(
+    allowCrossFieldOfficeCashier === true
+  );
+  const [isCrossAccountantEnabled, setIsCrossAccountantEnabled] = useState(
+    allowCrossFieldOfficeAccountant === true
+  );
+  const [savingCrossAccessRole, setSavingCrossAccessRole] = useState<'cashier' | 'accountant' | null>(null);
 
   useEffect(() => {
     setIsEmailNotificationActive(enableInternalEmailNotifications !== false);
   }, [enableInternalEmailNotifications]);
+
+  useEffect(() => {
+    setIsCrossCashierEnabled(allowCrossFieldOfficeCashier === true);
+  }, [allowCrossFieldOfficeCashier]);
+
+  useEffect(() => {
+    setIsCrossAccountantEnabled(allowCrossFieldOfficeAccountant === true);
+  }, [allowCrossFieldOfficeAccountant]);
+
+  const handleToggleCrossAccess = async (role: 'cashier' | 'accountant', nextValue: boolean) => {
+    if (savingCrossAccessRole !== null) return;
+    setSavingCrossAccessRole(role);
+    if (role === 'cashier') {
+      setIsCrossCashierEnabled(nextValue);
+    } else {
+      setIsCrossAccountantEnabled(nextValue);
+    }
+    try {
+      if (onToggleCrossFieldOfficeAccess !== undefined) {
+        await onToggleCrossFieldOfficeAccess(role, nextValue);
+      }
+    } finally {
+      setSavingCrossAccessRole(null);
+    }
+  };
   const [toggleConfirmModal, setToggleConfirmModal] = useState<{ visible: boolean; nextState: boolean }>({
     visible: false,
     nextState: false,
@@ -189,6 +227,215 @@ export function RegionalConfigTab({
                 </View>
               </View>
             </Pressable>
+          </View>
+
+          {/* 1b. Cross-Field Office Cashier & Accountant Access Card */}
+          <View
+            style={[
+              styles.notificationBanner,
+              {
+                flexDirection: 'column',
+                alignItems: 'stretch',
+                gap: SPACING[12],
+                backgroundColor: isDark ? colors.neutral[900] : colors.cardBg,
+                borderColor: colors.border,
+              },
+            ]}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACING[12] }}>
+              <View
+                style={[
+                  styles.bannerIconWrapper,
+                  { backgroundColor: isDark ? colors.neutral[800] : '#EEF2FF' },
+                ]}
+              >
+                <Lucide name="briefcase" size={20} color={isDark ? colors.brand[400] : colors.brand.primary} />
+              </View>
+              <View style={styles.bannerTextWrapper}>
+                <Text style={[styles.bannerTitle, { color: colors.text }]}>
+                  Cross-Field Office Billing &amp; Collection Access
+                </Text>
+                <Text style={[styles.bannerDescription, { color: colors.textMuted }]}>
+                  Configure whether Cashiers and Accountants assigned to one Field Office (e.g., Field Office 1) can view, receive endorsements for, and process transactions across all Field Offices in this regional tenant.
+                </Text>
+              </View>
+            </View>
+
+            {/* Cashier Toggle Row */}
+            <View
+              style={{
+                flexDirection: isMobile ? 'column' : 'row',
+                alignItems: isMobile ? 'flex-start' : 'center',
+                justifyContent: 'space-between',
+                gap: SPACING[10],
+                padding: SPACING[12],
+                borderRadius: RADIUS.button,
+                backgroundColor: isDark ? colors.neutral[800] : colors.neutral[50],
+                borderWidth: 1,
+                borderColor: colors.border,
+              }}
+            >
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 13, fontWeight: TYPOGRAPHY.weights.bold, color: colors.text }}>
+                  Allow Cashiers Across All Field Offices
+                </Text>
+                <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, color: colors.textMuted, marginTop: 2 }}>
+                  Cashiers stationed in any Field Office can view and collect pending payments across all Field Offices in this region.
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => {
+                  void handleToggleCrossAccess('cashier', !isCrossCashierEnabled);
+                }}
+                disabled={savingCrossAccessRole !== null}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 10,
+                  paddingHorizontal: 10,
+                  paddingVertical: 6,
+                  borderRadius: 12,
+                  backgroundColor: isCrossCashierEnabled
+                    ? (isDark ? 'rgba(79, 70, 229, 0.18)' : '#EEF2FF')
+                    : (isDark ? colors.neutral[900] : COLORS.neutral[100]),
+                  borderWidth: 1,
+                  borderColor: isCrossCashierEnabled
+                    ? (isDark ? colors.brand[500] : colors.brand.primary)
+                    : colors.border,
+                  opacity: savingCrossAccessRole === 'cashier' ? 0.6 : 1,
+                }}
+              >
+                <Text
+                  style={[
+                    styles.statusText,
+                    {
+                      color: isCrossCashierEnabled
+                        ? (isDark ? colors.brand[400] : colors.brand.primary)
+                        : colors.textMuted,
+                    },
+                  ]}
+                >
+                  {isCrossCashierEnabled ? 'ALL OFFICES' : 'OWN OFFICE'}
+                </Text>
+                <View
+                  style={{
+                    width: 48,
+                    height: 26,
+                    borderRadius: 13,
+                    padding: 3,
+                    backgroundColor: isCrossCashierEnabled ? COLORS.brand.indigo : '#CBD5E1',
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: isCrossCashierEnabled ? 'flex-end' : 'flex-start',
+                  }}
+                >
+                  <View
+                    style={{
+                      width: 20,
+                      height: 20,
+                      borderRadius: 10,
+                      backgroundColor: COLORS.neutral.white,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <Lucide
+                      name={isCrossCashierEnabled ? 'check' : 'x'}
+                      size={11}
+                      color={isCrossCashierEnabled ? COLORS.brand.indigo : COLORS.neutral[400]}
+                    />
+                  </View>
+                </View>
+              </Pressable>
+            </View>
+
+            {/* Accountant Toggle Row */}
+            <View
+              style={{
+                flexDirection: isMobile ? 'column' : 'row',
+                alignItems: isMobile ? 'flex-start' : 'center',
+                justifyContent: 'space-between',
+                gap: SPACING[10],
+                padding: SPACING[12],
+                borderRadius: RADIUS.button,
+                backgroundColor: isDark ? colors.neutral[800] : colors.neutral[50],
+                borderWidth: 1,
+                borderColor: colors.border,
+              }}
+            >
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 13, fontWeight: TYPOGRAPHY.weights.bold, color: colors.text }}>
+                  Allow Accountants Across All Field Offices
+                </Text>
+                <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, color: colors.textMuted, marginTop: 2 }}>
+                  Accountants stationed in any Field Office can review SOA/OP billing and process applications across all Field Offices in this region.
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => {
+                  void handleToggleCrossAccess('accountant', !isCrossAccountantEnabled);
+                }}
+                disabled={savingCrossAccessRole !== null}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 10,
+                  paddingHorizontal: 10,
+                  paddingVertical: 6,
+                  borderRadius: 12,
+                  backgroundColor: isCrossAccountantEnabled
+                    ? (isDark ? 'rgba(79, 70, 229, 0.18)' : '#EEF2FF')
+                    : (isDark ? colors.neutral[900] : COLORS.neutral[100]),
+                  borderWidth: 1,
+                  borderColor: isCrossAccountantEnabled
+                    ? (isDark ? colors.brand[500] : colors.brand.primary)
+                    : colors.border,
+                  opacity: savingCrossAccessRole === 'accountant' ? 0.6 : 1,
+                }}
+              >
+                <Text
+                  style={[
+                    styles.statusText,
+                    {
+                      color: isCrossAccountantEnabled
+                        ? (isDark ? colors.brand[400] : colors.brand.primary)
+                        : colors.textMuted,
+                    },
+                  ]}
+                >
+                  {isCrossAccountantEnabled ? 'ALL OFFICES' : 'OWN OFFICE'}
+                </Text>
+                <View
+                  style={{
+                    width: 48,
+                    height: 26,
+                    borderRadius: 13,
+                    padding: 3,
+                    backgroundColor: isCrossAccountantEnabled ? COLORS.brand.indigo : '#CBD5E1',
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: isCrossAccountantEnabled ? 'flex-end' : 'flex-start',
+                  }}
+                >
+                  <View
+                    style={{
+                      width: 20,
+                      height: 20,
+                      borderRadius: 10,
+                      backgroundColor: COLORS.neutral.white,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <Lucide
+                      name={isCrossAccountantEnabled ? 'check' : 'x'}
+                      size={11}
+                      color={isCrossAccountantEnabled ? COLORS.brand.indigo : COLORS.neutral[400]}
+                    />
+                  </View>
+                </View>
+              </Pressable>
+            </View>
           </View>
 
           {/* 2. Grid of Regional Configuration Cards */}

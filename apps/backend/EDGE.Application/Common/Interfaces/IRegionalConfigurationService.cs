@@ -51,6 +51,8 @@ public class RegionalConfigurationDto
     public bool AllowManualSoaNumber { get; set; }
     public bool AllowManualOpNumber { get; set; }
     public bool EnableInternalEmailNotifications { get; set; } = true;
+    public bool AllowCrossFieldOfficeCashier { get; set; }
+    public bool AllowCrossFieldOfficeAccountant { get; set; }
     public ReportSignatoriesDto? ReportSignatories { get; set; }
 }
 

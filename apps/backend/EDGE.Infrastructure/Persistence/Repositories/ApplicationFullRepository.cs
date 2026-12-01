@@ -622,6 +622,34 @@ public class ApplicationFullRepository : IApplicationFullRepository
             {
                 filteredQuery = filteredQuery.Where(a => a.Status == ApplicationStatus.ForIssuance);
             }
+            else if (ApplicationStatusHelper.TryParseMultiStageRole(role, out var multiEval, out var multiAcc, out var multiCash))
+            {
+                if (tab == "pending")
+                {
+                    filteredQuery = filteredQuery.Where(a =>
+                        (multiEval && (a.Status == ApplicationStatus.Submitted || a.Status == ApplicationStatus.Evaluating || a.Status == ApplicationStatus.Returned)) ||
+                        (multiAcc && a.Status == ApplicationStatus.ForAccountant) ||
+                        (multiCash && a.Status == ApplicationStatus.PendingPayment && a.OrdersOfPayment.Any(op => op.Status == OpStatus.Billed || op.Status == OpStatus.Processing))
+                    );
+                }
+                else if (tab == "history" || tab == "archived")
+                {
+                    filteredQuery = filteredQuery.Where(a =>
+                        !(
+                            (multiEval && (a.Status == ApplicationStatus.Submitted || a.Status == ApplicationStatus.Evaluating || a.Status == ApplicationStatus.Returned)) ||
+                            (multiAcc && a.Status == ApplicationStatus.ForAccountant) ||
+                            (multiCash && a.Status == ApplicationStatus.PendingPayment && a.OrdersOfPayment.Any(op => op.Status == OpStatus.Billed || op.Status == OpStatus.Processing))
+                        ) && (
+                            a.Status == ApplicationStatus.ForIssuance ||
+                            a.Status == ApplicationStatus.Approved ||
+                            a.Status == ApplicationStatus.Completed ||
+                            (multiEval && (a.Status == ApplicationStatus.ForAccountant || a.Status == ApplicationStatus.PendingPayment)) ||
+                            (multiAcc && (a.StatementsOfAccount.Any() || a.Status == ApplicationStatus.PendingPayment || a.Status == ApplicationStatus.Returned)) ||
+                            (multiCash && (a.OrdersOfPayment.Any(op => op.Status == OpStatus.Paid || op.Status == OpStatus.Returned) || a.Status == ApplicationStatus.Returned))
+                        )
+                    );
+                }
+            }
             else if (ApplicationStatusHelper.IsAccountantRole(role))
             {
                 if (tab == "pending")
@@ -1115,6 +1143,34 @@ public class ApplicationFullRepository : IApplicationFullRepository
             if (tab == "issuance")
             {
                 filteredQuery = filteredQuery.Where(a => a.Status == ApplicationStatus.ForIssuance);
+            }
+            else if (ApplicationStatusHelper.TryParseMultiStageRole(role, out var multiEval, out var multiAcc, out var multiCash))
+            {
+                if (tab == "pending")
+                {
+                    filteredQuery = filteredQuery.Where(a =>
+                        (multiEval && (a.Status == ApplicationStatus.Submitted || a.Status == ApplicationStatus.Evaluating || a.Status == ApplicationStatus.Returned)) ||
+                        (multiAcc && a.Status == ApplicationStatus.ForAccountant) ||
+                        (multiCash && a.Status == ApplicationStatus.PendingPayment && a.OrdersOfPayment.Any(op => op.Status == OpStatus.Billed || op.Status == OpStatus.Processing))
+                    );
+                }
+                else if (tab == "history" || tab == "archived")
+                {
+                    filteredQuery = filteredQuery.Where(a =>
+                        !(
+                            (multiEval && (a.Status == ApplicationStatus.Submitted || a.Status == ApplicationStatus.Evaluating || a.Status == ApplicationStatus.Returned)) ||
+                            (multiAcc && a.Status == ApplicationStatus.ForAccountant) ||
+                            (multiCash && a.Status == ApplicationStatus.PendingPayment && a.OrdersOfPayment.Any(op => op.Status == OpStatus.Billed || op.Status == OpStatus.Processing))
+                        ) && (
+                            a.Status == ApplicationStatus.ForIssuance ||
+                            a.Status == ApplicationStatus.Approved ||
+                            a.Status == ApplicationStatus.Completed ||
+                            (multiEval && (a.Status == ApplicationStatus.ForAccountant || a.Status == ApplicationStatus.PendingPayment)) ||
+                            (multiAcc && (a.StatementsOfAccount.Any() || a.Status == ApplicationStatus.PendingPayment || a.Status == ApplicationStatus.Returned)) ||
+                            (multiCash && (a.OrdersOfPayment.Any(op => op.Status == OpStatus.Paid || op.Status == OpStatus.Returned) || a.Status == ApplicationStatus.Returned))
+                        )
+                    );
+                }
             }
             else if (ApplicationStatusHelper.IsAccountantRole(role))
             {

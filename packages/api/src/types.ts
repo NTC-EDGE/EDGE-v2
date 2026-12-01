@@ -364,6 +364,24 @@ export interface UpdateMemberDetailsCommand {
   designation?: string | null;
 }
 
+export interface ReassignMemberFieldOfficeCommand {
+  tenantId: string;
+  memberId: string;
+  targetFieldOfficeId: string;
+  reason?: string | null;
+  remarks?: string | null;
+}
+
+export interface ReassignFieldOfficeResultDto {
+  member: TenantMember;
+  previousFieldOfficeId?: string | null;
+  previousFieldOfficeName?: string | null;
+  newFieldOfficeId: string;
+  newFieldOfficeName: string;
+  wasOfficerInChargeOfPreviousOffice: boolean;
+  previousOicFieldOfficeName?: string | null;
+}
+
 export interface FieldOffice {
   id: string;
   tenantId: string;

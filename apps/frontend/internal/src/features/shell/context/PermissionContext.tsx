@@ -6,6 +6,8 @@ export type QueueTab = 'activity' | 'pending' | 'issuance' | 'history';
 
 export interface RolePermissionConfig {
   visibleTabs: QueueTab[];
+  /** Evaluator: claim and evaluate submitted applications */
+  canEvaluate: boolean;
   /** Evaluator: forward to Accountant after evaluation is complete */
   canForwardToAccountant: boolean;
   /** Accountant: approve the SOA and forward to Cashier for payment */
@@ -248,6 +250,11 @@ export function PermissionProvider({ children }: { children: ReactNode }) {
         user.permissions.length > 0;
       const isFullAdmin = isSuperAdmin || (!hasLoadedPermissions && (isAdmin || role === 'Admin'));
 
+      const canEvaluate =
+        isFullAdmin ||
+        hasPermission('applications.evaluate') ||
+        (!hasLoadedPermissions && (role === 'Evaluator' || role === 'Chief of EOD' || role === 'Regional Director'));
+
       const canForwardToAccountant =
         isFullAdmin ||
         hasPermission('applications.evaluate') ||
@@ -261,10 +268,9 @@ export function PermissionProvider({ children }: { children: ReactNode }) {
 
       const canVerifyCashier =
         isFullAdmin ||
-        role === 'Cashier' ||
         hasPermission('billing.collect') ||
         hasPermission('receipts.issue') ||
-        (!hasLoadedPermissions && base.canVerifyCashier);
+        (!hasLoadedPermissions && (role === 'Cashier' || base.canVerifyCashier));
 
       const canIssueDocument =
         isFullAdmin ||
@@ -300,6 +306,7 @@ export function PermissionProvider({ children }: { children: ReactNode }) {
 
       return {
         visibleTabs: hasLoadedPermissions ? computedTabs : base.visibleTabs,
+        canEvaluate,
         canForwardToAccountant,
         canApproveAsAccountant,
         canVerifyCashier,
