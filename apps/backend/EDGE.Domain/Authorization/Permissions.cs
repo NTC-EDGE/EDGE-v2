@@ -129,7 +129,8 @@ public static class Permissions
     public const string ManageMeetingParticipants = "meetings.participants_manage";
     public const string ManageMeetingHostControls = "meetings.host_controls";
 
-    // System
+    // System & Compliance
+    public const string ViewAuditLogs = "audit_logs.read";
     public const string SystemAdmin = "system.admin";
 
     // Strongly-Typed Definitions Array
@@ -238,7 +239,8 @@ public static class Permissions
         new(ManageMeetingParticipants, "Communication", "Manage Meeting Participants", PermissionScope.Internal, "Allows inviting and removing participants in meetings"),
         new(ManageMeetingHostControls, "Communication", "Meeting Host Controls", PermissionScope.Internal, "Allows host controls such as muting, spotlighting, and creating polls in meetings"),
 
-        // System
+        // System & Compliance
+        new(ViewAuditLogs, "Compliance & Audit", "View Audit Logs", PermissionScope.Internal, "Allows viewing tenant-scoped workflow and system audit logs"),
         new(SystemAdmin, "System", "System Administrator", PermissionScope.SystemAdmin, "Full system administration access")
     };
 

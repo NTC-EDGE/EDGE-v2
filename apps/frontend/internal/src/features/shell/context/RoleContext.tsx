@@ -82,6 +82,7 @@ export const ROLE_NAVIGATION_LINKS = {
     { name: 'Feedback',       screen: 'Feedback',       icon: 'message-circle', group: 'Communication' },
     { name: 'Chat',           screen: 'Chat',           icon: 'message-square', group: 'Communication' },
     { name: 'Meet',           screen: 'Meet',           icon: 'video',          group: 'Communication' },
+    { name: 'Audit Logs',     screen: 'AuditLogs',      icon: 'shield',         group: 'Compliance' },
     { name: 'Reports',        screen: 'Reports',        icon: 'file-text',      group: 'Compliance' },
   ],
   'Regional Director': [
@@ -215,7 +216,13 @@ export function getAuthorizedNavigationLinks(params: {
       case 'AuditLogs':
         return (
           isInBaseRoleLinks('AuditLogs') ||
-          hasAnyPermission('tenants.update', 'users.support_diagnostics')
+          hasAnyPermission(
+            'audit_logs.read',
+            'applications.approve',
+            'applications.view_all',
+            'tenants.update',
+            'users.support_diagnostics'
+          )
         );
       case 'Reports':
         return (

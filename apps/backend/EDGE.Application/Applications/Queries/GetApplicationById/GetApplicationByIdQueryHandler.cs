@@ -101,6 +101,16 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
             var rem = h.Remarks ?? string.Empty;
             var role = h.StaffRole ?? string.Empty;
 
+            bool isNonWorkflowUtility =
+                act.Contains("Pinned", StringComparison.OrdinalIgnoreCase) ||
+                act.Contains("Unpinned", StringComparison.OrdinalIgnoreCase) ||
+                act.Contains("Archived", StringComparison.OrdinalIgnoreCase) ||
+                act.Contains("Unarchived", StringComparison.OrdinalIgnoreCase);
+            if (isNonWorkflowUtility)
+            {
+                continue;
+            }
+
             bool isRelease = act.Contains("Released", StringComparison.OrdinalIgnoreCase) ||
                              act.Contains("Returned to Queue", StringComparison.OrdinalIgnoreCase) ||
                              rem.Contains("Released by", StringComparison.OrdinalIgnoreCase) ||

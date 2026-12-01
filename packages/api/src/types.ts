@@ -922,7 +922,7 @@ export interface AuditLogDto {
   resource: string;
   ipAddress: string;
   status: 'Success' | 'Warning' | 'Error';
-  type: 'Auth' | 'Data' | 'System' | 'Security' | 'User';
+  type: 'Workflow' | 'Auth' | 'Data' | 'System' | 'Security' | 'User';
   changes: string;
   keyValues?: string | null;
   oldValues?: string | null;

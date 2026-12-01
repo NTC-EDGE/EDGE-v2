@@ -85,6 +85,7 @@ interface StagedAuditTrailEntry {
   staff: string;
   role: string;
   remarks?: string;
+  fromStatus?: string;
   status?: string;
   isoDate: string;
 }
@@ -129,6 +130,7 @@ export function buildAuditTrailList(
         staff: h.staffName || 'Authorized Officer',
         role: derivedRole,
         remarks: h.remarks || undefined,
+        fromStatus: h.fromStatus || undefined,
         status: h.toStatus || undefined,
         isoDate: h.timestamp || '',
       });
@@ -188,6 +190,7 @@ export function buildAuditTrailList(
     staff: e.staff,
     role: e.role,
     remarks: e.remarks,
+    fromStatus: e.fromStatus,
     status: e.status,
     timestamp: formatAuditTimestamp(e.isoDate),
   }));

@@ -370,10 +370,25 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
             }
             else
             {
+                var prevAppStatus = app.Status;
                 var remainingCount = activeAppOps.Count(o => o.Status != OpStatus.Paid && !targetIdSet.Contains(o.Id));
                 app.Status = ApplicationStatus.PendingPayment;
                 app.Remarks = FormattableString.Invariant($"Official Receipt #{orNumber} issued for {targetOps.Count} Orders of Payment (₱{request.Amount:N2}). {remainingCount} Order(s) of Payment remaining.");
                 await _appRepository.UpdateAsync(app, cancellationToken);
+
+                await _appRepository.AddApplicationHistoryAsync(new ApplicationHistory
+                {
+                    Id = Guid.NewGuid(),
+                    ApplicationId = app.Id,
+                    Action = FormattableString.Invariant($"Official Receipt #{orNumber} issued for {targetOps.Count} OP(s) ({request.PaymentMethod}: ₱{request.Amount:N2}). {remainingCount} OP(s) remaining."),
+                    FromStatus = prevAppStatus,
+                    ToStatus = ApplicationStatus.PendingPayment,
+                    PerformedByUserId = validUserId,
+                    StaffName = cashierContext.StaffName,
+                    StaffRole = cashierContext.StaffRole,
+                    Remarks = request.Remarks ?? app.Remarks,
+                    Timestamp = DateTime.UtcNow
+                }, cancellationToken);
             }
 
             return (op, applicationId, appNumber, null);

@@ -23,6 +23,7 @@ public class UpdateApplicationStatusCommandHandler : IRequestHandler<UpdateAppli
     private readonly IApplicationEmailNotificationService? _emailNotificationService;
     private readonly ISystemConfigRepository? _systemConfigRepository;
     private readonly IRegionalConfigurationService? _regionalConfigService;
+    private readonly IUserRepository? _userRepository;
 
     public UpdateApplicationStatusCommandHandler(
         IApplicationFullRepository applicationRepository,
@@ -32,7 +33,8 @@ public class UpdateApplicationStatusCommandHandler : IRequestHandler<UpdateAppli
         INumberingSeriesService? numberingSeriesService = null,
         IApplicationEmailNotificationService? emailNotificationService = null,
         ISystemConfigRepository? systemConfigRepository = null,
-        IRegionalConfigurationService? regionalConfigService = null)
+        IRegionalConfigurationService? regionalConfigService = null,
+        IUserRepository? userRepository = null)
     {
         _applicationRepository = applicationRepository;
         _unitOfWork = unitOfWork;
@@ -42,6 +44,7 @@ public class UpdateApplicationStatusCommandHandler : IRequestHandler<UpdateAppli
         _emailNotificationService = emailNotificationService;
         _systemConfigRepository = systemConfigRepository;
         _regionalConfigService = regionalConfigService;
+        _userRepository = userRepository;
     }
 
     public async Task<ApiResponse<Guid>> Handle(UpdateApplicationStatusCommand request, CancellationToken cancellationToken)
@@ -101,6 +104,7 @@ public class UpdateApplicationStatusCommandHandler : IRequestHandler<UpdateAppli
             newStatus = ApplicationStatus.PendingPayment;
         }
 
+        var previousAppStatus = app.Status;
         app.Status = newStatus;
         if (!string.IsNullOrWhiteSpace(request.Remarks))
         {
@@ -131,18 +135,37 @@ public class UpdateApplicationStatusCommandHandler : IRequestHandler<UpdateAppli
                 ? request.Action
                 : $"Status updated to {newStatus}";
 
-            var staffName = !string.IsNullOrWhiteSpace(request.StaffName)
-                ? request.StaffName
-                : (_currentUserService.Email ?? currentUserIdStr ?? "Authorized Officer");
-
-            var staffRole = !string.IsNullOrWhiteSpace(request.StaffRole)
-                ? request.StaffRole
-                : (isAssessmentCompletion ? "Evaluating Officer" :
+            var defaultRoleFallback = isAssessmentCompletion ? "Evaluating Officer" :
                    newStatus == ApplicationStatus.Evaluating ? "Evaluating Officer" :
                    newStatus == ApplicationStatus.ForAccountant ? "Evaluating Officer" :
                    newStatus == ApplicationStatus.PendingPayment ? "Accountant" :
                    newStatus == ApplicationStatus.Completed ? "Cashier" :
-                   newStatus == ApplicationStatus.Returned ? "Return Officer" : "NTC Engineer");
+                   newStatus == ApplicationStatus.Returned ? "Return Officer" : "NTC Engineer";
+
+            StaffUserContext? resolvedStaffContext = null;
+            if (_userRepository != null &&
+                (string.IsNullOrWhiteSpace(request.StaffName) || string.IsNullOrWhiteSpace(request.StaffRole) || !actingUserId.HasValue))
+            {
+                resolvedStaffContext = await _userRepository.GetStaffUserContextAsync(currentUserIdStr, defaultRoleFallback, cancellationToken);
+                if (!actingUserId.HasValue &&
+                    resolvedStaffContext.UserId.HasValue &&
+                    await _applicationRepository.UserExistsAsync(resolvedStaffContext.UserId.Value, cancellationToken))
+                {
+                    actingUserId = resolvedStaffContext.UserId.Value;
+                }
+            }
+
+            var staffName = !string.IsNullOrWhiteSpace(request.StaffName)
+                ? request.StaffName
+                : (!string.IsNullOrWhiteSpace(resolvedStaffContext?.StaffName)
+                    ? resolvedStaffContext.StaffName
+                    : (_currentUserService.FullName ?? _currentUserService.Email ?? currentUserIdStr ?? "Authorized Officer"));
+
+            var staffRole = !string.IsNullOrWhiteSpace(request.StaffRole)
+                ? request.StaffRole
+                : (!string.IsNullOrWhiteSpace(resolvedStaffContext?.StaffRole)
+                    ? resolvedStaffContext.StaffRole
+                    : defaultRoleFallback);
 
             if (isAssessmentCompletion && (string.IsNullOrWhiteSpace(request.Action) || request.Action.Contains("Accountant")))
             {
@@ -389,6 +412,7 @@ public class UpdateApplicationStatusCommandHandler : IRequestHandler<UpdateAppli
                 Id = Guid.NewGuid(),
                 ApplicationId = app.Id,
                 Action = actionTitle,
+                FromStatus = previousAppStatus,
                 ToStatus = newStatus,
                 PerformedByUserId = actingUserId,
                 StaffName = staffName,

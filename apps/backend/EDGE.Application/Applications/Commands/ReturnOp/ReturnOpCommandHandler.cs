@@ -124,6 +124,7 @@ public class ReturnOpCommandHandler : IRequestHandler<ReturnOpCommand, ApiRespon
                 _ => "OP Returned to Evaluator"
             };
 
+            var prevAppStatus = app.Status;
             app.Status = targetAppStatus;
             app.Remarks = $"Order of Payment returned by Cashier: {request.Remarks}";
             await _repository.UpdateAsync(app, cancellationToken);
@@ -143,6 +144,7 @@ public class ReturnOpCommandHandler : IRequestHandler<ReturnOpCommand, ApiRespon
                 Id = Guid.NewGuid(),
                 ApplicationId = app.Id,
                 Action = actionName,
+                FromStatus = prevAppStatus,
                 ToStatus = targetAppStatus,
                 PerformedByUserId = validUserId,
                 StaffName = userContext.StaffName,

@@ -29,7 +29,15 @@ public class GetAuditLogsQueryHandler : IRequestHandler<GetAuditLogsQuery, (List
         var effectiveTenantId = (request.TenantId.HasValue && request.TenantId.Value != Guid.Empty)
             ? request.TenantId
             : _tenantContextService?.TenantId;
-        var (items, totalCount) = await _repository.GetPagedAuditLogsAsync(request.PageNumber, request.PageSize, request.SearchTerm, effectiveTenantId, cancellationToken);
+        var (items, totalCount) = await _repository.GetPagedAuditLogsAsync(
+            request.PageNumber,
+            request.PageSize,
+            request.SearchTerm,
+            effectiveTenantId,
+            cancellationToken,
+            request.Type,
+            request.Action,
+            request.StrictTenantIsolation);
         var dtos = items.Select(a =>
         {
             var (evt, type, resource) = FormatAuditDetails(a);
@@ -44,7 +52,7 @@ public class GetAuditLogsQueryHandler : IRequestHandler<GetAuditLogsQuery, (List
                 Actor = a.ChangedBy ?? "System",
                 UserId = a.ChangedBy ?? "System",
                 Resource = resource,
-                IpAddress = string.IsNullOrWhiteSpace(a.IpAddress) ? "192.168.1.105" : a.IpAddress,
+                IpAddress = string.IsNullOrWhiteSpace(a.IpAddress) ? "N/A" : a.IpAddress,
                 Status = string.IsNullOrWhiteSpace(a.Status) ? "Success" : a.Status,
                 Type = type,
                 Changes = a.NewValues ?? a.OldValues ?? string.Empty,
@@ -98,6 +106,27 @@ public class GetAuditLogsQueryHandler : IRequestHandler<GetAuditLogsQuery, (List
                 case "User":
                     evt = action == "INSERT" ? "New User Account Provisioned" : "User Profile Updated";
                     break;
+                case "Application":
+                    evt = action switch
+                    {
+                        "INSERT" or "CREATE" => "Application Created",
+                        "UPDATE" => "Application Record Updated",
+                        "DELETE" => "Application Deleted",
+                        _ => $"Application — {a.Action}"
+                    };
+                    break;
+                case "ApplicationHistory":
+                    evt = "Application Workflow Move Logged";
+                    break;
+                case "StatementOfAccount":
+                    evt = action == "INSERT" ? "Statement of Account Created" : "Statement of Account Updated";
+                    break;
+                case "OrderOfPayment":
+                    evt = action == "INSERT" ? "Order of Payment Issued" : "Order of Payment Updated";
+                    break;
+                case "OfficialReceipt":
+                    evt = action == "INSERT" ? "Official Receipt Issued" : "Official Receipt Updated";
+                    break;
                 case "ActivityLog":
                     evt = "User Activity Event Logged";
                     break;
@@ -119,7 +148,8 @@ public class GetAuditLogsQueryHandler : IRequestHandler<GetAuditLogsQuery, (List
             {
                 "Role" or "RolePermission" or "UserRole" => "Security",
                 "User" or "TenantMember" => "User",
-                "Service" or "Requirement" or "FeeMaster" or "Application" => "Data",
+                "ApplicationHistory" or "ApplicationStatusHistory" or "SoaHistory" or "OpHistory" => "Workflow",
+                "Service" or "Requirement" or "FeeMaster" or "Application" or "StatementOfAccount" or "OrderOfPayment" or "OfficialReceipt" => "Data",
                 "Auth" or "Session" => "Auth",
                 _ => "System"
             };

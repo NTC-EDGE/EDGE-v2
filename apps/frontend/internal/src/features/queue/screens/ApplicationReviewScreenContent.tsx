@@ -120,8 +120,10 @@ export function ApplicationReviewScreenContent({
       if (typeof patch.status === 'string' && patch.status.length > 0) {
         const [, err] = await applicationService.updateStatus(id, {
           status: patch.status,
+          action: `Status updated to ${patch.status}`,
           remarks: typeof patch.note === 'string' ? patch.note : undefined,
           staffName: officerName,
+          staffRole: currentRole || 'Officer',
         });
         if (err !== null) {
           const errMsg = typeof err === 'object' && err !== null && Reflect.has(err, 'message')

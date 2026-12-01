@@ -15,7 +15,7 @@ import { useAuthContext } from '../../auth/context/AuthContext';
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 type LogStatus = 'Success' | 'Warning' | 'Error';
-type EventType = 'Auth' | 'Data' | 'System' | 'Security' | 'User';
+type EventType = 'Workflow' | 'Auth' | 'Data' | 'System' | 'Security' | 'User';
 
 const STATUS_STYLE: Record<LogStatus, { text: string; bg: string; dot: string }> = {
   Success: { text: '#065F46', bg: '#D1FAE5', dot: '#10B981' },
@@ -24,6 +24,7 @@ const STATUS_STYLE: Record<LogStatus, { text: string; bg: string; dot: string }>
 };
 
 const TYPE_STYLE: Record<EventType, { text: string; bg: string }> = {
+  Workflow: { text: '#0369A1', bg: '#E0F2FE' },
   Auth:     { text: '#1E40AF', bg: '#DBEAFE' },
   Data:     { text: '#5B21B6', bg: '#EDE9FE' },
   System:   { text: '#065F46', bg: '#D1FAE5' },
@@ -31,12 +32,43 @@ const TYPE_STYLE: Record<EventType, { text: string; bg: string }> = {
   User:     { text: '#92400E', bg: '#FEF3C7' },
 };
 
+const TYPE_FILTER_OPTIONS: readonly (EventType | 'All')[] = [
+  'All',
+  'Workflow',
+  'Data',
+  'Security',
+  'Auth',
+  'User',
+  'System',
+];
+
+const STATUS_FILTER_OPTIONS: readonly (LogStatus | 'All')[] = ['All', 'Success', 'Warning', 'Error'];
+
+function getStatusStyle(status?: string): { text: string; bg: string; dot: string } {
+  if (status === 'Warning') return STATUS_STYLE.Warning;
+  if (status === 'Error') return STATUS_STYLE.Error;
+  return STATUS_STYLE.Success;
+}
+
+function getTypeStyle(type?: string): { text: string; bg: string } {
+  if (type === 'Workflow') return TYPE_STYLE.Workflow;
+  if (type === 'Auth') return TYPE_STYLE.Auth;
+  if (type === 'Data') return TYPE_STYLE.Data;
+  if (type === 'Security') return TYPE_STYLE.Security;
+  if (type === 'User') return TYPE_STYLE.User;
+  return TYPE_STYLE.System;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 // Helper to safely parse JSON strings
 function safeParseJson(jsonString?: string | null): Record<string, unknown> | null {
   if (!jsonString) return null;
   try {
-    const parsed = JSON.parse(jsonString);
-    return typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : null;
+    const parsed: unknown = JSON.parse(jsonString);
+    return isPlainRecord(parsed) ? parsed : null;
   } catch {
     return null;
   }
@@ -49,9 +81,18 @@ export function AuditLogsScreen() {
   const { user } = useAuthContext();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<LogStatus | 'All'>('All');
+  const [typeFilter, setTypeFilter] = useState<EventType | 'All'>('All');
+  const [page, setPage] = useState(1);
   const [selectedLog, setSelectedLog] = useState<AuditLogDto | null>(null);
 
-  const { logs, totalCount, isLoading, isError } = useAdminAuditLogs(1, 100, search, user?.tenantId);
+  const pageSize = 50;
+  const { logs, totalCount, isLoading } = useAdminAuditLogs(
+    page,
+    pageSize,
+    search,
+    user?.tenantId,
+    typeFilter
+  );
 
   const canvasBg = isDark ? colors.neutral[900] : colors.neutral[50];
   const cardBg = isDark ? colors.neutral[800] : '#FFFFFF';
@@ -148,16 +189,51 @@ export function AuditLogsScreen() {
             <Lucide name="search" size={13} color={mutedColor} />
             <TextInput
               style={[styles.searchInput, { color: textColor }]}
-              placeholder="Search events, actors, resources…"
+              placeholder="Search app #, officer, role, Take, Release, Return, Approve…"
               placeholderTextColor={mutedColor}
               value={search}
-              onChangeText={setSearch}
+              onChangeText={(txt) => {
+                setSearch(txt);
+                setPage(1);
+              }}
             />
+          </View>
+
+          {/* Type / Category filters */}
+          <View style={styles.filters}>
+            {TYPE_FILTER_OPTIONS.map((t) => (
+              <Pressable
+                key={t}
+                onPress={() => {
+                  setTypeFilter(t);
+                  setPage(1);
+                }}
+                style={[
+                  styles.filterPill,
+                  {
+                    backgroundColor:
+                      typeFilter === t
+                        ? (isDark ? '#0369A1' : '#0284C7')
+                        : (isDark ? colors.neutral[700] : colors.neutral[100]),
+                    borderColor: typeFilter === t ? 'transparent' : borderColor,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.filterPillText,
+                    { color: typeFilter === t ? '#FFFFFF' : mutedColor },
+                  ]}
+                >
+                  {t}
+                </Text>
+              </Pressable>
+            ))}
           </View>
 
           {/* Status filters */}
           <View style={styles.filters}>
-            {(['All', 'Success', 'Warning', 'Error'] as const).map((s) => (
+            {STATUS_FILTER_OPTIONS.map((s) => (
               <Pressable
                 key={s}
                 onPress={() => setStatusFilter(s)}
@@ -206,8 +282,8 @@ export function AuditLogsScreen() {
 
         {/* ── Table Rows ─────────────────────────────────────────────── */}
         {!isLoading && filtered.map((log, idx) => {
-          const st = STATUS_STYLE[log.status || 'Success'];
-          const tp = TYPE_STYLE[log.type || 'System'];
+          const st = getStatusStyle(log.status);
+          const tp = getTypeStyle(log.type);
           return (
             <Pressable
               key={log.id}
@@ -255,6 +331,55 @@ export function AuditLogsScreen() {
             <Text style={[styles.emptyText, { color: mutedColor }]}>No matching log entries found</Text>
           </View>
         )}
+
+        {/* Server Pagination */}
+        {!isLoading && totalCount > pageSize && (
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              paddingHorizontal: SPACING[16],
+              paddingVertical: SPACING[12],
+              borderTopWidth: 1,
+              borderTopColor: borderColor,
+            }}
+          >
+            <Text style={{ fontSize: 12, color: mutedColor }}>
+              Page {page} of {Math.max(1, Math.ceil(totalCount / pageSize))} • {totalCount} total events
+            </Text>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <Pressable
+                disabled={page <= 1}
+                onPress={() => setPage((p) => Math.max(1, p - 1))}
+                style={[
+                  styles.filterPill,
+                  {
+                    backgroundColor: isDark ? colors.neutral[700] : colors.neutral[100],
+                    borderColor,
+                    opacity: page <= 1 ? 0.45 : 1,
+                  },
+                ]}
+              >
+                <Text style={[styles.filterPillText, { color: textColor }]}>Previous</Text>
+              </Pressable>
+              <Pressable
+                disabled={page * pageSize >= totalCount}
+                onPress={() => setPage((p) => p + 1)}
+                style={[
+                  styles.filterPill,
+                  {
+                    backgroundColor: isDark ? colors.neutral[700] : colors.neutral[100],
+                    borderColor,
+                    opacity: page * pageSize >= totalCount ? 0.45 : 1,
+                  },
+                ]}
+              >
+                <Text style={[styles.filterPillText, { color: textColor }]}>Next</Text>
+              </Pressable>
+            </View>
+          </View>
+        )}
       </View>
 
       {/* ── Log Detail Modal / Slide-over Drawer ─────────────────────── */}
@@ -270,16 +395,16 @@ export function AuditLogsScreen() {
                       {selectedLog.event || selectedLog.action}
                     </Text>
                     {selectedLog.type && (
-                      <View style={[styles.badge, { backgroundColor: TYPE_STYLE[selectedLog.type]?.bg || '#DBEAFE' }]}>
-                        <Text style={[styles.badgeText, { color: TYPE_STYLE[selectedLog.type]?.text || '#1E40AF' }]}>
+                      <View style={[styles.badge, { backgroundColor: getTypeStyle(selectedLog.type).bg }]}>
+                        <Text style={[styles.badgeText, { color: getTypeStyle(selectedLog.type).text }]}>
                           {selectedLog.type}
                         </Text>
                       </View>
                     )}
                     {selectedLog.status && (
-                      <View style={[styles.badge, { backgroundColor: STATUS_STYLE[selectedLog.status]?.bg || '#D1FAE5' }]}>
-                        <View style={[styles.statusDot, { backgroundColor: STATUS_STYLE[selectedLog.status]?.dot || '#10B981' }]} />
-                        <Text style={[styles.badgeText, { color: STATUS_STYLE[selectedLog.status]?.text || '#065F46' }]}>
+                      <View style={[styles.badge, { backgroundColor: getStatusStyle(selectedLog.status).bg }]}>
+                        <View style={[styles.statusDot, { backgroundColor: getStatusStyle(selectedLog.status).dot }]} />
+                        <Text style={[styles.badgeText, { color: getStatusStyle(selectedLog.status).text }]}>
                           {selectedLog.status}
                         </Text>
                       </View>

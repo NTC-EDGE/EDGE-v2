@@ -78,6 +78,7 @@ export interface AuditTrailEntry {
   staff: string;
   role?: string;
   remarks?: string;
+  fromStatus?: string;
   status?: string;
   timestamp: string;
 }

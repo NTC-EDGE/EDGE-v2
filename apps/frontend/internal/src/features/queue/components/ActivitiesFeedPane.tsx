@@ -297,11 +297,12 @@ export function ActivitiesFeedPane({
   }, [applications, selectedId, setSelectedId, refetch]);
 
   const evaluateApplication = useCallback(async (id: string) => {
+    const effectiveRole = currentRole || "Evaluating Officer";
     const [res, err] = await applicationService.updateStatus(id, {
       status: "Evaluating",
       action: `Evaluation Started by ${officerName}`,
       staffName: officerName,
-      staffRole: "Evaluating Officer",
+      staffRole: effectiveRole,
       remarks: `Technical evaluation started by ${officerName}.`,
     });
     if (err !== null) {
@@ -314,14 +315,15 @@ export function ActivitiesFeedPane({
     toast.success(`Evaluation started by ${officerName}.`);
     await mutateApplications(id);
     await refetch();
-  }, [officerName, refetch]);
+  }, [officerName, currentRole, refetch]);
 
   const releaseEvaluation = useCallback(async (id: string) => {
+    const effectiveRole = currentRole || "Evaluating Officer";
     const [res, err] = await applicationService.updateStatus(id, {
       status: "Submitted",
       action: `Evaluation Released / Returned to Queue by ${officerName}`,
       staffName: officerName,
-      staffRole: "Evaluating Officer",
+      staffRole: effectiveRole,
       remarks: `Evaluation released back to queue by ${officerName}.`,
     });
     if (err !== null) {
@@ -331,7 +333,7 @@ export function ActivitiesFeedPane({
     toast.success("Evaluation released back to queue.");
     await mutateApplications(id);
     await refetch();
-  }, [officerName, refetch]);
+  }, [officerName, currentRole, refetch]);
 
   const resetStore = useCallback(() => {
     setPageSize(PAGE_SIZE_STEP);

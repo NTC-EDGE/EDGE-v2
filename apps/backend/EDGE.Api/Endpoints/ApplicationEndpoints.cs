@@ -742,6 +742,7 @@ public static class ApplicationEndpoints
         {
             Id = id,
             Status = ApplicationStatus.Evaluating.ToString(),
+            Action = "Evaluation Started",
             Remarks = request?.Remarks ?? "Started evaluation process."
         };
         var result = await mediator.Send(command, cancellationToken);

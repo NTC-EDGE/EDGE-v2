@@ -18,19 +18,53 @@ public class AuditLogRepository : IAuditLogRepository
         _context = context;
     }
 
-    public async Task<(List<AuditLog> Items, int TotalCount)> GetPagedAuditLogsAsync(int pageNumber, int pageSize, string? searchTerm = null, Guid? tenantId = null, CancellationToken cancellationToken = default)
+    public async Task<(List<AuditLog> Items, int TotalCount)> GetPagedAuditLogsAsync(
+        int pageNumber,
+        int pageSize,
+        string? searchTerm = null,
+        Guid? tenantId = null,
+        CancellationToken cancellationToken = default,
+        string? type = null,
+        string? action = null,
+        bool strictTenantIsolation = false)
     {
         var query = _context.AuditLogs.AsNoTracking();
 
-        if (tenantId.HasValue)
+        if (tenantId.HasValue && tenantId.Value != Guid.Empty)
         {
-            query = query.Where(a => a.TenantId == tenantId.Value || a.TenantId == null);
+            query = strictTenantIsolation
+                ? query.Where(a => a.TenantId == tenantId.Value)
+                : query.Where(a => a.TenantId == tenantId.Value || a.TenantId == null);
+        }
+        else if (strictTenantIsolation)
+        {
+            return (new List<AuditLog>(), 0);
+        }
+
+        if (!string.IsNullOrWhiteSpace(type) && !string.Equals(type.Trim(), "All", StringComparison.OrdinalIgnoreCase))
+        {
+            var normalizedType = type.Trim().ToLower();
+            query = query.Where(a => a.Type != null && a.Type.ToLower() == normalizedType);
+        }
+
+        if (!string.IsNullOrWhiteSpace(action) && !string.Equals(action.Trim(), "All", StringComparison.OrdinalIgnoreCase))
+        {
+            var normalizedAction = action.Trim().ToLower();
+            query = query.Where(a => a.Action.ToLower().Contains(normalizedAction));
         }
 
         if (!string.IsNullOrWhiteSpace(searchTerm))
         {
             var search = searchTerm.Trim().ToLower();
-            query = query.Where(a => a.Action.ToLower().Contains(search) || a.EntityName.ToLower().Contains(search) || (a.ChangedBy != null && a.ChangedBy.ToLower().Contains(search)));
+            query = query.Where(a =>
+                a.Action.ToLower().Contains(search) ||
+                a.EntityName.ToLower().Contains(search) ||
+                (a.Event != null && a.Event.ToLower().Contains(search)) ||
+                (a.ChangedBy != null && a.ChangedBy.ToLower().Contains(search)) ||
+                (a.Resource != null && a.Resource.ToLower().Contains(search)) ||
+                (a.KeyValues != null && a.KeyValues.ToLower().Contains(search)) ||
+                (a.NewValues != null && a.NewValues.ToLower().Contains(search)) ||
+                (a.OldValues != null && a.OldValues.ToLower().Contains(search)));
         }
 
         var totalCount = await query.CountAsync(cancellationToken);
