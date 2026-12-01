@@ -1367,17 +1367,17 @@ public static class ApplicationFormPrintMapper
         var user = app.User;
 
         var firstName = FirstNonEmpty(
-            detail?.FirstName,
+            NonPlaceholderName(detail?.FirstName),
             FindFieldValue(fields, "first name", "firstName"),
-            user?.FirstName) ?? "";
+            NonPlaceholderName(user?.FirstName)) ?? "";
         var middleName = FirstNonEmpty(
-            detail?.MiddleName,
+            NonPlaceholderName(detail?.MiddleName),
             FindFieldValue(fields, "middleName", "middle name"),
-            user?.MiddleName) ?? "";
+            NonPlaceholderName(user?.MiddleName)) ?? "";
         var lastName = FirstNonEmpty(
-            detail?.LastName,
+            NonPlaceholderName(detail?.LastName),
             FindFieldValue(fields, "last name", "lastName"),
-            user?.LastName) ?? "";
+            NonPlaceholderName(user?.LastName)) ?? "";
 
         if (string.IsNullOrWhiteSpace(firstName) && string.IsNullOrWhiteSpace(lastName))
         {
@@ -1425,10 +1425,10 @@ public static class ApplicationFormPrintMapper
             company?.ContactNumber,
             user?.ContactNumber) ?? "";
         var email = FirstNonEmpty(
-            detail?.EmailAddress,
+            NonPlaceholderEmail(detail?.EmailAddress),
             FindFieldValue(fields, "email", "email address"),
-            company?.Email,
-            user?.Email) ?? "";
+            NonPlaceholderEmail(company?.Email),
+            NonPlaceholderEmail(user?.Email)) ?? "";
 
         var school = FirstNonEmpty(
             detail?.SchoolAttended,
@@ -1493,10 +1493,10 @@ public static class ApplicationFormPrintMapper
                 FindFieldValue(fields, "contactNo", "contact / mobile number", "contact number"),
                 user?.ContactNumber) ?? "",
             Email = FirstNonEmpty(
-                detail?.EmailAddress,
-                company?.Email,
+                NonPlaceholderEmail(detail?.EmailAddress),
+                NonPlaceholderEmail(company?.Email),
                 FindFieldValue(fields, "email", "email address"),
-                user?.Email) ?? ""
+                NonPlaceholderEmail(user?.Email)) ?? ""
         };
     }
 
@@ -1517,8 +1517,13 @@ public static class ApplicationFormPrintMapper
         var detail = applicant?.ApplicantDetail;
         if (detail != null)
         {
-            var personName = string.Join(" ", new[] { detail.FirstName, detail.MiddleName, detail.LastName, detail.Suffix }
-                .Where(s => !string.IsNullOrWhiteSpace(s))).Trim();
+            var personName = string.Join(" ", new[]
+            {
+                NonPlaceholderName(detail.FirstName),
+                NonPlaceholderName(detail.MiddleName),
+                NonPlaceholderName(detail.LastName),
+                NonPlaceholderName(detail.Suffix)
+            }.Where(s => !string.IsNullOrWhiteSpace(s))).Trim();
             if (!string.IsNullOrWhiteSpace(personName))
                 return personName;
         }
@@ -1586,6 +1591,39 @@ public static class ApplicationFormPrintMapper
             FindFieldValue(fields, "zipCode", "zip / postal code"),
             detail?.ZipCode,
             user?.ZipCode) ?? "";
+
+        // When structured barangay/city/province are empty but street contains a composite comma-separated address
+        // (e.g. "123 Rizal St, Brgy. San Jose, Calamba, Laguna"), decompose segments cleanly across the boxes.
+        if (!string.IsNullOrWhiteSpace(street) &&
+            street.Contains(',') &&
+            string.IsNullOrWhiteSpace(barangay) &&
+            string.IsNullOrWhiteSpace(city) &&
+            string.IsNullOrWhiteSpace(province))
+        {
+            var segments = street
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Where(s => !string.IsNullOrWhiteSpace(s))
+                .ToList();
+
+            if (segments.Count >= 4)
+            {
+                street = string.Join(", ", segments.Take(segments.Count - 3));
+                barangay = segments[^3];
+                city = segments[^2];
+                province = segments[^1];
+            }
+            else if (segments.Count == 3)
+            {
+                street = segments[0];
+                city = segments[1];
+                province = segments[2];
+            }
+            else if (segments.Count == 2)
+            {
+                street = segments[0];
+                city = segments[1];
+            }
+        }
 
         return new Address
         {
@@ -1771,74 +1809,73 @@ public static class ApplicationFormPrintMapper
     {
         var list = new List<Equipment>();
         var repField = FindField(fields, "equipmentDetails", "particulars", "proposedEquipments", "particulars of equipment");
-        if (repField != null && !string.IsNullOrWhiteSpace(repField.Value))
+        var candidateRows = ExtractRepeaterRows(repField?.Value);
+
+        // Fallback: dynamically discover Form Builder dropdown-option-branch or custom-labeled repeaters
+        // whose row objects carry equipment fields.
+        if (candidateRows.Count == 0)
         {
-            var trimmed = repField.Value.Trim();
-            if (trimmed.StartsWith("[") && trimmed.EndsWith("]"))
+            candidateRows = FindDynamicRepeaterRows(fields, "make", "makeTypeModel", "makeModel", "serialNumber", "serialNumbers", "powerOutput");
+        }
+
+        if (candidateRows.Count > 0)
+        {
+            foreach (var row in candidateRows)
             {
-                try
+                var make = GetJsonString(row, "make", "makeTypeModel", "makeModel") ?? "";
+                var model = GetJsonString(row, "model", "typeModel", "makeTypeModel") ?? "";
+                var serial = GetJsonString(row, "serialNumber", "serial", "serialNumbers") ?? "";
+                var power = GetJsonString(row, "powerOutput", "power") ?? "";
+                var freq = GetJsonString(row, "frequencyRange", "frequency") ?? "";
+                var qtyStr = GetJsonString(row, "quantity", "noOfUnits") ?? "1";
+                int.TryParse(qtyStr, out var qty);
+
+                // Unpack nested 'equipments' array inside Form Builder 'particulars' repeater rows
+                if (row.ValueKind == JsonValueKind.Object &&
+                    row.TryGetProperty("equipments", out var nestedEq) &&
+                    nestedEq.ValueKind == JsonValueKind.Array &&
+                    nestedEq.GetArrayLength() > 0)
                 {
-                    using var doc = JsonDocument.Parse(trimmed);
-                    if (doc.RootElement.ValueKind == JsonValueKind.Array)
+                    foreach (var eqRow in nestedEq.EnumerateArray())
                     {
-                        foreach (var row in doc.RootElement.EnumerateArray())
+                        var eqMake = FirstNonEmpty(GetJsonString(eqRow, "make", "makeTypeModel", "makeModel"), make) ?? "";
+                        var eqModel = FirstNonEmpty(GetJsonString(eqRow, "model", "typeModel", "makeTypeModel"), model) ?? "";
+                        var eqSerial = FirstNonEmpty(GetJsonString(eqRow, "serialNumber", "serial", "serialNumbers"), serial) ?? "";
+                        var eqPower = FirstNonEmpty(GetJsonString(eqRow, "powerOutput", "power"), power) ?? "";
+                        var eqFreq = FirstNonEmpty(GetJsonString(eqRow, "frequencyRange", "frequency"), freq) ?? "";
+
+                        list.Add(new Equipment
                         {
-                            var make = GetJsonString(row, "make", "makeTypeModel", "makeModel") ?? "";
-                            var model = GetJsonString(row, "model", "typeModel", "makeTypeModel") ?? "";
-                            var serial = GetJsonString(row, "serialNumber", "serial", "serialNumbers") ?? "";
-                            var power = GetJsonString(row, "powerOutput", "power") ?? "";
-                            var freq = GetJsonString(row, "frequencyRange", "frequency") ?? "";
-                            var qtyStr = GetJsonString(row, "quantity", "noOfUnits") ?? "1";
-                            int.TryParse(qtyStr, out var qty);
-
-                            // Unpack nested 'equipments' array inside Form Builder 'particulars' repeater rows
-                            if (row.ValueKind == JsonValueKind.Object &&
-                                row.TryGetProperty("equipments", out var nestedEq) &&
-                                nestedEq.ValueKind == JsonValueKind.Array &&
-                                nestedEq.GetArrayLength() > 0)
-                            {
-                                foreach (var eqRow in nestedEq.EnumerateArray())
-                                {
-                                    var eqMake = FirstNonEmpty(GetJsonString(eqRow, "make", "makeTypeModel", "makeModel"), make) ?? "";
-                                    var eqModel = FirstNonEmpty(GetJsonString(eqRow, "model", "typeModel", "makeTypeModel"), model) ?? "";
-                                    var eqSerial = FirstNonEmpty(GetJsonString(eqRow, "serialNumber", "serial", "serialNumbers"), serial) ?? "";
-                                    var eqPower = FirstNonEmpty(GetJsonString(eqRow, "powerOutput", "power"), power) ?? "";
-                                    var eqFreq = FirstNonEmpty(GetJsonString(eqRow, "frequencyRange", "frequency"), freq) ?? "";
-
-                                    list.Add(new Equipment
-                                    {
-                                        EquipmentId = Guid.NewGuid(),
-                                        ApplicationId = applicationId,
-                                        RadioEquipment = !string.IsNullOrWhiteSpace(eqMake) ? eqMake : "Radio Transceiver",
-                                        Make = eqMake,
-                                        TypeModel = eqModel,
-                                        SerialNumber = eqSerial,
-                                        PowerOutput = eqPower,
-                                        FrequencyRange = eqFreq,
-                                        Quantity = 1
-                                    });
-                                }
-                                continue;
-                            }
-
-                            list.Add(new Equipment
-                            {
-                                EquipmentId = Guid.NewGuid(),
-                                ApplicationId = applicationId,
-                                RadioEquipment = !string.IsNullOrWhiteSpace(make) ? make : "Radio Transceiver",
-                                Make = make,
-                                TypeModel = model,
-                                SerialNumber = serial,
-                                PowerOutput = power,
-                                FrequencyRange = freq,
-                                Quantity = Math.Max(1, qty)
-                            });
-                        }
+                            EquipmentId = Guid.NewGuid(),
+                            ApplicationId = applicationId,
+                            RadioEquipment = !string.IsNullOrWhiteSpace(eqMake) ? eqMake : "Radio Transceiver",
+                            Make = eqMake,
+                            TypeModel = eqModel,
+                            SerialNumber = eqSerial,
+                            PowerOutput = eqPower,
+                            FrequencyRange = eqFreq,
+                            Quantity = 1
+                        });
                     }
+                    continue;
                 }
-                catch
+
+                if (!string.IsNullOrWhiteSpace(make) || !string.IsNullOrWhiteSpace(model) ||
+                    !string.IsNullOrWhiteSpace(serial) || !string.IsNullOrWhiteSpace(power) ||
+                    !string.IsNullOrWhiteSpace(freq))
                 {
-                    // Fallback to scalar fields
+                    list.Add(new Equipment
+                    {
+                        EquipmentId = Guid.NewGuid(),
+                        ApplicationId = applicationId,
+                        RadioEquipment = !string.IsNullOrWhiteSpace(make) ? make : (!string.IsNullOrWhiteSpace(model) ? model : "Radio Transceiver"),
+                        Make = make,
+                        TypeModel = model,
+                        SerialNumber = serial,
+                        PowerOutput = power,
+                        FrequencyRange = freq,
+                        Quantity = Math.Max(1, qty)
+                    });
                 }
             }
         }
@@ -1874,42 +1911,30 @@ public static class ApplicationFormPrintMapper
     {
         var list = new List<Station>();
         var repField = FindField(fields, "particulars", "stations");
-        if (repField != null && !string.IsNullOrWhiteSpace(repField.Value))
+        var rows = ExtractRepeaterRows(repField?.Value);
+        if (rows.Count == 0)
         {
-            var trimmed = repField.Value.Trim();
-            if (trimmed.StartsWith("[") && trimmed.EndsWith("]"))
+            rows = FindDynamicRepeaterRows(fields, "exactLocation", "stationLocation", "serviceArea", "callSign");
+        }
+
+        foreach (var row in rows)
+        {
+            list.Add(new Station
             {
-                try
-                {
-                    using var doc = JsonDocument.Parse(trimmed);
-                    if (doc.RootElement.ValueKind == JsonValueKind.Array)
-                    {
-                        foreach (var row in doc.RootElement.EnumerateArray())
-                        {
-                            list.Add(new Station
-                            {
-                                StationId = Guid.NewGuid(),
-                                ApplicationId = applicationId,
-                                ExactLocation = GetJsonString(row, "exactLocation", "stationLocation", "location") ?? "",
-                                Longitude = GetJsonString(row, "longitude") ?? "",
-                                Latitude = GetJsonString(row, "latitude") ?? "",
-                                PointsOfCommServiceArea = GetJsonString(row, "serviceArea") ?? (FindFieldValue(fields, "serviceArea") ?? ""),
-                                AssignedFreq = GetJsonString(row, "frequency") ?? (FindFieldValue(fields, "frequency") ?? ""),
-                                BwEmission = FindFieldValue(fields, "emission") ?? "",
-                                Configuration = GetJsonString(row, "configuration") ?? "",
-                                DataRate = GetJsonString(row, "dataRate") ?? "",
-                                CallSign = GetJsonString(row, "callSign") ?? (FindFieldValue(fields, "callSign") ?? ""),
-                                Others = GetJsonString(row, "remarks") ?? "",
-                                Antenna = BuildSingleAntenna(fields)
-                            });
-                        }
-                    }
-                }
-                catch
-                {
-                    // Ignore JSON errors
-                }
-            }
+                StationId = Guid.NewGuid(),
+                ApplicationId = applicationId,
+                ExactLocation = GetJsonString(row, "exactLocation", "stationLocation", "location") ?? "",
+                Longitude = GetJsonString(row, "longitude") ?? "",
+                Latitude = GetJsonString(row, "latitude") ?? "",
+                PointsOfCommServiceArea = GetJsonString(row, "serviceArea") ?? (FindFieldValue(fields, "serviceArea") ?? ""),
+                AssignedFreq = GetJsonString(row, "frequency") ?? (FindFieldValue(fields, "frequency") ?? ""),
+                BwEmission = FindFieldValue(fields, "emission") ?? "",
+                Configuration = GetJsonString(row, "configuration") ?? "",
+                DataRate = GetJsonString(row, "dataRate") ?? "",
+                CallSign = GetJsonString(row, "callSign") ?? (FindFieldValue(fields, "callSign") ?? ""),
+                Others = GetJsonString(row, "remarks") ?? "",
+                Antenna = BuildSingleAntenna(fields)
+            });
         }
 
         return list;
@@ -1919,37 +1944,25 @@ public static class ApplicationFormPrintMapper
     {
         var list = new List<RadioOperatorDetails>();
         var repField = FindField(fields, "radioOfficers", "radio officers");
-        if (repField != null && !string.IsNullOrWhiteSpace(repField.Value))
+        var rows = ExtractRepeaterRows(repField?.Value);
+        if (rows.Count == 0)
         {
-            var trimmed = repField.Value.Trim();
-            if (trimmed.StartsWith("[") && trimmed.EndsWith("]"))
+            rows = FindDynamicRepeaterRows(fields, "officerName", "certificateNumber", "certificateNo");
+        }
+
+        foreach (var row in rows)
+        {
+            var name = GetJsonString(row, "officerName", "name") ?? "";
+            var cert = GetJsonString(row, "certificateNumber", "certificateNo") ?? "";
+            var exp = TryParseDateOnly(GetJsonString(row, "expiryDate", "validity")) ?? default;
+            if (!string.IsNullOrWhiteSpace(name) || !string.IsNullOrWhiteSpace(cert))
             {
-                try
+                list.Add(new RadioOperatorDetails
                 {
-                    using var doc = JsonDocument.Parse(trimmed);
-                    if (doc.RootElement.ValueKind == JsonValueKind.Array)
-                    {
-                        foreach (var row in doc.RootElement.EnumerateArray())
-                        {
-                            var name = GetJsonString(row, "officerName", "name") ?? "";
-                            var cert = GetJsonString(row, "certificateNumber", "certificateNo") ?? "";
-                            var exp = TryParseDateOnly(GetJsonString(row, "expiryDate", "validity")) ?? default;
-                            if (!string.IsNullOrWhiteSpace(name) || !string.IsNullOrWhiteSpace(cert))
-                            {
-                                list.Add(new RadioOperatorDetails
-                                {
-                                    Name = name,
-                                    CertificateNumber = cert,
-                                    Validity = exp
-                                });
-                            }
-                        }
-                    }
-                }
-                catch
-                {
-                    // Fallback to scalar fields
-                }
+                    Name = name,
+                    CertificateNumber = cert,
+                    Validity = exp
+                });
             }
         }
 
@@ -1975,37 +1988,28 @@ public static class ApplicationFormPrintMapper
     {
         var list = new List<Device>();
         var repField = FindField(fields, "devicesDetails", "registered devices");
-        if (repField != null && !string.IsNullOrWhiteSpace(repField.Value))
+        var rows = ExtractRepeaterRows(repField?.Value);
+        if (rows.Count == 0)
         {
-            var trimmed = repField.Value.Trim();
-            if (trimmed.StartsWith("[") && trimmed.EndsWith("]"))
-            {
-                try
-                {
-                    using var doc = JsonDocument.Parse(trimmed);
-                    if (doc.RootElement.ValueKind == JsonValueKind.Array)
-                    {
-                        foreach (var row in doc.RootElement.EnumerateArray())
-                        {
-                            var makeModel = GetJsonString(row, "makeTypeModel", "makeModel", "make") ?? "";
-                            var serial = GetJsonString(row, "serialNumber", "serialNumbers", "serial") ?? "";
-                            var qtyStr = GetJsonString(row, "quantity", "noOfUnits") ?? "1";
-                            int.TryParse(qtyStr, out var qty);
+            rows = FindDynamicRepeaterRows(fields, "makeTypeModel", "makeModel", "serialNumber", "serialNumbers");
+        }
 
-                            list.Add(new Device
-                            {
-                                DeviceId = Guid.NewGuid(),
-                                MakeTypeModel = makeModel,
-                                Quantity = Math.Max(1, qty),
-                                SerialNumber = serial
-                            });
-                        }
-                    }
-                }
-                catch
+        foreach (var row in rows)
+        {
+            var makeModel = GetJsonString(row, "makeTypeModel", "makeModel", "make") ?? "";
+            var serial = GetJsonString(row, "serialNumber", "serialNumbers", "serial") ?? "";
+            var qtyStr = GetJsonString(row, "quantity", "noOfUnits") ?? "1";
+            int.TryParse(qtyStr, out var qty);
+
+            if (!string.IsNullOrWhiteSpace(makeModel) || !string.IsNullOrWhiteSpace(serial))
+            {
+                list.Add(new Device
                 {
-                    // Fallback
-                }
+                    DeviceId = Guid.NewGuid(),
+                    MakeTypeModel = makeModel,
+                    Quantity = Math.Max(1, qty),
+                    SerialNumber = serial
+                });
             }
         }
 
@@ -2361,7 +2365,182 @@ public static class ApplicationFormPrintMapper
     private static string? FindFieldValue(List<FormFieldValue> fieldValues, params string[] keywords)
     {
         var f = FindField(fieldValues, keywords);
-        return string.IsNullOrWhiteSpace(f?.Value) ? null : f.Value.Trim();
+        return UnwrapSectionInstancesScalar(f?.Value);
+    }
+
+    private static string? NonPlaceholderName(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var trimmed = value.Trim();
+        if (trimmed.Equals("Draft", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.Equals("Applicant", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+        return trimmed;
+    }
+
+    private static string? NonPlaceholderEmail(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var trimmed = value.Trim();
+        if (trimmed.Equals("draft@example.com", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+        return trimmed;
+    }
+
+    /// <summary>
+    /// Decodes Form Builder repeatable section wrappers (<c>{"__sectionInstances":true,"instances":[...]}</c>)
+    /// into a clean printable scalar string while passing ordinary values through unchanged.
+    /// </summary>
+    private static string? UnwrapSectionInstancesScalar(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var trimmed = raw.Trim();
+        if (!trimmed.StartsWith("{") || !trimmed.Contains("__sectionInstances", StringComparison.Ordinal))
+        {
+            return trimmed;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(trimmed);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                doc.RootElement.TryGetProperty("__sectionInstances", out var marker) &&
+                marker.ValueKind == JsonValueKind.True &&
+                doc.RootElement.TryGetProperty("instances", out var instances) &&
+                instances.ValueKind == JsonValueKind.Array)
+            {
+                var parts = new List<string>();
+                foreach (var inst in instances.EnumerateArray())
+                {
+                    string? item = inst.ValueKind switch
+                    {
+                        JsonValueKind.String => inst.GetString()?.Trim(),
+                        JsonValueKind.Number => inst.ToString(),
+                        JsonValueKind.True => "Yes",
+                        JsonValueKind.False => "No",
+                        _ => null
+                    };
+                    if (!string.IsNullOrWhiteSpace(item) && !parts.Contains(item, StringComparer.OrdinalIgnoreCase))
+                    {
+                        parts.Add(item);
+                    }
+                }
+                return parts.Count > 0 ? string.Join(" / ", parts) : null;
+            }
+        }
+        catch
+        {
+            // Fall through to raw trimmed string
+        }
+
+        return trimmed;
+    }
+
+    /// <summary>
+    /// Extracts cloned JSON object rows from either a plain JSON array (<c>[{...}]</c>)
+    /// or a repeatable section wrapper (<c>{"__sectionInstances":true,"instances":[...]}</c>).
+    /// </summary>
+    private static List<JsonElement> ExtractRepeaterRows(string? raw)
+    {
+        var rows = new List<JsonElement>();
+        if (string.IsNullOrWhiteSpace(raw)) return rows;
+        var trimmed = raw.Trim();
+
+        try
+        {
+            if (trimmed.StartsWith("[") && trimmed.EndsWith("]"))
+            {
+                using var doc = JsonDocument.Parse(trimmed);
+                if (doc.RootElement.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var el in doc.RootElement.EnumerateArray())
+                    {
+                        if (el.ValueKind == JsonValueKind.Object)
+                        {
+                            rows.Add(el.Clone());
+                        }
+                    }
+                }
+                return rows;
+            }
+
+            if (trimmed.StartsWith("{") && trimmed.Contains("__sectionInstances", StringComparison.Ordinal))
+            {
+                using var doc = JsonDocument.Parse(trimmed);
+                if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                    doc.RootElement.TryGetProperty("__sectionInstances", out var marker) &&
+                    marker.ValueKind == JsonValueKind.True &&
+                    doc.RootElement.TryGetProperty("instances", out var instances) &&
+                    instances.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var inst in instances.EnumerateArray())
+                    {
+                        if (inst.ValueKind == JsonValueKind.Object)
+                        {
+                            rows.Add(inst.Clone());
+                        }
+                        else if (inst.ValueKind == JsonValueKind.Array)
+                        {
+                            foreach (var nested in inst.EnumerateArray())
+                            {
+                                if (nested.ValueKind == JsonValueKind.Object)
+                                {
+                                    rows.Add(nested.Clone());
+                                }
+                            }
+                        }
+                        else if (inst.ValueKind == JsonValueKind.String)
+                        {
+                            var instStr = inst.GetString();
+                            if (!string.IsNullOrWhiteSpace(instStr))
+                            {
+                                rows.AddRange(ExtractRepeaterRows(instStr));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Ignore malformed JSON payloads
+        }
+
+        return rows;
+    }
+
+    private static List<JsonElement> FindDynamicRepeaterRows(List<FormFieldValue> fields, params string[] expectedRowKeys)
+    {
+        var matched = new List<JsonElement>();
+        if (fields == null || fields.Count == 0 || expectedRowKeys == null || expectedRowKeys.Length == 0)
+        {
+            return matched;
+        }
+
+        foreach (var fv in fields)
+        {
+            if (fv == null || string.IsNullOrWhiteSpace(fv.Value)) continue;
+            var trimmed = fv.Value.Trim();
+            if (!trimmed.StartsWith("[") && !trimmed.Contains("__sectionInstances", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var rows = ExtractRepeaterRows(trimmed);
+            foreach (var row in rows)
+            {
+                if (expectedRowKeys.Any(k => !string.IsNullOrWhiteSpace(GetJsonString(row, k))))
+                {
+                    matched.Add(row);
+                }
+            }
+        }
+
+        return matched;
     }
 
     private static FormFieldValue? FindField(List<FormFieldValue> fieldValues, params string[] keywords)

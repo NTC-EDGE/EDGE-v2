@@ -1,7 +1,7 @@
 "use client";
 
 import { Suspense } from "react";
-import { Boxes, Plus, Search, Settings2, Link2, ClipboardList, FolderPlus, Layers, BookOpen, Loader2 } from "lucide-react";
+import { Boxes, Plus, Search, Settings2, Link2, ClipboardList, FolderPlus, Layers, BookOpen, Info, Loader2 } from "lucide-react";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
 import { ToastNotification } from "@/components/ui/toast-notification";
 import { PageForbiddenState } from "@/components/PageForbiddenState";
@@ -24,6 +24,9 @@ import { ServiceCatalogElementsTab } from "./components/ServiceCatalogElementsTa
 import { ServiceElementsTab } from "./components/ServiceElementsTab";
 import { VariantElementDialog } from "./components/VariantElementDialog";
 import { ServiceNotesTab } from "./components/ServiceNotesTab";
+import { ServiceInformationTab } from "./components/ServiceInformationTab";
+import { ServiceInformationDialog } from "./components/ServiceInformationDialog";
+import { ServiceInformationDetailsDialog } from "./components/ServiceInformationDetailsDialog";
 import { ElementDialog } from "./components/ElementDialog";
 import { NoteDialog } from "./components/NoteDialog";
 
@@ -40,6 +43,7 @@ function ServicesPageContent() {
     { key: "elements", label: "Elements" },
     { key: "variant-elements", label: "Element Mappings" },
     { key: "notes", label: "Service Notes" },
+    { key: "service-information", label: "Service Information" },
   ];
 
   return (
@@ -93,6 +97,11 @@ function ServicesPageContent() {
               <BookOpen className="h-3.5 w-3.5 mr-1" /> Add Note
             </Button>
           )}
+          {p.activeTab === "service-information" && (
+            <Button onClick={() => { p.setEditingServiceInfo(null); p.setIsServiceInfoModalOpen(true); }} className="bg-indigo-600 hover:bg-indigo-500 text-white text-xs py-1.5 h-auto">
+              <Info className="h-3.5 w-3.5 mr-1" /> Add Service Info
+            </Button>
+          )}
         </div>
       </div>
 
@@ -112,7 +121,7 @@ function ServicesPageContent() {
         </div>
 
         {/* Global Search bar */}
-        {p.activeTab !== "service-requirements" && p.activeTab !== "variant-elements" && p.activeTab !== "notes" && (
+        {p.activeTab !== "service-requirements" && p.activeTab !== "variant-elements" && p.activeTab !== "notes" && p.activeTab !== "service-information" && (
           <div className="relative w-64">
             <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400 dark:text-slate-500" />
             <input
@@ -290,6 +299,37 @@ function ServicesPageContent() {
         />
       )}
 
+      {p.activeTab === "service-information" && (
+        <ServiceInformationTab
+          items={p.serviceInfos}
+          totalCount={p.serviceInfosTotalCount}
+          currentPage={p.serviceInfoPage}
+          pageSize={p.pageSize}
+          onPageChange={p.setServiceInfoPage}
+          onPageSizeChange={p.setPageSize}
+          loading={p.loadingServiceInfos}
+          canManage={!p.forbidden}
+          onViewDetails={(item) => p.setViewingServiceInfo(item)}
+          onEdit={p.handleOpenEditServiceInfo}
+          onDelete={(item) => p.setDeletingServiceInfoId(item.id)}
+          onAdd={() => { p.setEditingServiceInfo(null); p.setIsServiceInfoModalOpen(true); }}
+          categories={p.categories}
+          services={p.servicesForNotes}
+          filterCategoryId={p.serviceInfoFilterCategoryId}
+          filterServiceId={p.serviceInfoFilterServiceId}
+          onFilterCategoryChange={(catId) => { p.setServiceInfoFilterCategoryId(catId); p.setServiceInfoPage(1); }}
+          onFilterServiceChange={(svcId) => { p.setServiceInfoFilterServiceId(svcId); p.setServiceInfoPage(1); }}
+          onClearFilters={() => {
+            p.setServiceInfoFilterCategoryId("");
+            p.setServiceInfoFilterServiceId("");
+            p.setServiceInfoSearch("");
+            p.setServiceInfoPage(1);
+          }}
+          searchTerm={p.serviceInfoSearch}
+          onSearchChange={(val) => { p.setServiceInfoSearch(val); p.setServiceInfoPage(1); }}
+        />
+      )}
+
       {/* Dialog Subcomponents */}
       <ServiceCategoryDialog isOpen={p.isCategoryModalOpen} onClose={() => p.setIsCategoryModalOpen(false)} onSubmit={p.handleCategorySubmit} editingCategory={p.editingCategory} isSubmitting={p.isCategorySubmitting} />
       <CatalogServiceDialog isOpen={p.isServiceModalOpen} onClose={() => p.setIsServiceModalOpen(false)} onSubmit={p.handleServiceSubmit} editingService={p.editingService} isSubmitting={p.isServiceSubmitting} categories={p.categories} tenants={p.tenants} />
@@ -312,6 +352,21 @@ function ServicesPageContent() {
         mappingVariants={p.mappingVariants}
       />
       <NoteDialog isOpen={p.isNoteModalOpen} onClose={() => p.setIsNoteModalOpen(false)} onSubmit={p.handleNoteSubmit} editingNote={p.editingNote} isSubmitting={p.isNoteSubmitting} services={p.servicesForNotes} variants={p.allVariants} />
+      <ServiceInformationDialog
+        isOpen={p.isServiceInfoModalOpen}
+        onClose={() => { p.setIsServiceInfoModalOpen(false); p.setEditingServiceInfo(null); }}
+        onSubmit={p.handleServiceInfoSubmit}
+        editingItem={p.editingServiceInfo}
+        isSubmitting={p.isServiceInfoSubmitting}
+        categories={p.categories}
+        services={p.servicesForNotes}
+      />
+      <ServiceInformationDetailsDialog
+        item={p.viewingServiceInfo}
+        onClose={() => p.setViewingServiceInfo(null)}
+        onEdit={p.handleOpenEditServiceInfo}
+        canManage={!p.forbidden}
+      />
 
       {/* Action Confirmation Dialogs */}
       <ConfirmActionDialog isOpen={p.deletingCategoryId !== null} onClose={() => p.setDeletingCategoryId(null)} onConfirm={p.handleDeleteCategoryConfirm} title="Delete Service Category" description="Are you sure you want to delete this service category? Categories with existing associated services cannot be deleted." confirmLabel="Delete Category" cancelLabel="Cancel" />
@@ -322,6 +377,7 @@ function ServicesPageContent() {
       <ConfirmActionDialog isOpen={p.deletingElementId !== null} onClose={() => p.setDeletingElementId(null)} onConfirm={p.handleDeleteElementConfirm} title="Delete Element" description="Are you sure you want to delete this exam element? This may affect variant element fee mappings." confirmLabel="Delete Element" cancelLabel="Cancel" />
       <ConfirmActionDialog isOpen={p.deletingVarElementId !== null} onClose={() => p.setDeletingVarElementId(null)} onConfirm={p.handleDeleteVarElementConfirm} title="Delete Variant Element" description="Are you sure you want to delete this variant exam element? This cannot be undone." confirmLabel="Delete Element" cancelLabel="Cancel" />
       <ConfirmActionDialog isOpen={p.deletingNoteId !== null} onClose={() => p.setDeletingNoteId(null)} onConfirm={p.handleDeleteNoteConfirm} title="Delete Note" description="Are you sure you want to delete this service note? This cannot be undone." confirmLabel="Delete Note" cancelLabel="Cancel" />
+      <ConfirmActionDialog isOpen={p.deletingServiceInfoId !== null} onClose={() => p.setDeletingServiceInfoId(null)} onConfirm={p.handleDeleteServiceInfoConfirm} title="Delete Service Information" description="Are you sure you want to delete this service information entry? Citizens will no longer see its Citizen's Charter overview and 'Who May Avail' criteria on the portal." confirmLabel="Delete Service Info" cancelLabel="Cancel" />
 
       {p.toast && <ToastNotification toast={p.toast} onClose={() => p.setToast(null)} />}
     </div>

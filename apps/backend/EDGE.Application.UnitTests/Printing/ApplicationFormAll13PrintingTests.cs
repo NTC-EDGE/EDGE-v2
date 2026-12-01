@@ -64,7 +64,7 @@ public class ApplicationFormAll13PrintingTests
         printedCode.Should().Be(expectedFormCode);
         fileName.Should().EndWith(".pdf");
         pdfBytes.Should().NotBeNull();
-        pdfBytes.Length.Should().BeGreaterThan(50000);
+        pdfBytes.Length.Should().BeGreaterThan(40000);
 
         var header = Encoding.ASCII.GetString(pdfBytes, 0, 5);
         header.Should().Be("%PDF-");

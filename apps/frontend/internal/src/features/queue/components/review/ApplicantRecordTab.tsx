@@ -416,17 +416,27 @@ export function ApplicantRecordTab({
         setIsDownloadingFormPdf(false);
         return;
       }
+
+      if (Platform.OS === 'web') {
+        const errDetail =
+          typeof err === 'string' && err.trim().length > 0
+            ? err
+            : `Unable to download ${formCode}. Please retry.`;
+        toast.error(errDetail);
+        setIsDownloadingFormPdf(false);
+        return;
+      }
     } catch {
-      // Fallback to direct download URL
+      if (Platform.OS === 'web') {
+        toast.error(`Unable to download ${formCode}. Please retry.`);
+        setIsDownloadingFormPdf(false);
+        return;
+      }
     }
 
     setIsDownloadingFormPdf(false);
     const url = applicationService.getApplicationFormDownloadUrl(app.id, effectiveApplicantIdForApi);
-    if (Platform.OS === 'web' && typeof window !== 'undefined') {
-      window.open(url, '_blank');
-    } else {
-      void Linking.openURL(url);
-    }
+    void Linking.openURL(url);
   }, [isDownloadingFormPdf, activeCanonicalForm, app.referenceNumber, app.applicationNumber, app.id, effectiveApplicantIdForApi]);
 
   return (

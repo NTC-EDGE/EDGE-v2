@@ -260,19 +260,21 @@ export function ApplicationFormPdfPreviewModal({
             return;
           }
         }
+        const errDetail =
+          typeof err === 'string' && err.trim().length > 0
+            ? err
+            : `Unable to open ${formCodeLabel} PDF for printing. Please retry.`;
+        toast.error(errDetail);
+        return;
       } catch {
-        // Fallback to direct print URL
-      }
-      const url = applicationService.getApplicationFormPrintUrl(app.id, effectiveApplicantIdForApi);
-      const win = window.open(url, '_blank');
-      if (win !== null) {
-        win.focus();
+        toast.error(`Unable to open ${formCodeLabel} PDF for printing. Please retry.`);
+        return;
       }
     } else {
       const url = applicationService.getApplicationFormPrintUrl(app.id, effectiveApplicantIdForApi);
       void Linking.openURL(url);
     }
-  }, [pdfBlobUrl, app.id, effectiveApplicantIdForApi]);
+  }, [pdfBlobUrl, app.id, effectiveApplicantIdForApi, formCodeLabel]);
 
   const handleDownloadPdf = useCallback(async () => {
     if (isDownloading) return;
@@ -301,16 +303,26 @@ export function ApplicationFormPdfPreviewModal({
         setIsDownloading(false);
         return;
       }
+
+      if (Platform.OS === 'web') {
+        const errDetail =
+          typeof err === 'string' && err.trim().length > 0
+            ? err
+            : `Unable to download ${formCodeLabel} PDF. Please retry.`;
+        toast.error(errDetail);
+        setIsDownloading(false);
+        return;
+      }
     } catch {
-      // Fallback to direct download URL
+      if (Platform.OS === 'web') {
+        toast.error(`Unable to download ${formCodeLabel} PDF. Please retry.`);
+        setIsDownloading(false);
+        return;
+      }
     }
     setIsDownloading(false);
     const url = applicationService.getApplicationFormDownloadUrl(app.id, effectiveApplicantIdForApi);
-    if (Platform.OS === 'web' && typeof window !== 'undefined') {
-      window.open(url, '_blank');
-    } else {
-      void Linking.openURL(url);
-    }
+    void Linking.openURL(url);
   }, [isDownloading, app.id, effectiveApplicantIdForApi, buildDownloadFileName, formCodeLabel]);
 
   const activeApplicantDisplayName =

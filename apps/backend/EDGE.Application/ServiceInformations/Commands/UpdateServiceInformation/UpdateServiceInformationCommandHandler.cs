@@ -20,9 +20,18 @@ public class UpdateServiceInformationCommandHandler(
             return ApiResponse<Guid>.NotFound($"ServiceInformation with ID '{request.Id}' was not found.");
         }
 
+        if (entity.ServiceId != request.ServiceId)
+        {
+            var existingForService = await repository.GetByServiceIdAsync(request.ServiceId, cancellationToken);
+            if (existingForService != null && existingForService.Id != entity.Id)
+            {
+                return ApiResponse<Guid>.Fail("Service information already exists for the selected service.");
+            }
+        }
+
         entity.ServiceId = request.ServiceId;
-        entity.Information = request.Information;
-        entity.WhoMayAvail = request.WhoMayAvail;
+        entity.Information = request.Information.Trim();
+        entity.WhoMayAvail = request.WhoMayAvail.Trim();
 
         repository.Update(entity);
         await unitOfWork.SaveChangesAsync(cancellationToken);

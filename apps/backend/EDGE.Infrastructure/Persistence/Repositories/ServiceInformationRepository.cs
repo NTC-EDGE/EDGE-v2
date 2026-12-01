@@ -48,12 +48,18 @@ public class ServiceInformationRepository : IServiceInformationRepository
         Guid? serviceId = null,
         int pageNumber = 1,
         int pageSize = 10,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Guid? serviceCategoryId = null)
     {
         var query = _context.ServiceInformations
             .Include(x => x.Service)
             .ThenInclude(s => s!.ServiceCategory)
             .AsQueryable();
+
+        if (serviceCategoryId.HasValue)
+        {
+            query = query.Where(x => x.Service != null && x.Service.ServiceCategoryId == serviceCategoryId.Value);
+        }
 
         if (serviceId.HasValue)
         {

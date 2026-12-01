@@ -1218,8 +1218,11 @@ public static class ApplicationEndpoints
             }
         }
 
-        var (pdfBytes, rawFileName, _) = ApplicationFormPrintMapper.PrintApplicationForm(app, printingService, applicantId);
+        var (pdfBytes, rawFileName, formCode) = ApplicationFormPrintMapper.PrintApplicationForm(app, printingService, applicantId);
         var safeFileName = SanitizePdfFileName(rawFileName);
+
+        httpContext.Response.Headers["X-Edge-Form-Code"] = formCode;
+        httpContext.Response.Headers["X-Edge-Pdf-Engine"] = "iText7-Overlay";
 
         if (download == true)
         {

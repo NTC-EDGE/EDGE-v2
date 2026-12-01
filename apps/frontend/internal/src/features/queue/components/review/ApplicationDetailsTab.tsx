@@ -353,13 +353,15 @@ export function ApplicationDetailsTab({
               return;
             }
           }
+          const errDetail =
+            typeof err === "string" && err.trim().length > 0
+              ? err
+              : "Unable to open the application form PDF for printing. Please retry.";
+          toast.error(errDetail);
+          return;
         } catch {
-          // Fallback to direct print URL
-        }
-        const url = applicationService.getApplicationFormPrintUrl(app.id);
-        const win = window.open(url, "_blank");
-        if (win !== null) {
-          win.focus();
+          toast.error("Unable to open the application form PDF for printing. Please retry.");
+          return;
         }
       } else {
         setIsFormPdfPreviewOpen(true);
@@ -394,16 +396,24 @@ export function ApplicationDetailsTab({
         toast.success(`${formCode} downloaded successfully.`);
         return;
       }
+
+      if (Platform.OS === "web") {
+        const errDetail =
+          typeof err === "string" && err.trim().length > 0
+            ? err
+            : `Unable to download ${formCode}. Please retry.`;
+        toast.error(errDetail);
+        return;
+      }
     } catch {
-      // Fallback to direct URL
+      if (Platform.OS === "web") {
+        toast.error(`Unable to download ${formCode}. Please retry.`);
+        return;
+      }
     }
 
     const url = applicationService.getApplicationFormDownloadUrl(app.id);
-    if (Platform.OS === "web" && typeof window !== "undefined") {
-      window.open(url, "_blank");
-    } else {
-      void Linking.openURL(url);
-    }
+    void Linking.openURL(url);
   }, [canonicalForm, app.referenceNumber, app.applicationNumber, app.id]);
 
   const isIndividual = (app.applicantType || "").toLowerCase() === "individual";

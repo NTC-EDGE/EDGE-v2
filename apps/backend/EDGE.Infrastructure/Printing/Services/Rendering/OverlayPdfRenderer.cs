@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using EDGE.Infrastructure.Printing.Models;
 using EDGE.Infrastructure.Printing.Services.Initialization;
+using Microsoft.Extensions.Logging;
 using PdfSharp.Drawing;
 using PdfSharp.Pdf;
 using PdfSharp.Pdf.IO;
@@ -15,13 +16,17 @@ namespace EDGE.Infrastructure.Printing.Services.Rendering;
 public class OverlayPdfRenderer : IPdfRenderer
 {
     private readonly PdfFieldRenderer _fieldRenderer;
+    private readonly ILogger<OverlayPdfRenderer>? _logger;
 
     public RenderingStrategy Strategy => RenderingStrategy.Overlay;
     public string Name => "PDFSharp Overlay";
 
-    public OverlayPdfRenderer(PdfFieldRenderer? fieldRenderer = null)
+    public OverlayPdfRenderer(
+        PdfFieldRenderer? fieldRenderer = null,
+        ILogger<OverlayPdfRenderer>? logger = null)
     {
         _fieldRenderer = fieldRenderer ?? new PdfFieldRenderer();
+        _logger = logger;
     }
 
     public Task<Stream> RenderAsync(
@@ -33,23 +38,47 @@ public class OverlayPdfRenderer : IPdfRenderer
         if (template == null)
             throw new ArgumentNullException(nameof(template));
 
-        // Guarantee cross-platform PdfSharp font resolver is initialized before any XFont creation
-        CrossPlatformPdfFontResolver.EnsureRegistered();
-
         options ??= new PdfRenderOptions();
         var debugOptions = options.DebugOptions ?? new OverlayDebugOptions { Enabled = false };
 
-        // Ensure template stream is read from position 0 if seekable
-        if (template.CanSeek)
+        byte[] templateBytes;
+        if (template is MemoryStream ms && ms.CanSeek)
         {
-            template.Position = 0;
+            templateBytes = ms.ToArray();
+        }
+        else
+        {
+            if (template.CanSeek)
+            {
+                template.Position = 0;
+            }
+            using var copy = new MemoryStream();
+            template.CopyTo(copy);
+            templateBytes = copy.ToArray();
         }
 
-        using var document = PdfReader.Open(template, PdfDocumentOpenMode.Modify);
-
-        for (int i = 0; i < document.Pages.Count; i++)
+        // Primary path: zero-OS-font iText7 coordinate overlay engine (works identically on minimal Linux Docker,
+        // flattens interactive AcroForm widget layers on official NTC PDFs, and isolates CTM graphics state).
+        try
         {
-            var page = document.Pages[i];
+            using var itextInput = new MemoryStream(templateBytes, writable: false);
+            var renderedBytes = ITextOverlayFieldDrawer.RenderOverlays(itextInput, overlays, debugOptions, _logger);
+            return Task.FromResult<Stream>(new MemoryStream(renderedBytes));
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "iText7 overlay rendering failed; falling back to PdfSharp overlay renderer.");
+        }
+
+        // Fallback path: PdfSharp 6 overlay renderer backed by CrossPlatformPdfFontResolver
+        CrossPlatformPdfFontResolver.EnsureRegistered();
+
+        using var pdfSharpInput = new MemoryStream(templateBytes, writable: false);
+        using var document = PdfReader.Open(pdfSharpInput, PdfDocumentOpenMode.Modify);
+
+        if (document.Pages.Count > 0)
+        {
+            var page = document.Pages[0];
             using var gfx = XGraphics.FromPdfPage(page);
             var context = new PdfRenderingContext(gfx, debugOptions);
 

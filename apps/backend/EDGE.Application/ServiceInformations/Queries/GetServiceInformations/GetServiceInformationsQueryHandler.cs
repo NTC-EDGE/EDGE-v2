@@ -22,7 +22,8 @@ public class GetServiceInformationsQueryHandler(IServiceInformationRepository re
             request.ServiceId,
             pageNumber,
             pageSize,
-            cancellationToken
+            cancellationToken,
+            request.ServiceCategoryId
         );
 
         var dtos = items.Select(x => new ServiceInformationDto(

@@ -42,13 +42,16 @@ public class FormPrintingService : IFormPrintingService
 {
     private readonly IPdfFormFillerService? _fillerService;
     private readonly ILogger<FormPrintingService>? _logger;
+    private readonly ILogger<EDGE.Infrastructure.Printing.Services.Rendering.OverlayPdfRenderer>? _overlayLogger;
 
     public FormPrintingService(
         IPdfFormFillerService? fillerService = null,
-        ILogger<FormPrintingService>? logger = null)
+        ILogger<FormPrintingService>? logger = null,
+        ILogger<EDGE.Infrastructure.Printing.Services.Rendering.OverlayPdfRenderer>? overlayLogger = null)
     {
         _fillerService = fillerService;
         _logger = logger;
+        _overlayLogger = overlayLogger;
 
         // QuestPDF Community license
         QuestPDF.Settings.License = QuestPDF.Infrastructure.LicenseType.Community;
@@ -293,8 +296,18 @@ public class FormPrintingService : IFormPrintingService
             var renderedBundled = TryOverlayWithFallbackRenderer(bundledTemplate, overlays, fillerService: null, formLabel, candidate);
             if (renderedBundled != null) return renderedBundled;
 
-            // Even if overlay drawing somehow fails completely, return the official NTC template itself rather than a non-NTC form
-            return bundledTemplate;
+            // Only return the raw template when no overlays were requested; otherwise return null so the caller
+            // falls back to the populated 1:1 QuestPDF report instead of silently serving a blank form.
+            if (overlays.Count == 0)
+            {
+                return bundledTemplate;
+            }
+
+            _logger?.LogError(
+                "Overlay rendering failed for all attempts on {FormLabel} ('{Candidate}') with {OverlayCount} overlay(s). Falling back to populated QuestPDF report.",
+                formLabel,
+                candidate,
+                overlays.Count);
         }
 
         return null;
@@ -625,14 +638,14 @@ public class FormPrintingService : IFormPrintingService
         return null;
     }
 
-    private static byte[] OverlayOnTemplate(byte[] templateBytes, IReadOnlyList<FieldOverlay> overlays, IPdfFormFillerService? fillerService)
+    private byte[] OverlayOnTemplate(byte[] templateBytes, IReadOnlyList<FieldOverlay> overlays, IPdfFormFillerService? fillerService)
     {
         if (fillerService != null)
         {
             return fillerService.OverlayFields(templateBytes, overlays);
         }
 
-        var renderer = new EDGE.Infrastructure.Printing.Services.Rendering.OverlayPdfRenderer();
+        var renderer = new EDGE.Infrastructure.Printing.Services.Rendering.OverlayPdfRenderer(logger: _overlayLogger);
         using var inStream = new MemoryStream(templateBytes);
         var outStream = renderer.RenderAsync(inStream, overlays).GetAwaiter().GetResult();
         using var ms = new MemoryStream();

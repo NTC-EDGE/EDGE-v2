@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { View, Text, Platform, Linking } from 'react-native';
-import { Icon, TYPOGRAPHY } from '@edge/ui';
+import { Icon, TYPOGRAPHY, toast } from '@edge/ui';
 import { applicationService } from '@edge/api';
 import { Application, ApplicationDocument, RawRequirement } from '../../data/applicationsData';
 import {
@@ -174,15 +174,20 @@ export function SingleApplicantSection({
         return;
       }
 
+      if (Platform.OS === 'web') {
+        const errMessage =
+          typeof blobErr === 'string' && blobErr.trim().length > 0
+            ? blobErr
+            : 'Unable to download the application form PDF right now. Please try again.';
+        toast.error(errMessage);
+        return;
+      }
+
       const fallbackUrl = applicationService.getApplicationFormDownloadUrl(
         app.id.trim(),
         targetApplicantId
       );
-      if (Platform.OS === 'web' && typeof window !== 'undefined') {
-        window.open(fallbackUrl, '_blank');
-      } else {
-        void Linking.openURL(fallbackUrl);
-      }
+      void Linking.openURL(fallbackUrl);
     } finally {
       setIsDownloadingForm(false);
     }
