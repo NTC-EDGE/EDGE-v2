@@ -179,7 +179,8 @@ public static class ApplicationFormPrintMapper
     public static (byte[] PdfBytes, string FileName, string FormCode) PrintApplicationForm(
         EDGE.Domain.Entities.Application app,
         IFormPrintingService printingService,
-        Guid? applicantId = null)
+        Guid? applicantId = null,
+        IReadOnlyList<OfficialReceipt>? officialReceipts = null)
     {
         var formCode = ResolveCanonicalFormCode(app, applicantId);
         var rawRefCode = app.ApplicationNumber ?? app.ReferenceNumber ?? app.Id.ToString();
@@ -189,62 +190,62 @@ public static class ApplicationFormPrintMapper
         {
             case "NTC_1_01":
             {
-                var model = MapToNtc101(app, applicantId);
+                var model = MapToNtc101(app, applicantId, officialReceipts);
                 return (printingService.PrintNtc101(model), $"NTC_1-01_Exam_Application_{refCode}.pdf", formCode);
             }
             case "NTC_1_02":
             {
-                var model = MapToNtc102(app, applicantId);
+                var model = MapToNtc102(app, applicantId, officialReceipts);
                 return (printingService.PrintNtc102(model), $"NTC_1-02_Operator_Certificate_{refCode}.pdf", formCode);
             }
             case "NTC_1_03":
             {
-                var model = MapToNtc103(app, applicantId);
+                var model = MapToNtc103(app, applicantId, officialReceipts);
                 return (printingService.PrintNtc103(model), $"NTC_1-03_Amateur_Service_{refCode}.pdf", formCode);
             }
             case "NTC_1_04":
             {
-                var model = MapToNtc104(app, applicantId);
+                var model = MapToNtc104(app, applicantId, officialReceipts);
                 return (printingService.PrintNtc104(model), $"NTC_1-04_Maritime_Station_{refCode}.pdf", formCode);
             }
             case "NTC_1_09":
             {
-                var model = MapToNtc109(app, applicantId);
+                var model = MapToNtc109(app, applicantId, officialReceipts);
                 return (printingService.PrintPurchasePossessSellTransfer(model), $"NTC_1-09_Radio_Permit_{refCode}.pdf", formCode);
             }
             case "NTC_1_11":
             {
-                var model = MapToNtc111(app, applicantId);
+                var model = MapToNtc111(app, applicantId, officialReceipts);
                 return (printingService.PrintConstructionPermit(model), $"NTC_1-11_Station_License_{refCode}.pdf", formCode);
             }
             case "NTC_1_14":
             {
-                var model = MapToNtc114(app, applicantId);
+                var model = MapToNtc114(app, applicantId, officialReceipts);
                 return (printingService.PrintNtc114(model), $"NTC_1-14_Demo_Permit_{refCode}.pdf", formCode);
             }
             case "NTC_1_18":
             {
-                var model = MapToNtc118(app, applicantId);
+                var model = MapToNtc118(app, applicantId, officialReceipts);
                 return (printingService.PrintNtc118(model), $"NTC_1-18_Accreditation_Permit_{refCode}.pdf", formCode);
             }
             case "NTC_1_19":
             {
-                var model = MapToNtc119(app, applicantId);
+                var model = MapToNtc119(app, applicantId, officialReceipts);
                 return (printingService.PrintCertificateOfRegistration(model), $"NTC_1-19_Device_Registration_{refCode}.pdf", formCode);
             }
             case "NTC_1_20":
             {
-                var model = MapToNtc120(app, applicantId);
+                var model = MapToNtc120(app, applicantId, officialReceipts);
                 return (printingService.PrintNtc120(model), $"NTC_1-20_VAS_Registration_{refCode}.pdf", formCode);
             }
             case "NTC_1_21":
             {
-                var model = MapToNtc121(app, applicantId);
+                var model = MapToNtc121(app, applicantId, officialReceipts);
                 return (printingService.PrintNtc121(model), $"NTC_1-21_Duplicate_Copy_{refCode}.pdf", formCode);
             }
             case "NTC_1_22":
             {
-                var model = MapToNtc122(app, applicantId);
+                var model = MapToNtc122(app, applicantId, officialReceipts);
                 return (printingService.PrintNtc122(model), $"NTC_1-22_TVRO_CATV_{refCode}.pdf", formCode);
             }
             case "NTC_1_24":
@@ -316,7 +317,7 @@ public static class ApplicationFormPrintMapper
     // =========================================================================
     // 1. NTC 1-01 — Application for Radio Operator Examination
     // =========================================================================
-    public static Ntc101Application MapToNtc101(EDGE.Domain.Entities.Application app, Guid? applicantId = null)
+    public static Ntc101Application MapToNtc101(EDGE.Domain.Entities.Application app, Guid? applicantId = null, IReadOnlyList<OfficialReceipt>? officialReceipts = null)
     {
         var applicant = ResolveApplicant(app, applicantId);
         var fields = GetApplicantFieldValues(app, applicant);
@@ -388,7 +389,7 @@ public static class ApplicationFormPrintMapper
                 DateOfExam = examDate,
                 TimeOfExam = scheduleTime
             },
-            Payment = BuildPayment(app, applicant),
+            Payment = BuildPayment(app, applicant, officialReceipts),
             Declaration = BuildDeclaration(app, fullName)
         };
     }
@@ -396,7 +397,7 @@ public static class ApplicationFormPrintMapper
     // =========================================================================
     // 2. NTC 1-02 — Application for Commercial Radio Operator Certificate
     // =========================================================================
-    public static Ntc102Application MapToNtc102(EDGE.Domain.Entities.Application app, Guid? applicantId = null)
+    public static Ntc102Application MapToNtc102(EDGE.Domain.Entities.Application app, Guid? applicantId = null, IReadOnlyList<OfficialReceipt>? officialReceipts = null)
     {
         var applicant = ResolveApplicant(app, applicantId);
         var fields = GetApplicantFieldValues(app, applicant);
@@ -463,7 +464,7 @@ public static class ApplicationFormPrintMapper
                 Date = TryParseDateOnly(FindFieldValue(fields, "examSeminarDate", "dateOfExamSeminar", "exam date")) ?? DateOnly.FromDateTime(app.CreatedAt),
                 Rating = FindFieldValue(fields, "examSeminarRating", "ratings", "rating") ?? ""
             },
-            Payment = BuildPayment(app, applicant),
+            Payment = BuildPayment(app, applicant, officialReceipts),
             Declaration = BuildDeclaration(app, fullName)
         };
     }
@@ -471,7 +472,7 @@ public static class ApplicationFormPrintMapper
     // =========================================================================
     // 3. NTC 1-03 — Application for Amateur Radio Operator Certificate / License
     // =========================================================================
-    public static Ntc103Application MapToNtc103(EDGE.Domain.Entities.Application app, Guid? applicantId = null)
+    public static Ntc103Application MapToNtc103(EDGE.Domain.Entities.Application app, Guid? applicantId = null, IReadOnlyList<OfficialReceipt>? officialReceipts = null)
     {
         var applicant = ResolveApplicant(app, applicantId);
         var fields = GetApplicantFieldValues(app, applicant);
@@ -523,7 +524,7 @@ public static class ApplicationFormPrintMapper
                 Rating = FindFieldValue(fields, "examSeminarRating", "ratings", "rating") ?? ""
             },
             Equipment = ExtractEquipmentList(app.Id, fields),
-            Payment = BuildPayment(app, applicant),
+            Payment = BuildPayment(app, applicant, officialReceipts),
             Declaration = BuildDeclaration(app, fullName)
         };
     }
@@ -531,7 +532,7 @@ public static class ApplicationFormPrintMapper
     // =========================================================================
     // 4. NTC 1-04 — Application for Maritime / Ship Radio Station License
     // =========================================================================
-    public static Ntc104Application MapToNtc104(EDGE.Domain.Entities.Application app, Guid? applicantId = null)
+    public static Ntc104Application MapToNtc104(EDGE.Domain.Entities.Application app, Guid? applicantId = null, IReadOnlyList<OfficialReceipt>? officialReceipts = null)
     {
         var applicant = ResolveApplicant(app, applicantId);
         var fields = GetApplicantFieldValues(app, applicant);
@@ -572,7 +573,7 @@ public static class ApplicationFormPrintMapper
             },
             Equipment = ExtractEquipmentList(app.Id, fields),
             Operators = operators,
-            Payment = BuildPayment(app, applicant),
+            Payment = BuildPayment(app, applicant, officialReceipts),
             Declaration = BuildDeclaration(app, orgApplicant.Name)
         };
     }
@@ -580,7 +581,7 @@ public static class ApplicationFormPrintMapper
     // =========================================================================
     // 5. NTC 1-09 — Permit to Purchase / Possess / Storage / Sell / Transfer
     // =========================================================================
-    public static PurchasePossessSellTransferApplication MapToNtc109(EDGE.Domain.Entities.Application app, Guid? applicantId = null)
+    public static PurchasePossessSellTransferApplication MapToNtc109(EDGE.Domain.Entities.Application app, Guid? applicantId = null, IReadOnlyList<OfficialReceipt>? officialReceipts = null)
     {
         var applicant = ResolveApplicant(app, applicantId);
         var fields = GetApplicantFieldValues(app, applicant);
@@ -640,7 +641,7 @@ public static class ApplicationFormPrintMapper
             NoOfYears = ResolveNoOfYears(fields, app, applicant),
             Applicant = orgApplicant,
             Equipment = ExtractEquipmentList(app.Id, fields),
-            Payment = BuildPayment(app, applicant),
+            Payment = BuildPayment(app, applicant, officialReceipts),
             Declaration = BuildDeclaration(app, orgApplicant.Name),
             TypeOfApplicationSpecific = specificType,
             TypeOfRadioService = radioService,
@@ -665,7 +666,7 @@ public static class ApplicationFormPrintMapper
     // =========================================================================
     // 6. NTC 1-11 — Construction Permit / Radio Station License
     // =========================================================================
-    public static ConstructionPermitApplication MapToNtc111(EDGE.Domain.Entities.Application app, Guid? applicantId = null)
+    public static ConstructionPermitApplication MapToNtc111(EDGE.Domain.Entities.Application app, Guid? applicantId = null, IReadOnlyList<OfficialReceipt>? officialReceipts = null)
     {
         var applicant = ResolveApplicant(app, applicantId);
         var fields = GetApplicantFieldValues(app, applicant);
@@ -723,7 +724,7 @@ public static class ApplicationFormPrintMapper
             Applicant = orgApplicant,
             Equipment = ExtractEquipmentList(app.Id, fields),
             Stations = stations,
-            Payment = BuildPayment(app, applicant),
+            Payment = BuildPayment(app, applicant, officialReceipts),
             Declaration = BuildDeclaration(app, orgApplicant.Name),
             PermitSubtype = subtype,
             TypeOfRadioService = radioService,
@@ -735,7 +736,7 @@ public static class ApplicationFormPrintMapper
     // =========================================================================
     // 7. NTC 1-14 — Temporary Permit to Propagate / Demonstrate
     // =========================================================================
-    public static Ntc114Application MapToNtc114(EDGE.Domain.Entities.Application app, Guid? applicantId = null)
+    public static Ntc114Application MapToNtc114(EDGE.Domain.Entities.Application app, Guid? applicantId = null, IReadOnlyList<OfficialReceipt>? officialReceipts = null)
     {
         var applicant = ResolveApplicant(app, applicantId);
         var fields = GetApplicantFieldValues(app, applicant);
@@ -769,7 +770,7 @@ public static class ApplicationFormPrintMapper
                 PowerOutput = FindFieldValue(fields, "powerOutput") ?? "",
                 FrequencyRange = FindFieldValue(fields, "frequencyRange", "frequency") ?? ""
             },
-            Payment = BuildPayment(app, applicant),
+            Payment = BuildPayment(app, applicant, officialReceipts),
             Declaration = BuildDeclaration(app, orgApplicant.Name)
         };
     }
@@ -777,7 +778,7 @@ public static class ApplicationFormPrintMapper
     // =========================================================================
     // 8. NTC 1-18 — CPE Supplier Accreditation & Dealer/Mfg/Service Center Permit
     // =========================================================================
-    public static Ntc118Application MapToNtc118(EDGE.Domain.Entities.Application app, Guid? applicantId = null)
+    public static Ntc118Application MapToNtc118(EDGE.Domain.Entities.Application app, Guid? applicantId = null, IReadOnlyList<OfficialReceipt>? officialReceipts = null)
     {
         var applicant = ResolveApplicant(app, applicantId);
         var fields = GetApplicantFieldValues(app, applicant);
@@ -835,7 +836,7 @@ public static class ApplicationFormPrintMapper
                 LicenseNo = FindFieldValue(fields, "technicianCertNo", "certificate/number") ?? "",
                 ValidityDate = TryParseDateOnly(FindFieldValue(fields, "technicianExpiryDate", "certificate/number date of expiry")) ?? default
             },
-            Payment = BuildPayment(app, applicant),
+            Payment = BuildPayment(app, applicant, officialReceipts),
             Declaration = BuildDeclaration(app, orgApplicant.Name)
         };
     }
@@ -843,7 +844,7 @@ public static class ApplicationFormPrintMapper
     // =========================================================================
     // 9. NTC 1-19 — Certificate of Registration (RFID / SRD / WDN Devices)
     // =========================================================================
-    public static CertificateOfRegistrationApplication MapToNtc119(EDGE.Domain.Entities.Application app, Guid? applicantId = null)
+    public static CertificateOfRegistrationApplication MapToNtc119(EDGE.Domain.Entities.Application app, Guid? applicantId = null, IReadOnlyList<OfficialReceipt>? officialReceipts = null)
     {
         var applicant = ResolveApplicant(app, applicantId);
         var fields = GetApplicantFieldValues(app, applicant);
@@ -876,7 +877,7 @@ public static class ApplicationFormPrintMapper
             CpcnPaRslNo = FindFieldValue(fields, "cpcnPaCaNo", "dtiSecRegistration") ?? "",
             Validity = TryParseDateOnly(FindFieldValue(fields, "dateOfExpiry", "expiryDate")) ?? DateOnly.FromDateTime(app.CreatedAt.AddYears(3)),
             Devices = devices,
-            Payment = BuildPayment(app, applicant),
+            Payment = BuildPayment(app, applicant, officialReceipts),
             Declaration = BuildDeclaration(app, orgApplicant.Name)
         };
     }
@@ -884,7 +885,7 @@ public static class ApplicationFormPrintMapper
     // =========================================================================
     // 10. NTC 1-20 — Certificate of Registration (VAS / VOIP / PCSOTSP)
     // =========================================================================
-    public static Ntc120Application MapToNtc120(EDGE.Domain.Entities.Application app, Guid? applicantId = null)
+    public static Ntc120Application MapToNtc120(EDGE.Domain.Entities.Application app, Guid? applicantId = null, IReadOnlyList<OfficialReceipt>? officialReceipts = null)
     {
         var applicant = ResolveApplicant(app, applicantId);
         var fields = GetApplicantFieldValues(app, applicant);
@@ -939,7 +940,7 @@ public static class ApplicationFormPrintMapper
                 FormerName = otherTrade
             },
             VasServices = vas,
-            Payment = BuildPayment(app, applicant),
+            Payment = BuildPayment(app, applicant, officialReceipts),
             Declaration = BuildDeclaration(app, orgApplicant.Name)
         };
     }
@@ -947,7 +948,7 @@ public static class ApplicationFormPrintMapper
     // =========================================================================
     // 11. NTC 1-21 — Certified True Copy / Duplicate Copy
     // =========================================================================
-    public static Ntc121Application MapToNtc121(EDGE.Domain.Entities.Application app, Guid? applicantId = null)
+    public static Ntc121Application MapToNtc121(EDGE.Domain.Entities.Application app, Guid? applicantId = null, IReadOnlyList<OfficialReceipt>? officialReceipts = null)
     {
         var applicant = ResolveApplicant(app, applicantId);
         var fields = GetApplicantFieldValues(app, applicant);
@@ -977,7 +978,7 @@ public static class ApplicationFormPrintMapper
             PermitLicenseCertType = docType,
             PermitLicenseCertNo = docNo,
             PermitLicenseCertValidity = TryParseDateOnly(FindFieldValue(fields, "dateOfExpiry", "expiryDate")) ?? DateOnly.FromDateTime(app.CreatedAt.AddYears(1)),
-            Payment = BuildPayment(app, applicant),
+            Payment = BuildPayment(app, applicant, officialReceipts),
             Declaration = BuildDeclaration(app, fullName)
         };
     }
@@ -985,7 +986,7 @@ public static class ApplicationFormPrintMapper
     // =========================================================================
     // 12. NTC 1-22 — TVRO Registration Certificate / TVRO & CATV Station License
     // =========================================================================
-    public static Ntc122Application MapToNtc122(EDGE.Domain.Entities.Application app, Guid? applicantId = null)
+    public static Ntc122Application MapToNtc122(EDGE.Domain.Entities.Application app, Guid? applicantId = null, IReadOnlyList<OfficialReceipt>? officialReceipts = null)
     {
         var applicant = ResolveApplicant(app, applicantId);
         var fields = GetApplicantFieldValues(app, applicant);
@@ -1029,7 +1030,7 @@ public static class ApplicationFormPrintMapper
             Equipment = tvroEq,
             AntennaSystem = tvroAnt,
             SignalToBeReceived = tvroSig,
-            Payment = BuildPayment(app, applicant),
+            Payment = BuildPayment(app, applicant, officialReceipts),
             Declaration = BuildDeclaration(app, orgApplicant.Name)
         };
     }
@@ -1663,38 +1664,168 @@ public static class ApplicationFormPrintMapper
         return 3;
     }
 
-    private static Payment? BuildPayment(EDGE.Domain.Entities.Application app, EDGE.Domain.Entities.Applicant? applicant)
+    private static Payment? BuildPayment(
+        EDGE.Domain.Entities.Application app,
+        EDGE.Domain.Entities.Applicant? applicant,
+        IReadOnlyList<OfficialReceipt>? officialReceipts = null)
     {
-        var soa = (app.StatementsOfAccount ?? Enumerable.Empty<StatementOfAccount>())
-            .FirstOrDefault(s => !s.IsDeleted && (applicant == null || s.ApplicantId == applicant.Id));
+        var activeSoas = (app.StatementsOfAccount ?? Enumerable.Empty<StatementOfAccount>())
+            .Where(s => !s.IsDeleted)
+            .OrderByDescending(s => s.CreatedAt)
+            .ToList();
 
-        var op = (app.OrdersOfPayment ?? Enumerable.Empty<OrderOfPayment>())
-            .Where(o => !o.IsDeleted && (soa == null || o.StatementOfAccountId == soa.Id))
-            .OrderByDescending(o => o.PaidAt ?? o.CreatedAt)
-            .FirstOrDefault()
-            ?? (app.OrdersOfPayment ?? Enumerable.Empty<OrderOfPayment>())
+        var soa = (applicant != null && applicant.Id != Guid.Empty
+                ? activeSoas.FirstOrDefault(s => s.ApplicantId == applicant.Id)
+                : null)
+            ?? activeSoas.FirstOrDefault(s => s.ApplicantId == null || s.ApplicantId == Guid.Empty)
+            ?? activeSoas.FirstOrDefault();
+
+        var activeOps = (app.OrdersOfPayment ?? Enumerable.Empty<OrderOfPayment>())
+            .Where(o => !o.IsDeleted)
+            .ToList();
+
+        var scopedOps = soa != null
+            ? activeOps.Where(o => o.StatementOfAccountId == soa.Id).ToList()
+            : activeOps;
+        if (scopedOps.Count == 0)
+        {
+            scopedOps = activeOps;
+        }
+
+        // Prioritize Orders of Payment that already have an Official Receipt number or Paid status
+        // (never let a newer unpaid/pending OP hide an already-paid OP with an OR number).
+        var op = scopedOps
+                .Where(o => !string.IsNullOrWhiteSpace(o.OfficialReceiptNumber))
+                .OrderByDescending(o => o.PaidAt ?? o.CreatedAt)
+                .FirstOrDefault()
+            ?? activeOps
+                .Where(o => !string.IsNullOrWhiteSpace(o.OfficialReceiptNumber))
+                .OrderByDescending(o => o.PaidAt ?? o.CreatedAt)
+                .FirstOrDefault()
+            ?? scopedOps
+                .Where(o => o.Status == OpStatus.Paid)
+                .OrderByDescending(o => o.PaidAt ?? o.CreatedAt)
+                .FirstOrDefault()
+            ?? activeOps
+                .Where(o => o.Status == OpStatus.Paid)
+                .OrderByDescending(o => o.PaidAt ?? o.CreatedAt)
+                .FirstOrDefault()
+            ?? scopedOps
+                .OrderByDescending(o => o.PaidAt ?? o.CreatedAt)
+                .FirstOrDefault()
+            ?? activeOps
                 .OrderByDescending(o => o.PaidAt ?? o.CreatedAt)
                 .FirstOrDefault();
 
-        if (op == null || string.IsNullOrWhiteSpace(op.OfficialReceiptNumber))
+        // 1. Collect active (non-cancelled, non-deleted) OfficialReceipt records linked to this application / OP
+        var activeReceipts = (officialReceipts ?? Array.Empty<OfficialReceipt>())
+            .Where(r => r != null && !r.IsDeleted && r.Status != ReceiptStatus.Cancelled && !string.IsNullOrWhiteSpace(r.OfficialReceiptNumber))
+            .OrderBy(r => r.IssuedAt)
+            .ToList();
+
+        var scopedReceipts = op != null
+            ? activeReceipts.Where(r => r.OrderOfPaymentId == op.Id).ToList()
+            : activeReceipts;
+        if (scopedReceipts.Count == 0)
+        {
+            scopedReceipts = activeReceipts;
+        }
+
+        // 2. Gather distinct OR numbers from OfficialReceipts -> OrderOfPayment -> OpHistories -> IssuedDocumentDetails
+        var orNumbers = new List<string>();
+        void AddOrTokens(string? raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return;
+            foreach (var token in raw.Split(new[] { ',', ';', '/' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                var clean = token.TrimStart('#').Trim();
+                if (!string.IsNullOrWhiteSpace(clean) && !orNumbers.Contains(clean, StringComparer.OrdinalIgnoreCase))
+                {
+                    orNumbers.Add(clean);
+                }
+            }
+        }
+
+        foreach (var r in scopedReceipts)
+        {
+            AddOrTokens(r.OfficialReceiptNumber);
+        }
+
+        if (orNumbers.Count == 0 && op != null)
+        {
+            AddOrTokens(op.OfficialReceiptNumber);
+        }
+
+        if (orNumbers.Count == 0 && op?.Histories != null)
+        {
+            foreach (var h in op.Histories.OrderByDescending(h => h.Timestamp))
+            {
+                if (!string.IsNullOrWhiteSpace(h.OfficialReceiptNumber) &&
+                    (h.Action == null || (!h.Action.Contains("Cancel", StringComparison.OrdinalIgnoreCase) && !h.Action.Contains("Return", StringComparison.OrdinalIgnoreCase))))
+                {
+                    AddOrTokens(h.OfficialReceiptNumber);
+                }
+            }
+        }
+
+        if (orNumbers.Count == 0 && app.IssuedDocumentDetails != null)
+        {
+            foreach (var doc in app.IssuedDocumentDetails.Where(d => !d.IsDeleted))
+            {
+                AddOrTokens(doc.OfficialReceiptNumber);
+            }
+        }
+
+        if (orNumbers.Count == 0)
+        {
             return null;
+        }
+
+        var latestReceipt = scopedReceipts.OrderByDescending(r => r.IssuedAt).FirstOrDefault();
+        var orDateTime = latestReceipt?.IssuedAt != default && latestReceipt != null
+            ? latestReceipt.IssuedAt
+            : (op?.PaidAt ?? op?.CreatedAt ?? app.CreatedAt);
+        var orDate = orDateTime != default
+            ? DateOnly.FromDateTime(orDateTime)
+            : DateOnly.FromDateTime(DateTime.UtcNow);
+
+        var receiptsTotal = scopedReceipts.Sum(r => r.Amount);
+        decimal amount = receiptsTotal > 0
+            ? receiptsTotal
+            : (op != null && op.AmountReceived > 0
+                ? op.AmountReceived
+                : (op != null && op.AmountDue > 0
+                    ? op.AmountDue
+                    : (soa?.TotalAmount ?? 0m)));
+
+        string? receiptIssuerName = null;
+        if (latestReceipt?.IssuedByUser != null)
+        {
+            receiptIssuerName = string.Join(" ", new[]
+            {
+                latestReceipt.IssuedByUser.FirstName,
+                latestReceipt.IssuedByUser.MiddleName,
+                latestReceipt.IssuedByUser.LastName
+            }.Where(s => !string.IsNullOrWhiteSpace(s))).Trim();
+        }
 
         var cashierName = FirstNonEmpty(
-            op.Histories?
+            receiptIssuerName,
+            op?.Histories?
                 .OrderByDescending(h => h.Timestamp)
-                .FirstOrDefault(h => h.Action != null && (h.Action.Contains("Verified", StringComparison.OrdinalIgnoreCase) || h.Action.Contains("Paid", StringComparison.OrdinalIgnoreCase)))?.StaffName,
+                .FirstOrDefault(h => h.Action != null && (h.Action.Contains("Verified", StringComparison.OrdinalIgnoreCase) || h.Action.Contains("Paid", StringComparison.OrdinalIgnoreCase) || h.Action.Contains("Receipt", StringComparison.OrdinalIgnoreCase)))?.StaffName,
             app.Histories?
                 .OrderByDescending(h => h.Timestamp)
-                .FirstOrDefault(h => h.StaffRole != null && h.StaffRole.Contains("Cashier", StringComparison.OrdinalIgnoreCase))?.StaffName,
+                .FirstOrDefault(h => h.StaffRole != null && (h.StaffRole.Contains("Cashier", StringComparison.OrdinalIgnoreCase) || h.StaffRole.Contains("Collecting", StringComparison.OrdinalIgnoreCase)))?.StaffName,
             "Special Collecting Officer")!;
 
         return new Payment
         {
-            PaymentId = op.Id,
+            PaymentId = latestReceipt?.Id ?? op?.Id ?? app.Id,
             ApplicationId = app.Id,
-            OrNo = op.OfficialReceiptNumber,
-            OrDate = DateOnly.FromDateTime(op.PaidAt ?? op.CreatedAt),
-            Amount = op.AmountReceived > 0 ? op.AmountReceived : op.AmountDue,
+            OrNo = string.Join(", ", orNumbers),
+            OrDate = orDate,
+            Amount = amount,
             CollectingOfficer = cashierName
         };
     }
@@ -2184,10 +2315,11 @@ public static class ApplicationFormPrintMapper
             {
                 return prop.Value.ValueKind switch
                 {
-                    JsonValueKind.String => prop.Value.GetString(),
+                    JsonValueKind.String => HumanizeDisplayToken(prop.Value.GetString(), field: null),
                     JsonValueKind.Number => prop.Value.ToString(),
-                    JsonValueKind.True => "true",
-                    JsonValueKind.False => "false",
+                    JsonValueKind.True => "Yes",
+                    JsonValueKind.False => "No",
+                    JsonValueKind.Array => FormatJsonStringArray(prop.Value, field: null),
                     _ => null
                 };
             }
@@ -2364,8 +2496,303 @@ public static class ApplicationFormPrintMapper
 
     private static string? FindFieldValue(List<FormFieldValue> fieldValues, params string[] keywords)
     {
-        var f = FindField(fieldValues, keywords);
-        return UnwrapSectionInstancesScalar(f?.Value);
+        var f = FindTextField(fieldValues, keywords);
+        return FormatFieldValueForDisplay(f);
+    }
+
+    private static FormFieldValue? FindTextField(List<FormFieldValue> fieldValues, params string[] keywords)
+    {
+        if (fieldValues == null || fieldValues.Count == 0 || keywords == null || keywords.Length == 0)
+            return null;
+
+        bool IsUsableTextField(FormFieldValue fv)
+        {
+            if (fv == null || string.IsNullOrWhiteSpace(fv.Value)) return false;
+            var ft = (fv.Field?.FieldType ?? string.Empty).Trim().ToLowerInvariant();
+            if (ft is "file" or "signature" or "section-header" or "repeater") return false;
+            var trimmed = fv.Value.Trim();
+            if (trimmed.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.StartsWith("/api/v2/storage/files/", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+            // Do not leak raw repeater object arrays ([{...}]) into scalar text fields
+            if (trimmed.StartsWith("[{") && trimmed.EndsWith("}]")) return false;
+            return true;
+        }
+
+        // Pass 1: Exact canonical FieldId match with usable non-empty text value
+        var idMap = CanonicalFieldIds.Value;
+        foreach (var kw in keywords)
+        {
+            if (idMap.TryGetValue(kw, out var canonicalId))
+            {
+                var idMatch = fieldValues.FirstOrDefault(f => f.FieldId == canonicalId && IsUsableTextField(f));
+                if (idMatch != null) return idMatch;
+            }
+        }
+
+        // Pass 2: Label / normalized-label match with usable non-empty text value
+        return fieldValues.FirstOrDefault(f => IsUsableTextField(f) && MatchesKey(f, keywords));
+    }
+
+    /// <summary>
+    /// Converts a stored <see cref="FormFieldValue"/> into clean human-readable text for PDF printing:
+    /// unwraps repeatable section wrappers, unpacks JSON multi-select arrays, maps Form Builder option
+    /// values back to their configured human-readable labels, and formats raw machine/enum tokens.
+    /// </summary>
+    private static string? FormatFieldValueForDisplay(FormFieldValue? fv)
+    {
+        if (fv == null || string.IsNullOrWhiteSpace(fv.Value)) return null;
+        var unwrapped = UnwrapSectionInstancesScalar(fv.Value);
+        if (string.IsNullOrWhiteSpace(unwrapped)) return null;
+
+        var trimmed = unwrapped.Trim();
+
+        // Unpack JSON arrays of strings (e.g. checkbox_group / multi-select: ["Option A","Option B"])
+        if (trimmed.StartsWith("[") && trimmed.EndsWith("]"))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(trimmed);
+                if (doc.RootElement.ValueKind == JsonValueKind.Array)
+                {
+                    return FormatJsonStringArray(doc.RootElement, fv.Field);
+                }
+            }
+            catch
+            {
+                // Fall through
+            }
+        }
+
+        // Unpack single JSON object wrappers (e.g. {"label":"...","value":"..."})
+        if (trimmed.StartsWith("{") && trimmed.EndsWith("}"))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(trimmed);
+                if (doc.RootElement.ValueKind == JsonValueKind.Object)
+                {
+                    var objLabel = GetJsonString(doc.RootElement, "label", "name", "text", "title", "value");
+                    if (!string.IsNullOrWhiteSpace(objLabel))
+                    {
+                        return HumanizeDisplayToken(objLabel, fv.Field);
+                    }
+                    return null;
+                }
+            }
+            catch
+            {
+                // Fall through
+            }
+        }
+
+        // If unwrapped from repeatable section with " / " separator, resolve each part cleanly
+        if (trimmed.Contains(" / ", StringComparison.Ordinal))
+        {
+            var parts = trimmed.Split(" / ", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(p => HumanizeDisplayToken(p, fv.Field))
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            return parts.Count > 0 ? string.Join(" / ", parts) : null;
+        }
+
+        return HumanizeDisplayToken(trimmed, fv.Field);
+    }
+
+    private static string? FormatJsonStringArray(JsonElement arrayEl, Field? field)
+    {
+        if (arrayEl.ValueKind != JsonValueKind.Array) return null;
+        var items = new List<string>();
+        foreach (var el in arrayEl.EnumerateArray())
+        {
+            string? rawItem = el.ValueKind switch
+            {
+                JsonValueKind.String => el.GetString(),
+                JsonValueKind.Number => el.ToString(),
+                JsonValueKind.True => "Yes",
+                JsonValueKind.False => "No",
+                JsonValueKind.Object => GetJsonString(el, "label", "name", "text", "value"),
+                _ => null
+            };
+            var formatted = HumanizeDisplayToken(rawItem, field);
+            if (!string.IsNullOrWhiteSpace(formatted) && !items.Contains(formatted, StringComparer.OrdinalIgnoreCase))
+            {
+                items.Add(formatted);
+            }
+        }
+        return items.Count > 0 ? string.Join(", ", items) : null;
+    }
+
+    private static string? HumanizeDisplayToken(string? raw, Field? field)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var trimmed = raw.Trim();
+
+        // Reject raw data URLs or storage endpoints
+        if (trimmed.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith("/api/v2/storage/files/", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        // Strip typed signature prefix if present (e.g. "typed:cursive:Juan Dela Cruz")
+        if (trimmed.StartsWith("typed:", StringComparison.OrdinalIgnoreCase))
+        {
+            var lastColon = trimmed.LastIndexOf(':');
+            if (lastColon >= 0 && lastColon < trimmed.Length - 1)
+            {
+                trimmed = trimmed[(lastColon + 1)..].Trim();
+            }
+        }
+
+        // 1. Resolve configured Form Builder option value -> human-readable label from Field.ValidationRules
+        if (field != null && !string.IsNullOrWhiteSpace(field.ValidationRules))
+        {
+            var resolvedLabel = TryResolveOptionLabelFromValidationRules(field.ValidationRules, trimmed);
+            if (!string.IsNullOrWhiteSpace(resolvedLabel))
+            {
+                return resolvedLabel;
+            }
+        }
+
+        // 2. Preserve emails, URLs, ISO dates, numeric codes, and structured identifiers untouched
+        if (trimmed.Contains('@') ||
+            trimmed.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+            Guid.TryParse(trimmed, out _))
+        {
+            return trimmed;
+        }
+
+        // Convert plain boolean strings to Yes / No
+        if (trimmed.Equals("true", StringComparison.OrdinalIgnoreCase)) return "Yes";
+        if (trimmed.Equals("false", StringComparison.OrdinalIgnoreCase)) return "No";
+
+        // 3. Humanize snake_case machine tokens (e.g. "single_proprietorship", "change_of_location", "billing_complaint")
+        //    Only when there are no spaces and no digits (so serial/license/reference codes with digits stay untouched).
+        if (!trimmed.Contains(' ') &&
+            trimmed.Contains('_') &&
+            !trimmed.Any(char.IsDigit))
+        {
+            var words = trimmed.Split('_', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (words.Length >= 2)
+            {
+                return string.Join(" ", words.Select(CapitalizeWord));
+            }
+        }
+
+        // 4. Humanize camelCase / PascalCase option/enum tokens (e.g. "FirstTaker", "SingleProprietorship")
+        //    Only on option-based field types (dropdown/select/radio/checkbox) or known enum tokens so proper nouns
+        //    in text fields (e.g. "McDonald", "iPhone") are never split unexpectedly.
+        var fieldTypeLower = (field?.FieldType ?? string.Empty).Trim().ToLowerInvariant();
+        bool isOptionField = fieldTypeLower is "dropdown" or "select" or "radio" or "checkbox" or "checkbox_group" or "multi_select";
+        bool isKnownEnumToken = trimmed.Equals("FirstTaker", StringComparison.OrdinalIgnoreCase) ||
+                                trimmed.Equals("SingleProprietorship", StringComparison.OrdinalIgnoreCase) ||
+                                trimmed.Equals("CivicActionGroup", StringComparison.OrdinalIgnoreCase);
+
+        if ((isOptionField || isKnownEnumToken) &&
+            !trimmed.Contains(' ') &&
+            trimmed.Length >= 5 &&
+            trimmed.All(char.IsLetter) &&
+            trimmed.Any(char.IsLower) &&
+            trimmed.Skip(1).Any(char.IsUpper))
+        {
+            var sb = new System.Text.StringBuilder(trimmed.Length + 6);
+            for (int i = 0; i < trimmed.Length; i++)
+            {
+                var ch = trimmed[i];
+                if (i > 0 && char.IsUpper(ch) && char.IsLower(trimmed[i - 1]))
+                {
+                    sb.Append(' ');
+                }
+                sb.Append(i == 0 ? char.ToUpperInvariant(ch) : ch);
+            }
+            return sb.ToString();
+        }
+
+        return trimmed;
+    }
+
+    private static string CapitalizeWord(string word)
+    {
+        if (string.IsNullOrWhiteSpace(word)) return string.Empty;
+        if (word.Length <= 3 && word.All(char.IsUpper)) return word;
+        return char.ToUpperInvariant(word[0]) + word[1..].ToLowerInvariant();
+    }
+
+    private static string? TryResolveOptionLabelFromValidationRules(string validationRulesJson, string targetValue)
+    {
+        var trimmedRules = validationRulesJson.Trim();
+        if (!trimmedRules.StartsWith("{") && !trimmedRules.StartsWith("[")) return null;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(trimmedRules);
+            string? MatchOptionsArray(JsonElement arr)
+            {
+                if (arr.ValueKind != JsonValueKind.Array) return null;
+                foreach (var item in arr.EnumerateArray())
+                {
+                    if (item.ValueKind == JsonValueKind.Object)
+                    {
+                        string? val = null;
+                        string? lbl = null;
+                        foreach (var p in item.EnumerateObject())
+                        {
+                            if (p.Name.Equals("value", StringComparison.OrdinalIgnoreCase) && p.Value.ValueKind == JsonValueKind.String)
+                                val = p.Value.GetString()?.Trim();
+                            else if (p.Name.Equals("label", StringComparison.OrdinalIgnoreCase) && p.Value.ValueKind == JsonValueKind.String)
+                                lbl = p.Value.GetString()?.Trim();
+                        }
+
+                        if (!string.IsNullOrWhiteSpace(val) &&
+                            !string.IsNullOrWhiteSpace(lbl) &&
+                            string.Equals(val, targetValue, StringComparison.OrdinalIgnoreCase))
+                        {
+                            return lbl;
+                        }
+                    }
+                }
+                return null;
+            }
+
+            if (doc.RootElement.ValueKind == JsonValueKind.Array)
+            {
+                return MatchOptionsArray(doc.RootElement);
+            }
+
+            if (doc.RootElement.ValueKind == JsonValueKind.Object)
+            {
+                if (doc.RootElement.TryGetProperty("options", out var optionsEl))
+                {
+                    var match = MatchOptionsArray(optionsEl);
+                    if (!string.IsNullOrWhiteSpace(match)) return match;
+                }
+
+                if (doc.RootElement.TryGetProperty("variantOverrides", out var overridesEl) &&
+                    overridesEl.ValueKind == JsonValueKind.Object)
+                {
+                    foreach (var ov in overridesEl.EnumerateObject())
+                    {
+                        if (ov.Value.ValueKind == JsonValueKind.Object &&
+                            ov.Value.TryGetProperty("options", out var ovOpts))
+                        {
+                            var match = MatchOptionsArray(ovOpts);
+                            if (!string.IsNullOrWhiteSpace(match)) return match;
+                        }
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Ignore malformed ValidationRules JSON
+        }
+
+        return null;
     }
 
     private static string? NonPlaceholderName(string? value)

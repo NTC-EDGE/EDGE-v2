@@ -265,7 +265,8 @@ public static class ApplicationEndpoints
             IUserAuthorizationService userAuthorizationService,
             ITenantContextService tenantContextService,
             IUserRepository userRepository,
-            CancellationToken cancellationToken) =>
+            IOfficialReceiptRepository? receiptRepository = null,
+            CancellationToken cancellationToken = default) =>
             PrintApplicationFormEndpoint(
                 id,
                 applicantId,
@@ -276,6 +277,7 @@ public static class ApplicationEndpoints
                 userAuthorizationService,
                 tenantContextService,
                 userRepository,
+                receiptRepository,
                 download: true,
                 cancellationToken))
             .RequireAuthorization()
@@ -1164,6 +1166,7 @@ public static class ApplicationEndpoints
         IUserAuthorizationService userAuthorizationService,
         ITenantContextService tenantContextService,
         IUserRepository userRepository,
+        IOfficialReceiptRepository? receiptRepository = null,
         [FromQuery] bool? download = null,
         CancellationToken cancellationToken = default)
     {
@@ -1218,7 +1221,50 @@ public static class ApplicationEndpoints
             }
         }
 
-        var (pdfBytes, rawFileName, formCode) = ApplicationFormPrintMapper.PrintApplicationForm(app, printingService, applicantId);
+        var matchingReceipts = new List<EDGE.Domain.Entities.OfficialReceipt>();
+        if (receiptRepository != null)
+        {
+            try
+            {
+                var seenReceiptIds = new HashSet<Guid>();
+                var activeOpIds = (app.OrdersOfPayment ?? Enumerable.Empty<EDGE.Domain.Entities.OrderOfPayment>())
+                    .Where(o => !o.IsDeleted && o.Id != Guid.Empty)
+                    .Select(o => o.Id)
+                    .Distinct()
+                    .ToList();
+
+                foreach (var opId in activeOpIds)
+                {
+                    var opReceipts = await receiptRepository.GetByOrderOfPaymentIdAsync(opId, cancellationToken);
+                    foreach (var r in opReceipts)
+                    {
+                        if (seenReceiptIds.Add(r.Id))
+                        {
+                            matchingReceipts.Add(r);
+                        }
+                    }
+                }
+
+                if (app.TenantId != Guid.Empty)
+                {
+                    var tenantReceipts = await receiptRepository.GetByTenantAsync(app.TenantId, cancellationToken: cancellationToken);
+                    foreach (var r in tenantReceipts)
+                    {
+                        if ((r.ApplicationId == app.Id || (r.OrderOfPaymentId.HasValue && activeOpIds.Contains(r.OrderOfPaymentId.Value))) &&
+                            seenReceiptIds.Add(r.Id))
+                        {
+                            matchingReceipts.Add(r);
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // Keep printing the official application form even if optional OR enrichment fails
+            }
+        }
+
+        var (pdfBytes, rawFileName, formCode) = ApplicationFormPrintMapper.PrintApplicationForm(app, printingService, applicantId, matchingReceipts);
         var safeFileName = SanitizePdfFileName(rawFileName);
 
         httpContext.Response.Headers["X-Edge-Form-Code"] = formCode;

@@ -83,7 +83,10 @@ public static class ITextOverlayFieldDrawer
             float pageWidth = box.GetWidth();
             float pageHeight = box.GetHeight();
 
-            var canvas = new PdfCanvas(page.NewContentStreamAfter(), page.GetResources(), pdfDoc);
+            // IMPORTANT: wrapContentStreams: true inserts 'q' before existing page streams and 'Q' after them.
+            // This isolates any unbalanced CTM (such as a Y-flip `1 0 0 -1 0 H cm` left open by Word/Adobe PDF exports)
+            // so overlaid text and checkboxes ALWAYS draw upright in clean page coordinates and are never mirrored.
+            var canvas = new PdfCanvas(page, true);
             canvas.SaveState();
 
             try

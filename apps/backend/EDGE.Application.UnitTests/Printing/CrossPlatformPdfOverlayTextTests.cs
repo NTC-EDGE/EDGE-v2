@@ -8,9 +8,14 @@ using EDGE.Infrastructure.Printing.Models;
 using EDGE.Infrastructure.Printing.Services;
 using EDGE.Infrastructure.Printing.Services.Initialization;
 using EDGE.Infrastructure.Printing.Services.Renderers;
+using EDGE.Infrastructure.Printing.Services.Rendering;
 using FluentAssertions;
+using iText.Kernel.Geom;
 using iText.Kernel.Pdf;
+using iText.Kernel.Pdf.Canvas;
 using iText.Kernel.Pdf.Canvas.Parser;
+using iText.Kernel.Pdf.Canvas.Parser.Data;
+using iText.Kernel.Pdf.Canvas.Parser.Listener;
 using Microsoft.Extensions.Logging;
 using PdfSharp.Fonts;
 using QuestPDF.Infrastructure;
@@ -162,6 +167,15 @@ public class CrossPlatformPdfOverlayTextTests
         extractedText.Should().Contain(uniqueLastName,
             $"applicant surname must actually be drawn onto the {serviceCode} PDF template via zero-OS-font iText7 overlay");
 
+        // Verify the drawn surname is upright (not mirrored/flipped by any template CTM transform)
+        var surnameMatrices = ExtractTextMatricesForToken(pdfBytes, uniqueLastName);
+        surnameMatrices.Should().NotBeEmpty($"surname matrix must exist on {serviceCode}");
+        foreach (var matrix in surnameMatrices)
+        {
+            matrix.Get(Matrix.I11).Should().BeGreaterThan(0, $"{serviceCode} overlay text must not be horizontally mirrored");
+            matrix.Get(Matrix.I22).Should().BeGreaterThan(0, $"{serviceCode} overlay text must not be vertically mirrored/flipped");
+        }
+
         if (serviceCode == "NTC_1_24")
         {
             extractedText.Should().Contain("AFFIDAVIT",
@@ -254,6 +268,261 @@ public class CrossPlatformPdfOverlayTextTests
         extracted.Should().Contain("roberto.mendoza@ntc-client.ph");
         extracted.Should().Contain("APEX RADIO SUPPLY");
         extracted.Should().Contain("SN-889900");
+    }
+
+    [Fact]
+    public void ITextOverlayFieldDrawer_RendersUprightNonMirroredText_EvenWhenTemplateLeavesFlippedCtmOpen()
+    {
+        // Build a template PDF whose content stream leaves an unbalanced Y-flip CTM (1 0 0 -1 0 792 cm)
+        // on the graphics state stack (simulating Word/Adobe/Skia-exported NTC templates).
+        byte[] flippedTemplateBytes;
+        using (var ms = new MemoryStream())
+        {
+            using (var writer = new PdfWriter(ms))
+            using (var doc = new PdfDocument(writer))
+            {
+                var page = doc.AddNewPage(PageSize.LETTER);
+                var rawCanvas = new PdfCanvas(page);
+                rawCanvas.ConcatMatrix(1, 0, 0, -1, 0, 792); // Intentionally unbalanced Y-flip!
+            }
+            flippedTemplateBytes = ms.ToArray();
+        }
+
+        using var input = new MemoryStream(flippedTemplateBytes);
+        var overlays = new FieldOverlay[]
+        {
+            new TextFieldOverlay(new PdfField("Applicant.Name", 120, 150, FontSize: 9.0), "UPRIGHTTEXT")
+        };
+
+        var outputBytes = ITextOverlayFieldDrawer.RenderOverlays(input, overlays);
+        var matrices = ExtractTextMatricesForToken(outputBytes, "UPRIGHTTEXT");
+
+        matrices.Should().NotBeEmpty("overlay text must be drawn into the PDF");
+        foreach (var m in matrices)
+        {
+            // Effective CTM * TextMatrix must have positive horizontal & vertical scale (never mirrored!)
+            m.Get(Matrix.I11).Should().BeGreaterThan(0, "text must not be horizontally mirrored");
+            m.Get(Matrix.I22).Should().BeGreaterThan(0, "text must not be vertically mirrored/upside-down");
+            // Top-left Y=150 on 792pt page => PDF bottom-left baseline Y=642
+            m.Get(Matrix.I32).Should().BeApproximately(642f, 2.0f, "text baseline Y must sit at exact upright coordinate");
+        }
+    }
+
+    [Fact]
+    public void PrintApplicationForm_RendersOfficialReceiptBox_FromOfficialReceiptsEvenWithNewerUnpaidOp()
+    {
+        var printingService = new FormPrintingService();
+        var applicantId = Guid.NewGuid();
+        var paidOpId = Guid.NewGuid();
+        var soaId = Guid.NewGuid();
+
+        var app = new Domain.Entities.Application
+        {
+            Id = Guid.NewGuid(),
+            ApplicationNumber = "APP-OR-VERIFY-109",
+            ReferenceNumber = "REF-OR-VERIFY-109",
+            SubmissionMode = SubmissionMode.Single,
+            CreatedAt = new DateTime(2026, 12, 1, 8, 0, 0, DateTimeKind.Utc),
+            ApplicationApplicants = new List<ApplicationApplicant>
+            {
+                new()
+                {
+                    ApplicantId = applicantId,
+                    SequenceOrder = 1,
+                    Applicant = new EDGE.Domain.Entities.Applicant
+                    {
+                        Id = applicantId,
+                        Service = new Service
+                        {
+                            Code = "NTC_1_09",
+                            Name = "PERMITS TO FIXED AND LAND MOBILE STATIONS",
+                            ServiceCategory = new ServiceCategory { Name = "Permits" }
+                        },
+                        ServiceVariant = new ServiceVariant
+                        {
+                            Type = ServiceVariantType.New,
+                            Description = "Permit to Purchase (Private)"
+                        },
+                        ApplicantDetail = new ApplicantDetail
+                        {
+                            FirstName = "CLARA",
+                            LastName = "VILLANUEVA",
+                            Address = "Quezon City",
+                            ContactNumber = "09175551234",
+                            EmailAddress = "clara@example.com"
+                        }
+                    }
+                }
+            },
+            StatementsOfAccount = new List<StatementOfAccount>
+            {
+                new() { Id = soaId, ApplicantId = null, TotalAmount = 1480m }
+            },
+            OrdersOfPayment = new List<OrderOfPayment>
+            {
+                // Older paid OP without OfficialReceiptNumber stamped directly on OP
+                new()
+                {
+                    Id = paidOpId,
+                    StatementOfAccountId = soaId,
+                    Status = OpStatus.Paid,
+                    AmountDue = 1480m,
+                    AmountReceived = 1480m,
+                    PaidAt = new DateTime(2026, 12, 1, 9, 0, 0, DateTimeKind.Utc),
+                    CreatedAt = new DateTime(2026, 12, 1, 8, 30, 0, DateTimeKind.Utc)
+                },
+                // Newer unpaid OP that previously shadowed the paid OP and caused BuildPayment to return null
+                new()
+                {
+                    Id = Guid.NewGuid(),
+                    StatementOfAccountId = soaId,
+                    Status = OpStatus.Billed,
+                    AmountDue = 500m,
+                    CreatedAt = new DateTime(2026, 12, 1, 10, 0, 0, DateTimeKind.Utc)
+                }
+            }
+        };
+
+        var officialReceipts = new List<OfficialReceipt>
+        {
+            new()
+            {
+                Id = Guid.NewGuid(),
+                ApplicationId = app.Id,
+                OrderOfPaymentId = paidOpId,
+                OfficialReceiptNumber = "OR-2026-998877",
+                Amount = 1480m,
+                Status = ReceiptStatus.Issued,
+                IssuedAt = new DateTime(2026, 12, 1, 9, 5, 0, DateTimeKind.Utc),
+                IssuedByUser = new User { FirstName = "ELENA", LastName = "CASHIER" }
+            }
+        };
+
+        var (pdfBytes, _, _) = ApplicationFormPrintMapper.PrintApplicationForm(app, printingService, applicantId, officialReceipts);
+        var extracted = ExtractAllTextFromPdf(pdfBytes);
+
+        extracted.Should().Contain("OR-2026-998877", "Official Receipt number must appear in the OR section");
+        extracted.Should().Contain("1,480.00", "Official Receipt amount must appear in the OR section");
+        extracted.Should().Contain("ELENA CASHIER", "Collecting officer name must appear in the OR section");
+    }
+
+    [Fact]
+    public void ApplicationFormPrintMapper_ResolvesOptionLabels_UnwrapsJsonArrays_AndHumanizesTokens()
+    {
+        var applicantId = Guid.NewGuid();
+        var app = new Domain.Entities.Application
+        {
+            Id = Guid.NewGuid(),
+            ApplicationNumber = "APP-HUMAN-111",
+            ReferenceNumber = "REF-HUMAN-111",
+            SubmissionMode = SubmissionMode.Single,
+            CreatedAt = new DateTime(2026, 12, 1, 8, 0, 0, DateTimeKind.Utc),
+            ApplicationApplicants = new List<ApplicationApplicant>
+            {
+                new()
+                {
+                    ApplicantId = applicantId,
+                    SequenceOrder = 1,
+                    Applicant = new EDGE.Domain.Entities.Applicant
+                    {
+                        Id = applicantId,
+                        Service = new Service
+                        {
+                            Code = "NTC_1_11",
+                            Name = "LICENSES FOR GOVERNMENT AND PRIVATE RADIO STATIONS",
+                            ServiceCategory = new ServiceCategory { Name = "Licenses" }
+                        },
+                        ServiceVariant = new ServiceVariant
+                        {
+                            Type = ServiceVariantType.Modification,
+                            Description = "Radio Station License Modification"
+                        },
+                        ApplicantDetail = new ApplicantDetail
+                        {
+                            FirstName = "MARCO",
+                            LastName = "REYES",
+                            Address = "Makati City",
+                            ContactNumber = "09170001111",
+                            EmailAddress = "marco@example.com"
+                        },
+                        FormSubmission = new FormSubmission
+                        {
+                            FieldValues = new List<FormFieldValue>
+                            {
+                                // Dropdown whose stored value is a machine key mapped to a human label in ValidationRules
+                                new()
+                                {
+                                    CustomLabel = "Modification Reason",
+                                    Value = "change_station_loc",
+                                    Field = new Field
+                                    {
+                                        FieldType = "dropdown",
+                                        Label = "Modification Reason",
+                                        ValidationRules = "{\"options\":[{\"value\":\"change_station_loc\",\"label\":\"Change of Station Location\"}]}"
+                                    }
+                                },
+                                // Multi-select JSON array stored in serviceArea
+                                new()
+                                {
+                                    CustomLabel = "Points of Comm / Service Area",
+                                    Value = "[\"Metro Manila\",\"Region IV-A\"]",
+                                    Field = new Field { FieldType = "checkbox_group", Label = "Service Area" }
+                                },
+                                // File upload whose label happens to contain "location" — must NOT be selected as text
+                                new()
+                                {
+                                    CustomLabel = "Station Location Sketch",
+                                    Value = "/api/v2/storage/files/11111111-1111-1111-1111-111111111111",
+                                    Field = new Field { FieldType = "file", Label = "Station Location Sketch" }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+
+        var mapped = ApplicationFormPrintMapper.MapToNtc111(app, applicantId);
+        mapped.ModificationReason.Should().Be("Change of Station Location");
+        mapped.Stations.Should().NotBeEmpty();
+        mapped.Stations[0].PointsOfCommServiceArea.Should().Be("Metro Manila, Region IV-A");
+        mapped.Stations[0].ExactLocation.Should().NotContain("/api/v2/storage/files/");
+    }
+
+    private static List<Matrix> ExtractTextMatricesForToken(byte[] pdfBytes, string token)
+    {
+        var listener = new TokenMatrixListener(token);
+        using var ms = new MemoryStream(pdfBytes);
+        using var reader = new PdfReader(ms);
+        using var pdfDoc = new PdfDocument(reader);
+        var processor = new PdfCanvasProcessor(listener);
+        processor.ProcessPageContent(pdfDoc.GetPage(1));
+        return listener.Matrices;
+    }
+
+    private sealed class TokenMatrixListener : IEventListener
+    {
+        private readonly string _token;
+        public List<Matrix> Matrices { get; } = new();
+
+        public TokenMatrixListener(string token)
+        {
+            _token = token;
+        }
+
+        public void EventOccurred(IEventData data, EventType type)
+        {
+            if (type == EventType.RENDER_TEXT && data is TextRenderInfo textInfo)
+            {
+                var text = textInfo.GetText();
+                if (!string.IsNullOrEmpty(text) && text.Contains(_token, StringComparison.OrdinalIgnoreCase))
+                {
+                    Matrices.Add(textInfo.GetTextMatrix());
+                }
+            }
+        }
+
+        public ICollection<EventType> GetSupportedEvents() => new[] { EventType.RENDER_TEXT };
     }
 
     [Fact]
