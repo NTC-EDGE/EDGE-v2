@@ -262,7 +262,7 @@ export function ApplicantRecordTab({
       activeApplicant.nationality ||
       (isPrimary ? app.basicInfo?.nationality : '') ||
       findFv((l) => l.includes('nationality') || l.includes('citizenship')) ||
-      'Filipino';
+      '';
 
     const compSource =
       activeApplicant.companyDetails ??
@@ -540,7 +540,7 @@ export function ApplicantRecordTab({
         </View>
 
         {/* 2. Form submissions */}
-        {(hasFormValues || Boolean(activeApplicant?.eSignature) || isLoadingForm || Boolean(activeCanonicalForm)) && (
+        {(hasFormValues || Boolean(activeApplicant?.eSignature) || isLoadingForm || (cleanFormSections.length > 0)) && (
           <>
             <SectionHeader
               title="2. COMPLETED SERVICE FORM SUBMISSIONS & TECHNICAL SPECIFICATIONS"
@@ -674,6 +674,16 @@ export function ApplicantRecordTab({
         submissionId={cleanFormData?.submissionId}
         formSections={cleanFormData?.sections}
         flatFormValues={flatFormValues}
+        serviceTitle={app.serviceName || app.permitTitle}
+        serviceCode={canonicalForm.code}
+        selectedVariantName={effectiveVariantName}
+        selectedVariantId={effectiveVariantId}
+        applicationType={effectiveAppType}
+        applicantType={
+          (activeApplicant?.applicantType || app.applicantType || '').toLowerCase() === 'company'
+            ? 'company'
+            : 'individual'
+        }
         onSuccess={async () => {
           await mutateApplications(app.id);
           updateApplication(app.id, {});

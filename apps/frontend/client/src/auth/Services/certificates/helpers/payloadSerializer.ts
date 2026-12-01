@@ -1,7 +1,44 @@
 import { NTCService } from "../../data/servicesData";
 import { GeneralApplicantData } from "../../shared/types/generalApplicantTypes";
 import { synthesizeAllApplicantFieldValues, FIELD_GUID_MAP } from "../../shared/helpers/applicantFieldSynthesizer";
-import { formatCompositeAddress } from "../../../../shared/formPreview/core/formPreviewHelpers";
+import { formatCompositeAddress, isRecord } from "../../../../shared/formPreview/core/formPreviewHelpers";
+import { parseRepeaterColumnsFromField } from "../../../../shared/formPreview/core/buildDynamicSections";
+import { isPreviewRepeaterColumnVisible } from "../../../../shared/formPreview/components/JsonTableSummaryRow";
+import { PreviewRepeaterColumnDef } from "../../../../shared/formPreview/core/formPreviewTypes";
+
+function pruneHiddenRepeaterRowKeys(
+  rawValue: string,
+  repeaterColumns: PreviewRepeaterColumnDef[]
+): string {
+  const trimmed = rawValue.trim();
+  if (!trimmed.startsWith("[") || !trimmed.endsWith("]")) return rawValue;
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (!Array.isArray(parsed)) return rawValue;
+    const prunedRows = parsed.map((row) => {
+      if (!isRecord(row)) return row;
+      const nextRow: Record<string, unknown> = {};
+      if (row["_id"] !== undefined) nextRow["_id"] = row["_id"];
+      if (row["id"] !== undefined) nextRow["id"] = row["id"];
+      const rowKeys = Object.keys(row);
+      for (const col of repeaterColumns) {
+        if (!isPreviewRepeaterColumnVisible(col, row, repeaterColumns)) {
+          continue;
+        }
+        const matchedKey = rowKeys.find(
+          (rk) => rk === col.key || rk.toLowerCase() === col.key.toLowerCase()
+        );
+        if (matchedKey !== undefined) {
+          nextRow[col.key] = row[matchedKey];
+        }
+      }
+      return nextRow;
+    });
+    return JSON.stringify(prunedRows);
+  } catch {
+    return rawValue;
+  }
+}
 
 /**
  * Static GUID registry is imported directly from applicantFieldSynthesizer
@@ -71,7 +108,13 @@ export interface SerializedApplicantPayload {
 export function serializeCertificateApplicant(
   app: GeneralApplicantData,
   _service: NTCService,
-  formFields: Array<{ label?: string; fieldId?: string; id?: string }> = []
+  formFields: Array<{
+    label?: string;
+    fieldId?: string;
+    id?: string;
+    validationRules?: string | null;
+    repeaterColumns?: unknown[];
+  }> = []
 ): SerializedApplicantPayload {
   const monthMap: Record<string, string> = {
     January: "01",
@@ -97,34 +140,32 @@ export function serializeCertificateApplicant(
   const synthesized = synthesizeAllApplicantFieldValues(app, formFields);
 
   const validFieldIdSet = new Set<string>();
+  const repeaterColumnsByFieldId = new Map<string, PreviewRepeaterColumnDef[]>();
   formFields.forEach((f) => {
     const id = f.fieldId || f.id;
     if (id && id.trim() !== '') {
-      validFieldIdSet.add(id.toLowerCase().trim());
+      const idKey = id.toLowerCase().trim();
+      validFieldIdSet.add(idKey);
+      const cols = parseRepeaterColumnsFromField(f);
+      if (cols && cols.length > 0) {
+        repeaterColumnsByFieldId.set(idKey, cols);
+      }
     }
   });
 
   if (formFields.length > 0) {
     // When an active variant form schema is loaded, only allow fields from that schema
-    // PLUS core applicant profile, address, contact, education, signature, variant, and element metadata GUIDs.
-    // This prevents stale or hidden service-specific fields from other variants/sections from being saved.
+    // PLUS strictly core applicant identity, contact, address, and signature metadata GUIDs.
+    // Service-specific fields (education, exam elements, station class, etc.) are ONLY saved
+    // when explicitly present and visible in the service's form schema.
     const coreApplicantMetadataGuids = [
       'fd000000-0000-0000-0000-000000000001', // fullName
       'fd000000-0000-0000-0000-000000000002', // birthDate
       'fd000000-0000-0000-0000-000000000003', // address
       'fd000000-0000-0000-0000-000000000004', // contactNo
       'fd000000-0000-0000-0000-000000000005', // email
-      'fd000000-0000-0000-0000-000000000006', // education
-      'fd000000-0000-0000-0000-000000000007', // examCategory
-      'fd000000-0000-0000-0000-000000000008', // examineeType
-      'fd000000-0000-0000-0000-000000000009', // elements
-      'fd000000-0000-0000-0000-000000000010', // specialNeeds
-      'fd000000-0000-0000-0000-000000000011', // admissionNumber
       'fd000000-0000-0000-0000-000000000012', // signatureField
       'fd000000-0000-0000-0000-000000000013', // declarationCheckbox
-      'fd000000-0000-0000-0000-000000000014', // typeOfCertificate
-      'fd000000-0000-0000-0000-000000000024', // permitType
-      'fd000000-0000-0000-0000-000000000025', // classOfStation
       'fd000000-0000-0000-0000-000000000041', // sex
       'fd000000-0000-0000-0000-000000000042', // civilStatus
       'fd000000-0000-0000-0000-000000000043', // nationality
@@ -134,11 +175,6 @@ export function serializeCertificateApplicant(
       'fd000000-0000-0000-0000-000000000054', // barangay
       'fd000000-0000-0000-0000-000000000055', // street
       'fd000000-0000-0000-0000-000000000056', // zipCode
-      'fd000000-0000-0000-0000-000000000061', // schoolName
-      'fd000000-0000-0000-0000-000000000062', // courseDegree
-      'fd000000-0000-0000-0000-000000000063', // yearGraduated
-      'fd000000-0000-0000-0000-000000000071', // emergencyContactPerson
-      'fd000000-0000-0000-0000-000000000072', // emergencyContactNo
       'fd000000-0000-0000-0000-000000000081', // companyName
       'fd000000-0000-0000-0000-000000000082', // representativeName
       'fd000000-0000-0000-0000-000000000083', // representativePosition
@@ -171,10 +207,12 @@ export function serializeCertificateApplicant(
 
     if (cleanId && !processedFieldIds.has(idLower)) {
       processedFieldIds.add(idLower);
+      const cols = repeaterColumnsByFieldId.get(idLower);
+      const sanitizedValue = cols ? pruneHiddenRepeaterRowKeys(fv.value, cols) : fv.value;
       finalFieldValues.push({
         fieldId: cleanId,
         fieldLabel: fv.fieldLabel,
-        value: fv.value,
+        value: sanitizedValue,
       });
     }
   });

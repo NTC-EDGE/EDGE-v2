@@ -10,10 +10,23 @@ export interface FormFieldValue {
 
 // ─── Section Group ────────────────────────────────────────────────────────────
 
+export interface PreviewRepeaterColumnCondition {
+  columnKey: string;
+  operator: 'equals' | 'not_equals' | 'contains' | 'is_not_empty' | 'is_empty';
+  value?: string;
+}
+
+export interface PreviewRepeaterColumnDef {
+  key: string;
+  label: string;
+  condition?: PreviewRepeaterColumnCondition;
+}
+
 export interface DynamicSectionField {
   fieldId: string;
   label: string;
   value: string;
+  repeaterColumns?: PreviewRepeaterColumnDef[];
 }
 
 export interface DynamicSectionGroup {
@@ -140,6 +153,7 @@ export interface ApplicationSnapshot {
 // ─── Build Options ─────────────────────────────────────────────────────────────
 
 export interface BuildDynamicSectionsOptions {
+  actorRole?: 'client' | 'evaluator';
   isAmateurCertService?: boolean;
   isVasCertService?: boolean;
   skipFieldIds?: string[];

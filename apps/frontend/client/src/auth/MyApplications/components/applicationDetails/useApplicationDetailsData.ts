@@ -251,7 +251,7 @@ export function useApplicationDetailsData(initialApp: Application) {
       (details?.nationality && details.nationality !== 'N/A' ? details.nationality : null) ||
       (app.nationality && app.nationality !== 'N/A' ? app.nationality : null) ||
       findField((l) => l.includes('nationality') || l.includes('citizenship')) ||
-      'Filipino';
+      '';
 
     const resolvedStreet =
       (details?.streetAddress && details.streetAddress !== 'N/A' ? details.streetAddress : null) ||

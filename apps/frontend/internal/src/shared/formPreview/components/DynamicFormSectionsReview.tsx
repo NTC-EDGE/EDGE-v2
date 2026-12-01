@@ -23,6 +23,7 @@ export function DynamicFormSectionsReview({
               key={field.fieldId || field.label}
               label={field.label}
               value={field.value}
+              repeaterColumns={field.repeaterColumns}
               onPreviewFile={onPreviewFile}
             />
           ))}

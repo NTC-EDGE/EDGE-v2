@@ -184,19 +184,42 @@ export function GeneralFilingDetailsStep({
       }
     });
 
+    const schemaFields = (effectiveForm?.sections || []).flatMap((s) => s.fields || []);
+    const hasSchemaField = (guid: string, keywords: string[]) =>
+      schemaFields.some((f) => {
+        const fid = (f.fieldId || f.id || "").toLowerCase().trim();
+        const lbl = (f.label || "").toLowerCase().trim();
+        return fid === guid || keywords.some((kw) => fid.includes(kw) || lbl.includes(kw));
+      });
+
     const schoolVal = activeApplicant.schoolName || activeApplicant.schoolAttended;
-    if (schoolVal && !record["fd000000-0000-0000-0000-000000000061"] && !record["schoolName"]) {
+    if (
+      schoolVal &&
+      hasSchemaField("fd000000-0000-0000-0000-000000000061", ["school", "university"]) &&
+      !record["fd000000-0000-0000-0000-000000000061"] &&
+      !record["schoolName"]
+    ) {
       record["fd000000-0000-0000-0000-000000000061"] = schoolVal;
       record["schoolName"] = schoolVal;
       record["School / University Attended"] = schoolVal;
     }
     const courseVal = activeApplicant.courseDegree || activeApplicant.courseTaken;
-    if (courseVal && !record["fd000000-0000-0000-0000-000000000062"] && !record["courseDegree"]) {
+    if (
+      courseVal &&
+      hasSchemaField("fd000000-0000-0000-0000-000000000062", ["course", "degree"]) &&
+      !record["fd000000-0000-0000-0000-000000000062"] &&
+      !record["courseDegree"]
+    ) {
       record["fd000000-0000-0000-0000-000000000062"] = courseVal;
       record["courseDegree"] = courseVal;
       record["Course / Degree Program"] = courseVal;
     }
-    if (activeApplicant.yearGraduated && !record["fd000000-0000-0000-0000-000000000063"] && !record["yearGraduated"]) {
+    if (
+      activeApplicant.yearGraduated &&
+      hasSchemaField("fd000000-0000-0000-0000-000000000063", ["year graduated", "yeargraduated"]) &&
+      !record["fd000000-0000-0000-0000-000000000063"] &&
+      !record["yearGraduated"]
+    ) {
       record["fd000000-0000-0000-0000-000000000063"] = activeApplicant.yearGraduated;
       record["yearGraduated"] = activeApplicant.yearGraduated;
       record["Year Graduated"] = activeApplicant.yearGraduated;
@@ -458,20 +481,25 @@ export function GeneralFilingDetailsStep({
 
     if (isBlocking || isUnblocking) {
       const targetVal = isUnblocking ? "UNBLOCK GSM Handset" : "BLOCK GSM Handset";
-      let schemaFieldId = "fd000000-0000-0000-0000-000000000307";
+      let schemaFieldId: string | null = null;
       if (form?.sections) {
         for (const s of form.sections) {
-          const fld = s.fields?.find((f) => (f.label || "").toLowerCase().includes("action requested") || (f.fieldId || f.id) === "action_requested");
+          const fld = s.fields?.find(
+            (f) =>
+              (f.label || "").toLowerCase().includes("action requested") ||
+              (f.fieldId || f.id) === "action_requested" ||
+              (f.fieldId || f.id) === "fd000000-0000-0000-0000-000000000307"
+          );
           if (fld) {
-            schemaFieldId = fld.fieldId || fld.id || schemaFieldId;
+            schemaFieldId = fld.fieldId || fld.id || "fd000000-0000-0000-0000-000000000307";
             break;
           }
         }
       }
+      if (!schemaFieldId) return;
 
       const currentValByGuid = dynamicValuesRecord[schemaFieldId];
-      const currentValByName = dynamicValuesRecord["action_requested"] || dynamicValuesRecord["Action Requested"];
-      if (currentValByGuid !== targetVal || currentValByName !== targetVal) {
+      if (currentValByGuid !== targetVal) {
         updateActiveApplicant((prevApp) => {
           const currentArr = prevApp.formFieldValues || [];
           const filtered = currentArr.filter(
@@ -481,7 +509,6 @@ export function GeneralFilingDetailsStep({
             formFieldValues: [
               ...filtered,
               { fieldId: schemaFieldId, fieldLabel: "Action Requested", value: targetVal },
-              { fieldId: "action_requested", fieldLabel: "Action Requested", value: targetVal },
             ],
           };
         });

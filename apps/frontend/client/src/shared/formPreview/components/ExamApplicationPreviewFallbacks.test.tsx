@@ -7,6 +7,7 @@ mock.module('react-native', () => ({
   View: (props: { children?: React.ReactNode }) => React.createElement('div', null, props.children),
   Text: (props: { children?: React.ReactNode }) => React.createElement('span', null, props.children),
   Image: () => null,
+  ActivityIndicator: () => null,
   TouchableOpacity: (props: { children?: React.ReactNode }) => React.createElement('button', null, props.children),
   Pressable: (props: { children?: React.ReactNode }) => React.createElement('button', null, props.children),
   ScrollView: (props: { children?: React.ReactNode }) => React.createElement('div', null, props.children),

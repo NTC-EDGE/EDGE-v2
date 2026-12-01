@@ -699,7 +699,7 @@ export function GeneralBulkApplicationFlow({
               {service.title}
             </Text>
             <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 13, color: "#64748B" }}>
-              Bulk / Corporate Filing — {subView === "FILING_DETAILS" ? "Applicant Information & Parameters" : subView === "DOCUMENT_UPLOAD" ? "Mandatory Document Attachments" : "Cohort Summary Review & Statutory Fees"}
+              Bulk / Corporate Filing — {subView === "FILING_DETAILS" ? "Applicant Information & Parameters" : subView === "DOCUMENT_UPLOAD" ? "Mandatory Document Attachments" : "Cohort Summary & Application Review"}
             </Text>
           </View>
           {onSaveDraft && (

@@ -7,10 +7,128 @@ import {
   extractSerialNumbers,
   normalizeRepeaterRowEntries,
 } from '../core/formPreviewHelpers';
+import { isSuppressedValue } from '../core/formPreviewFieldCheckers';
+import { PreviewRepeaterColumnDef } from '../core/formPreviewTypes';
 
 interface JsonTableSummaryRowProps {
   label: string;
   parsedArray: Array<Record<string, unknown>>;
+  repeaterColumns?: PreviewRepeaterColumnDef[];
+}
+
+function getRowStringValues(raw: unknown): string[] {
+  if (raw === null || raw === undefined) return [];
+  if (typeof raw === 'boolean') return [raw ? 'true' : 'false'];
+  if (typeof raw === 'number') return [String(raw)];
+  if (Array.isArray(raw)) {
+    return raw
+      .map((item) => (typeof item === 'string' ? item.trim() : String(item).trim()))
+      .filter(Boolean);
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return [];
+    if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) {
+          return parsed
+            .map((item) => (typeof item === 'string' ? item.trim() : String(item).trim()))
+            .filter(Boolean);
+        }
+      } catch {
+        // fall through
+      }
+    }
+    return [trimmed];
+  }
+  return [];
+}
+
+export function isPreviewRepeaterColumnVisible(
+  col: PreviewRepeaterColumnDef,
+  row: Record<string, unknown>,
+  allColumns: PreviewRepeaterColumnDef[],
+  visited: Set<string> = new Set()
+): boolean {
+  if (!col.condition) return true;
+  const depKey = col.condition.columnKey.trim();
+  if (!depKey) return true;
+  if (visited.has(col.key)) return true;
+
+  const nextVisited = new Set(visited);
+  nextVisited.add(col.key);
+
+  const parentCol = allColumns.find(
+    (c) => c.key === depKey || c.key.toLowerCase() === depKey.toLowerCase()
+  );
+  if (parentCol && !isPreviewRepeaterColumnVisible(parentCol, row, allColumns, nextVisited)) {
+    return false;
+  }
+
+  const matchedKey = Object.keys(row).find(
+    (rk) => rk === depKey || rk.toLowerCase() === depKey.toLowerCase()
+  );
+  const rawVal = matchedKey !== undefined ? row[matchedKey] : undefined;
+  const values = getRowStringValues(rawVal);
+  const normalizedValues = values.map((v) => v.toLowerCase());
+  const combined = values.join(', ').toLowerCase();
+  const expected = (col.condition.value ?? '').trim().toLowerCase();
+
+  switch (col.condition.operator) {
+    case 'equals':
+      return expected.length > 0 && (combined === expected || normalizedValues.includes(expected));
+    case 'not_equals':
+      return expected.length > 0 && combined !== expected && !normalizedValues.includes(expected);
+    case 'contains':
+      return (
+        expected.length > 0 &&
+        (combined.includes(expected) || normalizedValues.some((v) => v.includes(expected)))
+      );
+    case 'is_not_empty':
+      return values.length > 0 && combined.length > 0;
+    case 'is_empty':
+      return values.length === 0 || combined.length === 0;
+    default:
+      return true;
+  }
+}
+
+export function resolveRepeaterSummaryEntries(
+  row: Record<string, unknown>,
+  repeaterColumns?: PreviewRepeaterColumnDef[]
+): Array<{ key: string; label: string; value: unknown }> {
+  if (!repeaterColumns || repeaterColumns.length === 0) {
+    return normalizeRepeaterRowEntries(row).map(([k, v]) => ({
+      key: k,
+      label: formatFieldKey(k),
+      value: v,
+    }));
+  }
+
+  const result: Array<{ key: string; label: string; value: unknown }> = [];
+  const rowKeys = Object.keys(row);
+  for (const col of repeaterColumns) {
+    if (!isPreviewRepeaterColumnVisible(col, row, repeaterColumns)) {
+      continue;
+    }
+    const matchedRowKey = rowKeys.find(
+      (rk) => rk === col.key || rk.toLowerCase() === col.key.toLowerCase()
+    );
+    if (matchedRowKey === undefined) continue;
+    const val = row[matchedRowKey];
+    if (val === null || val === undefined) continue;
+    if (typeof val === 'string' && (val.trim() === '' || isSuppressedValue(val.trim()))) {
+      continue;
+    }
+    if (Array.isArray(val) && val.length === 0) continue;
+    result.push({
+      key: col.key,
+      label: col.label || formatFieldKey(col.key),
+      value: val,
+    });
+  }
+  return result;
 }
 
 function renderSerialBadges(serials: string[]): React.ReactNode {
@@ -62,8 +180,33 @@ function renderCellValue(v: unknown, fieldKey?: string): React.ReactNode {
     fieldKey &&
       (fieldKey.toLowerCase().includes('serial') ||
         fieldKey.toLowerCase().includes('equipmentserial') ||
-        fieldKey.toLowerCase().includes('sn'))
+        fieldKey.toLowerCase().includes('sn') ||
+        fieldKey.toLowerCase().includes('imei'))
   );
+
+  // Detect file attachment object
+  if (isRecord(v) && typeof v.name === 'string') {
+    return (
+      <View
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          backgroundColor: '#EFF6FF',
+          borderWidth: 1,
+          borderColor: '#BFDBFE',
+          borderRadius: 6,
+          paddingHorizontal: 8,
+          paddingVertical: 4,
+          gap: 5,
+          marginTop: 2,
+        }}
+      >
+        <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 11, fontWeight: '600', color: '#1D4ED8' }}>
+          📄 {v.name}
+        </Text>
+      </View>
+    );
+  }
 
   const extractedSerials = extractSerialNumbers(v);
   if (extractedSerials !== null && extractedSerials.length > 0) {
@@ -210,7 +353,11 @@ function renderCellValue(v: unknown, fieldKey?: string): React.ReactNode {
   );
 }
 
-export function JsonTableSummaryRow({ label, parsedArray }: JsonTableSummaryRowProps) {
+export function JsonTableSummaryRow({
+  label,
+  parsedArray,
+  repeaterColumns,
+}: JsonTableSummaryRowProps) {
   return (
     <View
       style={{
@@ -267,7 +414,7 @@ export function JsonTableSummaryRow({ label, parsedArray }: JsonTableSummaryRowP
 
       <View style={{ gap: 8 }}>
         {parsedArray.map((row, rIdx) => {
-          const entries = normalizeRepeaterRowEntries(row);
+          const entries = resolveRepeaterSummaryEntries(row, repeaterColumns);
 
           if (entries.length === 0) return null;
 
@@ -327,7 +474,9 @@ export function JsonTableSummaryRow({ label, parsedArray }: JsonTableSummaryRowP
               </View>
 
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, width: '100%' }}>
-                {entries.map(([k, v]) => {
+                {entries.map((entry) => {
+                  const k = entry.key;
+                  const v = entry.value;
                   const isSerial = k.toLowerCase().includes('serial');
                   const isMakeOrModel = k.toLowerCase().includes('make') || k.toLowerCase().includes('model');
                   const isDeviceType = k.toLowerCase().includes('device') || k.toLowerCase().includes('type');
@@ -353,7 +502,7 @@ export function JsonTableSummaryRow({ label, parsedArray }: JsonTableSummaryRowP
                           marginBottom: 2,
                         }}
                       >
-                        {formatFieldKey(k)}
+                        {entry.label}
                       </Text>
                       {renderCellValue(v, k)}
                     </View>

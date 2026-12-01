@@ -31,8 +31,16 @@ export interface BaseApplicationPreviewProps {
       id?: string;
       key?: string;
       title?: string;
+      metadataJson?: string | null;
       visibilityCondition?: string | null;
-      fields?: Array<{ id?: string; fieldId?: string; label?: string; visibilityCondition?: string | null }>;
+      fields?: Array<{
+        id?: string;
+        fieldId?: string;
+        label?: string;
+        validationRules?: string | null;
+        visibilityCondition?: string | null;
+        repeaterColumns?: unknown[];
+      }>;
     }>;
     serviceCode?: string;
     version?: string;
@@ -190,6 +198,7 @@ export function BaseApplicationPreview({
 
   const { dynamicSectionsToRender, remainingFields } = useMemo(() => {
     return buildDynamicSections(form, formFieldValues, {
+      actorRole: 'client',
       isAmateurCertService: isAmateur,
       isVasCertService: isVas,
       skipFieldIds: extension?.skipFieldIds,
@@ -277,7 +286,7 @@ export function BaseApplicationPreview({
   const hasFormBuilderSchema = Boolean(form?.sections && form.sections.length > 0);
 
   const examEducationFields = useMemo(() => {
-    if (!isExam) return [];
+    if (!isExam || hasFormBuilderSchema) return [];
 
     // If the dynamic form sections already rendered educational background fields, don't duplicate
     const alreadyInDynamic = dynamicSectionsToRender.some((sec) =>
@@ -320,6 +329,7 @@ export function BaseApplicationPreview({
     return fallbackEdu;
   }, [
     isExam,
+    hasFormBuilderSchema,
     remainingFields,
     dynamicSectionsToRender,
     schoolAttendedVal,
@@ -329,13 +339,13 @@ export function BaseApplicationPreview({
   ]);
 
   const examAssistanceFields = useMemo(() => {
-    if (!isExam) return [];
+    if (!isExam || hasFormBuilderSchema) return [];
     const alreadyInDynamic = dynamicSectionsToRender.some((sec) =>
       sec.fields.some((f) => isExamAssistanceField(f.label, f.fieldId))
     );
     if (alreadyInDynamic) return [];
     return remainingFields.filter((f) => isExamAssistanceField(f.fieldLabel, f.fieldId));
-  }, [isExam, dynamicSectionsToRender, remainingFields]);
+  }, [isExam, hasFormBuilderSchema, dynamicSectionsToRender, remainingFields]);
 
   const nonExamRemainingFields = useMemo(() => {
     if (isExam) return [];
@@ -453,8 +463,10 @@ export function BaseApplicationPreview({
           </React.Fragment>
         ))}
 
-      {/* Fallback Specialized Cards when dynamic sections are empty */}
-      {dynamicSectionsToRender.length === 0 && renderSpecializedCards ? renderSpecializedCards() : null}
+      {/* Fallback Specialized Cards only when no Form Builder schema exists and dynamic sections are empty */}
+      {!hasFormBuilderSchema && dynamicSectionsToRender.length === 0 && renderSpecializedCards
+        ? renderSpecializedCards()
+        : null}
 
       {/* Footer Slot (e.g. Attached Requirements / Documents) */}
       {footerSlot}

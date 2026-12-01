@@ -229,9 +229,9 @@ function mapApplicationToGeneralApplicants(
         email: app.email && app.email !== "N/A" ? app.email : "",
         contactNo:
           app.mobileNumber && app.mobileNumber !== "N/A" ? app.mobileNumber : "",
-        sex: app.sex || "Male",
+        sex: app.sex || "",
         civilStatus: ("civilStatus" in app && app.civilStatus) || "",
-        nationality: app.nationality || "Filipino",
+        nationality: app.nationality || "",
         street:
           app.streetAddress && app.streetAddress !== "N/A"
             ? app.streetAddress
@@ -363,7 +363,7 @@ function mapApplicationToGeneralApplicants(
       d?.sex ||
       ap.sex ||
       findFv((l, id) => id.includes("0041") || l === "sex" || l === "gender") ||
-      "Male";
+      "";
 
     const civilVal =
       d?.civilStatus ||
@@ -383,7 +383,7 @@ function mapApplicationToGeneralApplicants(
           l.includes("nationality") ||
           l.includes("citizenship")
       ) ||
-      "Filipino";
+      "";
 
     const schoolVal =
       d?.schoolAttended ||

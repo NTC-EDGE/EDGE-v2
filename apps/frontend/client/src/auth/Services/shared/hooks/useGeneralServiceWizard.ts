@@ -27,6 +27,11 @@ import {
   isSectionVisibleForRole,
   resolveEffectiveFieldPolicy,
   resolveFieldForContext,
+  extractSectionRepeatConfig,
+  getRepeatableSectionInstanceCount,
+  buildInstanceEvaluationValues,
+  getFieldInstanceValue,
+  serializeSectionInstanceValues,
   FormEvaluationContext,
 } from "../../../../shared/components/dynamic-form/dynamicFormUtils";
 
@@ -733,8 +738,20 @@ export function useGeneralServiceWizard(
       selectedElementId: app.selectedElementId || cohortElementId || undefined,
     }));
 
-    const getVisibleFormFieldsForApplicant = (app: GeneralApplicantData) => {
-      if (!form?.sections || form.sections.length === 0) return [];
+    const prepareApplicantForSerialization = (app: GeneralApplicantData) => {
+      const emptyVisibleFields: Array<{
+        id?: string;
+        fieldId?: string;
+        label?: string;
+        validationRules?: string | null;
+        repeaterColumns?: unknown[];
+      }> = [];
+      if (!form?.sections || form.sections.length === 0) {
+        return {
+          sanitizedApplicant: app,
+          visibleFields: emptyVisibleFields,
+        };
+      }
       const matchedVariantItem = variants.find((v) => String(v.id) === String(app.selectedVariantId));
       const matchedElementItem = variantElements.find((e) => String(e.id) === String(app.selectedElementId));
       const effectiveVarName =
@@ -779,11 +796,54 @@ export function useGeneralServiceWizard(
         formValues: valMap,
       };
 
-      const visibleFields: Array<{ id?: string; fieldId?: string; label?: string }> = [];
+      const visibleFields: Array<{
+        id?: string;
+        fieldId?: string;
+        label?: string;
+        validationRules?: string | null;
+        repeaterColumns?: unknown[];
+      }> = [];
+      const sanitizedInstanceOverrides = new Map<string, string>();
+
       form.sections.forEach((sec) => {
         if (!sec) return;
         if (!isSectionVisibleForRole(sec, evalCtx, "client")) return;
         if (!evaluateVisibilityCondition(sec.visibilityCondition, evalCtx)) return;
+
+        const repeatCfg = extractSectionRepeatConfig(sec);
+        if (repeatCfg?.enabled) {
+          const instanceCount = getRepeatableSectionInstanceCount(sec, valMap, Math.max(1, repeatCfg.minInstances ?? 1));
+          (sec.fields || []).forEach((rawField) => {
+            if (!rawField) return;
+            const fid = (rawField.fieldId || rawField.id || "").trim();
+            if (!fid) return;
+            const rawStored =
+              valMap[fid] ??
+              valMap[fid.toLowerCase()] ??
+              (rawField.label ? valMap[rawField.label] ?? valMap[rawField.label.toLowerCase().trim()] : undefined) ??
+              "";
+            let anyVisible = false;
+            const cleanedInstances: string[] = [];
+            for (let instIdx = 0; instIdx < instanceCount; instIdx++) {
+              const instValues = buildInstanceEvaluationValues(sec, valMap, instIdx);
+              const instEvalCtx: FormEvaluationContext = { ...evalCtx, formValues: instValues };
+              const resolvedField = resolveFieldForContext(rawField, instEvalCtx);
+              const policy = resolveEffectiveFieldPolicy(resolvedField, sec, instEvalCtx, "client");
+              if (policy.visible && !policy.disabled) {
+                anyVisible = true;
+                cleanedInstances.push(getFieldInstanceValue(rawStored, instIdx));
+              } else {
+                cleanedInstances.push("");
+              }
+            }
+            if (anyVisible) {
+              visibleFields.push(resolveFieldForContext(rawField, evalCtx));
+              sanitizedInstanceOverrides.set(fid.toLowerCase(), serializeSectionInstanceValues(cleanedInstances));
+            }
+          });
+          return;
+        }
+
         (sec.fields || []).forEach((rawField) => {
           if (!rawField) return;
           const resolvedField = resolveFieldForContext(rawField, evalCtx);
@@ -792,14 +852,30 @@ export function useGeneralServiceWizard(
           visibleFields.push(resolvedField);
         });
       });
-      return visibleFields;
+
+      const sanitizedFormFieldValues =
+        sanitizedInstanceOverrides.size > 0
+          ? (app.formFieldValues || []).map((fv) => {
+              const override = sanitizedInstanceOverrides.get((fv.fieldId || "").toLowerCase().trim());
+              return override !== undefined ? { ...fv, value: override } : fv;
+            })
+          : app.formFieldValues;
+
+      return {
+        sanitizedApplicant:
+          sanitizedFormFieldValues !== app.formFieldValues
+            ? { ...app, formFieldValues: sanitizedFormFieldValues }
+            : app,
+        visibleFields,
+      };
     };
 
     let mappedApplicants: ReturnType<typeof serializeCertificateApplicant>[] = [];
     try {
-      mappedApplicants = normalizedApplicants.map((app) =>
-        serializeCertificateApplicant(app, service, getVisibleFormFieldsForApplicant(app))
-      );
+      mappedApplicants = normalizedApplicants.map((app) => {
+        const { sanitizedApplicant, visibleFields } = prepareApplicantForSerialization(app);
+        return serializeCertificateApplicant(sanitizedApplicant, service, visibleFields);
+      });
     } catch (serializationErr: unknown) {
       const serializationMsg =
         serializationErr instanceof Error

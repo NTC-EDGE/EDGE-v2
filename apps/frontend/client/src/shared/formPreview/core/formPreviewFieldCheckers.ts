@@ -150,7 +150,11 @@ export const isApplicantParticularField = (labelOrId: string): boolean => {
     lower.includes('email') ||
     lower.includes('contact') ||
     lower.includes('phone') ||
-    lower.includes('mobile') ||
+    lower === 'mobile' ||
+    lower.includes('mobile number') ||
+    lower.includes('mobile no') ||
+    lower.includes('mobile phone') ||
+    lower.includes('mobilenumber') ||
     lower.includes('cellphone') ||
     lower.includes('telephone') ||
     lower.includes('nationality') ||

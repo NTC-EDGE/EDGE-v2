@@ -121,7 +121,7 @@ export function ApplicantDetailsReviewCard({
   const rawCompanyName = activeApplicant?.companyName && activeApplicant.companyName.trim().length > 0
     ? activeApplicant.companyName.trim()
     : null;
-  const showFilingEntity = isCompany || Boolean(rawCompanyName);
+  const showFilingEntity = isCompany;
 
   // Company / Filing Entity & Submitter fields - shown for company applications or liaison filings with a sponsoring company
   const companyName = showFilingEntity ? rawCompanyName : null;

@@ -114,6 +114,19 @@ export function ClientBillingNoticeCard({
 
   const lineItems = getEffectiveLineItems(app);
   const totalAmount = getEffectiveTotalAmount(app);
+
+  // Also hide if no backend SOA/OP/OR record or assessed amount exists (e.g. zero-fee services or unassessed records)
+  const hasBackendSoaRecord = Boolean(
+    (typeof app.soaNumber === 'string' && app.soaNumber.trim().length > 0) ||
+    (app.soa && typeof app.soa.soaNumber === 'string' && app.soa.soaNumber.trim().length > 0) ||
+    hasOp ||
+    hasOr ||
+    lineItems.length > 0 ||
+    totalAmount > 0
+  );
+  if (!hasBackendSoaRecord) {
+    return null;
+  }
   const refNum = app.referenceNumber || (app.id ? app.id.slice(0, 8).toUpperCase() : 'NTC-REF');
   const soaNumber = app.soaNumber || `SOA-${refNum}`;
   const dueDateFormatted = app.dueDate
