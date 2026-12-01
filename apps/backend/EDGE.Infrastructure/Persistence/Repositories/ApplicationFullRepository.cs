@@ -2147,7 +2147,7 @@ public class ApplicationFullRepository : IApplicationFullRepository
             .Include(tm => tm.User)
             .Include(tm => tm.Tenant)
                 .ThenInclude(t => t.Region)
-            .Where(tm => !tm.IsDeleted && tm.User != null && !tm.User.IsDeleted);
+            .Where(tm => !tm.IsDeleted && !tm.IsVacant && tm.UserId != null && tm.User != null && !tm.User.IsDeleted);
 
         if (tenantId.HasValue && tenantId.Value != Guid.Empty)
         {
@@ -2169,7 +2169,7 @@ public class ApplicationFullRepository : IApplicationFullRepository
                 .Include(tm => tm.User)
                 .Include(tm => tm.Tenant)
                     .ThenInclude(t => t.Region)
-                .Where(tm => !tm.IsDeleted && tm.User != null && !tm.User.IsDeleted && tm.TenantId == EDGE.Domain.Constants.SeedConstants.DefaultTenantId)
+                .Where(tm => !tm.IsDeleted && !tm.IsVacant && tm.UserId != null && tm.User != null && !tm.User.IsDeleted && tm.TenantId == EDGE.Domain.Constants.SeedConstants.DefaultTenantId)
                 .ToListAsync(cancellationToken);
         }
 

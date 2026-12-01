@@ -23,7 +23,7 @@ public class GetMembersByTenantQueryHandler : IRequestHandler<GetMembersByTenant
             throw new KeyNotFoundException($"Tenant with ID '{request.TenantId}' was not found.");
         }
 
-        var members = await _memberRepository.GetMembersByTenantAsync(request.TenantId, cancellationToken);
+        var members = await _memberRepository.GetMembersByTenantAsync(request.TenantId, request.IncludeVacant, cancellationToken);
 
         return members.Select(m => new TenantMemberDto
         {
@@ -48,6 +48,13 @@ public class GetMembersByTenantQueryHandler : IRequestHandler<GetMembersByTenant
             Division = m.Division,
             Position = m.Position,
             Designation = m.Designation,
+            IsVacant = m.IsVacant,
+            VacatedAt = m.VacatedAt,
+            VacatedReason = m.VacatedReason,
+            VacatedRemarks = m.VacatedRemarks,
+            PreviousOccupantUserId = m.PreviousOccupantUserId,
+            PreviousOccupantName = m.PreviousOccupantName,
+            PreviousOccupantEmail = m.PreviousOccupantEmail,
             Permissions = m.Role?.RolePermissions?.Select(rp => rp.PermissionKey).ToList() ?? [],
             IsDeleted = m.IsDeleted,
             CreatedAt = m.CreatedAt,

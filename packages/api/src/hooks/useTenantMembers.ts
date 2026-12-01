@@ -23,6 +23,11 @@ export interface TenantMemberDto {
   division: string;
   position: string;
   designation?: string | null;
+  isVacant?: boolean;
+  vacatedAt?: string | null;
+  vacatedReason?: string | null;
+  vacatedRemarks?: string | null;
+  previousOccupantName?: string | null;
   permissions?: string[];
   isDeleted: boolean;
   createdAt: string;

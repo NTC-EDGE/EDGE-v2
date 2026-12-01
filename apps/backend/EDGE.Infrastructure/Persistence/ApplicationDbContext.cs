@@ -151,6 +151,11 @@ public class ApplicationDbContext : DbContext, IUnitOfWork
             entity.Property(e => e.Division).IsRequired().HasMaxLength(100);
             entity.Property(e => e.Position).IsRequired().HasMaxLength(100);
             entity.Property(e => e.Designation).HasMaxLength(100);
+            entity.Property(e => e.IsVacant).HasDefaultValue(false);
+            entity.Property(e => e.VacatedReason).HasMaxLength(100);
+            entity.Property(e => e.VacatedRemarks).HasMaxLength(500);
+            entity.Property(e => e.PreviousOccupantName).HasMaxLength(200);
+            entity.Property(e => e.PreviousOccupantEmail).HasMaxLength(200);
 
             entity.HasOne(e => e.Tenant)
                   .WithMany(t => t.Members)
@@ -160,6 +165,7 @@ public class ApplicationDbContext : DbContext, IUnitOfWork
             entity.HasOne(e => e.User)
                   .WithMany(u => u.TenantMemberships)
                   .HasForeignKey(e => e.UserId)
+                  .IsRequired(false)
                   .OnDelete(DeleteBehavior.Cascade);
 
             entity.HasOne(e => e.Role)
@@ -172,9 +178,12 @@ public class ApplicationDbContext : DbContext, IUnitOfWork
                   .HasForeignKey(e => e.FieldOfficeId)
                   .OnDelete(DeleteBehavior.SetNull);
 
-            entity.HasIndex(e => new { e.TenantId, e.UserId }).IsUnique();
+            entity.HasIndex(e => new { e.TenantId, e.UserId })
+                  .IsUnique()
+                  .HasFilter("\"UserId\" IS NOT NULL AND \"IsDeleted\" = false");
             entity.HasIndex(e => new { e.TenantId, e.RoleId });
             entity.HasIndex(e => new { e.TenantId, e.FieldOfficeId });
+            entity.HasIndex(e => new { e.TenantId, e.IsVacant });
         });
 
         // Role Configuration

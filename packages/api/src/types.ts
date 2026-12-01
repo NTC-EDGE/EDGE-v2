@@ -269,11 +269,13 @@ export interface TenantMember {
   id: string;
   tenantId: string;
   tenantName: string;
-  userId: string;
+  userId: string | null;
   userEmail: string;
   userFirstName: string;
   userLastName: string;
   roleId: string;
+  roleKey?: string;
+  roleName?: string;
   fieldOfficeId?: string | null;
   fieldOfficeName?: string | null;
   jobTitle?: string | null;
@@ -281,11 +283,61 @@ export interface TenantMember {
   division: string;
   position: string;
   designation?: string | null;
+  isVacant?: boolean;
+  vacatedAt?: string | null;
+  vacatedReason?: string | null;
+  vacatedRemarks?: string | null;
+  previousOccupantUserId?: string | null;
+  previousOccupantName?: string | null;
+  previousOccupantEmail?: string | null;
   isDeleted?: boolean;
   createdAt?: string;
   createdBy?: string | null;
   lastModifiedAt?: string | null;
   lastModifiedBy?: string | null;
+}
+
+export interface VacateTenantMemberPositionCommand {
+  tenantId: string;
+  memberId: string;
+  reason: string;
+  remarks?: string | null;
+  clearMatchingRegionalSignatory?: boolean;
+  reassignInTenant?: boolean;
+  targetVacantMemberId?: string | null;
+  newRoleId?: string | null;
+  newFieldOfficeId?: string | null;
+  newJobTitle?: string | null;
+  newLevel?: string | null;
+  newDivision?: string | null;
+  newPosition?: string | null;
+  newDesignation?: string | null;
+}
+
+export interface VacatePositionResultDto {
+  vacatedPosition: TenantMember;
+  reassignedPosition?: TenantMember | null;
+  clearedSignatorySlots?: string[];
+}
+
+export interface FillVacantPositionCommand {
+  tenantId: string;
+  memberId: string;
+  userId: string;
+  vacatePreviousSeatIfInSameTenant?: boolean;
+  previousSeatVacateReason?: string | null;
+  roleId?: string | null;
+  fieldOfficeId?: string | null;
+  jobTitle?: string | null;
+  level?: string | null;
+  division?: string | null;
+  position?: string | null;
+  designation?: string | null;
+}
+
+export interface FillVacantPositionResultDto {
+  filledPosition: TenantMember;
+  vacatedPreviousPosition?: TenantMember | null;
 }
 
 export interface AssignUserToTenantCommand {

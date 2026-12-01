@@ -39,7 +39,10 @@ public class GetTenantByIdQueryHandler : IRequestHandler<GetTenantByIdQuery, Ten
 
         var members = await _tenantMemberRepository.GetMembersByTenantAsync(t.Id, cancellationToken);
         var tenantMembersTotal = members.Count;
-        var memberUserIds = members.Select(m => m.UserId).ToHashSet();
+        var memberUserIds = members
+            .Where(m => m.UserId.HasValue)
+            .Select(m => m.UserId!.Value)
+            .ToHashSet();
 
         var offices = await _fieldOfficeRepository.GetByTenantIdAsync(t.Id, cancellationToken);
         var fieldOfficesCount = offices.Count;

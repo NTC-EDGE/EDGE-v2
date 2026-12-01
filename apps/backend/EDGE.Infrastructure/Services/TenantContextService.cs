@@ -163,7 +163,7 @@ public class TenantContextService : ITenantContextService
         var isAdmin = await (
             from tm in _dbContext.TenantMembers
             join r in _dbContext.Roles on tm.RoleId equals r.Id
-            where tm.UserId == user.Id && !tm.IsDeleted && !r.IsDeleted
+            where tm.UserId == user.Id && !tm.IsDeleted && !tm.IsVacant && !r.IsDeleted
             select r.Key
         ).ToListAsync(cancellationToken);
 
@@ -176,7 +176,7 @@ public class TenantContextService : ITenantContextService
         // Verify that the user has an active membership in the target tenant
         var isMember = await _dbContext.TenantMembers
             .AsNoTracking()
-            .AnyAsync(m => m.TenantId == tenantId && m.UserId == user.Id && !m.IsDeleted && m.Tenant.IsActive, cancellationToken);
+            .AnyAsync(m => m.TenantId == tenantId && m.UserId == user.Id && !m.IsDeleted && !m.IsVacant && m.Tenant.IsActive, cancellationToken);
 
         _membershipCache[tenantId] = isMember;
         return isMember;
@@ -230,7 +230,7 @@ public class TenantContextService : ITenantContextService
 
         _cachedActiveTenantIds = await _dbContext.TenantMembers
             .AsNoTracking()
-            .Where(m => m.UserId == user.Id && !m.IsDeleted && m.Tenant.IsActive)
+            .Where(m => m.UserId == user.Id && !m.IsDeleted && !m.IsVacant && m.Tenant.IsActive)
             .Select(m => m.TenantId)
             .Distinct()
             .ToListAsync(cancellationToken);

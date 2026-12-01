@@ -181,7 +181,7 @@ public class UserAuthorizationService : IUserAuthorizationService
             var memberships = await (
                 from tm in _dbContext.TenantMembers
                 join r in _dbContext.Roles on tm.RoleId equals r.Id
-                where tm.UserId == user.Id && !tm.IsDeleted && !r.IsDeleted
+                where tm.UserId == user.Id && !tm.IsDeleted && !tm.IsVacant && !r.IsDeleted
                 select r.Key
             ).ToListAsync(cancellationToken);
 
@@ -191,7 +191,7 @@ public class UserAuthorizationService : IUserAuthorizationService
         var memberRoles = await (
             from tm in _dbContext.TenantMembers
             join r in _dbContext.Roles on tm.RoleId equals r.Id
-            where tm.UserId == user.Id && tm.TenantId == tenantId.Value && !tm.IsDeleted && !r.IsDeleted
+            where tm.UserId == user.Id && tm.TenantId == tenantId.Value && !tm.IsDeleted && !tm.IsVacant && !r.IsDeleted
             select r.Key
         ).ToListAsync(cancellationToken);
 
@@ -225,7 +225,7 @@ public class UserAuthorizationService : IUserAuthorizationService
         return await (
             from tm in _dbContext.TenantMembers
             join r in _dbContext.Roles on tm.RoleId equals r.Id
-            where tm.UserId == user.Id && !tm.IsDeleted && !r.IsDeleted
+            where tm.UserId == user.Id && !tm.IsDeleted && !tm.IsVacant && !r.IsDeleted
             where r.Key.ToLower() != "client"
             select tm.Id
         ).AnyAsync(cancellationToken);
@@ -262,7 +262,7 @@ public class UserAuthorizationService : IUserAuthorizationService
         return await (
             from tm in _dbContext.TenantMembers
             join rp in _dbContext.RolePermissions on tm.RoleId equals rp.RoleId
-            where tm.UserId == user.Id && !tm.IsDeleted
+            where tm.UserId == user.Id && !tm.IsDeleted && !tm.IsVacant
             where rp.PermissionKey == Permissions.SubmitApplication
             select rp.Id
         ).AnyAsync(cancellationToken);
@@ -360,7 +360,7 @@ public class UserAuthorizationService : IUserAuthorizationService
             var memberRoleKeys = await (
                 from tm in _dbContext.TenantMembers
                 join r in _dbContext.Roles on tm.RoleId equals r.Id
-                where tm.UserId == user.Id && !tm.IsDeleted && !r.IsDeleted
+                where tm.UserId == user.Id && !tm.IsDeleted && !tm.IsVacant && !r.IsDeleted
                 select r.Key
             ).ToListAsync(cancellationToken);
 
@@ -376,7 +376,7 @@ public class UserAuthorizationService : IUserAuthorizationService
             {
                 var query = from tm in _dbContext.Set<TenantMember>()
                             join rp in _dbContext.Set<RolePermission>() on tm.RoleId equals rp.RoleId
-                            where tm.UserId == user.Id && tm.TenantId == tenantId.Value && !tm.IsDeleted
+                            where tm.UserId == user.Id && tm.TenantId == tenantId.Value && !tm.IsDeleted && !tm.IsVacant
                             select rp.PermissionKey;
                 dbPermissions = await query.Distinct().ToListAsync(cancellationToken);
             }
@@ -386,7 +386,7 @@ public class UserAuthorizationService : IUserAuthorizationService
                 // Fallback: if no active tenant specified in request context, load permissions across all active memberships
                 var query = from tm in _dbContext.Set<TenantMember>()
                             join rp in _dbContext.Set<RolePermission>() on tm.RoleId equals rp.RoleId
-                            where tm.UserId == user.Id && !tm.IsDeleted
+                            where tm.UserId == user.Id && !tm.IsDeleted && !tm.IsVacant
                             select rp.PermissionKey;
                 dbPermissions = await query.Distinct().ToListAsync(cancellationToken);
             }
