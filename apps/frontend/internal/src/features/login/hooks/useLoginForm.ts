@@ -1,15 +1,20 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Platform } from "react-native";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useSSO, useSignIn } from "@clerk/expo";
+import { useSSO, useSignIn, useClerk } from "@clerk/expo";
 import { isGoogleSsoEnabled, safeAsync } from "@edge/api";
 import { useAuthContext } from "../../auth/context/AuthContext";
 import { loginSchema, LoginFormData } from "../schemas/authSchemas";
 
+function isRecordObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
 export function useLoginForm() {
   const { loginWithClerk } = useAuthContext();
   const { signIn } = useSignIn();
+  const clerk = useClerk();
   const { startSSOFlow } = useSSO();
   const showGoogleSso = isGoogleSsoEnabled({
     clerkPublishableKey: process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY,
@@ -18,6 +23,76 @@ export function useLoginForm() {
 
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isGoogleSubmitting, setIsGoogleSubmitting] = useState(false);
+  const hasProcessedTicketRef = useRef(false);
+
+  // Automatically consume Clerk Email Invitation ticket (?__clerk_ticket=...) on Web
+  useEffect(() => {
+    if (Platform.OS !== "web" || typeof window === "undefined") {
+      return;
+    }
+    if (hasProcessedTicketRef.current || signIn === null || signIn === undefined) {
+      return;
+    }
+
+    const params = new URLSearchParams(window.location.search);
+    const ticket = params.get("__clerk_ticket");
+    if (ticket === null || ticket.trim().length === 0) {
+      return;
+    }
+
+    const createFn = isRecordObject(signIn) ? Reflect.get(signIn, "create") : undefined;
+    if (typeof createFn !== "function") {
+      return;
+    }
+
+    hasProcessedTicketRef.current = true;
+
+    const exchangeTicket = async () => {
+      const [res, err] = await safeAsync(async () => {
+        const created: unknown = await Reflect.apply(createFn, signIn, [
+          { strategy: "ticket", ticket: ticket.trim() },
+        ]);
+
+        if (isRecordObject(created)) {
+          const status = Reflect.get(created, "status");
+          const createdSessionId = Reflect.get(created, "createdSessionId");
+          const finalizeFn = Reflect.get(signIn, "finalize");
+          const setActiveFn = isRecordObject(clerk) ? Reflect.get(clerk, "setActive") : undefined;
+
+          if (status === "complete") {
+            if (typeof finalizeFn === "function") {
+              await Reflect.apply(finalizeFn, signIn, []);
+            } else if (
+              typeof createdSessionId === "string" &&
+              createdSessionId.length > 0 &&
+              typeof setActiveFn === "function"
+            ) {
+              await Reflect.apply(setActiveFn, clerk, [{ session: createdSessionId }]);
+            }
+          }
+        }
+
+        // Remove ticket parameters from address bar once processed
+        params.delete("__clerk_ticket");
+        params.delete("__clerk_status");
+        const remaining = params.toString();
+        const cleanedUrl =
+          remaining.length > 0
+            ? `${window.location.pathname}?${remaining}`
+            : window.location.pathname;
+        window.history.replaceState(null, "", cleanedUrl);
+        return true;
+      });
+
+      if (err !== null || res === null) {
+        setToastMessage(
+          "Your invitation link has expired or was already used. Sign in with your email and password or use Forgot Password to set a new password."
+        );
+      }
+    };
+
+    void exchangeTicket();
+  }, [signIn, clerk]);
 
   const form = useForm<LoginFormData>({
     resolver: zodResolver(loginSchema),

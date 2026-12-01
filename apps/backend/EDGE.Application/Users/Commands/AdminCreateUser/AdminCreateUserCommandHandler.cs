@@ -20,6 +20,7 @@ public class AdminCreateUserCommandHandler : IRequestHandler<AdminCreateUserComm
     private readonly IRoleRepository _roleRepository;
     private readonly ITenantRepository _tenantRepository;
     private readonly IFieldOfficeRepository? _fieldOfficeRepository;
+    private readonly ISystemConfigRepository? _systemConfigRepository;
     private readonly ITenantContextService _tenantContextService;
     private readonly ICurrentUserService _currentUserService;
     private readonly IUserAuthorizationService _userAuthorizationService;
@@ -37,7 +38,8 @@ public class AdminCreateUserCommandHandler : IRequestHandler<AdminCreateUserComm
         IUserAuthorizationService userAuthorizationService,
         IUnitOfWork unitOfWork,
         ILogger<AdminCreateUserCommandHandler> logger,
-        IFieldOfficeRepository? fieldOfficeRepository = null)
+        IFieldOfficeRepository? fieldOfficeRepository = null,
+        ISystemConfigRepository? systemConfigRepository = null)
     {
         _clerkUserService = clerkUserService;
         _userRepository = userRepository;
@@ -50,6 +52,7 @@ public class AdminCreateUserCommandHandler : IRequestHandler<AdminCreateUserComm
         _unitOfWork = unitOfWork;
         _logger = logger;
         _fieldOfficeRepository = fieldOfficeRepository;
+        _systemConfigRepository = systemConfigRepository;
     }
 
     public async Task<AdminCreateUserResultDto> Handle(AdminCreateUserCommand request, CancellationToken cancellationToken)
@@ -140,9 +143,18 @@ public class AdminCreateUserCommandHandler : IRequestHandler<AdminCreateUserComm
         }
 
         // 5. Dispatch Clerk Email Invitation (if enabled)
-        var redirectUrl = !string.IsNullOrWhiteSpace(request.RedirectUrl)
-            ? request.RedirectUrl
-            : "http://localhost:8081";
+        string? configuredInternalPortalUrl = null;
+        if (request.SendInvitation && string.IsNullOrWhiteSpace(request.RedirectUrl) && _systemConfigRepository != null)
+        {
+            var internalUrlConfig = await _systemConfigRepository.GetByKeyAsync("INTERNAL_PORTAL_BASE_URL", cancellationToken);
+            configuredInternalPortalUrl = internalUrlConfig?.Value;
+        }
+
+        var redirectUrl = InvitationRedirectUrlResolver.ResolveRedirectUrl(
+            request.RedirectUrl,
+            request.RequestOrigin,
+            configuredInternalPortalUrl,
+            request.IsSuperAdmin);
         var invitationSent = false;
 
         if (request.SendInvitation)
@@ -346,6 +358,7 @@ public class AdminCreateUserCommandHandler : IRequestHandler<AdminCreateUserComm
             Designation = request.Designation,
             IsSuperAdmin = user.IsSuperAdmin,
             InvitationSent = invitationSent,
+            ResolvedRedirectUrl = invitationSent ? redirectUrl : null,
             CreatedAt = user.CreatedAt
         };
     }

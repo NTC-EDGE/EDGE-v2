@@ -38,6 +38,7 @@ import {
   User,
   VacateTenantMemberPositionCommand,
   FillVacantPositionCommand,
+  usePublicSystemConfig,
 } from "@edge/api";
 import { useTenantMemberService } from "@/services/tenantMemberService";
 import { useFieldOfficeService } from "@/services/fieldOfficeService";
@@ -69,6 +70,47 @@ interface NewEmployeeFormData {
   designation: string;
   provisioningMethod: "email" | "manual";
   password: string;
+  redirectUrl: string;
+}
+
+function isLocalhostUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.toLowerCase();
+    return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "0.0.0.0";
+  } catch {
+    return false;
+  }
+}
+
+function computeDefaultInvitationRedirectUrl(configuredInternalBaseUrl: string | undefined): string {
+  const currentOrigin =
+    typeof window !== "undefined" && typeof window.location?.origin === "string"
+      ? window.location.origin
+      : "";
+  const envInternalUrl = (process.env.NEXT_PUBLIC_INTERNAL_APP_URL ?? "").trim();
+  const candidateInternal =
+    envInternalUrl.length > 0 ? envInternalUrl : (configuredInternalBaseUrl ?? "").trim();
+
+  if (candidateInternal.length > 0) {
+    try {
+      const parsed = new URL(candidateInternal);
+      const isHttp = parsed.protocol === "http:" || parsed.protocol === "https:";
+      const candidateIsLocal = isLocalhostUrl(candidateInternal);
+      const currentIsNonLocal = currentOrigin.length > 0 && !isLocalhostUrl(currentOrigin);
+
+      if (isHttp && (!candidateIsLocal || !currentIsNonLocal)) {
+        const cleanBase = candidateInternal.replace(/\/+$/, "");
+        return parsed.pathname === "/" || parsed.pathname === ""
+          ? `${cleanBase}/internal/login`
+          : cleanBase;
+      }
+    } catch {
+      // Fall through to currentOrigin
+    }
+  }
+
+  return currentOrigin.length > 0 ? `${currentOrigin.replace(/\/+$/, "")}/sign-in` : "";
 }
 
 function isRecord(val: unknown): val is Record<string, unknown> {
@@ -109,6 +151,12 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
   const { useFieldOffices } = useFieldOfficeService();
   const { useRoles } = useRoleService();
   const { useUsers, createUser } = useUserService();
+  const { config: publicSystemConfig } = usePublicSystemConfig({ revalidateOnFocus: false });
+
+  const defaultInvitationRedirectUrl = useMemo(
+    () => computeDefaultInvitationRedirectUrl(publicSystemConfig.internalPortalBaseUrl),
+    [publicSystemConfig.internalPortalBaseUrl]
+  );
 
   const [isAddEmployeeOpen, setIsAddEmployeeOpen] = useState(false);
   const [addMode, setAddMode] = useState<"create" | "assign">("create");
@@ -162,6 +210,7 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
     designation: "",
     provisioningMethod: "email",
     password: "",
+    redirectUrl: "",
   });
 
   // Form state for assigning an existing user or editing an existing member
@@ -301,6 +350,7 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
       designation: "",
       provisioningMethod: "email",
       password: "",
+      redirectUrl: defaultInvitationRedirectUrl,
     });
 
     setMemberFormData({
@@ -396,6 +446,9 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
           designation: newEmployeeData.designation.trim() || undefined,
           sendInvitation: isEmailInvitation,
           password: manualPassword,
+          redirectUrl: isEmailInvitation
+            ? (newEmployeeData.redirectUrl.trim() || defaultInvitationRedirectUrl || undefined)
+            : undefined,
         });
 
         await mutateMembers();
@@ -1046,6 +1099,24 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
                       </p>
                     </div>
                   </div>
+
+                  {newEmployeeData.provisioningMethod === "email" && (
+                    <div className="space-y-1 pt-1">
+                      <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center justify-between">
+                        <span>Invitation Redirect URL</span>
+                        <span className="text-[10px] font-normal text-slate-500 dark:text-slate-400">
+                          Destination when invitee clicks Accept Invitation
+                        </span>
+                      </label>
+                      <input
+                        type="url"
+                        placeholder={defaultInvitationRedirectUrl || "https://portal.ntc.gov.ph/internal/login"}
+                        value={newEmployeeData.redirectUrl}
+                        onChange={(e) => setNewEmployeeData({ ...newEmployeeData, redirectUrl: e.target.value })}
+                        className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 font-mono"
+                      />
+                    </div>
+                  )}
 
                   {newEmployeeData.provisioningMethod === "manual" && (
                     <div className="space-y-1 pt-1">

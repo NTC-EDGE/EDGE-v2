@@ -70,5 +70,13 @@ public class AdminCreateUserCommandValidator : AbstractValidator<AdminCreateUser
             RuleFor(x => x.Designation)
                 .MaximumLength(150).WithMessage("Designation must not exceed 150 characters.");
         });
+
+        When(x => !string.IsNullOrWhiteSpace(x.RedirectUrl), () =>
+        {
+            RuleFor(x => x.RedirectUrl)
+                .MaximumLength(500).WithMessage("Redirect URL must not exceed 500 characters.")
+                .Must(InvitationRedirectUrlResolver.IsValidHttpUrl)
+                .WithMessage("Redirect URL must be a valid absolute http:// or https:// URL.");
+        });
     }
 }

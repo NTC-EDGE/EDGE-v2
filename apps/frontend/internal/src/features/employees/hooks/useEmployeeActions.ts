@@ -116,9 +116,12 @@ export function useEmployeeActions({
           r.key.toLowerCase() === selectedRoleName.toLowerCase()
       );
       const roleKey = matchedRole?.key || selectedRoleName.toLowerCase().replace(/\s+/g, '-');
-      const redirectUrl = typeof window !== 'undefined' && window.location?.origin
-        ? window.location.origin
-        : 'http://localhost:8081';
+      const redirectUrl =
+        typeof window !== 'undefined' &&
+        typeof window.location?.origin === 'string' &&
+        window.location.origin.length > 0
+          ? `${window.location.origin.replace(/\/+$/, '')}/internal/login`
+          : undefined;
 
       const isEmailInvitation = data.provisioningMethod !== 'manual';
       const manualPassword = data.password && data.password.trim().length > 0 ? data.password.trim() : undefined;

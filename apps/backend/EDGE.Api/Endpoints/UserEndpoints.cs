@@ -461,10 +461,16 @@ public static class UserEndpoints
     [HasPermission(Permissions.ManageUsers)]
     public static async Task<IResult> CreateUser(
         AdminCreateUserCommand command,
+        HttpContext httpContext,
         IValidator<AdminCreateUserCommand> validator,
         IMediator mediator)
     {
-        var validationResult = await validator.ValidateAsync(command);
+        var requestOrigin = ResolveRequestOrigin(httpContext);
+        var enrichedCommand = string.IsNullOrWhiteSpace(command.RequestOrigin)
+            ? command with { RequestOrigin = requestOrigin }
+            : command;
+
+        var validationResult = await validator.ValidateAsync(enrichedCommand);
         if (!validationResult.IsValid)
         {
             return Results.ValidationProblem(validationResult.ToDictionary());
@@ -472,7 +478,7 @@ public static class UserEndpoints
 
         try
         {
-            var result = await mediator.Send(command);
+            var result = await mediator.Send(enrichedCommand);
             return Results.Created($"/api/v2/users/{result.Id}", result);
         }
         catch (UnauthorizedAccessException ex)
@@ -483,6 +489,38 @@ public static class UserEndpoints
         {
             return Results.BadRequest(new { message = ex.Message });
         }
+    }
+
+    private static string? ResolveRequestOrigin(HttpContext httpContext)
+    {
+        var originHeader = httpContext.Request.Headers.Origin.ToString();
+        var normalizedOrigin = InvitationRedirectUrlResolver.NormalizeOrigin(originHeader);
+        if (normalizedOrigin != null)
+        {
+            return normalizedOrigin;
+        }
+
+        var refererHeader = httpContext.Request.Headers.Referer.ToString();
+        var normalizedReferer = InvitationRedirectUrlResolver.NormalizeOrigin(refererHeader);
+        if (normalizedReferer != null)
+        {
+            return normalizedReferer;
+        }
+
+        var forwardedHost = httpContext.Request.Headers["X-Forwarded-Host"].ToString().Split(',')[0].Trim();
+        var forwardedProto = httpContext.Request.Headers["X-Forwarded-Proto"].ToString().Split(',')[0].Trim();
+        if (!string.IsNullOrWhiteSpace(forwardedHost))
+        {
+            var scheme = string.IsNullOrWhiteSpace(forwardedProto) ? httpContext.Request.Scheme : forwardedProto;
+            return InvitationRedirectUrlResolver.NormalizeOrigin($"{scheme}://{forwardedHost}");
+        }
+
+        if (httpContext.Request.Host.HasValue)
+        {
+            return InvitationRedirectUrlResolver.NormalizeOrigin($"{httpContext.Request.Scheme}://{httpContext.Request.Host.Value}");
+        }
+
+        return null;
     }
 
     [HasPermission(Permissions.ManageUsers)]

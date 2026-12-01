@@ -2,8 +2,19 @@
 
 import React from "react";
 import { useClerk, useAuth, useUser } from "@clerk/nextjs";
+import { usePublicSystemConfig } from "@edge/api";
 import { ShieldAlert, LogOut, ExternalLink, Loader2 } from "lucide-react";
 import { useAdminScope } from "@/lib/admin-scope-context";
+
+function isLocalhostAddress(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.toLowerCase();
+    return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "0.0.0.0";
+  } catch {
+    return false;
+  }
+}
 
 interface AdminAuthGuardProps {
   children: React.ReactNode;
@@ -14,8 +25,22 @@ export function AdminAuthGuard({ children }: AdminAuthGuardProps) {
   const { isLoaded: isAuthLoaded, isSignedIn } = useAuth();
   const { user } = useUser();
   const { currentUser, isLoadingUser, isSuperAdmin } = useAdminScope();
+  const { config: publicConfig } = usePublicSystemConfig({ revalidateOnFocus: false });
 
-  const internalAppUrl = process.env.NEXT_PUBLIC_INTERNAL_APP_URL ?? "http://localhost:8081";
+  const envInternalUrl = (process.env.NEXT_PUBLIC_INTERNAL_APP_URL ?? "").trim();
+  const configuredInternalUrl = (publicConfig.internalPortalBaseUrl ?? "").trim();
+  const currentOrigin =
+    typeof window !== "undefined" && typeof window.location?.origin === "string"
+      ? window.location.origin
+      : "";
+  const currentIsNonLocal = currentOrigin.length > 0 && !isLocalhostAddress(currentOrigin);
+
+  const internalAppUrl =
+    envInternalUrl.length > 0
+      ? envInternalUrl
+      : configuredInternalUrl.length > 0 && (!isLocalhostAddress(configuredInternalUrl) || !currentIsNonLocal)
+        ? configuredInternalUrl
+        : "/";
 
   // 1. Loading State
   if (!isAuthLoaded || isLoadingUser) {
