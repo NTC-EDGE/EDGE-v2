@@ -25,6 +25,17 @@ import {
 } from "../../login/components/MfaOtpVerificationModal";
 
 const SELECTED_REGION_STORAGE_KEY = "ntc_edge_selected_region_code";
+const ACTIVE_ROLE_STORAGE_KEY = "edge_internal_active_role";
+
+function clearStoredActiveRole(): void {
+  try {
+    if (Platform.OS === "web" && typeof window !== "undefined" && window.localStorage) {
+      window.localStorage.removeItem(ACTIVE_ROLE_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage delete errors
+  }
+}
 
 async function getStoredRegionCode(): Promise<string | null> {
   try {
@@ -81,6 +92,7 @@ export interface UserProfile {
   tenantName?: string;
   roles?: string[];
   permissions?: string[];
+  isSuperAdmin?: boolean;
 }
 
 interface AuthContextType {
@@ -155,6 +167,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     tenantName?: string;
     roles?: string[];
     permissions?: string[];
+    isSuperAdmin?: boolean;
   }>({});
 
   // Clerk custom flow hooks (Clerk Expo SDK v3)
@@ -237,6 +250,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     clearTokenState();
     await removeStoredRegionCode();
+    clearStoredActiveRole();
     setIsMembershipVerified(false);
     setSelectedRegionState(undefined);
     setMfaFactors(null);
@@ -397,6 +411,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             tenantName: verifiedClaims.tenantName,
             roles: verifiedClaims.assignedRoles,
             permissions: verifiedClaims.effectivePermissions,
+            isSuperAdmin: verifiedClaims.isSuperAdmin === true,
           });
           await setStoredRegionCode(confirmedRegionCode);
           setSelectedRegionState(confirmedRegionCode);
@@ -408,6 +423,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setTenantId(null);
           setAuthToken(null);
           await removeStoredRegionCode();
+          clearStoredActiveRole();
           setIsMembershipVerified(false);
           setSelectedRegionState(undefined);
           setBackendStaffClaims({});
@@ -622,6 +638,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         tenantName: verifiedClaims.tenantName,
         roles: verifiedClaims.assignedRoles,
         permissions: verifiedClaims.effectivePermissions,
+        isSuperAdmin: verifiedClaims.isSuperAdmin === true,
       });
 
       await setStoredRegionCode(selectedRegionCode);
@@ -737,6 +754,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       tenantName: backendStaffClaims.tenantName,
       roles: backendStaffClaims.roles,
       permissions: backendStaffClaims.permissions,
+      isSuperAdmin: backendStaffClaims.isSuperAdmin === true,
     };
   }
 

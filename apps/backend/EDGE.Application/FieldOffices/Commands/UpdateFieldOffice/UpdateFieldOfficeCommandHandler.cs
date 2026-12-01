@@ -42,6 +42,14 @@ public class UpdateFieldOfficeCommandHandler : IRequestHandler<UpdateFieldOffice
             return null;
         }
 
+        if (_tenantContextService != null)
+        {
+            await _tenantContextService.EnsureUserActiveMemberAsync(
+                fieldOffice.TenantId,
+                "You are only authorized to update field offices belonging to your own regional tenant.",
+                cancellationToken);
+        }
+
         if (!string.IsNullOrWhiteSpace(request.Name)) fieldOffice.Name = request.Name.Trim();
         if (!string.IsNullOrWhiteSpace(request.Code)) fieldOffice.Code = request.Code.Trim().ToUpper();
         if (request.Category.HasValue) fieldOffice.Category = request.Category.Value;

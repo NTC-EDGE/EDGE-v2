@@ -107,24 +107,50 @@ public class AdminCreateUserCommandHandler : IRequestHandler<AdminCreateUserComm
             "You are only authorized to create and assign users for your own regional tenant.",
             cancellationToken);
 
-        // 3. Resolve Role
-        var role = await _roleRepository.GetByKeyAsync(normalizedRoleKey, cancellationToken);
+        // 3. Resolve Role (prefer exact RoleId, then tenant-scoped RoleKey/Name, then standard role)
+        Role? role = null;
+        if (request.RoleId.HasValue && request.RoleId.Value != Guid.Empty)
+        {
+            role = await _roleRepository.GetByIdAsync(request.RoleId.Value, cancellationToken);
+            if (role == null || (role.TenantId.HasValue && role.TenantId.Value != targetTenantId))
+            {
+                throw new InvalidOperationException($"Specified role ID '{request.RoleId.Value}' was not found or is not valid for this regional tenant.");
+            }
+        }
+
         if (role == null)
         {
-            var tenantRoles = await _roleRepository.GetAllByTenantAsync(targetTenantId, cancellationToken);
-            role = tenantRoles.FirstOrDefault(r => r.Key.Equals(normalizedRoleKey, StringComparison.OrdinalIgnoreCase) ||
-                                                   r.Name.Equals(normalizedRoleKey, StringComparison.OrdinalIgnoreCase));
+            var tenantAndStandardRoles = (await _roleRepository.GetAllByTenantAsync(targetTenantId, cancellationToken))?.ToList() ?? [];
+            var normalizedUnderscore = normalizedRoleKey.Replace('-', '_').Replace(' ', '_');
+
+            bool MatchesRole(Role r) =>
+                r.Key.Equals(normalizedRoleKey, StringComparison.OrdinalIgnoreCase) ||
+                r.Key.Equals(normalizedUnderscore, StringComparison.OrdinalIgnoreCase) ||
+                r.Name.Equals(normalizedRoleKey, StringComparison.OrdinalIgnoreCase) ||
+                r.Name.Replace(' ', '_').Equals(normalizedUnderscore, StringComparison.OrdinalIgnoreCase);
+
+            // Prefer tenant-specific custom role matching this tenant before falling back to standard global roles
+            role = tenantAndStandardRoles.FirstOrDefault(r => r.TenantId == targetTenantId && MatchesRole(r))
+                   ?? tenantAndStandardRoles.FirstOrDefault(r => r.TenantId == null && MatchesRole(r));
+
             if (role == null)
             {
-                var allRoles = await _roleRepository.GetAllAsync(cancellationToken);
-                role = allRoles.FirstOrDefault(r => r.Key.Equals(normalizedRoleKey, StringComparison.OrdinalIgnoreCase) ||
-                                                   r.Name.Equals(normalizedRoleKey, StringComparison.OrdinalIgnoreCase));
+                var globalByKey = await _roleRepository.GetByKeyAsync(normalizedRoleKey, cancellationToken);
+                if (globalByKey != null && (!globalByKey.TenantId.HasValue || globalByKey.TenantId.Value == targetTenantId))
+                {
+                    role = globalByKey;
+                }
             }
 
             if (role == null)
             {
-                throw new InvalidOperationException($"Specified role '{request.RoleKey}' was not found in the system.");
+                throw new InvalidOperationException($"Specified role '{request.RoleKey}' was not found for this regional tenant.");
             }
+        }
+
+        if (role.IsSystemRole && !isSuperAdminCaller)
+        {
+            throw new UnauthorizedAccessException("Only Super Administrators can assign system roles.");
         }
 
         // 4. Verify One Email Per Account Rule (No duplicate email allowed across any region)

@@ -11,6 +11,7 @@ export interface CreateUserApiRequest {
   contactNumber?: string;
   password?: string;
   roleKey?: string;
+  roleId?: string;
   tenantId?: string;
   fieldOfficeId?: string;
   jobTitle?: string;
@@ -53,6 +54,7 @@ export interface UpdateUserApiRequest {
   suffix?: string;
   contactNumber?: string;
   roleKey?: string;
+  roleId?: string;
   tenantId?: string;
   fieldOfficeId?: string;
   jobTitle?: string;

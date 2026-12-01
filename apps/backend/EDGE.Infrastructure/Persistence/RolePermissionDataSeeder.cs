@@ -232,9 +232,7 @@ public static class RolePermissionDataSeeder
 
             // Regional Director (Regional Executive Authority & Approver)
             (actualRegionalDirectorRoleId, Permissions.ReadTenants),
-            (actualRegionalDirectorRoleId, Permissions.CreateTenants),
             (actualRegionalDirectorRoleId, Permissions.UpdateTenants),
-            (actualRegionalDirectorRoleId, Permissions.DeleteTenants),
             (actualRegionalDirectorRoleId, Permissions.ReadRoles),
             (actualRegionalDirectorRoleId, Permissions.CreateRoles),
             (actualRegionalDirectorRoleId, Permissions.UpdateRoles),
@@ -242,6 +240,9 @@ public static class RolePermissionDataSeeder
             (actualRegionalDirectorRoleId, Permissions.AssignRolePermissions),
             (actualRegionalDirectorRoleId, Permissions.RevokeRolePermissions),
             (actualRegionalDirectorRoleId, Permissions.ReadUsers),
+            (actualRegionalDirectorRoleId, Permissions.CreateUsers),
+            (actualRegionalDirectorRoleId, Permissions.UpdateUsers),
+            (actualRegionalDirectorRoleId, Permissions.ManageUsers),
             (actualRegionalDirectorRoleId, Permissions.ViewAllApplications),
             (actualRegionalDirectorRoleId, Permissions.ViewOwnApplications),
             (actualRegionalDirectorRoleId, Permissions.ReadApplication),
@@ -263,6 +264,9 @@ public static class RolePermissionDataSeeder
             (actualRegionalDirectorRoleId, Permissions.UpdateSoaNotes),
             (actualRegionalDirectorRoleId, Permissions.DeleteSoaNotes),
             (actualRegionalDirectorRoleId, Permissions.ReadSchedules),
+            (actualRegionalDirectorRoleId, Permissions.CreateSchedules),
+            (actualRegionalDirectorRoleId, Permissions.UpdateSchedules),
+            (actualRegionalDirectorRoleId, Permissions.DeleteSchedules),
             (actualRegionalDirectorRoleId, Permissions.PublishSchedules),
             (actualRegionalDirectorRoleId, Permissions.ReceiptsRead),
             (actualRegionalDirectorRoleId, Permissions.ReadChat),
@@ -273,6 +277,8 @@ public static class RolePermissionDataSeeder
             (actualRegionalDirectorRoleId, Permissions.CreateMeetings),
             (actualRegionalDirectorRoleId, Permissions.ManageMeetingParticipants),
             (actualRegionalDirectorRoleId, Permissions.ManageMeetingHostControls),
+            (actualRegionalDirectorRoleId, Permissions.ManageAnnouncements),
+            (actualRegionalDirectorRoleId, Permissions.ViewAuditLogs),
             (actualRegionalDirectorRoleId, Permissions.ManageTenantMembers),
 
             // Legal Officer (Compliance & Legal Reviews)
@@ -360,11 +366,16 @@ public static class RolePermissionDataSeeder
             (actualCashierRoleId, Permissions.ManageMeetingHostControls),
         };
 
-        // Add all permissions to SuperAdmin and Admin roles dynamically
+        // SuperAdmin receives all permissions (Internal + SystemAdmin).
+        // Regional/Tenant Administrator receives all Internal (regional-scoped) permissions so it follows DB RBAC cleanly without leaking global SystemAdmin rights.
         foreach (var permKey in Permissions.AllKeys)
         {
             targetRolePermissions.Add((actualSuperAdminRoleId, permKey));
-            targetRolePermissions.Add((actualAdminRoleId, permKey));
+        }
+
+        foreach (var permDef in Permissions.InternalPermissions)
+        {
+            targetRolePermissions.Add((actualAdminRoleId, permDef.Key));
         }
 
         // Ensure every role in the database (including custom tenant roles) has ReadTenants permission to access tenant & field office endpoints

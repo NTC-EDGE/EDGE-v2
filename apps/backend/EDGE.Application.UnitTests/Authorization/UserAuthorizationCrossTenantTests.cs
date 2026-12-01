@@ -113,6 +113,13 @@ public class UserAuthorizationCrossTenantTests : IDisposable
         _dbContext.Users.Add(adminUser);
         _dbContext.Roles.Add(adminRole);
         _dbContext.TenantMembers.Add(membership);
+        _dbContext.RolePermissions.AddRange(
+            Permissions.InternalPermissions.Select(p => new RolePermission
+            {
+                Id = Guid.NewGuid(),
+                RoleId = adminRole.Id,
+                PermissionKey = p.Key
+            }));
         await _dbContext.SaveChangesAsync();
 
         _currentUserServiceMock.Setup(s => s.UserId).Returns("user_tenant_admin_01");

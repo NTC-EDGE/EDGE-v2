@@ -57,7 +57,7 @@ export function useEmployeeActions({
           r.name.toLowerCase() === selectedRoleName.toLowerCase() ||
           r.key.toLowerCase() === selectedRoleName.toLowerCase()
       );
-      const roleKey = matchedRole?.key || (selectedRoleName.length > 0 ? selectedRoleName.toLowerCase().replace(/\s+/g, '-') : undefined);
+      const roleKey = matchedRole?.key || (selectedRoleName.length > 0 ? selectedRoleName.toLowerCase().replace(/\s+/g, '_') : undefined);
 
       const selectedOfficeName = (data.fieldOffice ?? editingEmployee.fieldOffice ?? '').trim().toLowerCase();
       const matchedFieldOffice =
@@ -78,6 +78,7 @@ export function useEmployeeActions({
         suffix: data.suffix ?? editingEmployee.suffix,
         contactNumber: data.phone ?? editingEmployee.phone,
         roleKey,
+        roleId: matchedRole?.id,
         tenantId: currentTenantId,
         fieldOfficeId: matchedFieldOffice?.id,
         jobTitle: data.title ?? editingEmployee.title,
@@ -115,7 +116,7 @@ export function useEmployeeActions({
           r.name.toLowerCase() === selectedRoleName.toLowerCase() ||
           r.key.toLowerCase() === selectedRoleName.toLowerCase()
       );
-      const roleKey = matchedRole?.key || selectedRoleName.toLowerCase().replace(/\s+/g, '-');
+      const roleKey = matchedRole?.key || selectedRoleName.toLowerCase().replace(/\s+/g, '_');
       const redirectUrl =
         typeof window !== 'undefined' &&
         typeof window.location?.origin === 'string' &&
@@ -146,6 +147,7 @@ export function useEmployeeActions({
         password: !isEmailInvitation ? manualPassword : undefined,
         sendInvitation: isEmailInvitation,
         roleKey,
+        roleId: matchedRole?.id,
         tenantId: currentTenantId,
         fieldOfficeId: matchedFieldOffice?.id,
         jobTitle: data.title,

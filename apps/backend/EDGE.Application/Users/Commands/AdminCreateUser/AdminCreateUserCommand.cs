@@ -23,5 +23,6 @@ public record AdminCreateUserCommand(
     bool IsSuperAdmin = false,
     bool SendInvitation = true,
     string? RedirectUrl = null,
-    string? RequestOrigin = null
+    string? RequestOrigin = null,
+    Guid? RoleId = null
 ) : IRequest<AdminCreateUserResultDto>;

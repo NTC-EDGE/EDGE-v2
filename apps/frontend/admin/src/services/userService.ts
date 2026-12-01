@@ -26,6 +26,7 @@ export interface CreateUserRequest {
   contactNumber?: string;
   password?: string;
   roleKey?: string;
+  roleId?: string;
   tenantId?: string;
   fieldOfficeId?: string;
   jobTitle?: string;

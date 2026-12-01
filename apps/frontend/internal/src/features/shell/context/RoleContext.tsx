@@ -148,7 +148,7 @@ export function getAuthorizedNavigationLinks(params: {
 }): readonly NavigationLink[] {
   const { currentRole, isSuperAdmin, isAdmin, userPermissions, hasAnyPermission } = params;
 
-  if (isSuperAdmin || isAdmin || currentRole === 'Admin') {
+  if (isSuperAdmin) {
     return ROLE_NAVIGATION_LINKS.Admin;
   }
 
@@ -156,6 +156,9 @@ export function getAuthorizedNavigationLinks(params: {
   const hasLoadedPermissions = Array.isArray(userPermissions) && userPermissions.length > 0;
 
   if (!hasLoadedPermissions) {
+    if (isAdmin || currentRole === 'Admin') {
+      return ROLE_NAVIGATION_LINKS.Admin;
+    }
     if (currentRole !== 'Cashier') {
       return baseLinks.filter((l) => l.screen !== 'ReceiptManagement');
     }
@@ -196,7 +199,7 @@ export function getAuthorizedNavigationLinks(params: {
           'schedules.publish'
         );
       case 'Announcements':
-        return isInBaseRoleLinks('Announcements') || hasAnyPermission('tenants.update');
+        return hasAnyPermission('announcements.manage', 'system.admin');
       case 'Feedback':
         return isInBaseRoleLinks('Feedback') || hasAnyPermission('tenants.update');
       case 'Chat':
@@ -215,7 +218,6 @@ export function getAuthorizedNavigationLinks(params: {
         );
       case 'AuditLogs':
         return (
-          isInBaseRoleLinks('AuditLogs') ||
           hasAnyPermission(
             'audit_logs.read',
             'applications.approve',
@@ -226,8 +228,7 @@ export function getAuthorizedNavigationLinks(params: {
         );
       case 'Reports':
         return (
-          isInBaseRoleLinks('Reports') ||
-          hasAnyPermission('tenants.update', 'billing.soa_approve')
+          hasAnyPermission('tenants.update', 'billing.soa_approve', 'reports.cashier', 'applications.view_all')
         );
       case 'RolesPermission':
         return hasAnyPermission(

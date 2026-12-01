@@ -437,6 +437,7 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
           suffix: newEmployeeData.suffix.trim() || undefined,
           contactNumber: newEmployeeData.contactNumber.trim() || undefined,
           roleKey: matchedRole?.key || "evaluator",
+          roleId: newEmployeeData.roleId,
           tenantId: tenantId,
           fieldOfficeId: resolvedFieldOfficeId,
           jobTitle: newEmployeeData.jobTitle.trim() || undefined,

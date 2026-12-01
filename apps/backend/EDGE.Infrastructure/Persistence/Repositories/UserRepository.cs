@@ -171,8 +171,10 @@ public class UserRepository : IUserRepository
                 var staffName = user.GetFullName();
                 if (string.IsNullOrEmpty(staffName)) staffName = user.Email;
 
-                var memberRole = user.TenantMemberships?.FirstOrDefault()?.Role?.Name 
-                              ?? user.TenantMemberships?.FirstOrDefault()?.Position;
+                var activeMembership = user.TenantMemberships?
+                    .FirstOrDefault(m => !m.IsDeleted && !m.IsVacant);
+                var memberRole = activeMembership?.Role?.Name
+                              ?? activeMembership?.Position;
 
                 var staffRole = !string.IsNullOrWhiteSpace(memberRole) ? memberRole : defaultRole;
 

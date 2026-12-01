@@ -241,15 +241,9 @@ public class VerifyStaffSessionCommandHandler : IRequestHandler<VerifyStaffSessi
             resolvedRole = matchingMembership.Role ?? await _roleRepository.GetByIdAsync(matchingMembership.RoleId, cancellationToken);
         }
 
-        if (resolvedRole == null && user != null && user.IsSuperAdmin)
+        if (resolvedRole == null && isSuperAdmin)
         {
-            resolvedRole = systemRoles.FirstOrDefault(r => r.Key == "superadmin" || r.Key == "super_admin" || r.Name == "Super Administrator" || r.Key == "admin");
-        }
-
-        if (resolvedRole == null)
-        {
-            resolvedRole = systemRoles.FirstOrDefault(r => r.Key == "admin" || r.Name == "Administrator")
-                        ?? systemRoles.FirstOrDefault();
+            resolvedRole = systemRoles.FirstOrDefault(r => r.Key == "superadmin" || r.Key == "super_admin" || r.Name == "Super Administrator");
         }
 
         if (resolvedRole != null)
@@ -259,51 +253,59 @@ public class VerifyStaffSessionCommandHandler : IRequestHandler<VerifyStaffSessi
             if (rolePerms != null && rolePerms.Count > 0)
             {
                 effectivePermissions.AddRange(rolePerms);
-                if (!effectivePermissions.Contains(Permissions.ReadTenants))
-                {
-                    effectivePermissions.Add(Permissions.ReadTenants);
-                }
+            }
 
-                var receiptActionPermissions = new[]
+            // Ensure foundational read permissions align 1:1 with UserAuthorizationService for active staff
+            var basePermissions = new[]
+            {
+                Permissions.ReadTenants,
+                Permissions.ReadRoles,
+                Permissions.ReadServices,
+                Permissions.ReadRequirements,
+                Permissions.ReadUsers
+            };
+            foreach (var basePerm in basePermissions)
+            {
+                if (!effectivePermissions.Contains(basePerm))
                 {
-                    Permissions.ReceiptsBundleEntry,
-                    Permissions.ReceiptsIssue,
-                    Permissions.ReceiptsEdit,
-                    Permissions.ReceiptsCancel,
-                    Permissions.ReceiptsDeposit,
-                    Permissions.BankAccountsManage,
-                    Permissions.CashierReports,
-                    Permissions.CollectPayment,
-                    Permissions.ReturnOp
-                };
-
-                if (string.Equals(resolvedRole.Key, "cashier", StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(resolvedRole.Name, "Cashier", StringComparison.OrdinalIgnoreCase))
-                {
-                    effectivePermissions.Add(Permissions.ReceiptsRead);
-                    effectivePermissions.AddRange(receiptActionPermissions);
-                }
-                else if (receiptActionPermissions.Any(p => effectivePermissions.Contains(p)))
-                {
-                    effectivePermissions.Add(Permissions.ReceiptsRead);
+                    effectivePermissions.Add(basePerm);
                 }
             }
-            else
+
+            var receiptActionPermissions = new[]
             {
-                effectivePermissions.AddRange(Permissions.AllKeys);
+                Permissions.ReceiptsBundleEntry,
+                Permissions.ReceiptsIssue,
+                Permissions.ReceiptsEdit,
+                Permissions.ReceiptsCancel,
+                Permissions.ReceiptsDeposit,
+                Permissions.BankAccountsManage,
+                Permissions.CashierReports,
+                Permissions.CollectPayment,
+                Permissions.ReturnOp
+            };
+
+            if (string.Equals(resolvedRole.Key, "cashier", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(resolvedRole.Name, "Cashier", StringComparison.OrdinalIgnoreCase))
+            {
+                effectivePermissions.Add(Permissions.ReceiptsRead);
+                effectivePermissions.AddRange(receiptActionPermissions);
+            }
+            else if (receiptActionPermissions.Any(p => effectivePermissions.Contains(p)))
+            {
+                effectivePermissions.Add(Permissions.ReceiptsRead);
             }
         }
-        else
+        else if (isSuperAdmin)
         {
-            assignedRoleNames.Add("Administrator");
-            effectivePermissions.AddRange(Permissions.AllKeys);
+            assignedRoleNames.Add("Super Administrator");
         }
 
-        if (user != null && (user.IsSuperAdmin || AdministrativeIdentityPolicy.IsAdministrativeEmail(user.Email)))
+        if (isSuperAdmin)
         {
-            if (!assignedRoleNames.Contains("Super Administrator") && !assignedRoleNames.Contains("SuperAdmin") && !assignedRoleNames.Contains("Administrator"))
+            if (!assignedRoleNames.Contains("Super Administrator") && !assignedRoleNames.Contains("SuperAdmin"))
             {
-                assignedRoleNames.Insert(0, user.IsSuperAdmin ? "Super Administrator" : "Administrator");
+                assignedRoleNames.Insert(0, "Super Administrator");
             }
             effectivePermissions.AddRange(Permissions.AllKeys);
         }
@@ -317,7 +319,8 @@ public class VerifyStaffSessionCommandHandler : IRequestHandler<VerifyStaffSessi
             RegionName: regionName,
             IsAuthorized: true,
             AssignedRoles: assignedRoleNames,
-            EffectivePermissions: effectivePermissions.Distinct().ToList()
+            EffectivePermissions: effectivePermissions.Distinct().ToList(),
+            IsSuperAdmin: isSuperAdmin
         );
 
         return ApiResponse<VerifyStaffSessionDto>.Success(dto, "Staff tenant membership verified successfully.");

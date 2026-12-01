@@ -75,7 +75,7 @@ public static class SystemAnnouncementEndpoints
         return group;
     }
 
-    [HasPermission(Permissions.SystemAdmin)]
+    [HasPermission(Permissions.ManageAnnouncements)]
     public static async Task<IResult> CreateAnnouncement(
         CreateAnnouncementCommand command,
         IValidator<CreateAnnouncementCommand> validator,
@@ -105,7 +105,7 @@ public static class SystemAnnouncementEndpoints
         return Results.Ok(result);
     }
 
-    [HasPermission(Permissions.SystemAdmin)]
+    [HasPermission(Permissions.ManageAnnouncements)]
     public static async Task<IResult> UpdateAnnouncement(
         Guid id,
         UpdateAnnouncementRequest request,
@@ -140,7 +140,7 @@ public static class SystemAnnouncementEndpoints
         }
     }
 
-    [HasPermission(Permissions.SystemAdmin)]
+    [HasPermission(Permissions.ManageAnnouncements)]
     public static async Task<IResult> TogglePublishAnnouncement(
         Guid id,
         TogglePublishAnnouncementRequest request,
@@ -165,7 +165,7 @@ public static class SystemAnnouncementEndpoints
         }
     }
 
-    [HasPermission(Permissions.SystemAdmin)]
+    [HasPermission(Permissions.ManageAnnouncements)]
     public static async Task<IResult> DeleteAnnouncement(
         Guid id,
         IMediator mediator)

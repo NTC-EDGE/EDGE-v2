@@ -137,10 +137,8 @@ public class TenantContextService : ITenantContextService
             return cachedResult;
         }
 
-        // SuperAdmins and Admins are granted active access across all tenants
-        if (await IsCurrentUserSuperAdminAsync(cancellationToken) ||
-            _currentUserService.IsAdminClaim ||
-            AdministrativeIdentityPolicy.IsAdministrativeEmail(_currentUserService.Email))
+        // Only true Super Administrators are granted active access across all tenants
+        if (await IsCurrentUserSuperAdminAsync(cancellationToken))
         {
             _membershipCache[tenantId] = true;
             return true;
@@ -153,30 +151,16 @@ public class TenantContextService : ITenantContextService
             return false;
         }
 
-        if (user.IsSuperAdmin || AdministrativeIdentityPolicy.IsAdministrativeEmail(user.Email))
+        if (user.IsSuperAdmin || AdministrativeIdentityPolicy.IsSuperAdminEmail(user.Email))
         {
             _membershipCache[tenantId] = true;
             return true;
         }
 
-        // Check if user holds an administrative role across tenant memberships
-        var isAdmin = await (
-            from tm in _dbContext.TenantMembers
-            join r in _dbContext.Roles on tm.RoleId equals r.Id
-            where tm.UserId == user.Id && !tm.IsDeleted && !tm.IsVacant && !r.IsDeleted
-            select r.Key
-        ).ToListAsync(cancellationToken);
-
-        if (isAdmin.Any(AdministrativeIdentityPolicy.IsAdministrativeRole))
-        {
-            _membershipCache[tenantId] = true;
-            return true;
-        }
-
-        // Verify that the user has an active membership in the target tenant
+        // Verify that the user has an active, non-vacant membership in the target active tenant
         var isMember = await _dbContext.TenantMembers
             .AsNoTracking()
-            .AnyAsync(m => m.TenantId == tenantId && m.UserId == user.Id && !m.IsDeleted && !m.IsVacant && m.Tenant.IsActive, cancellationToken);
+            .AnyAsync(m => m.TenantId == tenantId && m.UserId == user.Id && !m.IsDeleted && !m.IsVacant && m.Tenant.IsActive && !m.Tenant.IsDeleted, cancellationToken);
 
         _membershipCache[tenantId] = isMember;
         return isMember;
@@ -197,9 +181,7 @@ public class TenantContextService : ITenantContextService
             return _cachedActiveTenantIds;
         }
 
-        if (await IsCurrentUserSuperAdminAsync(cancellationToken) ||
-            _currentUserService.IsAdminClaim ||
-            AdministrativeIdentityPolicy.IsAdministrativeEmail(_currentUserService.Email))
+        if (await IsCurrentUserSuperAdminAsync(cancellationToken))
         {
             _cachedActiveTenantIds = await _dbContext.Tenants
                 .AsNoTracking()
@@ -217,7 +199,7 @@ public class TenantContextService : ITenantContextService
             return _cachedActiveTenantIds;
         }
 
-        if (user.IsSuperAdmin || AdministrativeIdentityPolicy.IsAdministrativeEmail(user.Email))
+        if (user.IsSuperAdmin || AdministrativeIdentityPolicy.IsSuperAdminEmail(user.Email))
         {
             _cachedActiveTenantIds = await _dbContext.Tenants
                 .AsNoTracking()
@@ -230,7 +212,7 @@ public class TenantContextService : ITenantContextService
 
         _cachedActiveTenantIds = await _dbContext.TenantMembers
             .AsNoTracking()
-            .Where(m => m.UserId == user.Id && !m.IsDeleted && !m.IsVacant && m.Tenant.IsActive)
+            .Where(m => m.UserId == user.Id && !m.IsDeleted && !m.IsVacant && m.Tenant.IsActive && !m.Tenant.IsDeleted)
             .Select(m => m.TenantId)
             .Distinct()
             .ToListAsync(cancellationToken);

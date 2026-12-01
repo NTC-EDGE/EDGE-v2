@@ -14,6 +14,7 @@ export interface VerifyStaffSessionDto {
   isAuthorized: boolean;
   assignedRoles: string[];
   effectivePermissions: string[];
+  isSuperAdmin?: boolean;
 }
 
 export interface TenantRegionMembershipDto {

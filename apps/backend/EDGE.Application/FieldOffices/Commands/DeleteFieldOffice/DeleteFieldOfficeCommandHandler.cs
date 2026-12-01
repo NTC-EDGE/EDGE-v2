@@ -31,6 +31,14 @@ public class DeleteFieldOfficeCommandHandler : IRequestHandler<DeleteFieldOffice
             return false;
         }
 
+        if (_tenantContextService != null)
+        {
+            await _tenantContextService.EnsureUserActiveMemberAsync(
+                fieldOffice.TenantId,
+                "You are only authorized to delete field offices belonging to your own regional tenant.",
+                cancellationToken);
+        }
+
         _repository.Delete(fieldOffice);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
         return true;

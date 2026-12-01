@@ -103,7 +103,7 @@ public static class FieldOfficeEndpoints
             : Results.NotFound(new { message = $"Field office with ID '{id}' was not found for this tenant." });
     }
 
-    [HasPermission(Permissions.CreateTenants)]
+    [HasPermission(Permissions.UpdateTenants)]
     public static async Task<IResult> CreateFieldOffice(
         [FromBody] CreateFieldOfficeRequest request,
         IMediator mediator)
@@ -160,7 +160,7 @@ public static class FieldOfficeEndpoints
             : Results.NotFound(new { message = $"Field office with ID '{id}' was not found for this tenant." });
     }
 
-    [HasPermission(Permissions.DeleteTenants)]
+    [HasPermission(Permissions.UpdateTenants)]
     public static async Task<IResult> DeleteFieldOffice(
         Guid id,
         Guid? tenantId,

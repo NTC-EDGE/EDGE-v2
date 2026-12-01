@@ -48,10 +48,7 @@ public static class AuditLogEndpoints
         IUserRepository userRepository,
         CancellationToken cancellationToken)
     {
-        var isSystemAdmin =
-            currentUserService.IsSuperAdminClaim ||
-            currentUserService.IsAdminClaim ||
-            await userAuthService.HasPermissionAsync(Permissions.SystemAdmin, cancellationToken);
+        var isSystemAdmin = await tenantContextService.IsCurrentUserSuperAdminAsync(cancellationToken);
 
         var hasTenantAuditPermission = isSystemAdmin || await userAuthService.HasAnyPermissionAsync(
             new[]
@@ -99,7 +96,7 @@ public static class AuditLogEndpoints
             {
                 var staffUser = await userRepository.ResolveCurrentUserAsync(currentUserService, cancellationToken);
                 var membershipTenantId = staffUser?.TenantMemberships?
-                    .FirstOrDefault(m => !m.IsDeleted && m.TenantId != Guid.Empty)?.TenantId;
+                    .FirstOrDefault(m => !m.IsDeleted && !m.IsVacant && m.TenantId != Guid.Empty)?.TenantId;
                 if (membershipTenantId.HasValue && membershipTenantId.Value != Guid.Empty)
                 {
                     effectiveTenantId = membershipTenantId;

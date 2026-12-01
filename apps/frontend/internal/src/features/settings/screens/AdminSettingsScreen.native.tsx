@@ -63,8 +63,8 @@ export function AdminSettingsScreen(): React.ReactElement {
   const { user } = useAuthContext();
   const { regions } = useRegions();
   const { tenants } = useTenants();
-  const activeTenant = (user?.tenantId ? tenants.find((t) => t.id === user.tenantId) : undefined) ?? (tenants.length > 0 ? tenants[0] : null);
-  const effectiveTenantId = user?.tenantId ?? activeTenant?.id;
+  const activeTenant = user?.tenantId ? (tenants.find((t) => t.id === user.tenantId) ?? null) : null;
+  const effectiveTenantId = user?.tenantId;
   const { config: tenantConfig, refetch: refetchTenantConfig } = useTenantConfig(effectiveTenantId);
   const { fieldOffices, refetch } = useAdminFieldOffices(effectiveTenantId);
   const { requirements: apiRequirements, serviceVariantRequirements: apiSvrRequirements } = useAdminRequirements();
@@ -325,7 +325,11 @@ export function AdminSettingsScreen(): React.ReactElement {
                 stats={stats}
                 enableInternalEmailNotifications={tenantConfig.enableInternalEmailNotifications !== false}
                 onToggleInternalEmailNotifications={async (enabled) => {
-                  const targetTenantId = effectiveTenantId || '00000000-0000-0000-0000-000000000001';
+                  if (effectiveTenantId === undefined || effectiveTenantId.length === 0) {
+                    showToast('Active regional office context is required to update settings.', 'error');
+                    return;
+                  }
+                  const targetTenantId = effectiveTenantId;
                   const [res, err] = await safeAsync(
                     updateTenantConfig({
                       ...tenantConfig,
@@ -342,7 +346,11 @@ export function AdminSettingsScreen(): React.ReactElement {
                 }}
                 reportSignatories={tenantConfig.reportSignatories}
                 onSaveReportSignatories={async (signatories) => {
-                  const targetTenantId = effectiveTenantId || '00000000-0000-0000-0000-000000000001';
+                  if (effectiveTenantId === undefined || effectiveTenantId.length === 0) {
+                    showToast('Active regional office context is required to save report signatories.', 'error');
+                    return;
+                  }
+                  const targetTenantId = effectiveTenantId;
                   const [res, err] = await safeAsync(
                     updateTenantConfig({
                       ...tenantConfig,
@@ -387,7 +395,12 @@ export function AdminSettingsScreen(): React.ReactElement {
           onClose={() => setModalType("none")}
           onSave={async (savedData) => {
             if (modalType === 'edit-config') {
-              const targetTenantId = effectiveTenantId || selectedItem?.id || '00000000-0000-0000-0000-000000000000';
+              if (effectiveTenantId === undefined || effectiveTenantId.length === 0) {
+                const errorMsg = 'Active regional office context is required to update regional configuration.';
+                showToast(errorMsg, 'error');
+                throw new Error(errorMsg);
+              }
+              const targetTenantId = effectiveTenantId;
               const [res, err] = await safeAsync(
                 updateTenantConfig({
                   tenantId: targetTenantId,

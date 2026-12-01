@@ -57,15 +57,40 @@ public static class AdministrativeIdentityPolicy
     };
 
     /// <summary>
-    /// Checks whether a given role key, role name, or claim indicates an administrative role.
+    /// Checks whether a given role key, role name, or claim indicates an administrative role,
+    /// including tenant-prefixed custom role keys (e.g. "r4a.admin", "ntcr7.regional_director").
     /// </summary>
     public static bool IsAdministrativeRole(string? roleKey)
     {
         if (string.IsNullOrWhiteSpace(roleKey)) return false;
         var trimmed = roleKey.Trim();
         if (AdministrativeRoleKeys.Contains(trimmed)) return true;
+
         var normalized = trimmed.Replace("-", "").Replace("_", "").Replace(" ", "");
-        return AdministrativeRoleKeys.Contains(normalized);
+        if (AdministrativeRoleKeys.Contains(normalized)) return true;
+
+        // Support tenant-prefixed custom role keys such as "ntcr7.admin" or "r4a.regional_director"
+        var lastDotIndex = trimmed.LastIndexOf('.');
+        if (lastDotIndex >= 0 && lastDotIndex < trimmed.Length - 1)
+        {
+            var suffix = trimmed[(lastDotIndex + 1)..].Trim();
+            if (AdministrativeRoleKeys.Contains(suffix)) return true;
+            var normalizedSuffix = suffix.Replace("-", "").Replace("_", "").Replace(" ", "");
+            if (AdministrativeRoleKeys.Contains(normalizedSuffix)) return true;
+        }
+
+        // Token-based check for tenant-scoped custom administrative role names/keys (e.g. "region_7_admin", "Region VII Regional Director")
+        var tokens = trimmed.ToLowerInvariant()
+            .Split(new[] { '.', '-', '_', ' ', '(', ')' }, StringSplitOptions.RemoveEmptyEntries);
+        foreach (var token in tokens)
+        {
+            if (token is "admin" or "administrator" or "director" or "superadmin" or "tenantadmin" or "regionaladmin" or "regionaldirector")
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
