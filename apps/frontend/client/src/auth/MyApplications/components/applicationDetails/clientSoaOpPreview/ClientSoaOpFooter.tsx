@@ -5,7 +5,7 @@ import { ClientSoaOpFooterProps } from './clientSoaOpPreviewTypes';
 import { modalStyles } from './styles/clientSoaOpModalStyles';
 
 export function ClientSoaOpFooter({
-  isPaid,
+  canPay,
   onClose,
   onProceedToPayment,
 }: ClientSoaOpFooterProps) {
@@ -15,7 +15,7 @@ export function ClientSoaOpFooter({
         <Text style={modalStyles.secondaryBtnText}>Close Preview</Text>
       </TouchableOpacity>
 
-      {onProceedToPayment && !isPaid && (
+      {onProceedToPayment && canPay && (
         <TouchableOpacity
           style={modalStyles.primaryPayBtn}
           onPress={() => {

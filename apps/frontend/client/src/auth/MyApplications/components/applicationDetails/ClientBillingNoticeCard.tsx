@@ -1,20 +1,29 @@
 import React, { useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Platform } from 'react-native';
 import { Icon, SPACING, TYPOGRAPHY } from '@edge/ui';
-import { extractOrNumbers } from '@edge/api';
-import { Application, isApplicationPaymentSubmitted } from '../../data/applicationsData';
+import { Application } from '../../data/applicationsData';
 import {
   formatCurrency,
   formatOrDisplayNumber,
-  getEffectiveLineItems,
-  getEffectiveTotalAmount,
 } from '../../utils/clientSoaReportGenerator';
+import { ClientReportTab } from './clientSoaOpPreview/clientSoaOpPreviewTypes';
+import { getPreviewApplicationMetadata } from './clientSoaOpPreview/clientSoaOpPreviewHelpers';
+
+interface CompiledDocPill {
+  tab: ClientReportTab;
+  label: string;
+  badge: string;
+  iconName: 'file-text' | 'credit-card' | 'check-circle' | 'award';
+  accentColor: string;
+  bgColor: string;
+  borderColor: string;
+}
 
 interface ClientBillingNoticeCardProps {
   app: Application;
   isDesktop: boolean;
   onProceedToPayment: () => void;
-  onViewReports?: (initialTab?: 'soa' | 'op' | 'or') => void;
+  onViewReports?: (initialTab?: ClientReportTab) => void;
   onViewSoa?: () => void;
   onViewOp?: () => void;
   onViewOr?: () => void;
@@ -37,70 +46,36 @@ export function ClientBillingNoticeCard({
 }: ClientBillingNoticeCardProps) {
   const [showFeeDetails, setShowFeeDetails] = useState(true);
 
-  const orNumber = app.officialReceiptNumber || app.op?.officialReceiptNumber || null;
-  const hasOr = Boolean(orNumber && orNumber.trim().length > 0);
-  const orList = extractOrNumbers(orNumber);
+  const meta = getPreviewApplicationMetadata(app);
+  const {
+    orNum: orNumber,
+    isPaid: hasOr,
+    orList,
+    isAssessmentOnly,
+    isPaymentSubmitted,
+    isUnderAccountantReview,
+    hasBillingSection,
+    hasForm,
+    hasSoa,
+    hasOp,
+    hasIssuedDoc,
+    canonicalFormNumber,
+    issuedDocLabel,
+    issuedDocBadge,
+    lineItems,
+    totalAmount,
+    refNum,
+    soaNum: soaNumber,
+    opNum,
+    defaultReportTab,
+  } = meta;
 
-  const isAssessmentOnly = Boolean(app.isAssessmentOnly || app.intent === 'AssessmentOnly');
-  const rawStatusUpper = (typeof app.rawStatus === 'string' ? app.rawStatus : '').toUpperCase();
-  const statusUpper = (typeof app.status === 'string' ? app.status : '').toUpperCase();
-  const soaStatusUpper = (app.soa && typeof app.soa.status === 'string' ? app.soa.status : '').toUpperCase();
-
-  const isAssessmentApproved =
-    isAssessmentOnly && (
-      rawStatusUpper === 'COMPLETED' ||
-      rawStatusUpper === 'APPROVED' ||
-      statusUpper === 'APPROVED' ||
-      soaStatusUpper === 'APPROVED' ||
-      Boolean(app.assessedAt)
-    );
-
-  const isPaymentSubmitted = isApplicationPaymentSubmitted(app);
-
-  const hasOp = Boolean(
-    (typeof app.opNumber === 'string' && app.opNumber.trim().length > 0) ||
-    (app.op && typeof app.op.opNumber === 'string' && app.op.opNumber.trim().length > 0)
-  );
-
-  const isUnderAccountantReview =
-    !isAssessmentOnly &&
-    !hasOr &&
-    !isPaymentSubmitted &&
-    (rawStatusUpper === 'FORACCOUNTANT' ||
-      rawStatusUpper === 'FOR_ACCOUNTANT' ||
-      (soaStatusUpper === 'FORORDEROFPAYMENT' && !hasOp));
-
-  const isOfficialEvaluatorApproved =
-    !isAssessmentOnly && (
-      isUnderAccountantReview ||
-      rawStatusUpper === 'PENDINGPAYMENT' ||
-      rawStatusUpper === 'PENDING_PAYMENT' ||
-      statusUpper === 'READY_FOR_PAYMENT' ||
-      rawStatusUpper === 'PAYMENTSUBMITTED' ||
-      rawStatusUpper === 'PAYMENT_SUBMITTED' ||
-      statusUpper === 'PAYMENT_SUBMITTED' ||
-      isPaymentSubmitted ||
-      rawStatusUpper === 'FORISSUANCE' ||
-      rawStatusUpper === 'FOR_ISSUANCE' ||
-      statusUpper === 'FOR_APPROVAL' ||
-      rawStatusUpper === 'COMPLETED' ||
-      rawStatusUpper === 'APPROVED' ||
-      statusUpper === 'APPROVED' ||
-      hasOr ||
-      soaStatusUpper === 'FORORDEROFPAYMENT' ||
-      soaStatusUpper === 'APPROVED'
-    );
-
-  // Hide billing notice / SOA card if not approved by evaluator yet
-  if (isAssessmentOnly ? !isAssessmentApproved : !isOfficialEvaluatorApproved) {
+  if (!hasBillingSection && !hasForm && !hasIssuedDoc) {
     return null;
   }
 
-  const handleOpenReports = (tab?: 'soa' | 'op' | 'or') => {
-    const defaultTab: 'soa' | 'op' | 'or' = hasOr
-      ? 'or'
-      : (!isAssessmentOnly && !isUnderAccountantReview && hasOp ? 'op' : 'soa');
-    const selectedTab = tab || defaultTab;
+  const handleOpenReports = (tab?: ClientReportTab) => {
+    const selectedTab = tab || defaultReportTab;
     if (onViewReports) {
       onViewReports(selectedTab);
     } else if (selectedTab === 'or' && onViewOr) {
@@ -112,23 +87,128 @@ export function ClientBillingNoticeCard({
     }
   };
 
-  const lineItems = getEffectiveLineItems(app);
-  const totalAmount = getEffectiveTotalAmount(app);
-
-  // Also hide if no backend SOA/OP/OR record or assessed amount exists (e.g. zero-fee services or unassessed records)
-  const hasBackendSoaRecord = Boolean(
-    (typeof app.soaNumber === 'string' && app.soaNumber.trim().length > 0) ||
-    (app.soa && typeof app.soa.soaNumber === 'string' && app.soa.soaNumber.trim().length > 0) ||
-    hasOp ||
-    hasOr ||
-    lineItems.length > 0 ||
-    totalAmount > 0
-  );
-  if (!hasBackendSoaRecord) {
-    return null;
+  const compiledDocs: CompiledDocPill[] = [];
+  if (hasForm) {
+    compiledDocs.push({
+      tab: 'form',
+      label: 'Application Form',
+      badge: canonicalFormNumber,
+      iconName: 'file-text',
+      accentColor: '#1D4ED8',
+      bgColor: '#EFF6FF',
+      borderColor: '#BFDBFE',
+    });
   }
-  const refNum = app.referenceNumber || (app.id ? app.id.slice(0, 8).toUpperCase() : 'NTC-REF');
-  const soaNumber = app.soaNumber || `SOA-${refNum}`;
+  if (hasSoa) {
+    compiledDocs.push({
+      tab: 'soa',
+      label: 'SOA',
+      badge: soaNumber,
+      iconName: 'file-text',
+      accentColor: '#0369A1',
+      bgColor: '#F0F9FF',
+      borderColor: '#BAE6FD',
+    });
+  }
+  if (hasOp) {
+    compiledDocs.push({
+      tab: 'op',
+      label: 'OP',
+      badge: opNum,
+      iconName: 'credit-card',
+      accentColor: '#047857',
+      bgColor: '#ECFDF5',
+      borderColor: '#A7F3D0',
+    });
+  }
+  if (hasOr) {
+    compiledDocs.push({
+      tab: 'or',
+      label: 'OR',
+      badge:
+        orList.length > 1
+          ? `${orList.length} Receipts`
+          : formatOrDisplayNumber(orList[0] || orNumber),
+      iconName: 'check-circle',
+      accentColor: '#059669',
+      bgColor: '#ECFDF5',
+      borderColor: '#6EE7B7',
+    });
+  }
+  if (hasIssuedDoc) {
+    compiledDocs.push({
+      tab: 'issued',
+      label: issuedDocLabel,
+      badge: issuedDocBadge,
+      iconName: 'award',
+      accentColor: '#6D28D9',
+      bgColor: '#F5F3FF',
+      borderColor: '#DDD6FE',
+    });
+  }
+
+  // Compact Official Printable Documents card before SOA/billing is generated (or for zero-fee applications)
+  if (!hasBillingSection) {
+    return (
+      <View style={styles.compactDocsCard}>
+        <View
+          style={[
+            styles.compactDocsHeader,
+            {
+              flexDirection: isDesktop ? 'row' : 'column',
+              alignItems: isDesktop ? 'center' : 'flex-start',
+            },
+          ]}
+        >
+          <View style={styles.headerTitleRow}>
+            <View style={[styles.iconCircle, { backgroundColor: '#EFF6FF' }]}>
+              <Icon name="file-text" size={20} color="#1D4ED8" />
+            </View>
+            <View style={styles.headerTexts}>
+              <Text style={styles.headerTitle}>Official Printable Documents & Reports</Text>
+              <Text style={styles.headerSubtitle}>
+                All generated application forms, billing statements, receipts, and issued permits are compiled here.
+              </Text>
+            </View>
+          </View>
+
+          <TouchableOpacity
+            style={styles.compactOpenViewerBtn}
+            onPress={() => handleOpenReports(defaultReportTab)}
+            activeOpacity={0.8}
+          >
+            <Icon name="printer" size={14} color="#FFFFFF" />
+            <Text style={styles.compactOpenViewerBtnText}>Open Document Viewer</Text>
+          </TouchableOpacity>
+        </View>
+
+        <View style={styles.compiledPillsRow}>
+          {compiledDocs.map((item) => (
+            <TouchableOpacity
+              key={item.tab}
+              style={[
+                styles.compiledDocPill,
+                { backgroundColor: item.bgColor, borderColor: item.borderColor },
+              ]}
+              onPress={() => handleOpenReports(item.tab)}
+              activeOpacity={0.78}
+            >
+              <Icon name={item.iconName} size={14} color={item.accentColor} />
+              <Text style={[styles.compiledDocPillLabel, { color: item.accentColor }]}>
+                {item.label}
+              </Text>
+              <View style={styles.compiledDocPillBadge}>
+                <Text style={[styles.compiledDocPillBadgeText, { color: item.accentColor }]} numberOfLines={1}>
+                  {item.badge}
+                </Text>
+              </View>
+            </TouchableOpacity>
+          ))}
+        </View>
+      </View>
+    );
+  }
+
   const dueDateFormatted = app.dueDate
     ? new Date(app.dueDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
     : '30 days from issuance';
@@ -350,21 +430,61 @@ export function ClientBillingNoticeCard({
         </View>
       )}
 
+      {/* Compiled Official Printable Documents & Reports Section */}
+      <View style={styles.compiledSectionBox}>
+        <View style={styles.compiledSectionHeader}>
+          <View style={styles.toggleHeaderLeft}>
+            <Icon name="printer" size={13} color="#0F2C59" />
+            <Text style={styles.compiledSectionTitle}>
+              OFFICIAL PRINTABLE DOCUMENTS &amp; REPORTS ({compiledDocs.length})
+            </Text>
+          </View>
+          <TouchableOpacity
+            onPress={() => handleOpenReports(defaultReportTab)}
+            activeOpacity={0.75}
+            style={styles.openAllLinkBtn}
+          >
+            <Text style={styles.openAllLinkText}>Open Viewer</Text>
+            <Icon name="external-link" size={12} color="#0369A1" />
+          </TouchableOpacity>
+        </View>
+
+        <View style={styles.compiledPillsRow}>
+          {compiledDocs.map((item) => (
+            <TouchableOpacity
+              key={item.tab}
+              style={[
+                styles.compiledDocPill,
+                { backgroundColor: item.bgColor, borderColor: item.borderColor },
+              ]}
+              onPress={() => handleOpenReports(item.tab)}
+              activeOpacity={0.78}
+            >
+              <Icon name={item.iconName} size={14} color={item.accentColor} />
+              <Text style={[styles.compiledDocPillLabel, { color: item.accentColor }]}>
+                {item.label}
+              </Text>
+              <View style={styles.compiledDocPillBadge}>
+                <Text style={[styles.compiledDocPillBadgeText, { color: item.accentColor }]} numberOfLines={1}>
+                  {item.badge}
+                </Text>
+              </View>
+            </TouchableOpacity>
+          ))}
+        </View>
+      </View>
+
       {/* Action Buttons Toolbar */}
       <View style={[styles.actionRow, { flexDirection: isDesktop ? 'row' : 'column', gap: 10 }]}>
         <View style={styles.docButtonsGroup}>
           <TouchableOpacity
             style={styles.viewReportsBtn}
-            onPress={() => handleOpenReports(hasOr ? 'or' : isUnderAccountantReview || isAssessmentOnly ? 'soa' : undefined)}
+            onPress={() => handleOpenReports(defaultReportTab)}
             activeOpacity={0.8}
           >
             <Icon name="file-text" size={15} color="#0369A1" />
             <Text style={styles.viewReportsBtnText}>
-              {hasOr
-                ? 'View Billing & Receipt Documents (SOA • OP • OR)'
-                : isUnderAccountantReview || isAssessmentOnly
-                ? 'View Statement of Account (SOA)'
-                : 'View Application Reports (SOA • OP)'}
+              View Compiled Documents ({compiledDocs.map((d) => d.label).join(' • ')})
             </Text>
           </TouchableOpacity>
         </View>
@@ -817,5 +937,105 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: '#0369A1',
     flex: 1,
+  },
+  compactDocsCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+    borderLeftWidth: 4,
+    borderLeftColor: '#1D4ED8',
+    padding: SPACING[16],
+    gap: 12,
+    ...Platform.select({
+      web: {
+        boxShadow: '0 2px 4px -1px rgba(29, 78, 216, 0.08)',
+      },
+    }),
+  },
+  compactDocsHeader: {
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 12,
+  },
+  compactOpenViewerBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#1D4ED8',
+    paddingVertical: 8,
+    paddingHorizontal: 14,
+    borderRadius: 8,
+    alignSelf: 'flex-start',
+  },
+  compactOpenViewerBtnText: {
+    fontFamily: TYPOGRAPHY.fonts.primary,
+    fontSize: 12,
+    fontWeight: TYPOGRAPHY.weights.bold,
+    color: '#FFFFFF',
+  },
+  compiledSectionBox: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 8,
+    padding: 12,
+    marginBottom: 12,
+    gap: 10,
+  },
+  compiledSectionHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 8,
+  },
+  compiledSectionTitle: {
+    fontFamily: TYPOGRAPHY.fonts.primary,
+    fontSize: 11,
+    fontWeight: TYPOGRAPHY.weights.bold,
+    color: '#0F2C59',
+    letterSpacing: 0.5,
+  },
+  openAllLinkBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  openAllLinkText: {
+    fontFamily: TYPOGRAPHY.fonts.primary,
+    fontSize: 11.5,
+    fontWeight: TYPOGRAPHY.weights.semibold,
+    color: '#0369A1',
+  },
+  compiledPillsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  compiledDocPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingVertical: 7,
+    paddingHorizontal: 10,
+  },
+  compiledDocPillLabel: {
+    fontFamily: TYPOGRAPHY.fonts.primary,
+    fontSize: 12,
+    fontWeight: TYPOGRAPHY.weights.bold,
+  },
+  compiledDocPillBadge: {
+    backgroundColor: 'rgba(255, 255, 255, 0.85)',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+    maxWidth: 150,
+  },
+  compiledDocPillBadgeText: {
+    fontFamily: Platform.select({ ios: 'Courier', default: 'monospace' }),
+    fontSize: 10,
+    fontWeight: TYPOGRAPHY.weights.semibold,
   },
 });

@@ -1,6 +1,6 @@
 import React from 'react';
-import { Modal, View, ScrollView, Platform, useWindowDimensions, Text } from 'react-native';
-import { Application } from '../../data/applicationsData';
+import { Modal, View, ScrollView, Platform, useWindowDimensions, Text, TouchableOpacity } from 'react-native';
+import { Icon, TYPOGRAPHY } from '@edge/ui';
 import { ClientReportTab, ClientSoaOpPreviewModalProps } from './clientSoaOpPreview/clientSoaOpPreviewTypes';
 import { useClientSoaOpPreview } from './clientSoaOpPreview/useClientSoaOpPreview';
 import { ClientSoaOpHeader } from './clientSoaOpPreview/ClientSoaOpHeader';
@@ -19,15 +19,18 @@ export type { ClientReportTab, ClientSoaOpPreviewModalProps };
 export function ClientSoaOpPreviewModal({
   visible,
   app,
-  initialTab = 'soa',
+  initialTab = 'form',
+  initialApplicantId,
   onClose,
   onProceedToPayment,
 }: ClientSoaOpPreviewModalProps) {
   const { width } = useWindowDimensions();
   const isDesktop = width >= 768;
-  const p = useClientSoaOpPreview(app, visible, initialTab);
+  const p = useClientSoaOpPreview(app, visible, initialTab, initialApplicantId);
 
   if (!visible) return null;
+
+  const isWebPdfView = Platform.OS === 'web' && (p.viewFormat === 'pdf' || !p.supportsGridView);
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
@@ -37,6 +40,9 @@ export function ClientSoaOpPreviewModal({
             activeTab={p.activeTab}
             refNum={p.refNum}
             applicantName={p.applicantName}
+            canonicalFormNumber={p.canonicalFormNumber}
+            issuedDocLabel={p.issuedDocLabel}
+            supportsGridView={p.supportsGridView}
             viewFormat={p.viewFormat}
             showActionMenu={p.showActionMenu}
             onToggleActionMenu={() => p.setShowActionMenu((prev) => !prev)}
@@ -47,7 +53,14 @@ export function ClientSoaOpPreviewModal({
             dropdownMenu={
               <ClientSoaOpDropdownMenu
                 visible={p.showActionMenu}
+                hasForm={p.hasForm}
+                hasSoa={p.hasSoa}
+                hasOp={p.hasOp}
                 isPaid={p.isPaid}
+                hasIssuedDoc={p.hasIssuedDoc}
+                canonicalFormNumber={p.canonicalFormNumber}
+                issuedDocLabel={p.issuedDocLabel}
+                issuedDocBadge={p.issuedDocBadge}
                 soaNum={p.soaNum}
                 opNum={p.opNum}
                 orNum={p.orNum}
@@ -62,25 +75,39 @@ export function ClientSoaOpPreviewModal({
           <ClientSoaOpTabs
             activeTab={p.activeTab}
             onSelectTab={p.setActiveTab}
+            hasForm={p.hasForm}
+            hasSoa={p.hasSoa}
+            hasOp={p.hasOp}
+            isPaid={p.isPaid}
+            hasIssuedDoc={p.hasIssuedDoc}
+            canonicalFormNumber={p.canonicalFormNumber}
+            issuedDocLabel={p.issuedDocLabel}
+            issuedDocBadge={p.issuedDocBadge}
             soaNum={p.soaNum}
             opNum={p.opNum}
             orNum={p.orNum}
-            isPaid={p.isPaid}
             orList={p.orList}
             effectiveSelectedOr={p.effectiveSelectedOr}
             onSelectOrNumber={p.setSelectedOrNumber}
             orTemplate={p.orTemplate}
             onSelectOrTemplate={p.setOrTemplate}
+            bulkApplicants={p.bulkApplicants}
+            effectiveSelectedApplicantId={p.effectiveSelectedApplicantId}
+            onSelectApplicantId={p.setSelectedApplicantId}
           />
 
-          {Platform.OS === 'web' && p.viewFormat === 'pdf' ? (
+          {isWebPdfView ? (
             <ClientSoaOpPdfViewer
               activeTab={p.activeTab}
+              canonicalFormNumber={p.canonicalFormNumber}
+              issuedDocLabel={p.issuedDocLabel}
+              supportsGridView={p.supportsGridView}
               isLoadingPdf={p.isLoadingPdf}
               pdfError={p.pdfError}
               pdfBlobUrl={p.pdfBlobUrl}
               onRetry={p.handleReload}
               onSwitchToGrid={() => p.setViewFormat('grid')}
+              onDownloadCurrent={() => p.handleDownloadDoc(p.activeTab)}
             />
           ) : (
             <ScrollView
@@ -128,7 +155,7 @@ export function ClientSoaOpPreviewModal({
                     orList={p.orList}
                     isDesktop={isDesktop}
                   />
-                ) : (
+                ) : p.activeTab === 'or' ? (
                   <ClientOrDataView
                     app={app}
                     refNum={p.refNum}
@@ -144,6 +171,78 @@ export function ClientSoaOpPreviewModal({
                     lineItems={p.lineItems}
                     isDesktop={isDesktop}
                   />
+                ) : (
+                  <View style={{ alignItems: 'center', paddingVertical: 28, paddingHorizontal: 16, gap: 14 }}>
+                    <View
+                      style={{
+                        width: 56,
+                        height: 56,
+                        borderRadius: 28,
+                        backgroundColor: p.activeTab === 'issued' ? '#F5F3FF' : '#EFF6FF',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      <Icon
+                        name={p.activeTab === 'issued' ? 'award' : 'file-text'}
+                        size={26}
+                        color={p.activeTab === 'issued' ? '#6D28D9' : '#1D4ED8'}
+                      />
+                    </View>
+                    <Text
+                      style={{
+                        fontFamily: TYPOGRAPHY.fonts.primary,
+                        fontSize: 16,
+                        fontWeight: TYPOGRAPHY.weights.bold,
+                        color: '#0F172A',
+                        textAlign: 'center',
+                      }}
+                    >
+                      {p.activeTab === 'issued'
+                        ? p.issuedDocLabel
+                        : `Official Application Form (${p.canonicalFormNumber})`}
+                    </Text>
+                    <Text
+                      style={{
+                        fontFamily: TYPOGRAPHY.fonts.primary,
+                        fontSize: 13,
+                        color: '#475569',
+                        textAlign: 'center',
+                        maxWidth: 420,
+                        lineHeight: 19,
+                      }}
+                    >
+                      {p.activeTab === 'issued'
+                        ? `Official statutory document for ${p.serviceName} (Ref #${p.refNum}).`
+                        : `${p.canonicalFormTitle} • Ref #${p.refNum}.`}
+                    </Text>
+                    <TouchableOpacity
+                      onPress={() => p.handleDownloadDoc(p.activeTab)}
+                      activeOpacity={0.85}
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 8,
+                        backgroundColor: p.activeTab === 'issued' ? '#6D28D9' : '#1D4ED8',
+                        paddingHorizontal: 18,
+                        paddingVertical: 11,
+                        borderRadius: 8,
+                        marginTop: 4,
+                      }}
+                    >
+                      <Icon name="download" size={15} color="#FFFFFF" />
+                      <Text
+                        style={{
+                          fontFamily: TYPOGRAPHY.fonts.primary,
+                          fontSize: 13,
+                          fontWeight: TYPOGRAPHY.weights.bold,
+                          color: '#FFFFFF',
+                        }}
+                      >
+                        Open / Download Official PDF
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
                 )}
 
                 <View style={modalStyles.footerNoteContainer}>
@@ -156,7 +255,7 @@ export function ClientSoaOpPreviewModal({
           )}
 
           <ClientSoaOpFooter
-            isPaid={p.isPaid}
+            canPay={p.canPay}
             onClose={onClose}
             onProceedToPayment={onProceedToPayment}
           />

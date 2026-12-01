@@ -1,13 +1,19 @@
 import { Application, SoaLineItem } from '../../../data/applicationsData';
 
-export type ClientReportTab = 'soa' | 'op' | 'or';
+export type ClientReportTab = 'form' | 'soa' | 'op' | 'or' | 'issued';
 export type PreviewViewFormat = 'pdf' | 'grid';
 export type OrTemplateOrientation = 'portrait' | 'landscape';
+
+export interface BulkApplicantOption {
+  id: string;
+  name: string;
+}
 
 export interface ClientSoaOpPreviewModalProps {
   visible: boolean;
   app: Application;
   initialTab?: ClientReportTab;
+  initialApplicantId?: string;
   onClose: () => void;
   onProceedToPayment?: () => void;
 }
@@ -16,6 +22,9 @@ export interface ClientSoaOpHeaderProps {
   activeTab: ClientReportTab;
   refNum: string;
   applicantName: string;
+  canonicalFormNumber: string;
+  issuedDocLabel: string;
+  supportsGridView: boolean;
   viewFormat: PreviewViewFormat;
   showActionMenu: boolean;
   onToggleActionMenu: () => void;
@@ -27,7 +36,14 @@ export interface ClientSoaOpHeaderProps {
 
 export interface ClientSoaOpDropdownMenuProps {
   visible: boolean;
+  hasForm: boolean;
+  hasSoa: boolean;
+  hasOp: boolean;
   isPaid: boolean;
+  hasIssuedDoc: boolean;
+  canonicalFormNumber: string;
+  issuedDocLabel: string;
+  issuedDocBadge: string;
   soaNum: string;
   opNum: string;
   orNum: string | null;
@@ -40,24 +56,38 @@ export interface ClientSoaOpDropdownMenuProps {
 export interface ClientSoaOpTabsProps {
   activeTab: ClientReportTab;
   onSelectTab: (tab: ClientReportTab) => void;
+  hasForm: boolean;
+  hasSoa: boolean;
+  hasOp: boolean;
+  isPaid: boolean;
+  hasIssuedDoc: boolean;
+  canonicalFormNumber: string;
+  issuedDocLabel: string;
+  issuedDocBadge: string;
   soaNum: string;
   opNum: string;
   orNum: string | null;
-  isPaid: boolean;
   orList: string[];
   effectiveSelectedOr: string | null;
   onSelectOrNumber: (token: string) => void;
   orTemplate?: OrTemplateOrientation;
   onSelectOrTemplate?: (template: OrTemplateOrientation) => void;
+  bulkApplicants: BulkApplicantOption[];
+  effectiveSelectedApplicantId: string | null;
+  onSelectApplicantId: (applicantId: string) => void;
 }
 
 export interface ClientSoaOpPdfViewerProps {
   activeTab: ClientReportTab;
+  canonicalFormNumber: string;
+  issuedDocLabel: string;
+  supportsGridView: boolean;
   isLoadingPdf: boolean;
   pdfError: string | null;
   pdfBlobUrl: string | null;
   onRetry: () => void;
   onSwitchToGrid: () => void;
+  onDownloadCurrent: () => void;
 }
 
 export interface ClientSoaDataViewProps {
@@ -114,7 +144,7 @@ export interface ClientOrDataViewProps {
 }
 
 export interface ClientSoaOpFooterProps {
-  isPaid: boolean;
+  canPay: boolean;
   onClose: () => void;
   onProceedToPayment?: () => void;
 }

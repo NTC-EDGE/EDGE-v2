@@ -1,7 +1,6 @@
-import React, { useState, useMemo } from 'react';
-import { View, Text, Platform, Linking } from 'react-native';
-import { Icon, TYPOGRAPHY, toast } from '@edge/ui';
-import { applicationService } from '@edge/api';
+import React, { useMemo } from 'react';
+import { View, Text } from 'react-native';
+import { Icon, TYPOGRAPHY } from '@edge/ui';
 import { Application, ApplicationDocument, RawRequirement } from '../../data/applicationsData';
 import {
   resolvePreviewApplicationType,
@@ -10,7 +9,6 @@ import {
   EquivalentFormHeaderCard,
   CanonicalFormMetadata,
 } from '../../../../shared/formPreview';
-import { triggerBrowserBlobDownload } from '../../helpers/applicationDocumentActions';
 import { SubmittedFormStructuredView } from './SubmittedFormStructuredView';
 import { ApplicantParticularsCard } from './ApplicantParticularsCard';
 import { ApplicantRequirementsCard } from './ApplicantRequirementsCard';
@@ -93,8 +91,6 @@ export function SingleApplicantSection({
   uploadingDocId,
   onUploadRequirement,
 }: SingleApplicantSectionProps) {
-  const [isDownloadingForm, setIsDownloadingForm] = useState(false);
-
   const effectiveAppType = resolvePreviewApplicationType({
     applicationType: applicationType || (singleApplicant?.applicantType === 'Company' ? undefined : singleApplicant?.examineeType),
     examineeType: singleApplicant?.examineeType,
@@ -132,76 +128,10 @@ export function SingleApplicantSection({
     };
   }, [singleApplicant?.serviceId, app.serviceId, app.serviceName, app.serviceCategory, variantLabel]);
 
-  const targetApplicantId =
-    typeof singleApplicant?.id === 'string' && singleApplicant.id.trim().length > 0
-      ? singleApplicant.id.trim()
-      : undefined;
-
-  const handlePreviewForm = () => {
-    if (typeof app.id !== 'string' || app.id.trim().length === 0) return;
-    const formDocName = canonicalForm
-      ? `Official Application Form (${canonicalForm.formNumber}).pdf`
-      : 'Official Application Form.pdf';
-    const formUrl = applicationService.getApplicationFormPrintUrl(app.id.trim(), targetApplicantId);
-
-    onPreviewCustomDoc({
-      name: formDocName,
-      uri: formUrl,
-      type: 'PDF',
-      category: 'ATTACHMENT',
-      referenceNumber: app.referenceNumber,
-      serviceName: app.serviceName,
-      applicantName: primaryName,
-      uploadedAt: app.submittedAt || new Date().toISOString(),
-    });
-  };
-
-  const handleDownloadForm = async () => {
-    if (typeof app.id !== 'string' || app.id.trim().length === 0 || isDownloadingForm) return;
-    const safeRef = (app.referenceNumber || app.id.slice(0, 8)).replace(/[^a-zA-Z0-9_-]/g, '_');
-    const formCodePart = canonicalForm ? canonicalForm.code : 'NTC_Application_Form';
-    const targetFileName = `${formCodePart}_${safeRef}.pdf`;
-
-    setIsDownloadingForm(true);
-    try {
-      const [blobData, blobErr] = await applicationService.downloadApplicationFormPdf(
-        app.id.trim(),
-        targetApplicantId
-      );
-      if (blobErr === null && blobData instanceof Blob && blobData.size > 0) {
-        const typedBlob = new Blob([blobData], { type: 'application/pdf' });
-        triggerBrowserBlobDownload(typedBlob, targetFileName);
-        return;
-      }
-
-      if (Platform.OS === 'web') {
-        const errMessage =
-          typeof blobErr === 'string' && blobErr.trim().length > 0
-            ? blobErr
-            : 'Unable to download the application form PDF right now. Please try again.';
-        toast.error(errMessage);
-        return;
-      }
-
-      const fallbackUrl = applicationService.getApplicationFormDownloadUrl(
-        app.id.trim(),
-        targetApplicantId
-      );
-      void Linking.openURL(fallbackUrl);
-    } finally {
-      setIsDownloadingForm(false);
-    }
-  };
-
   return (
     <View style={{ gap: 20 }}>
       {/* Official Application Form Header Card (Above Applicant Details) */}
-      <EquivalentFormHeaderCard
-        canonicalForm={canonicalForm}
-        onPreviewFormPdf={handlePreviewForm}
-        onDownloadFormPdf={handleDownloadForm}
-        isDownloadingFormPdf={isDownloadingForm}
-      />
+      <EquivalentFormHeaderCard canonicalForm={canonicalForm} />
 
       {/* Schedule & Venue or Processing Office Banner */}
       {Boolean(scheduleSummaryText) && (
@@ -276,9 +206,6 @@ export function SingleApplicantSection({
         applicationType={effectiveAppType}
         elements={effectiveElements}
         isExamService={isExamService}
-        onPreviewFormPdf={handlePreviewForm}
-        onDownloadFormPdf={handleDownloadForm}
-        isDownloadingFormPdf={isDownloadingForm}
       />
 
       {/* Attached Requirements & Document Proofs */}

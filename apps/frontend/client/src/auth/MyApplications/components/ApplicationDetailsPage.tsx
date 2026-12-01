@@ -73,7 +73,8 @@ export function ApplicationDetailsPage({
   const [tablePage, setTablePage] = useState(1);
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
   const [soaOpModalVisible, setSoaOpModalVisible] = useState(false);
-  const [soaOpInitialTab, setSoaOpInitialTab] = useState<ClientReportTab>('soa');
+  const [soaOpInitialTab, setSoaOpInitialTab] = useState<ClientReportTab>('form');
+  const [soaOpInitialApplicantId, setSoaOpInitialApplicantId] = useState<string | undefined>(undefined);
   const [isConvertToRealModalOpen, setIsConvertToRealModalOpen] = useState(false);
   const [isReassessmentModalOpen, setIsReassessmentModalOpen] = useState(false);
   const [isConverting, setIsConverting] = useState(false);
@@ -134,25 +135,44 @@ export function ApplicationDetailsPage({
   const [previewCustomDoc, setPreviewCustomDoc] = useState<DocumentPreviewFile | null>(null);
   const [previewLoadingId, setPreviewLoadingId] = useState<string | null>(null);
 
+  const openReportsModal = (tab: ClientReportTab, applicantId?: string) => {
+    setSoaOpInitialTab(tab);
+    setSoaOpInitialApplicantId(applicantId);
+    setSoaOpModalVisible(true);
+  };
+
   const handlePreviewDoc = (doc: ApplicationDocument | null) => {
     if (doc) {
+      const lowerId = doc.id.toLowerCase();
       const lowerName = doc.name.toLowerCase();
+      const isAppForm =
+        lowerId.startsWith('official-application-form-') ||
+        lowerName.startsWith('official_application_form_');
+      const isIssued =
+        doc.category === 'ISSUED_PERMIT' ||
+        doc.category === 'ADMISSION_SLIP' ||
+        lowerId.startsWith('official-issued-license-');
       const isSoa = doc.category === 'SOA' || lowerName.includes('soa') || lowerName.includes('statement');
       const isOr = lowerName.includes('official receipt') || lowerName.includes('or_') || (doc.category === 'RECEIPT' && !lowerName.includes('order of payment') && !lowerName.includes('op'));
       const isOp = lowerName.includes('order of payment') || lowerName.includes('op') || doc.category === 'RECEIPT';
+      if (isAppForm) {
+        openReportsModal('form', doc.applicantId);
+        return;
+      }
+      if (isIssued) {
+        openReportsModal('issued', doc.applicantId);
+        return;
+      }
       if (isSoa) {
-        setSoaOpInitialTab('soa');
-        setSoaOpModalVisible(true);
+        openReportsModal('soa');
         return;
       }
       if (isOr) {
-        setSoaOpInitialTab('or');
-        setSoaOpModalVisible(true);
+        openReportsModal('or');
         return;
       }
       if (isOp) {
-        setSoaOpInitialTab('op');
-        setSoaOpModalVisible(true);
+        openReportsModal('op');
         return;
       }
     }
@@ -679,24 +699,14 @@ export function ApplicationDetailsPage({
             onViewReports={(tab) => {
               const orNum = app.officialReceiptNumber || app.op?.officialReceiptNumber;
               const hasOr = Boolean(typeof orNum === 'string' && orNum.trim().length > 0);
-              const defaultTab: 'soa' | 'op' | 'or' = hasOr
+              const defaultTab: ClientReportTab = hasOr
                 ? 'or'
                 : (app.isAssessmentOnly || app.intent === 'AssessmentOnly' ? 'soa' : 'op');
-              setSoaOpInitialTab(tab || defaultTab);
-              setSoaOpModalVisible(true);
+              openReportsModal(tab || defaultTab, isBulk ? effectiveSelectedApplicant?.id : undefined);
             }}
-            onViewSoa={() => {
-              setSoaOpInitialTab('soa');
-              setSoaOpModalVisible(true);
-            }}
-            onViewOp={() => {
-              setSoaOpInitialTab('op');
-              setSoaOpModalVisible(true);
-            }}
-            onViewOr={() => {
-              setSoaOpInitialTab('or');
-              setSoaOpModalVisible(true);
-            }}
+            onViewSoa={() => openReportsModal('soa')}
+            onViewOp={() => openReportsModal('op')}
+            onViewOr={() => openReportsModal('or')}
             onConvertToReal={() => setIsConvertToRealModalOpen(true)}
             onRequestReassessment={() => setIsReassessmentModalOpen(true)}
             onOpenOfficialApplication={(targetId) => openApplicationDetail(targetId)}
@@ -797,6 +807,7 @@ export function ApplicationDetailsPage({
         visible={soaOpModalVisible}
         app={app}
         initialTab={soaOpInitialTab}
+        initialApplicantId={soaOpInitialApplicantId}
         onClose={() => setSoaOpModalVisible(false)}
         onProceedToPayment={() => setIsPaymentModalOpen(true)}
       />

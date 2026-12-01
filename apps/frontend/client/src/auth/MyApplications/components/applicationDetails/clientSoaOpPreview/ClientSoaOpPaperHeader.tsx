@@ -9,11 +9,16 @@ interface Props {
 }
 
 export function ClientSoaOpPaperHeader({ officeName, activeTab }: Props) {
-  const officeColor = activeTab === 'or'
-    ? { color: '#059669' }
-    : activeTab === 'op'
-    ? { color: '#047857' }
-    : { color: '#0284C7' };
+  const officeColor =
+    activeTab === 'form'
+      ? { color: '#1D4ED8' }
+      : activeTab === 'issued'
+        ? { color: '#6D28D9' }
+        : activeTab === 'or'
+          ? { color: '#059669' }
+          : activeTab === 'op'
+            ? { color: '#047857' }
+            : { color: '#0284C7' };
 
   return (
     <View style={modalStyles.republicHeader}>
