@@ -1,6 +1,11 @@
 import { apiClient } from '../apiClient';
 import { ApiResponse } from '../types';
-import { RegionalConfigDto, ReportSignatoriesDto } from '../types/region';
+import {
+  ClientServiceVisibilitySummaryDto,
+  RegionalConfigDto,
+  ReportSignatoriesDto,
+  ServicePrerequisiteVisibilityDto,
+} from '../types/region';
 import { resolveEffectiveTenantId } from '../utils/tenantUtils';
 
 export const DEFAULT_REPORT_SIGNATORIES: ReportSignatoriesDto = {
@@ -132,4 +137,116 @@ export const updateTenantNumberingMode = async (params: {
     rcCodeSoa: params.rcCodeSoa ?? DEFAULT_TENANT_CONFIG.rcCodeSoa,
     rcCodeOp: params.rcCodeOp ?? DEFAULT_TENANT_CONFIG.rcCodeOp,
   };
+};
+
+export const DEFAULT_SERVICE_VISIBILITY: ServicePrerequisiteVisibilityDto = {
+  hiddenServiceIds: [],
+  hiddenVariantIds: [],
+  hiddenRequirementIds: [],
+  hiddenNoteIds: [],
+};
+
+export const DEFAULT_CLIENT_SERVICE_VISIBILITY_SUMMARY: ClientServiceVisibilitySummaryDto = {
+  globallyHiddenServiceIds: [],
+  tenantVisibilityMap: {},
+};
+
+function isRecordObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function normalizeGuidStringList(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const unique = new Set<string>();
+  for (const item of value) {
+    if (typeof item === 'string') {
+      const trimmed = item.trim();
+      if (trimmed.length > 0) {
+        unique.add(trimmed);
+      }
+    }
+  }
+  return Array.from(unique);
+}
+
+function parseServiceVisibilityPayload(value: unknown): ServicePrerequisiteVisibilityDto {
+  if (!isRecordObject(value)) {
+    return DEFAULT_SERVICE_VISIBILITY;
+  }
+  const source = 'data' in value && isRecordObject(value.data) ? value.data : value;
+  return {
+    hiddenServiceIds: normalizeGuidStringList(source.hiddenServiceIds),
+    hiddenVariantIds: normalizeGuidStringList(source.hiddenVariantIds),
+    hiddenRequirementIds: normalizeGuidStringList(source.hiddenRequirementIds),
+    hiddenNoteIds: normalizeGuidStringList(source.hiddenNoteIds),
+  };
+}
+
+function parseClientServiceVisibilitySummary(value: unknown): ClientServiceVisibilitySummaryDto {
+  if (!isRecordObject(value)) {
+    return DEFAULT_CLIENT_SERVICE_VISIBILITY_SUMMARY;
+  }
+  const source = 'data' in value && isRecordObject(value.data) ? value.data : value;
+  const globallyHiddenServiceIds = normalizeGuidStringList(source.globallyHiddenServiceIds);
+  const tenantVisibilityMap: Record<string, ServicePrerequisiteVisibilityDto> = {};
+
+  if (isRecordObject(source.tenantVisibilityMap)) {
+    for (const [tenantKey, tenantRaw] of Object.entries(source.tenantVisibilityMap)) {
+      const normalizedKey = tenantKey.trim();
+      if (normalizedKey.length > 0) {
+        tenantVisibilityMap[normalizedKey] = parseServiceVisibilityPayload(tenantRaw);
+      }
+    }
+  }
+
+  return {
+    globallyHiddenServiceIds,
+    tenantVisibilityMap,
+  };
+}
+
+export const fetchTenantServiceVisibility = async (
+  tenantId: string
+): Promise<ServicePrerequisiteVisibilityDto> => {
+  const effectiveTenantId = resolveEffectiveTenantId(tenantId);
+  if (effectiveTenantId === null || effectiveTenantId.length === 0) {
+    return DEFAULT_SERVICE_VISIBILITY;
+  }
+  try {
+    const response = await apiClient.get<unknown>(
+      `/api/v2/tenants/${effectiveTenantId}/service-visibility`
+    );
+    return parseServiceVisibilityPayload(response.data);
+  } catch (error: unknown) {
+    console.warn('Failed to fetch tenant service visibility, using defaults:', error);
+    return DEFAULT_SERVICE_VISIBILITY;
+  }
+};
+
+export const updateTenantServiceVisibility = async (
+  tenantId: string,
+  visibility: ServicePrerequisiteVisibilityDto
+): Promise<ServicePrerequisiteVisibilityDto> => {
+  const response = await apiClient.put<unknown>(
+    `/api/v2/tenants/${tenantId}/service-visibility`,
+    {
+      hiddenServiceIds: normalizeGuidStringList(visibility.hiddenServiceIds),
+      hiddenVariantIds: normalizeGuidStringList(visibility.hiddenVariantIds),
+      hiddenRequirementIds: normalizeGuidStringList(visibility.hiddenRequirementIds),
+      hiddenNoteIds: normalizeGuidStringList(visibility.hiddenNoteIds),
+    }
+  );
+  return parseServiceVisibilityPayload(response.data);
+};
+
+export const fetchClientServiceVisibility = async (): Promise<ClientServiceVisibilitySummaryDto> => {
+  try {
+    const response = await apiClient.get<unknown>('/api/v2/services/client-visibility');
+    return parseClientServiceVisibilitySummary(response.data);
+  } catch (error: unknown) {
+    console.warn('Failed to fetch client service visibility summary, using defaults:', error);
+    return DEFAULT_CLIENT_SERVICE_VISIBILITY_SUMMARY;
+  }
 };

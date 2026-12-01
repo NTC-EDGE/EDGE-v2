@@ -22,6 +22,7 @@ using EDGE.Application.Tenants.Queries.GetTenantClientDetails;
 using EDGE.Application.Tenants.Queries.GetTenantTransactions;
 using EDGE.Application.Tenants.Queries.GetPublicTenantDirectory;
 using EDGE.Application.Tenants.Commands.UpdateTenantNumberingMode;
+using EDGE.Application.Tenants.Commands.UpdateTenantServiceVisibility;
 
 namespace EDGE.Api.Endpoints;
 
@@ -173,6 +174,22 @@ public static class TenantEndpoints
             .WithSummary("Configure manual SOA and OP numbering mode for current regional tenant")
             .WithDescription("Allows Regional Administrators to enable or disable manual SOA and OP number entry and editing for the current regional office.")
             .Produces<ApiResponse<RegionalConfigurationDto>>(StatusCodes.Status200OK)
+            .Produces<HttpValidationProblemDetails>(StatusCodes.Status400BadRequest);
+
+        tenants.MapGet("/{id:guid}/service-visibility", GetTenantServiceVisibility)
+            .AllowAnonymous()
+            .WithName("GetTenantServiceVisibility")
+            .WithTags("Tenants")
+            .WithSummary("Get service and prerequisite visibility configuration for a tenant")
+            .WithDescription("Retrieves hidden service, variant, requirement, and guidance note IDs configured for client-side visibility in a regional office.")
+            .Produces<ApiResponse<ServicePrerequisiteVisibilityDto>>(StatusCodes.Status200OK);
+
+        tenants.MapPut("/{id:guid}/service-visibility", UpdateTenantServiceVisibility)
+            .WithName("UpdateTenantServiceVisibility")
+            .WithTags("Tenants")
+            .WithSummary("Update service and prerequisite visibility configuration for a tenant")
+            .WithDescription("Saves which services, variants, requirements, and guidance notes are hidden on the client side for a regional office.")
+            .Produces<ApiResponse<ServicePrerequisiteVisibilityDto>>(StatusCodes.Status200OK)
             .Produces<HttpValidationProblemDetails>(StatusCodes.Status400BadRequest);
 
         return group;
@@ -472,6 +489,40 @@ public static class TenantEndpoints
         return result.Succeeded ? Results.Ok(result) : Results.BadRequest(result);
     }
 
+    public static async Task<IResult> GetTenantServiceVisibility(
+        Guid id,
+        IRegionalConfigurationService configService,
+        CancellationToken cancellationToken)
+    {
+        var result = await configService.GetServiceVisibilityAsync(id, cancellationToken);
+        return Results.Ok(ApiResponse<ServicePrerequisiteVisibilityDto>.Success(result));
+    }
+
+    [HasPermission(Permissions.UpdateTenants)]
+    public static async Task<IResult> UpdateTenantServiceVisibility(
+        Guid id,
+        [FromBody] UpdateTenantServiceVisibilityRequest request,
+        IValidator<UpdateTenantServiceVisibilityCommand> validator,
+        IMediator mediator,
+        CancellationToken cancellationToken)
+    {
+        var command = new UpdateTenantServiceVisibilityCommand(
+            TenantId: id,
+            HiddenServiceIds: request.HiddenServiceIds ?? new List<Guid>(),
+            HiddenVariantIds: request.HiddenVariantIds ?? new List<Guid>(),
+            HiddenRequirementIds: request.HiddenRequirementIds ?? new List<Guid>(),
+            HiddenNoteIds: request.HiddenNoteIds ?? new List<Guid>());
+
+        var validationResult = await validator.ValidateAsync(command, cancellationToken);
+        if (!validationResult.IsValid)
+        {
+            return Results.ValidationProblem(validationResult.ToDictionary());
+        }
+
+        var result = await mediator.Send(command, cancellationToken);
+        return result.Succeeded ? Results.Ok(result) : Results.BadRequest(result);
+    }
+
     public static async Task<IResult> GetTenantTransactions(
         Guid id,
         IMediator mediator,
@@ -492,3 +543,9 @@ public record UpdateTenantNumberingModeRequest(
     Guid? TenantId = null,
     string? RcCodeSoa = null,
     string? RcCodeOp = null);
+
+public record UpdateTenantServiceVisibilityRequest(
+    List<Guid>? HiddenServiceIds = null,
+    List<Guid>? HiddenVariantIds = null,
+    List<Guid>? HiddenRequirementIds = null,
+    List<Guid>? HiddenNoteIds = null);

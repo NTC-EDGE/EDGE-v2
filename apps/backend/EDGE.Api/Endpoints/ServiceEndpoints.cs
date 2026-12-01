@@ -11,6 +11,7 @@ using EDGE.Application.Services.Commands.CreateService;
 using EDGE.Application.Services.Commands.UpdateService;
 using EDGE.Application.Services.Commands.DeleteService;
 using EDGE.Application.Forms.Queries.GetFormByServiceId;
+using EDGE.Application.Common.Interfaces;
 using EDGE.Application.Common.Models;
 
 namespace EDGE.Api.Endpoints;
@@ -67,6 +68,13 @@ public static class ServiceEndpoints
             .WithName("DeleteGlobalService")
             .WithSummary("Delete a global service")
             .WithDescription("Deletes a service. Returns 409 Conflict if the service has associated applications.");
+
+        globalGroup.MapGet("/client-visibility", GetClientServiceVisibility)
+            .AllowAnonymous()
+            .WithName("GetClientServiceVisibility")
+            .WithSummary("Get client-side service and prerequisite visibility rules across active regional offices")
+            .WithDescription("Returns globally hidden service IDs and per-tenant hidden service, variant, requirement, and note IDs for client-side filtering.")
+            .Produces<ApiResponse<ClientServiceVisibilitySummaryDto>>(StatusCodes.Status200OK);
 
         globalGroup.MapGet("/{id:guid}", GetServiceById)
             .WithName("GetServiceById")
@@ -189,6 +197,14 @@ public static class ServiceEndpoints
     {
         var result = await mediator.Send(new GetServicesQuery(serviceCategoryId, null, pageNumber, pageSize, searchTerm));
         return Results.Ok(result);
+    }
+
+    public static async Task<IResult> GetClientServiceVisibility(
+        IRegionalConfigurationService regionalConfigurationService,
+        CancellationToken cancellationToken)
+    {
+        var summary = await regionalConfigurationService.GetClientServiceVisibilitySummaryAsync(cancellationToken);
+        return Results.Ok(ApiResponse<ClientServiceVisibilitySummaryDto>.Success(summary));
     }
 
     [HasPermission(Permissions.ReadServices)]

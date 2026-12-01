@@ -1,8 +1,23 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace EDGE.Application.Common.Interfaces;
+
+public class ServicePrerequisiteVisibilityDto
+{
+    public List<Guid> HiddenServiceIds { get; set; } = new();
+    public List<Guid> HiddenVariantIds { get; set; } = new();
+    public List<Guid> HiddenRequirementIds { get; set; } = new();
+    public List<Guid> HiddenNoteIds { get; set; } = new();
+}
+
+public class ClientServiceVisibilitySummaryDto
+{
+    public List<Guid> GloballyHiddenServiceIds { get; set; } = new();
+    public Dictionary<Guid, ServicePrerequisiteVisibilityDto> TenantVisibilityMap { get; set; } = new();
+}
 
 public class ReportSignatoriesDto
 {
@@ -49,5 +64,14 @@ public interface IRegionalConfigurationService
         bool allowManualOpNumber,
         string? rcCodeSoa = null,
         string? rcCodeOp = null,
+        CancellationToken cancellationToken = default);
+    Task<ServicePrerequisiteVisibilityDto> GetServiceVisibilityAsync(
+        Guid tenantId,
+        CancellationToken cancellationToken = default);
+    Task<ServicePrerequisiteVisibilityDto> UpdateServiceVisibilityAsync(
+        Guid tenantId,
+        ServicePrerequisiteVisibilityDto visibility,
+        CancellationToken cancellationToken = default);
+    Task<ClientServiceVisibilitySummaryDto> GetClientServiceVisibilitySummaryAsync(
         CancellationToken cancellationToken = default);
 }

@@ -28,6 +28,7 @@ public class SubmitApplicationCommandHandler
     private readonly ILogger<SubmitApplicationCommandHandler> _logger;
     private readonly IApplicationEmailNotificationService? _emailNotificationService;
     private readonly ISystemConfigRepository? _systemConfigRepository;
+    private readonly IRegionalConfigurationService? _regionalConfigurationService;
 
     public SubmitApplicationCommandHandler(
         IApplicationFullRepository applicationRepository,
@@ -44,7 +45,8 @@ public class SubmitApplicationCommandHandler
         IUserAuthorizationService userAuthorizationService,
         ILogger<SubmitApplicationCommandHandler> logger,
         IApplicationEmailNotificationService? emailNotificationService = null,
-        ISystemConfigRepository? systemConfigRepository = null)
+        ISystemConfigRepository? systemConfigRepository = null,
+        IRegionalConfigurationService? regionalConfigurationService = null)
     {
         _applicationRepository = applicationRepository;
         _applicantRepository = applicantRepository;
@@ -61,6 +63,7 @@ public class SubmitApplicationCommandHandler
         _logger = logger;
         _emailNotificationService = emailNotificationService;
         _systemConfigRepository = systemConfigRepository;
+        _regionalConfigurationService = regionalConfigurationService;
     }
 
     public async Task<ApiResponse<Guid>> Handle(
@@ -157,6 +160,22 @@ public class SubmitApplicationCommandHandler
         {
             return ApiResponse<Guid>.Fail(
                 $"Validation Error: The selected Regional Office '{tenant.Name}' is currently inactive and cannot accept applications.");
+        }
+
+        if (!request.IsDraft && _regionalConfigurationService != null)
+        {
+            var visibility = await _regionalConfigurationService.GetServiceVisibilityAsync(tenant.Id, cancellationToken);
+            if (request.ServiceId.HasValue && visibility.HiddenServiceIds.Contains(request.ServiceId.Value))
+            {
+                return ApiResponse<Guid>.Fail(
+                    $"This service is currently disabled or unavailable in Regional Office '{tenant.Name}'. Please select another regional office or contact support.");
+            }
+
+            if (request.ServiceVariantId.HasValue && visibility.HiddenVariantIds.Contains(request.ServiceVariantId.Value))
+            {
+                return ApiResponse<Guid>.Fail(
+                    $"The selected transaction variant is currently disabled in Regional Office '{tenant.Name}'.");
+            }
         }
 
         string? officeName = null;

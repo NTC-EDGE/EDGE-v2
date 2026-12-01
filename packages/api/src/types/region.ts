@@ -48,3 +48,15 @@ export interface RegionalConfigDto {
   enableInternalEmailNotifications?: boolean;
   reportSignatories?: ReportSignatoriesDto;
 }
+
+export interface ServicePrerequisiteVisibilityDto {
+  hiddenServiceIds: string[];
+  hiddenVariantIds: string[];
+  hiddenRequirementIds: string[];
+  hiddenNoteIds: string[];
+}
+
+export interface ClientServiceVisibilitySummaryDto {
+  globallyHiddenServiceIds: string[];
+  tenantVisibilityMap: Record<string, ServicePrerequisiteVisibilityDto>;
+}

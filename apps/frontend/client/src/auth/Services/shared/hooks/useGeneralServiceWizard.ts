@@ -19,6 +19,12 @@ import {
 import { isValidContactNumber, isValidEmailAddress } from "../../../../shared/helpers/fieldValidators";
 import { extractUserProfile } from "../../../../shared/utils/userProfileHelper";
 import { uploadRequirementsAfterSubmit } from "../helpers/requirementUploadHelper";
+import {
+  filterVisibleRequirementsForTenant,
+  filterVisibleTenantsForService,
+  filterVisibleVariantsForTenant,
+  parseClientServiceVisibility,
+} from "../helpers/serviceVisibilityHelper";
 import { isScheduleOpenForFiling } from "../components/ExamScheduleCard";
 import { useServiceForm } from "./useServiceForm";
 import {
@@ -141,10 +147,36 @@ export function useGeneralServiceWizard(
   const [feedbackComment, setFeedbackComment] = useState("");
   const [filingIntent, setFilingIntent] = useState<"Regular" | "AssessmentOnly">("Regular");
 
-  const [tenants, setTenants] = useState<TenantInfo[]>([]);
+  const [rawTenants, setRawTenants] = useState<TenantInfo[]>([]);
   const [loadingTenants, setLoadingTenants] = useState(false);
   const [offices, setOffices] = useState<OfficeInfo[]>([]);
   const [loadingOffices, setLoadingOffices] = useState(false);
+
+  const { data: clientVisibilityRaw } = api.useQuery<unknown>("/api/v2/services/client-visibility");
+  const clientVisibility = React.useMemo(
+    () => parseClientServiceVisibility(clientVisibilityRaw),
+    [clientVisibilityRaw]
+  );
+
+  const tenants = React.useMemo(
+    () => filterVisibleTenantsForService(rawTenants, service?.id, clientVisibility),
+    [rawTenants, service?.id, clientVisibility]
+  );
+
+  React.useEffect(() => {
+    if (rawTenants.length === 0) return;
+    if (tenants.length > 0) {
+      const isCurrentVisible = tenants.some((t) => t.id === selectedRegionId);
+      if (!selectedRegionId || !isCurrentVisible) {
+        const firstTenant = tenants[0];
+        if (firstTenant !== undefined) {
+          setSelectedRegionId(firstTenant.id);
+        }
+      }
+    } else if (selectedRegionId) {
+      setSelectedRegionId("");
+    }
+  }, [rawTenants.length, tenants, selectedRegionId]);
 
   // Examination Schedule State
   const isExamService = Boolean(
@@ -283,10 +315,15 @@ export function useGeneralServiceWizard(
     return () => { active = false; };
   }, [isExamService, selectedRegionId, service?.id]);
 
-  const [variants, setVariants] = useState<ServiceVariantInfo[]>([]);
+  const [rawVariants, setRawVariants] = useState<ServiceVariantInfo[]>([]);
   const [loadingVariants, setLoadingVariants] = useState(false);
   const [variantElements, setVariantElements] = useState<ServiceVariantElementInfo[]>([]);
   const [loadingElements, setLoadingElements] = useState(false);
+
+  const variants = React.useMemo(
+    () => filterVisibleVariantsForTenant(rawVariants, selectedRegionId, clientVisibility),
+    [rawVariants, selectedRegionId, clientVisibility]
+  );
 
   // Fetch variants when service changes so variant names are available across all steps (including Step 5 review)
   React.useEffect(() => {
@@ -306,60 +343,7 @@ export function useGeneralServiceWizard(
           } else if (Array.isArray(resObj.items)) {
             fetchedVariants = resObj.items as ServiceVariantInfo[];
           }
-          setVariants(fetchedVariants);
-
-          const buildReadableVariantName = (v: ServiceVariantInfo): string => {
-            const desc = (v.description || v.name || "").trim();
-            const typeStr =
-              v.type &&
-                typeof v.type === "string" &&
-                v.type.toUpperCase() !== "NA" &&
-                v.type.toUpperCase() !== "N/A"
-                ? v.type.toUpperCase()
-                : "";
-            if (desc.length > 0 && typeStr.length > 0) {
-              return desc.toUpperCase().includes(`(${typeStr})`) ? desc : `${desc} (${typeStr})`;
-            }
-            return desc || typeStr || "";
-          };
-
-          // Auto-select initial variant if any applicant has no variant selected yet, or backfill missing selectedVariantName
-          if (fetchedVariants.length > 0) {
-            const firstVariant = fetchedVariants[0];
-            if (firstVariant) {
-              setApplicants((prev) => {
-                const cohortVariantId =
-                  prev.find((a) => Boolean(a.selectedVariantId))?.selectedVariantId || firstVariant.id;
-                const cohortVariantObj =
-                  fetchedVariants.find(
-                    (v) => String(v.id).toLowerCase() === String(cohortVariantId).toLowerCase()
-                  ) || firstVariant;
-                const cohortVariantName = buildReadableVariantName(cohortVariantObj);
-
-                return prev.map((app) => {
-                  if (!app.selectedVariantId) {
-                    return {
-                      ...app,
-                      selectedVariantId: cohortVariantObj.id,
-                      selectedVariantName: cohortVariantName,
-                    };
-                  }
-                  if (app.selectedVariantId && !app.selectedVariantName) {
-                    const matched = fetchedVariants.find(
-                      (v) => String(v.id).toLowerCase() === String(app.selectedVariantId).toLowerCase()
-                    );
-                    if (matched) {
-                      return {
-                        ...app,
-                        selectedVariantName: buildReadableVariantName(matched),
-                      };
-                    }
-                  }
-                  return app;
-                });
-              });
-            }
-          }
+          setRawVariants(fetchedVariants);
         }
       } catch (err) {
         console.warn("Failed to fetch service variants:", err);
@@ -370,6 +354,66 @@ export function useGeneralServiceWizard(
     fetchServiceVariants();
     return () => { active = false; };
   }, [service?.id]);
+
+  // Keep selected applicant variant aligned with visible variants for the active regional office
+  React.useEffect(() => {
+    if (variants.length === 0) return;
+
+    const buildReadableVariantName = (v: ServiceVariantInfo): string => {
+      const desc = (v.description || v.name || "").trim();
+      const typeStr =
+        v.type &&
+          typeof v.type === "string" &&
+          v.type.toUpperCase() !== "NA" &&
+          v.type.toUpperCase() !== "N/A"
+          ? v.type.toUpperCase()
+          : "";
+      if (desc.length > 0 && typeStr.length > 0) {
+        return desc.toUpperCase().includes(`(${typeStr})`) ? desc : `${desc} (${typeStr})`;
+      }
+      return desc || typeStr || "";
+    };
+
+    const firstVariant = variants[0];
+    if (!firstVariant) return;
+
+    setApplicants((prev) => {
+      const firstCohortVariantId = prev.find((a) => Boolean(a.selectedVariantId))?.selectedVariantId;
+      const cohortVariantObj =
+        variants.find(
+          (v) =>
+            firstCohortVariantId !== undefined &&
+            String(v.id).toLowerCase() === String(firstCohortVariantId).toLowerCase()
+        ) || firstVariant;
+      const cohortVariantName = buildReadableVariantName(cohortVariantObj);
+
+      let changed = false;
+      const next = prev.map((app) => {
+        const matched = app.selectedVariantId
+          ? variants.find(
+              (v) => String(v.id).toLowerCase() === String(app.selectedVariantId).toLowerCase()
+            )
+          : undefined;
+        if (!matched) {
+          changed = true;
+          return {
+            ...app,
+            selectedVariantId: cohortVariantObj.id,
+            selectedVariantName: cohortVariantName,
+          };
+        }
+        if (!app.selectedVariantName) {
+          changed = true;
+          return {
+            ...app,
+            selectedVariantName: buildReadableVariantName(matched),
+          };
+        }
+        return app;
+      });
+      return changed ? next : prev;
+    });
+  }, [variants]);
 
   const activeApplicant = applicants[currentApplicantIndex] || initialGeneralApplicant(1);
   const cohortSelectedVariantId =
@@ -452,17 +496,25 @@ export function useGeneralServiceWizard(
                   ? (resObj.items as unknown[])
                   : [];
 
-          if (rawItems.length > 0) {
-            list = rawItems.map((r: unknown) => {
+          const visibleRawItems = filterVisibleRequirementsForTenant(
+            rawItems,
+            selectedRegionId,
+            clientVisibility
+          );
+
+          if (visibleRawItems.length > 0) {
+            list = visibleRawItems.map((r: unknown) => {
               if (typeof r === "string") return r;
               const rObj = typeof r === "object" && r !== null ? (r as Record<string, unknown>) : {};
               const idStr = typeof rObj.id === "string" ? rObj.id : typeof rObj.requirementId === "string" ? rObj.requirementId : undefined;
+              const svrIdStr = typeof rObj.serviceVariantRequirementId === "string" ? rObj.serviceVariantRequirementId : undefined;
               const nameStr = typeof rObj.name === "string" ? rObj.name : typeof rObj.title === "string" ? rObj.title : typeof rObj.description === "string" ? rObj.description : "Requirement";
               const descStr = typeof rObj.description === "string" ? rObj.description : undefined;
               const isReqBool = typeof rObj.isRequired === "boolean" ? rObj.isRequired : true;
 
               return {
                 id: idStr,
+                serviceVariantRequirementId: svrIdStr,
                 name: nameStr,
                 description: descStr,
                 isRequired: isReqBool,
@@ -470,7 +522,7 @@ export function useGeneralServiceWizard(
             });
           }
 
-          if (list.length === 0 && service.requirements && Array.isArray(service.requirements) && service.requirements.length > 0) {
+          if (rawItems.length === 0 && list.length === 0 && service.requirements && Array.isArray(service.requirements) && service.requirements.length > 0) {
             list = service.requirements;
           }
           setVariantRequirements(list.filter(Boolean));
@@ -483,7 +535,7 @@ export function useGeneralServiceWizard(
     };
     fetchVariantRequirements();
     return () => { active = false; };
-  }, [effectiveVariantId, service?.id]);
+  }, [effectiveVariantId, service?.id, selectedRegionId, clientVisibility]);
 
   // Pre-fill user profile for single application (once on mount/auth)
   const hasPrefilledProfileRef = React.useRef(false);
@@ -635,19 +687,11 @@ export function useGeneralServiceWizard(
           list = res.items;
         }
         const activeList = list.filter((t) => t.isActive !== false);
-        setTenants(activeList);
-        if (activeList.length > 0) {
-          const isCurrentActive = activeList.some((t) => t.id === selectedRegionId);
-          if (!selectedRegionId || !isCurrentActive) {
-            setSelectedRegionId(activeList[0].id);
-          }
-        } else if (selectedRegionId) {
-          setSelectedRegionId("");
-        }
+        setRawTenants(activeList);
         hasFetchedTenantsRef.current = true;
       } catch (err) {
         console.error("Failed to fetch tenants from API:", err);
-        setTenants([]);
+        setRawTenants([]);
       } finally {
         setLoadingTenants(false);
       }

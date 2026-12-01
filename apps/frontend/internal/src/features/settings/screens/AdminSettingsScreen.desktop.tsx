@@ -443,7 +443,10 @@ export function AdminSettingsScreen(): React.ReactElement {
 
         {activeTab === 'services-studio' && (
           <AnimatedCard delay={0} padding={0} style={styles.tabContentCard}>
-            <ServiceTreeConfigTab />
+            <ServiceTreeConfigTab
+              tenantId={effectiveTenantId}
+              tenantName={user?.tenantName ?? activeTenant?.name}
+            />
           </AnimatedCard>
         )}
 

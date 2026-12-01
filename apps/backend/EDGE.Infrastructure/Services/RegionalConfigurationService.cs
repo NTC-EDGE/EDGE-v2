@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -262,6 +264,154 @@ public class RegionalConfigurationService : IRegionalConfigurationService
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
         return await GetConfigurationAsync(resolvedTenantId, cancellationToken);
+    }
+
+    public async Task<ServicePrerequisiteVisibilityDto> GetServiceVisibilityAsync(
+        Guid tenantId,
+        CancellationToken cancellationToken = default)
+    {
+        if (tenantId == Guid.Empty)
+        {
+            var defaultTenant = await _context.Tenants
+                .AsNoTracking()
+                .Where(t => !t.IsDeleted && t.IsActive)
+                .OrderBy(t => t.Code)
+                .FirstOrDefaultAsync(cancellationToken);
+            if (defaultTenant == null)
+            {
+                return new ServicePrerequisiteVisibilityDto();
+            }
+            tenantId = defaultTenant.Id;
+        }
+
+        var cfg = await _systemConfigRepository.GetByKeyAsync(
+            BuildVisibilityConfigKey(tenantId),
+            cancellationToken);
+
+        return ParseVisibilityJson(cfg?.Value);
+    }
+
+    public async Task<ServicePrerequisiteVisibilityDto> UpdateServiceVisibilityAsync(
+        Guid tenantId,
+        ServicePrerequisiteVisibilityDto visibility,
+        CancellationToken cancellationToken = default)
+    {
+        var normalized = NormalizeVisibility(visibility);
+        var serialized = JsonSerializer.Serialize(normalized);
+
+        await SetOrUpdateConfigAsync(
+            BuildVisibilityConfigKey(tenantId),
+            serialized,
+            $"Client-side visibility overrides for services, variants, requirements, and notes in tenant {tenantId}",
+            cancellationToken,
+            "Json");
+
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
+        return normalized;
+    }
+
+    public async Task<ClientServiceVisibilitySummaryDto> GetClientServiceVisibilitySummaryAsync(
+        CancellationToken cancellationToken = default)
+    {
+        var activeTenantIds = await _context.Tenants
+            .AsNoTracking()
+            .Where(t => !t.IsDeleted && t.IsActive)
+            .Select(t => t.Id)
+            .ToListAsync(cancellationToken);
+
+        var summary = new ClientServiceVisibilitySummaryDto();
+        if (activeTenantIds.Count == 0)
+        {
+            return summary;
+        }
+
+        foreach (var activeTenantId in activeTenantIds)
+        {
+            var cfg = await _systemConfigRepository.GetByKeyAsync(
+                BuildVisibilityConfigKey(activeTenantId),
+                cancellationToken);
+            summary.TenantVisibilityMap[activeTenantId] = ParseVisibilityJson(cfg?.Value);
+        }
+
+        // A service is globally hidden from the main client catalog when EVERY active regional office hides it
+        HashSet<Guid>? intersection = null;
+        foreach (var activeTenantId in activeTenantIds)
+        {
+            var hiddenForTenant = summary.TenantVisibilityMap.TryGetValue(activeTenantId, out var vis)
+                ? vis.HiddenServiceIds.ToHashSet()
+                : new HashSet<Guid>();
+
+            if (intersection == null)
+            {
+                intersection = hiddenForTenant;
+            }
+            else
+            {
+                intersection.IntersectWith(hiddenForTenant);
+            }
+
+            if (intersection.Count == 0)
+            {
+                break;
+            }
+        }
+
+        if (intersection != null && intersection.Count > 0)
+        {
+            summary.GloballyHiddenServiceIds = intersection.OrderBy(id => id).ToList();
+        }
+
+        return summary;
+    }
+
+    private static string BuildVisibilityConfigKey(Guid tenantId) =>
+        $"TenantConfig:{tenantId}:ServicePrerequisitesVisibility";
+
+    private static ServicePrerequisiteVisibilityDto NormalizeVisibility(ServicePrerequisiteVisibilityDto? raw)
+    {
+        if (raw == null) return new ServicePrerequisiteVisibilityDto();
+        return new ServicePrerequisiteVisibilityDto
+        {
+            HiddenServiceIds = (raw.HiddenServiceIds ?? new List<Guid>())
+                .Where(id => id != Guid.Empty)
+                .Distinct()
+                .OrderBy(id => id)
+                .ToList(),
+            HiddenVariantIds = (raw.HiddenVariantIds ?? new List<Guid>())
+                .Where(id => id != Guid.Empty)
+                .Distinct()
+                .OrderBy(id => id)
+                .ToList(),
+            HiddenRequirementIds = (raw.HiddenRequirementIds ?? new List<Guid>())
+                .Where(id => id != Guid.Empty)
+                .Distinct()
+                .OrderBy(id => id)
+                .ToList(),
+            HiddenNoteIds = (raw.HiddenNoteIds ?? new List<Guid>())
+                .Where(id => id != Guid.Empty)
+                .Distinct()
+                .OrderBy(id => id)
+                .ToList()
+        };
+    }
+
+    private static ServicePrerequisiteVisibilityDto ParseVisibilityJson(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return new ServicePrerequisiteVisibilityDto();
+        }
+        try
+        {
+            var parsed = JsonSerializer.Deserialize<ServicePrerequisiteVisibilityDto>(
+                json,
+                new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+            return NormalizeVisibility(parsed);
+        }
+        catch
+        {
+            return new ServicePrerequisiteVisibilityDto();
+        }
     }
 
     private async Task SetOrUpdateConfigAsync(string key, string value, string description, CancellationToken cancellationToken, string dataType = "String")

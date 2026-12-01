@@ -3,6 +3,12 @@ import { useUser } from "@clerk/expo";
 import { useApi } from "../../../../../shared/hooks/useApi";
 import { ExamApplicantData, ScheduleItem } from "../types/examTypes";
 import { extractUserProfile } from "../../../../../shared/utils/userProfileHelper";
+import {
+  filterVisibleRequirementsForTenant,
+  filterVisibleTenantsForService,
+  filterVisibleVariantsForTenant,
+  parseClientServiceVisibility,
+} from "../../../shared/helpers/serviceVisibilityHelper";
 
 interface UseExamFilingQueriesProps {
   serviceId?: string | null;
@@ -35,8 +41,34 @@ export function useExamFilingQueries({
   const { user: clerkUser } = useUser();
   // Form fields schema mapping
   const [formFields, setFormFields] = useState<any[]>([]);
-  const [tenants, setTenants] = useState<Array<{ id: string; name: string }>>([]);
+  const [rawTenants, setRawTenants] = useState<Array<{ id: string; name: string }>>([]);
   const [loadingTenants, setLoadingTenants] = useState(false);
+
+  const { data: clientVisibilityRaw } = api.useQuery<unknown>("/api/v2/services/client-visibility");
+  const clientVisibility = React.useMemo(
+    () => parseClientServiceVisibility(clientVisibilityRaw),
+    [clientVisibilityRaw]
+  );
+
+  const tenants = React.useMemo(
+    () => filterVisibleTenantsForService(rawTenants, serviceId, clientVisibility),
+    [rawTenants, serviceId, clientVisibility]
+  );
+
+  React.useEffect(() => {
+    if (rawTenants.length === 0) return;
+    if (tenants.length > 0) {
+      const isCurrentVisible = tenants.some((t) => t.id === selectedRegionId);
+      if (!selectedRegionId || !isCurrentVisible) {
+        const firstTenant = tenants[0];
+        if (firstTenant !== undefined) {
+          setSelectedRegionId(firstTenant.id);
+        }
+      }
+    } else if (selectedRegionId) {
+      setSelectedRegionId("");
+    }
+  }, [rawTenants.length, tenants, selectedRegionId]);
   const [offices, setOffices] = useState<Array<{ id: string; name: string }>>([]);
   const [loadingOffices, setLoadingOffices] = useState(false);
   const [schedules, setSchedules] = useState<ScheduleItem[]>([]);
@@ -151,19 +183,11 @@ export function useExamFilingQueries({
           list = res.items;
         }
         const activeList = list.filter((t) => t.isActive !== false);
-        setTenants(activeList);
-        if (activeList.length > 0) {
-          const isCurrentActive = activeList.some((t) => t.id === selectedRegionId);
-          if (!selectedRegionId || !isCurrentActive) {
-            setSelectedRegionId(activeList[0].id);
-          }
-        } else if (selectedRegionId) {
-          setSelectedRegionId("");
-        }
+        setRawTenants(activeList);
         hasFetchedExamTenantsRef.current = true;
       } catch (err) {
         console.error("Failed to fetch tenants from API:", err);
-        setTenants([]);
+        setRawTenants([]);
       } finally {
         setLoadingTenants(false);
       }
@@ -302,13 +326,17 @@ export function useExamFilingQueries({
   const { data: variantsResponse } = api.useQuery<{ succeeded?: boolean; data?: any[]; items?: any[] } | any[]>(
     serviceId ? `/api/v2/services/${serviceId}/variants?pageSize=100` : null
   );
-  const variants = Array.isArray(variantsResponse)
+  const rawVariants = Array.isArray(variantsResponse)
     ? variantsResponse
     : Array.isArray(variantsResponse?.data)
     ? variantsResponse.data
     : Array.isArray(variantsResponse?.items)
     ? variantsResponse.items
     : [];
+  const variants = React.useMemo(
+    () => filterVisibleVariantsForTenant(rawVariants, selectedRegionId, clientVisibility),
+    [rawVariants, selectedRegionId, clientVisibility]
+  );
 
   // Elements API Query
   const activeApplicant = applicants[currentApplicantIndex];
@@ -337,13 +365,17 @@ export function useExamFilingQueries({
   const { data: requirementsResponse } = api.useQuery<{ succeeded?: boolean; data?: any[]; items?: any[] } | any[]>(
     serviceId && selectedVariantId ? `/api/v2/services/${serviceId}/requirements?variantId=${selectedVariantId}&pageSize=100` : null
   );
-  const dbRequirements = Array.isArray(requirementsResponse)
+  const rawDbRequirements = Array.isArray(requirementsResponse)
     ? requirementsResponse
     : Array.isArray(requirementsResponse?.data)
     ? requirementsResponse.data
     : Array.isArray(requirementsResponse?.items)
     ? requirementsResponse.items
     : [];
+  const dbRequirements = React.useMemo(
+    () => filterVisibleRequirementsForTenant(rawDbRequirements, selectedRegionId, clientVisibility),
+    [rawDbRequirements, selectedRegionId, clientVisibility]
+  );
 
   return {
     formFields,
