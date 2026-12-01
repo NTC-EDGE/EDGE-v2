@@ -5,6 +5,89 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/**
+ * Evaluates whether a repeater column should be visible for a given row,
+ * supporting nested per-row conditional branching with cycle protection.
+ */
+export function evaluateFormRepeaterColumnVisibility(
+  col: FormRepeaterColumn,
+  allColumns: ReadonlyArray<FormRepeaterColumn>,
+  rowValues: Record<string, string>,
+  visitedKeys: Set<string> = new Set()
+): boolean {
+  const cond = col.condition;
+  if (!cond || !cond.columnKey) return true;
+  if (visitedKeys.has(col.key)) return true;
+
+  const nextVisited = new Set(visitedKeys);
+  nextVisited.add(col.key);
+
+  const parentCol = allColumns.find((c) => c.key === cond.columnKey);
+  if (parentCol && !evaluateFormRepeaterColumnVisibility(parentCol, allColumns, rowValues, nextVisited)) {
+    return false;
+  }
+
+  const rawParentVal = (rowValues[cond.columnKey] ?? "").trim();
+  const normParent = rawParentVal.toLowerCase();
+  const normTarget = (cond.value ?? "").trim().toLowerCase();
+
+  let multiParts: string[] = [];
+  if (rawParentVal.startsWith("[")) {
+    try {
+      const parsedArr: unknown = JSON.parse(rawParentVal);
+      if (Array.isArray(parsedArr)) {
+        multiParts = parsedArr
+          .map((item) => (typeof item === "string" ? item : String(item)).trim().toLowerCase())
+          .filter(Boolean);
+      }
+    } catch {
+      multiParts = normParent.split(",").map((p) => p.trim()).filter(Boolean);
+    }
+  } else {
+    multiParts = normParent.split(",").map((p) => p.trim()).filter(Boolean);
+  }
+
+  if (cond.operator === "is_not_empty") return rawParentVal.length > 0 && (rawParentVal.startsWith("[") ? multiParts.length > 0 : true);
+  if (cond.operator === "is_empty") return rawParentVal.length === 0 || (rawParentVal.startsWith("[") && multiParts.length === 0);
+  if (cond.operator === "equals") {
+    if (!normTarget) return true;
+    return normParent === normTarget || multiParts.includes(normTarget);
+  }
+  if (cond.operator === "not_equals") {
+    if (!normTarget) return true;
+    return normParent !== normTarget && !multiParts.includes(normTarget);
+  }
+  if (cond.operator === "contains") {
+    if (!normTarget) return true;
+    return normParent.includes(normTarget) || multiParts.some((p) => p.includes(normTarget));
+  }
+  return true;
+}
+
+/**
+ * Clears values of any conditional columns in a repeater row that are no longer visible.
+ */
+export function pruneHiddenFormRepeaterRowValues(
+  allColumns: ReadonlyArray<FormRepeaterColumn>,
+  rowValues: Record<string, string>
+): Record<string, string> {
+  let nextValues = { ...rowValues };
+  for (let pass = 0; pass < 3; pass++) {
+    let changed = false;
+    for (const col of allColumns) {
+      if (!col.condition) continue;
+      if (!evaluateFormRepeaterColumnVisibility(col, allColumns, nextValues)) {
+        if ((nextValues[col.key] ?? "").length > 0) {
+          nextValues = { ...nextValues, [col.key]: "" };
+          changed = true;
+        }
+      }
+    }
+    if (!changed) break;
+  }
+  return nextValues;
+}
+
 export function parseSerialEntries(val: unknown): DeviceSerialEntry[] {
   if (Array.isArray(val)) {
     const entries: DeviceSerialEntry[] = [];

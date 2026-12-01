@@ -47,6 +47,12 @@ export type RepeaterColumnType =
   | 'equipments'
   | 'serials';
 
+export interface RepeaterColumnCondition {
+  columnKey: string;
+  operator: 'equals' | 'not_equals' | 'contains' | 'is_empty' | 'is_not_empty';
+  value?: string;
+}
+
 export interface RepeaterColumn {
   id: string;
   key: string;
@@ -57,6 +63,8 @@ export interface RepeaterColumn {
   options?: FieldOption[];
   accessPolicy?: FieldAccessPolicy;
   sourceFieldId?: string;
+  condition?: RepeaterColumnCondition;
+  branchSectionTitle?: string;
 }
 
 export type ConditionCombinator = 'AND' | 'OR';

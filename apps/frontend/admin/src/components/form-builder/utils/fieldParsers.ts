@@ -9,6 +9,7 @@ import {
   FieldVariantOverride,
   LinkedServiceItem,
   RepeaterColumn,
+  RepeaterColumnCondition,
   RepeaterColumnType,
   SectionRepeatConfig,
 } from "../types";
@@ -209,6 +210,15 @@ export function parseFieldOptions(rawList: unknown): FieldOption[] | undefined {
   return result.length > 0 ? result : undefined;
 }
 
+function parseRepeaterColumnCondition(raw: unknown): RepeaterColumnCondition | undefined {
+  if (!isRecord(raw)) return undefined;
+  const columnKey = typeof raw["columnKey"] === "string" ? raw["columnKey"].trim() : "";
+  if (columnKey.length === 0) return undefined;
+  const operator = normalizeDependencyOperator(raw["operator"]);
+  const value = typeof raw["value"] === "string" ? raw["value"] : undefined;
+  return { columnKey, operator, value };
+}
+
 export function parseRepeaterColumns(rawColumns: unknown): RepeaterColumn[] | undefined {
   if (!Array.isArray(rawColumns) || rawColumns.length === 0) return undefined;
   const result: RepeaterColumn[] = [];
@@ -223,8 +233,25 @@ export function parseRepeaterColumns(rawColumns: unknown): RepeaterColumn[] | un
       const options = parseFieldOptions(col["options"]);
       const accessPolicy = parseFieldAccessPolicy(col["accessPolicy"]);
       const sourceFieldId = typeof col["sourceFieldId"] === "string" ? col["sourceFieldId"] : undefined;
+      const condition = parseRepeaterColumnCondition(col["condition"]);
+      const branchSectionTitle =
+        typeof col["branchSectionTitle"] === "string" && col["branchSectionTitle"].trim().length > 0
+          ? col["branchSectionTitle"].trim()
+          : undefined;
       const id = typeof col["id"] === "string" && col["id"].length > 0 ? col["id"] : `col-${i + 1}`;
-      result.push({ id, key, label, type, placeholder, required, options, accessPolicy, sourceFieldId });
+      result.push({
+        id,
+        key,
+        label,
+        type,
+        placeholder,
+        required,
+        options,
+        accessPolicy,
+        sourceFieldId,
+        condition,
+        branchSectionTitle,
+      });
     }
   }
   return result.length > 0 ? result : undefined;

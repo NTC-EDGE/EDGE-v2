@@ -146,8 +146,22 @@ export function CanvasFieldPreview({
                 <th className="px-2.5 py-1.5 w-8 text-center text-slate-400">#</th>
                 {cols.map((col, colIdx) => (
                   <th key={`${col.id || col.key}-${colIdx}`} className="px-2.5 py-1.5">
-                    {col.label}
-                    {col.required && <span className="text-red-500 ml-0.5">*</span>}
+                    <div className="flex flex-col gap-0.5">
+                      <span>
+                        {col.label}
+                        {col.required && <span className="text-red-500 ml-0.5">*</span>}
+                      </span>
+                      {col.condition && (
+                        <span className="inline-flex items-center gap-0.5 text-[9px] font-semibold text-indigo-600 dark:text-indigo-400">
+                          <GitBranch className="w-2.5 h-2.5 shrink-0" />
+                          <span>
+                            {col.condition.operator === "equals" && col.condition.value
+                              ? `When "${col.condition.value}"`
+                              : col.condition.columnKey}
+                          </span>
+                        </span>
+                      )}
+                    </div>
                   </th>
                 ))}
                 <th className="px-2 py-1.5 w-10 text-center text-slate-400">Action</th>

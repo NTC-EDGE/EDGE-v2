@@ -15,6 +15,12 @@ export type FormRepeaterColumnType =
   | "equipments"
   | "file";
 
+export interface FormRepeaterColumnCondition {
+  columnKey: string;
+  operator: "equals" | "not_equals" | "contains" | "is_empty" | "is_not_empty";
+  value?: string;
+}
+
 export interface FormRepeaterColumn {
   key: string;
   label: string;
@@ -23,6 +29,8 @@ export interface FormRepeaterColumn {
   required?: boolean;
   options?: Array<{ label: string; value: string }>;
   accessPolicy?: FieldAccessPolicy;
+  condition?: FormRepeaterColumnCondition;
+  branchSectionTitle?: string;
 }
 
 export interface DeviceSerialEntry {

@@ -1,8 +1,8 @@
 "use client";
 
 import React from "react";
-import { Trash2, ChevronUp, ChevronDown } from "lucide-react";
-import { FieldAccessMode, RepeaterColumn } from "../types";
+import { Trash2, ChevronUp, ChevronDown, GitBranch, Plus } from "lucide-react";
+import { FieldAccessMode, RepeaterColumn, RepeaterColumnCondition } from "../types";
 import { generateId } from "../utils";
 import { inputClass, parseRepeaterColType } from "./FieldEditorPrimitives";
 
@@ -13,25 +13,61 @@ function parseAccessModeValue(val: string): FieldAccessMode {
   return "client_editable";
 }
 
+function parseConditionOperator(
+  raw: string
+): RepeaterColumnCondition["operator"] {
+  if (
+    raw === "not_equals" ||
+    raw === "contains" ||
+    raw === "is_empty" ||
+    raw === "is_not_empty"
+  ) {
+    return raw;
+  }
+  return "equals";
+}
+
 export function RepeaterColumnItem({
   col,
   idx,
   totalColumns,
+  allColumns = [],
   onMoveColumn,
   onUpdateColumn,
+  onRenameOptionCascade,
+  onAddBranchColumn,
   onRemoveColumn,
 }: {
   col: RepeaterColumn;
   idx: number;
   totalColumns: number;
+  allColumns?: RepeaterColumn[];
   onMoveColumn: (colId: string, direction: "up" | "down") => void;
   onUpdateColumn: (colId: string, updates: Partial<RepeaterColumn>) => void;
+  onRenameOptionCascade?: (colKey: string, oldValue: string, newValue: string) => void;
+  onAddBranchColumn?: (parentColKey: string, optionValue: string) => void;
   onRemoveColumn: (colId: string) => void;
 }) {
+  const triggerCandidates = allColumns.filter((c) => c.id !== col.id);
+  const activeParentCol = col.condition
+    ? allColumns.find((c) => c.key === col.condition?.columnKey)
+    : undefined;
+  const activeParentOptions = activeParentCol?.options ?? [];
+  const needsValueInput =
+    col.condition !== undefined &&
+    col.condition.operator !== "is_empty" &&
+    col.condition.operator !== "is_not_empty";
+
   return (
-    <div className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2">
+    <div
+      className={`p-2.5 rounded-xl bg-white dark:bg-slate-900 border space-y-2 ${
+        col.condition
+          ? "border-indigo-200 dark:border-indigo-800/80 ml-2 border-l-4 border-l-indigo-500"
+          : "border-slate-200 dark:border-slate-800"
+      }`}
+    >
       <div className="flex items-center justify-between gap-1.5">
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1 min-w-0">
           <button
             type="button"
             onClick={() => onMoveColumn(col.id, "up")}
@@ -51,6 +87,26 @@ export function RepeaterColumnItem({
             <ChevronDown className="w-3.5 h-3.5" />
           </button>
           <span className="text-[10px] font-bold text-slate-400 font-mono">#{idx + 1}</span>
+          {col.condition && (
+            <span
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-[9px] font-semibold truncate"
+              title={`Visible when ${activeParentCol?.label ?? col.condition.columnKey} ${col.condition.operator} ${col.condition.value ?? ""}`}
+            >
+              <GitBranch className="w-2.5 h-2.5 shrink-0" />
+              <span className="truncate">
+                {activeParentCol?.label ?? col.condition.columnKey}
+                {col.condition.operator === "equals" && col.condition.value
+                  ? ` = "${col.condition.value}"`
+                  : col.condition.operator === "not_equals" && col.condition.value
+                  ? ` ≠ "${col.condition.value}"`
+                  : col.condition.operator === "contains" && col.condition.value
+                  ? ` ∋ "${col.condition.value}"`
+                  : col.condition.operator === "is_not_empty"
+                  ? " is filled"
+                  : " is empty"}
+              </span>
+            </span>
+          )}
         </div>
         <div className="flex items-center gap-2">
           <label className="flex items-center gap-1 cursor-pointer text-[10px] text-slate-600 dark:text-slate-400">
@@ -149,13 +205,14 @@ export function RepeaterColumnItem({
       {(col.type === "select" || col.type === "radio" || col.type === "checkbox") && (
         <div className="pt-1.5 border-t border-slate-100 dark:border-slate-800 space-y-1.5">
           <div className="flex items-center justify-between">
-            <label className="text-[9px] font-semibold text-slate-400">Dropdown Options</label>
+            <label className="text-[9px] font-semibold text-slate-400">Options &amp; Row Branches</label>
             <button
               type="button"
               onClick={() => {
                 const currentOpts = col.options ?? [];
                 const nextNum = currentOpts.length + 1;
-                const newOpt = { id: generateId(), label: `Option ${nextNum}`, value: `option_${nextNum}` };
+                const label = `Option ${nextNum}`;
+                const newOpt = { id: generateId(), label, value: label };
                 onUpdateColumn(col.id, { options: [...currentOpts, newOpt] });
               }}
               className="text-[9px] text-indigo-600 dark:text-indigo-400 hover:underline font-semibold"
@@ -164,35 +221,174 @@ export function RepeaterColumnItem({
             </button>
           </div>
           <div className="space-y-1">
-            {(col.options ?? []).map((opt, oIdx) => (
-              <div key={opt.id} className="flex items-center gap-1">
-                <input
-                  type="text"
-                  value={opt.label}
-                  onChange={(e) => {
-                    const updated = (col.options ?? []).map((o) =>
-                      o.id === opt.id ? { ...o, label: e.target.value, value: e.target.value } : o
-                    );
-                    onUpdateColumn(col.id, { options: updated });
-                  }}
-                  className={inputClass}
-                  placeholder={`Option ${oIdx + 1}`}
-                />
-                <button
-                  type="button"
-                  onClick={() =>
-                    onUpdateColumn(col.id, {
-                      options: (col.options ?? []).filter((o) => o.id !== opt.id),
-                    })
-                  }
-                  className="p-1 text-slate-400 hover:text-rose-500 rounded"
-                  title="Delete option"
-                >
-                  <Trash2 className="w-3 h-3" />
-                </button>
-              </div>
-            ))}
+            {(col.options ?? []).map((opt, oIdx) => {
+              const optVal = opt.value || opt.label;
+              const linkedCount = allColumns.filter(
+                (c) =>
+                  c.condition?.columnKey === col.key &&
+                  c.condition.operator === "equals" &&
+                  (c.condition.value ?? "").trim().toLowerCase() === optVal.trim().toLowerCase()
+              ).length;
+              return (
+                <div key={opt.id} className="flex items-center gap-1">
+                  <input
+                    type="text"
+                    value={opt.label}
+                    onChange={(e) => {
+                      const nextText = e.target.value;
+                      const prevVal = opt.value || opt.label;
+                      const updated = (col.options ?? []).map((o) =>
+                        o.id === opt.id ? { ...o, label: nextText, value: nextText } : o
+                      );
+                      onUpdateColumn(col.id, { options: updated });
+                      if (onRenameOptionCascade && prevVal.trim().length > 0 && nextText.trim().length > 0) {
+                        onRenameOptionCascade(col.key, prevVal, nextText);
+                      }
+                    }}
+                    className={inputClass}
+                    placeholder={`Option ${oIdx + 1}`}
+                  />
+                  {onAddBranchColumn && optVal.trim().length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => onAddBranchColumn(col.key, optVal)}
+                      className="inline-flex items-center gap-0.5 px-1.5 py-1 rounded text-[9px] font-semibold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-100 shrink-0"
+                      title={`Add a conditional child column shown when "${optVal}" is selected in this row`}
+                    >
+                      <Plus className="w-2.5 h-2.5" />
+                      <span>{linkedCount > 0 ? `Branch (${linkedCount})` : "Branch"}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateColumn(col.id, {
+                        options: (col.options ?? []).filter((o) => o.id !== opt.id),
+                      })
+                    }
+                    className="p-1 text-slate-400 hover:text-rose-500 rounded shrink-0"
+                    title="Delete option"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                </div>
+              );
+            })}
           </div>
+        </div>
+      )}
+
+      {triggerCandidates.length > 0 && (
+        <div className="pt-1.5 border-t border-slate-100 dark:border-slate-800 space-y-1.5">
+          <div className="flex items-center justify-between">
+            <label className="text-[9px] font-semibold text-slate-400 flex items-center gap-1">
+              <GitBranch className="w-2.5 h-2.5 text-indigo-500" />
+              <span>Row Conditional Visibility</span>
+            </label>
+            {col.condition && (
+              <button
+                type="button"
+                onClick={() => onUpdateColumn(col.id, { condition: undefined })}
+                className="text-[9px] text-rose-500 hover:underline font-semibold"
+              >
+                Always Show
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            <select
+              value={col.condition?.columnKey ?? ""}
+              onChange={(e) => {
+                const nextKey = e.target.value;
+                if (!nextKey) {
+                  onUpdateColumn(col.id, { condition: undefined });
+                  return;
+                }
+                const targetCol = allColumns.find((c) => c.key === nextKey);
+                const firstOpt = targetCol?.options?.[0]?.value ?? "";
+                onUpdateColumn(col.id, {
+                  condition: {
+                    columnKey: nextKey,
+                    operator: col.condition?.operator ?? "equals",
+                    value: firstOpt,
+                  },
+                });
+              }}
+              className={inputClass}
+            >
+              <option value="">Always visible in row</option>
+              {triggerCandidates.map((tc) => (
+                <option key={tc.id} value={tc.key}>
+                  When &ldquo;{tc.label}&rdquo;...
+                </option>
+              ))}
+            </select>
+
+            {col.condition && (
+              <select
+                value={col.condition.operator}
+                onChange={(e) => {
+                  const currentCond = col.condition;
+                  if (!currentCond) return;
+                  onUpdateColumn(col.id, {
+                    condition: {
+                      columnKey: currentCond.columnKey,
+                      value: currentCond.value,
+                      operator: parseConditionOperator(e.target.value),
+                    },
+                  });
+                }}
+                className={inputClass}
+              >
+                <option value="equals">equals</option>
+                <option value="not_equals">not equals</option>
+                <option value="contains">contains</option>
+                <option value="is_not_empty">is filled</option>
+                <option value="is_empty">is empty</option>
+              </select>
+            )}
+          </div>
+
+          {needsValueInput && col.condition && (
+            activeParentOptions.length > 0 ? (
+              <select
+                value={col.condition.value ?? ""}
+                onChange={(e) =>
+                  onUpdateColumn(col.id, {
+                    condition: {
+                      columnKey: col.condition?.columnKey ?? "",
+                      operator: col.condition?.operator ?? "equals",
+                      value: e.target.value,
+                    },
+                  })
+                }
+                className={inputClass}
+              >
+                <option value="">-- Select option --</option>
+                {activeParentOptions.map((opt) => (
+                  <option key={opt.id} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                type="text"
+                value={col.condition.value ?? ""}
+                onChange={(e) =>
+                  onUpdateColumn(col.id, {
+                    condition: {
+                      columnKey: col.condition?.columnKey ?? "",
+                      operator: col.condition?.operator ?? "equals",
+                      value: e.target.value,
+                    },
+                  })
+                }
+                className={inputClass}
+                placeholder="Match value..."
+              />
+            )
+          )}
         </div>
       )}
     </div>

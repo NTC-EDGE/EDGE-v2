@@ -3,6 +3,12 @@ export interface EvaluatorRepeaterOption {
   value: string;
 }
 
+export interface EvaluatorRepeaterColumnCondition {
+  columnKey: string;
+  operator: "equals" | "not_equals" | "contains" | "is_empty" | "is_not_empty";
+  value?: string;
+}
+
 export interface EvaluatorRepeaterColumn {
   key: string;
   label: string;
@@ -11,6 +17,78 @@ export interface EvaluatorRepeaterColumn {
   required?: boolean;
   options?: EvaluatorRepeaterOption[];
   accessMode?: string;
+  condition?: EvaluatorRepeaterColumnCondition;
+}
+
+export function isEvaluatorRepeaterColumnVisible(
+  col: EvaluatorRepeaterColumn,
+  allColumns: ReadonlyArray<EvaluatorRepeaterColumn>,
+  row: Record<string, unknown>,
+  visitedKeys: Set<string> = new Set()
+): boolean {
+  const cond = col.condition;
+  if (!cond || !cond.columnKey) return true;
+  if (visitedKeys.has(col.key)) return true;
+
+  // Never hide a column that already holds a non-empty submitted value in this row
+  const existingSelfVal = row[col.key];
+  if (typeof existingSelfVal === "string" && existingSelfVal.trim().length > 0) {
+    return true;
+  }
+
+  const nextVisited = new Set(visitedKeys);
+  nextVisited.add(col.key);
+
+  const parentCol = allColumns.find((c) => c.key === cond.columnKey);
+  if (parentCol && !isEvaluatorRepeaterColumnVisible(parentCol, allColumns, row, nextVisited)) {
+    return false;
+  }
+
+  const rawParent = row[cond.columnKey];
+  const rawParentStr =
+    typeof rawParent === "string"
+      ? rawParent.trim()
+      : rawParent !== null && rawParent !== undefined
+      ? String(rawParent).trim()
+      : "";
+  const normParent = rawParentStr.toLowerCase();
+  const normTarget = (cond.value ?? "").trim().toLowerCase();
+
+  let multiParts: string[] = [];
+  if (rawParentStr.startsWith("[")) {
+    try {
+      const parsedArr: unknown = JSON.parse(rawParentStr);
+      if (Array.isArray(parsedArr)) {
+        multiParts = parsedArr
+          .map((item) => (typeof item === "string" ? item : String(item)).trim().toLowerCase())
+          .filter(Boolean);
+      }
+    } catch {
+      multiParts = normParent.split(",").map((p) => p.trim()).filter(Boolean);
+    }
+  } else {
+    multiParts = normParent.split(",").map((p) => p.trim()).filter(Boolean);
+  }
+
+  if (cond.operator === "is_not_empty") {
+    return rawParentStr.length > 0 && (rawParentStr.startsWith("[") ? multiParts.length > 0 : true);
+  }
+  if (cond.operator === "is_empty") {
+    return rawParentStr.length === 0 || (rawParentStr.startsWith("[") && multiParts.length === 0);
+  }
+  if (cond.operator === "equals") {
+    if (!normTarget) return true;
+    return normParent === normTarget || multiParts.includes(normTarget);
+  }
+  if (cond.operator === "not_equals") {
+    if (!normTarget) return true;
+    return normParent !== normTarget && !multiParts.includes(normTarget);
+  }
+  if (cond.operator === "contains") {
+    if (!normTarget) return true;
+    return normParent.includes(normTarget) || multiParts.some((p) => p.includes(normTarget));
+  }
+  return true;
 }
 
 function isRecord(val: unknown): val is Record<string, unknown> {
@@ -100,7 +178,28 @@ export function extractRepeaterColumnsFromRules(validationRules?: string | null)
           ? rawPolicy["mode"].trim().toLowerCase()
           : undefined;
 
-      result.push({ key, label, type, placeholder, required, options, accessMode });
+      let condition: EvaluatorRepeaterColumnCondition | undefined;
+      const rawCond = col["condition"];
+      if (isRecord(rawCond) && typeof rawCond["columnKey"] === "string" && rawCond["columnKey"].trim().length > 0) {
+        const rawOp = typeof rawCond["operator"] === "string" ? rawCond["operator"].toLowerCase().trim() : "equals";
+        const operator: EvaluatorRepeaterColumnCondition["operator"] =
+          rawOp === "not_equals" || rawOp === "notequals"
+            ? "not_equals"
+            : rawOp === "contains"
+            ? "contains"
+            : rawOp === "is_empty" || rawOp === "isempty"
+            ? "is_empty"
+            : rawOp === "is_not_empty" || rawOp === "notempty"
+            ? "is_not_empty"
+            : "equals";
+        condition = {
+          columnKey: rawCond["columnKey"].trim(),
+          operator,
+          value: typeof rawCond["value"] === "string" ? rawCond["value"] : undefined,
+        };
+      }
+
+      result.push({ key, label, type, placeholder, required, options, accessMode, condition });
     }
     return result;
   } catch {

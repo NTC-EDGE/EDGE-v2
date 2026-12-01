@@ -3,9 +3,11 @@ import { View, Text, TouchableOpacity } from "react-native";
 import { Icon, TYPOGRAPHY } from "@edge/ui";
 import { ValidatedInput } from "../ValidatedInput";
 import { Select } from "../Select";
+import { CheckboxGroup } from "../CheckboxGroup";
 import { DatePickerInput } from "../DatePickerInput";
 import { FormGrid, FormCol } from "../FormGrid";
 import { FormRepeaterColumn } from "./formRepeaterTypes";
+import { evaluateFormRepeaterColumnVisibility } from "./formRepeaterUtils";
 import { FormRepeaterEquipmentsField } from "./FormRepeaterEquipmentsField";
 import { FormRepeaterSerialsField } from "./FormRepeaterSerialsField";
 import { FormRepeaterFileField } from "./FormRepeaterFileField";
@@ -107,7 +109,9 @@ export const FormRepeaterRow: React.FC<FormRepeaterRowProps> = ({
       )}
 
       <FormGrid>
-        {resolvedColumns.map((col) => {
+        {resolvedColumns
+          .filter((col) => evaluateFormRepeaterColumnVisibility(col, resolvedColumns, rowItem))
+          .map((col) => {
           const rawVal = rowItem[col.key];
           const cellVal =
             rawVal !== undefined && rawVal !== null
@@ -148,6 +152,7 @@ export const FormRepeaterRow: React.FC<FormRepeaterRowProps> = ({
           const isEquipments = col.type === "equipments";
           const isSerials = col.type === "serials";
           const isSelect = col.type === "select" || col.type === "radio";
+          const isCheckbox = col.type === "checkbox";
           const isDate = col.type === "date";
           const isNumber = col.type === "number";
           const isEmail = col.type === "email";
@@ -253,6 +258,17 @@ export const FormRepeaterRow: React.FC<FormRepeaterRowProps> = ({
                     placeholder={colDisabled ? colPlaceholder : col.placeholder || `Select ${col.label}...`}
                     disabled={colDisabled}
                     onValueChange={(v) => onCellChange(rowIndex, col.key, v)}
+                  />
+                ) : isCheckbox && Array.isArray(col.options) && col.options.length > 0 ? (
+                  <CheckboxGroup
+                    label={col.label}
+                    required={colRequired}
+                    value={cellVal}
+                    options={col.options}
+                    disabled={colDisabled}
+                    onChange={(v) => {
+                      if (!colDisabled) onCellChange(rowIndex, col.key, v);
+                    }}
                   />
                 ) : isDate ? (
                   <DatePickerInput

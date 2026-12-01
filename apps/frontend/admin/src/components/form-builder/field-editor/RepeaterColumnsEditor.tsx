@@ -36,6 +36,70 @@ export function RepeaterColumnsEditor({
     });
   };
 
+  const handleRenameOptionCascade = (colKey: string, oldValue: string, newValue: string) => {
+    const normOld = oldValue.trim().toLowerCase();
+    if (!normOld || normOld === newValue.trim().toLowerCase()) return;
+    onUpdateField({
+      repeaterColumns: columns.map((c) => {
+        if (
+          c.condition &&
+          c.condition.columnKey === colKey &&
+          (c.condition.value ?? "").trim().toLowerCase() === normOld
+        ) {
+          return {
+            ...c,
+            condition: { ...c.condition, value: newValue },
+          };
+        }
+        return c;
+      }),
+    });
+  };
+
+  const handleAddBranchColumn = (parentColKey: string, optionValue: string) => {
+    let nextIdx = columns.length + 1;
+    while (columns.some((c) => c.key === `col_${nextIdx}`)) nextIdx++;
+    const newCol: RepeaterColumn = {
+      id: generateId(),
+      key: `col_${nextIdx}`,
+      label: `${optionValue} Field`,
+      type: "text",
+      required: false,
+      condition: {
+        columnKey: parentColKey,
+        operator: "equals",
+        value: optionValue,
+      },
+    };
+    // Insert right after the last existing branch column for this option (or after the parent column)
+    const parentIdx = columns.findIndex((c) => c.key === parentColKey);
+    let insertIdx = parentIdx >= 0 ? parentIdx + 1 : columns.length;
+    for (let i = insertIdx; i < columns.length; i++) {
+      const candidate = columns[i];
+      if (
+        candidate?.condition?.columnKey === parentColKey &&
+        (candidate.condition.value ?? "").trim().toLowerCase() === optionValue.trim().toLowerCase()
+      ) {
+        insertIdx = i + 1;
+      }
+    }
+    const nextCols = [...columns];
+    nextCols.splice(insertIdx, 0, newCol);
+    onUpdateField({ repeaterColumns: nextCols });
+  };
+
+  const handleRemoveColumn = (colId: string) => {
+    const removed = columns.find((c) => c.id === colId);
+    const remaining = columns
+      .filter((c) => c.id !== colId)
+      .map((c) =>
+        removed && c.condition?.columnKey === removed.key
+          ? { ...c, condition: undefined }
+          : c
+      );
+    onUpdateField({ repeaterColumns: remaining });
+  };
+
   const handleMoveColumn = (colId: string, direction: "up" | "down") => {
     const idx = columns.findIndex((c) => c.id === colId);
     if (idx < 0) return;
@@ -65,11 +129,12 @@ export function RepeaterColumnsEditor({
             col={col}
             idx={idx}
             totalColumns={columns.length}
+            allColumns={columns}
             onMoveColumn={handleMoveColumn}
             onUpdateColumn={handleUpdateColumn}
-            onRemoveColumn={(colId) =>
-              onUpdateField({ repeaterColumns: columns.filter((c) => c.id !== colId) })
-            }
+            onRenameOptionCascade={handleRenameOptionCascade}
+            onAddBranchColumn={handleAddBranchColumn}
+            onRemoveColumn={handleRemoveColumn}
           />
         ))}
         <button

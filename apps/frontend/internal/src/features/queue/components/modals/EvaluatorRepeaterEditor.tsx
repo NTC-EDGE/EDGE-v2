@@ -6,6 +6,7 @@ import {
   EvaluatorRepeaterOption,
   extractRepeaterColumnsFromRules,
   humanizeColumnKey,
+  isEvaluatorRepeaterColumnVisible,
   parseRepeaterRowsSafe,
   serializeRepeaterRows,
 } from "./evaluatorRepeaterUtils";
@@ -154,7 +155,9 @@ export function EvaluatorRepeaterEditor({
               </View>
 
               <View style={{ gap: 8 }}>
-                {effectiveColumns.map((col) => {
+                {effectiveColumns
+                  .filter((col) => isEvaluatorRepeaterColumnVisible(col, effectiveColumns, row))
+                  .map((col) => {
                   const rawCellVal = row[col.key];
                   const cellStr =
                     rawCellVal === undefined || rawCellVal === null

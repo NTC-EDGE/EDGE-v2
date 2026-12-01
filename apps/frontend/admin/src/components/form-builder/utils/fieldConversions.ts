@@ -1,9 +1,11 @@
 import {
   FieldCondition,
+  FieldDependencyRule,
   FieldOption,
   FieldType,
   FormField,
   RepeaterColumn,
+  RepeaterColumnCondition,
   RepeaterColumnType,
 } from "../types";
 import { generateId } from "./fieldDefaults";
@@ -14,6 +16,15 @@ export interface FieldTypeConversionResult {
   fields: FormField[];
   newFieldId: string;
   mintedFreshId: boolean;
+  absorbedBranchCount?: number;
+  absorbedSectionCount?: number;
+}
+
+export interface FieldRepeaterConversionAnalysis {
+  hasBranches: boolean;
+  branchFieldCount: number;
+  branchSectionCount: number;
+  optionSummaries: Array<{ optionValue: string; labels: string[] }>;
 }
 
 export interface SectionConversionAnalysis {
@@ -154,11 +165,380 @@ function cloneOptions(options?: FieldOption[]): FieldOption[] | undefined {
   }));
 }
 
+function getEffectiveFieldCondition(field: FormField): FieldCondition | undefined {
+  if (field.condition && typeof field.condition === "object") {
+    return field.condition;
+  }
+  if (field.visibilityCondition) {
+    return parseFieldCondition(field.visibilityCondition);
+  }
+  return undefined;
+}
+
+function getDirectDependencyOnParent(
+  field: FormField,
+  parentFieldId: string
+): FieldDependencyRule | null {
+  const cond = getEffectiveFieldCondition(field);
+  const deps = cond?.fieldDependencies;
+  if (!deps || deps.length === 0) return null;
+  const matched = deps.find((d) => d.fieldId === parentFieldId);
+  return matched ?? null;
+}
+
+interface CollectedBranchEntry {
+  field: FormField;
+  parentFieldId: string;
+  dependency: FieldDependencyRule;
+  branchSectionTitle?: string;
+}
+
+interface CollectedBranchSubtree {
+  entries: CollectedBranchEntry[];
+  absorbedFieldIds: Set<string>;
+  absorbedSectionHeaderIds: Set<string>;
+}
+
+/**
+ * Recursively collects all conditional branch fields AND conditional branch sections
+ * (with their child fields) rooted at `rootFieldId`.
+ * Direct children of a choice field are ordered to follow the choice field's options order
+ * (Option 1's fields/sections first, then Option 2's, then any remaining dependents).
+ */
+function collectBranchSubtree(
+  fields: FormField[],
+  rootFieldId: string
+): CollectedBranchSubtree {
+  const entries: CollectedBranchEntry[] = [];
+  const absorbedFieldIds = new Set<string>();
+  const absorbedSectionHeaderIds = new Set<string>();
+  const visitedParents = new Set<string>();
+
+  const visitParent = (parentId: string) => {
+    if (visitedParents.has(parentId)) return;
+    visitedParents.add(parentId);
+
+    const parentField = fields.find((f) => f.id === parentId);
+    const parentOptionOrder = (parentField?.options ?? []).map((o) =>
+      (o.value || o.label).trim().toLowerCase()
+    );
+
+    const directCandidates: Array<{
+      entry: CollectedBranchEntry;
+      orderRank: number;
+      sourceIndex: number;
+    }> = [];
+
+    // 1. Discover branch section-headers whose condition depends on parentId
+    const sectionChildIds = new Set<string>();
+    for (let i = 0; i < fields.length; i++) {
+      const f = fields[i];
+      if (!f || f.id === rootFieldId || f.id === parentId || f.type !== "section-header") {
+        continue;
+      }
+      if (absorbedSectionHeaderIds.has(f.id)) continue;
+
+      const dep = getDirectDependencyOnParent(f, parentId);
+      if (!dep) continue;
+
+      absorbedSectionHeaderIds.add(f.id);
+      const secTitle = (f.sectionTitle || f.label || "").trim() || undefined;
+      let end = i + 1;
+      while (end < fields.length && fields[end]?.type !== "section-header") {
+        end++;
+      }
+
+      const rank =
+        dep.operator === "equals" && dep.value
+          ? parentOptionOrder.indexOf(dep.value.trim().toLowerCase())
+          : -1;
+      const effectiveRank = rank >= 0 ? rank : parentOptionOrder.length + 1;
+
+      const sectionSiblingIds = new Set<string>();
+      for (let j = i + 1; j < end; j++) {
+        const sibling = fields[j];
+        if (sibling && sibling.id !== rootFieldId && sibling.type !== "divider") {
+          sectionSiblingIds.add(sibling.id);
+        }
+      }
+
+      for (let j = i + 1; j < end; j++) {
+        const child = fields[j];
+        if (!child || child.id === rootFieldId) continue;
+        if (child.type === "divider") {
+          sectionChildIds.add(child.id);
+          absorbedFieldIds.add(child.id);
+          continue;
+        }
+        // If this child inside the branch section has its own direct dependency on a sibling
+        // inside the same branch section (e.g., a nested dropdown branch), let recursion on that
+        // sibling absorb it with its exact nested parent condition!
+        const childCond = getEffectiveFieldCondition(child);
+        const dependsOnSectionSibling = Boolean(
+          childCond?.fieldDependencies?.some(
+            (d) => d.fieldId !== child.id && sectionSiblingIds.has(d.fieldId)
+          )
+        );
+        if (dependsOnSectionSibling) {
+          continue;
+        }
+        sectionChildIds.add(child.id);
+        if (absorbedFieldIds.has(child.id)) continue;
+        absorbedFieldIds.add(child.id);
+        directCandidates.push({
+          entry: {
+            field: child,
+            parentFieldId: parentId,
+            dependency: dep,
+            branchSectionTitle: secTitle,
+          },
+          orderRank: effectiveRank,
+          sourceIndex: j,
+        });
+      }
+    }
+
+    // 2. Discover standalone branch fields directly depending on parentId
+    for (let i = 0; i < fields.length; i++) {
+      const f = fields[i];
+      if (
+        !f ||
+        f.id === rootFieldId ||
+        f.id === parentId ||
+        f.type === "section-header" ||
+        f.type === "divider"
+      ) {
+        continue;
+      }
+      if (sectionChildIds.has(f.id) || absorbedFieldIds.has(f.id)) continue;
+
+      const dep = getDirectDependencyOnParent(f, parentId);
+      if (!dep) continue;
+
+      absorbedFieldIds.add(f.id);
+      const rank =
+        dep.operator === "equals" && dep.value
+          ? parentOptionOrder.indexOf(dep.value.trim().toLowerCase())
+          : -1;
+      const effectiveRank = rank >= 0 ? rank : parentOptionOrder.length + 1;
+
+      directCandidates.push({
+        entry: {
+          field: f,
+          parentFieldId: parentId,
+          dependency: dep,
+        },
+        orderRank: effectiveRank,
+        sourceIndex: i,
+      });
+    }
+
+    directCandidates.sort((a, b) =>
+      a.orderRank !== b.orderRank ? a.orderRank - b.orderRank : a.sourceIndex - b.sourceIndex
+    );
+
+    for (const candidate of directCandidates) {
+      entries.push(candidate.entry);
+      // Recurse so nested dropdowns / child branches are also pulled into the repeater
+      visitParent(candidate.entry.field.id);
+    }
+  };
+
+  visitParent(rootFieldId);
+  return { entries, absorbedFieldIds, absorbedSectionHeaderIds };
+}
+
+/**
+ * Evaluates whether a repeater column should be visible for a given row,
+ * supporting single-level and nested multi-level per-row conditional branching.
+ */
+export function isRepeaterColumnVisible(
+  col: RepeaterColumn,
+  allColumns: ReadonlyArray<RepeaterColumn>,
+  rowValues: Record<string, string>,
+  visitedKeys: Set<string> = new Set()
+): boolean {
+  const cond = col.condition;
+  if (!cond || !cond.columnKey) return true;
+  if (visitedKeys.has(col.key)) return true;
+
+  const nextVisited = new Set(visitedKeys);
+  nextVisited.add(col.key);
+
+  const parentCol = allColumns.find((c) => c.key === cond.columnKey);
+  if (parentCol && !isRepeaterColumnVisible(parentCol, allColumns, rowValues, nextVisited)) {
+    return false;
+  }
+
+  const rawParentVal = (rowValues[cond.columnKey] ?? "").trim();
+  const normParent = rawParentVal.toLowerCase();
+  const normTarget = (cond.value ?? "").trim().toLowerCase();
+
+  if (cond.operator === "is_not_empty") return rawParentVal.length > 0;
+  if (cond.operator === "is_empty") return rawParentVal.length === 0;
+  if (cond.operator === "equals") {
+    if (!normTarget) return true;
+    const parts = normParent.split(",").map((p) => p.trim()).filter(Boolean);
+    return normParent === normTarget || parts.includes(normTarget);
+  }
+  if (cond.operator === "not_equals") {
+    if (!normTarget) return true;
+    const parts = normParent.split(",").map((p) => p.trim()).filter(Boolean);
+    return normParent !== normTarget && !parts.includes(normTarget);
+  }
+  if (cond.operator === "contains") {
+    if (!normTarget) return true;
+    return normParent.includes(normTarget);
+  }
+  return true;
+}
+
+/**
+ * Clears values of any columns in `rowValues` that are no longer visible
+ * (e.g., when the user switches a dropdown option inside a repeater row).
+ */
+export function pruneHiddenRepeaterRowValues(
+  allColumns: ReadonlyArray<RepeaterColumn>,
+  rowValues: Record<string, string>
+): Record<string, string> {
+  let nextValues = { ...rowValues };
+  for (let pass = 0; pass < 3; pass++) {
+    let changed = false;
+    for (const col of allColumns) {
+      if (!col.condition) continue;
+      if (!isRepeaterColumnVisible(col, allColumns, nextValues)) {
+        if ((nextValues[col.key] ?? "").length > 0) {
+          nextValues = { ...nextValues, [col.key]: "" };
+          changed = true;
+        }
+      }
+    }
+    if (!changed) break;
+  }
+  return nextValues;
+}
+
+/**
+ * Pre-flight summary of what will be absorbed when converting a field (especially a Dropdown/Choice
+ * field with conditional option branches) into a Repeater Field.
+ */
+export function analyzeFieldRepeaterConversion(
+  fields: FormField[],
+  fieldId: string
+): FieldRepeaterConversionAnalysis {
+  const subtree = collectBranchSubtree(fields, fieldId);
+  if (subtree.entries.length === 0) {
+    return {
+      hasBranches: false,
+      branchFieldCount: 0,
+      branchSectionCount: 0,
+      optionSummaries: [],
+    };
+  }
+
+  const byOption = new Map<string, string[]>();
+  for (const entry of subtree.entries) {
+    const labelKey =
+      entry.dependency.operator === "equals" && entry.dependency.value
+        ? entry.dependency.value
+        : entry.dependency.operator;
+    const list = byOption.get(labelKey) ?? [];
+    list.push(entry.field.label || "Untitled Field");
+    byOption.set(labelKey, list);
+  }
+
+  return {
+    hasBranches: true,
+    branchFieldCount: subtree.entries.length,
+    branchSectionCount: subtree.absorbedSectionHeaderIds.size,
+    optionSummaries: Array.from(byOption.entries()).map(([optionValue, labels]) => ({
+      optionValue,
+      labels,
+    })),
+  };
+}
+
+function buildRepeaterColumnsForBranchEntries(
+  rootCol: RepeaterColumn,
+  entries: CollectedBranchEntry[],
+  usedKeys: Set<string>,
+  keyBySourceFieldId: Map<string, string>
+): RepeaterColumn[] {
+  const columns: RepeaterColumn[] = [rootCol];
+
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    if (!entry) continue;
+    const child = entry.field;
+    const parentColKey = keyBySourceFieldId.get(entry.parentFieldId);
+    const colCondition: RepeaterColumnCondition | undefined = parentColKey
+      ? {
+          columnKey: parentColKey,
+          operator: entry.dependency.operator,
+          value: entry.dependency.value,
+        }
+      : undefined;
+
+    if (child.type === "repeater" && Array.isArray(child.repeaterColumns) && child.repeaterColumns.length > 0) {
+      // Absorb a nested branch repeater's columns under the parent branch condition
+      const nestedKeyMap = new Map<string, string>();
+      for (let cIdx = 0; cIdx < child.repeaterColumns.length; cIdx++) {
+        const subCol = child.repeaterColumns[cIdx];
+        if (!subCol) continue;
+        const subKey = deriveUniqueColumnKey(subCol.label || subCol.key || `Field ${cIdx + 1}`, usedKeys, columns.length + 1);
+        nestedKeyMap.set(subCol.key, subKey);
+        const remappedSubCond: RepeaterColumnCondition | undefined = subCol.condition
+          ? {
+              ...subCol.condition,
+              columnKey: nestedKeyMap.get(subCol.condition.columnKey) ?? subCol.condition.columnKey,
+            }
+          : colCondition;
+
+        columns.push({
+          id: generateId(),
+          key: subKey,
+          label: subCol.label || subCol.key,
+          type: subCol.type,
+          placeholder: subCol.placeholder,
+          required: subCol.required,
+          options: subCol.options ? cloneOptions(subCol.options) : undefined,
+          accessPolicy: subCol.accessPolicy ? { ...subCol.accessPolicy } : undefined,
+          sourceFieldId: subCol.sourceFieldId ?? child.id,
+          condition: remappedSubCond,
+          branchSectionTitle: entry.branchSectionTitle ?? subCol.branchSectionTitle,
+        });
+      }
+      continue;
+    }
+
+    const colKey = deriveUniqueColumnKey(child.label || `Field ${columns.length + 1}`, usedKeys, columns.length + 1);
+    keyBySourceFieldId.set(child.id, colKey);
+    columns.push({
+      id: generateId(),
+      key: colKey,
+      label: child.label || `Column ${columns.length + 1}`,
+      type: mapFieldTypeToRepeaterColumnType(child.type),
+      placeholder: child.placeholder,
+      required: child.required,
+      options: CHOICE_TYPES.includes(child.type) ? cloneOptions(child.options) : undefined,
+      accessPolicy: child.accessPolicy ? { ...child.accessPolicy } : undefined,
+      sourceFieldId: child.id,
+      condition: colCondition,
+      branchSectionTitle: entry.branchSectionTitle,
+    });
+  }
+
+  return columns;
+}
+
 /**
  * Converts an existing field's type cleanly:
  * - Scalar <-> Scalar keeps the existing FieldId so historical submissions & print mappings stay intact.
  * - Scalar <-> Repeater mints a fresh FieldId (preventing shared Field.FieldType corruption on old submissions)
  *   and automatically remaps all intra-form fieldDependencies to the new ID.
+ * - Choice Field (Dropdown/Radio/Checkbox with conditional option branches) -> Repeater automatically pulls
+ *   ALL conditional child branch fields and branch sections into the Repeater as conditionally-visible columns
+ *   and removes the absorbed top-level branch fields/sections.
  */
 export function convertFieldType(
   fields: FormField[],
@@ -180,6 +560,9 @@ export function convertFieldType(
   const nextId = mintedFreshId ? generateId() : current.id;
 
   let converted: FormField;
+  let idsToRemove = new Set<string>();
+  let absorbedBranchCount = 0;
+  let absorbedSectionCount = 0;
 
   if (targetType === "repeater") {
     const usedKeys = new Set<string>();
@@ -197,13 +580,29 @@ export function convertFieldType(
       sourceFieldId: current.id,
     };
 
+    const subtree = collectBranchSubtree(fields, current.id);
+    const keyBySourceFieldId = new Map<string, string>([[current.id, colKey]]);
+    const allColumns = buildRepeaterColumnsForBranchEntries(
+      initialCol,
+      subtree.entries,
+      usedKeys,
+      keyBySourceFieldId
+    );
+
+    idsToRemove = new Set<string>([
+      ...subtree.absorbedFieldIds,
+      ...subtree.absorbedSectionHeaderIds,
+    ]);
+    absorbedBranchCount = subtree.entries.length;
+    absorbedSectionCount = subtree.absorbedSectionHeaderIds.size;
+
     converted = {
       ...current,
       id: nextId,
       type: "repeater",
       cols: 2,
       options: undefined,
-      repeaterColumns: [initialCol],
+      repeaterColumns: allColumns,
       minRows: 1,
       maxRows: 20,
       addButtonLabel: deriveAddButtonLabel(current.label || "Row"),
@@ -249,14 +648,22 @@ export function convertFieldType(
     };
   }
 
-  let nextFields = fields.map((f, i) => (i === idx ? converted : f));
+  let nextFields = fields
+    .map((f, i) => (i === idx ? converted : f))
+    .filter((f) => !idsToRemove.has(f.id));
 
   if (mintedFreshId) {
     const idMap = new Map<string, string>([[current.id, nextId]]);
     nextFields = nextFields.map((f) => remapFieldDependenciesWithIdMap(f, idMap));
   }
 
-  return { fields: nextFields, newFieldId: nextId, mintedFreshId };
+  return {
+    fields: nextFields,
+    newFieldId: nextId,
+    mintedFreshId,
+    absorbedBranchCount,
+    absorbedSectionCount,
+  };
 }
 
 function getSectionBounds(
@@ -383,29 +790,90 @@ export function convertSectionToRepeater(
 
   const usedKeys = new Set<string>();
   const usedStarterColumn = convertible.length === 0;
-  const columns: RepeaterColumn[] =
-    convertible.length > 0
-      ? convertible.map((child, idx) => ({
-          id: generateId(),
-          key: deriveUniqueColumnKey(child.label || `Field ${idx + 1}`, usedKeys, idx + 1),
-          label: child.label || `Column ${idx + 1}`,
-          type: mapFieldTypeToRepeaterColumnType(child.type),
-          placeholder: child.placeholder,
-          required: child.required,
-          options: CHOICE_TYPES.includes(child.type) ? cloneOptions(child.options) : undefined,
-          accessPolicy: child.accessPolicy ? { ...child.accessPolicy } : undefined,
-          sourceFieldId: child.id,
-        }))
-      : [
-          {
-            id: generateId(),
-            key: "item",
-            label: "Item / Description",
-            type: "text",
-            placeholder: "Enter details...",
-            required: false,
-          },
-        ];
+  const keyBySourceFieldId = new Map<string, string>();
+  const extraAbsorbedIds = new Set<string>();
+
+  let columns: RepeaterColumn[];
+  if (convertible.length > 0) {
+    // First pass: map all direct section children and assign column keys
+    columns = convertible.map((child, idx) => {
+      const colKey = deriveUniqueColumnKey(child.label || `Field ${idx + 1}`, usedKeys, idx + 1);
+      keyBySourceFieldId.set(child.id, colKey);
+      return {
+        id: generateId(),
+        key: colKey,
+        label: child.label || `Column ${idx + 1}`,
+        type: mapFieldTypeToRepeaterColumnType(child.type),
+        placeholder: child.placeholder,
+        required: child.required,
+        options: CHOICE_TYPES.includes(child.type) ? cloneOptions(child.options) : undefined,
+        accessPolicy: child.accessPolicy ? { ...child.accessPolicy } : undefined,
+        sourceFieldId: child.id,
+      };
+    });
+
+    // Second pass: preserve intra-section conditional dependencies as RepeaterColumnCondition
+    columns = columns.map((col, idx) => {
+      const child = convertible[idx];
+      if (!child) return col;
+      const cond = getEffectiveFieldCondition(child);
+      const intraDep = cond?.fieldDependencies?.find(
+        (d) => d.fieldId !== child.id && keyBySourceFieldId.has(d.fieldId)
+      );
+      if (!intraDep) return col;
+      const parentColKey = keyBySourceFieldId.get(intraDep.fieldId);
+      if (!parentColKey) return col;
+      return {
+        ...col,
+        condition: {
+          columnKey: parentColKey,
+          operator: intraDep.operator,
+          value: intraDep.value,
+        },
+      };
+    });
+
+    // Third pass: absorb any external conditional branch fields/sections triggered by absorbed choice fields
+    const directIds = new Set(convertible.map((c) => c.id));
+    for (const child of convertible) {
+      if (!CHOICE_TYPES.includes(child.type)) continue;
+      const rootKey = keyBySourceFieldId.get(child.id);
+      if (!rootKey) continue;
+      const subtree = collectBranchSubtree(fields, child.id);
+      const externalEntries = subtree.entries.filter(
+        (e) => !directIds.has(e.field.id) && !extraAbsorbedIds.has(e.field.id)
+      );
+      if (externalEntries.length === 0) continue;
+
+      const rootCol = columns.find((c) => c.key === rootKey);
+      if (!rootCol) continue;
+      const extraCols = buildRepeaterColumnsForBranchEntries(
+        rootCol,
+        externalEntries,
+        usedKeys,
+        keyBySourceFieldId
+      ).slice(1);
+      columns.push(...extraCols);
+
+      for (const e of externalEntries) {
+        extraAbsorbedIds.add(e.field.id);
+      }
+      for (const secId of subtree.absorbedSectionHeaderIds) {
+        extraAbsorbedIds.add(secId);
+      }
+    }
+  } else {
+    columns = [
+      {
+        id: generateId(),
+        key: "item",
+        label: "Item / Description",
+        type: "text",
+        placeholder: "Enter details...",
+        required: false,
+      },
+    ];
+  }
 
   const sectionTitle = header
     ? header.sectionTitle || header.label || "Repeatable Section"
@@ -439,7 +907,7 @@ export function convertSectionToRepeater(
       newHeader,
       repeaterField,
       ...preservedNestedRepeaters,
-      ...fields.slice(bounds.end),
+      ...fields.slice(bounds.end).filter((f) => !extraAbsorbedIds.has(f.id)),
     ];
     return {
       fields: nextFields,
@@ -450,10 +918,10 @@ export function convertSectionToRepeater(
   }
 
   const nextFields: FormField[] = [
-    ...fields.slice(0, bounds.start + 1),
+    ...fields.slice(0, bounds.start + 1).filter((f) => !extraAbsorbedIds.has(f.id)),
     repeaterField,
     ...preservedNestedRepeaters,
-    ...fields.slice(bounds.end),
+    ...fields.slice(bounds.end).filter((f) => !extraAbsorbedIds.has(f.id)),
   ];
 
   return {
@@ -599,11 +1067,43 @@ export function unpackRepeaterToSectionFields(
   const cols = repeater.repeaterColumns ?? [];
   if (cols.length === 0) return null;
 
-  const expandedFields: FormField[] = cols.map((col) => {
+  const keyToNewFieldId = new Map<string, string>();
+  const newIds = cols.map((col) => {
+    const newId = generateId();
+    keyToNewFieldId.set(col.key, newId);
+    return newId;
+  });
+
+  const expandedFields: FormField[] = cols.map((col, colIdx) => {
     const fieldType = mapRepeaterColumnTypeToFieldType(col.type);
     const needsOptions = CHOICE_TYPES.includes(fieldType);
+    const baseCond: FieldCondition | undefined = repeater.condition
+      ? { ...repeater.condition }
+      : repeater.visibilityCondition
+      ? parseFieldCondition(repeater.visibilityCondition)
+      : undefined;
+
+    let nextCondition: FieldCondition | undefined = baseCond;
+    if (col.condition && col.condition.columnKey) {
+      const parentNewId = keyToNewFieldId.get(col.condition.columnKey);
+      if (parentNewId) {
+        const existingDeps = baseCond?.fieldDependencies ?? [];
+        nextCondition = {
+          ...(baseCond ?? {}),
+          fieldDependencies: [
+            ...existingDeps,
+            {
+              fieldId: parentNewId,
+              operator: col.condition.operator,
+              value: col.condition.value,
+            },
+          ],
+        };
+      }
+    }
+
     return {
-      id: generateId(),
+      id: newIds[colIdx] ?? generateId(),
       type: fieldType,
       label: col.label || col.key,
       placeholder: col.placeholder,
@@ -615,8 +1115,8 @@ export function unpackRepeaterToSectionFields(
         : repeater.accessPolicy
         ? { ...repeater.accessPolicy }
         : undefined,
-      condition: repeater.condition ? { ...repeater.condition } : undefined,
-      visibilityCondition: repeater.visibilityCondition,
+      condition: nextCondition,
+      visibilityCondition: nextCondition ? JSON.stringify(nextCondition) : repeater.visibilityCondition,
     };
   });
 

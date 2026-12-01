@@ -5,6 +5,7 @@ import {
   parseSerialEntries,
   parseEquipmentEntries,
   createEmptyRow,
+  pruneHiddenFormRepeaterRowValues,
 } from "./formRepeaterUtils";
 
 interface UseFormRepeaterProps {
@@ -147,7 +148,7 @@ export function useFormRepeater({
         } else if (columnKey === "antennaRemarks") {
           updatedRow.antennaRemarks = cellValue;
         }
-        return updatedRow;
+        return pruneHiddenFormRepeaterRowValues(resolvedColumns, updatedRow);
       }
       return r;
     });

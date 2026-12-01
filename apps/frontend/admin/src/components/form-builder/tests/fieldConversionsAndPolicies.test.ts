@@ -56,13 +56,19 @@ describe("Admin Form Builder - Conversions, Cycle Detection & Section Metadata R
     const res = convertFieldType(fields, parentId, "repeater");
     expect(res.mintedFreshId).toBe(true);
     expect(res.newFieldId).not.toBe(parentId);
+    expect(res.fields).toHaveLength(1);
     expect(res.fields[0].type).toBe("repeater");
-    expect(res.fields[0].repeaterColumns).toHaveLength(1);
+    expect(res.fields[0].repeaterColumns).toHaveLength(2);
     expect(res.fields[0].repeaterColumns?.[0].type).toBe("select");
     expect(res.fields[0].repeaterColumns?.[0].options?.[0].label).toBe("VHF");
     expect(res.fields[0].repeaterColumns?.[0].accessPolicy?.mode).toBe("client_readonly");
-    // Dependent field was remapped to the new repeater ID
-    expect(res.fields[1].condition?.fieldDependencies?.[0].fieldId).toBe(res.newFieldId);
+    // Conditional branch child field is pulled inside the repeater with its per-row condition intact
+    expect(res.fields[0].repeaterColumns?.[1].label).toBe("Frequency Details");
+    expect(res.fields[0].repeaterColumns?.[1].condition).toEqual({
+      columnKey: res.fields[0].repeaterColumns?.[0].key,
+      operator: "equals",
+      value: "VHF",
+    });
   });
 
   it("converts an entire Section -> Repeater preserving contractRequired sectionKey & detecting external dependencies", () => {
