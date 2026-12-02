@@ -2,7 +2,8 @@ import React from "react";
 import { ScrollView, View } from "react-native";
 import { SoaPaymentTabProps } from "./reviewTypes";
 import { reviewStyles as styles } from "./reviewStyles";
-import { AuditTrailEntry, ApplicantItem } from "../../../../types/application";
+import { ApplicantItem } from "../../../../types/application";
+import { hasClientSubmittedPayment } from "../../data/paymentSubmissionHelpers";
 import { SoaEmptyState } from "./soaPayment/SoaEmptyState";
 import { SoaStatusBanners } from "./soaPayment/SoaStatusBanners";
 import { SoaParticularsTable } from "./soaPayment/SoaParticularsTable";
@@ -42,18 +43,7 @@ export function SoaPaymentTab({
   const isEvaluating = app.status === 'Evaluating';
   const isForAccountant = app.status === 'ForAccountant';
   const isPendingPayment = app.status === 'PendingPayment';
-  const isPaymentSubmitted = Boolean(
-    (app.payment && (app.payment.amountReceived > 0 || app.payment.orNumber.trim().length > 0 || (app.payment.checkNumber && app.payment.checkNumber.trim().length > 0))) ||
-    (app.note && (app.note.toLowerCase().includes('payment submitted') || app.note.toLowerCase().includes('ref:'))) ||
-    (() => {
-      if (!app.history || app.history.length === 0) return false;
-      const paymentIdx = app.history.findIndex((h: AuditTrailEntry) => h.action.toLowerCase().includes('payment submitted') || h.action.toLowerCase().includes('submit payment'));
-      if (paymentIdx === -1) return false;
-      const resetIdx = app.history.findIndex((h: AuditTrailEntry) => h.action.toLowerCase().includes('returned') || h.action.toLowerCase().includes('soa approved by accountant'));
-      if (resetIdx !== -1 && resetIdx < paymentIdx) return false;
-      return true;
-    })()
-  );
+  const isPaymentSubmitted = hasClientSubmittedPayment(app);
   const isSoaReturned =
     app.status === 'Returned' ||
     app.soaStatus === 'Returned' ||

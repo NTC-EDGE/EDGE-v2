@@ -529,7 +529,7 @@ export function SoaPaymentSummary({
           }}
         >
           <Lucide
-            name={isPaymentSubmitted ? 'check-circle' : 'lock'}
+            name={isPaymentSubmitted ? 'check-circle' : 'clock'}
             size={22}
             color={isPaymentSubmitted ? (isDark ? '#34d399' : '#059669') : (isDark ? '#fbbf24' : '#d97706')}
           />
@@ -559,7 +559,7 @@ export function SoaPaymentSummary({
             >
               {isPaymentSubmitted
                 ? 'Payment reference submitted. Ready for Cashier OR issuance.'
-                : 'Client has not paid. Cashier cannot issue OR until payment is made.'}
+                : 'No online payment submitted yet. Walk-in cash/check payments can still be collected via "Issue Official Receipt".'}
             </Text>
 
             {Boolean(effectiveOpNumber) && (

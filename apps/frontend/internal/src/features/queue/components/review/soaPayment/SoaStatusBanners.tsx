@@ -126,9 +126,9 @@ export function SoaStatusBanners({
             alignItems: 'center',
           }}
         >
-          <Lucide name="lock" size={18} color={isDark ? '#fbbf24' : '#d97706'} />
+          <Lucide name="clock" size={18} color={isDark ? '#fbbf24' : '#d97706'} />
           <Text style={{ flex: 1, fontSize: 12, color: isDark ? '#fde68a' : '#92400e', fontFamily: TYPOGRAPHY.fonts.primary, lineHeight: 18 }}>
-            <Text style={{ fontWeight: '700' }}>Awaiting Payment:</Text> Client has not paid. Cashier cannot issue OR until payment is made.
+            <Text style={{ fontWeight: '700' }}>Awaiting Client Payment:</Text> No online payment reference has been submitted yet. For walk-in cash or check payments, the Cashier may click <Text style={{ fontWeight: '700' }}>Issue Official Receipt</Text> in the bottom bar to collect payment.
           </Text>
         </View>
       )}

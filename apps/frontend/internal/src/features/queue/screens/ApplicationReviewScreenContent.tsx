@@ -35,6 +35,7 @@ import {
   parsePaymentBreakdown,
 } from "@edge/api";
 import { mapApplicationDtoToUI, isEvaluatorOrSupervisorRole } from "../data/applicationMapper";
+import { hasClientSubmittedPayment } from "../data/paymentSubmissionHelpers";
 import { ApproveModal } from "../components/modals/ApproveModal";
 import { DeclineModal } from "../components/modals/DeclineModal";
 import { EndorseModal, EndorsementSubmission } from "../components/modals/EndorseModal";
@@ -1053,18 +1054,7 @@ export function ApplicationReviewScreenContent({
 
   /** Start evaluation button for Submitted applications */
   const showStartEvalBtn = isSubmitted && !isEndorsedAwayFromMe && canEvaluateApplication;
-  const isPaymentSubmitted = Boolean(
-    (app.payment && (app.payment.amountReceived > 0 || app.payment.orNumber.trim().length > 0 || (app.payment.checkNumber && app.payment.checkNumber.trim().length > 0))) ||
-    (app.note && (app.note.toLowerCase().includes('payment submitted') || app.note.toLowerCase().includes('ref:'))) ||
-    (() => {
-      if (!app.history || app.history.length === 0) return false;
-      const paymentIdx = app.history.findIndex(h => h.action.toLowerCase().includes('payment submitted') || h.action.toLowerCase().includes('submit payment'));
-      if (paymentIdx === -1) return false;
-      const resetIdx = app.history.findIndex(h => h.action.toLowerCase().includes('returned') || h.action.toLowerCase().includes('soa approved by accountant'));
-      if (resetIdx !== -1 && resetIdx < paymentIdx) return false;
-      return true;
-    })()
-  );
+  const isPaymentSubmitted = hasClientSubmittedPayment(app);
   const canActAsAccountant = currentRole === 'Accountant' || canApproveAsAccountant || isAdmin;
   const canActAsCashier = currentRole === 'Cashier' || canVerifyCashier || isAdmin;
   const canActAsReleasing = canIssueDocument || isEvaluatorOrSupervisorRole(currentRole) || isAdmin;
@@ -1184,10 +1174,6 @@ export function ApplicationReviewScreenContent({
     } else if (showLegalResolveBtn) {
       setShowApprove(true);
     } else if (showCashierBtn) {
-      if (!isPaymentSubmitted) {
-        toast.warning("Awaiting client payment. Cannot issue OR until payment is made.");
-        return;
-      }
       setShowCashier(true);
     } else if (showIssueBtn) {
       setShowIssueDoc(true);
