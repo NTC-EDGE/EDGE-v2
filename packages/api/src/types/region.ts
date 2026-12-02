@@ -48,6 +48,7 @@ export interface RegionalConfigDto {
   enableInternalEmailNotifications?: boolean;
   allowCrossFieldOfficeCashier?: boolean;
   allowCrossFieldOfficeAccountant?: boolean;
+  requireFeedbackBeforeRelease?: boolean;
   reportSignatories?: ReportSignatoriesDto;
 }
 

@@ -36,6 +36,7 @@ export const DEFAULT_TENANT_CONFIG: RegionalConfigDto = {
   enableInternalEmailNotifications: true,
   allowCrossFieldOfficeCashier: false,
   allowCrossFieldOfficeAccountant: false,
+  requireFeedbackBeforeRelease: true,
   reportSignatories: DEFAULT_REPORT_SIGNATORIES,
 };
 
@@ -108,6 +109,8 @@ export const updateTenantConfig = async (
       config.allowCrossFieldOfficeCashier ?? DEFAULT_TENANT_CONFIG.allowCrossFieldOfficeCashier,
     allowCrossFieldOfficeAccountant:
       config.allowCrossFieldOfficeAccountant ?? DEFAULT_TENANT_CONFIG.allowCrossFieldOfficeAccountant,
+    requireFeedbackBeforeRelease:
+      config.requireFeedbackBeforeRelease ?? DEFAULT_TENANT_CONFIG.requireFeedbackBeforeRelease,
     reportSignatories: config.reportSignatories ?? DEFAULT_REPORT_SIGNATORIES,
   };
 };

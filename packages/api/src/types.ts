@@ -964,16 +964,47 @@ export interface StoredFileDto {
   createdAt: string;
 }
 
+export type FeedbackContextType = 'General' | 'PreRelease';
+
+export type NtcCsmClientType = 'Citizen' | 'Business' | 'Government';
+export type NtcCsmSex = 'Male' | 'Female' | 'PreferNotToSay' | '';
+export type NtcCsmLikertValue = 1 | 2 | 3 | 4 | 5 | 'NA';
+
+export interface NtcCsmSurveyRatings {
+  clientType: NtcCsmClientType;
+  sex?: NtcCsmSex;
+  age?: string;
+  regionOfResidence?: string;
+  cc1: 1 | 2 | 3 | 4;
+  cc2: 1 | 2 | 3 | 4 | 5;
+  cc3: 1 | 2 | 3 | 4;
+  sqd0: 1 | 2 | 3 | 4 | 5;
+  sqd1: NtcCsmLikertValue;
+  sqd2: NtcCsmLikertValue;
+  sqd3: NtcCsmLikertValue;
+  sqd4: NtcCsmLikertValue;
+  sqd5: NtcCsmLikertValue;
+  sqd6: NtcCsmLikertValue;
+  sqd7: NtcCsmLikertValue;
+  sqd8: NtcCsmLikertValue;
+  channel?: 'Online' | 'WalkIn';
+}
+
 export interface FeedbackDto {
   id: string;
   tenantId?: string | null;
   tenantName?: string | null;
   tenantCode?: string | null;
+  applicationId?: string | null;
+  feedbackContext?: string;
+  referenceNumber?: string | null;
+  serviceName?: string | null;
   senderName: string;
   senderEmail: string;
   subject: string;
   message: string;
   rating: number;
+  surveyRatingsJson?: string | null;
   status: string;
   isAnonymous?: boolean;
   createdAt: string;
@@ -981,12 +1012,29 @@ export interface FeedbackDto {
 
 export interface SubmitFeedbackPayload {
   tenantId?: string | null;
+  applicationId?: string | null;
+  feedbackContext?: FeedbackContextType;
+  referenceNumber?: string | null;
+  serviceName?: string | null;
   senderName: string;
   senderEmail: string;
   subject: string;
   message: string;
   rating: number;
+  surveyRatingsJson?: string | null;
   isAnonymous: boolean;
+}
+
+export interface ApplicationFeedbackStatusDto {
+  applicationId: string;
+  tenantId?: string | null;
+  referenceNumber?: string | null;
+  serviceName?: string | null;
+  requireFeedbackBeforeRelease: boolean;
+  hasSubmittedFeedback: boolean;
+  feedbackId?: string | null;
+  rating?: number | null;
+  submittedAt?: string | null;
 }
 
 export interface PublicFieldOfficeDto {
