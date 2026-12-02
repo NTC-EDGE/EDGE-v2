@@ -68,6 +68,8 @@ interface RegionalConfigTabProps {
   onToggleAllowSystemAdminDataVisibility?: (enabled: boolean) => Promise<boolean | void> | boolean | void;
   endorsementOnlyEvaluationRoles?: string[];
   onUpdateEndorsementOnlyEvaluationRoles?: (roles: string[]) => Promise<boolean | void> | boolean | void;
+  allowCombinationApplications?: boolean;
+  onToggleAllowCombinationApplications?: (enabled: boolean) => Promise<boolean | void> | boolean | void;
   chargeDuplicateFeeOnCombinedRenewal?: boolean;
   onToggleChargeDuplicateFeeOnCombinedRenewal?: (enabled: boolean) => Promise<boolean | void> | boolean | void;
   reportSignatories?: ReportSignatoriesDto;
@@ -104,6 +106,8 @@ export function RegionalConfigTab({
   onToggleAllowSystemAdminDataVisibility,
   endorsementOnlyEvaluationRoles,
   onUpdateEndorsementOnlyEvaluationRoles,
+  allowCombinationApplications = false,
+  onToggleAllowCombinationApplications,
   chargeDuplicateFeeOnCombinedRenewal = true,
   onToggleChargeDuplicateFeeOnCombinedRenewal,
   reportSignatories,
@@ -143,6 +147,10 @@ export function RegionalConfigTab({
       : [...DEFAULT_ENDORSEMENT_ONLY_EVALUATION_ROLES]
   );
   const [isSavingEndorsementRoles, setIsSavingEndorsementRoles] = useState(false);
+  const [isAllowCombinationApplicationsEnabled, setIsAllowCombinationApplicationsEnabled] = useState(
+    allowCombinationApplications === true
+  );
+  const [isSavingCombinationPolicy, setIsSavingCombinationPolicy] = useState(false);
   const [isChargeDuplicateOnRenewalEnabled, setIsChargeDuplicateOnRenewalEnabled] = useState(
     chargeDuplicateFeeOnCombinedRenewal !== false
   );
@@ -175,6 +183,10 @@ export function RegionalConfigTab({
         : [...DEFAULT_ENDORSEMENT_ONLY_EVALUATION_ROLES]
     );
   }, [endorsementOnlyEvaluationRoles]);
+
+  useEffect(() => {
+    setIsAllowCombinationApplicationsEnabled(allowCombinationApplications === true);
+  }, [allowCombinationApplications]);
 
   useEffect(() => {
     setIsChargeDuplicateOnRenewalEnabled(chargeDuplicateFeeOnCombinedRenewal !== false);
@@ -403,6 +415,43 @@ export function RegionalConfigTab({
       variant: nextValue ? 'primary' : 'warning',
       onConfirm: async () => {
         await handleToggleFeedbackGate(nextValue);
+      },
+    });
+  };
+
+  const handleToggleAllowCombinationApplications = async (nextValue: boolean) => {
+    if (isSavingCombinationPolicy) return;
+    const previousValue = isAllowCombinationApplicationsEnabled;
+    setIsSavingCombinationPolicy(true);
+    setIsAllowCombinationApplicationsEnabled(nextValue);
+    try {
+      if (onToggleAllowCombinationApplications !== undefined) {
+        const result = await onToggleAllowCombinationApplications(nextValue);
+        if (result === false) {
+          setIsAllowCombinationApplicationsEnabled(previousValue);
+        }
+      }
+    } catch {
+      setIsAllowCombinationApplicationsEnabled(previousValue);
+    } finally {
+      setIsSavingCombinationPolicy(false);
+    }
+  };
+
+  const requestToggleAllowCombinationApplications = (nextValue: boolean) => {
+    if (isSavingCombinationPolicy) return;
+    setPendingConfigConfirm({
+      title: nextValue
+        ? 'Enable Combination Applications'
+        : 'Disable Combination Applications (Separate Forms)',
+      description: nextValue
+        ? 'Allow applicants in this regional office to combine related requests (e.g., Renewal + Modification, Renewal + Duplicate) into a single application form, unified SOA, and single ₱30.00 DST?'
+        : 'Require applicants in this regional office to file each transaction type (Renewal, Modification, Duplicate) separately on its own application form?',
+      changeSummary: `Combination Applications: ${isAllowCombinationApplicationsEnabled ? 'ENABLED (SINGLE FORM)' : 'DISABLED (SEPARATE FORMS)'} → ${nextValue ? 'ENABLED (SINGLE FORM)' : 'DISABLED (SEPARATE FORMS)'}`,
+      confirmLabel: 'Confirm & Save',
+      variant: nextValue ? 'primary' : 'warning',
+      onConfirm: async () => {
+        await handleToggleAllowCombinationApplications(nextValue);
       },
     });
   };
@@ -1253,7 +1302,108 @@ export function RegionalConfigTab({
             </View>
           </View>
 
-          {/* 1f. Combined Renewal + Duplicate Fee Assessment Policy */}
+          {/* 1f. Allow Combination Applications (Region-Level Policy — Disabled by Default) */}
+          <View
+            style={[
+              styles.notificationBanner,
+              {
+                backgroundColor: isDark ? colors.neutral[900] : colors.cardBg,
+                borderColor: colors.border,
+              },
+              SHADOWS.card,
+            ]}
+          >
+            <View style={styles.bannerLeft}>
+              <View
+                style={[
+                  styles.bannerIconWrapper,
+                  {
+                    backgroundColor: isAllowCombinationApplicationsEnabled
+                      ? (isDark ? 'rgba(16, 185, 129, 0.14)' : '#ECFDF5')
+                      : (isDark ? 'rgba(100, 116, 139, 0.18)' : '#F1F5F9'),
+                  },
+                ]}
+              >
+                <Lucide
+                  name="layers"
+                  size={20}
+                  color={isAllowCombinationApplicationsEnabled ? '#059669' : colors.textMuted}
+                />
+              </View>
+              <View style={styles.bannerTextWrapper}>
+                <Text style={[styles.bannerTitle, { color: colors.text }]}>
+                  Allow Combination Applications (Single Unified Form)
+                </Text>
+                <Text style={[styles.bannerDescription, { color: colors.textMuted }]}>
+                  When enabled, clients may combine eligible actions (Renewal + Modification, Renewal + Duplicate, etc.) in one application form with stacked fees and a single ₱30.00 DST. When disabled (default), each action is filed separately on its own application form.
+                </Text>
+              </View>
+            </View>
+
+            <Pressable
+              onPress={() => {
+                requestToggleAllowCombinationApplications(!isAllowCombinationApplicationsEnabled);
+              }}
+              disabled={isSavingCombinationPolicy}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 10,
+                paddingHorizontal: 12,
+                paddingVertical: 7,
+                borderRadius: 12,
+                backgroundColor: isAllowCombinationApplicationsEnabled
+                  ? (isDark ? 'rgba(16, 185, 129, 0.18)' : '#ECFDF5')
+                  : (isDark ? 'rgba(100, 116, 139, 0.18)' : '#F1F5F9'),
+                borderWidth: 1,
+                borderColor: isAllowCombinationApplicationsEnabled ? '#10B981' : colors.border,
+                opacity: isSavingCombinationPolicy ? 0.6 : 1,
+              }}
+            >
+              <Text
+                style={[
+                  styles.statusText,
+                  {
+                    color: isAllowCombinationApplicationsEnabled ? '#047857' : colors.textMuted,
+                  },
+                ]}
+              >
+                {isAllowCombinationApplicationsEnabled ? 'ENABLED' : 'SEPARATE FORMS'}
+              </Text>
+              <View
+                style={{
+                  width: 48,
+                  height: 26,
+                  borderRadius: 13,
+                  padding: 3,
+                  backgroundColor: isAllowCombinationApplicationsEnabled ? '#10B981' : colors.neutral[400],
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: isAllowCombinationApplicationsEnabled ? 'flex-end' : 'flex-start',
+                }}
+              >
+                <View
+                  style={{
+                    width: 20,
+                    height: 20,
+                    borderRadius: 10,
+                    backgroundColor: COLORS.neutral.white,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <Lucide
+                    name={isAllowCombinationApplicationsEnabled ? 'check' : 'x'}
+                    size={11}
+                    color={isAllowCombinationApplicationsEnabled ? '#059669' : colors.neutral[500]}
+                  />
+                </View>
+              </View>
+            </Pressable>
+          </View>
+
+          {/* 1g. Combined Renewal + Duplicate Fee Assessment Policy (only shown when Combination Applications are enabled) */}
+          {isAllowCombinationApplicationsEnabled && (
           <View
             style={[
               styles.notificationBanner,
@@ -1356,6 +1506,7 @@ export function RegionalConfigTab({
               </View>
             </Pressable>
           </View>
+          )}
 
           {/* 2. Grid of Regional Configuration Cards */}
           <View style={styles.gridContainer}>

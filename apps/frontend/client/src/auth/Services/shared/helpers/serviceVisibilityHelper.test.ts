@@ -4,6 +4,7 @@ import {
   filterVisibleServicesCatalog,
   filterVisibleTenantsForService,
   filterVisibleVariantsForTenant,
+  isCombinationApplicationsAllowedForTenant,
   parseClientServiceVisibility,
 } from './serviceVisibilityHelper';
 
@@ -105,5 +106,27 @@ describe('serviceVisibilityHelper', () => {
 
     const r4aFiltered = filterVisibleRequirementsForTenant(rawReqs, 'tenant-r4a', visibility);
     expect(r4aFiltered).toHaveLength(4);
+  });
+
+  it('defaults AllowCombinationApplications to false and respects per-tenant configuration', () => {
+    const defaultVis = parseClientServiceVisibility(sampleEnvelope);
+    expect(isCombinationApplicationsAllowedForTenant('tenant-ncr', defaultVis)).toBe(false);
+    expect(isCombinationApplicationsAllowedForTenant('tenant-r4a', defaultVis)).toBe(false);
+    expect(isCombinationApplicationsAllowedForTenant(undefined, defaultVis)).toBe(false);
+
+    const configuredVis = parseClientServiceVisibility({
+      succeeded: true,
+      data: {
+        globallyHiddenServiceIds: [],
+        tenantVisibilityMap: {},
+        tenantCombinationApplicationsMap: {
+          'tenant-ncr': true,
+          'tenant-r4a': false,
+        },
+      },
+    });
+    expect(isCombinationApplicationsAllowedForTenant('TENANT-NCR', configuredVis)).toBe(true);
+    expect(isCombinationApplicationsAllowedForTenant('tenant-r4a', configuredVis)).toBe(false);
+    expect(isCombinationApplicationsAllowedForTenant('tenant-unknown', configuredVis)).toBe(false);
   });
 });

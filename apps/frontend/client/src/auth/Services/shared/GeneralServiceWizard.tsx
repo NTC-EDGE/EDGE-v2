@@ -149,6 +149,7 @@ export function GeneralServiceWizard({
     loadingVariants,
     variantElements,
     variantRequirements,
+    allowCombinationApplications,
     isConfirmModalOpen,
     setIsConfirmModalOpen,
     isAgreedToTerms,
@@ -396,6 +397,7 @@ export function GeneralServiceWizard({
           variants={variants}
           variantElements={variantElements}
           variantRequirements={variantRequirements}
+          allowCombinationApplications={allowCombinationApplications}
           selectedVariantId={activeApplicant.selectedVariantId}
           onSelectVariant={handleSelectVariant}
           selectedRegionId={selectedRegionId}

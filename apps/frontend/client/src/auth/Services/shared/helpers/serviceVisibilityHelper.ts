@@ -13,6 +13,7 @@ export const EMPTY_SERVICE_VISIBILITY: ServicePrerequisiteVisibilityDto = {
 export const EMPTY_CLIENT_VISIBILITY_SUMMARY: ClientServiceVisibilitySummaryDto = {
   globallyHiddenServiceIds: [],
   tenantVisibilityMap: {},
+  tenantCombinationApplicationsMap: {},
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -72,10 +73,53 @@ export function parseClientServiceVisibility(raw: unknown): ClientServiceVisibil
     }
   }
 
+  const tenantCombinationApplicationsMap: Record<string, boolean> = {};
+  if (isRecord(source.tenantCombinationApplicationsMap)) {
+    for (const [tenantKey, allowedRaw] of Object.entries(source.tenantCombinationApplicationsMap)) {
+      const normalizedKey = tenantKey.trim();
+      if (normalizedKey.length > 0 && typeof allowedRaw === 'boolean') {
+        tenantCombinationApplicationsMap[normalizedKey] = allowedRaw;
+      }
+    }
+  }
+
   return {
     globallyHiddenServiceIds,
     tenantVisibilityMap,
+    tenantCombinationApplicationsMap,
   };
+}
+
+/**
+ * Checks whether the selected Regional Office allows NTC/ARTA Combination Applications.
+ * Disabled (`false` — separate application per form) by default unless explicitly enabled by the Tenant Admin.
+ */
+export function isCombinationApplicationsAllowedForTenant(
+  tenantId: string | null | undefined,
+  summary: ClientServiceVisibilitySummaryDto | null | undefined
+): boolean {
+  if (summary === null || summary === undefined) {
+    return false;
+  }
+  const map = summary.tenantCombinationApplicationsMap;
+  if (map === undefined || typeof tenantId !== 'string') {
+    return false;
+  }
+  const trimmed = tenantId.trim();
+  if (trimmed.length === 0) {
+    return false;
+  }
+  const direct = map[trimmed];
+  if (typeof direct === 'boolean') {
+    return direct;
+  }
+  const target = trimmed.toLowerCase();
+  for (const [key, value] of Object.entries(map)) {
+    if (key.trim().toLowerCase() === target) {
+      return value === true;
+    }
+  }
+  return false;
 }
 
 function containsIdCaseInsensitive(list: readonly string[], candidate: string | null | undefined): boolean {

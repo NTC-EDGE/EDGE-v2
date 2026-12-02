@@ -23,6 +23,7 @@ import {
   filterVisibleRequirementsForTenant,
   filterVisibleTenantsForService,
   filterVisibleVariantsForTenant,
+  isCombinationApplicationsAllowedForTenant,
   parseClientServiceVisibility,
 } from "../helpers/serviceVisibilityHelper";
 import {
@@ -166,6 +167,33 @@ export function useGeneralServiceWizard(
     () => filterVisibleTenantsForService(rawTenants, service?.id, clientVisibility),
     [rawTenants, service?.id, clientVisibility]
   );
+
+  const allowCombinationApplications = React.useMemo(
+    () => isCombinationApplicationsAllowedForTenant(selectedRegionId, clientVisibility),
+    [selectedRegionId, clientVisibility]
+  );
+
+  // If the user switches to a Regional Office where Combination Applications are disabled (default),
+  // automatically clear any combination modifiers so each action is filed separately.
+  React.useEffect(() => {
+    if (allowCombinationApplications) return;
+    setApplicants((prev) => {
+      const hasAnyCombo = prev.some(
+        (app) =>
+          Boolean(app.secondaryServiceVariantId) ||
+          Boolean(app.includeModification) ||
+          Boolean(app.includeDuplicate)
+      );
+      if (!hasAnyCombo) return prev;
+      return prev.map((app) => ({
+        ...app,
+        secondaryServiceVariantId: undefined,
+        secondaryServiceVariantName: undefined,
+        includeModification: false,
+        includeDuplicate: false,
+      }));
+    });
+  }, [allowCombinationApplications, setApplicants]);
 
   React.useEffect(() => {
     if (rawTenants.length === 0) return;
@@ -425,18 +453,23 @@ export function useGeneralServiceWizard(
     applicants.find((a) => Boolean(a.selectedVariantId))?.selectedVariantId ||
     null;
   const effectiveVariantId = cohortSelectedVariantId || (variants[0] ? variants[0].id : null);
-  const effectiveSecondaryVariantId =
-    activeApplicant.secondaryServiceVariantId ||
-    applicants.find((a) => Boolean(a.secondaryServiceVariantId))?.secondaryServiceVariantId ||
-    null;
-  const effectiveIncludeModification = Boolean(
-    activeApplicant.includeModification ||
-    applicants.some((a) => Boolean(a.includeModification))
-  );
-  const effectiveIncludeDuplicate = Boolean(
-    activeApplicant.includeDuplicate ||
-    applicants.some((a) => Boolean(a.includeDuplicate))
-  );
+  const effectiveSecondaryVariantId = allowCombinationApplications
+    ? (activeApplicant.secondaryServiceVariantId ||
+      applicants.find((a) => Boolean(a.secondaryServiceVariantId))?.secondaryServiceVariantId ||
+      null)
+    : null;
+  const effectiveIncludeModification = allowCombinationApplications
+    ? Boolean(
+        activeApplicant.includeModification ||
+        applicants.some((a) => Boolean(a.includeModification))
+      )
+    : false;
+  const effectiveIncludeDuplicate = allowCombinationApplications
+    ? Boolean(
+        activeApplicant.includeDuplicate ||
+        applicants.some((a) => Boolean(a.includeDuplicate))
+      )
+    : false;
   const createdDraftIdRef = React.useRef<string | null>(null);
   const { form } = useServiceForm(service?.id, effectiveVariantId);
 
@@ -912,9 +945,15 @@ export function useGeneralServiceWizard(
     const normalizedApplicants = applicants.map((app) => ({
       ...app,
       selectedVariantId: app.selectedVariantId || effectiveVariantId || undefined,
-      secondaryServiceVariantId: app.secondaryServiceVariantId || effectiveSecondaryVariantId || undefined,
-      includeModification: app.includeModification ?? effectiveIncludeModification,
-      includeDuplicate: app.includeDuplicate ?? effectiveIncludeDuplicate,
+      secondaryServiceVariantId: allowCombinationApplications
+        ? (app.secondaryServiceVariantId || effectiveSecondaryVariantId || undefined)
+        : undefined,
+      includeModification: allowCombinationApplications
+        ? (app.includeModification ?? effectiveIncludeModification)
+        : false,
+      includeDuplicate: allowCombinationApplications
+        ? (app.includeDuplicate ?? effectiveIncludeDuplicate)
+        : false,
       selectedElementId: app.selectedElementId || cohortElementId || undefined,
     }));
 
@@ -1232,6 +1271,7 @@ export function useGeneralServiceWizard(
     loadingElements,
     variantRequirements,
     loadingRequirements,
+    allowCombinationApplications,
     isConfirmModalOpen,
     setIsConfirmModalOpen,
     isAgreedToTerms,

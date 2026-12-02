@@ -195,4 +195,43 @@ public class RegionalConfigurationServiceTests
         result.IsValid.Should().BeFalse();
         result.Errors.Should().Contain(e => e.PropertyName == "ReportSignatories.RegionalDirectorName");
     }
+
+    [Fact]
+    public async Task AllowCombinationApplications_ShouldDefaultToFalse_AndPersistPerTenantAndClientSummary()
+    {
+        _context.Tenants.Add(new Tenant
+        {
+            Id = _testTenantId,
+            Code = "10",
+            Name = "Region X - Northern Mindanao",
+            IsActive = true
+        });
+        await _context.SaveChangesAsync();
+
+        var initial = await _service.GetConfigurationAsync(_testTenantId);
+        initial.AllowCombinationApplications.Should().BeFalse();
+
+        var initialSummary = await _service.GetClientServiceVisibilitySummaryAsync();
+        initialSummary.TenantCombinationApplicationsMap.Should().ContainKey(_testTenantId);
+        initialSummary.TenantCombinationApplicationsMap[_testTenantId].Should().BeFalse();
+
+        await _service.UpdateConfigurationAsync(new RegionalConfigurationDto
+        {
+            TenantId = _testTenantId,
+            TenantCode = "10",
+            TenantName = "Region X - Northern Mindanao",
+            RcCodeSoa = "61",
+            RcCodeOp = "61",
+            FundCluster = "01",
+            AllowCombinationApplications = true,
+            ChargeDuplicateFeeOnCombinedRenewal = false
+        });
+
+        var updated = await _service.GetConfigurationAsync(_testTenantId);
+        updated.AllowCombinationApplications.Should().BeTrue();
+        updated.ChargeDuplicateFeeOnCombinedRenewal.Should().BeFalse();
+
+        var updatedSummary = await _service.GetClientServiceVisibilitySummaryAsync();
+        updatedSummary.TenantCombinationApplicationsMap[_testTenantId].Should().BeTrue();
+    }
 }

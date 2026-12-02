@@ -100,6 +100,9 @@ public class RegionalConfigurationService : IRegionalConfigurationService
         var allowSystemAdminDataVisibilityConfig = await _systemConfigRepository.GetByKeyAsync($"TenantConfig:{resolvedTenantId}:AllowSystemAdminDataVisibility", cancellationToken)
             ?? await _systemConfigRepository.GetByKeyAsync($"RegionalConfig:{cleanCode}:AllowSystemAdminDataVisibility", cancellationToken);
 
+        var allowCombinationApplicationsConfig = await _systemConfigRepository.GetByKeyAsync($"TenantConfig:{resolvedTenantId}:AllowCombinationApplications", cancellationToken)
+            ?? await _systemConfigRepository.GetByKeyAsync($"RegionalConfig:{cleanCode}:AllowCombinationApplications", cancellationToken);
+
         var chargeDuplicateFeeOnCombinedRenewalConfig = await _systemConfigRepository.GetByKeyAsync($"TenantConfig:{resolvedTenantId}:ChargeDuplicateFeeOnCombinedRenewal", cancellationToken)
             ?? await _systemConfigRepository.GetByKeyAsync($"RegionalConfig:{cleanCode}:ChargeDuplicateFeeOnCombinedRenewal", cancellationToken);
 
@@ -119,6 +122,10 @@ public class RegionalConfigurationService : IRegionalConfigurationService
         var allowSystemAdminDataVisibility = allowSystemAdminDataVisibilityConfig == null
             || !bool.TryParse(allowSystemAdminDataVisibilityConfig.Value, out var parsedAllowSystemAdminVisibility)
             || parsedAllowSystemAdminVisibility;
+        var allowCombinationApplications =
+            allowCombinationApplicationsConfig != null
+            && bool.TryParse(allowCombinationApplicationsConfig.Value, out var parsedAllowCombination)
+            && parsedAllowCombination;
         var chargeDuplicateFeeOnCombinedRenewal = chargeDuplicateFeeOnCombinedRenewalConfig == null
             || !bool.TryParse(chargeDuplicateFeeOnCombinedRenewalConfig.Value, out var parsedChargeDuplicateFee)
             || parsedChargeDuplicateFee;
@@ -201,6 +208,7 @@ public class RegionalConfigurationService : IRegionalConfigurationService
             AllowCrossFieldOfficeAccountant = allowCrossFieldOfficeAccountant,
             RequireFeedbackBeforeRelease = requireFeedbackBeforeRelease,
             AllowSystemAdminDataVisibility = allowSystemAdminDataVisibility,
+            AllowCombinationApplications = allowCombinationApplications,
             ChargeDuplicateFeeOnCombinedRenewal = chargeDuplicateFeeOnCombinedRenewal,
             EndorsementOnlyEvaluationRoles = endorsementOnlyEvaluationRoles,
             ReportSignatories = signatories
@@ -226,6 +234,7 @@ public class RegionalConfigurationService : IRegionalConfigurationService
         await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:AllowCrossFieldOfficeAccountant", dto.AllowCrossFieldOfficeAccountant.ToString().ToLowerInvariant(), $"Whether Accountants in any field office can access and process applications/billing across all field offices in tenant {tenantId}", cancellationToken, "Boolean");
         await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:RequireFeedbackBeforeRelease", dto.RequireFeedbackBeforeRelease.ToString().ToLowerInvariant(), $"Whether applicants must accomplish the NTC Client Satisfaction Measurement (CSM) feedback form before releasing accountable forms in tenant {tenantId}", cancellationToken, "Boolean");
         await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:AllowSystemAdminDataVisibility", dto.AllowSystemAdminDataVisibility.ToString().ToLowerInvariant(), $"Whether central System Admins (non-members) are allowed to view operational and transaction data for tenant {tenantId}", cancellationToken, "Boolean");
+        await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:AllowCombinationApplications", dto.AllowCombinationApplications.ToString().ToLowerInvariant(), $"Whether applicants in tenant {tenantId} may combine multiple transaction actions (e.g., Renewal + Modification + Duplicate) in a single application form; when false, each action must be filed separately", cancellationToken, "Boolean");
         await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:ChargeDuplicateFeeOnCombinedRenewal", dto.ChargeDuplicateFeeOnCombinedRenewal.ToString().ToLowerInvariant(), $"Whether statutory Duplicate Copy Fee (P120) is charged alongside Renewal fees on combined Renewal + Duplicate applications for tenant {tenantId}", cancellationToken, "Boolean");
         var normalizedEndorsementOnlyRoles = NormalizeEndorsementOnlyEvaluationRoles(dto.EndorsementOnlyEvaluationRoles);
         await SetOrUpdateConfigAsync(
@@ -379,6 +388,14 @@ public class RegionalConfigurationService : IRegionalConfigurationService
                 BuildVisibilityConfigKey(activeTenantId),
                 cancellationToken);
             summary.TenantVisibilityMap[activeTenantId] = ParseVisibilityJson(cfg?.Value);
+
+            var comboCfg = await _systemConfigRepository.GetByKeyAsync(
+                $"TenantConfig:{activeTenantId}:AllowCombinationApplications",
+                cancellationToken);
+            summary.TenantCombinationApplicationsMap[activeTenantId] =
+                comboCfg != null
+                && bool.TryParse(comboCfg.Value, out var allowCombo)
+                && allowCombo;
         }
 
         // A service is globally hidden from the main client catalog when EVERY active regional office hides it

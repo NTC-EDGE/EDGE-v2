@@ -445,6 +445,33 @@ export function AdminSettingsScreen(): React.ReactElement {
                   void refetchTenantConfig();
                   return true;
                 }}
+                allowCombinationApplications={tenantConfig.allowCombinationApplications ?? false}
+                onToggleAllowCombinationApplications={async (enabled) => {
+                  if (effectiveTenantId === undefined || effectiveTenantId.length === 0) {
+                    showToast('Active regional office context is required to update settings.', 'error');
+                    return false;
+                  }
+                  const targetTenantId = effectiveTenantId;
+                  const [res, err] = await safeAsync(
+                    updateTenantConfig({
+                      ...tenantConfig,
+                      tenantId: targetTenantId,
+                      allowCombinationApplications: enabled,
+                    })
+                  );
+                  if (err || !res) {
+                    showToast(err || 'Failed to update combination applications setting.', 'error');
+                    return false;
+                  }
+                  showToast(
+                    enabled
+                      ? 'Combination applications enabled for this regional office.'
+                      : 'Combination applications disabled — separate application per form is now enforced.',
+                    'success'
+                  );
+                  void refetchTenantConfig();
+                  return true;
+                }}
                 chargeDuplicateFeeOnCombinedRenewal={tenantConfig.chargeDuplicateFeeOnCombinedRenewal ?? true}
                 onToggleChargeDuplicateFeeOnCombinedRenewal={async (enabled) => {
                   if (effectiveTenantId === undefined || effectiveTenantId.length === 0) {

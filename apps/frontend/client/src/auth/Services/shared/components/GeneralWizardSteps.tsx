@@ -24,6 +24,7 @@ interface GeneralWizardStepsProps {
   variants?: ServiceVariantInfo[];
   variantElements?: ServiceVariantElementInfo[];
   variantRequirements?: Array<ServiceRequirementItem | string>;
+  allowCombinationApplications?: boolean;
   selectedVariantId?: string;
   onSelectVariant?: (variantId: string, variantName: string) => void;
   selectedRegionId: string;
@@ -68,6 +69,7 @@ export function GeneralWizardSteps({
   variants = [],
   variantElements = [],
   variantRequirements = [],
+  allowCombinationApplications = false,
   selectedVariantId,
   onSelectVariant,
   selectedRegionId,
@@ -131,6 +133,7 @@ export function GeneralWizardSteps({
           variants={variants}
           variantElements={variantElements}
           variantRequirements={variantRequirements}
+          allowCombinationApplications={allowCombinationApplications}
           selectedVariantId={selectedVariantId}
           onSelectVariant={onSelectVariant}
           selectedElementId={activeApplicant.selectedElementId}

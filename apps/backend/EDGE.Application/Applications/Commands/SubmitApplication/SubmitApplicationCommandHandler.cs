@@ -444,6 +444,36 @@ public class SubmitApplicationCommandHandler
             return ApiResponse<Guid>.Fail($"Validation Error: {rootValidation.ErrorMessage}");
         }
 
+        // Enforce per-tenant Regional Configuration: AllowCombinationApplications (disabled by default)
+        bool? tenantAllowsCombinations = null;
+        async Task<bool> IsCombinationAllowedForTenantAsync()
+        {
+            if (tenantAllowsCombinations.HasValue)
+            {
+                return tenantAllowsCombinations.Value;
+            }
+            if (_regionalConfigurationService == null)
+            {
+                tenantAllowsCombinations = true;
+                return true;
+            }
+            var cfg = await _regionalConfigurationService.GetConfigurationAsync(tenant?.Id ?? request.TenantId, cancellationToken);
+            tenantAllowsCombinations = cfg.AllowCombinationApplications;
+            return tenantAllowsCombinations.Value;
+        }
+
+        var rootIsCombined = CombinationApplicationPolicyHelper.IsCombinedApplication(
+            resolvedPrimaryVariant?.Type,
+            resolvedSecondaryVariant?.Id,
+            resolvedIncludeModification,
+            resolvedIncludeDuplicate);
+
+        if (rootIsCombined && !request.IsDraft && !await IsCombinationAllowedForTenantAsync())
+        {
+            return ApiResponse<Guid>.Fail(
+                $"Validation Error: Regional Office '{tenant?.Name ?? "Selected Region"}' currently requires each transaction type (Renewal, Modification, Duplicate) to be filed as a separate application. Combination applications are disabled in this region.");
+        }
+
         var rootNormalized = CombinationApplicationPolicyHelper.NormalizeCombination(
             resolvedPrimaryVariant,
             resolvedSecondaryVariant,
@@ -669,6 +699,19 @@ public class SubmitApplicationCommandHandler
                     {
                         await _unitOfWork.RollbackTransactionAsync(cancellationToken);
                         return ApiResponse<Guid>.Fail($"Validation Error: {appComboValidation.ErrorMessage}");
+                    }
+
+                    var appIsCombined = CombinationApplicationPolicyHelper.IsCombinedApplication(
+                        appPrimaryVariant?.Type,
+                        appSecondaryVariant?.Id,
+                        applicantIncludeModification,
+                        applicantIncludeDuplicate);
+
+                    if (appIsCombined && !request.IsDraft && !await IsCombinationAllowedForTenantAsync())
+                    {
+                        await _unitOfWork.RollbackTransactionAsync(cancellationToken);
+                        return ApiResponse<Guid>.Fail(
+                            $"Validation Error: Regional Office '{tenant.Name}' currently requires each transaction type (Renewal, Modification, Duplicate) to be filed as a separate application. Combination applications are disabled in this region.");
                     }
 
                     var appNormalized = CombinationApplicationPolicyHelper.NormalizeCombination(

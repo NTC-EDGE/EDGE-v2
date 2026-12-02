@@ -50,6 +50,7 @@ export interface RegionalConfigDto {
   allowCrossFieldOfficeAccountant?: boolean;
   requireFeedbackBeforeRelease?: boolean;
   allowSystemAdminDataVisibility?: boolean;
+  allowCombinationApplications?: boolean;
   chargeDuplicateFeeOnCombinedRenewal?: boolean;
   endorsementOnlyEvaluationRoles?: string[];
   reportSignatories?: ReportSignatoriesDto;
@@ -65,4 +66,5 @@ export interface ServicePrerequisiteVisibilityDto {
 export interface ClientServiceVisibilitySummaryDto {
   globallyHiddenServiceIds: string[];
   tenantVisibilityMap: Record<string, ServicePrerequisiteVisibilityDto>;
+  tenantCombinationApplicationsMap?: Record<string, boolean>;
 }

@@ -51,6 +51,7 @@ interface GeneralFilingModeStepProps {
   variants?: ServiceVariantItem[];
   variantElements?: ServiceVariantElementItem[];
   variantRequirements?: Array<ServiceRequirementItem | string>;
+  allowCombinationApplications?: boolean;
   selectedVariantId?: string;
   onSelectVariant?: (variantId: string, variantName: string) => void;
   selectedElementId?: string;
@@ -107,6 +108,7 @@ export function GeneralFilingModeStep({
   variants = [],
   variantElements = [],
   variantRequirements = [],
+  allowCombinationApplications = false,
   selectedVariantId = "",
   onSelectVariant,
   selectedElementId = "",
@@ -618,8 +620,8 @@ export function GeneralFilingModeStep({
           </View>
         )}
 
-        {/* NTC Citizen's Charter & ARTA Combination Modifiers (Optional) */}
-        {combinationCapabilities.canCombine && updateActiveApplicant && (
+        {/* NTC Citizen's Charter & ARTA Combination Modifiers (Optional — gated by Regional Office setting) */}
+        {allowCombinationApplications && combinationCapabilities.canCombine && updateActiveApplicant && (
           <View
             style={{
               marginTop: 14,
