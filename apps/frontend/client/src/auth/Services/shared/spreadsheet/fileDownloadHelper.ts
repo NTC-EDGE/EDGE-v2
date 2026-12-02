@@ -1,6 +1,7 @@
 import { Platform, Alert } from "react-native";
 import { SpreadsheetTemplateConfig } from "./spreadsheetTemplates";
 import { generateXlsxBytes, isXlsxBinary, extractCsvFromXlsxBytes } from "./xlsxHelper";
+import { decodeCsvBytes } from "./csvRecordUtils";
 
 export function downloadTemplateFile(config: SpreadsheetTemplateConfig): void {
   const xlsxFilename = config.filename.endsWith(".xlsx")
@@ -41,8 +42,6 @@ export function downloadTemplateFile(config: SpreadsheetTemplateConfig): void {
     );
   }
 }
-
-import { decodeCsvBytes } from "./csvRecordUtils";
 
 export function downloadCsvFile(filename: string, csvContent: string): void {
   if (Platform.OS === "web" && typeof window !== "undefined" && typeof document !== "undefined") {
