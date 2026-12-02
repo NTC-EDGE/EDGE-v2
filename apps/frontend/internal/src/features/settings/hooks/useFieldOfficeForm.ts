@@ -16,10 +16,10 @@ export function useFieldOfficeForm({ initialValues, onSuccess }: UseFieldOfficeF
       code: initialValues?.code ?? '',
       category: initialValues?.category === 'Extension' ? 'Extension' : 'Main',
       address: initialValues?.address ?? '',
+      provinceId: initialValues?.provinceId ?? null,
       contactPhone: initialValues?.contactPhone ?? '',
       contactEmail: initialValues?.contactEmail ?? '',
-      officerName: initialValues?.officerName ?? '',
-      officerEmail: initialValues?.officerEmail ?? '',
+      officerInChargeId: initialValues?.officerInChargeId ?? '',
       description: initialValues?.description ?? '',
       isActive: initialValues?.isActive ?? true,
       allowSpectrumInspection: initialValues?.allowSpectrumInspection ?? true,
@@ -38,9 +38,15 @@ export function useFieldOfficeForm({ initialValues, onSuccess }: UseFieldOfficeF
         category: data.category,
         description: data.description,
         regionId: initialValues.regionId ?? '00000000-0000-0000-0000-000000000000',
+        provinceId: data.provinceId ?? '',
         address: data.address ?? '',
         contactPhone: data.contactPhone ?? '',
         contactEmail: data.contactEmail ?? '',
+        officerInChargeId: data.officerInChargeId,
+        isActive: data.isActive,
+        allowSpectrumInspection: data.allowSpectrumInspection,
+        allowPermitIssuance: data.allowPermitIssuance,
+        allowComplaintReception: data.allowComplaintReception,
       };
       const [resData, err] = await safeAsync(updateFieldOffice(initialValues.id, payload));
       if (err === null && resData !== null && onSuccess) {
@@ -55,9 +61,14 @@ export function useFieldOfficeForm({ initialValues, onSuccess }: UseFieldOfficeF
         category: data.category,
         description: data.description,
         regionId: initialValues?.regionId ?? '00000000-0000-0000-0000-000000000000',
+        provinceId: data.provinceId ?? null,
         address: data.address ?? '',
         contactPhone: data.contactPhone ?? '',
         contactEmail: data.contactEmail ?? '',
+        officerInChargeId: data.officerInChargeId,
+        allowSpectrumInspection: data.allowSpectrumInspection,
+        allowPermitIssuance: data.allowPermitIssuance,
+        allowComplaintReception: data.allowComplaintReception,
       };
       const [resData, err] = await safeAsync(createFieldOffice(payload));
       if (err === null && resData !== null && onSuccess) {

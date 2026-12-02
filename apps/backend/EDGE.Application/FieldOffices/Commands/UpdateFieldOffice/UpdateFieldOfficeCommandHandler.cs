@@ -55,12 +55,17 @@ public class UpdateFieldOfficeCommandHandler : IRequestHandler<UpdateFieldOffice
         if (request.Category.HasValue) fieldOffice.Category = request.Category.Value;
         fieldOffice.Description = request.Description?.Trim();
         if (request.RegionId.HasValue && request.RegionId.Value != Guid.Empty) fieldOffice.RegionId = request.RegionId.Value;
-        if (request.ProvinceId.HasValue) fieldOffice.ProvinceId = request.ProvinceId.Value;
+        if (request.ProvinceId.HasValue)
+        {
+            fieldOffice.ProvinceId = request.ProvinceId.Value == Guid.Empty
+                ? null
+                : request.ProvinceId.Value;
+        }
         if (request.Address != null) fieldOffice.Address = request.Address.Trim();
         if (request.ContactPhone != null) fieldOffice.ContactPhone = request.ContactPhone.Trim();
         if (request.ContactEmail != null) fieldOffice.ContactEmail = request.ContactEmail.Trim();
         if (request.OfficerInChargeId.HasValue && request.OfficerInChargeId.Value != Guid.Empty) fieldOffice.OfficerInChargeId = request.OfficerInChargeId.Value;
-        fieldOffice.IsActive = request.IsActive;
+        if (request.IsActive.HasValue) fieldOffice.IsActive = request.IsActive.Value;
         fieldOffice.AllowSpectrumInspection = request.AllowSpectrumInspection;
         fieldOffice.AllowPermitIssuance = request.AllowPermitIssuance;
         fieldOffice.AllowComplaintReception = request.AllowComplaintReception;

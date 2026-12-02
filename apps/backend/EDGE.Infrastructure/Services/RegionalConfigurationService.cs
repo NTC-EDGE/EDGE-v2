@@ -227,13 +227,13 @@ public class RegionalConfigurationService : IRegionalConfigurationService
             cancellationToken,
             "Json");
 
-        if (!string.IsNullOrWhiteSpace(dto.SupportEmail))
+        if (dto.SupportEmail != null)
         {
-            await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:SupportEmail", dto.SupportEmail, $"Support email contact for tenant {tenantId}", cancellationToken);
+            await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:SupportEmail", dto.SupportEmail.Trim(), $"Support email contact for tenant {tenantId}", cancellationToken);
         }
-        if (!string.IsNullOrWhiteSpace(dto.SupportPhone))
+        if (dto.SupportPhone != null)
         {
-            await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:SupportPhone", dto.SupportPhone, $"Support telephone contact for tenant {tenantId}", cancellationToken);
+            await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:SupportPhone", dto.SupportPhone.Trim(), $"Support telephone contact for tenant {tenantId}", cancellationToken);
         }
 
         if (dto.ReportSignatories != null)

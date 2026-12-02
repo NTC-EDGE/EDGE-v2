@@ -18,7 +18,7 @@ public record UpdateFieldOfficeCommand(
     string? ContactPhone = null,
     string? ContactEmail = null,
     Guid? OfficerInChargeId = null,
-    bool IsActive = true,
+    bool? IsActive = null,
     bool AllowSpectrumInspection = true,
     bool AllowPermitIssuance = true,
     bool AllowComplaintReception = true

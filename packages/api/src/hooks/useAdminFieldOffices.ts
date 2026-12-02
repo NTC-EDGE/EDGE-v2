@@ -16,6 +16,8 @@ export interface FieldOfficeDto {
   contactPhone: string;
   contactEmail: string;
   officerInChargeId: string;
+  officerInChargeName?: string | null;
+  officerInChargeEmail?: string | null;
   officerName?: string;
   officerEmail?: string;
   isActive: boolean;

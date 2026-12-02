@@ -2,6 +2,12 @@ import { Icon as Lucide } from '@edge/ui';
 
 export interface RegionalConfigCard {
   id: string;
+  tenantId?: string;
+  tenantCode?: string;
+  description?: string;
+  isActive?: boolean;
+  regionId?: string;
+  regionName?: string;
   category: string;
   subtitle: string;
   name: string;
@@ -91,11 +97,26 @@ export interface BranchOfficeStats {
 
 export interface BranchOffice {
   id: string;
+  tenantId?: string;
   name: string;
   code: string;
+  category: 'Main' | 'Extension';
   type: 'Main Office' | 'Field Office';
+  description?: string;
+  regionId?: string;
+  regionName?: string;
+  provinceId?: string | null;
+  provinceName?: string | null;
   address: string;
   contactNumber: string;
+  contactEmail?: string;
+  officerInChargeId?: string;
+  officerInChargeName?: string;
+  officerInChargeEmail?: string;
+  isActive: boolean;
+  allowSpectrumInspection: boolean;
+  allowPermitIssuance: boolean;
+  allowComplaintReception: boolean;
 }
 
 export interface FormBuilderItem {

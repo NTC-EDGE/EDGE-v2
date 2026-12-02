@@ -1268,23 +1268,38 @@ export function RegionalConfigTab({
                     </View>
                   </View>
 
-                  {/* Card Main Info: Region Details + Commissioner + Support Contact */}
+                  {/* Card Main Info: Region Details + Description + Support Contact */}
                   <View style={styles.cardBody}>
                     <Text style={[styles.cardNameText, { color: colors.text }]}>{card.name}</Text>
 
-                    {/* Region Details Badges: RC Code & Office Code */}
-                    <View style={styles.codesRow}>
+                    {typeof card.description === 'string' && card.description.trim().length > 0 && (
+                      <Text style={[styles.cardSubtitleText, { color: colors.textMuted }]}>
+                        {card.description.trim()}
+                      </Text>
+                    )}
+
+                    {/* Region Details Badges: Tenant Code, Region, & RC Code */}
+                    <View style={[styles.codesRow, { flexWrap: 'wrap' }]}>
                       <View style={[styles.codeBadgePill, { backgroundColor: isDark ? colors.neutral[800] : colors.neutral[100] }]}>
                         <Lucide name="shield" size={10} color={isDark ? colors.brand[500] : colors.brand.primary} />
                         <Text style={[styles.codeBadgeText, { color: isDark ? colors.brand[500] : colors.brand.primary }]}>
-                          RC CODE: {card.rcCode || '—'}
+                          TENANT CODE: {card.tenantCode || card.officeCode || '—'}
                         </Text>
                       </View>
+
+                      {typeof card.regionName === 'string' && card.regionName.trim().length > 0 && (
+                        <View style={[styles.codeBadgePill, { backgroundColor: isDark ? colors.neutral[800] : colors.neutral[100] }]}>
+                          <Lucide name="map-pin" size={10} color={colors.textMuted} />
+                          <Text style={[styles.codeBadgeText, { color: colors.textMuted }]}>
+                            REGION: {card.regionName}
+                          </Text>
+                        </View>
+                      )}
 
                       <View style={[styles.codeBadgePill, { backgroundColor: isDark ? colors.neutral[800] : colors.neutral[100] }]}>
                         <Lucide name="layers" size={10} color={colors.textMuted} />
                         <Text style={[styles.codeBadgeText, { color: colors.textMuted }]}>
-                          OFFICE: {card.officeCode || '—'}
+                          RC CODE: {card.rcCode || '—'}
                         </Text>
                       </View>
                     </View>
@@ -1585,15 +1600,63 @@ export function RegionalConfigTab({
                         {branch.type}
                       </Text>
                     </View>
+                    <View
+                      style={[
+                        styles.badge,
+                        {
+                          backgroundColor: branch.isActive
+                            ? isDark
+                              ? 'rgba(16, 185, 129, 0.16)'
+                              : '#ECFDF5'
+                            : isDark
+                            ? 'rgba(148, 163, 184, 0.16)'
+                            : colors.neutral[100],
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.badgeText,
+                          { color: branch.isActive ? '#059669' : colors.textMuted },
+                        ]}
+                      >
+                        {branch.isActive ? 'Active' : 'Inactive'}
+                      </Text>
+                    </View>
                   </View>
-                  <View style={styles.branchDetailsRow}>
+                  <View style={[styles.branchDetailsRow, { flexWrap: 'wrap' }]}>
                     <Text style={[styles.branchCodeText, { color: colors.textMuted }]}>CODE: {branch.code}</Text>
+                    {branch.provinceName && (
+                      <Text style={[styles.branchAddressText, { color: colors.textMuted }]}>
+                        · {branch.provinceName}
+                      </Text>
+                    )}
                     {branch.address && (
                       <Text style={[styles.branchAddressText, { color: colors.textMuted }]}>
                         · {branch.address}
                       </Text>
                     )}
                   </View>
+                  {(branch.officerInChargeName || branch.contactNumber || branch.contactEmail) && (
+                    <View style={[styles.branchDetailsRow, { flexWrap: 'wrap', marginTop: 2 }]}>
+                      {branch.officerInChargeName && (
+                        <Text style={[styles.branchAddressText, { color: colors.textMuted }]}>
+                          OIC: {branch.officerInChargeName}
+                        </Text>
+                      )}
+                      {branch.contactNumber && (
+                        <Text style={[styles.branchAddressText, { color: colors.textMuted }]}>
+                          {branch.officerInChargeName ? '· ' : ''}
+                          {branch.contactNumber}
+                        </Text>
+                      )}
+                      {branch.contactEmail && (
+                        <Text style={[styles.branchAddressText, { color: colors.textMuted }]}>
+                          · {branch.contactEmail}
+                        </Text>
+                      )}
+                    </View>
+                  )}
                 </View>
               </View>
 

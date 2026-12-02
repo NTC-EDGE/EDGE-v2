@@ -11,8 +11,26 @@ import {
   Platform,
 } from 'react-native';
 import { COLORS, SPACING, RADIUS, SHADOWS, TYPOGRAPHY, Icon as Lucide, useTheme } from '@edge/ui';
+import {
+  TenantMemberDto,
+  useGeographicLocations,
+  useTenantMembers,
+} from '@edge/api';
 import { fieldOfficeSchema } from '../schemas/fieldOffice.schema';
 import { ConfirmConfigSaveModal } from './ConfirmConfigSaveModal';
+
+function formatTenantMemberFullName(member: TenantMemberDto): string {
+  const parts: string[] = [];
+  const first = member.userFirstName.trim();
+  const middle = (member.userMiddleName ?? '').trim();
+  const last = member.userLastName.trim();
+  const suffix = (member.userSuffix ?? '').trim();
+  if (first.length > 0) parts.push(first);
+  if (middle.length > 0) parts.push(middle.length === 1 ? `${middle}.` : `${middle.charAt(0)}.`);
+  if (last.length > 0) parts.push(last);
+  if (suffix.length > 0) parts.push(suffix);
+  return parts.join(' ').trim();
+}
 
 export type ModalType =
   | 'edit-config'
@@ -56,9 +74,16 @@ export interface ModalInitialData {
   code?: string;
   branchType?: 'Main Office' | 'Field Office';
   branchCategory?: 'Main' | 'Extension';
+  regionId?: string;
+  regionName?: string;
+  provinceId?: string | null;
+  provinceName?: string | null;
   address?: string;
   contactPhone?: string;
   contactEmail?: string;
+  officerInChargeId?: string;
+  officerInChargeName?: string;
+  officerInChargeEmail?: string;
   officerName?: string;
   officerEmail?: string;
   description?: string;
@@ -85,6 +110,8 @@ interface AdminSettingsModalProps {
   visible: boolean;
   type: ModalType;
   initialData?: ModalInitialData;
+  tenantId?: string;
+  regionId?: string;
   onClose: () => void;
   onSave: (data: {
     title: string;
@@ -93,9 +120,12 @@ interface AdminSettingsModalProps {
     code: string;
     branchType: 'Main Office' | 'Field Office';
     branchCategory?: 'Main' | 'Extension';
+    regionId?: string;
+    provinceId?: string | null;
     address?: string;
     contactPhone?: string;
     contactEmail?: string;
+    officerInChargeId?: string;
     officerName?: string;
     officerEmail?: string;
     description?: string;
@@ -116,7 +146,7 @@ interface AdminSettingsModalProps {
     requestAndComplaintRouting?: 'DirectToLegal' | 'DirectToEvaluator';
     allowManualSoaNumber?: boolean;
     allowManualOpNumber?: boolean;
-  }) => void;
+  }) => Promise<void> | void;
 }
 
 const SERVICE_TYPE_OPTIONS = [
@@ -148,19 +178,30 @@ export function AdminSettingsModal({
   visible,
   type,
   initialData,
+  tenantId,
+  regionId,
   onClose,
   onSave,
 }: AdminSettingsModalProps) {
   const { colors, isDark } = useTheme();
+  const effectiveRegionId = regionId ?? initialData?.regionId;
+  const { provinces } = useGeographicLocations({ regionId: effectiveRegionId });
+  const { members: tenantMembers } = useTenantMembers(tenantId);
+
   const [titleInput, setTitleInput] = useState('');
   const [nameInput, setNameInput] = useState('');
   const [subLabelInput, setSubLabelInput] = useState('');
   const [codeInput, setCodeInput] = useState('');
   const [branchType, setBranchType] = useState<'Main Office' | 'Field Office'>('Main Office');
   const [branchCategory, setBranchCategory] = useState<'Main' | 'Extension'>('Main');
+  const [provinceIdInput, setProvinceIdInput] = useState('');
+  const [isProvinceDropdownOpen, setIsProvinceDropdownOpen] = useState(false);
   const [addressInput, setAddressInput] = useState('');
   const [contactPhoneInput, setContactPhoneInput] = useState('');
   const [contactEmailInput, setContactEmailInput] = useState('');
+  const [officerInChargeIdInput, setOfficerInChargeIdInput] = useState('');
+  const [officerSearchInput, setOfficerSearchInput] = useState('');
+  const [isOfficerDropdownOpen, setIsOfficerDropdownOpen] = useState(false);
   const [officerNameInput, setOfficerNameInput] = useState('');
   const [officerEmailInput, setOfficerEmailInput] = useState('');
   const [descriptionInput, setDescriptionInput] = useState('');
@@ -176,6 +217,38 @@ export function AdminSettingsModal({
   const [routingInput, setRoutingInput] = useState<'DirectToLegal' | 'DirectToEvaluator'>('DirectToLegal');
   const [allowManualSoaNumberToggle, setAllowManualSoaNumberToggle] = useState(false);
   const [allowManualOpNumberToggle, setAllowManualOpNumberToggle] = useState(false);
+
+  const activeStaffMembers = useMemo(
+    () => tenantMembers.filter((m) => !m.isDeleted),
+    [tenantMembers]
+  );
+
+  const filteredStaffMembers = useMemo(() => {
+    const query = officerSearchInput.trim().toLowerCase();
+    if (query.length === 0) return activeStaffMembers;
+    return activeStaffMembers.filter((member) => {
+      const fullName = formatTenantMemberFullName(member).toLowerCase();
+      const email = (member.userEmail ?? '').toLowerCase();
+      const role = (member.roleName ?? '').toLowerCase();
+      const designation = (member.designation ?? '').toLowerCase();
+      return (
+        fullName.includes(query) ||
+        email.includes(query) ||
+        role.includes(query) ||
+        designation.includes(query)
+      );
+    });
+  }, [activeStaffMembers, officerSearchInput]);
+
+  const selectedOfficerMember = useMemo(() => {
+    if (officerInChargeIdInput.trim().length === 0) return null;
+    return activeStaffMembers.find((m) => m.id === officerInChargeIdInput) ?? null;
+  }, [activeStaffMembers, officerInChargeIdInput]);
+
+  const selectedProvince = useMemo(() => {
+    if (provinceIdInput.trim().length === 0) return null;
+    return provinces.find((p) => p.id === provinceIdInput) ?? null;
+  }, [provinces, provinceIdInput]);
 
   // Error & Loading States
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -197,10 +270,10 @@ export function AdminSettingsModal({
         code: codeInput,
         category: branchCategory,
         address: addressInput,
+        provinceId: provinceIdInput.length > 0 ? provinceIdInput : null,
         contactPhone: contactPhoneInput,
         contactEmail: contactEmailInput,
-        officerName: officerNameInput,
-        officerEmail: officerEmailInput,
+        officerInChargeId: officerInChargeIdInput.length > 0 ? officerInChargeIdInput : undefined,
         description: descriptionInput,
         isActive: isActiveToggle,
         allowSpectrumInspection: allowSpectrumInspectionToggle,
@@ -210,19 +283,29 @@ export function AdminSettingsModal({
       return parsed.success;
     }
     if (type === 'edit-config') {
-      return nameInput.trim().length > 0 || titleInput.trim().length > 0;
+      const hasName = nameInput.trim().length > 0 || titleInput.trim().length > 0;
+      const trimmedCode = codeInput.trim();
+      const isSpecialCategory =
+        initialData?.category === 'Commissioner' ||
+        initialData?.category === 'Support Contact' ||
+        initialData?.category === 'Office Details';
+      if (isSpecialCategory) {
+        return hasName;
+      }
+      return hasName && trimmedCode.length > 0 && /^[a-zA-Z0-9-_]+$/.test(trimmedCode);
     }
     return true;
   }, [
     type,
+    initialData?.category,
     nameInput,
     codeInput,
     branchCategory,
     addressInput,
+    provinceIdInput,
     contactPhoneInput,
     contactEmailInput,
-    officerNameInput,
-    officerEmailInput,
+    officerInChargeIdInput,
     descriptionInput,
     isActiveToggle,
     allowSpectrumInspectionToggle,
@@ -241,10 +324,10 @@ export function AdminSettingsModal({
       code: codeInput,
       category: branchCategory,
       address: addressInput,
+      provinceId: provinceIdInput.length > 0 ? provinceIdInput : null,
       contactPhone: contactPhoneInput,
       contactEmail: contactEmailInput,
-      officerName: officerNameInput,
-      officerEmail: officerEmailInput,
+      officerInChargeId: officerInChargeIdInput.length > 0 ? officerInChargeIdInput : undefined,
       description: descriptionInput,
       isActive: isActiveToggle,
       allowSpectrumInspection: allowSpectrumInspectionToggle,
@@ -286,14 +369,17 @@ export function AdminSettingsModal({
       setTitleInput(initialData.serviceType ?? initialData.title ?? 'Aeronautical Station Permit to POSSESS');
       setNameInput(initialData.name ?? initialData.title ?? '');
       setSubLabelInput(initialData.subLabel ?? '');
-      setCodeInput(initialData.code ?? 'ZC-001');
+      setCodeInput(initialData.code ?? '');
       setBranchType(initialData.branchType === 'Field Office' ? 'Field Office' : 'Main Office');
       setBranchCategory(initialData.branchCategory === 'Extension' || initialData.branchType === 'Field Office' ? 'Extension' : 'Main');
+      setProvinceIdInput(initialData.provinceId ?? '');
       setAddressInput(initialData.address ?? '');
       setContactPhoneInput(initialData.contactPhone ?? '');
       setContactEmailInput(initialData.contactEmail ?? '');
-      setOfficerNameInput(initialData.officerName ?? '');
-      setOfficerEmailInput(initialData.officerEmail ?? '');
+      setOfficerInChargeIdInput(initialData.officerInChargeId ?? '');
+      setOfficerNameInput(initialData.officerInChargeName ?? initialData.officerName ?? '');
+      setOfficerEmailInput(initialData.officerInChargeEmail ?? initialData.officerEmail ?? '');
+      setOfficerSearchInput('');
       setDescriptionInput(initialData.description ?? '');
       setAllowSpectrumInspectionToggle(initialData.allowSpectrumInspection ?? true);
       setAllowPermitIssuanceToggle(initialData.allowPermitIssuance ?? true);
@@ -331,11 +417,14 @@ export function AdminSettingsModal({
       setCodeInput('');
       setBranchType('Main Office');
       setBranchCategory('Main');
+      setProvinceIdInput('');
       setAddressInput('');
       setContactPhoneInput('');
       setContactEmailInput('');
+      setOfficerInChargeIdInput('');
       setOfficerNameInput('');
       setOfficerEmailInput('');
+      setOfficerSearchInput('');
       setDescriptionInput('');
       setAllowSpectrumInspectionToggle(true);
       setAllowPermitIssuanceToggle(true);
@@ -343,7 +432,7 @@ export function AdminSettingsModal({
       setFormStatus('Draft');
       setAmountInput('');
       setInstructionsInput('1.\n2.\n3.');
-      setIsActiveToggle(true);
+      setIsActiveToggle(type === 'add-branch' ? false : true);
       setRcCodeSoaInput('');
       setRcCodeOpInput('');
       setFundClusterInput('01');
@@ -359,11 +448,13 @@ export function AdminSettingsModal({
         { id: 'fb-1', name: 'Filing Fee', amount: 0 },
       ]);
     }
+    setIsProvinceDropdownOpen(false);
+    setIsOfficerDropdownOpen(false);
     setIsCategoryDropdownOpen(false);
     setIsServiceTypeDropdownOpen(false);
     setIsFormStatusDropdownOpen(false);
     setActiveFeeDropdownId(null);
-  }, [visible, initialData]);
+  }, [visible, initialData, type]);
 
   if (!visible || type === 'none') return null;
 
@@ -517,10 +608,10 @@ export function AdminSettingsModal({
         code: codeInput,
         category: branchCategory,
         address: addressInput,
+        provinceId: provinceIdInput.length > 0 ? provinceIdInput : null,
         contactPhone: contactPhoneInput,
         contactEmail: contactEmailInput,
-        officerName: officerNameInput,
-        officerEmail: officerEmailInput,
+        officerInChargeId: officerInChargeIdInput.length > 0 ? officerInChargeIdInput : undefined,
         description: descriptionInput,
         isActive: isActiveToggle,
         allowSpectrumInspection: allowSpectrumInspectionToggle,
@@ -538,6 +629,7 @@ export function AdminSettingsModal({
         }
         setFieldErrors(errors);
         setErrorMessage('Please fix the highlighted errors below before saving.');
+        setIsConfirmConfigOpen(false);
         return;
       }
     }
@@ -551,19 +643,31 @@ export function AdminSettingsModal({
       const parsedAmount = parseFloat(amountInput);
       const finalAmount = totalFromBreakdowns > 0 ? totalFromBreakdowns : (isNaN(parsedAmount) ? 0 : parsedAmount);
 
+      const resolvedOfficerName =
+        selectedOfficerMember !== null
+          ? formatTenantMemberFullName(selectedOfficerMember)
+          : officerNameInput;
+      const resolvedOfficerEmail =
+        selectedOfficerMember !== null
+          ? selectedOfficerMember.userEmail
+          : officerEmailInput;
+
       await onSave({
         title: nameInput || titleInput,
-        name: nameInput,
-        subLabel: subLabelInput,
-        code: codeInput,
+        name: nameInput.trim(),
+        subLabel: subLabelInput.trim(),
+        code: codeInput.trim(),
         branchType: branchCategory === 'Extension' ? 'Field Office' : 'Main Office',
         branchCategory,
-        address: addressInput,
-        contactPhone: contactPhoneInput,
-        contactEmail: contactEmailInput,
-        officerName: officerNameInput,
-        officerEmail: officerEmailInput,
-        description: descriptionInput,
+        regionId: effectiveRegionId,
+        provinceId: provinceIdInput.trim().length > 0 ? provinceIdInput.trim() : '',
+        address: addressInput.trim(),
+        contactPhone: contactPhoneInput.trim(),
+        contactEmail: contactEmailInput.trim(),
+        officerInChargeId: officerInChargeIdInput.trim().length > 0 ? officerInChargeIdInput.trim() : undefined,
+        officerName: resolvedOfficerName,
+        officerEmail: resolvedOfficerEmail,
+        description: descriptionInput.trim(),
         isActive: isActiveToggle,
         allowSpectrumInspection: allowSpectrumInspectionToggle,
         allowPermitIssuance: allowPermitIssuanceToggle,
@@ -594,21 +698,62 @@ export function AdminSettingsModal({
   };
 
   const handleSavePress = () => {
-    if (type === 'edit-config') {
+    if (type === 'edit-config' || type === 'add-branch') {
       setIsConfirmConfigOpen(true);
       return;
     }
     void handleSave();
   };
 
-  const regionalConfigSummary = [
-    `RC SOA: ${rcCodeSoaInput.trim() || '—'}`,
-    `RC OP: ${rcCodeOpInput.trim() || '—'}`,
-    `Fund Cluster: ${fundClusterInput.trim() || '01'}`,
-    `Routing: ${routingInput === 'DirectToEvaluator' ? 'Direct to Evaluators' : 'Direct to Legal'}`,
-    `Manual SOA #: ${allowManualSoaNumberToggle ? 'Enabled' : 'Auto'}`,
-    `Manual OP #: ${allowManualOpNumberToggle ? 'Enabled' : 'Auto'}`,
-  ].join(' · ');
+  const resolvedOicDisplayName =
+    selectedOfficerMember !== null
+      ? formatTenantMemberFullName(selectedOfficerMember) || selectedOfficerMember.userEmail
+      : officerNameInput.trim().length > 0
+      ? officerNameInput.trim()
+      : 'Auto-assigned / Unset';
+
+  const resolvedProvinceDisplayName =
+    selectedProvince !== null
+      ? selectedProvince.name
+      : initialData?.provinceName && provinceIdInput.length > 0
+      ? initialData.provinceName
+      : 'None (Region-Wide)';
+
+  const confirmModalTitle =
+    type === 'add-branch'
+      ? initialData?.id
+        ? 'Confirm Field Office Update'
+        : 'Confirm New Field Office'
+      : 'Confirm Regional Office Configuration';
+
+  const confirmModalDescription =
+    type === 'add-branch'
+      ? initialData?.id
+        ? 'Are you sure you want to save these updates to this regional field office?'
+        : 'Are you sure you want to register this new regional field office?'
+      : 'Are you sure you want to save these regional office and tenant details? Updated tenant identity, numbering codes, routing preferences, and support details will take effect immediately.';
+
+  const confirmModalSummary =
+    type === 'add-branch'
+      ? [
+          `Name: ${nameInput.trim() || '—'}`,
+          `Code: ${codeInput.trim().toUpperCase() || '—'}`,
+          `Category: ${branchCategory === 'Extension' ? 'Extension / Field Office' : 'Main Office'}`,
+          `Province: ${resolvedProvinceDisplayName}`,
+          `OIC: ${resolvedOicDisplayName}`,
+          ...(initialData?.id ? [`Status: ${isActiveToggle ? 'Active' : 'Inactive'}`] : []),
+        ].join(' · ')
+      : [
+          `Name: ${nameInput.trim() || '—'}`,
+          `Code: ${codeInput.trim().toUpperCase() || '—'}`,
+          `Status: ${isActiveToggle ? 'Operational' : 'Inactive'}`,
+          `RC SOA: ${rcCodeSoaInput.trim() || '—'}`,
+          `RC OP: ${rcCodeOpInput.trim() || '—'}`,
+          `Fund Cluster: ${fundClusterInput.trim() || '01'}`,
+          `Routing: ${routingInput === 'DirectToEvaluator' ? 'Direct to Evaluators' : 'Direct to Legal'}`,
+          `Manual SOA #: ${allowManualSoaNumberToggle ? 'Enabled' : 'Auto'}`,
+          `Manual OP #: ${allowManualOpNumberToggle ? 'Enabled' : 'Auto'}`,
+        ].join(' · ');
 
   return (
     <>
@@ -1056,11 +1201,78 @@ export function AdminSettingsModal({
 
                       <View style={styles.featureSectionDivider} />
 
+                      <View style={styles.rowTwoInputs}>
+                        <View style={[styles.inputGroup, { flex: 2 }]}>
+                          <Text style={[styles.inputLabel, { color: colors.textMuted }]}>REGION / TENANT NAME *</Text>
+                          <TextInput
+                            style={[
+                              styles.textInput,
+                              {
+                                backgroundColor: isDark ? colors.neutral[800] : COLORS.neutral.white,
+                                borderColor: isDark ? colors.neutral[700] : '#CBD5E1',
+                                borderWidth: 1,
+                                color: colors.text,
+                              },
+                            ]}
+                            placeholder="Region X - Northern Mindanao"
+                            placeholderTextColor={COLORS.neutral[400]}
+                            maxLength={150}
+                            value={nameInput}
+                            onChangeText={setNameInput}
+                          />
+                        </View>
+                        <View style={[styles.inputGroup, { flex: 1 }]}>
+                          <Text style={[styles.inputLabel, { color: colors.textMuted }]}>TENANT CODE *</Text>
+                          <TextInput
+                            style={[
+                              styles.textInput,
+                              {
+                                backgroundColor: isDark ? colors.neutral[800] : COLORS.neutral.white,
+                                borderColor: isDark ? colors.neutral[700] : '#CBD5E1',
+                                borderWidth: 1,
+                                color: colors.text,
+                              },
+                            ]}
+                            placeholder="e.g. NTC-R10"
+                            placeholderTextColor={COLORS.neutral[400]}
+                            maxLength={50}
+                            autoCapitalize="characters"
+                            value={codeInput}
+                            onChangeText={setCodeInput}
+                          />
+                        </View>
+                      </View>
+
+                      {typeof initialData?.regionName === 'string' && initialData.regionName.trim().length > 0 && (
+                        <View
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 8,
+                            paddingHorizontal: 12,
+                            paddingVertical: 8,
+                            borderRadius: RADIUS.input,
+                            borderWidth: 1,
+                            borderColor: isDark ? colors.neutral[700] : '#E2E8F0',
+                            backgroundColor: isDark ? colors.neutral[800] : colors.neutral[100],
+                          }}
+                        >
+                          <Lucide name="map-pin" size={14} color={colors.textMuted} />
+                          <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, color: colors.textMuted }}>
+                            Assigned NTC Region:{' '}
+                            <Text style={{ fontWeight: TYPOGRAPHY.weights.semibold, color: colors.text }}>
+                              {initialData.regionName}
+                            </Text>
+                          </Text>
+                        </View>
+                      )}
+
                       <View style={styles.inputGroup}>
-                        <Text style={[styles.inputLabel, { color: colors.textMuted }]}>REGION / OFFICE NAME</Text>
+                        <Text style={[styles.inputLabel, { color: colors.textMuted }]}>TENANT DESCRIPTION</Text>
                         <TextInput
                           style={[
                             styles.textInput,
+                            styles.textAreaInput,
                             {
                               backgroundColor: isDark ? colors.neutral[800] : COLORS.neutral.white,
                               borderColor: isDark ? colors.neutral[700] : '#CBD5E1',
@@ -1068,10 +1280,13 @@ export function AdminSettingsModal({
                               color: colors.text,
                             },
                           ]}
-                          placeholder="Region X - Northern Mindanao"
+                          placeholder="Brief description of this regional office tenant..."
                           placeholderTextColor={COLORS.neutral[400]}
-                          value={nameInput}
-                          onChangeText={setNameInput}
+                          multiline
+                          numberOfLines={2}
+                          maxLength={500}
+                          value={descriptionInput}
+                          onChangeText={setDescriptionInput}
                         />
                       </View>
 
@@ -1845,6 +2060,58 @@ export function AdminSettingsModal({
                       </Pressable>
                     </View>
                   </View>
+
+                  {/* Active Field Office Status (Shown when editing an existing field office) */}
+                  {Boolean(initialData?.id) && (
+                    <Pressable
+                      onPress={() => setIsActiveToggle((prev) => !prev)}
+                      style={[
+                        styles.aliveToggleCard,
+                        {
+                          backgroundColor: isActiveToggle
+                            ? (isDark ? 'rgba(16, 185, 129, 0.12)' : '#ECFDF5')
+                            : (isDark ? colors.neutral[800] : COLORS.neutral.white),
+                          borderColor: isActiveToggle ? '#10B981' : (isDark ? colors.neutral[700] : '#CBD5E1'),
+                        },
+                      ]}
+                    >
+                      <View
+                        style={[
+                          styles.aliveToggleIconCircle,
+                          {
+                            backgroundColor: isActiveToggle
+                              ? (isDark ? 'rgba(16, 185, 129, 0.25)' : '#D1FAE5')
+                              : (isDark ? colors.neutral[700] : '#F1F5F9'),
+                          },
+                        ]}
+                      >
+                        <Lucide
+                          name={isActiveToggle ? 'check-circle' : 'slash'}
+                          size={16}
+                          color={isActiveToggle ? '#059669' : COLORS.neutral[400]}
+                        />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <View style={styles.aliveToggleTitleRow}>
+                          <Text style={[styles.aliveToggleTitle, { color: colors.text }]}>Active Field Office Status</Text>
+                          <View style={[styles.aliveStateBadge, { backgroundColor: isActiveToggle ? '#10B981' : COLORS.neutral[400] }]}>
+                            <Text style={styles.aliveStateBadgeText}>{isActiveToggle ? 'ACTIVE' : 'INACTIVE'}</Text>
+                          </View>
+                        </View>
+                        <Text style={[styles.aliveToggleSubtitle, { color: colors.textMuted }]}>
+                          Field office is active and selectable by applicants and regional staff.
+                        </Text>
+                      </View>
+                      <View style={[styles.aliveSliderTrack, isActiveToggle ? styles.aliveSliderTrackGreen : styles.aliveSliderTrackOff]}>
+                        <Text style={[styles.aliveSliderTrackText, isActiveToggle ? styles.aliveSliderTrackTextLeft : styles.aliveSliderTrackTextRight]}>
+                          {isActiveToggle ? 'ON' : 'OFF'}
+                        </Text>
+                        <View style={styles.aliveSliderThumb}>
+                          <Lucide name={isActiveToggle ? 'check' : 'x'} size={11} color={isActiveToggle ? '#059669' : COLORS.neutral[400]} />
+                        </View>
+                      </View>
+                    </Pressable>
+                  )}
                 </View>
 
                 {/* ── SECTION 2: LOCATION, CONTACTS & OFFICER-IN-CHARGE ── */}
@@ -1904,6 +2171,127 @@ export function AdminSettingsModal({
                     {fieldErrors.address ? <Text style={styles.fieldErrorText}>{fieldErrors.address}</Text> : null}
                   </View>
 
+                  {/* Province Selector */}
+                  <View style={styles.inputGroup}>
+                    <Text style={[styles.inputLabel, { color: colors.textMuted }]}>PROVINCE (OPTIONAL)</Text>
+                    <Pressable
+                      onPress={() => {
+                        setIsProvinceDropdownOpen((prev) => !prev);
+                        setIsOfficerDropdownOpen(false);
+                      }}
+                      style={[
+                        styles.dropdownTrigger,
+                        {
+                          backgroundColor: isDark ? colors.neutral[800] : COLORS.neutral.white,
+                          borderColor: isDark ? colors.neutral[700] : '#CBD5E1',
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.dropdownTriggerText,
+                          {
+                            color:
+                              provinceIdInput.length > 0 ? colors.text : colors.textMuted,
+                          },
+                        ]}
+                      >
+                        {resolvedProvinceDisplayName}
+                      </Text>
+                      <Lucide
+                        name={isProvinceDropdownOpen ? 'chevron-up' : 'chevron-down'}
+                        size={16}
+                        color={colors.textMuted}
+                      />
+                    </Pressable>
+
+                    {isProvinceDropdownOpen && (
+                      <View
+                        style={{
+                          marginTop: 6,
+                          borderRadius: RADIUS.input,
+                          borderWidth: 1,
+                          borderColor: colors.border,
+                          backgroundColor: isDark ? colors.neutral[800] : COLORS.neutral.white,
+                          maxHeight: 190,
+                          overflow: 'hidden',
+                        }}
+                      >
+                        <ScrollView nestedScrollEnabled showsVerticalScrollIndicator>
+                          <Pressable
+                            onPress={() => {
+                              setProvinceIdInput('');
+                              setIsProvinceDropdownOpen(false);
+                            }}
+                            style={{
+                              paddingHorizontal: 12,
+                              paddingVertical: 10,
+                              borderBottomWidth: 1,
+                              borderBottomColor: colors.border,
+                              backgroundColor:
+                                provinceIdInput.length === 0
+                                  ? isDark
+                                    ? 'rgba(79, 70, 229, 0.16)'
+                                    : '#EEF2FF'
+                                  : 'transparent',
+                            }}
+                          >
+                            <Text
+                              style={{
+                                fontFamily: TYPOGRAPHY.fonts.primary,
+                                fontSize: 13,
+                                fontWeight: provinceIdInput.length === 0 ? TYPOGRAPHY.weights.semibold : TYPOGRAPHY.weights.regular,
+                                color: provinceIdInput.length === 0 ? colors.brand.primary : colors.textMuted,
+                              }}
+                            >
+                              None (Region-Wide)
+                            </Text>
+                          </Pressable>
+                          {provinces.map((prov) => {
+                            const isSelected = provinceIdInput === prov.id;
+                            return (
+                              <Pressable
+                                key={prov.id}
+                                onPress={() => {
+                                  setProvinceIdInput(prov.id);
+                                  setIsProvinceDropdownOpen(false);
+                                }}
+                                style={{
+                                  paddingHorizontal: 12,
+                                  paddingVertical: 10,
+                                  borderBottomWidth: 1,
+                                  borderBottomColor: colors.border,
+                                  flexDirection: 'row',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  backgroundColor: isSelected
+                                    ? isDark
+                                      ? 'rgba(79, 70, 229, 0.16)'
+                                      : '#EEF2FF'
+                                    : 'transparent',
+                                }}
+                              >
+                                <Text
+                                  style={{
+                                    fontFamily: TYPOGRAPHY.fonts.primary,
+                                    fontSize: 13,
+                                    fontWeight: isSelected ? TYPOGRAPHY.weights.semibold : TYPOGRAPHY.weights.regular,
+                                    color: isSelected ? (isDark ? colors.brand[400] : colors.brand.primary) : colors.text,
+                                  }}
+                                >
+                                  {prov.name}
+                                </Text>
+                                {isSelected && (
+                                  <Lucide name="check" size={14} color={isDark ? colors.brand[400] : colors.brand.primary} />
+                                )}
+                              </Pressable>
+                            );
+                          })}
+                        </ScrollView>
+                      </View>
+                    )}
+                  </View>
+
                   <View style={styles.rowTwoInputs}>
                     <View style={[styles.inputGroup, { flex: 1 }]}>
                       <Text style={[styles.inputLabel, { color: colors.textMuted }]}>CONTACT PHONE *</Text>
@@ -1956,50 +2344,173 @@ export function AdminSettingsModal({
                     </View>
                   </View>
 
-                  <View style={styles.rowTwoInputs}>
-                    <View style={[styles.inputGroup, { flex: 1 }]}>
-                      <Text style={[styles.inputLabel, { color: colors.textMuted }]}>OFFICER IN CHARGE NAME</Text>
-                      <TextInput
-                        style={[
-                          styles.textInput,
-                          {
-                            backgroundColor: isDark ? colors.neutral[800] : COLORS.neutral.white,
-                            borderColor: isDark ? colors.neutral[700] : '#CBD5E1',
-                            borderWidth: 1,
-                            color: colors.text,
-                          },
-                        ]}
-                        placeholder="Engr. Juan Dela Cruz"
-                        placeholderTextColor={COLORS.neutral[400]}
-                        value={officerNameInput}
-                        onChangeText={setOfficerNameInput}
+                  {/* Officer-in-Charge Regional Staff Picker */}
+                  <View style={styles.inputGroup}>
+                    <Text style={[styles.inputLabel, { color: colors.textMuted }]}>OFFICER-IN-CHARGE (REGIONAL STAFF)</Text>
+                    <Pressable
+                      onPress={() => {
+                        setIsOfficerDropdownOpen((prev) => !prev);
+                        setIsProvinceDropdownOpen(false);
+                      }}
+                      style={[
+                        styles.dropdownTrigger,
+                        {
+                          backgroundColor: isDark ? colors.neutral[800] : COLORS.neutral.white,
+                          borderColor: isDark ? colors.neutral[700] : '#CBD5E1',
+                        },
+                      ]}
+                    >
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.dropdownTriggerText,
+                            {
+                              color:
+                                officerInChargeIdInput.length > 0 || officerNameInput.trim().length > 0
+                                  ? colors.text
+                                  : colors.textMuted,
+                            },
+                          ]}
+                        >
+                          {resolvedOicDisplayName}
+                        </Text>
+                        {(selectedOfficerMember?.userEmail || officerEmailInput.trim().length > 0) && (
+                          <Text
+                            numberOfLines={1}
+                            style={{
+                              fontFamily: TYPOGRAPHY.fonts.primary,
+                              fontSize: 11,
+                              color: colors.textMuted,
+                              marginTop: 1,
+                            }}
+                          >
+                            {selectedOfficerMember?.roleName ? `${selectedOfficerMember.roleName} · ` : ''}
+                            {selectedOfficerMember?.userEmail ?? officerEmailInput}
+                          </Text>
+                        )}
+                      </View>
+                      <Lucide
+                        name={isOfficerDropdownOpen ? 'chevron-up' : 'chevron-down'}
+                        size={16}
+                        color={colors.textMuted}
                       />
-                    </View>
+                    </Pressable>
 
-                    <View style={[styles.inputGroup, { flex: 1 }]}>
-                      <Text style={[styles.inputLabel, { color: colors.textMuted }]}>OFFICER EMAIL</Text>
-                      <TextInput
-                        style={[
-                          styles.textInput,
-                          {
-                            backgroundColor: isDark ? colors.neutral[800] : COLORS.neutral.white,
-                            borderColor: isDark ? colors.neutral[700] : '#CBD5E1',
-                            borderWidth: 1,
-                            color: colors.text,
-                          },
-                          fieldErrors.officerEmail !== undefined && fieldErrors.officerEmail !== '' && styles.textInputError,
-                        ]}
-                        placeholder="officer@ntc.gov.ph"
-                        placeholderTextColor={COLORS.neutral[400]}
-                        value={officerEmailInput}
-                        onChangeText={(val) => {
-                          setOfficerEmailInput(val);
-                          if (fieldErrors.officerEmail) setFieldErrors((prev) => ({ ...prev, officerEmail: '' }));
+                    {isOfficerDropdownOpen && (
+                      <View
+                        style={{
+                          marginTop: 6,
+                          borderRadius: RADIUS.input,
+                          borderWidth: 1,
+                          borderColor: colors.border,
+                          backgroundColor: isDark ? colors.neutral[800] : COLORS.neutral.white,
+                          overflow: 'hidden',
                         }}
-                        onBlur={() => handleBlur('officerEmail')}
-                      />
-                      {fieldErrors.officerEmail ? <Text style={styles.fieldErrorText}>{fieldErrors.officerEmail}</Text> : null}
-                    </View>
+                      >
+                        <View
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 8,
+                            paddingHorizontal: 10,
+                            paddingVertical: 8,
+                            borderBottomWidth: 1,
+                            borderBottomColor: colors.border,
+                          }}
+                        >
+                          <Lucide name="search" size={14} color={colors.textMuted} />
+                          <TextInput
+                            value={officerSearchInput}
+                            onChangeText={setOfficerSearchInput}
+                            placeholder="Search regional staff by name, role, or email..."
+                            placeholderTextColor={COLORS.neutral[400]}
+                            style={{
+                              flex: 1,
+                              fontFamily: TYPOGRAPHY.fonts.primary,
+                              fontSize: 12,
+                              color: colors.text,
+                              paddingVertical: 2,
+                            }}
+                          />
+                          {officerSearchInput.length > 0 && (
+                            <Pressable onPress={() => setOfficerSearchInput('')}>
+                              <Lucide name="x" size={13} color={colors.textMuted} />
+                            </Pressable>
+                          )}
+                        </View>
+
+                        <ScrollView nestedScrollEnabled style={{ maxHeight: 200 }}>
+                          {filteredStaffMembers.length === 0 ? (
+                            <View style={{ padding: 12, alignItems: 'center' }}>
+                              <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, color: colors.textMuted }}>
+                                No matching regional staff members found.
+                              </Text>
+                            </View>
+                          ) : (
+                            filteredStaffMembers.map((member) => {
+                              const fullName = formatTenantMemberFullName(member) || member.userEmail;
+                              const isSelected = officerInChargeIdInput === member.id;
+                              return (
+                                <Pressable
+                                  key={member.id}
+                                  onPress={() => {
+                                    setOfficerInChargeIdInput(member.id);
+                                    setOfficerNameInput(fullName);
+                                    setOfficerEmailInput(member.userEmail);
+                                    setIsOfficerDropdownOpen(false);
+                                    setOfficerSearchInput('');
+                                  }}
+                                  style={{
+                                    paddingHorizontal: 12,
+                                    paddingVertical: 10,
+                                    borderBottomWidth: 1,
+                                    borderBottomColor: colors.border,
+                                    flexDirection: 'row',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    gap: 8,
+                                    backgroundColor: isSelected
+                                      ? isDark
+                                        ? 'rgba(79, 70, 229, 0.16)'
+                                        : '#EEF2FF'
+                                      : 'transparent',
+                                  }}
+                                >
+                                  <View style={{ flex: 1, minWidth: 0 }}>
+                                    <Text
+                                      numberOfLines={1}
+                                      style={{
+                                        fontFamily: TYPOGRAPHY.fonts.primary,
+                                        fontSize: 13,
+                                        fontWeight: isSelected ? TYPOGRAPHY.weights.semibold : TYPOGRAPHY.weights.medium,
+                                        color: isSelected ? (isDark ? colors.brand[400] : colors.brand.primary) : colors.text,
+                                      }}
+                                    >
+                                      {fullName}
+                                    </Text>
+                                    <Text
+                                      numberOfLines={1}
+                                      style={{
+                                        fontFamily: TYPOGRAPHY.fonts.primary,
+                                        fontSize: 11,
+                                        color: colors.textMuted,
+                                      }}
+                                    >
+                                      {member.roleName}
+                                      {member.userEmail ? ` · ${member.userEmail}` : ''}
+                                    </Text>
+                                  </View>
+                                  {isSelected && (
+                                    <Lucide name="check" size={14} color={isDark ? colors.brand[400] : colors.brand.primary} />
+                                  )}
+                                </Pressable>
+                              );
+                            })
+                          )}
+                        </ScrollView>
+                      </View>
+                    )}
                   </View>
 
                   <View style={styles.inputGroup}>
@@ -2023,239 +2534,6 @@ export function AdminSettingsModal({
                       onChangeText={setDescriptionInput}
                     />
                   </View>
-                </View>
-
-                {/* ── SECTION 3: OPERATIONAL CAPABILITIES & BRANCH STATUS ── */}
-                <View
-                  style={[
-                    styles.featureSectionCard,
-                    {
-                      backgroundColor: isDark ? colors.neutral[900] : '#F8FAFC',
-                      borderColor: isDark ? colors.neutral[700] : '#E2E8F0',
-                      borderLeftColor: '#059669',
-                    },
-                  ]}
-                >
-                  <View style={styles.featureSectionHeader}>
-                    <View style={[styles.featureSectionIconBox, { backgroundColor: isDark ? '#064E3B' : '#DCFCE7' }]}>
-                      <Lucide name="sliders" size={16} color="#059669" />
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <View style={styles.featureSectionTitleRow}>
-                        <Text style={[styles.featureSectionTitle, { color: colors.text }]}>
-                          3. Permit, Inspection Capabilities &amp; Branch Status
-                        </Text>
-                        <View style={[styles.sectionPillBadge, { backgroundColor: isDark ? '#064E3B' : '#DCFCE7' }]}>
-                          <Text style={[styles.sectionPillBadgeText, { color: '#059669' }]}>CAPABILITIES</Text>
-                        </View>
-                      </View>
-                      <Text style={[styles.featureSectionSubtitle, { color: colors.textMuted }]}>
-                        Configure which regulatory services and client intake queues are enabled at this field office.
-                      </Text>
-                    </View>
-                  </View>
-
-                  <View style={styles.featureSectionDivider} />
-
-                  {/* Capability 1: Allow Permit Issuance */}
-                  <Pressable
-                    onPress={() => setAllowPermitIssuanceToggle((prev) => !prev)}
-                    style={[
-                      styles.aliveToggleCard,
-                      {
-                        backgroundColor: allowPermitIssuanceToggle
-                          ? (isDark ? 'rgba(79, 70, 229, 0.14)' : '#EEF2FF')
-                          : (isDark ? colors.neutral[800] : COLORS.neutral.white),
-                        borderColor: allowPermitIssuanceToggle ? COLORS.brand.indigo : (isDark ? colors.neutral[700] : '#CBD5E1'),
-                      },
-                    ]}
-                  >
-                    <View
-                      style={[
-                        styles.aliveToggleIconCircle,
-                        {
-                          backgroundColor: allowPermitIssuanceToggle
-                            ? (isDark ? '#312E81' : '#E0E7FF')
-                            : (isDark ? colors.neutral[700] : '#F1F5F9'),
-                        },
-                      ]}
-                    >
-                      <Lucide
-                        name="file-text"
-                        size={16}
-                        color={allowPermitIssuanceToggle ? COLORS.brand.indigo : COLORS.neutral[400]}
-                      />
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <View style={styles.aliveToggleTitleRow}>
-                        <Text style={[styles.aliveToggleTitle, { color: colors.text }]}>Allow Permit Issuance</Text>
-                        <View style={[styles.aliveStateBadge, { backgroundColor: allowPermitIssuanceToggle ? COLORS.brand.indigo : COLORS.neutral[400] }]}>
-                          <Text style={styles.aliveStateBadgeText}>{allowPermitIssuanceToggle ? 'ENABLED' : 'DISABLED'}</Text>
-                        </View>
-                      </View>
-                      <Text style={[styles.aliveToggleSubtitle, { color: colors.textMuted }]}>
-                        Authorizes this branch to process and release permits, certificates, and licenses.
-                      </Text>
-                    </View>
-                    <View style={[styles.aliveSliderTrack, allowPermitIssuanceToggle ? styles.aliveSliderTrackIndigo : styles.aliveSliderTrackOff]}>
-                      <Text style={[styles.aliveSliderTrackText, allowPermitIssuanceToggle ? styles.aliveSliderTrackTextLeft : styles.aliveSliderTrackTextRight]}>
-                        {allowPermitIssuanceToggle ? 'ON' : 'OFF'}
-                      </Text>
-                      <View style={styles.aliveSliderThumb}>
-                        <Lucide name={allowPermitIssuanceToggle ? 'check' : 'x'} size={11} color={allowPermitIssuanceToggle ? COLORS.brand.indigo : COLORS.neutral[400]} />
-                      </View>
-                    </View>
-                  </Pressable>
-
-                  {/* Capability 2: Allow Spectrum Inspection */}
-                  <Pressable
-                    onPress={() => setAllowSpectrumInspectionToggle((prev) => !prev)}
-                    style={[
-                      styles.aliveToggleCard,
-                      {
-                        backgroundColor: allowSpectrumInspectionToggle
-                          ? (isDark ? 'rgba(79, 70, 229, 0.14)' : '#EEF2FF')
-                          : (isDark ? colors.neutral[800] : COLORS.neutral.white),
-                        borderColor: allowSpectrumInspectionToggle ? COLORS.brand.indigo : (isDark ? colors.neutral[700] : '#CBD5E1'),
-                      },
-                    ]}
-                  >
-                    <View
-                      style={[
-                        styles.aliveToggleIconCircle,
-                        {
-                          backgroundColor: allowSpectrumInspectionToggle
-                            ? (isDark ? '#312E81' : '#E0E7FF')
-                            : (isDark ? colors.neutral[700] : '#F1F5F9'),
-                        },
-                      ]}
-                    >
-                      <Lucide
-                        name="radio"
-                        size={16}
-                        color={allowSpectrumInspectionToggle ? COLORS.brand.indigo : COLORS.neutral[400]}
-                      />
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <View style={styles.aliveToggleTitleRow}>
-                        <Text style={[styles.aliveToggleTitle, { color: colors.text }]}>Allow Spectrum Inspection</Text>
-                        <View style={[styles.aliveStateBadge, { backgroundColor: allowSpectrumInspectionToggle ? COLORS.brand.indigo : COLORS.neutral[400] }]}>
-                          <Text style={styles.aliveStateBadgeText}>{allowSpectrumInspectionToggle ? 'ENABLED' : 'DISABLED'}</Text>
-                        </View>
-                      </View>
-                      <Text style={[styles.aliveToggleSubtitle, { color: colors.textMuted }]}>
-                        Enables technical radio spectrum monitoring and station inspection assignments.
-                      </Text>
-                    </View>
-                    <View style={[styles.aliveSliderTrack, allowSpectrumInspectionToggle ? styles.aliveSliderTrackIndigo : styles.aliveSliderTrackOff]}>
-                      <Text style={[styles.aliveSliderTrackText, allowSpectrumInspectionToggle ? styles.aliveSliderTrackTextLeft : styles.aliveSliderTrackTextRight]}>
-                        {allowSpectrumInspectionToggle ? 'ON' : 'OFF'}
-                      </Text>
-                      <View style={styles.aliveSliderThumb}>
-                        <Lucide name={allowSpectrumInspectionToggle ? 'check' : 'x'} size={11} color={allowSpectrumInspectionToggle ? COLORS.brand.indigo : COLORS.neutral[400]} />
-                      </View>
-                    </View>
-                  </Pressable>
-
-                  {/* Capability 3: Allow Complaint Reception */}
-                  <Pressable
-                    onPress={() => setAllowComplaintReceptionToggle((prev) => !prev)}
-                    style={[
-                      styles.aliveToggleCard,
-                      {
-                        backgroundColor: allowComplaintReceptionToggle
-                          ? (isDark ? 'rgba(79, 70, 229, 0.14)' : '#EEF2FF')
-                          : (isDark ? colors.neutral[800] : COLORS.neutral.white),
-                        borderColor: allowComplaintReceptionToggle ? COLORS.brand.indigo : (isDark ? colors.neutral[700] : '#CBD5E1'),
-                      },
-                    ]}
-                  >
-                    <View
-                      style={[
-                        styles.aliveToggleIconCircle,
-                        {
-                          backgroundColor: allowComplaintReceptionToggle
-                            ? (isDark ? '#312E81' : '#E0E7FF')
-                            : (isDark ? colors.neutral[700] : '#F1F5F9'),
-                        },
-                      ]}
-                    >
-                      <Lucide
-                        name="shield"
-                        size={16}
-                        color={allowComplaintReceptionToggle ? COLORS.brand.indigo : COLORS.neutral[400]}
-                      />
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <View style={styles.aliveToggleTitleRow}>
-                        <Text style={[styles.aliveToggleTitle, { color: colors.text }]}>Allow Complaint Reception</Text>
-                        <View style={[styles.aliveStateBadge, { backgroundColor: allowComplaintReceptionToggle ? COLORS.brand.indigo : COLORS.neutral[400] }]}>
-                          <Text style={styles.aliveStateBadgeText}>{allowComplaintReceptionToggle ? 'ENABLED' : 'DISABLED'}</Text>
-                        </View>
-                      </View>
-                      <Text style={[styles.aliveToggleSubtitle, { color: colors.textMuted }]}>
-                        Allows this branch to receive and process public consumer complaints and blocking requests.
-                      </Text>
-                    </View>
-                    <View style={[styles.aliveSliderTrack, allowComplaintReceptionToggle ? styles.aliveSliderTrackIndigo : styles.aliveSliderTrackOff]}>
-                      <Text style={[styles.aliveSliderTrackText, allowComplaintReceptionToggle ? styles.aliveSliderTrackTextLeft : styles.aliveSliderTrackTextRight]}>
-                        {allowComplaintReceptionToggle ? 'ON' : 'OFF'}
-                      </Text>
-                      <View style={styles.aliveSliderThumb}>
-                        <Lucide name={allowComplaintReceptionToggle ? 'check' : 'x'} size={11} color={allowComplaintReceptionToggle ? COLORS.brand.indigo : COLORS.neutral[400]} />
-                      </View>
-                    </View>
-                  </Pressable>
-
-                  {/* Capability 4: Active Status */}
-                  <Pressable
-                    onPress={() => setIsActiveToggle((prev) => !prev)}
-                    style={[
-                      styles.aliveToggleCard,
-                      {
-                        backgroundColor: isActiveToggle
-                          ? (isDark ? 'rgba(16, 185, 129, 0.12)' : '#ECFDF5')
-                          : (isDark ? colors.neutral[800] : COLORS.neutral.white),
-                        borderColor: isActiveToggle ? '#10B981' : (isDark ? colors.neutral[700] : '#CBD5E1'),
-                      },
-                    ]}
-                  >
-                    <View
-                      style={[
-                        styles.aliveToggleIconCircle,
-                        {
-                          backgroundColor: isActiveToggle
-                            ? (isDark ? 'rgba(16, 185, 129, 0.25)' : '#D1FAE5')
-                            : (isDark ? colors.neutral[700] : '#F1F5F9'),
-                        },
-                      ]}
-                    >
-                      <Lucide
-                        name={isActiveToggle ? 'check-circle' : 'slash'}
-                        size={16}
-                        color={isActiveToggle ? '#059669' : COLORS.neutral[400]}
-                      />
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <View style={styles.aliveToggleTitleRow}>
-                        <Text style={[styles.aliveToggleTitle, { color: colors.text }]}>Active Field Office Status</Text>
-                        <View style={[styles.aliveStateBadge, { backgroundColor: isActiveToggle ? '#10B981' : COLORS.neutral[400] }]}>
-                          <Text style={styles.aliveStateBadgeText}>{isActiveToggle ? 'ACTIVE' : 'INACTIVE'}</Text>
-                        </View>
-                      </View>
-                      <Text style={[styles.aliveToggleSubtitle, { color: colors.textMuted }]}>
-                        Field office is active and selectable by applicants and regional staff.
-                      </Text>
-                    </View>
-                    <View style={[styles.aliveSliderTrack, isActiveToggle ? styles.aliveSliderTrackGreen : styles.aliveSliderTrackOff]}>
-                      <Text style={[styles.aliveSliderTrackText, isActiveToggle ? styles.aliveSliderTrackTextLeft : styles.aliveSliderTrackTextRight]}>
-                        {isActiveToggle ? 'ON' : 'OFF'}
-                      </Text>
-                      <View style={styles.aliveSliderThumb}>
-                        <Lucide name={isActiveToggle ? 'check' : 'x'} size={11} color={isActiveToggle ? '#059669' : COLORS.neutral[400]} />
-                      </View>
-                    </View>
-                  </Pressable>
                 </View>
               </View>
             )}
@@ -2933,9 +3211,9 @@ export function AdminSettingsModal({
 
     <ConfirmConfigSaveModal
       visible={visible && isConfirmConfigOpen}
-      title="Confirm Regional Office Configuration"
-      description="Are you sure you want to save these regional office parameters? Updated numbering codes, routing preferences, and support details will take effect immediately."
-      changeSummary={regionalConfigSummary}
+      title={confirmModalTitle}
+      description={confirmModalDescription}
+      changeSummary={confirmModalSummary}
       confirmLabel="Confirm & Save"
       isLoading={isSubmitting}
       onClose={() => {
