@@ -227,6 +227,18 @@ public static class SoaEndpoints
             soa = await repository.GetSoaByIdAsync(op.StatementOfAccountId, cancellationToken);
         }
 
+        var accessBlock = await BillingAccessGuard.CheckPrintAccessAsync(
+            httpContext,
+            app,
+            soa,
+            op,
+            isOrderOfPayment: false,
+            cancellationToken);
+        if (accessBlock != null)
+        {
+            return accessBlock;
+        }
+
         // If still no SOA but OP exists or Application exists, use OP / Application as reference
         if (soa == null && op == null && (app.ApplicationApplicants == null || !app.ApplicationApplicants.Any()) && app.User == null && string.IsNullOrWhiteSpace(app.ReferenceNumber))
         {
@@ -355,6 +367,18 @@ public static class SoaEndpoints
         var op = paidOp
             ?? app?.OrdersOfPayment.FirstOrDefault(o => o.StatementOfAccountId == soa.Id)
             ?? app?.OrdersOfPayment.OrderByDescending(o => o.CreatedAt).FirstOrDefault();
+
+        var accessBlock = await BillingAccessGuard.CheckPrintAccessAsync(
+            httpContext,
+            app,
+            soa,
+            op,
+            isOrderOfPayment: false,
+            cancellationToken);
+        if (accessBlock != null)
+        {
+            return accessBlock;
+        }
 
         List<OfficialReceipt> matchingReceipts = new();
         OfficialReceipt? receipt = null;

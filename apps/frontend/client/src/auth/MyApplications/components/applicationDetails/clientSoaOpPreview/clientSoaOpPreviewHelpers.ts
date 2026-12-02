@@ -21,6 +21,12 @@ import {
   ClientReportTab,
   OrTemplateOrientation,
 } from './clientSoaOpPreviewTypes';
+import {
+  isAccountantApprovedForBilling,
+  isApplicationUnderAccountantReview,
+} from './billingVisibilityGuard';
+
+export { isAccountantApprovedForBilling, isApplicationUnderAccountantReview };
 
 export function isBillingReportTab(tab: ClientReportTab): boolean {
   return tab === 'soa' || tab === 'op' || tab === 'or';
@@ -44,6 +50,7 @@ export function getPreviewApplicationMetadata(app: Application) {
     (rawStatusUpper === 'COMPLETED' ||
       rawStatusUpper === 'APPROVED' ||
       statusUpper === 'APPROVED' ||
+      statusUpper === 'COMPLETED' ||
       soaStatusUpper === 'APPROVED' ||
       Boolean(app.assessedAt));
 
@@ -54,33 +61,8 @@ export function getPreviewApplicationMetadata(app: Application) {
       (app.op && typeof app.op.opNumber === 'string' && app.op.opNumber.trim().length > 0)
   );
 
-  const isUnderAccountantReview =
-    !isAssessmentOnly &&
-    !isPaid &&
-    !isPaymentSubmitted &&
-    (rawStatusUpper === 'FORACCOUNTANT' ||
-      rawStatusUpper === 'FOR_ACCOUNTANT' ||
-      (soaStatusUpper === 'FORORDEROFPAYMENT' && !hasOpRecord));
-
-  const isOfficialEvaluatorApproved =
-    !isAssessmentOnly &&
-    (isUnderAccountantReview ||
-      rawStatusUpper === 'PENDINGPAYMENT' ||
-      rawStatusUpper === 'PENDING_PAYMENT' ||
-      statusUpper === 'READY_FOR_PAYMENT' ||
-      rawStatusUpper === 'PAYMENTSUBMITTED' ||
-      rawStatusUpper === 'PAYMENT_SUBMITTED' ||
-      statusUpper === 'PAYMENT_SUBMITTED' ||
-      isPaymentSubmitted ||
-      rawStatusUpper === 'FORISSUANCE' ||
-      rawStatusUpper === 'FOR_ISSUANCE' ||
-      statusUpper === 'FOR_APPROVAL' ||
-      rawStatusUpper === 'COMPLETED' ||
-      rawStatusUpper === 'APPROVED' ||
-      statusUpper === 'APPROVED' ||
-      isPaid ||
-      soaStatusUpper === 'FORORDEROFPAYMENT' ||
-      soaStatusUpper === 'APPROVED');
+  const isUnderAccountantReview = isApplicationUnderAccountantReview(app);
+  const isAccountantApproved = isAccountantApprovedForBilling(app);
 
   const lineItems = getEffectiveLineItems(app);
   const totalAmount = getEffectiveTotalAmount(app);
@@ -94,8 +76,7 @@ export function getPreviewApplicationMetadata(app: Application) {
       totalAmount > 0
   );
 
-  const hasBillingSection =
-    (isAssessmentOnly ? isAssessmentApproved : isOfficialEvaluatorApproved) && hasBackendSoaRecord;
+  const hasBillingSection = isAccountantApproved && hasBackendSoaRecord;
 
   const hasForm = typeof app.id === 'string' && app.id.trim().length > 0;
   const hasSoa = hasBillingSection;

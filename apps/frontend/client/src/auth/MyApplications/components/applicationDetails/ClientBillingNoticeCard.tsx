@@ -344,6 +344,35 @@ export function ClientBillingNoticeCard({
             </TouchableOpacity>
           ))}
         </View>
+        {isUnderAccountantReview && (
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 8,
+              backgroundColor: '#EFF6FF',
+              borderColor: '#BFDBFE',
+              borderWidth: 1,
+              borderRadius: 8,
+              paddingVertical: 10,
+              paddingHorizontal: 14,
+              marginTop: 10,
+            }}
+          >
+            <Icon name="clock" size={16} color="#1D4ED8" />
+            <Text
+              style={{
+                fontFamily: TYPOGRAPHY.fonts.primary,
+                fontSize: 12,
+                color: '#1E40AF',
+                flex: 1,
+                lineHeight: 17,
+              }}
+            >
+              Under Accountant Review — Your application evaluation is complete. Your Statement of Account (SOA) and Order of Payment (OP) will become available here once approved by the Regional Accountant.
+            </Text>
+          </View>
+        )}
         {renderFeedbackNoticeBanner()}
       </View>
     );

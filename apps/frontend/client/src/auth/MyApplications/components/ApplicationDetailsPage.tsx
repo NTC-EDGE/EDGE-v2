@@ -31,6 +31,7 @@ import { CustomDocPreviewModal } from './applicationDetails/CustomDocPreviewModa
 import { ClientBillingNoticeCard } from './applicationDetails/ClientBillingNoticeCard';
 import { ClientPaymentSubmissionModal } from './applicationDetails/ClientPaymentSubmissionModal';
 import { ClientSoaOpPreviewModal, ClientReportTab } from './applicationDetails/ClientSoaOpPreviewModal';
+import { getPreviewApplicationMetadata } from './applicationDetails/clientSoaOpPreview/clientSoaOpPreviewHelpers';
 import { DocumentPreviewFile } from '../../../shared/components/DocumentPreviewModal';
 import { useApi } from '../../../shared/hooks/useApi';
 import { useToast, extractApiErrorMessage } from '../../../shared/components/Toast';
@@ -165,7 +166,16 @@ export function ApplicationDetailsPage({
     isEligibleStage: isFeedbackEligibleStage,
   });
 
+  const previewMeta = useMemo(() => getPreviewApplicationMetadata(app), [app]);
+
   const openReportsModal = (tab: ClientReportTab, applicantId?: string) => {
+    if ((tab === 'soa' && !previewMeta.hasSoa) || (tab === 'op' && !previewMeta.hasOp)) {
+      toast.info(
+        'Pending Accountant Approval',
+        'Statement of Account (SOA) and Order of Payment (OP) will be available once approved by the Regional Accountant.'
+      );
+      return;
+    }
     if (tab === 'issued' && isFeedbackPending) {
       setPendingIssuedUnlock({ applicantId });
       setIsFeedbackModalOpen(true);
@@ -732,12 +742,7 @@ export function ApplicationDetailsPage({
             isDesktop={isDesktop}
             onProceedToPayment={() => setIsPaymentModalOpen(true)}
             onViewReports={(tab) => {
-              const orNum = app.officialReceiptNumber || app.op?.officialReceiptNumber;
-              const hasOr = Boolean(typeof orNum === 'string' && orNum.trim().length > 0);
-              const defaultTab: ClientReportTab = hasOr
-                ? 'or'
-                : (app.isAssessmentOnly || app.intent === 'AssessmentOnly' ? 'soa' : 'op');
-              openReportsModal(tab || defaultTab, isBulk ? effectiveSelectedApplicant?.id : undefined);
+              openReportsModal(tab || previewMeta.defaultReportTab, isBulk ? effectiveSelectedApplicant?.id : undefined);
             }}
             onViewSoa={() => openReportsModal('soa')}
             onViewOp={() => openReportsModal('op')}
