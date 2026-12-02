@@ -17,10 +17,14 @@ namespace EDGE.Application.Applications.Queries.GetApplicationById;
 public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationByIdQuery, ApiResponse<ApplicationDto>>
 {
     private readonly IApplicationFullRepository _repository;
+    private readonly ITenantDataVisibilityService? _tenantDataVisibilityService;
 
-    public GetApplicationByIdQueryHandler(IApplicationFullRepository repository)
+    public GetApplicationByIdQueryHandler(
+        IApplicationFullRepository repository,
+        ITenantDataVisibilityService? tenantDataVisibilityService = null)
     {
         _repository = repository;
+        _tenantDataVisibilityService = tenantDataVisibilityService;
     }
 
     private static string? FormatServiceVariantType(ServiceVariantType? type)
@@ -44,6 +48,13 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
         if (app == null)
         {
             return ApiResponse<ApplicationDto>.Fail($"Application with ID {request.Id} was not found.");
+        }
+
+        if (app.TenantId != Guid.Empty &&
+            _tenantDataVisibilityService != null &&
+            !await _tenantDataVisibilityService.CanCurrentUserViewTenantOperationalDataAsync(app.TenantId, cancellationToken))
+        {
+            return ApiResponse<ApplicationDto>.Fail("403 Forbidden: This regional office has restricted System Admin access to its operational and transaction data.");
         }
 
         var primaryService = (app.ApplicationApplicants ?? Enumerable.Empty<Domain.Entities.ApplicationApplicant>())

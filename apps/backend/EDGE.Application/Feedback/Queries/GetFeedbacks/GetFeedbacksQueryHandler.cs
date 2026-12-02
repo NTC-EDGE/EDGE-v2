@@ -16,15 +16,18 @@ public class GetFeedbacksQueryHandler : IRequestHandler<GetFeedbacksQuery, List<
     private readonly IFeedbackRepository _feedbackRepository;
     private readonly ITenantRepository _tenantRepository;
     private readonly ITenantContextService _tenantContextService;
+    private readonly ITenantDataVisibilityService? _tenantDataVisibilityService;
 
     public GetFeedbacksQueryHandler(
         IFeedbackRepository feedbackRepository,
         ITenantRepository tenantRepository,
-        ITenantContextService tenantContextService)
+        ITenantContextService tenantContextService,
+        ITenantDataVisibilityService? tenantDataVisibilityService = null)
     {
         _feedbackRepository = feedbackRepository;
         _tenantRepository = tenantRepository;
         _tenantContextService = tenantContextService;
+        _tenantDataVisibilityService = tenantDataVisibilityService;
     }
 
     public async Task<List<FeedbackDto>> Handle(GetFeedbacksQuery request, CancellationToken cancellationToken)
@@ -36,10 +39,27 @@ public class GetFeedbacksQueryHandler : IRequestHandler<GetFeedbacksQuery, List<
         var activeTenantIds = await _tenantContextService.GetUserActiveTenantIdsAsync(cancellationToken);
         var hasGlobalTenantAccess = isSuperAdmin || activeTenantIds.Count == 0 || activeTenantIds.Count >= allTenants.Count;
 
-        var items = await _feedbackRepository.GetAllAsync(cancellationToken);
         var effectiveTenantId = (request.TenantId.HasValue && request.TenantId.Value != Guid.Empty)
             ? request.TenantId
             : _tenantContextService.TenantId;
+
+        HashSet<Guid> restrictedTenantIds = new();
+        if (isSuperAdmin && _tenantDataVisibilityService != null)
+        {
+            if (effectiveTenantId.HasValue && effectiveTenantId.Value != Guid.Empty)
+            {
+                if (!await _tenantDataVisibilityService.CanCurrentUserViewTenantOperationalDataAsync(effectiveTenantId.Value, cancellationToken))
+                {
+                    return new List<FeedbackDto>();
+                }
+            }
+            else
+            {
+                restrictedTenantIds = await _tenantDataVisibilityService.GetRestrictedTenantIdsForCurrentUserAsync(cancellationToken);
+            }
+        }
+
+        var items = await _feedbackRepository.GetAllAsync(cancellationToken);
 
         if (effectiveTenantId.HasValue && effectiveTenantId.Value != Guid.Empty)
         {
@@ -63,6 +83,12 @@ public class GetFeedbacksQueryHandler : IRequestHandler<GetFeedbacksQuery, List<
                     .Where(f => !f.TenantId.HasValue || allowedSet.Contains(f.TenantId.Value))
                     .ToList();
             }
+        }
+        else if (restrictedTenantIds.Count > 0)
+        {
+            items = items
+                .Where(f => !f.TenantId.HasValue || !restrictedTenantIds.Contains(f.TenantId.Value))
+                .ToList();
         }
 
         return items

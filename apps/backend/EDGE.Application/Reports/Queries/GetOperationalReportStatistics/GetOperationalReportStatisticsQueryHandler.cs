@@ -24,6 +24,7 @@ public class GetOperationalReportStatisticsQueryHandler : IRequestHandler<GetOpe
     private readonly ITenantContextService _tenantContextService;
     private readonly ICurrentUserService _currentUserService;
     private readonly IFieldOfficeRepository? _fieldOfficeRepository;
+    private readonly ITenantDataVisibilityService? _tenantDataVisibilityService;
 
     public GetOperationalReportStatisticsQueryHandler(
         IApplicationFullRepository applicationRepository,
@@ -31,7 +32,8 @@ public class GetOperationalReportStatisticsQueryHandler : IRequestHandler<GetOpe
         IFeedbackRepository feedbackRepository,
         ITenantContextService tenantContextService,
         ICurrentUserService currentUserService,
-        IFieldOfficeRepository? fieldOfficeRepository = null)
+        IFieldOfficeRepository? fieldOfficeRepository = null,
+        ITenantDataVisibilityService? tenantDataVisibilityService = null)
     {
         _applicationRepository = applicationRepository;
         _tenantRepository = tenantRepository;
@@ -39,6 +41,7 @@ public class GetOperationalReportStatisticsQueryHandler : IRequestHandler<GetOpe
         _tenantContextService = tenantContextService;
         _currentUserService = currentUserService;
         _fieldOfficeRepository = fieldOfficeRepository;
+        _tenantDataVisibilityService = tenantDataVisibilityService;
     }
 
     public async Task<ApiResponse<OperationalReportStatisticsDto>> Handle(GetOperationalReportStatisticsQuery request, CancellationToken cancellationToken)
@@ -83,62 +86,111 @@ public class GetOperationalReportStatisticsQueryHandler : IRequestHandler<GetOpe
             targetTenantId = request.TenantId ?? _tenantContextService.TenantId;
         }
 
+        List<Guid>? allowedGlobalTenantIds = null;
+        HashSet<Guid> restrictedTenantIds = new();
+        bool skipAllGlobalOperationalData = false;
+
+        if (isSuperAdmin && _tenantDataVisibilityService != null)
+        {
+            if (targetTenantId.HasValue && targetTenantId.Value != Guid.Empty)
+            {
+                if (!await _tenantDataVisibilityService.CanCurrentUserViewTenantOperationalDataAsync(targetTenantId.Value, cancellationToken))
+                {
+                    return ApiResponse<OperationalReportStatisticsDto>.Fail(
+                        "403 Forbidden: This regional office has restricted System Admin access to its operational and transaction data.");
+                }
+            }
+            else
+            {
+                restrictedTenantIds = await _tenantDataVisibilityService.GetRestrictedTenantIdsForCurrentUserAsync(cancellationToken);
+                if (restrictedTenantIds.Count > 0)
+                {
+                    var activeTenantIds = await _tenantContextService.GetUserActiveTenantIdsAsync(cancellationToken);
+                    allowedGlobalTenantIds = activeTenantIds.Where(id => !restrictedTenantIds.Contains(id)).ToList();
+                    if (allowedGlobalTenantIds.Count == 0)
+                    {
+                        skipAllGlobalOperationalData = true;
+                    }
+                }
+            }
+        }
+
         // Fetch live applications dataset filtered by tenant with batched pagination
         var tenantApps = new List<ApplicationSummaryDto>();
-        var currentAppPage = 1;
-        while (tenantApps.Count < ReportConstants.MaxSafetyRecordThreshold)
+        if (!skipAllGlobalOperationalData)
         {
-            var pagedApps = await _applicationRepository.GetPagedApplicationSummaryDtosAsync(
-                pageNumber: currentAppPage,
-                pageSize: ReportConstants.DefaultBatchPageSize,
-                tenantId: targetTenantId,
-                cancellationToken: cancellationToken);
-
-            var batch = pagedApps?.Items;
-            if (batch == null || batch.Count == 0)
+            var currentAppPage = 1;
+            while (tenantApps.Count < ReportConstants.MaxSafetyRecordThreshold)
             {
-                break;
+                var pagedApps = await _applicationRepository.GetPagedApplicationSummaryDtosAsync(
+                    pageNumber: currentAppPage,
+                    pageSize: ReportConstants.DefaultBatchPageSize,
+                    tenantId: targetTenantId,
+                    tenantIds: allowedGlobalTenantIds,
+                    cancellationToken: cancellationToken);
+
+                var batch = pagedApps?.Items;
+                if (batch == null || batch.Count == 0)
+                {
+                    break;
+                }
+
+                tenantApps.AddRange(batch);
+
+                if (pagedApps == null || !pagedApps.HasNextPage || tenantApps.Count >= pagedApps.TotalCount)
+                {
+                    break;
+                }
+
+                currentAppPage++;
             }
-
-            tenantApps.AddRange(batch);
-
-            if (pagedApps == null || !pagedApps.HasNextPage || tenantApps.Count >= pagedApps.TotalCount)
-            {
-                break;
-            }
-
-            currentAppPage++;
         }
 
         // Fetch live transactions dataset with batched pagination (Guid.Empty queries all tenants when SuperAdmin views global scope)
         var transactions = new List<TenantTransactionDto>();
-        var txQueryTenantId = targetTenantId ?? Guid.Empty;
-        var currentTxPage = 1;
-        while (transactions.Count < ReportConstants.MaxSafetyRecordThreshold)
+        if (!skipAllGlobalOperationalData)
         {
-            var (txItems, totalTxCount) = await _tenantRepository.GetTenantTransactionsAsync(
-                txQueryTenantId,
-                pageNumber: currentTxPage,
-                pageSize: ReportConstants.DefaultBatchPageSize,
-                cancellationToken: cancellationToken);
+            var txTenantIdsToQuery = allowedGlobalTenantIds != null
+                ? allowedGlobalTenantIds
+                : new List<Guid> { targetTenantId ?? Guid.Empty };
 
-            if (txItems == null || txItems.Count == 0)
+            foreach (var txQueryTenantId in txTenantIdsToQuery)
             {
-                break;
+                var currentTxPage = 1;
+                while (transactions.Count < ReportConstants.MaxSafetyRecordThreshold)
+                {
+                    var (txItems, totalTxCount) = await _tenantRepository.GetTenantTransactionsAsync(
+                        txQueryTenantId,
+                        pageNumber: currentTxPage,
+                        pageSize: ReportConstants.DefaultBatchPageSize,
+                        cancellationToken: cancellationToken);
+
+                    if (txItems == null || txItems.Count == 0)
+                    {
+                        break;
+                    }
+
+                    transactions.AddRange(txItems);
+
+                    if (txItems.Count < ReportConstants.DefaultBatchPageSize ||
+                        (txTenantIdsToQuery.Count == 1 && transactions.Count >= totalTxCount))
+                    {
+                        break;
+                    }
+
+                    currentTxPage++;
+                }
             }
-
-            transactions.AddRange(txItems);
-
-            if (transactions.Count >= totalTxCount || txItems.Count < ReportConstants.DefaultBatchPageSize)
-            {
-                break;
-            }
-
-            currentTxPage++;
         }
 
         // Fetch live feedback dataset scoped to tenant
         var allFeedback = await _feedbackRepository.GetByTenantAsync(targetTenantId, cancellationToken) ?? new List<FeedbackEntity>();
+        if (restrictedTenantIds.Count > 0)
+        {
+            allFeedback = allFeedback
+                .Where(f => !f.TenantId.HasValue || !restrictedTenantIds.Contains(f.TenantId.Value))
+                .ToList();
+        }
 
         string tenantDisplayName = "National Telecommunications Commission - Central Office";
         if (targetTenantId.HasValue && targetTenantId.Value != Guid.Empty)

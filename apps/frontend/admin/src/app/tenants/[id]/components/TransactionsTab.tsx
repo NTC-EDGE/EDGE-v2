@@ -5,6 +5,11 @@ import { Loader2, Receipt, Search } from "lucide-react";
 import { Tenant } from "@edge/api";
 import { useTenantService } from "@/services/tenantService";
 import { Pagination } from "@/components/ui/pagination";
+import { isForbiddenError, PageForbiddenState } from "@/components/PageForbiddenState";
+import {
+  isTenantDataPrivacyRestrictedError,
+  RegionalPrivacyRestrictedState,
+} from "@/components/RegionalPrivacyRestrictedState";
 
 export interface RegionalTransaction {
   id: string;
@@ -39,14 +44,33 @@ export function TransactionsTab({ currentTenant }: TransactionsTabProps) {
   const [txPage, setTxPage] = useState(1);
   const [txPageSize, setTxPageSize] = useState(10);
   const [txSearchTerm, setTxSearchTerm] = useState("");
+  const isDataPrivacyRestricted = currentTenant.allowSystemAdminDataVisibility === false;
 
   const { useTenantTransactions } = useTenantService();
-  const { data: fetchedTxResponse, isLoading } = useTenantTransactions(
-    currentTenant.id,
+  const { data: fetchedTxResponse, isLoading, error } = useTenantTransactions(
+    isDataPrivacyRestricted ? null : currentTenant.id,
     txPage,
     txPageSize,
     txSearchTerm
   );
+
+  if (isDataPrivacyRestricted || (error !== undefined && isTenantDataPrivacyRestrictedError(error))) {
+    return (
+      <RegionalPrivacyRestrictedState
+        tenantName={currentTenant.name}
+        sectionLabel="regional transactions, orders of payment, and billing records"
+      />
+    );
+  }
+
+  if (error !== undefined && isForbiddenError(error)) {
+    return (
+      <PageForbiddenState
+        title="Transactions Access Denied"
+        message="You do not have permission to view regional transactions for this tenant."
+      />
+    );
+  }
 
   const currentTransactions: RegionalTransaction[] = Array.isArray(fetchedTxResponse?.data)
     ? fetchedTxResponse.data

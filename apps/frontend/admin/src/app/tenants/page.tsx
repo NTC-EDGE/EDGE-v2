@@ -17,7 +17,8 @@ import {
   CheckCircle2,
   AlertCircle,
   Power,
-  PowerOff
+  PowerOff,
+  Lock
 } from "lucide-react";
 import { useTenantService } from "@/services/tenantService";
 import { useRegionService } from "@/services/regionService";
@@ -339,16 +340,29 @@ export default function TenantsPage() {
             {
               key: "status",
               header: "Status",
-              cell: (tenant) => tenant.isActive ? (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
-                  <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-                  Active
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-500/10 text-rose-700 dark:text-rose-300 border border-rose-500/30">
-                  <span className="h-2 w-2 rounded-full bg-rose-500" />
-                  Inactive
-                </span>
+              cell: (tenant) => (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {tenant.isActive ? (
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
+                      <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+                      Active
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-500/10 text-rose-700 dark:text-rose-300 border border-rose-500/30">
+                      <span className="h-2 w-2 rounded-full bg-rose-500" />
+                      Inactive
+                    </span>
+                  )}
+                  {tenant.allowSystemAdminDataVisibility === false && (
+                    <span
+                      title="Regional Data Privacy is enabled: System Admin viewing of transactions and operational data is restricted."
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/30"
+                    >
+                      <Lock className="w-3 h-3" />
+                      Data Restricted
+                    </span>
+                  )}
+                </div>
               ),
             },
             {

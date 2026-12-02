@@ -13,13 +13,15 @@ import {
   RefreshCw,
   AlertTriangle,
   Calendar,
+  Lock,
 } from "lucide-react";
-import { safeAsync, parseNtcCsmSurveyRatings } from "@edge/api";
+import { safeAsync, parseNtcCsmSurveyRatings, Tenant } from "@edge/api";
 import {
   useFeedbackService,
   AdminFeedbackItem,
   PublicRegionalOfficeOption,
 } from "@/services/feedbackService";
+import { useTenantService } from "@/services/tenantService";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
 import {
   ToastNotification,
@@ -30,10 +32,12 @@ import {
   isForbiddenError,
   PageForbiddenState,
 } from "@/components/PageForbiddenState";
+import { RegionalPrivacyRestrictedState } from "@/components/RegionalPrivacyRestrictedState";
 
 export default function FeedbackPage() {
   const { useFeedbacks, useRegionalOffices, deleteFeedback } =
     useFeedbackService();
+  const { useTenants } = useTenantService();
 
   const [selectedTenantId, setSelectedTenantId] = useState<string>("ALL");
   const [searchTerm, setSearchTerm] = useState<string>("");
@@ -51,6 +55,19 @@ export default function FeedbackPage() {
   } = useFeedbacks(selectedTenantId);
 
   const { data: officesResponse } = useRegionalOffices();
+  const { data: tenantsResponse } = useTenants(1, 100);
+
+  const restrictedTenants: Tenant[] = useMemo(() => {
+    const allTenants: Tenant[] = Array.isArray(tenantsResponse)
+      ? tenantsResponse
+      : tenantsResponse?.data ?? [];
+    return allTenants.filter((t) => t.allowSystemAdminDataVisibility === false);
+  }, [tenantsResponse]);
+
+  const selectedRestrictedTenant = useMemo(() => {
+    if (selectedTenantId === "ALL") return null;
+    return restrictedTenants.find((t) => t.id === selectedTenantId) ?? null;
+  }, [restrictedTenants, selectedTenantId]);
 
   const feedbacks: AdminFeedbackItem[] = useMemo(() => {
     if (Array.isArray(feedbackResponse)) {
@@ -272,6 +289,18 @@ export default function FeedbackPage() {
         </div>
       </div>
 
+      {/* Regional Data Privacy Notice */}
+      {restrictedTenants.length > 0 && selectedRestrictedTenant === null && (
+        <div className="flex items-start gap-3 p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-200 text-xs sm:text-sm">
+          <Lock className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+          <p className="leading-relaxed">
+            <span className="font-bold">Regional Data Privacy Active:</span>{" "}
+            {restrictedTenants.length} regional office{restrictedTenants.length === 1 ? "" : "s"}{" "}
+            ({restrictedTenants.map((t) => t.name).join(", ")}) restricted System Admin viewing of operational data and {restrictedTenants.length === 1 ? "is" : "are"} excluded from this feedback feed.
+          </p>
+        </div>
+      )}
+
       {/* Error / Forbidden States */}
       {!!error && isForbiddenError(error) && <PageForbiddenState />}
       {!!error && !isForbiddenError(error) && (
@@ -290,7 +319,15 @@ export default function FeedbackPage() {
       )}
 
       {/* Feedback List */}
-      {!error && (
+      {!error && selectedRestrictedTenant !== null && (
+        <div className="bg-white dark:bg-slate-900/60 rounded-2xl border border-slate-200 dark:border-slate-800">
+          <RegionalPrivacyRestrictedState
+            tenantName={selectedRestrictedTenant.name}
+            sectionLabel="client satisfaction feedback and survey submissions"
+          />
+        </div>
+      )}
+      {!error && selectedRestrictedTenant === null && (
         <>
           {isLoading ? (
             <div className="p-12 text-center text-slate-500 font-mono text-sm">

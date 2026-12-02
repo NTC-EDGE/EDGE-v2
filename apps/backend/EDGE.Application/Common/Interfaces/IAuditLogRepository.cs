@@ -16,6 +16,7 @@ public interface IAuditLogRepository
         CancellationToken cancellationToken = default,
         string? type = null,
         string? action = null,
-        bool strictTenantIsolation = false);
+        bool strictTenantIsolation = false,
+        IReadOnlyCollection<Guid>? excludedTenantIds = null);
     Task<(List<ActivityLog> Items, int TotalCount)> GetPagedActivityLogsAsync(int pageNumber, int pageSize, string? searchTerm = null, CancellationToken cancellationToken = default);
 }

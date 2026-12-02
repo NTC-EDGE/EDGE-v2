@@ -97,6 +97,9 @@ public class RegionalConfigurationService : IRegionalConfigurationService
         var requireFeedbackBeforeReleaseConfig = await _systemConfigRepository.GetByKeyAsync($"TenantConfig:{resolvedTenantId}:RequireFeedbackBeforeRelease", cancellationToken)
             ?? await _systemConfigRepository.GetByKeyAsync($"RegionalConfig:{cleanCode}:RequireFeedbackBeforeRelease", cancellationToken);
 
+        var allowSystemAdminDataVisibilityConfig = await _systemConfigRepository.GetByKeyAsync($"TenantConfig:{resolvedTenantId}:AllowSystemAdminDataVisibility", cancellationToken)
+            ?? await _systemConfigRepository.GetByKeyAsync($"RegionalConfig:{cleanCode}:AllowSystemAdminDataVisibility", cancellationToken);
+
         var allowManualSoa = bool.TryParse(allowManualSoaConfig?.Value, out var parsedManualSoa) && parsedManualSoa;
         var allowManualOp = bool.TryParse(allowManualOpConfig?.Value, out var parsedManualOp) && parsedManualOp;
         var enableInternalEmail = enableInternalEmailConfig == null
@@ -107,6 +110,9 @@ public class RegionalConfigurationService : IRegionalConfigurationService
         var requireFeedbackBeforeRelease = requireFeedbackBeforeReleaseConfig == null
             || !bool.TryParse(requireFeedbackBeforeReleaseConfig.Value, out var parsedRequireFeedback)
             || parsedRequireFeedback;
+        var allowSystemAdminDataVisibility = allowSystemAdminDataVisibilityConfig == null
+            || !bool.TryParse(allowSystemAdminDataVisibilityConfig.Value, out var parsedAllowSystemAdminVisibility)
+            || parsedAllowSystemAdminVisibility;
 
         async Task<string> ReadSignatoryAsync(string fieldKey, string defaultValue)
         {
@@ -184,6 +190,7 @@ public class RegionalConfigurationService : IRegionalConfigurationService
             AllowCrossFieldOfficeCashier = allowCrossFieldOfficeCashier,
             AllowCrossFieldOfficeAccountant = allowCrossFieldOfficeAccountant,
             RequireFeedbackBeforeRelease = requireFeedbackBeforeRelease,
+            AllowSystemAdminDataVisibility = allowSystemAdminDataVisibility,
             ReportSignatories = signatories
         };
     }
@@ -206,6 +213,7 @@ public class RegionalConfigurationService : IRegionalConfigurationService
         await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:AllowCrossFieldOfficeCashier", dto.AllowCrossFieldOfficeCashier.ToString().ToLowerInvariant(), $"Whether Cashiers in any field office can access and process pending payments across all field offices in tenant {tenantId}", cancellationToken, "Boolean");
         await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:AllowCrossFieldOfficeAccountant", dto.AllowCrossFieldOfficeAccountant.ToString().ToLowerInvariant(), $"Whether Accountants in any field office can access and process applications/billing across all field offices in tenant {tenantId}", cancellationToken, "Boolean");
         await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:RequireFeedbackBeforeRelease", dto.RequireFeedbackBeforeRelease.ToString().ToLowerInvariant(), $"Whether applicants must accomplish the NTC Client Satisfaction Measurement (CSM) feedback form before releasing accountable forms in tenant {tenantId}", cancellationToken, "Boolean");
+        await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:AllowSystemAdminDataVisibility", dto.AllowSystemAdminDataVisibility.ToString().ToLowerInvariant(), $"Whether central System Admins (non-members) are allowed to view operational and transaction data for tenant {tenantId}", cancellationToken, "Boolean");
 
         if (!string.IsNullOrWhiteSpace(dto.SupportEmail))
         {
@@ -383,6 +391,57 @@ public class RegionalConfigurationService : IRegionalConfigurationService
 
         return summary;
     }
+
+    public async Task<bool> IsSystemAdminDataVisibleAsync(
+        Guid tenantId,
+        CancellationToken cancellationToken = default)
+    {
+        if (tenantId == Guid.Empty)
+        {
+            return true;
+        }
+
+        var cfg = await _systemConfigRepository.GetByKeyAsync(
+            BuildSystemAdminDataVisibilityConfigKey(tenantId),
+            cancellationToken);
+
+        return cfg == null
+            || !bool.TryParse(cfg.Value, out var allowed)
+            || allowed;
+    }
+
+    public async Task<HashSet<Guid>> GetSystemAdminHiddenTenantIdsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        const string prefix = "TenantConfig:";
+        const string suffix = ":AllowSystemAdminDataVisibility";
+
+        var entries = await _context.SystemConfigs
+            .AsNoTracking()
+            .Where(c => !c.IsDeleted
+                && c.Key.StartsWith(prefix)
+                && c.Key.EndsWith(suffix))
+            .Select(c => new { c.Key, c.Value })
+            .ToListAsync(cancellationToken);
+
+        var hiddenTenantIds = new HashSet<Guid>();
+        foreach (var entry in entries)
+        {
+            if (bool.TryParse(entry.Value, out var allowed) && !allowed)
+            {
+                var guidSpan = entry.Key.AsSpan(prefix.Length, entry.Key.Length - prefix.Length - suffix.Length);
+                if (Guid.TryParse(guidSpan, out var tenantId) && tenantId != Guid.Empty)
+                {
+                    hiddenTenantIds.Add(tenantId);
+                }
+            }
+        }
+
+        return hiddenTenantIds;
+    }
+
+    private static string BuildSystemAdminDataVisibilityConfigKey(Guid tenantId) =>
+        $"TenantConfig:{tenantId}:AllowSystemAdminDataVisibility";
 
     private static string BuildVisibilityConfigKey(Guid tenantId) =>
         $"TenantConfig:{tenantId}:ServicePrerequisitesVisibility";

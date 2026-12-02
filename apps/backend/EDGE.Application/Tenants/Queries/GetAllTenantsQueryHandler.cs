@@ -13,11 +13,16 @@ public class GetAllTenantsQueryHandler : IRequestHandler<GetAllTenantsQuery, Pag
 {
     private readonly ITenantRepository _tenantRepository;
     private readonly IFieldOfficeRepository _fieldOfficeRepository;
+    private readonly IRegionalConfigurationService _regionalConfigurationService;
 
-    public GetAllTenantsQueryHandler(ITenantRepository tenantRepository, IFieldOfficeRepository fieldOfficeRepository)
+    public GetAllTenantsQueryHandler(
+        ITenantRepository tenantRepository,
+        IFieldOfficeRepository fieldOfficeRepository,
+        IRegionalConfigurationService regionalConfigurationService)
     {
         _tenantRepository = tenantRepository;
         _fieldOfficeRepository = fieldOfficeRepository;
+        _regionalConfigurationService = regionalConfigurationService;
     }
 
     public async Task<PaginatedApiResponse<TenantDto>> Handle(GetAllTenantsQuery request, CancellationToken cancellationToken)
@@ -52,6 +57,7 @@ public class GetAllTenantsQueryHandler : IRequestHandler<GetAllTenantsQuery, Pag
 
         var allOffices = await _fieldOfficeRepository.GetAllAsync(cancellationToken);
         var officeCounts = allOffices.GroupBy(o => o.TenantId).ToDictionary(g => g.Key, g => g.Count());
+        var hiddenTenantIds = await _regionalConfigurationService.GetSystemAdminHiddenTenantIdsAsync(cancellationToken);
 
         var dtos = filteredTenants.Select(t => new TenantDto
         {
@@ -67,7 +73,8 @@ public class GetAllTenantsQueryHandler : IRequestHandler<GetAllTenantsQuery, Pag
             LastModifiedBy = t.LastModifiedBy,
             TenantMembersTotal = t.Members?.Count ?? 0,
             FieldOfficesCount = officeCounts.GetValueOrDefault(t.Id, 0),
-            ClientTotal = 0
+            ClientTotal = 0,
+            AllowSystemAdminDataVisibility = !hiddenTenantIds.Contains(t.Id)
         }).ToList();
 
         return new PaginatedApiResponse<TenantDto>(dtos, pageNumber, pageSize, totalCount);

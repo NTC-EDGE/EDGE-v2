@@ -4,7 +4,7 @@ import React, { useState, use, useEffect } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams, usePathname } from "next/navigation";
 import {
-  Building2, MapPin, Users, UserCheck, Calendar, ArrowLeft, Receipt, KeyRound, Loader2
+  Building2, MapPin, Users, UserCheck, Calendar, ArrowLeft, Receipt, KeyRound, Loader2, Lock
 } from "lucide-react";
 import { useTenantService } from "@/services/tenantService";
 import { useRegionService } from "@/services/regionService";
@@ -82,13 +82,23 @@ function TenantDetailContent({ currentTenant, tenantId }: TenantDetailContentPro
     return found !== undefined && found !== null ? found.code : "REG";
   };
 
+  const isDataPrivacyRestricted = currentTenant.allowSystemAdminDataVisibility === false;
+
   const { data: fetchedMembers } = useTenantMembers(
     visitedTabs.includes("members") ? tenantId : null
   );
   const { data: fetchedFieldOfficesResponse } = useFieldOffices(tenantId);
 
-  const { data: tenantClientsResponse } = useTenantClients(tenantId, 1, 1);
-  const { data: tenantTransactionsResponse } = useTenantTransactions(tenantId, 1, 1);
+  const { data: tenantClientsResponse } = useTenantClients(
+    isDataPrivacyRestricted ? null : tenantId,
+    1,
+    1
+  );
+  const { data: tenantTransactionsResponse } = useTenantTransactions(
+    isDataPrivacyRestricted ? null : tenantId,
+    1,
+    1
+  );
 
   const fieldOfficesList: FieldOffice[] = fetchedFieldOfficesResponse ?? [];
   const staffCount = fetchedMembers !== undefined && fetchedMembers !== null ? fetchedMembers.length : (currentTenant.tenantMembersTotal ?? 0);
@@ -124,6 +134,12 @@ function TenantDetailContent({ currentTenant, tenantId }: TenantDetailContentPro
                 <span className={`h-2 w-2 rounded-full ${currentTenant.isActive ? "bg-emerald-500 animate-pulse" : "bg-rose-500"}`} />
                 {currentTenant.isActive ? "Active Organization" : "Inactive Organization"}
               </span>
+              {isDataPrivacyRestricted && (
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold shrink-0 bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+                  <Lock className="w-3.5 h-3.5" />
+                  Data Privacy: Restricted
+                </span>
+              )}
             </div>
           </div>
         </div>
@@ -153,7 +169,14 @@ function TenantDetailContent({ currentTenant, tenantId }: TenantDetailContentPro
             </div>
             <div className="text-center px-2 sm:px-3 border-r border-slate-200 dark:border-slate-800 min-w-0">
               <p className="text-[10px] uppercase font-bold text-slate-500 dark:text-slate-400 truncate">Clients</p>
-              <p className="text-base sm:text-lg font-extrabold text-purple-600 dark:text-purple-400 truncate">{(clientCount ?? 0).toLocaleString()}</p>
+              {isDataPrivacyRestricted ? (
+                <p className="text-xs sm:text-sm font-bold text-amber-600 dark:text-amber-400 flex items-center justify-center gap-1 pt-1">
+                  <Lock className="w-3.5 h-3.5 shrink-0" />
+                  <span>Private</span>
+                </p>
+              ) : (
+                <p className="text-base sm:text-lg font-extrabold text-purple-600 dark:text-purple-400 truncate">{(clientCount ?? 0).toLocaleString()}</p>
+              )}
             </div>
             <div className="text-center px-2 sm:px-3 min-w-0">
               <p className="text-[10px] uppercase font-bold text-slate-500 dark:text-slate-400 truncate">Offices</p>
@@ -168,7 +191,14 @@ function TenantDetailContent({ currentTenant, tenantId }: TenantDetailContentPro
           <Users className="w-4 h-4 text-sky-500 dark:text-sky-400" /> Employees ({staffCount})
         </button>
         <button onClick={() => handleTabChange("external_users")} className={`px-3.5 sm:px-4 py-2 sm:py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 shrink-0 transition-all ${activeTab === "external_users" ? "bg-indigo-600 text-white shadow-sm" : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/60"}`}>
-          <UserCheck className="w-4 h-4 text-purple-500 dark:text-purple-400" /> Clients ({(clientCount ?? 0).toLocaleString()})
+          <UserCheck className="w-4 h-4 text-purple-500 dark:text-purple-400" />
+          {isDataPrivacyRestricted ? (
+            <span className="inline-flex items-center gap-1.5">
+              Clients <Lock className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400" />
+            </span>
+          ) : (
+            `Clients (${(clientCount ?? 0).toLocaleString()})`
+          )}
         </button>
         <button onClick={() => handleTabChange("field_offices")} className={`px-3.5 sm:px-4 py-2 sm:py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 shrink-0 transition-all ${activeTab === "field_offices" ? "bg-indigo-600 text-white shadow-sm" : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/60"}`}>
           <Building2 className="w-4 h-4 text-emerald-500 dark:text-emerald-400" /> Offices ({officesCount})
@@ -180,7 +210,14 @@ function TenantDetailContent({ currentTenant, tenantId }: TenantDetailContentPro
           <KeyRound className="w-4 h-4 text-purple-500 dark:text-purple-400" /> Roles
         </button>
         <button onClick={() => handleTabChange("transactions")} className={`px-3.5 sm:px-4 py-2 sm:py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 shrink-0 transition-all ${activeTab === "transactions" ? "bg-indigo-600 text-white shadow-sm" : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/60"}`}>
-          <Receipt className="w-4 h-4 text-teal-500 dark:text-teal-400" /> Transactions ({(transactionCount ?? 0).toLocaleString()})
+          <Receipt className="w-4 h-4 text-teal-500 dark:text-teal-400" />
+          {isDataPrivacyRestricted ? (
+            <span className="inline-flex items-center gap-1.5">
+              Transactions <Lock className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400" />
+            </span>
+          ) : (
+            `Transactions (${(transactionCount ?? 0).toLocaleString()})`
+          )}
         </button>
       </div>
 

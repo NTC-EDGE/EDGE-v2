@@ -26,7 +26,8 @@ public class AuditLogRepository : IAuditLogRepository
         CancellationToken cancellationToken = default,
         string? type = null,
         string? action = null,
-        bool strictTenantIsolation = false)
+        bool strictTenantIsolation = false,
+        IReadOnlyCollection<Guid>? excludedTenantIds = null)
     {
         var query = _context.AuditLogs.AsNoTracking();
 
@@ -39,6 +40,11 @@ public class AuditLogRepository : IAuditLogRepository
         else if (strictTenantIsolation)
         {
             return (new List<AuditLog>(), 0);
+        }
+
+        if (excludedTenantIds != null && excludedTenantIds.Count > 0)
+        {
+            query = query.Where(a => !a.TenantId.HasValue || !excludedTenantIds.Contains(a.TenantId.Value));
         }
 
         if (!string.IsNullOrWhiteSpace(type) && !string.Equals(type.Trim(), "All", StringComparison.OrdinalIgnoreCase))

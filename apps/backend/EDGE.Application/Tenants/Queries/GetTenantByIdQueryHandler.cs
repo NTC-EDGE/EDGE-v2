@@ -14,19 +14,25 @@ public class GetTenantByIdQueryHandler : IRequestHandler<GetTenantByIdQuery, Ten
     private readonly IFieldOfficeRepository _fieldOfficeRepository;
     private readonly IUserRepository _userRepository;
     private readonly IGeographicRepository _geographicRepository;
+    private readonly IRegionalConfigurationService _regionalConfigurationService;
+    private readonly ITenantDataVisibilityService _tenantDataVisibilityService;
 
     public GetTenantByIdQueryHandler(
         ITenantRepository tenantRepository,
         ITenantMemberRepository tenantMemberRepository,
         IFieldOfficeRepository fieldOfficeRepository,
         IUserRepository userRepository,
-        IGeographicRepository geographicRepository)
+        IGeographicRepository geographicRepository,
+        IRegionalConfigurationService regionalConfigurationService,
+        ITenantDataVisibilityService tenantDataVisibilityService)
     {
         _tenantRepository = tenantRepository;
         _tenantMemberRepository = tenantMemberRepository;
         _fieldOfficeRepository = fieldOfficeRepository;
         _userRepository = userRepository;
         _geographicRepository = geographicRepository;
+        _regionalConfigurationService = regionalConfigurationService;
+        _tenantDataVisibilityService = tenantDataVisibilityService;
     }
 
     public async Task<TenantDto> Handle(GetTenantByIdQuery request, CancellationToken cancellationToken)
@@ -47,22 +53,29 @@ public class GetTenantByIdQueryHandler : IRequestHandler<GetTenantByIdQuery, Ten
         var offices = await _fieldOfficeRepository.GetByTenantIdAsync(t.Id, cancellationToken);
         var fieldOfficesCount = offices.Count;
 
-        var provinces = await _geographicRepository.GetProvincesAsync(t.RegionId, activeOnly: null, cancellationToken);
-        var municipalities = new List<Municipality>();
-        foreach (var prov in provinces)
-        {
-            municipalities.AddRange(await _geographicRepository.GetMunicipalitiesAsync(prov.Id, activeOnly: null, cancellationToken));
-        }
+        var allowSystemAdminDataVisibility = await _regionalConfigurationService.IsSystemAdminDataVisibleAsync(t.Id, cancellationToken);
+        var canViewOperationalData = await _tenantDataVisibilityService.CanCurrentUserViewTenantOperationalDataAsync(t.Id, cancellationToken);
 
-        var barangays = new List<Barangay>();
-        foreach (var muni in municipalities)
+        var clientTotal = 0;
+        if (canViewOperationalData)
         {
-            barangays.AddRange(await _geographicRepository.GetBarangaysAsync(muni.Id, activeOnly: null, cancellationToken));
-        }
-        var barangayIds = barangays.Select(b => b.Id).ToHashSet();
+            var provinces = await _geographicRepository.GetProvincesAsync(t.RegionId, activeOnly: null, cancellationToken);
+            var municipalities = new List<Municipality>();
+            foreach (var prov in provinces)
+            {
+                municipalities.AddRange(await _geographicRepository.GetMunicipalitiesAsync(prov.Id, activeOnly: null, cancellationToken));
+            }
 
-        var allUsers = await _userRepository.GetAllAsync(cancellationToken);
-        var clientTotal = allUsers.Count(u => u.BarangayId.HasValue && barangayIds.Contains(u.BarangayId.Value) && !memberUserIds.Contains(u.Id));
+            var barangays = new List<Barangay>();
+            foreach (var muni in municipalities)
+            {
+                barangays.AddRange(await _geographicRepository.GetBarangaysAsync(muni.Id, activeOnly: null, cancellationToken));
+            }
+            var barangayIds = barangays.Select(b => b.Id).ToHashSet();
+
+            var allUsers = await _userRepository.GetAllAsync(cancellationToken);
+            clientTotal = allUsers.Count(u => u.BarangayId.HasValue && barangayIds.Contains(u.BarangayId.Value) && !memberUserIds.Contains(u.Id));
+        }
 
         return new TenantDto
         {
@@ -78,7 +91,8 @@ public class GetTenantByIdQueryHandler : IRequestHandler<GetTenantByIdQuery, Ten
             LastModifiedBy = t.LastModifiedBy,
             TenantMembersTotal = tenantMembersTotal,
             ClientTotal = clientTotal,
-            FieldOfficesCount = fieldOfficesCount
+            FieldOfficesCount = fieldOfficesCount,
+            AllowSystemAdminDataVisibility = allowSystemAdminDataVisibility
         };
     }
 }

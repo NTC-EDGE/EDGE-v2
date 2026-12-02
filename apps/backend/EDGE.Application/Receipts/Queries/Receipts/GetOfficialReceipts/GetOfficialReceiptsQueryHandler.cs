@@ -25,17 +25,29 @@ public class GetOfficialReceiptsQueryHandler : IRequestHandler<GetOfficialReceip
 {
     private readonly IOfficialReceiptRepository _receiptRepository;
     private readonly IUserRepository _userRepository;
+    private readonly ITenantDataVisibilityService? _tenantDataVisibilityService;
 
     public GetOfficialReceiptsQueryHandler(
         IOfficialReceiptRepository receiptRepository,
-        IUserRepository userRepository)
+        IUserRepository userRepository,
+        ITenantDataVisibilityService? tenantDataVisibilityService = null)
     {
         _receiptRepository = receiptRepository;
         _userRepository = userRepository;
+        _tenantDataVisibilityService = tenantDataVisibilityService;
     }
 
     public async Task<ApiResponse<List<OfficialReceiptDto>>> Handle(GetOfficialReceiptsQuery request, CancellationToken cancellationToken)
     {
+        if (_tenantDataVisibilityService != null &&
+            request.TenantId != Guid.Empty &&
+            !await _tenantDataVisibilityService.CanCurrentUserViewTenantOperationalDataAsync(request.TenantId, cancellationToken))
+        {
+            return ApiResponse<List<OfficialReceiptDto>>.Success(
+                new List<OfficialReceiptDto>(),
+                "This regional office has restricted System Admin access to its operational data.");
+        }
+
         Guid? resolvedCashierId = null;
         if (!string.IsNullOrWhiteSpace(request.CashierUserId))
         {
@@ -52,6 +64,17 @@ public class GetOfficialReceiptsQueryHandler : IRequestHandler<GetOfficialReceip
             resolvedCashierId,
             request.Search,
             cancellationToken);
+
+        if (_tenantDataVisibilityService != null && request.TenantId == Guid.Empty)
+        {
+            var restrictedTenantIds = await _tenantDataVisibilityService.GetRestrictedTenantIdsForCurrentUserAsync(cancellationToken);
+            if (restrictedTenantIds.Count > 0)
+            {
+                receipts = receipts
+                    .Where(r => !restrictedTenantIds.Contains(r.TenantId))
+                    .ToList();
+            }
+        }
 
         var dtos = receipts.Select(r => new OfficialReceiptDto(
             r.Id,

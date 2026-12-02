@@ -16,10 +16,16 @@ import {
   Key,
   Info,
   SlidersHorizontal,
+  Lock,
 } from "lucide-react";
-
+import { Tenant } from "@edge/api";
+import { useTenantService } from "@/services/tenantService";
 import { ToastNotification, ToastMessage } from "@/components/ui/toast-notification";
 import { isForbiddenError, PageForbiddenState } from "@/components/PageForbiddenState";
+import {
+  isTenantDataPrivacyRestrictedError,
+  RegionalPrivacyRestrictedState,
+} from "@/components/RegionalPrivacyRestrictedState";
 import { DataTable, ColumnDef } from "@/components/ui/data-table";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
@@ -53,6 +59,7 @@ function parseJsonChanges(jsonStr?: string | null): Record<string, unknown> | nu
 
 export default function AuditLogsPage() {
   const { useAuditLogs } = useAuditLogService();
+  const { useTenants } = useTenantService();
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedType, setSelectedType] = useState("ALL");
@@ -61,6 +68,14 @@ export default function AuditLogsPage() {
   const pageSize = 15;
 
   const { data: responseData, isLoading, error } = useAuditLogs(page, pageSize, searchTerm);
+  const { data: tenantsResponse } = useTenants(1, 100);
+
+  const restrictedTenants: Tenant[] = useMemo(() => {
+    const allTenants: Tenant[] = Array.isArray(tenantsResponse)
+      ? tenantsResponse
+      : tenantsResponse?.data ?? [];
+    return allTenants.filter((t) => t.allowSystemAdminDataVisibility === false);
+  }, [tenantsResponse]);
 
   const rawLogs: AuditLog[] = responseData?.data ?? responseData?.items ?? [];
   const totalCount = responseData?.totalCount ?? rawLogs.length;
@@ -243,8 +258,24 @@ export default function AuditLogsPage() {
         </div>
       </div>
 
+      {/* Regional Data Privacy Notice */}
+      {restrictedTenants.length > 0 && (
+        <div className="flex items-start gap-3 p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-200 text-xs sm:text-sm">
+          <Lock className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+          <p className="leading-relaxed">
+            <span className="font-bold">Regional Data Privacy Active:</span>{" "}
+            Operational audit logs from {restrictedTenants.length} regional office{restrictedTenants.length === 1 ? "" : "s"}{" "}
+            ({restrictedTenants.map((t) => t.name).join(", ")}) are hidden from System Admin view per regional privacy configuration.
+          </p>
+        </div>
+      )}
+
       {/* Data Table */}
-      {!!error && isForbiddenError(error) ? (
+      {!!error && isTenantDataPrivacyRestrictedError(error) ? (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-xl p-6">
+          <RegionalPrivacyRestrictedState sectionLabel="operational audit logs" />
+        </div>
+      ) : !!error && isForbiddenError(error) ? (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-xl p-6">
           <PageForbiddenState />
         </div>

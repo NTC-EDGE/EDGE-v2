@@ -83,6 +83,7 @@ public class GetPendingPaymentsQueryHandler : IRequestHandler<GetPendingPayments
     private readonly IFieldOfficeRepository _fieldOfficeRepository;
     private readonly IRegionalConfigurationService? _regionalConfigurationService;
     private readonly IUserAuthorizationService? _userAuthorizationService;
+    private readonly ITenantDataVisibilityService? _tenantDataVisibilityService;
 
     public GetPendingPaymentsQueryHandler(
         IOfficialReceiptRepository receiptRepository,
@@ -92,7 +93,8 @@ public class GetPendingPaymentsQueryHandler : IRequestHandler<GetPendingPayments
         ITenantContextService tenantContextService,
         IFieldOfficeRepository fieldOfficeRepository,
         IRegionalConfigurationService? regionalConfigurationService = null,
-        IUserAuthorizationService? userAuthorizationService = null)
+        IUserAuthorizationService? userAuthorizationService = null,
+        ITenantDataVisibilityService? tenantDataVisibilityService = null)
     {
         _receiptRepository = receiptRepository;
         _currentUserService = currentUserService;
@@ -102,6 +104,7 @@ public class GetPendingPaymentsQueryHandler : IRequestHandler<GetPendingPayments
         _fieldOfficeRepository = fieldOfficeRepository;
         _regionalConfigurationService = regionalConfigurationService;
         _userAuthorizationService = userAuthorizationService;
+        _tenantDataVisibilityService = tenantDataVisibilityService;
     }
 
     public async Task<ApiResponse<List<PendingPaymentDto>>> Handle(GetPendingPaymentsQuery request, CancellationToken cancellationToken)
@@ -150,6 +153,17 @@ public class GetPendingPaymentsQueryHandler : IRequestHandler<GetPendingPayments
 
         string? effectiveFieldOffice = request.FieldOffice;
         var isSuperAdmin = await _tenantContextService.IsCurrentUserSuperAdminAsync(cancellationToken);
+
+        if (isSuperAdmin && _tenantDataVisibilityService != null)
+        {
+            if (targetTenantId != Guid.Empty &&
+                !await _tenantDataVisibilityService.CanCurrentUserViewTenantOperationalDataAsync(targetTenantId, cancellationToken))
+            {
+                return ApiResponse<List<PendingPaymentDto>>.Success(
+                    new List<PendingPaymentDto>(),
+                    "This regional office has restricted System Admin access to its operational data.");
+            }
+        }
 
         // Apply field office scoping for regular Cashier/Accountant staff
         // Regional Directors and Administrators can see all pending payments across all field offices in the region.
@@ -234,6 +248,17 @@ public class GetPendingPaymentsQueryHandler : IRequestHandler<GetPendingPayments
         }
 
         var list = await _receiptRepository.GetPendingOrdersOfPaymentAsync(targetTenantId, request.SearchTerm, effectiveFieldOffice, cancellationToken);
+
+        if (isSuperAdmin && _tenantDataVisibilityService != null)
+        {
+            var restrictedTenantIds = await _tenantDataVisibilityService.GetRestrictedTenantIdsForCurrentUserAsync(cancellationToken);
+            if (restrictedTenantIds.Count > 0)
+            {
+                list = list
+                    .Where(op => op.Application == null || !restrictedTenantIds.Contains(op.Application.TenantId))
+                    .ToList();
+            }
+        }
 
         var receiptsByOpId = new Dictionary<Guid, List<OfficialReceipt>>();
         var opsNeedingReceiptLookup = list

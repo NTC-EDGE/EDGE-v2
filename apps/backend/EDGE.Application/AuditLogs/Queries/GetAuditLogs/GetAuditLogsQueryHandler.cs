@@ -37,7 +37,8 @@ public class GetAuditLogsQueryHandler : IRequestHandler<GetAuditLogsQuery, (List
             cancellationToken,
             request.Type,
             request.Action,
-            request.StrictTenantIsolation);
+            request.StrictTenantIsolation,
+            request.ExcludedTenantIds);
         var dtos = items.Select(a =>
         {
             var (evt, type, resource) = FormatAuditDetails(a);

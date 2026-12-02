@@ -23,6 +23,7 @@ public class GetApplicationActivitiesQueryHandler : IRequestHandler<GetApplicati
     private readonly ITenantMemberRepository _tenantMemberRepository;
     private readonly IFieldOfficeRepository _fieldOfficeRepository;
     private readonly IRegionalConfigurationService? _regionalConfigurationService;
+    private readonly ITenantDataVisibilityService? _tenantDataVisibilityService;
 
     public GetApplicationActivitiesQueryHandler(
         IApplicationFullRepository repository,
@@ -32,7 +33,8 @@ public class GetApplicationActivitiesQueryHandler : IRequestHandler<GetApplicati
         ITenantContextService tenantContextService,
         ITenantMemberRepository tenantMemberRepository,
         IFieldOfficeRepository fieldOfficeRepository,
-        IRegionalConfigurationService? regionalConfigurationService = null)
+        IRegionalConfigurationService? regionalConfigurationService = null,
+        ITenantDataVisibilityService? tenantDataVisibilityService = null)
     {
         _repository = repository;
         _currentUserService = currentUserService;
@@ -42,6 +44,7 @@ public class GetApplicationActivitiesQueryHandler : IRequestHandler<GetApplicati
         _tenantMemberRepository = tenantMemberRepository;
         _fieldOfficeRepository = fieldOfficeRepository;
         _regionalConfigurationService = regionalConfigurationService;
+        _tenantDataVisibilityService = tenantDataVisibilityService;
     }
 
     public async Task<ApiResponse<PagedApplicationActivitiesDto>> Handle(GetApplicationActivitiesQuery request, CancellationToken cancellationToken)
@@ -139,11 +142,41 @@ public class GetApplicationActivitiesQueryHandler : IRequestHandler<GetApplicati
         }
         else if (request.TenantId.HasValue && request.TenantId.Value != Guid.Empty)
         {
+            if (_tenantDataVisibilityService != null &&
+                !await _tenantDataVisibilityService.CanCurrentUserViewTenantOperationalDataAsync(request.TenantId.Value, cancellationToken))
+            {
+                return ApiResponse<PagedApplicationActivitiesDto>.Success(
+                    new PagedApplicationActivitiesDto(),
+                    "This regional office has restricted System Admin access to its operational data.");
+            }
             filterTenantId = request.TenantId.Value;
         }
         else if (_tenantContextService.TenantId.HasValue && _tenantContextService.TenantId.Value != Guid.Empty)
         {
+            if (_tenantDataVisibilityService != null &&
+                !await _tenantDataVisibilityService.CanCurrentUserViewTenantOperationalDataAsync(_tenantContextService.TenantId.Value, cancellationToken))
+            {
+                return ApiResponse<PagedApplicationActivitiesDto>.Success(
+                    new PagedApplicationActivitiesDto(),
+                    "This regional office has restricted System Admin access to its operational data.");
+            }
             filterTenantId = _tenantContextService.TenantId.Value;
+        }
+        else if (_tenantDataVisibilityService != null)
+        {
+            var restrictedTenantIds = await _tenantDataVisibilityService.GetRestrictedTenantIdsForCurrentUserAsync(cancellationToken);
+            if (restrictedTenantIds.Count > 0)
+            {
+                var activeTenantIds = await _tenantContextService.GetUserActiveTenantIdsAsync(cancellationToken);
+                var allowedTenantIds = activeTenantIds.Where(id => !restrictedTenantIds.Contains(id)).ToList();
+                if (allowedTenantIds.Count == 0)
+                {
+                    return ApiResponse<PagedApplicationActivitiesDto>.Success(
+                        new PagedApplicationActivitiesDto(),
+                        "All active regional offices have restricted System Admin access to operational data.");
+                }
+                filterTenantIds = allowedTenantIds;
+            }
         }
 
         string? effectiveFieldOffice = request.FieldOffice;

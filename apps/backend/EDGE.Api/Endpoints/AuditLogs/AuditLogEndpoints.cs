@@ -45,6 +45,7 @@ public static class AuditLogEndpoints
         IUserAuthorizationService userAuthService,
         ICurrentUserService currentUserService,
         ITenantContextService tenantContextService,
+        ITenantDataVisibilityService visibilityService,
         IUserRepository userRepository,
         CancellationToken cancellationToken)
     {
@@ -81,6 +82,7 @@ public static class AuditLogEndpoints
 
         Guid? effectiveTenantId;
         bool strictTenantIsolation;
+        IReadOnlyCollection<Guid>? excludedTenantIds = null;
 
         if (isSystemAdmin)
         {
@@ -88,6 +90,28 @@ public static class AuditLogEndpoints
                 ? tenantId
                 : null;
             strictTenantIsolation = false;
+
+            if (effectiveTenantId.HasValue)
+            {
+                if (!await visibilityService.CanCurrentUserViewTenantOperationalDataAsync(effectiveTenantId.Value, cancellationToken))
+                {
+                    return Results.Json(
+                        new
+                        {
+                            code = "TENANT_DATA_PRIVACY_RESTRICTED",
+                            message = "This regional office has restricted System Admin access to its operational audit logs."
+                        },
+                        statusCode: StatusCodes.Status403Forbidden);
+                }
+            }
+            else
+            {
+                var restrictedTenantIds = await visibilityService.GetRestrictedTenantIdsForCurrentUserAsync(cancellationToken);
+                if (restrictedTenantIds.Count > 0)
+                {
+                    excludedTenantIds = restrictedTenantIds;
+                }
+            }
         }
         else
         {
@@ -116,7 +140,8 @@ public static class AuditLogEndpoints
                 TenantId: effectiveTenantId,
                 Type: type,
                 Action: action,
-                StrictTenantIsolation: strictTenantIsolation),
+                StrictTenantIsolation: strictTenantIsolation,
+                ExcludedTenantIds: excludedTenantIds),
             cancellationToken);
 
         return Results.Ok(new PagedAuditLogsResponse

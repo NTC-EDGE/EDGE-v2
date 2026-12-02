@@ -54,6 +54,7 @@ public class RegionalConfigurationDto
     public bool AllowCrossFieldOfficeCashier { get; set; }
     public bool AllowCrossFieldOfficeAccountant { get; set; }
     public bool RequireFeedbackBeforeRelease { get; set; } = true;
+    public bool AllowSystemAdminDataVisibility { get; set; } = true;
     public ReportSignatoriesDto? ReportSignatories { get; set; }
 }
 
@@ -76,5 +77,10 @@ public interface IRegionalConfigurationService
         ServicePrerequisiteVisibilityDto visibility,
         CancellationToken cancellationToken = default);
     Task<ClientServiceVisibilitySummaryDto> GetClientServiceVisibilitySummaryAsync(
+        CancellationToken cancellationToken = default);
+    Task<bool> IsSystemAdminDataVisibleAsync(
+        Guid tenantId,
+        CancellationToken cancellationToken = default);
+    Task<HashSet<Guid>> GetSystemAdminHiddenTenantIdsAsync(
         CancellationToken cancellationToken = default);
 }

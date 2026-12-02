@@ -247,6 +247,7 @@ export interface Tenant {
   tenantMembersTotal?: number;
   clientTotal?: number;
   fieldOfficesCount?: number;
+  allowSystemAdminDataVisibility?: boolean;
 }
 
 export interface CreateTenantCommand {

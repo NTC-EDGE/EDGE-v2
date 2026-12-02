@@ -979,6 +979,7 @@ public static class ApplicationEndpoints
         IFeedbackRepository feedbackRepository,
         IRegionalConfigurationService regionalConfigurationService,
         ITenantContextService tenantContextService,
+        ITenantDataVisibilityService tenantDataVisibilityService,
         HttpContext httpContext,
         [FromQuery] bool? download = null,
         CancellationToken cancellationToken = default)
@@ -987,6 +988,18 @@ public static class ApplicationEndpoints
         if (app == null)
         {
             return Results.NotFound(new { message = $"Application with ID '{id}' was not found." });
+        }
+
+        if (app.TenantId != Guid.Empty &&
+            !await tenantDataVisibilityService.CanCurrentUserViewTenantOperationalDataAsync(app.TenantId, cancellationToken))
+        {
+            return Results.Json(
+                new
+                {
+                    code = "TENANT_DATA_PRIVACY_RESTRICTED",
+                    message = "This regional office has restricted System Admin access to its operational and issued documents."
+                },
+                statusCode: StatusCodes.Status403Forbidden);
         }
 
         var isInternalStaff = await tenantContextService.IsCurrentUserSuperAdminAsync(cancellationToken)
@@ -1210,6 +1223,22 @@ public static class ApplicationEndpoints
         if (app == null)
         {
             return Results.NotFound(new { message = $"Application with ID '{id}' was not found." });
+        }
+
+        if (app.TenantId != Guid.Empty)
+        {
+            var visibilityService = httpContext.RequestServices.GetService<ITenantDataVisibilityService>();
+            if (visibilityService != null &&
+                !await visibilityService.CanCurrentUserViewTenantOperationalDataAsync(app.TenantId, cancellationToken))
+            {
+                return Results.Json(
+                    new
+                    {
+                        code = "TENANT_DATA_PRIVACY_RESTRICTED",
+                        message = "This regional office has restricted System Admin access to its operational application forms."
+                    },
+                    statusCode: StatusCodes.Status403Forbidden);
+            }
         }
 
         var currentUser = await userRepository.ResolveCurrentUserAsync(currentUserService, cancellationToken);

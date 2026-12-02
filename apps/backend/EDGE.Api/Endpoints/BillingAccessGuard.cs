@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using EDGE.Application.Applications.Helpers;
+using EDGE.Application.Common.Interfaces;
 using EDGE.Domain.Authorization;
 using EDGE.Domain.Entities;
 
@@ -19,6 +20,22 @@ internal static class BillingAccessGuard
         bool isOrderOfPayment,
         CancellationToken cancellationToken)
     {
+        if (app != null && app.TenantId != Guid.Empty)
+        {
+            var visibilityService = httpContext.RequestServices.GetService<ITenantDataVisibilityService>();
+            if (visibilityService != null &&
+                !await visibilityService.CanCurrentUserViewTenantOperationalDataAsync(app.TenantId, cancellationToken))
+            {
+                return Results.Json(
+                    new
+                    {
+                        code = "TENANT_DATA_PRIVACY_RESTRICTED",
+                        message = "This regional office has restricted System Admin access to its billing and transaction documents."
+                    },
+                    statusCode: StatusCodes.Status403Forbidden);
+            }
+        }
+
         var tenantContextService = httpContext.RequestServices.GetService<ITenantContextService>();
         var isInternalStaff = false;
 

@@ -28,6 +28,8 @@ interface RegionalConfigTabProps {
   onToggleCrossFieldOfficeAccess?: (role: 'cashier' | 'accountant', enabled: boolean) => Promise<void> | void;
   requireFeedbackBeforeRelease?: boolean;
   onToggleRequireFeedbackBeforeRelease?: (enabled: boolean) => Promise<void> | void;
+  allowSystemAdminDataVisibility?: boolean;
+  onToggleAllowSystemAdminDataVisibility?: (enabled: boolean) => Promise<boolean | void> | boolean | void;
   reportSignatories?: ReportSignatoriesDto;
   onSaveReportSignatories?: (signatories: ReportSignatoriesDto) => Promise<void> | void;
   onEditConfig: (config: RegionalConfigCard) => void;
@@ -58,6 +60,8 @@ export function RegionalConfigTab({
   onToggleCrossFieldOfficeAccess,
   requireFeedbackBeforeRelease = true,
   onToggleRequireFeedbackBeforeRelease,
+  allowSystemAdminDataVisibility = true,
+  onToggleAllowSystemAdminDataVisibility,
   reportSignatories,
   onSaveReportSignatories,
   onEditConfig,
@@ -84,6 +88,10 @@ export function RegionalConfigTab({
     requireFeedbackBeforeRelease !== false
   );
   const [isSavingFeedbackGate, setIsSavingFeedbackGate] = useState(false);
+  const [isSystemAdminDataVisible, setIsSystemAdminDataVisible] = useState(
+    allowSystemAdminDataVisibility !== false
+  );
+  const [isSavingSystemAdminVisibility, setIsSavingSystemAdminVisibility] = useState(false);
 
   useEffect(() => {
     setIsEmailNotificationActive(enableInternalEmailNotifications !== false);
@@ -100,6 +108,29 @@ export function RegionalConfigTab({
   useEffect(() => {
     setIsFeedbackGateEnabled(requireFeedbackBeforeRelease !== false);
   }, [requireFeedbackBeforeRelease]);
+
+  useEffect(() => {
+    setIsSystemAdminDataVisible(allowSystemAdminDataVisibility !== false);
+  }, [allowSystemAdminDataVisibility]);
+
+  const handleToggleSystemAdminDataVisibility = async (nextValue: boolean) => {
+    if (isSavingSystemAdminVisibility) return;
+    const previousValue = isSystemAdminDataVisible;
+    setIsSavingSystemAdminVisibility(true);
+    setIsSystemAdminDataVisible(nextValue);
+    try {
+      if (onToggleAllowSystemAdminDataVisibility !== undefined) {
+        const result = await onToggleAllowSystemAdminDataVisibility(nextValue);
+        if (result === false) {
+          setIsSystemAdminDataVisible(previousValue);
+        }
+      }
+    } catch {
+      setIsSystemAdminDataVisible(previousValue);
+    } finally {
+      setIsSavingSystemAdminVisibility(false);
+    }
+  };
 
   const handleToggleFeedbackGate = async (nextValue: boolean) => {
     if (isSavingFeedbackGate) return;
@@ -555,6 +586,116 @@ export function RegionalConfigTab({
                     name={isFeedbackGateEnabled ? 'check' : 'x'}
                     size={11}
                     color={isFeedbackGateEnabled ? '#10B981' : COLORS.neutral[400]}
+                  />
+                </View>
+              </View>
+            </Pressable>
+          </View>
+
+          {/* 1d. System Admin Data Visibility (Regional Data Privacy) */}
+          <View
+            style={[
+              styles.notificationBanner,
+              {
+                backgroundColor: isDark ? colors.neutral[900] : colors.cardBg,
+                borderColor: isSystemAdminDataVisible
+                  ? colors.border
+                  : (isDark ? 'rgba(245, 158, 11, 0.5)' : '#FCD34D'),
+                flexDirection: isMobile ? 'column' : 'row',
+                alignItems: isMobile ? 'flex-start' : 'center',
+                justifyContent: 'space-between',
+                gap: SPACING[12],
+              },
+              SHADOWS.card,
+            ]}
+          >
+            <View style={[styles.bannerLeft, { flex: 1 }]}>
+              <View
+                style={[
+                  styles.bannerIconWrapper,
+                  {
+                    backgroundColor: isSystemAdminDataVisible
+                      ? (isDark ? 'rgba(79, 70, 229, 0.14)' : '#EEF2FF')
+                      : (isDark ? 'rgba(245, 158, 11, 0.16)' : '#FEF3C7'),
+                  },
+                ]}
+              >
+                <Lucide
+                  name={isSystemAdminDataVisible ? 'shield' : 'lock'}
+                  size={20}
+                  color={isSystemAdminDataVisible ? (isDark ? colors.brand[400] : colors.brand.primary) : '#D97706'}
+                />
+              </View>
+              <View style={styles.bannerTextWrapper}>
+                <Text style={[styles.bannerTitle, { color: colors.text }]}>
+                  System Admin Data Visibility (Regional Data Privacy)
+                </Text>
+                <Text style={[styles.bannerDescription, { color: colors.textMuted }]}>
+                  Control whether central System Admins (non-members of this regional office) can view this region&apos;s transactions, client records, applications, official receipts, operational reports, feedback, and audit logs. Turning this off restricts external System Admin visibility while keeping regional employees&apos; access intact.
+                </Text>
+              </View>
+            </View>
+
+            <Pressable
+              onPress={() => {
+                void handleToggleSystemAdminDataVisibility(!isSystemAdminDataVisible);
+              }}
+              disabled={isSavingSystemAdminVisibility}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 10,
+                paddingHorizontal: 12,
+                paddingVertical: 7,
+                borderRadius: 12,
+                backgroundColor: isSystemAdminDataVisible
+                  ? (isDark ? 'rgba(79, 70, 229, 0.18)' : '#EEF2FF')
+                  : (isDark ? 'rgba(245, 158, 11, 0.18)' : '#FEF3C7'),
+                borderWidth: 1,
+                borderColor: isSystemAdminDataVisible
+                  ? (isDark ? colors.brand[500] : colors.brand.primary)
+                  : '#F59E0B',
+                opacity: isSavingSystemAdminVisibility ? 0.6 : 1,
+              }}
+            >
+              <Text
+                style={[
+                  styles.statusText,
+                  {
+                    color: isSystemAdminDataVisible
+                      ? (isDark ? colors.brand[400] : colors.brand.primary)
+                      : '#B45309',
+                  },
+                ]}
+              >
+                {isSystemAdminDataVisible ? 'ALLOWED' : 'RESTRICTED'}
+              </Text>
+              <View
+                style={{
+                  width: 48,
+                  height: 26,
+                  borderRadius: 13,
+                  padding: 3,
+                  backgroundColor: isSystemAdminDataVisible ? COLORS.brand.indigo : '#F59E0B',
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: isSystemAdminDataVisible ? 'flex-end' : 'flex-start',
+                }}
+              >
+                <View
+                  style={{
+                    width: 20,
+                    height: 20,
+                    borderRadius: 10,
+                    backgroundColor: COLORS.neutral.white,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <Lucide
+                    name={isSystemAdminDataVisible ? 'check' : 'lock'}
+                    size={11}
+                    color={isSystemAdminDataVisible ? COLORS.brand.indigo : '#D97706'}
                   />
                 </View>
               </View>

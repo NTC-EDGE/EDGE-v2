@@ -409,6 +409,31 @@ export function AdminSettingsScreen(): React.ReactElement {
                 );
                 void refetchTenantConfig();
               }}
+              allowSystemAdminDataVisibility={tenantConfig.allowSystemAdminDataVisibility !== false}
+              onToggleAllowSystemAdminDataVisibility={async (enabled) => {
+                if (effectiveTenantId === undefined || effectiveTenantId.length === 0) {
+                  showToast('Active regional office context is required to update settings.', 'error');
+                  return false;
+                }
+                const targetTenantId = effectiveTenantId;
+                const [res, err] = await safeAsync(
+                  updateTenantConfig({
+                    ...tenantConfig,
+                    tenantId: targetTenantId,
+                    allowSystemAdminDataVisibility: enabled,
+                  })
+                );
+                if (err || !res) {
+                  showToast(err || 'Failed to update System Admin data visibility setting.', 'error');
+                  return false;
+                }
+                showToast(
+                  `System Admin data visibility ${enabled ? 'allowed' : 'restricted'} for this regional office.`,
+                  'success'
+                );
+                void refetchTenantConfig();
+                return true;
+              }}
               onToggleCrossFieldOfficeAccess={async (role, enabled) => {
                 if (effectiveTenantId === undefined || effectiveTenantId.length === 0) {
                   showToast('Active regional office context is required to update settings.', 'error');

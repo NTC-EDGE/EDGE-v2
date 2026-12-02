@@ -133,6 +133,7 @@ public static class DependencyInjection
 
         services.AddScoped<IUserActivityService, UserActivityService>();
         services.AddScoped<IRegionalConfigurationService, RegionalConfigurationService>();
+        services.AddScoped<ITenantDataVisibilityService, TenantDataVisibilityService>();
         services.AddScoped<INumberingSeriesService, NumberingSeriesService>();
         services.AddScoped<IEmailService, SmtpEmailService>();
         services.AddScoped<ApplicationEmailNotificationService>();

@@ -12,5 +12,6 @@ public record GetAuditLogsQuery(
     Guid? TenantId = null,
     string? Type = null,
     string? Action = null,
-    bool StrictTenantIsolation = false
+    bool StrictTenantIsolation = false,
+    IReadOnlyCollection<Guid>? ExcludedTenantIds = null
 ) : IRequest<(List<AuditLogDto> Items, int TotalCount)>;

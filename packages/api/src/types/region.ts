@@ -49,6 +49,7 @@ export interface RegionalConfigDto {
   allowCrossFieldOfficeCashier?: boolean;
   allowCrossFieldOfficeAccountant?: boolean;
   requireFeedbackBeforeRelease?: boolean;
+  allowSystemAdminDataVisibility?: boolean;
   reportSignatories?: ReportSignatoriesDto;
 }
 

@@ -19,6 +19,10 @@ import {
   Layers,
 } from "lucide-react";
 import { isForbiddenError, PageForbiddenState } from "@/components/PageForbiddenState";
+import {
+  isTenantDataPrivacyRestrictedError,
+  RegionalPrivacyRestrictedState,
+} from "@/components/RegionalPrivacyRestrictedState";
 import { ActionMenu } from "@/components/ui/action-menu";
 import { Pagination } from "@/components/ui/pagination";
 import {
@@ -108,19 +112,29 @@ export function ExternalUsersTab({ currentTenant, getRegionName, getRegionCode }
   const [selectedClientId, setSelectedClientId] = useState<string | null>(null);
   const [selectedClientFallback, setSelectedClientFallback] = useState<ExternalUser | null>(null);
   const [isExternalUserModalOpen, setIsExternalUserModalOpen] = useState(false);
+  const isDataPrivacyRestricted = currentTenant.allowSystemAdminDataVisibility === false;
 
   const { useTenantClients, useTenantClientDetails } = useTenantService();
   const { data: tenantClientsResponse, isLoading: loadingUsers, error } = useTenantClients(
-    currentTenant.id,
+    isDataPrivacyRestricted ? null : currentTenant.id,
     externalPage,
     externalPageSize,
     externalSearchTerm
   );
 
   const { data: clientDetails, isLoading: loadingDetails } = useTenantClientDetails(
-    isExternalUserModalOpen ? currentTenant.id : null,
+    !isDataPrivacyRestricted && isExternalUserModalOpen ? currentTenant.id : null,
     selectedClientId
   );
+
+  if (isDataPrivacyRestricted || (error !== undefined && isTenantDataPrivacyRestrictedError(error))) {
+    return (
+      <RegionalPrivacyRestrictedState
+        tenantName={currentTenant.name}
+        sectionLabel="client profiles, applications, and transaction history"
+      />
+    );
+  }
 
   if (error && isForbiddenError(error)) {
     return (
