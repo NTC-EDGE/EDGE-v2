@@ -41,7 +41,14 @@ public class AdminCreateUserCommandValidator : AbstractValidator<AdminCreateUser
                 .MaximumLength(50).WithMessage("Contact number must not exceed 50 characters.");
         });
 
-        When(x => !string.IsNullOrEmpty(x.Password), () =>
+        When(x => !x.SendInvitation, () =>
+        {
+            RuleFor(x => x.Password)
+                .NotEmpty().WithMessage("Password is required when creating a user with manual password setup.")
+                .MinimumLength(8).WithMessage("Password must be at least 8 characters long.");
+        });
+
+        When(x => x.SendInvitation && !string.IsNullOrEmpty(x.Password), () =>
         {
             RuleFor(x => x.Password)
                 .MinimumLength(8).WithMessage("Password must be at least 8 characters long.");

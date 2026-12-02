@@ -7,6 +7,7 @@ import { EmployeeForm } from '../forms/EmployeeForm';
 import { AssignExistingUserSection } from './AssignExistingUserSection';
 import { SignatureCameraModal } from './SignatureCameraModal';
 import { SignatureUploadModal } from './SignatureUploadModal';
+import { ConfirmConfigSaveModal } from '../../settings/components/ConfirmConfigSaveModal';
 import { modalStyles } from '../styles/employeeModalStyles';
 
 interface EmployeeFormModalProps {
@@ -43,6 +44,10 @@ export function EmployeeFormModal({
     setIsUploadDialogOpen,
     errorMessage,
     setErrorMessage,
+    pendingSubmitData,
+    isConfirmingSave,
+    handleConfirmAndSave,
+    handleCancelConfirm,
     handleNativeFileUpload,
     handleCaptureSignature,
     onSubmit,
@@ -53,8 +58,34 @@ export function EmployeeFormModal({
   }
 
   const isEditing = initialEmployee !== null && initialEmployee !== undefined;
-  const isSubmitting = form.formState.isSubmitting;
-  const isFormValid = form.formState.isValid;
+  const isSubmitting = form.formState.isSubmitting || isConfirmingSave;
+  const isConfirmModalVisible = pendingSubmitData !== null;
+
+  const confirmSummary =
+    pendingSubmitData !== null
+      ? [
+          `Name: ${[
+            pendingSubmitData.firstName.trim(),
+            pendingSubmitData.middleName.trim(),
+            pendingSubmitData.lastName.trim(),
+            pendingSubmitData.suffix.trim(),
+          ]
+            .filter((p) => p.length > 0)
+            .join(' ')}`,
+          `Email: ${pendingSubmitData.email.trim().toLowerCase()}`,
+          `Role: ${pendingSubmitData.role}`,
+          `Field Office: ${pendingSubmitData.fieldOffice}`,
+          ...(!isEditing
+            ? [
+                `Signup Method: ${
+                  pendingSubmitData.provisioningMethod === 'manual'
+                    ? 'Manual Account Setup (Password verified)'
+                    : 'Send Email Invitation'
+                }`,
+              ]
+            : []),
+        ].join(' · ')
+      : '';
 
   const handleAssignSuccess = async () => {
     await onSave({});
@@ -62,8 +93,9 @@ export function EmployeeFormModal({
   };
 
   return (
+    <>
     <Modal
-      visible={visible}
+      visible={visible && !isConfirmModalVisible}
       transparent={true}
       animationType="fade"
       onRequestClose={onClose}
@@ -253,6 +285,22 @@ export function EmployeeFormModal({
         </View>
       )}
     </Modal>
+
+    <ConfirmConfigSaveModal
+      visible={visible && isConfirmModalVisible}
+      title={isEditing ? 'Confirm Employee Update' : 'Confirm New Employee Account'}
+      description={
+        isEditing
+          ? 'Please verify the updated employee details below before saving changes.'
+          : 'Please verify the employee account details below before creating this user account.'
+      }
+      changeSummary={confirmSummary}
+      confirmLabel={isEditing ? 'Confirm & Save' : 'Confirm & Create'}
+      isLoading={isConfirmingSave}
+      onClose={handleCancelConfirm}
+      onConfirm={handleConfirmAndSave}
+    />
+    </>
   );
 }
 

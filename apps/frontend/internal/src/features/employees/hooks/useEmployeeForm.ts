@@ -1,10 +1,10 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { Platform } from 'react-native';
 import { useForm, SubmitHandler } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Employee } from '../types/employeeTypes';
 import {
-  employeeFormSchema,
+  createEmployeeFormSchema,
   EmployeeFormData,
 } from '../schemas/employeeSchema';
 
@@ -19,10 +19,18 @@ export function useEmployeeForm({
   initialEmployee = null,
   onSave,
 }: UseEmployeeFormParams) {
+  const isEditing = initialEmployee !== null && initialEmployee !== undefined;
+  const validationSchema = useMemo(
+    () => createEmployeeFormSchema(isEditing),
+    [isEditing]
+  );
+
   const [isRoleDropdownOpen, setIsRoleDropdownOpen] = useState(false);
   const [isFieldOfficeDropdownOpen, setIsFieldOfficeDropdownOpen] = useState(false);
   const [isCameraActive, setIsCameraActive] = useState(false);
   const [isUploadDialogOpen, setIsUploadDialogOpen] = useState(false);
+  const [pendingSubmitData, setPendingSubmitData] = useState<EmployeeFormData | null>(null);
+  const [isConfirmingSave, setIsConfirmingSave] = useState(false);
 
   const defaultValues: EmployeeFormData = {
     role: '',
@@ -42,10 +50,11 @@ export function useEmployeeForm({
     signatureFileName: null,
     provisioningMethod: 'email',
     password: '',
+    confirmPassword: '',
   };
 
   const form = useForm<EmployeeFormData>({
-    resolver: zodResolver(employeeFormSchema),
+    resolver: zodResolver(validationSchema),
     defaultValues,
     mode: 'onChange',
   });
@@ -72,6 +81,7 @@ export function useEmployeeForm({
           : null,
         provisioningMethod: initialEmployee.provisioningMethod ?? 'email',
         password: '',
+        confirmPassword: '',
       });
       void form.trigger();
     } else {
@@ -79,6 +89,8 @@ export function useEmployeeForm({
     }
     setIsRoleDropdownOpen(false);
     setIsFieldOfficeDropdownOpen(false);
+    setPendingSubmitData(null);
+    setIsConfirmingSave(false);
   }, [initialEmployee, visible]);
 
   const handleNativeFileUpload = () => {
@@ -118,11 +130,14 @@ export function useEmployeeForm({
   useEffect(() => {
     if (!visible) {
       setErrorMessage(null);
+      setPendingSubmitData(null);
+      setIsConfirmingSave(false);
     }
   }, [visible]);
 
-  const handleFormSubmit: SubmitHandler<EmployeeFormData> = async (data) => {
+  const executeSave = async (data: EmployeeFormData) => {
     setErrorMessage(null);
+    setIsConfirmingSave(true);
     try {
       await onSave({
         role: data.role,
@@ -147,13 +162,22 @@ export function useEmployeeForm({
         provisioningMethod: data.provisioningMethod,
         password: data.password ? data.password.trim() : undefined,
       });
+      setPendingSubmitData(null);
     } catch (err: unknown) {
+      setPendingSubmitData(null);
       if (err instanceof Error) {
         setErrorMessage(err.message);
       } else if (typeof err === 'string') {
         setErrorMessage(err);
       }
+    } finally {
+      setIsConfirmingSave(false);
     }
+  };
+
+  const handleStageConfirm: SubmitHandler<EmployeeFormData> = (data) => {
+    setErrorMessage(null);
+    setPendingSubmitData(data);
   };
 
   const handleInvalidSubmit = (errors: Record<string, { message?: string }>) => {
@@ -163,6 +187,17 @@ export function useEmployeeForm({
       setErrorMessage(firstErr.message);
     } else {
       setErrorMessage('Please fill in all required fields marked with *');
+    }
+  };
+
+  const handleConfirmAndSave = async () => {
+    if (pendingSubmitData === null || isConfirmingSave) return;
+    await executeSave(pendingSubmitData);
+  };
+
+  const handleCancelConfirm = () => {
+    if (!isConfirmingSave) {
+      setPendingSubmitData(null);
     }
   };
 
@@ -178,8 +213,12 @@ export function useEmployeeForm({
     setIsUploadDialogOpen,
     errorMessage,
     setErrorMessage,
+    pendingSubmitData,
+    isConfirmingSave,
+    handleConfirmAndSave,
+    handleCancelConfirm,
     handleNativeFileUpload,
     handleCaptureSignature,
-    onSubmit: form.handleSubmit(handleFormSubmit, handleInvalidSubmit),
+    onSubmit: form.handleSubmit(handleStageConfirm, handleInvalidSubmit),
   };
 }

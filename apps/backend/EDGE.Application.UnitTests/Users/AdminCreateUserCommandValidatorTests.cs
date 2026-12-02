@@ -77,4 +77,42 @@ public class AdminCreateUserCommandValidatorTests
         result.IsValid.Should().BeFalse();
         result.Errors.Should().Contain(e => e.PropertyName == "Password");
     }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void Validate_ShouldFail_WhenManualProvisioningHasNoPassword(string? password)
+    {
+        var command = new AdminCreateUserCommand(
+            Email: "test@example.com",
+            FirstName: "Maria",
+            LastName: "Santos",
+            Password: password,
+            RoleKey: "evaluator",
+            SendInvitation: false
+        );
+
+        var result = _validator.Validate(command);
+
+        result.IsValid.Should().BeFalse();
+        result.Errors.Should().Contain(e => e.PropertyName == "Password");
+    }
+
+    [Fact]
+    public void Validate_ShouldPass_WhenManualProvisioningHasValidPassword()
+    {
+        var command = new AdminCreateUserCommand(
+            Email: "test@example.com",
+            FirstName: "Maria",
+            LastName: "Santos",
+            Password: "StrongPassword@123",
+            RoleKey: "evaluator",
+            SendInvitation: false
+        );
+
+        var result = _validator.Validate(command);
+
+        result.IsValid.Should().BeTrue();
+    }
 }
