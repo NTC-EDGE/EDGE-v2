@@ -387,6 +387,30 @@ export function AdminSettingsScreen(): React.ReactElement {
               enableInternalEmailNotifications={tenantConfig.enableInternalEmailNotifications !== false}
               allowCrossFieldOfficeCashier={tenantConfig.allowCrossFieldOfficeCashier === true}
               allowCrossFieldOfficeAccountant={tenantConfig.allowCrossFieldOfficeAccountant === true}
+              requireFeedbackBeforeRelease={tenantConfig.requireFeedbackBeforeRelease !== false}
+              onToggleRequireFeedbackBeforeRelease={async (enabled) => {
+                if (effectiveTenantId === undefined || effectiveTenantId.length === 0) {
+                  showToast('Active regional office context is required to update settings.', 'error');
+                  return;
+                }
+                const targetTenantId = effectiveTenantId;
+                const [res, err] = await safeAsync(
+                  updateTenantConfig({
+                    ...tenantConfig,
+                    tenantId: targetTenantId,
+                    requireFeedbackBeforeRelease: enabled,
+                  })
+                );
+                if (err || !res) {
+                  showToast(err || 'Failed to update pre-release CSM feedback setting.', 'error');
+                  return;
+                }
+                showToast(
+                  `Pre-release NTC CSM feedback ${enabled ? 'required before releasing accountable forms' : 'set to optional'}.`,
+                  'success'
+                );
+                void refetchTenantConfig();
+              }}
               onToggleCrossFieldOfficeAccess={async (role, enabled) => {
                 if (effectiveTenantId === undefined || effectiveTenantId.length === 0) {
                   showToast('Active regional office context is required to update settings.', 'error');

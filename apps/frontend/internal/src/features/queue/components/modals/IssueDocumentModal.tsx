@@ -33,6 +33,7 @@ import {
 } from '@edge/api';
 import { ApplicationData } from '../../../../types/application';
 import { IssuedDocumentPrintModal } from './IssuedDocumentPrintModal';
+import { ClientFeedbackStatusBanner } from '../../features/walkInFeedback/components/ClientFeedbackStatusBanner';
 import { DocumentPrintOptions } from '../../types/documentPrintTypes';
 import {
   findMatchingTemplate,
@@ -643,6 +644,18 @@ export function IssueDocumentModal({
               <Lucide name="x" size={18} color={isDark ? colors.neutral[300] : colors.neutral[600]} />
             </TouchableOpacity>
           </View>
+
+          {/* Pre-Release Client Satisfaction Measurement (CSM) Status Banner */}
+          <ClientFeedbackStatusBanner
+            visible={visible}
+            applicationId={app.id}
+            tenantId={resolveEffectiveTenantId(app.tenantId)}
+            referenceNumber={app.referenceNumber}
+            serviceName={applicationType}
+            applicantName={app.applicant}
+            applicantEmail={activeApplicant?.email ?? app.applicantsList?.[0]?.email ?? app.companyDetails?.email}
+            defaultClientType={isBulkApp ? 'Business' : 'Citizen'}
+          />
 
           {/* Alternate Evaluator Disclaimer Banner */}
           {isAlternateIssuer && (

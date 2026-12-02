@@ -9,7 +9,7 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { COLORS, SPACING, RADIUS, SHADOWS, TYPOGRAPHY, Icon as Lucide, SkeletonLoader } from '@edge/ui';
-import { useAdminFeedback, FeedbackDto } from '@edge/api';
+import { useAdminFeedback, FeedbackDto, parseNtcCsmSurveyRatings } from '@edge/api';
 import { useAuthContext } from '../../auth/context/AuthContext';
 import { FeedbackItem } from '../types/adminSettingsTypes';
 
@@ -38,7 +38,9 @@ export function FeedbackTab({ onDeleteFeedback }: FeedbackTabProps) {
         item.subject.toLowerCase().includes(lower) ||
         item.message.toLowerCase().includes(lower) ||
         (item.tenantName ?? '').toLowerCase().includes(lower) ||
-        (item.tenantCode ?? '').toLowerCase().includes(lower)
+        (item.tenantCode ?? '').toLowerCase().includes(lower) ||
+        (item.referenceNumber ?? '').toLowerCase().includes(lower) ||
+        (item.serviceName ?? '').toLowerCase().includes(lower)
     );
   }, [apiFeedback, searchQuery]);
 
@@ -123,6 +125,8 @@ export function FeedbackTab({ onDeleteFeedback }: FeedbackTabProps) {
           ) : (
             filteredFeedback.map((item) => {
               const isExpanded = expandedId === item.id;
+              const isPreReleaseCsm = item.feedbackContext === 'PreRelease';
+              const csmRatings = parseNtcCsmSurveyRatings(item.surveyRatingsJson);
 
               return (
                 <View key={item.id} style={[styles.card, SHADOWS.card]}>
@@ -139,6 +143,54 @@ export function FeedbackTab({ onDeleteFeedback }: FeedbackTabProps) {
 
                         <Text style={styles.separatorDot}>·</Text>
                         {renderRatingStars(item.rating)}
+
+                        {isPreReleaseCsm && (
+                          <View
+                            style={{
+                              backgroundColor: '#ECFDF5',
+                              borderWidth: 1,
+                              borderColor: '#A7F3D0',
+                              paddingHorizontal: 8,
+                              paddingVertical: 2,
+                              borderRadius: 999,
+                            }}
+                          >
+                            <Text
+                              style={{
+                                fontFamily: TYPOGRAPHY.fonts.primary,
+                                fontSize: 11,
+                                fontWeight: '700',
+                                color: '#047857',
+                              }}
+                            >
+                              Pre-Release CSM{csmRatings?.channel === 'WalkIn' ? ' (Walk-In)' : ''}
+                            </Text>
+                          </View>
+                        )}
+
+                        {typeof item.referenceNumber === 'string' && item.referenceNumber.length > 0 && (
+                          <View
+                            style={{
+                              backgroundColor: '#EFF6FF',
+                              borderWidth: 1,
+                              borderColor: '#BFDBFE',
+                              paddingHorizontal: 8,
+                              paddingVertical: 2,
+                              borderRadius: 999,
+                            }}
+                          >
+                            <Text
+                              style={{
+                                fontFamily: TYPOGRAPHY.fonts.primary,
+                                fontSize: 11,
+                                fontWeight: '700',
+                                color: '#1D4ED8',
+                              }}
+                            >
+                              Ref: {item.referenceNumber}
+                            </Text>
+                          </View>
+                        )}
 
                         <Text style={styles.separatorDot}>·</Text>
                         <View style={styles.badgePurple}>
@@ -198,6 +250,68 @@ export function FeedbackTab({ onDeleteFeedback }: FeedbackTabProps) {
                           {item.message || 'No comment provided.'}
                         </Text>
                       </View>
+
+                      {csmRatings !== null && (
+                        <View
+                          style={{
+                            marginTop: 10,
+                            padding: 12,
+                            borderRadius: RADIUS.button,
+                            backgroundColor: '#F8FAFC',
+                            borderWidth: 1,
+                            borderColor: '#E2E8F0',
+                            gap: 8,
+                          }}
+                        >
+                          <Text
+                            style={{
+                              fontFamily: TYPOGRAPHY.fonts.primary,
+                              fontSize: 11,
+                              fontWeight: '700',
+                              color: '#0F2C59',
+                              letterSpacing: 0.4,
+                            }}
+                          >
+                            ARTA CSM BREAKDOWN ({csmRatings.clientType} · CC1: {csmRatings.cc1} · CC2: {csmRatings.cc2} · CC3: {csmRatings.cc3})
+                          </Text>
+                          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                            {[
+                              { label: 'SQD0 Overall', score: csmRatings.sqd0 },
+                              { label: 'SQD1 Time', score: csmRatings.sqd1 },
+                              { label: 'SQD2 Steps', score: csmRatings.sqd2 },
+                              { label: 'SQD3 Ease', score: csmRatings.sqd3 },
+                              { label: 'SQD4 Info', score: csmRatings.sqd4 },
+                              { label: 'SQD5 Fees', score: csmRatings.sqd5 },
+                              { label: 'SQD6 Fairness', score: csmRatings.sqd6 },
+                              { label: 'SQD7 Staff', score: csmRatings.sqd7 },
+                              { label: 'SQD8 Outcome', score: csmRatings.sqd8 },
+                            ].map(({ label, score }) => (
+                              <View
+                                key={label}
+                                style={{
+                                  paddingHorizontal: 8,
+                                  paddingVertical: 4,
+                                  borderRadius: 6,
+                                  backgroundColor: '#FFFFFF',
+                                  borderWidth: 1,
+                                  borderColor: '#CBD5E1',
+                                }}
+                              >
+                                <Text
+                                  style={{
+                                    fontFamily: TYPOGRAPHY.fonts.primary,
+                                    fontSize: 11,
+                                    fontWeight: '600',
+                                    color: '#334155',
+                                  }}
+                                >
+                                  {label}: {String(score)}
+                                </Text>
+                              </View>
+                            ))}
+                          </View>
+                        </View>
+                      )}
                     </View>
                   )}
                 </View>

@@ -50,6 +50,7 @@ import { usePrinterCalibration } from '../../hooks/usePrinterCalibration';
 import { AccountableFormCalibrationCanvas } from '../calibration/AccountableFormCalibrationCanvas';
 import { CalibrationInspectorPanel } from '../calibration/CalibrationInspectorPanel';
 import { countModifiedFields } from '../../utils/calibrationGeometry';
+import { ClientFeedbackStatusBanner } from '../../features/walkInFeedback/components/ClientFeedbackStatusBanner';
 
 const AVAILABLE_PAPER_SIZES: readonly PaperSize[] = ['letter', 'a4', 'folio', 'legal'];
 
@@ -786,6 +787,18 @@ export function IssuedDocumentPrintModal({
               </TouchableOpacity>
             </View>
           </View>
+
+          {/* Pre-Release Client Satisfaction Measurement (CSM) Status Banner */}
+          <ClientFeedbackStatusBanner
+            visible={visible}
+            applicationId={app.id}
+            tenantId={resolveEffectiveTenantId(app.tenantId)}
+            referenceNumber={app.referenceNumber}
+            serviceName={app.serviceName || app.permitTitle || app.category}
+            applicantName={app.applicant}
+            applicantEmail={selectedApplicant?.email ?? app.applicantsList?.[0]?.email ?? app.companyDetails?.email}
+            defaultClientType={isBulkApp ? 'Business' : 'Citizen'}
+          />
 
           {/* Sub-Header Toolbar: Dedicated Mode & Target Options Bar */}
           <View

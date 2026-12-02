@@ -26,6 +26,8 @@ interface RegionalConfigTabProps {
   allowCrossFieldOfficeCashier?: boolean;
   allowCrossFieldOfficeAccountant?: boolean;
   onToggleCrossFieldOfficeAccess?: (role: 'cashier' | 'accountant', enabled: boolean) => Promise<void> | void;
+  requireFeedbackBeforeRelease?: boolean;
+  onToggleRequireFeedbackBeforeRelease?: (enabled: boolean) => Promise<void> | void;
   reportSignatories?: ReportSignatoriesDto;
   onSaveReportSignatories?: (signatories: ReportSignatoriesDto) => Promise<void> | void;
   onEditConfig: (config: RegionalConfigCard) => void;
@@ -54,6 +56,8 @@ export function RegionalConfigTab({
   allowCrossFieldOfficeCashier = false,
   allowCrossFieldOfficeAccountant = false,
   onToggleCrossFieldOfficeAccess,
+  requireFeedbackBeforeRelease = true,
+  onToggleRequireFeedbackBeforeRelease,
   reportSignatories,
   onSaveReportSignatories,
   onEditConfig,
@@ -76,6 +80,10 @@ export function RegionalConfigTab({
     allowCrossFieldOfficeAccountant === true
   );
   const [savingCrossAccessRole, setSavingCrossAccessRole] = useState<'cashier' | 'accountant' | null>(null);
+  const [isFeedbackGateEnabled, setIsFeedbackGateEnabled] = useState(
+    requireFeedbackBeforeRelease !== false
+  );
+  const [isSavingFeedbackGate, setIsSavingFeedbackGate] = useState(false);
 
   useEffect(() => {
     setIsEmailNotificationActive(enableInternalEmailNotifications !== false);
@@ -88,6 +96,23 @@ export function RegionalConfigTab({
   useEffect(() => {
     setIsCrossAccountantEnabled(allowCrossFieldOfficeAccountant === true);
   }, [allowCrossFieldOfficeAccountant]);
+
+  useEffect(() => {
+    setIsFeedbackGateEnabled(requireFeedbackBeforeRelease !== false);
+  }, [requireFeedbackBeforeRelease]);
+
+  const handleToggleFeedbackGate = async (nextValue: boolean) => {
+    if (isSavingFeedbackGate) return;
+    setIsSavingFeedbackGate(true);
+    setIsFeedbackGateEnabled(nextValue);
+    try {
+      if (onToggleRequireFeedbackBeforeRelease !== undefined) {
+        await onToggleRequireFeedbackBeforeRelease(nextValue);
+      }
+    } finally {
+      setIsSavingFeedbackGate(false);
+    }
+  };
 
   const handleToggleCrossAccess = async (role: 'cashier' | 'accountant', nextValue: boolean) => {
     if (savingCrossAccessRole !== null) return;
@@ -436,6 +461,104 @@ export function RegionalConfigTab({
                 </View>
               </Pressable>
             </View>
+          </View>
+
+          {/* 1c. Pre-Release NTC Client Satisfaction Measurement (CSM) Feedback Gate */}
+          <View
+            style={[
+              styles.notificationBanner,
+              {
+                backgroundColor: isDark ? colors.neutral[900] : colors.cardBg,
+                borderColor: colors.border,
+                flexDirection: isMobile ? 'column' : 'row',
+                alignItems: isMobile ? 'flex-start' : 'center',
+                justifyContent: 'space-between',
+                gap: SPACING[12],
+              },
+              SHADOWS.card,
+            ]}
+          >
+            <View style={[styles.bannerLeft, { flex: 1 }]}>
+              <View
+                style={[
+                  styles.bannerIconWrapper,
+                  {
+                    backgroundColor: isDark ? 'rgba(16, 185, 129, 0.14)' : '#ECFDF5',
+                  },
+                ]}
+              >
+                <Lucide name="clipboard" size={20} color="#059669" />
+              </View>
+              <View style={styles.bannerTextWrapper}>
+                <Text style={[styles.bannerTitle, { color: colors.text }]}>
+                  Pre-Release NTC Client Satisfaction Feedback (RA 11032 CSM)
+                </Text>
+                <Text style={[styles.bannerDescription, { color: colors.textMuted }]}>
+                  Require applicants to complete the official ARTA Harmonized Client Satisfaction Measurement (CSM) form after OR/payment before unlocking or releasing accountable forms (permits, licenses, certificates, and admission slips).
+                </Text>
+              </View>
+            </View>
+
+            <Pressable
+              onPress={() => {
+                void handleToggleFeedbackGate(!isFeedbackGateEnabled);
+              }}
+              disabled={isSavingFeedbackGate}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 10,
+                paddingHorizontal: 12,
+                paddingVertical: 7,
+                borderRadius: 12,
+                backgroundColor: isFeedbackGateEnabled
+                  ? (isDark ? 'rgba(16, 185, 129, 0.18)' : '#ECFDF5')
+                  : (isDark ? colors.neutral[900] : COLORS.neutral[100]),
+                borderWidth: 1,
+                borderColor: isFeedbackGateEnabled ? '#10B981' : colors.border,
+                opacity: isSavingFeedbackGate ? 0.6 : 1,
+              }}
+            >
+              <Text
+                style={[
+                  styles.statusText,
+                  {
+                    color: isFeedbackGateEnabled ? '#059669' : colors.textMuted,
+                  },
+                ]}
+              >
+                {isFeedbackGateEnabled ? 'REQUIRED' : 'OPTIONAL'}
+              </Text>
+              <View
+                style={{
+                  width: 48,
+                  height: 26,
+                  borderRadius: 13,
+                  padding: 3,
+                  backgroundColor: isFeedbackGateEnabled ? '#10B981' : '#CBD5E1',
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: isFeedbackGateEnabled ? 'flex-end' : 'flex-start',
+                }}
+              >
+                <View
+                  style={{
+                    width: 20,
+                    height: 20,
+                    borderRadius: 10,
+                    backgroundColor: COLORS.neutral.white,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <Lucide
+                    name={isFeedbackGateEnabled ? 'check' : 'x'}
+                    size={11}
+                    color={isFeedbackGateEnabled ? '#10B981' : COLORS.neutral[400]}
+                  />
+                </View>
+              </View>
+            </Pressable>
           </View>
 
           {/* 2. Grid of Regional Configuration Cards */}
