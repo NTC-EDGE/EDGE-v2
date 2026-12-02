@@ -121,16 +121,14 @@ public class SpecialCharacterHandlingTests
         var overlays = new List<FieldOverlay>
         {
             new TextFieldOverlay(
-                new FieldDefinition
-                {
-                    Name = "ApplicantName",
-                    X = 40,
-                    Y = 60,
-                    Width = 500,
-                    Height = 20,
-                    FontSize = 10,
-                    OverflowBehavior = OverflowBehavior.ShrinkToFit
-                },
+                new PdfField(
+                    Name: "ApplicantName",
+                    X: 40,
+                    Y: 60,
+                    Width: 500,
+                    Height: 20,
+                    FontSize: 10,
+                    OverflowBehavior: OverflowBehavior.Shrink),
                 testText)
         };
 
@@ -169,7 +167,8 @@ public class SpecialCharacterHandlingTests
         result.TotalRows.Should().Be(1);
         result.Rows.Should().HaveCount(1);
         var row = result.Rows[0];
-        row.Applicant.FirstName.Should().Be("Niño");
+        row.Applicant.Should().NotBeNull();
+        row.Applicant!.FirstName.Should().Be("Niño");
         row.Applicant.LastName.Should().Be("Peña");
         row.Applicant.Address.Should().Contain("#12 Gen. Luna St., \"Unit B\"");
         row.Applicant.Address.Should().Contain("Brgy. San Niño, Parañaque");
@@ -179,21 +178,25 @@ public class SpecialCharacterHandlingTests
     public void ContactNumberValidators_ShouldAcceptFormattedSeparators()
     {
         var submitValidator = new SubmitApplicationCommandValidator();
-        var cmd = new SubmitApplicationCommand(
-            TenantId: Guid.NewGuid(),
-            ServiceId: Guid.NewGuid(),
-            SubmissionMode: "Single",
-            Intent: "Regular",
-            IsDraft: false,
-            Applicants: new List<SubmitApplicantInput>
+        var cmd = new SubmitApplicationCommand
+        {
+            TenantId = Guid.NewGuid(),
+            ServiceId = Guid.NewGuid(),
+            SubmissionMode = "Single",
+            Intent = "Regular",
+            IsDraft = false,
+            Applicants = new List<ApplicantSubmissionDto>
             {
-                new(
-                    FirstName: "Niño",
-                    LastName: "Peña",
-                    Email: "nino.pena@example.com",
-                    ContactNumber: "+63 (917) 123-4567")
+                new()
+                {
+                    FirstName = "Niño",
+                    LastName = "Peña",
+                    Email = "nino.pena@example.com",
+                    ContactNumber = "+63 (917) 123-4567"
+                }
             },
-            ServiceVariantElementIds: new List<Guid> { Guid.NewGuid() });
+            ServiceVariantElementIds = new List<Guid> { Guid.NewGuid() }
+        };
 
         var submitResult = submitValidator.Validate(cmd);
         submitResult.Errors.Should().NotContain(e => e.PropertyName.Contains("ContactNumber"));
@@ -201,11 +204,28 @@ public class SpecialCharacterHandlingTests
         var updateValidator = new UpdateApplicantDetailCommandValidator();
         var updateCmd = new UpdateApplicantDetailCommand(
             Id: Guid.NewGuid(),
+            BarangayId: null,
+            Address: "#12 Gen. Luna St., Parañaque",
             FirstName: "Niño",
+            MiddleName: null,
             LastName: "Peña",
+            Suffix: null,
+            Nationality: "Filipino",
+            Sex: "Male",
+            Height: null,
+            Weight: null,
+            BirthDate: null,
             ContactNumber: "0917-123-4567",
+            ZipCode: null,
+            SchoolAttended: null,
+            CourseTaken: null,
+            YearGraduated: null,
+            ESignature: null,
             CompanyName: "Santos & Sons, Inc.",
-            CompanyContactNumber: "+63 918 765 4321");
+            CompanyRegistrationNumber: null,
+            CompanyContactNumber: "+63 918 765 4321",
+            CompanyEmail: null,
+            CompanyEntityType: null);
 
         var updateResult = updateValidator.Validate(updateCmd);
         updateResult.IsValid.Should().BeTrue();
