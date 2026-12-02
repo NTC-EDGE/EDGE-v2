@@ -102,6 +102,12 @@ export interface GeneralApplicantData {
   notes: string;
   selectedVariantId?: string;
   selectedVariantName?: string;
+  secondaryServiceVariantId?: string;
+  secondaryServiceVariantName?: string;
+  includeModification?: boolean;
+  includeDuplicate?: boolean;
+  combinationModificationReason?: string;
+  combinationCircumstancesOfLoss?: string;
   selectedElementId?: string;
   selectedElementTitle?: string;
   element?: string;
@@ -145,6 +151,12 @@ export const initialGeneralApplicant = (id: number): GeneralApplicantData => ({
   birthYear: "",
   notes: "",
   selectedVariantId: "",
+  secondaryServiceVariantId: undefined,
+  secondaryServiceVariantName: undefined,
+  includeModification: false,
+  includeDuplicate: false,
+  combinationModificationReason: "",
+  combinationCircumstancesOfLoss: "",
   uploads: {},
   radioCertData: undefined,
   deviceRegData: undefined,

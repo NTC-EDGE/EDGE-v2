@@ -13,19 +13,18 @@ public static class Ntc102FlatPdfOverlayMapper
     {
         var items = new List<FieldOverlay>();
 
-        // 1. TYPE OF APPLICATION
-        var actionField = app.TypeOfApplication switch
-        {
-            TypeOfApplication.New => Ntc102Fields.TypeOfApplication.New,
-            TypeOfApplication.Renewal => Ntc102Fields.TypeOfApplication.Renewal,
-            TypeOfApplication.Modification => Ntc102Fields.TypeOfApplication.Modification,
-            _ => Ntc102Fields.TypeOfApplication.New
-        };
-        items.Add(new CheckboxFieldOverlay(actionField, true));
+        // 1. TYPE OF APPLICATION (supports NTC/ARTA combinations: e.g. Renewal + Modification + Duplicate)
+        if (app.IsNew)
+            items.Add(new CheckboxFieldOverlay(Ntc102Fields.TypeOfApplication.New, true));
+        if (app.IsRenewal)
+            items.Add(new CheckboxFieldOverlay(Ntc102Fields.TypeOfApplication.Renewal, true));
+        if (app.IsModification)
+            items.Add(new CheckboxFieldOverlay(Ntc102Fields.TypeOfApplication.Modification, true));
 
-        if (app.TypeOfApplication == TypeOfApplication.Modification && !string.IsNullOrWhiteSpace(app.ModificationReason))
+        var effectiveReason = BuildReasonWithDuplicateAnnotation(app.IsModification ? app.ModificationReason : null, app.IsDuplicate);
+        if (!string.IsNullOrWhiteSpace(effectiveReason))
         {
-            items.Add(new TextFieldOverlay(Ntc102Fields.TypeOfApplication.ModificationReason, app.ModificationReason));
+            items.Add(new TextFieldOverlay(Ntc102Fields.TypeOfApplication.ModificationReason, effectiveReason));
         }
 
         if (app.NoOfYears.HasValue)
@@ -172,5 +171,27 @@ public static class Ntc102FlatPdfOverlayMapper
             }
         }
         return items;
+    }
+
+    internal static string? BuildReasonWithDuplicateAnnotation(string? modificationReason, bool isDuplicate)
+    {
+        var trimmed = modificationReason?.Trim();
+        if (!isDuplicate)
+        {
+            return string.IsNullOrWhiteSpace(trimmed) ? null : trimmed;
+        }
+
+        const string duplicateNote = "WITH DUPLICATE REPLACEMENT (AFFIDAVIT OF LOSS)";
+        if (string.IsNullOrWhiteSpace(trimmed))
+        {
+            return duplicateNote;
+        }
+
+        if (trimmed.Contains("DUPLICATE", StringComparison.OrdinalIgnoreCase))
+        {
+            return trimmed;
+        }
+
+        return $"{trimmed} | {duplicateNote}";
     }
 }

@@ -7,6 +7,7 @@ using EDGE.Application.Services.Queries.GetServices;
 using EDGE.Application.Services.Queries.GetServiceById;
 using EDGE.Application.Services.Queries.GetServiceVariants;
 using EDGE.Application.Services.Queries.GetServiceContract;
+using EDGE.Application.Services.Queries.GetCombinationRequirements;
 using EDGE.Application.Services.Commands.CreateService;
 using EDGE.Application.Services.Commands.UpdateService;
 using EDGE.Application.Services.Commands.DeleteService;
@@ -97,6 +98,13 @@ public static class ServiceEndpoints
             .WithName("GetServiceFormLayout")
             .WithSummary("Get form builder layout for service")
             .WithDescription("Fetches dynamic sections, fields, and options configured in the form builder for a service.");
+
+        globalGroup.MapGet("/{id:guid}/combination-requirements", GetServiceCombinationRequirements)
+            .AllowAnonymous()
+            .WithName("GetServiceCombinationRequirements")
+            .WithSummary("Get merged requirements for an NTC/ARTA combination application")
+            .WithDescription("Returns deduplicated documentary requirements across primary + secondary variants, with Notarized Affidavit of Loss substitution when Duplicate is included.")
+            .Produces<ApiResponse<CombinationRequirementsResultDto>>(StatusCodes.Status200OK);
 
         return app;
     }
@@ -238,5 +246,28 @@ public static class ServiceEndpoints
     {
         var result = await mediator.Send(new GetFormByServiceIdQuery(id, variantId, formKey));
         return result.Succeeded ? Results.Ok(result) : Results.NotFound(result);
+    }
+
+    public static async Task<IResult> GetServiceCombinationRequirements(
+        Guid id,
+        Guid primaryVariantId,
+        IMediator mediator,
+        Guid? secondaryVariantId = null,
+        bool includeModification = false,
+        bool includeDuplicate = false,
+        Guid? tenantId = null,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await mediator.Send(
+            new GetCombinationRequirementsQuery(
+                ServiceId: id,
+                PrimaryVariantId: primaryVariantId,
+                SecondaryVariantId: secondaryVariantId,
+                IncludeModification: includeModification,
+                IncludeDuplicate: includeDuplicate,
+                TenantId: tenantId),
+            cancellationToken);
+
+        return result.Succeeded ? Results.Ok(result) : Results.BadRequest(result);
     }
 }

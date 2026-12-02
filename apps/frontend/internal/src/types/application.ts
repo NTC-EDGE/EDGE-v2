@@ -106,6 +106,12 @@ export interface ApplicantItem {
   serviceId?: string;
   serviceVariantId?: string;
   serviceVariantName?: string;
+  secondaryServiceVariantId?: string | null;
+  secondaryServiceVariantName?: string | null;
+  includeModification?: boolean;
+  includeDuplicate?: boolean;
+  combinationLabel?: string | null;
+  artaProcessingTier?: string | null;
   element?: string;
   elements?: string;
   applicationType?: string;
@@ -177,6 +183,12 @@ export interface ApplicationServiceItem {
   serviceCategory?: string;
   serviceVariantId?: string;
   serviceVariantName?: string;
+  secondaryServiceVariantId?: string | null;
+  secondaryServiceVariantName?: string | null;
+  includeModification?: boolean;
+  includeDuplicate?: boolean;
+  combinationLabel?: string | null;
+  artaProcessingTier?: string | null;
   element?: string;
   elements?: string;
   applicationType?: string;
@@ -284,6 +296,12 @@ export interface ApplicationData {
   serviceCategory?: string;
   serviceVariantName?: string;
   serviceVariantType?: string;
+  secondaryServiceVariantId?: string | null;
+  secondaryServiceVariantName?: string | null;
+  includeModification?: boolean;
+  includeDuplicate?: boolean;
+  combinationLabel?: string | null;
+  artaProcessingTier?: string | null;
   element?: string;
   elements?: string;
   office?: string;

@@ -258,6 +258,7 @@ public static class ApplicationEndpoints
         group.MapGet("/{id:guid}/form/download", (
             Guid id,
             [FromQuery] Guid? applicantId,
+            [FromQuery] string? formCode,
             IApplicationFullRepository repository,
             IFormPrintingService printingService,
             HttpContext httpContext,
@@ -279,7 +280,8 @@ public static class ApplicationEndpoints
                 userRepository,
                 receiptRepository,
                 download: true,
-                cancellationToken))
+                formCode: formCode,
+                cancellationToken: cancellationToken))
             .RequireAuthorization()
             .RequireRateLimiting(EDGE.Api.Services.RateLimitPolicies.HeavyCompute)
             .WithName("DownloadApplicationForm")
@@ -1211,6 +1213,7 @@ public static class ApplicationEndpoints
         IUserRepository userRepository,
         IOfficialReceiptRepository? receiptRepository = null,
         [FromQuery] bool? download = null,
+        [FromQuery] string? formCode = null,
         CancellationToken cancellationToken = default)
     {
         var authUserId = currentUserService.UserId;
@@ -1381,10 +1384,10 @@ public static class ApplicationEndpoints
             };
         }
 
-        var (pdfBytes, rawFileName, formCode) = ApplicationFormPrintMapper.PrintApplicationForm(app, printingService, applicantId, printContext);
+        var (pdfBytes, rawFileName, resolvedFormCode) = ApplicationFormPrintMapper.PrintApplicationForm(app, printingService, applicantId, printContext, formCode);
         var safeFileName = SanitizePdfFileName(rawFileName);
 
-        httpContext.Response.Headers["X-Edge-Form-Code"] = formCode;
+        httpContext.Response.Headers["X-Edge-Form-Code"] = resolvedFormCode;
         httpContext.Response.Headers["X-Edge-Pdf-Engine"] = "iText7-Overlay";
 
         if (download == true)

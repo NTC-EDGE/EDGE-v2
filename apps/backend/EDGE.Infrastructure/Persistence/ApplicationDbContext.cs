@@ -433,6 +433,7 @@ public class ApplicationDbContext : DbContext, IUnitOfWork
             entity.HasIndex(e => e.UserId);
             entity.HasIndex(e => e.ServiceId);
             entity.HasIndex(e => e.ServiceVariantId);
+            entity.HasIndex(e => e.SecondaryServiceVariantId);
             entity.HasIndex(e => e.ApplicantDetailId);
             entity.HasIndex(e => e.CompanyDetailId);
             entity.HasOne(d => d.ApplicantDetail)
@@ -459,6 +460,10 @@ public class ApplicationDbContext : DbContext, IUnitOfWork
                   .WithMany()
                   .HasForeignKey(e => e.ServiceVariantId)
                   .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(e => e.SecondaryServiceVariant)
+                  .WithMany()
+                  .HasForeignKey(e => e.SecondaryServiceVariantId)
+                  .OnDelete(DeleteBehavior.SetNull);
         });
 
         modelBuilder.Entity<EDGE.Domain.Entities.Application>(entity =>

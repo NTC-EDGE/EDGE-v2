@@ -49,6 +49,9 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
   serviceCategory,
   serviceTitle,
   selectedVariantId,
+  secondaryVariantId,
+  includeModification = false,
+  includeDuplicate = false,
   variants = [],
   variantElements = [],
   selectedElementId,
@@ -91,6 +94,9 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
   }, [values, municipalities, selectedMunicipalityId]);
 
   const matchedVariant = variants.find((v) => String(v.id) === String(selectedVariantId));
+  const matchedSecondaryVariant = secondaryVariantId
+    ? variants.find((v) => String(v.id) === String(secondaryVariantId))
+    : undefined;
   const matchedElement = variantElements.find((e) => String(e.id) === String(selectedElementId));
 
   const varDesc = (matchedVariant?.description || matchedVariant?.name || matchedVariant?.type || "").toLowerCase();
@@ -108,7 +114,8 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
     selectedVariantId,
     variants,
     variantElements,
-    applicantType
+    applicantType,
+    includeModification
   );
 
   const isPermitService =
@@ -219,6 +226,12 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
       ? `${matchedVariant.description} (${matchedVariant.type})`
       : matchedVariant?.description || matchedVariant?.type);
 
+  const effectiveSecondaryVariantName =
+    matchedSecondaryVariant?.name ||
+    (matchedSecondaryVariant?.description && matchedSecondaryVariant?.type
+      ? `${matchedSecondaryVariant.description} (${matchedSecondaryVariant.type})`
+      : matchedSecondaryVariant?.description || matchedSecondaryVariant?.type);
+
   const evaluationContext: FormEvaluationContext = {
     serviceCategory,
     serviceTitle,
@@ -229,6 +242,12 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
     variantId: selectedVariantId,
     variantName: effectiveVariantName,
     variantDescription: matchedVariant?.description || effectiveVariantName,
+    secondaryVariantId,
+    secondaryVariantType: matchedSecondaryVariant?.type ? String(matchedSecondaryVariant.type) : (includeModification ? "Modification" : undefined),
+    secondaryVariantName: effectiveSecondaryVariantName,
+    secondaryVariantDescription: matchedSecondaryVariant?.description || effectiveSecondaryVariantName,
+    includeModification,
+    includeDuplicate,
     elementCodes: resolvedElementCodes,
     elementNames: resolvedElementNames,
     applicantType,

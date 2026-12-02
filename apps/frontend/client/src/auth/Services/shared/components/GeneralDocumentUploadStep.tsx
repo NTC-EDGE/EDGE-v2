@@ -212,6 +212,21 @@ export function GeneralDocumentUploadStep({
         </View>
       )}
 
+      {(Boolean(activeApplicant.includeModification && activeApplicant.secondaryServiceVariantId) ||
+        Boolean(activeApplicant.includeDuplicate)) && (
+        <View style={{ backgroundColor: "#EFF6FF", borderColor: "#93C5FD", borderWidth: 1, borderRadius: 10, padding: 14, gap: 4 }}>
+          <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 13, fontWeight: "700", color: "#1E40AF" }}>
+            Combined Application Document Checklist (ARTA Single Transaction)
+          </Text>
+          <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, color: "#1E3A8A", lineHeight: 18 }}>
+            Requirements across your combined actions have been automatically merged and deduplicated below.
+            {activeApplicant.includeDuplicate
+              ? " Because Duplicate Replacement is included, a Notarized Affidavit of Loss is required and substitutes for surrendering the previous original license/certificate."
+              : ""}
+          </Text>
+        </View>
+      )}
+
       <SharedDocumentUpload
         key={`doc-upload-applicant-${activeApplicant.id ?? currentApplicantIndex}`}
         requirements={reqList}

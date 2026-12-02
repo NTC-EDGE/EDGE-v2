@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect, useCallback } from "react";
 import { View, Text, ScrollView, Pressable, Platform, Linking } from "react-native";
-import { useTheme, COLORS, SPACING, Icon as Lucide, toast } from "@edge/ui";
+import { useTheme, COLORS, SPACING, TYPOGRAPHY, Icon as Lucide, toast } from "@edge/ui";
 import { applicationService, scheduleService, useAdminSchedules } from "@edge/api";
 import { ApplicationDetailsTabProps } from "./reviewTypes";
 import { InfoRow } from "./reviewComponents";
@@ -400,6 +400,55 @@ export function ApplicationDetailsTab({
     void Linking.openURL(url);
   }, [canonicalForm, app.referenceNumber, app.applicationNumber, app.id]);
 
+  const handleOpenCompanionDuplicateForm = useCallback(async (download: boolean) => {
+    const rawRef = app.referenceNumber || app.applicationNumber || app.id.slice(0, 8).toUpperCase();
+    const cleanRef = rawRef.replace(/[^a-zA-Z0-9_-]/g, "_");
+    try {
+      const [blob, err] = download
+        ? await applicationService.downloadApplicationFormPdf(app.id, undefined, "NTC_1_21")
+        : await applicationService.previewApplicationFormPdf(app.id, undefined, "NTC_1_21");
+
+      if (blob !== null && err === null && Platform.OS === "web" && typeof window !== "undefined") {
+        const blobUrl = window.URL.createObjectURL(blob);
+        if (download && typeof document !== "undefined") {
+          const link = document.createElement("a");
+          link.href = blobUrl;
+          link.download = `NTC_1_21_Companion_Duplicate_${cleanRef}.pdf`;
+          document.body.appendChild(link);
+          link.click();
+          document.body.removeChild(link);
+          setTimeout(() => window.URL.revokeObjectURL(blobUrl), 10000);
+          toast.success("Companion NTC 1-21 (Duplicate / Affidavit of Loss) downloaded.");
+          return;
+        }
+        const win = window.open(blobUrl, "_blank");
+        if (win !== null) {
+          win.focus();
+          return;
+        }
+      }
+      if (Platform.OS === "web") {
+        toast.error(typeof err === "string" && err.trim().length > 0 ? err : "Unable to load Companion NTC 1-21 PDF.");
+        return;
+      }
+    } catch {
+      if (Platform.OS === "web") {
+        toast.error("Unable to load Companion NTC 1-21 PDF.");
+        return;
+      }
+    }
+
+    const url = download
+      ? applicationService.getApplicationFormDownloadUrl(app.id, undefined, "NTC_1_21")
+      : applicationService.getApplicationFormPrintUrl(app.id, undefined, "NTC_1_21");
+    void Linking.openURL(url);
+  }, [app.id, app.referenceNumber, app.applicationNumber]);
+
+  const isCombinedTransaction =
+    Boolean(app.includeDuplicate) ||
+    Boolean(app.secondaryServiceVariantId) ||
+    Boolean(app.combinationLabel && app.combinationLabel.includes("+"));
+
   const isIndividual = (app.applicantType || "").toLowerCase() === "individual";
   const isCompanyApplication =
     !isIndividual &&
@@ -436,7 +485,11 @@ export function ApplicationDetailsTab({
           serviceName={app.serviceName || app.permitTitle || `${app.serviceCategory || app.category} Application`}
           category={app.serviceCategory || app.category}
           isExamService={isExamService}
-          variantLabel={effectiveVariant || app.serviceVariantName || "Standard"}
+          variantLabel={
+            isCombinedTransaction && app.combinationLabel
+              ? app.combinationLabel
+              : effectiveVariant || app.serviceVariantName || "Standard"
+          }
           applicationType={effectiveAppType ?? undefined}
           element={effectiveElements ?? undefined}
           scheduleSummaryText={scheduleSummaryText}
@@ -444,6 +497,38 @@ export function ApplicationDetailsTab({
           totalApplicants={app.applicantsList?.length || 1}
           isAssessmentOnly={app.isAssessmentOnly || app.intent === "AssessmentOnly"}
         />
+
+        {isCombinedTransaction && (
+          <View
+            style={{
+              marginTop: SPACING[10],
+              padding: SPACING[12],
+              borderRadius: 10,
+              borderWidth: 1,
+              borderColor: isDark ? "#065F46" : "#A7F3D0",
+              backgroundColor: isDark ? "rgba(16, 185, 129, 0.12)" : "#ECFDF5",
+              gap: 4,
+            }}
+          >
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 6 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                <Lucide name="layers" size={14} color={isDark ? "#34D399" : "#047857"} />
+                <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, fontWeight: "700", color: isDark ? "#6EE7B7" : "#065F46" }}>
+                  COMBINED NTC/ARTA FILING: {(app.combinationLabel || "Combined Application").toUpperCase()}
+                </Text>
+              </View>
+              {app.artaProcessingTier ? (
+                <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 11, fontWeight: "600", color: isDark ? "#93C5FD" : "#1D4ED8" }}>
+                  ARTA: {app.artaProcessingTier}
+                </Text>
+              ) : null}
+            </View>
+            <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 11.5, color: isDark ? "#A7F3D0" : "#047857" }}>
+              Unified single-transaction assessment with stacked component fees and consolidated single ₱30.00 DST.
+              {app.includeDuplicate ? " Duplicate replacement included — verify Notarized Affidavit of Loss." : ""}
+            </Text>
+          </View>
+        )}
       </View>
 
       <View style={styles.infoBlock}>
@@ -464,6 +549,60 @@ export function ApplicationDetailsTab({
         onPrintForm={(form) => void handlePrintFormAction(form)}
         onDownloadForm={() => void handleDownloadFormAction()}
       />
+
+      {Boolean(app.includeDuplicate) && (
+        <View
+          style={{
+            marginHorizontal: SPACING[16],
+            marginBottom: SPACING[12],
+            padding: SPACING[12],
+            borderRadius: 10,
+            borderWidth: 1,
+            borderColor: isDark ? colors.neutral[700] : "#BFDBFE",
+            backgroundColor: isDark ? colors.neutral[800] : "#EFF6FF",
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            gap: 8,
+          }}
+        >
+          <View style={{ flex: 1, minWidth: 180 }}>
+            <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, fontWeight: "700", color: isDark ? colors.neutral[100] : "#1E3A8A" }}>
+              Companion Form NTC 1-21 (Duplicate Replacement)
+            </Text>
+            <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 11, color: isDark ? colors.neutral[400] : "#1D4ED8" }}>
+              Supporting duplicate request sheet for COA / audit filing alongside the primary form.
+            </Text>
+          </View>
+          <View style={{ flexDirection: "row", gap: 6 }}>
+            <Pressable
+              onPress={() => void handleOpenCompanionDuplicateForm(false)}
+              style={[
+                styles.inspectBtn,
+                { backgroundColor: isDark ? colors.neutral[700] : COLORS.neutral.white, borderWidth: 1, borderColor: isDark ? colors.neutral[600] : "#93C5FD", paddingHorizontal: 10 },
+              ]}
+            >
+              <Lucide name="printer" size={12} color={isDark ? colors.brand[400] : "#1D4ED8"} />
+              <Text style={[styles.inspectBtnText, { color: isDark ? colors.brand[400] : "#1D4ED8", fontWeight: "600" }]}>
+                Print 1-21
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => void handleOpenCompanionDuplicateForm(true)}
+              style={[
+                styles.inspectBtn,
+                { backgroundColor: isDark ? colors.brand[600] : "#1D4ED8", paddingHorizontal: 10 },
+              ]}
+            >
+              <Lucide name="download" size={12} color={COLORS.neutral.white} />
+              <Text style={[styles.inspectBtnText, { color: COLORS.neutral.white, fontWeight: "600" }]}>
+                Download
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      )}
 
       {isCompanyApplication && (
         <CompanyDetailsSection

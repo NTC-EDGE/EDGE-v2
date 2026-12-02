@@ -1238,6 +1238,30 @@ export interface FormSubmissionSummaryDto {
   createdAt?: string;
 }
 
+export interface CombinationRequirementItemDto {
+  id: string;
+  requirementId: string;
+  serviceVariantRequirementId?: string | null;
+  serviceVariantId?: string | null;
+  serviceVariantType?: string | null;
+  sourceAction: string;
+  isRequired: boolean;
+  substitutedByAffidavitOfLoss: boolean;
+  substitutionNote?: string | null;
+  requirement: Requirement;
+}
+
+export interface CombinationRequirementsResultDto {
+  serviceId: string;
+  primaryVariantId: string;
+  secondaryVariantId?: string | null;
+  includeModification: boolean;
+  includeDuplicate: boolean;
+  combinationLabel?: string | null;
+  artaProcessingTier: string;
+  requirements: CombinationRequirementItemDto[];
+}
+
 export interface ApplicationServiceDto {
   id: string;
   applicantId?: string;
@@ -1246,6 +1270,12 @@ export interface ApplicationServiceDto {
   serviceCategory?: string;
   serviceVariantId?: string;
   serviceVariantName?: string;
+  secondaryServiceVariantId?: string | null;
+  secondaryServiceVariantName?: string | null;
+  includeModification?: boolean;
+  includeDuplicate?: boolean;
+  combinationLabel?: string | null;
+  artaProcessingTier?: string | null;
   applicationType?: string;
   element?: string;
   elements?: string;
@@ -1318,6 +1348,12 @@ export interface ApplicantDto {
   serviceId?: string;
   serviceVariantId?: string;
   serviceVariantName?: string;
+  secondaryServiceVariantId?: string | null;
+  secondaryServiceVariantName?: string | null;
+  includeModification?: boolean;
+  includeDuplicate?: boolean;
+  combinationLabel?: string | null;
+  artaProcessingTier?: string | null;
   element?: string;
   elements?: string;
   submissionId?: string;
@@ -1373,6 +1409,12 @@ export interface ApplicationDto {
   serviceVariantId?: string;
   serviceVariantName?: string;
   serviceVariantType?: string;
+  secondaryServiceVariantId?: string | null;
+  secondaryServiceVariantName?: string | null;
+  includeModification?: boolean;
+  includeDuplicate?: boolean;
+  combinationLabel?: string | null;
+  artaProcessingTier?: string | null;
   element?: string;
   elements?: string;
   officialReceiptNumber?: string;
@@ -1463,6 +1505,11 @@ export interface ApplicantSummaryDto {
   serviceId?: string;
   serviceVariantId?: string;
   serviceVariantName?: string;
+  secondaryServiceVariantId?: string | null;
+  secondaryServiceVariantName?: string | null;
+  includeModification?: boolean;
+  includeDuplicate?: boolean;
+  combinationLabel?: string | null;
   element?: string;
   elements?: string;
   submissionId?: string;
@@ -1500,6 +1547,12 @@ export interface ApplicationSummaryDto {
   serviceVariantId?: string;
   serviceVariantName?: string;
   serviceVariantType?: string;
+  secondaryServiceVariantId?: string | null;
+  secondaryServiceVariantName?: string | null;
+  includeModification?: boolean;
+  includeDuplicate?: boolean;
+  combinationLabel?: string | null;
+  artaProcessingTier?: string | null;
   element?: string;
   elements?: string;
   officialReceiptNumber?: string;
@@ -1567,6 +1620,12 @@ export interface ApplicationActivityDto {
   serviceName: string;
   serviceCategory?: string;
   serviceVariantName?: string;
+  secondaryServiceVariantId?: string | null;
+  secondaryServiceVariantName?: string | null;
+  includeModification?: boolean;
+  includeDuplicate?: boolean;
+  combinationLabel?: string | null;
+  artaProcessingTier?: string | null;
   element?: string;
   status: string;
   queueTab?: string;
@@ -1648,6 +1707,7 @@ export interface FeeCalculationResultDto {
   statutoryBasis?: string | null;
   extractedParameters?: Record<string, string> | null;
   advisories?: string[] | null;
+  combinationSummary?: string | null;
 }
 
 export interface CreateSoaRequest {

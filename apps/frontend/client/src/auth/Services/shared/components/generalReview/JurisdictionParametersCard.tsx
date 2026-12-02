@@ -3,6 +3,10 @@ import { View } from 'react-native';
 import { NTCService } from '../../../data/servicesData';
 import { GeneralApplicantData } from '../../hooks/useGeneralServiceWizard';
 import { SectionCard, SummaryRow } from '../../../../../shared/formPreview';
+import {
+  formatCombinationLabel,
+  resolveArtaProcessingTier,
+} from '../../helpers/combinationApplicationHelper';
 
 interface JurisdictionParametersCardProps {
   service: NTCService;
@@ -63,6 +67,36 @@ export function JurisdictionParametersCard({
       ? activeApplicant.examineeType
       : null;
 
+  const hasCombination =
+    Boolean(activeApplicant.includeModification && activeApplicant.secondaryServiceVariantId) ||
+    Boolean(activeApplicant.includeDuplicate);
+
+  const primaryTypeGuess = variantLabel.toLowerCase().includes('modification')
+    ? 'Modification'
+    : variantLabel.toLowerCase().includes('renewal')
+      ? 'Renewal'
+      : variantLabel;
+
+  const combinationDisplayLabel = hasCombination
+    ? formatCombinationLabel(
+        primaryTypeGuess,
+        Boolean(activeApplicant.includeModification),
+        Boolean(activeApplicant.includeDuplicate),
+        variantLabel
+      )
+    : null;
+
+  const artaTierLabel = hasCombination
+    ? resolveArtaProcessingTier(
+        service.category,
+        service.code,
+        service.title,
+        primaryTypeGuess,
+        Boolean(activeApplicant.includeModification),
+        Boolean(activeApplicant.includeDuplicate)
+      )
+    : null;
+
   return (
     <SectionCard icon="sliders" title="Application & Service Parameters" accentColor="#0F2C59">
       <View style={{ gap: 4 }}>
@@ -84,12 +118,15 @@ export function JurisdictionParametersCard({
         </View>
         <View style={{ flexDirection: 'row', gap: 8 }}>
           <View style={{ flex: 1 }}>
-            <SummaryRow label="Variant" value={variantLabel} />
+            <SummaryRow label="Variant" value={combinationDisplayLabel || variantLabel} />
           </View>
           <View style={{ flex: 1 }}>
             <SummaryRow label="Filing Mode" value={appModeLabel} />
           </View>
         </View>
+        {hasCombination && artaTierLabel ? (
+          <SummaryRow label="ARTA Processing Classification" value={artaTierLabel} />
+        ) : null}
         {effectiveExamineeType ? (
           <SummaryRow label="Examinee Classification" value={effectiveExamineeType} />
         ) : null}

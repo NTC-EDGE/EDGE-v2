@@ -121,7 +121,7 @@ public static class ApplicationFormPrintMapper
 
         if (allText.Contains("CERTIFIED TRUE COPY") || allText.Contains("DUPLICATE COPY") ||
             allText.Contains("COPY OF CERTIFICATES") || allText.Contains("COPY OF LICENSES") || allText.Contains("COPY OF PERMITS") ||
-            fieldValues.Any(f => MatchesKey(f, "circumstances", "noOfCopies", "targetCertificateNumber")))
+            (applicant?.IncludeDuplicate != true && fieldValues.Any(f => MatchesKey(f, "circumstances", "noOfCopies", "targetCertificateNumber"))))
             return "NTC_1_21";
 
         if (allText.Contains("TVRO") || allText.Contains("CATV") ||
@@ -192,10 +192,13 @@ public static class ApplicationFormPrintMapper
         EDGE.Domain.Entities.Application app,
         IFormPrintingService printingService,
         Guid? applicantId,
-        ApplicationFormPrintContext? context)
+        ApplicationFormPrintContext? context,
+        string? formCodeOverride = null)
     {
         var officialReceipts = context?.OfficialReceipts;
-        var formCode = ResolveCanonicalFormCode(app, applicantId);
+        var formCode = !string.IsNullOrWhiteSpace(formCodeOverride)
+            ? formCodeOverride.Trim().ToUpperInvariant().Replace("-", "_")
+            : ResolveCanonicalFormCode(app, applicantId);
         var rawRefCode = app.ApplicationNumber ?? app.ReferenceNumber ?? app.Id.ToString();
         var refCode = SanitizeFileToken(rawRefCode);
 
@@ -488,7 +491,9 @@ public static class ApplicationFormPrintMapper
             RevisionNo = "02",
             RevisionDate = new DateOnly(2023, 3, 31),
             TypeOfApplication = ResolveTypeOfApplication(variant, fields),
-            ModificationReason = FindFieldValue(fields, "modificationDueTo", "modification reason"),
+            IncludeModification = applicant?.IncludeModification == true || applicant?.SecondaryServiceVariantId != null,
+            IncludeDuplicate = applicant?.IncludeDuplicate == true,
+            ModificationReason = FindFieldValue(fields, "modificationDueTo", "modificationReason", "modification reason"),
             NoOfYears = ResolveNoOfYears(fields, app, applicant),
             TypeOfCertificate = certType,
             OtherCertificateDetails = otherDetails,
@@ -545,7 +550,9 @@ public static class ApplicationFormPrintMapper
             RevisionNo = "02",
             RevisionDate = new DateOnly(2023, 3, 31),
             TypeOfApplication = ResolveTypeOfApplication(variant, fields),
-            ModificationReason = FindFieldValue(fields, "modificationDueTo", "modification due to"),
+            IncludeModification = applicant?.IncludeModification == true || applicant?.SecondaryServiceVariantId != null,
+            IncludeDuplicate = applicant?.IncludeDuplicate == true,
+            ModificationReason = FindFieldValue(fields, "modificationDueTo", "modificationReason", "modification due to"),
             NoOfYears = ResolveNoOfYears(fields, app, applicant),
             TypeOfPermitLicenseCert = permitType,
             ClassOfStation = stationClass,
@@ -615,7 +622,9 @@ public static class ApplicationFormPrintMapper
             RevisionNo = "02",
             RevisionDate = new DateOnly(2023, 3, 31),
             TypeOfApplication = ResolveTypeOfApplication(variant, fields),
-            ModificationReason = FindFieldValue(fields, "modificationDueTo", "modification reason"),
+            IncludeModification = applicant?.IncludeModification == true || applicant?.SecondaryServiceVariantId != null,
+            IncludeDuplicate = applicant?.IncludeDuplicate == true,
+            ModificationReason = FindFieldValue(fields, "modificationDueTo", "modificationReason", "modification reason"),
             NoOfYears = ResolveNoOfYears(fields, app, applicant),
             TypeOfPermitLicenseCert = certType,
             VesselCategory = vesselCategory,
@@ -800,7 +809,9 @@ public static class ApplicationFormPrintMapper
             RevisionNo = "02",
             RevisionDate = new DateOnly(2023, 3, 31),
             TypeOfApplication = ResolveTypeOfApplication(variant, fields),
-            ModificationReason = FindFieldValue(fields, "modificationDueTo", "modification reason"),
+            IncludeModification = applicant?.IncludeModification == true || applicant?.SecondaryServiceVariantId != null,
+            IncludeDuplicate = applicant?.IncludeDuplicate == true,
+            ModificationReason = FindFieldValue(fields, "modificationDueTo", "modificationReason", "modification reason"),
             NoOfYears = ResolveNoOfYears(fields, app, applicant),
             Applicant = orgApplicant,
             Equipment = ExtractEquipmentList(app.Id, fields),
@@ -947,7 +958,9 @@ public static class ApplicationFormPrintMapper
             RevisionNo = "02",
             RevisionDate = new DateOnly(2023, 3, 31),
             TypeOfApplication = ResolveTypeOfApplication(variant, fields),
-            ModificationReason = FindFieldValue(fields, "modificationDueTo", "modification reason"),
+            IncludeModification = applicant?.IncludeModification == true || applicant?.SecondaryServiceVariantId != null,
+            IncludeDuplicate = applicant?.IncludeDuplicate == true,
+            ModificationReason = FindFieldValue(fields, "modificationDueTo", "modificationReason", "modification reason"),
             PermitCategory = cat,
             Applicant = orgApplicant,
             EntityTypeOther = orgApplicant.TypeOfEntity == EntityType.Other ? FindFieldValue(fields, "entityTypeOther", "otherEntityType", "entity type") : null,
@@ -1076,7 +1089,9 @@ public static class ApplicationFormPrintMapper
             RevisionNo = "02",
             RevisionDate = new DateOnly(2023, 3, 31),
             TypeOfApplication = ResolveTypeOfApplication(variant, fields),
-            ModificationReason = FindFieldValue(fields, "modificationDueTo", "modification reason"),
+            IncludeModification = applicant?.IncludeModification == true || applicant?.SecondaryServiceVariantId != null,
+            IncludeDuplicate = applicant?.IncludeDuplicate == true,
+            ModificationReason = FindFieldValue(fields, "modificationDueTo", "modificationReason", "modification reason"),
             RegistrationCategory = regCat,
             Applicant = orgApplicant,
             EntityTypeOther = orgApplicant.TypeOfEntity == EntityType.Other ? FindFieldValue(fields, "entityTypeOther", "otherEntityType", "entity type") : null,
@@ -1128,7 +1143,7 @@ public static class ApplicationFormPrintMapper
             RevisionNo = "02",
             RevisionDate = new DateOnly(2023, 3, 31),
             ApplicantPerson = person,
-            CircumstancesOfLossMutilation = FindFieldValue(fields, "circumstances", "circumstances relating to lost") ?? (variant?.Description ?? "Certified True Copy / Duplicate Request"),
+            CircumstancesOfLossMutilation = FindFieldValue(fields, "circumstancesOfLoss", "circumstances", "circumstances relating to lost") ?? (variant?.Description ?? "Certified True Copy / Duplicate Request"),
             PermitLicenseCertType = docType,
             PermitLicenseCertNo = docNo,
             PermitLicenseCertValidity = TryParseDateOnly(FindFieldValue(fields, "dateOfExpiry", "expiryDate")) ?? DateOnly.FromDateTime(app.CreatedAt.AddYears(1)),
@@ -1177,6 +1192,9 @@ public static class ApplicationFormPrintMapper
             RevisionNo = "02",
             RevisionDate = new DateOnly(2023, 3, 31),
             TypeOfApplication = ResolveTypeOfApplication(variant, fields),
+            IncludeModification = applicant?.IncludeModification == true || applicant?.SecondaryServiceVariantId != null,
+            IncludeDuplicate = applicant?.IncludeDuplicate == true,
+            ModificationReason = FindFieldValue(fields, "modificationDueTo", "modificationReason", "modification reason"),
             TypeOfLicenseCert = licType,
             ClassificationOfApplicant = classification,
             ClassificationOthersDetails = classOtherDetails,

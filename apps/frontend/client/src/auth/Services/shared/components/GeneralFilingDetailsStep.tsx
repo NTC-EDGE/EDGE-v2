@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo } from "react";
-import { View, Text, ActivityIndicator, TouchableOpacity, StyleSheet } from "react-native";
+import { View, Text, ActivityIndicator, TouchableOpacity, StyleSheet, TextInput } from "react-native";
 import { COLORS, TYPOGRAPHY, Icon } from "@edge/ui";
 import { NTCService } from "../../data/servicesData";
 import { GeneralApplicantData } from "../hooks/useGeneralServiceWizard";
@@ -235,6 +235,9 @@ export function GeneralFilingDetailsStep({
     }
 
     const matchedVariantItem = variants.find((v) => String(v.id) === String(activeApplicant.selectedVariantId));
+    const matchedSecondaryVariantItem = activeApplicant.secondaryServiceVariantId
+      ? variants.find((v) => String(v.id) === String(activeApplicant.secondaryServiceVariantId))
+      : undefined;
     const matchedElementItem = variantElements.find((e) => String(e.id) === String(activeApplicant.selectedElementId));
 
     const effectiveVariantName =
@@ -242,6 +245,12 @@ export function GeneralFilingDetailsStep({
       (matchedVariantItem?.description && matchedVariantItem?.type
         ? `${matchedVariantItem.description} (${matchedVariantItem.type})`
         : matchedVariantItem?.description || matchedVariantItem?.type);
+
+    const effectiveSecondaryVariantName =
+      matchedSecondaryVariantItem?.name ||
+      (matchedSecondaryVariantItem?.description && matchedSecondaryVariantItem?.type
+        ? `${matchedSecondaryVariantItem.description} (${matchedSecondaryVariantItem.type})`
+        : matchedSecondaryVariantItem?.description || matchedSecondaryVariantItem?.type || activeApplicant.secondaryServiceVariantName);
 
     const evaluationContext: FormEvaluationContext = {
       serviceCategory: service.category,
@@ -253,6 +262,16 @@ export function GeneralFilingDetailsStep({
       variantId: activeApplicant.selectedVariantId,
       variantName: effectiveVariantName,
       variantDescription: matchedVariantItem?.description || effectiveVariantName,
+      secondaryVariantId: activeApplicant.secondaryServiceVariantId,
+      secondaryVariantType: matchedSecondaryVariantItem?.type
+        ? String(matchedSecondaryVariantItem.type)
+        : activeApplicant.includeModification
+          ? "Modification"
+          : undefined,
+      secondaryVariantName: effectiveSecondaryVariantName,
+      secondaryVariantDescription: matchedSecondaryVariantItem?.description || effectiveSecondaryVariantName,
+      includeModification: Boolean(activeApplicant.includeModification),
+      includeDuplicate: Boolean(activeApplicant.includeDuplicate),
       elementCodes: matchedElementItem?.code
         ? [matchedElementItem.code]
         : variantElements
@@ -385,6 +404,10 @@ export function GeneralFilingDetailsStep({
   }, [
     effectiveForm,
     activeApplicant.selectedVariantId,
+    activeApplicant.secondaryServiceVariantId,
+    activeApplicant.secondaryServiceVariantName,
+    activeApplicant.includeModification,
+    activeApplicant.includeDuplicate,
     activeApplicant.selectedElementId,
     activeApplicant.applicantType,
     onRequiredFieldsChange,
@@ -585,6 +608,91 @@ export function GeneralFilingDetailsStep({
     );
   };
 
+  // Check whether the Form Builder schema already renders visible Modification Reason or Circumstances fields
+  // so we never duplicate Form Builder fields and only render a fallback when the form lacks them.
+  const { schemaHasVisibleModReason, schemaHasVisibleCircumstances } = useMemo(() => {
+    if (!effectiveForm?.sections) {
+      return { schemaHasVisibleModReason: false, schemaHasVisibleCircumstances: false };
+    }
+    const matchedVariantItem = variants.find((v) => String(v.id) === String(activeApplicant.selectedVariantId));
+    const matchedSecondaryVariantItem = activeApplicant.secondaryServiceVariantId
+      ? variants.find((v) => String(v.id) === String(activeApplicant.secondaryServiceVariantId))
+      : undefined;
+    const effectiveVariantName =
+      matchedVariantItem?.name ||
+      (matchedVariantItem?.description && matchedVariantItem?.type
+        ? `${matchedVariantItem.description} (${matchedVariantItem.type})`
+        : matchedVariantItem?.description || matchedVariantItem?.type);
+    const effectiveSecondaryName =
+      matchedSecondaryVariantItem?.name ||
+      matchedSecondaryVariantItem?.description ||
+      matchedSecondaryVariantItem?.type ||
+      activeApplicant.secondaryServiceVariantName;
+    const ctx: FormEvaluationContext = {
+      serviceCategory: service.category,
+      serviceTitle: service.title,
+      serviceName: effectiveForm.serviceName || service.title,
+      serviceCode: effectiveForm.serviceCode || service.code,
+      applicationType: matchedVariantItem?.type ? String(matchedVariantItem.type) : effectiveVariantName,
+      variantType: matchedVariantItem?.type ? String(matchedVariantItem.type) : undefined,
+      variantId: activeApplicant.selectedVariantId,
+      variantName: effectiveVariantName,
+      variantDescription: matchedVariantItem?.description || effectiveVariantName,
+      secondaryVariantId: activeApplicant.secondaryServiceVariantId,
+      secondaryVariantType: matchedSecondaryVariantItem?.type
+        ? String(matchedSecondaryVariantItem.type)
+        : activeApplicant.includeModification
+          ? "Modification"
+          : undefined,
+      secondaryVariantName: effectiveSecondaryName,
+      secondaryVariantDescription: matchedSecondaryVariantItem?.description || effectiveSecondaryName,
+      includeModification: Boolean(activeApplicant.includeModification),
+      includeDuplicate: Boolean(activeApplicant.includeDuplicate),
+      applicantType: activeApplicant.applicantType,
+      formValues: dynamicValuesRecord,
+    };
+
+    let hasMod = false;
+    let hasCirc = false;
+    for (const sec of effectiveForm.sections) {
+      if (!isSectionVisibleForRole(sec, ctx, "client") || !evaluateVisibilityCondition(sec.visibilityCondition, ctx)) {
+        continue;
+      }
+      for (const rawField of sec.fields || []) {
+        const policy = resolveEffectiveFieldPolicy(rawField, sec, ctx, "client");
+        if (!policy.visible) continue;
+        const fid = (rawField.fieldId || rawField.id || "").toLowerCase();
+        const lbl = (rawField.label || "").toLowerCase();
+        if (fid.includes("modification") || lbl.includes("modification due") || lbl.includes("reason for modification") || lbl.includes("modification reason")) {
+          hasMod = true;
+        }
+        if (fid.includes("circumstance") || lbl.includes("circumstances")) {
+          hasCirc = true;
+        }
+      }
+    }
+    return { schemaHasVisibleModReason: hasMod, schemaHasVisibleCircumstances: hasCirc };
+  }, [
+    effectiveForm,
+    variants,
+    activeApplicant.selectedVariantId,
+    activeApplicant.secondaryServiceVariantId,
+    activeApplicant.secondaryServiceVariantName,
+    activeApplicant.includeModification,
+    activeApplicant.includeDuplicate,
+    activeApplicant.applicantType,
+    service.category,
+    service.title,
+    service.code,
+    dynamicValuesRecord,
+  ]);
+
+  const showFallbackModReason =
+    Boolean(activeApplicant.includeModification && activeApplicant.secondaryServiceVariantId) &&
+    !schemaHasVisibleModReason;
+  const showFallbackCircumstances =
+    Boolean(activeApplicant.includeDuplicate) && !schemaHasVisibleCircumstances;
+
   return (
     <View style={styles.container}>
       {renderBulkCohortBanner()}
@@ -626,6 +734,9 @@ export function GeneralFilingDetailsStep({
           serviceCategory={service.category}
           serviceTitle={service.title}
           selectedVariantId={activeApplicant.selectedVariantId}
+          secondaryVariantId={activeApplicant.secondaryServiceVariantId}
+          includeModification={Boolean(activeApplicant.includeModification)}
+          includeDuplicate={Boolean(activeApplicant.includeDuplicate)}
           selectedElementId={activeApplicant.selectedElementId}
           variants={variants}
           variantElements={variantElements}
@@ -634,6 +745,97 @@ export function GeneralFilingDetailsStep({
           isBulk={isBulk}
         />
       ) : null}
+
+      {/* 2b. Combined Application Fallback Particulars (only rendered if not already defined by the Form Builder schema) */}
+      {(showFallbackModReason || showFallbackCircumstances) && (
+        <View style={styles.signatureCard}>
+          <View style={styles.signatureHeaderRow}>
+            <View style={styles.iconCircle}>
+              <Icon name="layers" size={14} color={COLORS.brand[700]} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.signatureHeading}>Combined Application Particulars</Text>
+              <Text style={styles.signatureSubtext}>
+                Provide additional particulars for your combined request(s) so they appear accurately on your official NTC application form(s).
+              </Text>
+            </View>
+          </View>
+
+          {showFallbackModReason && (
+            <View style={{ gap: 6 }}>
+              <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 13, fontWeight: "600", color: COLORS.neutral[800] }}>
+                Modification Reason / Particulars
+              </Text>
+              <TextInput
+                value={
+                  activeApplicant.combinationModificationReason ||
+                  dynamicValuesRecord["modificationdueto"] ||
+                  dynamicValuesRecord["modificationreason"] ||
+                  ""
+                }
+                onChangeText={(text) => {
+                  updateActiveApplicant({ combinationModificationReason: text });
+                  handleDynamicFieldChange("modificationDueTo", "Modification Reason", text);
+                }}
+                placeholder="e.g., Change of address, update of radio equipment/serial number, or change of name"
+                placeholderTextColor={COLORS.neutral[400]}
+                multiline
+                numberOfLines={2}
+                style={{
+                  borderWidth: 1,
+                  borderColor: COLORS.neutral[300],
+                  borderRadius: 8,
+                  paddingHorizontal: 12,
+                  paddingVertical: 10,
+                  fontFamily: TYPOGRAPHY.fonts.primary,
+                  fontSize: 13,
+                  color: COLORS.neutral[900],
+                  backgroundColor: COLORS.neutral.white,
+                  minHeight: 64,
+                  textAlignVertical: "top",
+                }}
+              />
+            </View>
+          )}
+
+          {showFallbackCircumstances && (
+            <View style={{ gap: 6 }}>
+              <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 13, fontWeight: "600", color: COLORS.neutral[800] }}>
+                Circumstances of Loss or Mutilation (for Affidavit of Loss &amp; Companion NTC 1-21)
+              </Text>
+              <TextInput
+                value={
+                  activeApplicant.combinationCircumstancesOfLoss ||
+                  dynamicValuesRecord["circumstancesofloss"] ||
+                  dynamicValuesRecord["circumstances"] ||
+                  ""
+                }
+                onChangeText={(text) => {
+                  updateActiveApplicant({ combinationCircumstancesOfLoss: text });
+                  handleDynamicFieldChange("circumstancesOfLoss", "Circumstances of Loss or Mutilation", text);
+                }}
+                placeholder="Briefly explain how the previous certificate/license/permit was lost, damaged, or mutilated"
+                placeholderTextColor={COLORS.neutral[400]}
+                multiline
+                numberOfLines={2}
+                style={{
+                  borderWidth: 1,
+                  borderColor: COLORS.neutral[300],
+                  borderRadius: 8,
+                  paddingHorizontal: 12,
+                  paddingVertical: 10,
+                  fontFamily: TYPOGRAPHY.fonts.primary,
+                  fontSize: 13,
+                  color: COLORS.neutral[900],
+                  backgroundColor: COLORS.neutral.white,
+                  minHeight: 64,
+                  textAlignVertical: "top",
+                }}
+              />
+            </View>
+          )}
+        </View>
+      )}
 
       {/* 3. Acknowledgement & Digital Signature (Standardized at the end of the form) */}
       <View style={styles.signatureCard}>

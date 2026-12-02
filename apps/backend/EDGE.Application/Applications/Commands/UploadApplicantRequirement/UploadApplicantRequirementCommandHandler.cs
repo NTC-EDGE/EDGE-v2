@@ -171,16 +171,37 @@ public class UploadApplicantRequirementCommandHandler
 
         if (serviceId.HasValue && serviceId.Value != Guid.Empty)
         {
-            // Query rules scoped to this applicant's service & variant
+            // Query rules scoped to this applicant's primary service & variant
             var validRules = await _requirementRepository.GetServiceVariantRequirementsAsync(
                 serviceId.Value,
                 variantId,
                 cancellationToken);
 
+            // Include secondary combination variant requirements (e.g., Renewal + Modification)
+            var secondaryVariantId = applicant?.SecondaryServiceVariantId;
+            if (secondaryVariantId.HasValue && secondaryVariantId.Value != Guid.Empty && secondaryVariantId != variantId)
+            {
+                var secondaryRules = await _requirementRepository.GetServiceVariantRequirementsAsync(
+                    serviceId.Value,
+                    secondaryVariantId,
+                    cancellationToken);
+                if (secondaryRules.Any())
+                {
+                    validRules = validRules.Concat(secondaryRules).ToList();
+                }
+            }
+
+            // Allow Notarized Affidavit of Loss when applicant includes a Duplicate replacement modifier
+            var isPermittedDuplicateAffidavit =
+                applicant?.IncludeDuplicate == true
+                && !string.IsNullOrWhiteSpace(reqMaster.Name)
+                && reqMaster.Name.Contains("Affidavit", StringComparison.OrdinalIgnoreCase);
+
             // If rules are configured for this variant, enforce them strictly.
             // If no rules exist yet, remain permissive (graceful degradation).
-            if (validRules.Any() &&
-                !validRules.Any(r => r.RequirementId == resolvedRequirementId))
+            if (validRules.Any()
+                && !isPermittedDuplicateAffidavit
+                && !validRules.Any(r => r.RequirementId == resolvedRequirementId))
             {
                 return ApiResponse<Guid>.Fail(
                     $"Requirement '{reqMaster.Name}' is not permitted for this applicant's service variant.");

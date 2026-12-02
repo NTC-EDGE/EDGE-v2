@@ -454,6 +454,40 @@ export function ActivityCard({
                 </Text>
               </View>
 
+              {(Boolean(application.includeDuplicate) ||
+                Boolean(application.secondaryServiceVariantId) ||
+                Boolean(application.combinationLabel && application.combinationLabel.includes('+'))) && (
+                <>
+                  <Text style={[styles.dotSeparator, { color: textMuted }]}>•</Text>
+                  <View
+                    style={[
+                      styles.modePill,
+                      {
+                        backgroundColor: isDark ? 'rgba(16, 185, 129, 0.2)' : '#ECFDF5',
+                        borderColor: isDark ? '#059669' : '#A7F3D0',
+                      },
+                    ]}
+                  >
+                    <Lucide
+                      name="layers"
+                      size={10}
+                      color={isDark ? '#34D399' : '#047857'}
+                    />
+                    <Text
+                      style={[
+                        styles.modePillText,
+                        {
+                          color: isDark ? '#34D399' : '#047857',
+                        },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {(application.combinationLabel || 'COMBINED').toUpperCase()}
+                    </Text>
+                  </View>
+                </>
+              )}
+
               {(application.isAssessmentOnly || application.intent === 'AssessmentOnly') && (
                 <>
                   <Text style={[styles.dotSeparator, { color: textMuted }]}>•</Text>

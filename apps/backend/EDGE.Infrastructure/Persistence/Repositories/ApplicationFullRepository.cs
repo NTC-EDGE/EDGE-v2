@@ -89,6 +89,10 @@ public class ApplicationFullRepository : IApplicationFullRepository
                         .ThenInclude(sv => sv!.ServiceVariantElements)
             .Include(a => a.ApplicationApplicants)
                 .ThenInclude(aa => aa.Applicant)
+                    .ThenInclude(app => app!.SecondaryServiceVariant)
+                        .ThenInclude(sv => sv!.ServiceVariantElements)
+            .Include(a => a.ApplicationApplicants)
+                .ThenInclude(aa => aa.Applicant)
                     .ThenInclude(app => app!.FormSubmission)
                         .ThenInclude(fs => fs!.FieldValues)
                             .ThenInclude(fv => fv!.Field)
@@ -160,6 +164,9 @@ public class ApplicationFullRepository : IApplicationFullRepository
             .Include(a => a.ApplicationApplicants)
                 .ThenInclude(aa => aa.Applicant)
                     .ThenInclude(app => app!.ServiceVariant)
+            .Include(a => a.ApplicationApplicants)
+                .ThenInclude(aa => aa.Applicant)
+                    .ThenInclude(app => app!.SecondaryServiceVariant)
             .Include(a => a.FormSubmissions)
                 .ThenInclude(fs => fs.FieldValues)
                     .ThenInclude(fv => fv.Field)
@@ -349,6 +356,10 @@ public class ApplicationFullRepository : IApplicationFullRepository
                 ServiceVariantId = app.ApplicationApplicants.Select(aa => aa.Applicant != null ? aa.Applicant.ServiceVariantId : null).FirstOrDefault(),
                 ServiceVariantName = app.ApplicationApplicants.Select(aa => aa.Applicant != null && aa.Applicant.ServiceVariant != null ? (aa.Applicant.ServiceVariant.Description ?? aa.Applicant.ServiceVariant.Type.ToString()) : null).FirstOrDefault(),
                 ServiceVariantType = app.ApplicationApplicants.Select(aa => aa.Applicant != null && aa.Applicant.ServiceVariant != null && aa.Applicant.ServiceVariant.Type != ServiceVariantType.NA ? (aa.Applicant.ServiceVariant.Type == ServiceVariantType.FirstTaker ? "First Taker" : aa.Applicant.ServiceVariant.Type.ToString()) : null).FirstOrDefault(),
+                SecondaryServiceVariantId = app.ApplicationApplicants.Select(aa => aa.Applicant != null ? aa.Applicant.SecondaryServiceVariantId : null).FirstOrDefault(),
+                SecondaryServiceVariantName = app.ApplicationApplicants.Select(aa => aa.Applicant != null && aa.Applicant.SecondaryServiceVariant != null ? (aa.Applicant.SecondaryServiceVariant.Description ?? aa.Applicant.SecondaryServiceVariant.Type.ToString()) : null).FirstOrDefault(),
+                IncludeModification = app.ApplicationApplicants.Select(aa => aa.Applicant != null && aa.Applicant.IncludeModification).FirstOrDefault(),
+                IncludeDuplicate = app.ApplicationApplicants.Select(aa => aa.Applicant != null && aa.Applicant.IncludeDuplicate).FirstOrDefault(),
                 Element = app.FormSubmissions
                     .SelectMany(fs => fs.FieldValues)
                     .Where(fv => fv.FieldId == elementFieldGuid || fv.FieldId == stationClassGuid1 || fv.FieldId == stationClassGuid2)
@@ -453,6 +464,10 @@ public class ApplicationFullRepository : IApplicationFullRepository
                     ServiceName = aa.Applicant != null && aa.Applicant.Service != null ? aa.Applicant.Service.Name : null,
                     ServiceVariantId = aa.Applicant != null ? aa.Applicant.ServiceVariantId : null,
                     ServiceVariantName = aa.Applicant != null && aa.Applicant.ServiceVariant != null ? (aa.Applicant.ServiceVariant.Description ?? aa.Applicant.ServiceVariant.Type.ToString()) : null,
+                    SecondaryServiceVariantId = aa.Applicant != null ? aa.Applicant.SecondaryServiceVariantId : null,
+                    SecondaryServiceVariantName = aa.Applicant != null && aa.Applicant.SecondaryServiceVariant != null ? (aa.Applicant.SecondaryServiceVariant.Description ?? aa.Applicant.SecondaryServiceVariant.Type.ToString()) : null,
+                    IncludeModification = aa.Applicant != null && aa.Applicant.IncludeModification,
+                    IncludeDuplicate = aa.Applicant != null && aa.Applicant.IncludeDuplicate,
                     ApplicationType = aa.Applicant != null && aa.Applicant.ServiceVariant != null && aa.Applicant.ServiceVariant.Type != ServiceVariantType.NA ? (aa.Applicant.ServiceVariant.Type == ServiceVariantType.FirstTaker ? "First Taker" : aa.Applicant.ServiceVariant.Type.ToString()) : null,
                     Element = (aa.Applicant != null && aa.Applicant.FormSubmission != null && aa.Applicant.FormSubmission.FieldValues != null)
                         ? aa.Applicant.FormSubmission.FieldValues
@@ -805,6 +820,10 @@ public class ApplicationFullRepository : IApplicationFullRepository
                     ServiceVariantId = app.ApplicationApplicants.Select(aa => aa.Applicant != null ? aa.Applicant.ServiceVariantId : null).FirstOrDefault(),
                     ServiceVariantName = app.ApplicationApplicants.Select(aa => aa.Applicant != null && aa.Applicant.ServiceVariant != null ? (aa.Applicant.ServiceVariant.Description ?? aa.Applicant.ServiceVariant.Type.ToString()) : null).FirstOrDefault(),
                     ServiceVariantType = app.ApplicationApplicants.Select(aa => aa.Applicant != null && aa.Applicant.ServiceVariant != null && aa.Applicant.ServiceVariant.Type != ServiceVariantType.NA ? (aa.Applicant.ServiceVariant.Type == ServiceVariantType.FirstTaker ? "First Taker" : aa.Applicant.ServiceVariant.Type.ToString()) : null).FirstOrDefault(),
+                    SecondaryServiceVariantId = app.ApplicationApplicants.Select(aa => aa.Applicant != null ? aa.Applicant.SecondaryServiceVariantId : null).FirstOrDefault(),
+                    SecondaryServiceVariantName = app.ApplicationApplicants.Select(aa => aa.Applicant != null && aa.Applicant.SecondaryServiceVariant != null ? (aa.Applicant.SecondaryServiceVariant.Description ?? aa.Applicant.SecondaryServiceVariant.Type.ToString()) : null).FirstOrDefault(),
+                    IncludeModification = app.ApplicationApplicants.Select(aa => aa.Applicant != null && aa.Applicant.IncludeModification).FirstOrDefault(),
+                    IncludeDuplicate = app.ApplicationApplicants.Select(aa => aa.Applicant != null && aa.Applicant.IncludeDuplicate).FirstOrDefault(),
                     Element = app.FormSubmissions
                         .SelectMany(fs => fs.FieldValues)
                         .Where(fv => fv.FieldId == elementFieldGuid || fv.FieldId == stationClassGuid1 || fv.FieldId == stationClassGuid2)
@@ -946,6 +965,10 @@ public class ApplicationFullRepository : IApplicationFullRepository
                         ServiceName = aa.Applicant != null && aa.Applicant.Service != null ? aa.Applicant.Service.Name : null,
                         ServiceVariantId = aa.Applicant != null ? aa.Applicant.ServiceVariantId : null,
                         ServiceVariantName = aa.Applicant != null && aa.Applicant.ServiceVariant != null ? (aa.Applicant.ServiceVariant.Description ?? aa.Applicant.ServiceVariant.Type.ToString()) : null,
+                        SecondaryServiceVariantId = aa.Applicant != null ? aa.Applicant.SecondaryServiceVariantId : null,
+                        SecondaryServiceVariantName = aa.Applicant != null && aa.Applicant.SecondaryServiceVariant != null ? (aa.Applicant.SecondaryServiceVariant.Description ?? aa.Applicant.SecondaryServiceVariant.Type.ToString()) : null,
+                        IncludeModification = aa.Applicant != null && aa.Applicant.IncludeModification,
+                        IncludeDuplicate = aa.Applicant != null && aa.Applicant.IncludeDuplicate,
                         ApplicationType = aa.Applicant != null && aa.Applicant.ServiceVariant != null && aa.Applicant.ServiceVariant.Type != ServiceVariantType.NA ? (aa.Applicant.ServiceVariant.Type == ServiceVariantType.FirstTaker ? "First Taker" : aa.Applicant.ServiceVariant.Type.ToString()) : null,
                         Element = (aa.Applicant != null && aa.Applicant.FormSubmission != null && aa.Applicant.FormSubmission.FieldValues != null)
                             ? aa.Applicant.FormSubmission.FieldValues
@@ -1322,8 +1345,15 @@ public class ApplicationFullRepository : IApplicationFullRepository
                     LastName = (aa.Applicant != null && aa.Applicant.ApplicantDetail != null) ? aa.Applicant.ApplicantDetail.LastName : null,
                     CompanyName = (aa.Applicant != null && aa.Applicant.CompanyDetail != null) ? aa.Applicant.CompanyDetail.Name : null,
                     ServiceName = (aa.Applicant != null && aa.Applicant.Service != null) ? aa.Applicant.Service.Name : null,
+                    ServiceCode = (aa.Applicant != null && aa.Applicant.Service != null) ? aa.Applicant.Service.Code : null,
                     ServiceCategory = (aa.Applicant != null && aa.Applicant.Service != null && aa.Applicant.Service.ServiceCategory != null) ? aa.Applicant.Service.ServiceCategory.Name : null,
+                    ServiceCategoryType = (aa.Applicant != null && aa.Applicant.Service != null && aa.Applicant.Service.ServiceCategory != null) ? (ServiceCategoryType?)aa.Applicant.Service.ServiceCategory.Type : null,
                     ServiceVariantName = (aa.Applicant != null && aa.Applicant.ServiceVariant != null) ? (aa.Applicant.ServiceVariant.Description ?? aa.Applicant.ServiceVariant.Type.ToString()) : null,
+                    ServiceVariantType = (aa.Applicant != null && aa.Applicant.ServiceVariant != null) ? (ServiceVariantType?)aa.Applicant.ServiceVariant.Type : null,
+                    SecondaryServiceVariantId = aa.Applicant != null ? aa.Applicant.SecondaryServiceVariantId : null,
+                    SecondaryServiceVariantName = (aa.Applicant != null && aa.Applicant.SecondaryServiceVariant != null) ? (aa.Applicant.SecondaryServiceVariant.Description ?? aa.Applicant.SecondaryServiceVariant.Type.ToString()) : null,
+                    IncludeModification = aa.Applicant != null && aa.Applicant.IncludeModification,
+                    IncludeDuplicate = aa.Applicant != null && aa.Applicant.IncludeDuplicate,
                     Element = (aa.Applicant != null && aa.Applicant.FormSubmission != null && aa.Applicant.FormSubmission.FieldValues != null)
                         ? aa.Applicant.FormSubmission.FieldValues
                             .Where(fv => fv != null && (fv.FieldId == elementFieldGuid || fv.FieldId == stationClassGuid1 || fv.FieldId == stationClassGuid2))
@@ -1511,6 +1541,22 @@ public class ApplicationFullRepository : IApplicationFullRepository
                 ServiceName = serviceName,
                 ServiceCategory = string.IsNullOrWhiteSpace(x.PrimaryApplicant?.ServiceCategory) ? null : x.PrimaryApplicant.ServiceCategory.Trim(),
                 ServiceVariantName = string.IsNullOrWhiteSpace(x.PrimaryApplicant?.ServiceVariantName) ? null : x.PrimaryApplicant.ServiceVariantName.Trim(),
+                SecondaryServiceVariantId = x.PrimaryApplicant?.SecondaryServiceVariantId,
+                SecondaryServiceVariantName = string.IsNullOrWhiteSpace(x.PrimaryApplicant?.SecondaryServiceVariantName) ? null : x.PrimaryApplicant.SecondaryServiceVariantName.Trim(),
+                IncludeModification = x.PrimaryApplicant?.IncludeModification ?? false,
+                IncludeDuplicate = x.PrimaryApplicant?.IncludeDuplicate ?? false,
+                CombinationLabel = CombinationApplicationPolicyHelper.FormatCombinationLabel(
+                    x.PrimaryApplicant?.ServiceVariantType,
+                    x.PrimaryApplicant?.IncludeModification ?? false,
+                    x.PrimaryApplicant?.IncludeDuplicate ?? false,
+                    x.PrimaryApplicant?.ServiceVariantName),
+                ArtaProcessingTier = CombinationApplicationPolicyHelper.ResolveArtaProcessingTier(
+                    x.PrimaryApplicant?.ServiceCategoryType,
+                    x.PrimaryApplicant?.ServiceCode,
+                    x.PrimaryApplicant?.ServiceName,
+                    x.PrimaryApplicant?.ServiceVariantType,
+                    x.PrimaryApplicant?.IncludeModification ?? false,
+                    x.PrimaryApplicant?.IncludeDuplicate ?? false),
                 Element = string.IsNullOrWhiteSpace(element) ? null : element.Trim(),
                 Status = x.Status.ToString(),
                 QueueTab = queueTabResult,
@@ -1622,6 +1668,9 @@ public class ApplicationFullRepository : IApplicationFullRepository
                     EvaluationRemarks = aa.Applicant != null ? aa.Applicant.EvaluationRemarks : null,
                     ServiceId = aa.Applicant != null ? aa.Applicant.ServiceId : null,
                     ServiceVariantId = aa.Applicant != null ? aa.Applicant.ServiceVariantId : null,
+                    SecondaryServiceVariantId = aa.Applicant != null ? aa.Applicant.SecondaryServiceVariantId : null,
+                    IncludeModification = aa.Applicant != null && aa.Applicant.IncludeModification,
+                    IncludeDuplicate = aa.Applicant != null && aa.Applicant.IncludeDuplicate,
                     SubmissionId = aa.Applicant != null
                         ? (aa.Applicant.FormSubmission != null
                             ? (Guid?)aa.Applicant.FormSubmission.Id
@@ -2118,6 +2167,9 @@ public class ApplicationFullRepository : IApplicationFullRepository
             .Include(a => a.ApplicationApplicants)
                 .ThenInclude(aa => aa.Applicant)
                     .ThenInclude(app => app!.ServiceVariant)
+            .Include(a => a.ApplicationApplicants)
+                .ThenInclude(aa => aa.Applicant)
+                    .ThenInclude(app => app!.SecondaryServiceVariant)
             .Include(a => a.FormSubmissions)
                 .ThenInclude(fs => fs.FieldValues)
                     .ThenInclude(fv => fv.Field)
@@ -2416,5 +2468,37 @@ public class ApplicationFullRepository : IApplicationFullRepository
                 _ => null
             }
             : null;
+
+        var parsedPrimaryVariantType = Enum.TryParse<ServiceVariantType>(item.ServiceVariantType?.Replace(" ", string.Empty), true, out var parsedVariant)
+            ? (ServiceVariantType?)parsedVariant
+            : null;
+        var parsedCategoryType = Enum.TryParse<ServiceCategoryType>(item.ServiceCategory?.Replace(" ", string.Empty).Replace("&", "And"), true, out var parsedCategory)
+            ? (ServiceCategoryType?)parsedCategory
+            : null;
+
+        item.CombinationLabel = CombinationApplicationPolicyHelper.FormatCombinationLabel(
+            parsedPrimaryVariantType,
+            item.IncludeModification,
+            item.IncludeDuplicate,
+            item.ServiceVariantName);
+        item.ArtaProcessingTier = CombinationApplicationPolicyHelper.ResolveArtaProcessingTier(
+            parsedCategoryType,
+            null,
+            item.ServiceName,
+            parsedPrimaryVariantType,
+            item.IncludeModification,
+            item.IncludeDuplicate);
+
+        foreach (var applicantSummary in item.Applicants)
+        {
+            var appVariantType = Enum.TryParse<ServiceVariantType>(applicantSummary.ApplicationType?.Replace(" ", string.Empty), true, out var parsedAppVariant)
+                ? (ServiceVariantType?)parsedAppVariant
+                : null;
+            applicantSummary.CombinationLabel = CombinationApplicationPolicyHelper.FormatCombinationLabel(
+                appVariantType,
+                applicantSummary.IncludeModification,
+                applicantSummary.IncludeDuplicate,
+                applicantSummary.ServiceVariantName);
+        }
     }
 }

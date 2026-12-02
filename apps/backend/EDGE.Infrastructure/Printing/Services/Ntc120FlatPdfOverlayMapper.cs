@@ -10,22 +10,18 @@ public static class Ntc120FlatPdfOverlayMapper
     {
         var items = new List<FieldOverlay>();
 
-        // 1. TYPE OF APPLICATION
-        switch (app.TypeOfApplication)
+        // 1. TYPE OF APPLICATION (supports NTC/ARTA combinations)
+        if (app.IsNew)
+            items.Add(new CheckboxFieldOverlay(Ntc120Fields.TypeOfApplication.New, true));
+        if (app.IsRenewal)
+            items.Add(new CheckboxFieldOverlay(Ntc120Fields.TypeOfApplication.Renewal, true));
+        if (app.IsModification)
+            items.Add(new CheckboxFieldOverlay(Ntc120Fields.TypeOfApplication.Modification, true));
+
+        var effectiveReason = Ntc102FlatPdfOverlayMapper.BuildReasonWithDuplicateAnnotation(app.IsModification ? app.ModificationReason : null, app.IsDuplicate);
+        if (!string.IsNullOrWhiteSpace(effectiveReason))
         {
-            case TypeOfApplication.New:
-                items.Add(new CheckboxFieldOverlay(Ntc120Fields.TypeOfApplication.New, true));
-                break;
-            case TypeOfApplication.Renewal:
-                items.Add(new CheckboxFieldOverlay(Ntc120Fields.TypeOfApplication.Renewal, true));
-                break;
-            case TypeOfApplication.Modification:
-                items.Add(new CheckboxFieldOverlay(Ntc120Fields.TypeOfApplication.Modification, true));
-                if (!string.IsNullOrWhiteSpace(app.ModificationReason))
-                {
-                    items.Add(new TextFieldOverlay(Ntc120Fields.TypeOfApplication.ModificationReason, app.ModificationReason));
-                }
-                break;
+            items.Add(new TextFieldOverlay(Ntc120Fields.TypeOfApplication.ModificationReason, effectiveReason));
         }
 
         // REGISTRATION CATEGORIES

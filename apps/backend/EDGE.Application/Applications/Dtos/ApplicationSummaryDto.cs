@@ -33,6 +33,12 @@ public class ApplicationSummaryDto
     public Guid? ServiceVariantId { get; set; }
     public string? ServiceVariantName { get; set; }
     public string? ServiceVariantType { get; set; }
+    public Guid? SecondaryServiceVariantId { get; set; }
+    public string? SecondaryServiceVariantName { get; set; }
+    public bool IncludeModification { get; set; }
+    public bool IncludeDuplicate { get; set; }
+    public string? CombinationLabel { get; set; }
+    public string? ArtaProcessingTier { get; set; }
     public string? Element { get; set; }
 
     public string? OfficialReceiptNumber { get; set; }
@@ -103,6 +109,11 @@ public class ApplicantSummaryDto
     public string? ServiceName { get; set; }
     public Guid? ServiceVariantId { get; set; }
     public string? ServiceVariantName { get; set; }
+    public Guid? SecondaryServiceVariantId { get; set; }
+    public string? SecondaryServiceVariantName { get; set; }
+    public bool IncludeModification { get; set; }
+    public bool IncludeDuplicate { get; set; }
+    public string? CombinationLabel { get; set; }
     public string? ApplicationType { get; set; }
     public string? Element { get; set; }
     public Guid? SubmissionId { get; set; }

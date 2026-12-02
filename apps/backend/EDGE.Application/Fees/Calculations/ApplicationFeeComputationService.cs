@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using EDGE.Application.Applications.Helpers;
 using EDGE.Application.Common.Interfaces;
 using EDGE.Domain.Constants;
 using EDGE.Domain.Entities;
@@ -18,6 +19,8 @@ public class ApplicationFeeComputationService : IApplicationFeeComputationServic
     private readonly IServiceVariantElementFeeRepository? _elementFeeRepository;
     private readonly IServiceVariantFormulaRepository? _formulaRepository;
     private readonly IFormRepository? _formRepository;
+    private readonly IRegionalConfigurationService? _regionalConfigurationService;
+    private readonly IServiceRepository? _serviceRepository;
 
     public ApplicationFeeComputationService(
         IFeeCalculationEngine calculationEngine,
@@ -25,7 +28,9 @@ public class ApplicationFeeComputationService : IApplicationFeeComputationServic
         IServiceVariantFeeRepository? variantFeeRepository = null,
         IServiceVariantElementFeeRepository? elementFeeRepository = null,
         IServiceVariantFormulaRepository? formulaRepository = null,
-        IFormRepository? formRepository = null)
+        IFormRepository? formRepository = null,
+        IRegionalConfigurationService? regionalConfigurationService = null,
+        IServiceRepository? serviceRepository = null)
     {
         _calculationEngine = calculationEngine;
         _serviceFeeRepository = serviceFeeRepository;
@@ -33,6 +38,8 @@ public class ApplicationFeeComputationService : IApplicationFeeComputationServic
         _elementFeeRepository = elementFeeRepository;
         _formulaRepository = formulaRepository;
         _formRepository = formRepository;
+        _regionalConfigurationService = regionalConfigurationService;
+        _serviceRepository = serviceRepository;
     }
 
     public async Task<ApplicationFeeComputationOutcome> ComputeForApplicationAsync(
@@ -158,6 +165,33 @@ public class ApplicationFeeComputationService : IApplicationFeeComputationServic
 
         var computed = _calculationEngine.Calculate(calculationRequest);
 
+        // Apply NTC Citizen's Charter & ARTA Combination Application fee stacking (e.g., Renewal + Modification + Duplicate)
+        var effectiveApplicant = targetApplicant
+            ?? app.ApplicationApplicants?.OrderBy(aa => aa.SequenceOrder).Select(aa => aa.Applicant).FirstOrDefault(a => a != null);
+
+        var includeModification = effectiveApplicant != null
+            && (effectiveApplicant.IncludeModification || effectiveApplicant.SecondaryServiceVariantId.HasValue)
+            && primaryVariant?.Type != ServiceVariantType.Modification;
+        var includeDuplicate = effectiveApplicant?.IncludeDuplicate == true;
+
+        string? combinationSummary = null;
+        if (effectiveApplicant != null && (includeModification || includeDuplicate))
+        {
+            computed = await ApplyCombinationFeeStackingAsync(
+                app: app,
+                effectiveApplicant: effectiveApplicant,
+                primaryService: primaryService,
+                primaryVariant: primaryVariant,
+                primaryResult: computed,
+                primaryRequest: calculationRequest,
+                inputs: inputs,
+                serviceFees: serviceFees,
+                includeModification: includeModification,
+                includeDuplicate: includeDuplicate,
+                cancellationToken: cancellationToken);
+            combinationSummary = computed.CombinationSummary;
+        }
+
         // Apply optional 2-stage payment filter (e.g., FLM Purchase / Demo & Propagate)
         computed = ApplyPaymentStageFilter(computed, inputs.PaymentStage);
 
@@ -176,7 +210,8 @@ public class ApplicationFeeComputationService : IApplicationFeeComputationServic
         {
             StatutoryBasis = computed.StatutoryBasis ?? statutoryBasis,
             ExtractedParameters = inputs.ExtractedParameters,
-            Advisories = mergedAdvisories.Count > 0 ? mergedAdvisories : null
+            Advisories = mergedAdvisories.Count > 0 ? mergedAdvisories : null,
+            CombinationSummary = combinationSummary ?? computed.CombinationSummary
         };
 
         return new ApplicationFeeComputationOutcome(
@@ -184,8 +219,251 @@ public class ApplicationFeeComputationService : IApplicationFeeComputationServic
             Inputs: inputs,
             PrimaryService: primaryService,
             PrimaryVariant: primaryVariant,
-            ResolvedFormulaExpression: formulaExpression ?? computed.FormulaApplied
+            ResolvedFormulaExpression: !string.IsNullOrWhiteSpace(combinationSummary)
+                ? computed.FormulaApplied
+                : (formulaExpression ?? computed.FormulaApplied)
         );
+    }
+
+    private async Task<FeeCalculationResultDto> ApplyCombinationFeeStackingAsync(
+        Domain.Entities.Application app,
+        Applicant effectiveApplicant,
+        Service? primaryService,
+        ServiceVariant? primaryVariant,
+        FeeCalculationResultDto primaryResult,
+        FeeCalculationRequest primaryRequest,
+        ExtractedApplicationFeeInputs inputs,
+        IReadOnlyList<ServiceFee>? serviceFees,
+        bool includeModification,
+        bool includeDuplicate,
+        CancellationToken cancellationToken)
+    {
+        var unifiedItems = new List<CalculatedFeeLineItemDto>(primaryResult.LineItems);
+        var advisories = primaryResult.Advisories != null
+            ? new List<string>(primaryResult.Advisories)
+            : new List<string>();
+        var formulaSegments = new List<string>();
+        if (!string.IsNullOrWhiteSpace(primaryResult.FormulaApplied))
+        {
+            formulaSegments.Add(primaryResult.FormulaApplied);
+        }
+
+        var primaryHasFilingFee = unifiedItems.Any(li =>
+            FeeConstants.Codes.NormalizeCanonicalCode(li.ItemCode, li.Particular) == FeeConstants.Codes.FilingFee);
+
+        // 1. Stack Secondary Modification non-tax fees (avoiding duplicate FF and never adding second DST)
+        if (includeModification)
+        {
+            ServiceVariant? secondaryVariant = effectiveApplicant.SecondaryServiceVariant;
+            if (secondaryVariant == null && effectiveApplicant.SecondaryServiceVariantId.HasValue && _serviceRepository != null)
+            {
+                secondaryVariant = await _serviceRepository.GetVariantByIdAsync(
+                    effectiveApplicant.SecondaryServiceVariantId.Value,
+                    cancellationToken);
+            }
+
+            if (secondaryVariant == null && primaryService != null)
+            {
+                secondaryVariant = primaryService.ServiceVariants?
+                    .FirstOrDefault(v => !v.IsDeleted && v.Type == ServiceVariantType.Modification);
+            }
+
+            var secVariantFees = _variantFeeRepository != null && secondaryVariant != null
+                ? await _variantFeeRepository.GetByServiceVariantIdAsync(secondaryVariant.Id, cancellationToken)
+                : null;
+
+            var secElementFees = _elementFeeRepository != null && secondaryVariant != null
+                ? await _elementFeeRepository.GetByServiceVariantIdAsync(secondaryVariant.Id, cancellationToken)
+                : null;
+
+            string? secFormula = null;
+            if (_formulaRepository != null && secondaryVariant != null)
+            {
+                var matchedSecElement = ResolveMatchingVariantElement(secondaryVariant, inputs);
+                if (matchedSecElement != null)
+                {
+                    var elemFormula = await _formulaRepository.GetElementFormulaAsync(secondaryVariant.Id, matchedSecElement.Id, cancellationToken);
+                    if (elemFormula != null && !string.IsNullOrWhiteSpace(elemFormula.FormulaExpression))
+                    {
+                        secFormula = elemFormula.FormulaExpression;
+                    }
+                }
+
+                if (string.IsNullOrWhiteSpace(secFormula))
+                {
+                    var variantFormula = await _formulaRepository.GetByServiceVariantIdAsync(secondaryVariant.Id, cancellationToken);
+                    if (variantFormula != null && !string.IsNullOrWhiteSpace(variantFormula.FormulaExpression))
+                    {
+                        secFormula = variantFormula.FormulaExpression;
+                    }
+                }
+            }
+
+            var modificationRequest = primaryRequest with
+            {
+                ApplicationType = secondaryVariant?.Description ?? nameof(ServiceVariantType.Modification),
+                ServiceVariantId = secondaryVariant?.Id,
+                ServiceVariantName = secondaryVariant?.Description ?? nameof(ServiceVariantType.Modification),
+                VariantFees = secVariantFees,
+                ElementFees = secElementFees,
+                FormulaExpression = secFormula,
+                ApplyLateRenewalSurcharge = false,
+                ExpirationDate = null,
+                PaymentStage = null
+            };
+
+            var modResult = _calculationEngine.Calculate(modificationRequest);
+            var addedModCodes = new List<string>();
+
+            foreach (var modItem in modResult.LineItems)
+            {
+                var canonicalCode = FeeConstants.Codes.NormalizeCanonicalCode(modItem.ItemCode, modItem.Particular);
+
+                // Never add a second DST or late surcharge from Modification
+                if (modItem.IsTax || canonicalCode == FeeConstants.Codes.Dst || modItem.IsSurcharge)
+                {
+                    continue;
+                }
+
+                // Never double-charge Filing Fee (FF) if Primary already included FF
+                if (canonicalCode == FeeConstants.Codes.FilingFee && primaryHasFilingFee)
+                {
+                    continue;
+                }
+
+                // Ensure modification items aren't duplicated if identical code already added from secondary
+                var note = string.IsNullOrWhiteSpace(modItem.CalculationNote)
+                    ? "Combined Modification component"
+                    : $"{modItem.CalculationNote} (Combined Modification)";
+
+                unifiedItems.Add(modItem with { CalculationNote = note });
+                addedModCodes.Add(canonicalCode);
+
+                if (canonicalCode == FeeConstants.Codes.FilingFee)
+                {
+                    primaryHasFilingFee = true;
+                }
+            }
+
+            if (addedModCodes.Count > 0)
+            {
+                formulaSegments.Add(string.Join(" + ", addedModCodes.Distinct()));
+            }
+        }
+
+        // 2. Stack Duplicate Copy Fee (P120.00) when IncludeDuplicate is enabled
+        if (includeDuplicate)
+        {
+            var isPrimaryRenewal = primaryVariant?.Type == ServiceVariantType.Renewal
+                || inputs.IsRenewalVariant;
+
+            var chargeDuplicateOnCombinedRenewal = true;
+            if (isPrimaryRenewal && _regionalConfigurationService != null && app.TenantId != Guid.Empty)
+            {
+                var regionalCfg = await _regionalConfigurationService.GetConfigurationAsync(app.TenantId, cancellationToken);
+                chargeDuplicateOnCombinedRenewal = regionalCfg.ChargeDuplicateFeeOnCombinedRenewal;
+            }
+
+            if (!isPrimaryRenewal || chargeDuplicateOnCombinedRenewal)
+            {
+                var alreadyHasDuplicate = unifiedItems.Any(li =>
+                    FeeConstants.Codes.NormalizeCanonicalCode(li.ItemCode, li.Particular) == FeeConstants.Codes.Duplicate);
+
+                if (!alreadyHasDuplicate)
+                {
+                    unifiedItems.Add(new CalculatedFeeLineItemDto(
+                        Particular: "Duplicate Copy Fee",
+                        ItemCode: FeeConstants.Codes.Duplicate,
+                        Description: "Replacement of lost or mutilated license/certificate (with Notarized Affidavit of Loss)",
+                        ValidityYears: 1,
+                        NoOfUnits: 1,
+                        FeeRate: FeeConstants.Amounts.DuplicateCopyRate,
+                        Amount: FeeConstants.Amounts.DuplicateCopyRate,
+                        IsSurcharge: false,
+                        IsTax: false,
+                        CalculationNote: "Statutory Duplicate Copy Fee (NTC MC 19-12-2000)"
+                    ));
+                    formulaSegments.Add(FeeConstants.Codes.Duplicate);
+                }
+            }
+            else
+            {
+                advisories.Add("Regional Office policy waives the separate Duplicate Copy Fee on combined Renewal + Duplicate filings; Notarized Affidavit of Loss is still required.");
+            }
+        }
+
+        // 3. Consolidate Documentary Stamp Tax (DST) to ONE single P30.00 per accountable form issued (BIR/TRAIN Law & NTC CCT)
+        var dstItems = unifiedItems
+            .Where(li => li.IsTax || FeeConstants.Codes.NormalizeCanonicalCode(li.ItemCode, li.Particular) == FeeConstants.Codes.Dst)
+            .ToList();
+
+        var nonDstItems = unifiedItems
+            .Where(li => !li.IsTax && FeeConstants.Codes.NormalizeCanonicalCode(li.ItemCode, li.Particular) != FeeConstants.Codes.Dst)
+            .ToList();
+
+        var expectedCopies = Math.Max(1, inputs.NoOfCopies);
+        var singleDstAmount = SurchargeCalculator.RoundCurrency(FeeConstants.Amounts.DocumentaryStampTax * expectedCopies);
+        var consolidatedDst = dstItems.FirstOrDefault() != null
+            ? dstItems[0] with
+            {
+                ItemCode = FeeConstants.Codes.Dst,
+                Particular = "Documentary Stamp Tax (DST)",
+                ValidityYears = 1,
+                NoOfUnits = expectedCopies,
+                FeeRate = FeeConstants.Amounts.DocumentaryStampTax,
+                Amount = singleDstAmount,
+                IsTax = true,
+                IsSurcharge = false,
+                CalculationNote = "Consolidated single DST per issued accountable form (RA 10963 / NTC CCT)"
+            }
+            : new CalculatedFeeLineItemDto(
+                Particular: "Documentary Stamp Tax (DST)",
+                ItemCode: FeeConstants.Codes.Dst,
+                Description: "Documentary Stamp Tax (BIR TRAIN Law)",
+                ValidityYears: 1,
+                NoOfUnits: expectedCopies,
+                FeeRate: FeeConstants.Amounts.DocumentaryStampTax,
+                Amount: singleDstAmount,
+                IsSurcharge: false,
+                IsTax: true,
+                CalculationNote: "Consolidated single DST per issued accountable form (RA 10963 / NTC CCT)");
+
+        nonDstItems.Add(consolidatedDst);
+
+        var subTotal = SurchargeCalculator.RoundCurrency(nonDstItems.Where(li => !li.IsSurcharge && !li.IsTax).Sum(li => li.Amount));
+        var surchargeTotal = SurchargeCalculator.RoundCurrency(nonDstItems.Where(li => li.IsSurcharge).Sum(li => li.Amount));
+        var taxTotal = SurchargeCalculator.RoundCurrency(nonDstItems.Where(li => li.IsTax).Sum(li => li.Amount));
+        var grandTotal = SurchargeCalculator.RoundCurrency(nonDstItems.Sum(li => li.Amount));
+
+        var combinationLabel = CombinationApplicationPolicyHelper.FormatCombinationLabel(
+            primaryVariant?.Type,
+            includeModification,
+            includeDuplicate,
+            primaryVariant?.Description);
+
+        advisories.Add($"Combined NTC/ARTA transaction ({combinationLabel}): component fees stacked under a single unified SOA with 1× Documentary Stamp Tax (₱{singleDstAmount:N2}).");
+
+        // Build clean combined formula without repeating DST
+        var primaryFormulaNoDst = (primaryResult.FormulaApplied ?? string.Empty)
+            .Replace("+ DST", string.Empty, StringComparison.OrdinalIgnoreCase)
+            .Trim();
+        var extraTokens = formulaSegments.Skip(1).Where(s => !string.IsNullOrWhiteSpace(s)).ToList();
+        var combinedFormula = string.IsNullOrWhiteSpace(primaryFormulaNoDst)
+            ? string.Join(" + ", extraTokens.Append(FeeConstants.Codes.Dst))
+            : $"{primaryFormulaNoDst}{(extraTokens.Count > 0 ? " + " + string.Join(" + ", extraTokens) : string.Empty)} + {FeeConstants.Codes.Dst}";
+
+        return primaryResult with
+        {
+            ApplicationType = combinationLabel ?? primaryResult.ApplicationType,
+            FormulaApplied = combinedFormula,
+            SubTotal = subTotal,
+            SurchargeAmount = surchargeTotal,
+            TaxAmount = taxTotal,
+            TotalAmount = grandTotal,
+            LineItems = nonDstItems,
+            Advisories = advisories,
+            CombinationSummary = combinationLabel
+        };
     }
 
     private static ServiceVariantElement? ResolveMatchingVariantElement(ServiceVariant variant, ExtractedApplicationFeeInputs inputs)

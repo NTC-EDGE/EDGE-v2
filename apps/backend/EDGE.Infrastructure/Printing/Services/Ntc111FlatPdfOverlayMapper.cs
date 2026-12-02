@@ -18,18 +18,17 @@ public static class Ntc111FlatPdfOverlayMapper
         var subtypeField = app.PermitSubtype == PermitSubtype.RadioStationLicense ? Ntc111Fields.PermitSubtype.RadioStationLicense : Ntc111Fields.PermitSubtype.ConstructionPermit;
         items.Add(new CheckboxFieldOverlay(subtypeField, true));
 
-        var actionField = app.TypeOfApplication switch
-        {
-            TypeOfApplication.New => Ntc111Fields.TypeOfApplication.New,
-            TypeOfApplication.Renewal => Ntc111Fields.TypeOfApplication.Renewal,
-            TypeOfApplication.Modification => Ntc111Fields.TypeOfApplication.Modification,
-            _ => Ntc111Fields.TypeOfApplication.New
-        };
-        items.Add(new CheckboxFieldOverlay(actionField, true));
+        if (app.IsNew)
+            items.Add(new CheckboxFieldOverlay(Ntc111Fields.TypeOfApplication.New, true));
+        if (app.IsRenewal)
+            items.Add(new CheckboxFieldOverlay(Ntc111Fields.TypeOfApplication.Renewal, true));
+        if (app.IsModification)
+            items.Add(new CheckboxFieldOverlay(Ntc111Fields.TypeOfApplication.Modification, true));
 
-        if (app.TypeOfApplication == TypeOfApplication.Modification && !string.IsNullOrWhiteSpace(app.ModificationReason))
+        var effectiveReason = Ntc102FlatPdfOverlayMapper.BuildReasonWithDuplicateAnnotation(app.IsModification ? app.ModificationReason : null, app.IsDuplicate);
+        if (!string.IsNullOrWhiteSpace(effectiveReason))
         {
-            items.Add(new TextFieldOverlay(Ntc111Fields.TypeOfApplication.ModificationReason, app.ModificationReason));
+            items.Add(new TextFieldOverlay(Ntc111Fields.TypeOfApplication.ModificationReason, effectiveReason));
         }
 
         // 2. TYPE OF RADIO SERVICE

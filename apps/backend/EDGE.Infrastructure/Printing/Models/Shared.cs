@@ -209,6 +209,12 @@ public abstract class ApplicationBase
     public DateOnly RevisionDate { get; set; }
     public string FormType { get; set; } = "";
     public TypeOfApplication TypeOfApplication { get; set; }
+    public bool IncludeModification { get; set; }
+    public bool IncludeDuplicate { get; set; }
+    public bool IsNew => TypeOfApplication == TypeOfApplication.New && !IncludeModification && !IncludeDuplicate;
+    public bool IsRenewal => TypeOfApplication == TypeOfApplication.Renewal;
+    public bool IsModification => TypeOfApplication == TypeOfApplication.Modification || IncludeModification;
+    public bool IsDuplicate => IncludeDuplicate;
     public string? ModificationReason { get; set; }
     public int? NoOfYears { get; set; }
 

@@ -13,19 +13,18 @@ public static class Ntc118FlatPdfOverlayMapper
     {
         var items = new List<FieldOverlay>();
 
-        // 1. TYPE OF APPLICATION
-        var actionField = app.TypeOfApplication switch
-        {
-            TypeOfApplication.New => Ntc118Fields.TypeOfApplication.New,
-            TypeOfApplication.Renewal => Ntc118Fields.TypeOfApplication.Renewal,
-            TypeOfApplication.Modification => Ntc118Fields.TypeOfApplication.Modification,
-            _ => Ntc118Fields.TypeOfApplication.New
-        };
-        items.Add(new CheckboxFieldOverlay(actionField, true));
+        // 1. TYPE OF APPLICATION (supports NTC/ARTA combinations)
+        if (app.IsNew)
+            items.Add(new CheckboxFieldOverlay(Ntc118Fields.TypeOfApplication.New, true));
+        if (app.IsRenewal)
+            items.Add(new CheckboxFieldOverlay(Ntc118Fields.TypeOfApplication.Renewal, true));
+        if (app.IsModification)
+            items.Add(new CheckboxFieldOverlay(Ntc118Fields.TypeOfApplication.Modification, true));
 
-        if (app.TypeOfApplication == TypeOfApplication.Modification && !string.IsNullOrWhiteSpace(app.ModificationReason))
+        var effectiveReason = Ntc102FlatPdfOverlayMapper.BuildReasonWithDuplicateAnnotation(app.IsModification ? app.ModificationReason : null, app.IsDuplicate);
+        if (!string.IsNullOrWhiteSpace(effectiveReason))
         {
-            items.Add(new TextFieldOverlay(Ntc118Fields.TypeOfApplication.ModificationReason, app.ModificationReason));
+            items.Add(new TextFieldOverlay(Ntc118Fields.TypeOfApplication.ModificationReason, effectiveReason));
         }
 
         // PERMIT CATEGORY SELECTION

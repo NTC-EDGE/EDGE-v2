@@ -93,6 +93,25 @@ public class SubmitApplicationCommandValidator : AbstractValidator<SubmitApplica
             .Must(id => id == null || id != Guid.Empty)
             .WithMessage("Service Variant ID cannot be an empty GUID.");
 
+        RuleFor(x => x.SecondaryServiceVariantId)
+            .Must(id => id == null || id != Guid.Empty)
+            .WithMessage("Secondary Service Variant ID cannot be an empty GUID.");
+
+        RuleFor(x => x)
+            .Must(x => !x.ServiceVariantId.HasValue || !x.SecondaryServiceVariantId.HasValue || x.ServiceVariantId != x.SecondaryServiceVariantId)
+            .WithMessage("Secondary Service Variant ID cannot be the same as the primary Service Variant ID.");
+
+        RuleForEach(x => x.Applicants).ChildRules(applicant =>
+        {
+            applicant.RuleFor(a => a.SecondaryServiceVariantId)
+                .Must(id => id == null || id != Guid.Empty)
+                .WithMessage("Applicant Secondary Service Variant ID cannot be an empty GUID.");
+
+            applicant.RuleFor(a => a)
+                .Must(a => !a.ServiceVariantId.HasValue || !a.SecondaryServiceVariantId.HasValue || a.ServiceVariantId != a.SecondaryServiceVariantId)
+                .WithMessage("Applicant Secondary Service Variant ID cannot match its primary Service Variant ID.");
+        });
+
         RuleForEach(x => x.ServiceVariantElementIds)
             .NotEmpty()
             .When(x => !x.IsDraft)

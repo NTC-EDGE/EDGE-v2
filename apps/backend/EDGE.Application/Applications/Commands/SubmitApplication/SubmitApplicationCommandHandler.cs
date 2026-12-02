@@ -5,6 +5,7 @@ using MediatR;
 using Microsoft.Extensions.Logging;
 using EDGE.Domain.Entities;
 using EDGE.Domain.Enums;
+using EDGE.Application.Applications.Helpers;
 using EDGE.Application.Common.Interfaces;
 using EDGE.Application.Common.Models;
 
@@ -175,6 +176,12 @@ public class SubmitApplicationCommandHandler
             {
                 return ApiResponse<Guid>.Fail(
                     $"The selected transaction variant is currently disabled in Regional Office '{tenant.Name}'.");
+            }
+
+            if (request.SecondaryServiceVariantId.HasValue && visibility.HiddenVariantIds.Contains(request.SecondaryServiceVariantId.Value))
+            {
+                return ApiResponse<Guid>.Fail(
+                    $"The selected secondary combination variant is currently disabled in Regional Office '{tenant.Name}'.");
             }
         }
 
@@ -349,9 +356,13 @@ public class SubmitApplicationCommandHandler
             }
         }
 
-        // Derive/Resolve ServiceVariantId and ApplicationTypeKey
+        // Derive/Resolve ServiceVariantId, Combination Modifiers, and ApplicationTypeKey
         string effectiveAppTypeKey = "New";
         Guid? resolvedVariantId = null;
+        ServiceVariant? resolvedPrimaryVariant = null;
+        Guid? resolvedSecondaryVariantId = null;
+        bool resolvedIncludeModification = request.IncludeModification;
+        bool resolvedIncludeDuplicate = request.IncludeDuplicate;
 
         var requestedVariantId = (request.ServiceVariantId.HasValue && request.ServiceVariantId.Value != Guid.Empty)
             ? request.ServiceVariantId
@@ -364,6 +375,7 @@ public class SubmitApplicationCommandHandler
             var selectedVariant = await _serviceRepository.GetVariantByIdAsync(requestedVariantId.Value, cancellationToken);
             if (selectedVariant != null && (service == null || selectedVariant.ServiceId == service.Id))
             {
+                resolvedPrimaryVariant = selectedVariant;
                 resolvedVariantId = selectedVariant.Id;
                 effectiveAppTypeKey = selectedVariant.Type.ToString();
             }
@@ -389,10 +401,62 @@ public class SubmitApplicationCommandHandler
                 }
             }
 
-            resolvedVariantId = service.ServiceVariants?
-                .FirstOrDefault(v => v.Type.ToString().Equals(effectiveAppTypeKey, StringComparison.OrdinalIgnoreCase))?.Id
-                ?? service.ServiceVariants?.FirstOrDefault()?.Id;
+            resolvedPrimaryVariant = service.ServiceVariants?
+                .FirstOrDefault(v => v.Type.ToString().Equals(effectiveAppTypeKey, StringComparison.OrdinalIgnoreCase))
+                ?? service.ServiceVariants?.FirstOrDefault();
+            resolvedVariantId = resolvedPrimaryVariant?.Id;
         }
+
+        // Resolve & validate root-level combination modifiers (NTC Citizen's Charter / ARTA)
+        var requestedSecondaryVariantId = (request.SecondaryServiceVariantId.HasValue && request.SecondaryServiceVariantId.Value != Guid.Empty)
+            ? request.SecondaryServiceVariantId
+            : request.Applicants
+                .Select(a => a.SecondaryServiceVariantId)
+                .FirstOrDefault(id => id.HasValue && id.Value != Guid.Empty);
+
+        ServiceVariant? resolvedSecondaryVariant = null;
+        if (requestedSecondaryVariantId.HasValue && requestedSecondaryVariantId.Value != Guid.Empty)
+        {
+            resolvedSecondaryVariant = await _serviceRepository.GetVariantByIdAsync(requestedSecondaryVariantId.Value, cancellationToken);
+            if (resolvedSecondaryVariant == null && !request.IsDraft)
+            {
+                return ApiResponse<Guid>.Fail("Validation Error: The selected secondary combination variant does not exist.");
+            }
+        }
+        else if (resolvedIncludeModification
+                 && resolvedPrimaryVariant != null
+                 && resolvedPrimaryVariant.Type != ServiceVariantType.Modification
+                 && service != null)
+        {
+            resolvedSecondaryVariant = service.ServiceVariants?
+                .FirstOrDefault(v => !v.IsDeleted && v.Type == ServiceVariantType.Modification);
+        }
+
+        var rootValidation = CombinationApplicationPolicyHelper.ValidateCombination(
+            service,
+            resolvedPrimaryVariant,
+            resolvedSecondaryVariant,
+            resolvedIncludeModification,
+            resolvedIncludeDuplicate);
+
+        if (!rootValidation.IsValid && !request.IsDraft)
+        {
+            return ApiResponse<Guid>.Fail($"Validation Error: {rootValidation.ErrorMessage}");
+        }
+
+        var rootNormalized = CombinationApplicationPolicyHelper.NormalizeCombination(
+            resolvedPrimaryVariant,
+            resolvedSecondaryVariant,
+            resolvedIncludeModification,
+            resolvedIncludeDuplicate);
+        if (rootNormalized.SwappedPrimaryAndSecondary)
+        {
+            resolvedVariantId = rootNormalized.PrimaryServiceVariantId;
+            effectiveAppTypeKey = rootNormalized.PrimaryVariantType?.ToString() ?? effectiveAppTypeKey;
+        }
+        resolvedSecondaryVariantId = rootNormalized.SecondaryServiceVariantId;
+        resolvedIncludeModification = rootNormalized.IncludeModification;
+        resolvedIncludeDuplicate = rootNormalized.IncludeDuplicate;
 
         // Validate ServiceVariantElementIds if provided
         if (!request.IsDraft && request.ServiceVariantElementIds != null && request.ServiceVariantElementIds.Any())
@@ -544,7 +608,7 @@ public class SubmitApplicationCommandHandler
                     resolvedApplicantType = parsedType;
                 }
 
-                // Determine per-applicant service parameters (fallback to root request values if not specified)
+                // Determine per-applicant service & combination parameters (fallback to root request values if not specified)
                 Guid? applicantServiceId = dto.ServiceId.HasValue && dto.ServiceId.Value != Guid.Empty
                     ? dto.ServiceId.Value
                     : service?.Id;
@@ -552,6 +616,75 @@ public class SubmitApplicationCommandHandler
                 Guid? applicantVariantId = dto.ServiceVariantId.HasValue && dto.ServiceVariantId.Value != Guid.Empty
                     ? dto.ServiceVariantId.Value
                     : resolvedVariantId;
+
+                Guid? applicantSecondaryVariantId = dto.SecondaryServiceVariantId.HasValue && dto.SecondaryServiceVariantId.Value != Guid.Empty
+                    ? dto.SecondaryServiceVariantId.Value
+                    : resolvedSecondaryVariantId;
+
+                bool applicantIncludeModification = dto.IncludeModification ?? resolvedIncludeModification;
+                bool applicantIncludeDuplicate = dto.IncludeDuplicate ?? resolvedIncludeDuplicate;
+
+                // Normalize & validate per-applicant combination if it overrides root service/variant/modifiers
+                var applicantHasCustomCombo =
+                    (dto.ServiceId.HasValue && dto.ServiceId.Value != Guid.Empty && dto.ServiceId != service?.Id)
+                    || (dto.ServiceVariantId.HasValue && dto.ServiceVariantId.Value != Guid.Empty && dto.ServiceVariantId != resolvedVariantId)
+                    || (dto.SecondaryServiceVariantId.HasValue && dto.SecondaryServiceVariantId.Value != Guid.Empty && dto.SecondaryServiceVariantId != resolvedSecondaryVariantId)
+                    || dto.IncludeModification.HasValue
+                    || dto.IncludeDuplicate.HasValue;
+
+                if (applicantHasCustomCombo && applicantServiceId.HasValue)
+                {
+                    var appService = applicantServiceId == service?.Id
+                        ? service
+                        : await _serviceRepository.GetByIdAsync(applicantServiceId.Value, cancellationToken);
+                    var appPrimaryVariant = applicantVariantId.HasValue
+                        ? (applicantVariantId == resolvedPrimaryVariant?.Id
+                            ? resolvedPrimaryVariant
+                            : await _serviceRepository.GetVariantByIdAsync(applicantVariantId.Value, cancellationToken))
+                        : null;
+                    ServiceVariant? appSecondaryVariant = null;
+                    if (applicantSecondaryVariantId.HasValue)
+                    {
+                        appSecondaryVariant = applicantSecondaryVariantId == resolvedSecondaryVariant?.Id
+                            ? resolvedSecondaryVariant
+                            : await _serviceRepository.GetVariantByIdAsync(applicantSecondaryVariantId.Value, cancellationToken);
+                    }
+                    else if (applicantIncludeModification
+                             && appPrimaryVariant != null
+                             && appPrimaryVariant.Type != ServiceVariantType.Modification
+                             && appService != null)
+                    {
+                        appSecondaryVariant = appService.ServiceVariants?
+                            .FirstOrDefault(v => !v.IsDeleted && v.Type == ServiceVariantType.Modification);
+                    }
+
+                    var appComboValidation = CombinationApplicationPolicyHelper.ValidateCombination(
+                        appService,
+                        appPrimaryVariant,
+                        appSecondaryVariant,
+                        applicantIncludeModification,
+                        applicantIncludeDuplicate);
+
+                    if (!appComboValidation.IsValid && !request.IsDraft)
+                    {
+                        await _unitOfWork.RollbackTransactionAsync(cancellationToken);
+                        return ApiResponse<Guid>.Fail($"Validation Error: {appComboValidation.ErrorMessage}");
+                    }
+
+                    var appNormalized = CombinationApplicationPolicyHelper.NormalizeCombination(
+                        appPrimaryVariant,
+                        appSecondaryVariant,
+                        applicantIncludeModification,
+                        applicantIncludeDuplicate);
+
+                    if (appNormalized.PrimaryServiceVariantId.HasValue)
+                    {
+                        applicantVariantId = appNormalized.PrimaryServiceVariantId;
+                    }
+                    applicantSecondaryVariantId = appNormalized.SecondaryServiceVariantId;
+                    applicantIncludeModification = appNormalized.IncludeModification;
+                    applicantIncludeDuplicate = appNormalized.IncludeDuplicate;
+                }
 
                 Applicant applicant;
 
@@ -567,6 +700,9 @@ public class SubmitApplicationCommandHandler
                     applicant.Status = request.IsDraft ? ApplicantStatus.Incomplete : ApplicantStatus.Complete;
                     applicant.ServiceId = applicantServiceId;
                     applicant.ServiceVariantId = applicantVariantId;
+                    applicant.SecondaryServiceVariantId = applicantSecondaryVariantId;
+                    applicant.IncludeModification = applicantIncludeModification;
+                    applicant.IncludeDuplicate = applicantIncludeDuplicate;
                     _applicantRepository.UpdateApplicant(applicant);
 
                     var detail = applicant.ApplicantDetail;
@@ -708,7 +844,10 @@ public class SubmitApplicationCommandHandler
                         CompanyDetailId = companyDetailId,
                         Status = request.IsDraft ? ApplicantStatus.Incomplete : ApplicantStatus.Complete,
                         ServiceId = applicantServiceId,
-                        ServiceVariantId = applicantVariantId
+                        ServiceVariantId = applicantVariantId,
+                        SecondaryServiceVariantId = applicantSecondaryVariantId,
+                        IncludeModification = applicantIncludeModification,
+                        IncludeDuplicate = applicantIncludeDuplicate
                     };
                     await _applicantRepository.AddApplicantAsync(applicant, cancellationToken);
                     await _unitOfWork.SaveChangesAsync(cancellationToken);

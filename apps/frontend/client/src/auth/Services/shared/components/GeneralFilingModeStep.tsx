@@ -13,6 +13,11 @@ import {
 } from "../hooks/useGeneralServiceWizard";
 import { isServiceVariantIndividual } from "../helpers/applicantDisplayHelper";
 import {
+  formatCombinationLabel,
+  resolveArtaProcessingTier,
+  resolveCombinationCapabilities,
+} from "../helpers/combinationApplicationHelper";
+import {
   getSpreadsheetTemplateForService,
   downloadTemplateFile,
   readPickedSpreadsheetText,
@@ -405,7 +410,57 @@ export function GeneralFilingModeStep({
     if (matched && onSelectVariant) {
       onSelectVariant(matched.id, formatVariantLabel(matched));
     }
+    if (updateActiveApplicant) {
+      updateActiveApplicant({
+        secondaryServiceVariantId: undefined,
+        secondaryServiceVariantName: undefined,
+        includeModification: false,
+        includeDuplicate: false,
+      });
+    }
   };
+
+  const combinationCapabilities = useMemo(
+    () => resolveCombinationCapabilities(service, displayVariants, activeVariantId),
+    [service, displayVariants, activeVariantId]
+  );
+
+  const isModificationCombined = Boolean(
+    activeApplicant?.includeModification && combinationCapabilities.canIncludeModification
+  );
+  const isDuplicateCombined = Boolean(
+    activeApplicant?.includeDuplicate && combinationCapabilities.canIncludeDuplicate
+  );
+  const hasActiveCombination = isModificationCombined || isDuplicateCombined;
+  const activeCombinationLabel = useMemo(
+    () =>
+      formatCombinationLabel(
+        combinationCapabilities.primaryVariantType,
+        isModificationCombined,
+        isDuplicateCombined,
+        activeVariant ? formatVariantLabel(activeVariant) : undefined
+      ),
+    [combinationCapabilities.primaryVariantType, isModificationCombined, isDuplicateCombined, activeVariant]
+  );
+  const effectiveArtaTier = useMemo(
+    () =>
+      resolveArtaProcessingTier(
+        service?.category,
+        service?.code,
+        service?.title,
+        combinationCapabilities.primaryVariantType,
+        isModificationCombined,
+        isDuplicateCombined
+      ),
+    [
+      service?.category,
+      service?.code,
+      service?.title,
+      combinationCapabilities.primaryVariantType,
+      isModificationCombined,
+      isDuplicateCombined,
+    ]
+  );
 
   // Station Class / Element Options for component 2
   const activeVariantName = activeVariant?.name || activeVariant?.description || "";
@@ -559,6 +614,161 @@ export function GeneralFilingModeStep({
               <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, color: "#475569", lineHeight: 17 }}>
                 {activeVariant.description}
               </Text>
+            )}
+          </View>
+        )}
+
+        {/* NTC Citizen's Charter & ARTA Combination Modifiers (Optional) */}
+        {combinationCapabilities.canCombine && updateActiveApplicant && (
+          <View
+            style={{
+              marginTop: 14,
+              backgroundColor: "#F8FAFC",
+              borderWidth: 1,
+              borderColor: hasActiveCombination ? "#2563EB" : "#CBD5E1",
+              borderRadius: 12,
+              padding: 14,
+              gap: 10,
+            }}
+          >
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 6 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                <Icon name="layers" size={15} color="#1D4ED8" />
+                <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 13, fontWeight: "700", color: "#0F2C59" }}>
+                  Combine Additional Request(s) — Optional
+                </Text>
+              </View>
+              <View
+                style={{
+                  backgroundColor: "#EFF6FF",
+                  borderRadius: 999,
+                  paddingHorizontal: 8,
+                  paddingVertical: 2,
+                  borderWidth: 1,
+                  borderColor: "#BFDBFE",
+                }}
+              >
+                <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 10, fontWeight: "700", color: "#1D4ED8" }}>
+                  ARTA SINGLE FILING
+                </Text>
+              </View>
+            </View>
+
+            <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, color: "#475569", lineHeight: 17 }}>
+              Under the NTC Citizen&apos;s Charter &amp; RA 11032 (ARTA), you may combine related actions on the same existing credential in one unified filing with one Statement of Account and a single ₱30.00 Documentary Stamp Tax (DST).
+            </Text>
+
+            {combinationCapabilities.canIncludeModification && (
+              <TouchableOpacity
+                activeOpacity={0.75}
+                onPress={() => {
+                  const nextVal = !isModificationCombined;
+                  updateActiveApplicant({
+                    includeModification: nextVal,
+                    secondaryServiceVariantId: nextVal ? combinationCapabilities.modificationVariantId : undefined,
+                    secondaryServiceVariantName: nextVal ? combinationCapabilities.modificationVariantName : undefined,
+                  });
+                }}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "flex-start",
+                  gap: 10,
+                  padding: 12,
+                  borderRadius: 10,
+                  borderWidth: isModificationCombined ? 1.5 : 1,
+                  borderColor: isModificationCombined ? "#1D4ED8" : "#CBD5E1",
+                  backgroundColor: isModificationCombined ? "#EFF6FF" : "#FFFFFF",
+                }}
+              >
+                <View
+                  style={{
+                    width: 20,
+                    height: 20,
+                    borderRadius: 5,
+                    borderWidth: 2,
+                    borderColor: isModificationCombined ? "#1D4ED8" : "#94A3B8",
+                    backgroundColor: isModificationCombined ? "#1D4ED8" : "#FFFFFF",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    marginTop: 1,
+                  }}
+                >
+                  {isModificationCombined && <Icon name="check" size={12} color="#FFFFFF" />}
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 13, fontWeight: "700", color: "#0F2C59" }}>
+                    Include Modification (+ Modification)
+                  </Text>
+                  <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 11.5, color: "#64748B", marginTop: 2, lineHeight: 16 }}>
+                    Also update personal/corporate details, station location, equipment, or technical particulars while renewing.
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            )}
+
+            {combinationCapabilities.canIncludeDuplicate && (
+              <TouchableOpacity
+                activeOpacity={0.75}
+                onPress={() => {
+                  updateActiveApplicant({
+                    includeDuplicate: !isDuplicateCombined,
+                  });
+                }}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "flex-start",
+                  gap: 10,
+                  padding: 12,
+                  borderRadius: 10,
+                  borderWidth: isDuplicateCombined ? 1.5 : 1,
+                  borderColor: isDuplicateCombined ? "#1D4ED8" : "#CBD5E1",
+                  backgroundColor: isDuplicateCombined ? "#EFF6FF" : "#FFFFFF",
+                }}
+              >
+                <View
+                  style={{
+                    width: 20,
+                    height: 20,
+                    borderRadius: 5,
+                    borderWidth: 2,
+                    borderColor: isDuplicateCombined ? "#1D4ED8" : "#94A3B8",
+                    backgroundColor: isDuplicateCombined ? "#1D4ED8" : "#FFFFFF",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    marginTop: 1,
+                  }}
+                >
+                  {isDuplicateCombined && <Icon name="check" size={12} color="#FFFFFF" />}
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 13, fontWeight: "700", color: "#0F2C59" }}>
+                    Include Duplicate Replacement (+ Duplicate / Lost or Mutilated)
+                  </Text>
+                  <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 11.5, color: "#64748B", marginTop: 2, lineHeight: 16 }}>
+                    Request replacement for a lost or mutilated credential. Requires a Notarized Affidavit of Loss (waives surrendering the original copy).
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            )}
+
+            {hasActiveCombination && (
+              <View
+                style={{
+                  backgroundColor: "#ECFDF5",
+                  borderWidth: 1,
+                  borderColor: "#A7F3D0",
+                  borderRadius: 8,
+                  padding: 10,
+                  gap: 4,
+                }}
+              >
+                <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, fontWeight: "700", color: "#065F46" }}>
+                  Combined Transaction: {activeCombinationLabel}
+                </Text>
+                <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 11.5, color: "#047857" }}>
+                  ARTA Processing Classification: {effectiveArtaTier}
+                </Text>
+              </View>
             )}
           </View>
         )}

@@ -128,11 +128,27 @@ export function ApplicationHeaderCard({
           </View>
         ) : null}
 
-        {resolvedServiceVariant ? (
+        {app.combinationLabel && (app.includeDuplicate || Boolean(app.secondaryServiceVariantId) || app.combinationLabel.includes('+')) ? (
+          <View style={[styles.headerVariantBadge, { backgroundColor: '#ECFDF5', borderColor: '#A7F3D0' }]}>
+            <Icon name="layers" size={11} color="#047857" />
+            <Text style={[styles.headerVariantBadgeText, { color: '#047857' }]}>
+              {app.combinationLabel.toUpperCase()}
+            </Text>
+          </View>
+        ) : resolvedServiceVariant ? (
           <View style={styles.headerVariantBadge}>
             <Icon name="layers" size={11} color="#4338CA" />
             <Text style={styles.headerVariantBadgeText}>
               {resolvedServiceVariant}
+            </Text>
+          </View>
+        ) : null}
+
+        {app.artaProcessingTier && (app.includeDuplicate || Boolean(app.secondaryServiceVariantId) || Boolean(app.combinationLabel && app.combinationLabel.includes('+'))) ? (
+          <View style={[styles.headerVariantBadge, { backgroundColor: '#EFF6FF', borderColor: '#BFDBFE' }]}>
+            <Icon name="clock" size={11} color="#1D4ED8" />
+            <Text style={[styles.headerVariantBadgeText, { color: '#1D4ED8' }]}>
+              ARTA: {app.artaProcessingTier}
             </Text>
           </View>
         ) : null}

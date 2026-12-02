@@ -68,6 +68,8 @@ interface RegionalConfigTabProps {
   onToggleAllowSystemAdminDataVisibility?: (enabled: boolean) => Promise<boolean | void> | boolean | void;
   endorsementOnlyEvaluationRoles?: string[];
   onUpdateEndorsementOnlyEvaluationRoles?: (roles: string[]) => Promise<boolean | void> | boolean | void;
+  chargeDuplicateFeeOnCombinedRenewal?: boolean;
+  onToggleChargeDuplicateFeeOnCombinedRenewal?: (enabled: boolean) => Promise<boolean | void> | boolean | void;
   reportSignatories?: ReportSignatoriesDto;
   onSaveReportSignatories?: (signatories: ReportSignatoriesDto) => Promise<void> | void;
   onEditConfig: (config: RegionalConfigCard) => void;
@@ -102,6 +104,8 @@ export function RegionalConfigTab({
   onToggleAllowSystemAdminDataVisibility,
   endorsementOnlyEvaluationRoles,
   onUpdateEndorsementOnlyEvaluationRoles,
+  chargeDuplicateFeeOnCombinedRenewal = true,
+  onToggleChargeDuplicateFeeOnCombinedRenewal,
   reportSignatories,
   onSaveReportSignatories,
   onEditConfig,
@@ -139,6 +143,10 @@ export function RegionalConfigTab({
       : [...DEFAULT_ENDORSEMENT_ONLY_EVALUATION_ROLES]
   );
   const [isSavingEndorsementRoles, setIsSavingEndorsementRoles] = useState(false);
+  const [isChargeDuplicateOnRenewalEnabled, setIsChargeDuplicateOnRenewalEnabled] = useState(
+    chargeDuplicateFeeOnCombinedRenewal !== false
+  );
+  const [isSavingDuplicateFeePolicy, setIsSavingDuplicateFeePolicy] = useState(false);
 
   useEffect(() => {
     setIsEmailNotificationActive(enableInternalEmailNotifications !== false);
@@ -167,6 +175,10 @@ export function RegionalConfigTab({
         : [...DEFAULT_ENDORSEMENT_ONLY_EVALUATION_ROLES]
     );
   }, [endorsementOnlyEvaluationRoles]);
+
+  useEffect(() => {
+    setIsChargeDuplicateOnRenewalEnabled(chargeDuplicateFeeOnCombinedRenewal !== false);
+  }, [chargeDuplicateFeeOnCombinedRenewal]);
 
   const normalizedSelectedEndorsementRoles = useMemo(() => {
     const tokens = new Set<string>();
@@ -391,6 +403,41 @@ export function RegionalConfigTab({
       variant: nextValue ? 'primary' : 'warning',
       onConfirm: async () => {
         await handleToggleFeedbackGate(nextValue);
+      },
+    });
+  };
+
+  const handleToggleChargeDuplicateFee = async (nextValue: boolean) => {
+    if (isSavingDuplicateFeePolicy) return;
+    const previousValue = isChargeDuplicateOnRenewalEnabled;
+    setIsSavingDuplicateFeePolicy(true);
+    setIsChargeDuplicateOnRenewalEnabled(nextValue);
+    try {
+      if (onToggleChargeDuplicateFeeOnCombinedRenewal !== undefined) {
+        const result = await onToggleChargeDuplicateFeeOnCombinedRenewal(nextValue);
+        if (result === false) {
+          setIsChargeDuplicateOnRenewalEnabled(previousValue);
+        }
+      }
+    } catch {
+      setIsChargeDuplicateOnRenewalEnabled(previousValue);
+    } finally {
+      setIsSavingDuplicateFeePolicy(false);
+    }
+  };
+
+  const requestToggleChargeDuplicateFee = (nextValue: boolean) => {
+    if (isSavingDuplicateFeePolicy) return;
+    setPendingConfigConfirm({
+      title: 'Confirm Combined Renewal + Duplicate Fee Policy',
+      description: nextValue
+        ? 'Charge the statutory Duplicate Copy Fee (₱120.00) alongside Renewal fees on combined Renewal + Duplicate applications? (Consolidated 1× ₱30.00 DST always applies.)'
+        : 'Waive the separate Duplicate Copy Fee (₱120.00) on combined Renewal + Duplicate applications so clients only submit a Notarized Affidavit of Loss alongside Renewal fees and 1× ₱30.00 DST?',
+      changeSummary: `Combined Renewal + Duplicate Fee: ${isChargeDuplicateOnRenewalEnabled ? 'CHARGE ₱120' : 'WAIVED'} → ${nextValue ? 'CHARGE ₱120' : 'WAIVED'}`,
+      confirmLabel: 'Confirm & Save',
+      variant: nextValue ? 'primary' : 'warning',
+      onConfirm: async () => {
+        await handleToggleChargeDuplicateFee(nextValue);
       },
     });
   };
@@ -1204,6 +1251,110 @@ export function RegionalConfigTab({
                 );
               })}
             </View>
+          </View>
+
+          {/* 1f. Combined Renewal + Duplicate Fee Assessment Policy */}
+          <View
+            style={[
+              styles.notificationBanner,
+              {
+                backgroundColor: isDark ? colors.neutral[900] : colors.cardBg,
+                borderColor: colors.border,
+              },
+              SHADOWS.card,
+            ]}
+          >
+            <View style={styles.bannerLeft}>
+              <View
+                style={[
+                  styles.bannerIconWrapper,
+                  {
+                    backgroundColor: isChargeDuplicateOnRenewalEnabled
+                      ? (isDark ? 'rgba(79, 70, 229, 0.14)' : '#EEF2FF')
+                      : (isDark ? 'rgba(16, 185, 129, 0.14)' : '#ECFDF5'),
+                  },
+                ]}
+              >
+                <Lucide
+                  name="layers"
+                  size={20}
+                  color={isChargeDuplicateOnRenewalEnabled ? (isDark ? colors.brand[400] : colors.brand.primary) : '#059669'}
+                />
+              </View>
+              <View style={styles.bannerTextWrapper}>
+                <Text style={[styles.bannerTitle, { color: colors.text }]}>
+                  Charge Duplicate Fee on Combined Renewal + Duplicate
+                </Text>
+                <Text style={[styles.bannerDescription, { color: colors.textMuted }]}>
+                  Controls whether combined Renewal + Duplicate filings automatically include the statutory Duplicate Copy Fee (₱120.00) alongside Renewal fees. A single consolidated ₱30.00 DST and Notarized Affidavit of Loss always apply.
+                </Text>
+              </View>
+            </View>
+
+            <Pressable
+              onPress={() => {
+                requestToggleChargeDuplicateFee(!isChargeDuplicateOnRenewalEnabled);
+              }}
+              disabled={isSavingDuplicateFeePolicy}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 10,
+                paddingHorizontal: 12,
+                paddingVertical: 7,
+                borderRadius: 12,
+                backgroundColor: isChargeDuplicateOnRenewalEnabled
+                  ? (isDark ? 'rgba(79, 70, 229, 0.18)' : '#EEF2FF')
+                  : (isDark ? 'rgba(16, 185, 129, 0.18)' : '#ECFDF5'),
+                borderWidth: 1,
+                borderColor: isChargeDuplicateOnRenewalEnabled
+                  ? (isDark ? colors.brand[500] : colors.brand.primary)
+                  : '#10B981',
+                opacity: isSavingDuplicateFeePolicy ? 0.6 : 1,
+              }}
+            >
+              <Text
+                style={[
+                  styles.statusText,
+                  {
+                    color: isChargeDuplicateOnRenewalEnabled
+                      ? (isDark ? colors.brand[400] : colors.brand.primary)
+                      : '#047857',
+                  },
+                ]}
+              >
+                {isChargeDuplicateOnRenewalEnabled ? 'CHARGE ₱120' : 'WAIVED'}
+              </Text>
+              <View
+                style={{
+                  width: 48,
+                  height: 26,
+                  borderRadius: 13,
+                  padding: 3,
+                  backgroundColor: isChargeDuplicateOnRenewalEnabled ? COLORS.brand.indigo : '#10B981',
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: isChargeDuplicateOnRenewalEnabled ? 'flex-end' : 'flex-start',
+                }}
+              >
+                <View
+                  style={{
+                    width: 20,
+                    height: 20,
+                    borderRadius: 10,
+                    backgroundColor: COLORS.neutral.white,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <Lucide
+                    name={isChargeDuplicateOnRenewalEnabled ? 'check' : 'minus'}
+                    size={11}
+                    color={isChargeDuplicateOnRenewalEnabled ? COLORS.brand.indigo : '#059669'}
+                  />
+                </View>
+              </View>
+            </Pressable>
           </View>
 
           {/* 2. Grid of Regional Configuration Cards */}

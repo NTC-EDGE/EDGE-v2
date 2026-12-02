@@ -14,6 +14,12 @@ public class ApplicationActivityDto
     public string ServiceName { get; set; } = string.Empty;
     public string? ServiceCategory { get; set; }
     public string? ServiceVariantName { get; set; }
+    public Guid? SecondaryServiceVariantId { get; set; }
+    public string? SecondaryServiceVariantName { get; set; }
+    public bool IncludeModification { get; set; }
+    public bool IncludeDuplicate { get; set; }
+    public string? CombinationLabel { get; set; }
+    public string? ArtaProcessingTier { get; set; }
     public string? Element { get; set; }
     public string Status { get; set; } = string.Empty;
     public string? QueueTab { get; set; }

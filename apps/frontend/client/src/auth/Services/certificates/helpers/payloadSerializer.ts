@@ -82,6 +82,9 @@ export interface FormFieldValuePayload {
 export interface SerializedApplicantPayload {
   serviceId?: string;
   serviceVariantId?: string;
+  secondaryServiceVariantId?: string;
+  includeModification?: boolean;
+  includeDuplicate?: boolean;
   applicantType?: string;
   companyName?: string;
   representativeName?: string;
@@ -278,6 +281,9 @@ export function serializeCertificateApplicant(
   return {
     serviceId: app.serviceId || _service.id || undefined,
     serviceVariantId: app.selectedVariantId || undefined,
+    secondaryServiceVariantId: app.secondaryServiceVariantId || undefined,
+    includeModification: Boolean(app.includeModification),
+    includeDuplicate: Boolean(app.includeDuplicate),
     applicantType: app.applicantType || "individual",
     companyName: hasSponsoringCompany ? (app.companyName || undefined) : undefined,
     representativeName: hasSponsoringCompany ? (app.representativeName || undefined) : undefined,

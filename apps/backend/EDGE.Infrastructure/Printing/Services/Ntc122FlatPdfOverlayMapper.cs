@@ -14,7 +14,7 @@ public static class Ntc122FlatPdfOverlayMapper
         var items = new List<FieldOverlay>();
 
         // 1. Type of Application
-        var actionField = app.TypeOfApplication == TypeOfApplication.Renewal ? Ntc122Fields.TypeOfApplication.Renewal : Ntc122Fields.TypeOfApplication.New;
+        var actionField = app.IsRenewal ? Ntc122Fields.TypeOfApplication.Renewal : Ntc122Fields.TypeOfApplication.New;
         items.Add(new CheckboxFieldOverlay(actionField, true));
 
         // 2. Type of License / Certificate

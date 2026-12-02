@@ -40,6 +40,12 @@ public class Ntc118Application
     public DateOnly RevisionDate { get; set; } = new DateOnly(2023, 3, 31);
 
     public TypeOfApplication TypeOfApplication { get; set; } = TypeOfApplication.New;
+    public bool IncludeModification { get; set; }
+    public bool IncludeDuplicate { get; set; }
+    public bool IsNew => TypeOfApplication == TypeOfApplication.New && !IncludeModification && !IncludeDuplicate;
+    public bool IsRenewal => TypeOfApplication == TypeOfApplication.Renewal;
+    public bool IsModification => TypeOfApplication == TypeOfApplication.Modification || IncludeModification;
+    public bool IsDuplicate => IncludeDuplicate;
     public string? ModificationReason { get; set; }
 
     public PermitCategorySelection PermitCategory { get; set; } = new();

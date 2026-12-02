@@ -44,6 +44,7 @@ export const DEFAULT_TENANT_CONFIG: RegionalConfigDto = {
   allowCrossFieldOfficeAccountant: false,
   requireFeedbackBeforeRelease: true,
   allowSystemAdminDataVisibility: true,
+  chargeDuplicateFeeOnCombinedRenewal: true,
   endorsementOnlyEvaluationRoles: [...DEFAULT_ENDORSEMENT_ONLY_EVALUATION_ROLES],
   reportSignatories: DEFAULT_REPORT_SIGNATORIES,
 };
@@ -121,6 +122,8 @@ export const updateTenantConfig = async (
       config.requireFeedbackBeforeRelease ?? DEFAULT_TENANT_CONFIG.requireFeedbackBeforeRelease,
     allowSystemAdminDataVisibility:
       config.allowSystemAdminDataVisibility ?? DEFAULT_TENANT_CONFIG.allowSystemAdminDataVisibility,
+    chargeDuplicateFeeOnCombinedRenewal:
+      config.chargeDuplicateFeeOnCombinedRenewal ?? DEFAULT_TENANT_CONFIG.chargeDuplicateFeeOnCombinedRenewal,
     endorsementOnlyEvaluationRoles:
       config.endorsementOnlyEvaluationRoles ?? [...DEFAULT_ENDORSEMENT_ONLY_EVALUATION_ROLES],
     reportSignatories: config.reportSignatories ?? DEFAULT_REPORT_SIGNATORIES,

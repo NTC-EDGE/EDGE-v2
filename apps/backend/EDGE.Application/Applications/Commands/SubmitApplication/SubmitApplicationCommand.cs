@@ -18,6 +18,9 @@ public record SubmitApplicationCommand : IRequest<ApiResponse<Guid>>
     public Guid? ScheduleId { get; init; }
     public Guid? FieldOfficeId { get; init; }
     public Guid? ServiceVariantId { get; init; }
+    public Guid? SecondaryServiceVariantId { get; init; }
+    public bool IncludeModification { get; init; } = false;
+    public bool IncludeDuplicate { get; init; } = false;
     public List<Guid> ServiceVariantElementIds { get; init; } = new();
 
     public List<ApplicantSubmissionDto> Applicants { get; init; } = new();
@@ -27,6 +30,9 @@ public record ApplicantSubmissionDto
 {
     public Guid? ServiceId { get; init; }
     public Guid? ServiceVariantId { get; init; }
+    public Guid? SecondaryServiceVariantId { get; init; }
+    public bool? IncludeModification { get; init; }
+    public bool? IncludeDuplicate { get; init; }
 
     public string FirstName { get; init; } = "";
     public string? MiddleName { get; init; }

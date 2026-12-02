@@ -80,6 +80,9 @@ export interface DynamicFormRendererProps {
   serviceCategory?: string;
   serviceTitle?: string;
   selectedVariantId?: string;
+  secondaryVariantId?: string;
+  includeModification?: boolean;
+  includeDuplicate?: boolean;
   onVariantChange?: (variantId: string, variantName: string) => void;
   selectedElementId?: string;
   onElementChange?: (elementId: string, elementTitle: string) => void;

@@ -18,6 +18,7 @@ import {
   IssuedDocumentDetailDto,
   GeneratedDocumentNumbersDto,
   SubmitPaymentRequest,
+  CombinationRequirementsResultDto,
 } from '../types';
 
 export const applicationService = {
@@ -651,24 +652,32 @@ export const applicationService = {
     });
   },
 
-  getApplicationFormPrintUrl(applicationId: string, applicantId?: string): string {
+  getApplicationFormPrintUrl(applicationId: string, applicantId?: string, formCode?: string): string {
     const base = typeof apiClient.defaults.baseURL === 'string' ? apiClient.defaults.baseURL.trim().replace(/\/+$/, '') : '';
-    const query = applicantId ? `?applicantId=${encodeURIComponent(applicantId)}` : '';
+    const queryParts: string[] = [];
+    if (applicantId) queryParts.push(`applicantId=${encodeURIComponent(applicantId)}`);
+    if (formCode) queryParts.push(`formCode=${encodeURIComponent(formCode)}`);
+    const query = queryParts.length > 0 ? `?${queryParts.join('&')}` : '';
     return `${base}/api/v2/applications/${applicationId}/form/print${query}`;
   },
 
-  getApplicationFormDownloadUrl(applicationId: string, applicantId?: string): string {
+  getApplicationFormDownloadUrl(applicationId: string, applicantId?: string, formCode?: string): string {
     const base = typeof apiClient.defaults.baseURL === 'string' ? apiClient.defaults.baseURL.trim().replace(/\/+$/, '') : '';
-    const query = applicantId ? `&applicantId=${encodeURIComponent(applicantId)}` : '';
-    return `${base}/api/v2/applications/${applicationId}/form/print?download=true${query}`;
+    const queryParts: string[] = ['download=true'];
+    if (applicantId) queryParts.push(`applicantId=${encodeURIComponent(applicantId)}`);
+    if (formCode) queryParts.push(`formCode=${encodeURIComponent(formCode)}`);
+    return `${base}/api/v2/applications/${applicationId}/form/print?${queryParts.join('&')}`;
   },
 
-  async previewApplicationFormPdf(applicationId: string, applicantId?: string) {
+  async previewApplicationFormPdf(applicationId: string, applicantId?: string, formCode?: string) {
     return safeAsync(async () => {
+      const params: Record<string, string> = {};
+      if (applicantId) params.applicantId = applicantId;
+      if (formCode) params.formCode = formCode;
       const response = await apiClient.get<Blob>(
         `/api/v2/applications/${applicationId}/form/print`,
         {
-          params: applicantId ? { applicantId } : undefined,
+          params: Object.keys(params).length > 0 ? params : undefined,
           responseType: 'blob',
           timeout: HEAVY_API_TIMEOUT_MS,
         }
@@ -677,17 +686,54 @@ export const applicationService = {
     });
   },
 
-  async downloadApplicationFormPdf(applicationId: string, applicantId?: string) {
+  async downloadApplicationFormPdf(applicationId: string, applicantId?: string, formCode?: string) {
     return safeAsync(async () => {
+      const params: Record<string, string> = {};
+      if (applicantId) params.applicantId = applicantId;
+      if (formCode) params.formCode = formCode;
       const response = await apiClient.get<Blob>(
         `/api/v2/applications/${applicationId}/form/print?download=true`,
         {
-          params: applicantId ? { applicantId } : undefined,
+          params: Object.keys(params).length > 0 ? params : undefined,
           responseType: 'blob',
           timeout: HEAVY_API_TIMEOUT_MS,
         }
       );
       return response.data;
+    });
+  },
+
+  async getCombinationRequirements(
+    serviceId: string,
+    params: {
+      primaryVariantId: string;
+      secondaryVariantId?: string | null;
+      includeModification?: boolean;
+      includeDuplicate?: boolean;
+      tenantId?: string | null;
+    }
+  ) {
+    return safeAsync(async () => {
+      const queryParams: Record<string, string | boolean> = {
+        primaryVariantId: params.primaryVariantId,
+      };
+      if (params.secondaryVariantId) {
+        queryParams.secondaryVariantId = params.secondaryVariantId;
+      }
+      if (params.includeModification === true) {
+        queryParams.includeModification = true;
+      }
+      if (params.includeDuplicate === true) {
+        queryParams.includeDuplicate = true;
+      }
+      if (params.tenantId) {
+        queryParams.tenantId = params.tenantId;
+      }
+      const response = await apiClient.get<ApiResponse<CombinationRequirementsResultDto>>(
+        `/api/v2/services/${serviceId}/combination-requirements`,
+        { params: queryParams }
+      );
+      return response.data.data;
     });
   },
 };

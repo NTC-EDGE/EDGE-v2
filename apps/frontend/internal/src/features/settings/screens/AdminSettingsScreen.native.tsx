@@ -445,6 +445,31 @@ export function AdminSettingsScreen(): React.ReactElement {
                   void refetchTenantConfig();
                   return true;
                 }}
+                chargeDuplicateFeeOnCombinedRenewal={tenantConfig.chargeDuplicateFeeOnCombinedRenewal ?? true}
+                onToggleChargeDuplicateFeeOnCombinedRenewal={async (enabled) => {
+                  if (effectiveTenantId === undefined || effectiveTenantId.length === 0) {
+                    showToast('Active regional office context is required to update settings.', 'error');
+                    return false;
+                  }
+                  const targetTenantId = effectiveTenantId;
+                  const [res, err] = await safeAsync(
+                    updateTenantConfig({
+                      ...tenantConfig,
+                      tenantId: targetTenantId,
+                      chargeDuplicateFeeOnCombinedRenewal: enabled,
+                    })
+                  );
+                  if (err || !res) {
+                    showToast(err || 'Failed to update combined Renewal + Duplicate fee policy.', 'error');
+                    return false;
+                  }
+                  showToast(
+                    `Combined Renewal + Duplicate fee ${enabled ? 'enabled (₱120 charged)' : 'waived (Affidavit of Loss only)'}.`,
+                    'success'
+                  );
+                  void refetchTenantConfig();
+                  return true;
+                }}
                 onToggleCrossFieldOfficeAccess={async (role, enabled) => {
                   if (effectiveTenantId === undefined || effectiveTenantId.length === 0) {
                     showToast('Active regional office context is required to update settings.', 'error');

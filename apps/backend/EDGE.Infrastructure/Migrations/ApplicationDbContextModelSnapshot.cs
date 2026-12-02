@@ -143,6 +143,12 @@ namespace EDGE.Infrastructure.Migrations
                     b.Property<string>("EvaluationRemarks")
                         .HasColumnType("text");
 
+                    b.Property<bool>("IncludeDuplicate")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("IncludeModification")
+                        .HasColumnType("boolean");
+
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 
@@ -158,6 +164,9 @@ namespace EDGE.Infrastructure.Migrations
 
                     b.Property<string>("LastModifiedBy")
                         .HasColumnType("text");
+
+                    b.Property<Guid?>("SecondaryServiceVariantId")
+                        .HasColumnType("uuid");
 
                     b.Property<Guid?>("ServiceId")
                         .HasColumnType("uuid");
@@ -180,6 +189,8 @@ namespace EDGE.Infrastructure.Migrations
                     b.HasIndex("ApplicantDetailId");
 
                     b.HasIndex("CompanyDetailId");
+
+                    b.HasIndex("SecondaryServiceVariantId");
 
                     b.HasIndex("ServiceId");
 
@@ -4452,6 +4463,11 @@ namespace EDGE.Infrastructure.Migrations
                         .HasForeignKey("CompanyDetailId")
                         .OnDelete(DeleteBehavior.SetNull);
 
+                    b.HasOne("EDGE.Domain.Entities.ServiceVariant", "SecondaryServiceVariant")
+                        .WithMany()
+                        .HasForeignKey("SecondaryServiceVariantId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("EDGE.Domain.Entities.Service", "Service")
                         .WithMany()
                         .HasForeignKey("ServiceId")
@@ -4476,6 +4492,8 @@ namespace EDGE.Infrastructure.Migrations
                     b.Navigation("ApplicantDetail");
 
                     b.Navigation("CompanyDetail");
+
+                    b.Navigation("SecondaryServiceVariant");
 
                     b.Navigation("Service");
 

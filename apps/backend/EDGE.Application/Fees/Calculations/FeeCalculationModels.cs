@@ -36,7 +36,8 @@ public record FeeCalculationResultDto(
     string? ServiceVariantName = null,
     string? StatutoryBasis = null,
     IReadOnlyDictionary<string, string>? ExtractedParameters = null,
-    IReadOnlyList<string>? Advisories = null
+    IReadOnlyList<string>? Advisories = null,
+    string? CombinationSummary = null
 );
 
 public record FeeCalculationRequest(

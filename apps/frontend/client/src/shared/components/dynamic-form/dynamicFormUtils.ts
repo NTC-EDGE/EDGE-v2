@@ -28,7 +28,8 @@ export function buildFormVariantFlags(
   selectedVariantId?: string,
   variants: DynamicFormRendererProps["variants"] = [],
   variantElements: DynamicFormRendererProps["variantElements"] = [],
-  applicantType?: "individual" | "company"
+  applicantType?: "individual" | "company",
+  includeModification?: boolean
 ): FormVariantFlags {
   const catLower = (serviceCategory || "").trim().toLowerCase();
   const titLower = (serviceTitle || "").trim().toLowerCase();
@@ -86,7 +87,10 @@ export function buildFormVariantFlags(
   const isAmateurCert = catLower.includes("certificate") && (titLower.includes("amateur") || titLower.includes("ntc 1-03") || titLower.includes("ntc_1_03"));
   const isCpeAccreditation = catLower.includes("accreditation") && (titLower.includes("customer premises") || titLower.includes("cpe"));
   const isRocService = catLower.includes("certificate") && (titLower.includes("radio operator certificates (roc)") || titLower.includes("ntc 1-02"));
-  const isModification = varType.includes("modification") || varDesc.includes("modification");
+  const isModification =
+    varType.includes("modification") ||
+    varDesc.includes("modification") ||
+    Boolean(includeModification);
   const isRenewal = varType.includes("renewal") || varDesc.includes("renewal");
   const isRenewalOrMod = isRenewal || isModification;
   const isLifetimeSupplementary = varDesc.includes("lifetime amateur radio station supplementary");
@@ -480,6 +484,12 @@ export interface FormEvaluationContext {
   variantId?: string;
   variantName?: string;
   variantDescription?: string;
+  secondaryVariantId?: string;
+  secondaryVariantType?: string;
+  secondaryVariantName?: string;
+  secondaryVariantDescription?: string;
+  includeModification?: boolean;
+  includeDuplicate?: boolean;
   elementCodes?: string[];
   elementNames?: string[];
   applicantType?: "individual" | "company";
@@ -717,11 +727,48 @@ export function matchesVariantRule(v: string, context: FormEvaluationContext): b
   return false;
 }
 
+function buildActiveVariantContexts(context: FormEvaluationContext): FormEvaluationContext[] {
+  const contexts: FormEvaluationContext[] = [context];
+  const primaryTypeLower = (context.variantType || "").toLowerCase().trim();
+
+  if (
+    (Boolean(context.includeModification) || Boolean(context.secondaryVariantId)) &&
+    primaryTypeLower !== "modification"
+  ) {
+    const secType = context.secondaryVariantType || "Modification";
+    const secName = context.secondaryVariantName || secType;
+    const secDesc = context.secondaryVariantDescription || secName;
+    contexts.push({
+      ...context,
+      variantId: context.secondaryVariantId || context.variantId,
+      variantType: secType,
+      applicationType: secType,
+      variantName: secName,
+      variantDescription: secDesc,
+    });
+  }
+
+  if (Boolean(context.includeDuplicate) && primaryTypeLower !== "duplicate") {
+    contexts.push({
+      ...context,
+      variantId: undefined,
+      variantType: "Duplicate",
+      applicationType: "Duplicate",
+      variantName: "Duplicate",
+      variantDescription: "Duplicate",
+    });
+  }
+
+  return contexts;
+}
+
 export function evaluateContextOnlyVisibility(
   condition: string | null | undefined,
   context: FormEvaluationContext
 ): boolean {
   if (!condition || !condition.trim()) return true;
+
+  const activeContexts = buildActiveVariantContexts(context);
 
   try {
     const trimmed = condition.trim();
@@ -760,46 +807,52 @@ export function evaluateContextOnlyVisibility(
         if (!matchesCode) return false;
       }
 
-      // Application Type & Variant Description Match
+      // Application Type & Variant Description Match (union across combined primary + secondary contexts)
       const appTypes = [
         ...toStringArray(rule.applicationTypes),
         ...toStringArray(rule.variantDescription),
       ];
       if (appTypes.length > 0) {
-        const appType = (context.applicationType || "").toLowerCase().trim();
-        const vType = (context.variantType || "").toLowerCase().trim();
-        const vDesc = (context.variantDescription || "").toLowerCase().trim();
-        const vName = (context.variantName || "").toLowerCase().trim();
-        const matchesAppType = appTypes.some((t) => {
-          const tLower = t.toLowerCase().trim();
-          return (
-            tLower === appType ||
-            tLower === vType ||
-            tLower === vDesc ||
-            tLower === vName ||
-            (vDesc.length > 0 && vDesc.includes(tLower)) ||
-            (vName.length > 0 && vName.includes(tLower)) ||
-            (appType.length > 0 && appType.includes(tLower))
-          );
+        const matchesAppType = activeContexts.some((ctx) => {
+          const appType = (ctx.applicationType || "").toLowerCase().trim();
+          const vType = (ctx.variantType || "").toLowerCase().trim();
+          const vDesc = (ctx.variantDescription || "").toLowerCase().trim();
+          const vName = (ctx.variantName || "").toLowerCase().trim();
+          return appTypes.some((t) => {
+            const tLower = t.toLowerCase().trim();
+            return (
+              tLower === appType ||
+              tLower === vType ||
+              tLower === vDesc ||
+              tLower === vName ||
+              (vDesc.length > 0 && vDesc.includes(tLower)) ||
+              (vName.length > 0 && vName.includes(tLower)) ||
+              (appType.length > 0 && appType.includes(tLower))
+            );
+          });
         });
         if (!matchesAppType) return false;
       }
 
-      // Positive Variant Match (supports both Admin Builder `variants` and Seeder `variantType`)
+      // Positive Variant Match (union across combined primary + secondary contexts)
       const variants = [
         ...toStringArray(rule.variants),
         ...toStringArray(rule.variantType),
       ];
       if (variants.length > 0) {
-        const matches = variants.some((v) => matchesVariantRule(v, context));
+        const matches = activeContexts.some((ctx) =>
+          variants.some((v) => matchesVariantRule(v, ctx))
+        );
         if (!matches) return false;
       }
 
-      // Negative Variant Match (Excluded)
+      // Negative Variant Match (excluded only when ALL active combined variants are excluded)
       const excludedVariants = toStringArray(rule.excludedVariants);
       if (excludedVariants.length > 0) {
-        const isExcluded = excludedVariants.some(
-          (v) => v.trim().toUpperCase() === "ALL" || matchesVariantRule(v, context)
+        const isExcluded = activeContexts.every((ctx) =>
+          excludedVariants.some(
+            (v) => v.trim().toUpperCase() === "ALL" || matchesVariantRule(v, ctx)
+          )
         );
         if (isExcluded) return false;
       }
@@ -843,8 +896,10 @@ export function evaluateContextOnlyVisibility(
     for (const part of parts) {
       if (part.startsWith("variant:")) {
         const allowed = part.replace("variant:", "").split(",").map((v) => v.trim().toUpperCase());
-        const vType = (context.variantType || "").toUpperCase();
-        if (!allowed.includes(vType)) return false;
+        const matchesAnyContext = activeContexts.some((ctx) =>
+          allowed.includes((ctx.variantType || "").toUpperCase())
+        );
+        if (!matchesAnyContext) return false;
       }
       if (part.startsWith("applicantType:")) {
         const allowed = part.replace("applicantType:", "").trim().toLowerCase();

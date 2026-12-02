@@ -25,6 +25,10 @@ import {
   filterVisibleVariantsForTenant,
   parseClientServiceVisibility,
 } from "../helpers/serviceVisibilityHelper";
+import {
+  mergeCombinationRequirements,
+  CombinationRequirementInput,
+} from "../helpers/combinationApplicationHelper";
 import { isScheduleOpenForFiling } from "../components/ExamScheduleCard";
 import { useServiceForm } from "./useServiceForm";
 import {
@@ -421,6 +425,18 @@ export function useGeneralServiceWizard(
     applicants.find((a) => Boolean(a.selectedVariantId))?.selectedVariantId ||
     null;
   const effectiveVariantId = cohortSelectedVariantId || (variants[0] ? variants[0].id : null);
+  const effectiveSecondaryVariantId =
+    activeApplicant.secondaryServiceVariantId ||
+    applicants.find((a) => Boolean(a.secondaryServiceVariantId))?.secondaryServiceVariantId ||
+    null;
+  const effectiveIncludeModification = Boolean(
+    activeApplicant.includeModification ||
+    applicants.some((a) => Boolean(a.includeModification))
+  );
+  const effectiveIncludeDuplicate = Boolean(
+    activeApplicant.includeDuplicate ||
+    applicants.some((a) => Boolean(a.includeDuplicate))
+  );
   const createdDraftIdRef = React.useRef<string | null>(null);
   const { form } = useServiceForm(service?.id, effectiveVariantId);
 
@@ -478,6 +494,94 @@ export function useGeneralServiceWizard(
       }
       try {
         setLoadingRequirements(true);
+        const isCombinedRequest =
+          Boolean(effectiveSecondaryVariantId) ||
+          effectiveIncludeModification ||
+          effectiveIncludeDuplicate;
+
+        if (isCombinedRequest && isGuid(service.id) && isGuid(effectiveVariantId)) {
+          const queryParts = [`primaryVariantId=${encodeURIComponent(effectiveVariantId)}`];
+          if (effectiveSecondaryVariantId && isGuid(effectiveSecondaryVariantId)) {
+            queryParts.push(`secondaryVariantId=${encodeURIComponent(effectiveSecondaryVariantId)}`);
+          }
+          if (effectiveIncludeModification) {
+            queryParts.push("includeModification=true");
+          }
+          if (effectiveIncludeDuplicate) {
+            queryParts.push("includeDuplicate=true");
+          }
+          if (selectedRegionId && isGuid(selectedRegionId)) {
+            queryParts.push(`tenantId=${encodeURIComponent(selectedRegionId)}`);
+          }
+
+          const comboRes = await api
+            .get<unknown>(`/api/v2/services/${service.id}/combination-requirements?${queryParts.join("&")}`)
+            .catch(() => null);
+
+          if (active && comboRes && typeof comboRes === "object" && comboRes !== null) {
+            const comboEnvelope = "data" in comboRes && typeof comboRes.data === "object" && comboRes.data !== null
+              ? comboRes.data
+              : comboRes;
+            if (
+              comboEnvelope !== null &&
+              typeof comboEnvelope === "object" &&
+              "requirements" in comboEnvelope &&
+              Array.isArray(comboEnvelope.requirements) &&
+              comboEnvelope.requirements.length > 0
+            ) {
+              const mappedCombo: ServiceRequirementItem[] = comboEnvelope.requirements.map((entry: unknown) => {
+                const eObj = typeof entry === "object" && entry !== null ? entry : {};
+                const reqNested =
+                  "requirement" in eObj && typeof eObj.requirement === "object" && eObj.requirement !== null
+                    ? eObj.requirement
+                    : null;
+                const reqId =
+                  "requirementId" in eObj && typeof eObj.requirementId === "string"
+                    ? eObj.requirementId
+                    : "id" in eObj && typeof eObj.id === "string"
+                      ? eObj.id
+                      : undefined;
+                const svrId =
+                  "serviceVariantRequirementId" in eObj && typeof eObj.serviceVariantRequirementId === "string"
+                    ? eObj.serviceVariantRequirementId
+                    : undefined;
+                const nameStr =
+                  reqNested !== null && "name" in reqNested && typeof reqNested.name === "string"
+                    ? reqNested.name
+                    : "name" in eObj && typeof eObj.name === "string"
+                      ? eObj.name
+                      : "Requirement";
+                const rawDesc =
+                  reqNested !== null && "description" in reqNested && typeof reqNested.description === "string"
+                    ? reqNested.description
+                    : undefined;
+                const subNote =
+                  "substitutionNote" in eObj && typeof eObj.substitutionNote === "string"
+                    ? eObj.substitutionNote
+                    : undefined;
+                const isSubstituted =
+                  "substitutedByAffidavitOfLoss" in eObj && eObj.substitutedByAffidavitOfLoss === true;
+                const isReqBool =
+                  "isRequired" in eObj && typeof eObj.isRequired === "boolean" ? eObj.isRequired : true;
+
+                return {
+                  id: reqId,
+                  serviceVariantRequirementId: svrId,
+                  name: nameStr,
+                  description: isSubstituted
+                    ? [rawDesc, subNote].filter((s): s is string => typeof s === "string" && s.length > 0).join(" — ")
+                    : rawDesc,
+                  isRequired: isReqBool,
+                  substitutedByAffidavitOfLoss: isSubstituted,
+                  substitutionNote: subNote,
+                };
+              });
+              setVariantRequirements(mappedCombo);
+              return;
+            }
+          }
+        }
+
         const reqRes = await api
           .get<unknown>(`/api/v2/services/${service.id}/requirements?variantId=${effectiveVariantId || ""}`)
           .catch(async () => {
@@ -525,6 +629,27 @@ export function useGeneralServiceWizard(
           if (rawItems.length === 0 && list.length === 0 && service.requirements && Array.isArray(service.requirements) && service.requirements.length > 0) {
             list = service.requirements;
           }
+
+          if (effectiveIncludeDuplicate) {
+            const normalizedInputs: CombinationRequirementInput[] = list.map((item) =>
+              typeof item === "string"
+                ? { name: item, isRequired: true }
+                : {
+                    id: item.id,
+                    serviceVariantRequirementId:
+                      typeof item.serviceVariantRequirementId === "string"
+                        ? item.serviceVariantRequirementId
+                        : undefined,
+                    name: item.name,
+                    label: item.label,
+                    title: item.title,
+                    description: item.description,
+                    isRequired: item.isRequired,
+                  }
+            );
+            list = mergeCombinationRequirements(normalizedInputs, [], true);
+          }
+
           setVariantRequirements(list.filter(Boolean));
         }
       } catch (err) {
@@ -535,7 +660,15 @@ export function useGeneralServiceWizard(
     };
     fetchVariantRequirements();
     return () => { active = false; };
-  }, [effectiveVariantId, service?.id, selectedRegionId, clientVisibility]);
+  }, [
+    effectiveVariantId,
+    effectiveSecondaryVariantId,
+    effectiveIncludeModification,
+    effectiveIncludeDuplicate,
+    service?.id,
+    selectedRegionId,
+    clientVisibility,
+  ]);
 
   // Pre-fill user profile for single application (once on mount/auth)
   const hasPrefilledProfileRef = React.useRef(false);
@@ -779,6 +912,9 @@ export function useGeneralServiceWizard(
     const normalizedApplicants = applicants.map((app) => ({
       ...app,
       selectedVariantId: app.selectedVariantId || effectiveVariantId || undefined,
+      secondaryServiceVariantId: app.secondaryServiceVariantId || effectiveSecondaryVariantId || undefined,
+      includeModification: app.includeModification ?? effectiveIncludeModification,
+      includeDuplicate: app.includeDuplicate ?? effectiveIncludeDuplicate,
       selectedElementId: app.selectedElementId || cohortElementId || undefined,
     }));
 
@@ -797,12 +933,20 @@ export function useGeneralServiceWizard(
         };
       }
       const matchedVariantItem = variants.find((v) => String(v.id) === String(app.selectedVariantId));
+      const matchedSecondaryVariantItem = app.secondaryServiceVariantId
+        ? variants.find((v) => String(v.id) === String(app.secondaryServiceVariantId))
+        : undefined;
       const matchedElementItem = variantElements.find((e) => String(e.id) === String(app.selectedElementId));
       const effectiveVarName =
         matchedVariantItem?.name ||
         (matchedVariantItem?.description && matchedVariantItem?.type
           ? `${matchedVariantItem.description} (${matchedVariantItem.type})`
           : matchedVariantItem?.description || matchedVariantItem?.type || app.selectedVariantName);
+      const effectiveSecVarName =
+        matchedSecondaryVariantItem?.name ||
+        (matchedSecondaryVariantItem?.description && matchedSecondaryVariantItem?.type
+          ? `${matchedSecondaryVariantItem.description} (${matchedSecondaryVariantItem.type})`
+          : matchedSecondaryVariantItem?.description || matchedSecondaryVariantItem?.type || app.secondaryServiceVariantName);
 
       const valMap: Record<string, string> = {};
       (app.formFieldValues || []).forEach((fv) => {
@@ -826,6 +970,16 @@ export function useGeneralServiceWizard(
         variantId: app.selectedVariantId,
         variantName: effectiveVarName,
         variantDescription: matchedVariantItem?.description || effectiveVarName,
+        secondaryVariantId: app.secondaryServiceVariantId,
+        secondaryVariantType: matchedSecondaryVariantItem?.type
+          ? String(matchedSecondaryVariantItem.type)
+          : app.includeModification
+            ? "Modification"
+            : undefined,
+        secondaryVariantName: effectiveSecVarName,
+        secondaryVariantDescription: matchedSecondaryVariantItem?.description || effectiveSecVarName,
+        includeModification: Boolean(app.includeModification),
+        includeDuplicate: Boolean(app.includeDuplicate),
         elementCodes: matchedElementItem?.code
           ? [matchedElementItem.code]
           : variantElements
@@ -983,6 +1137,11 @@ export function useGeneralServiceWizard(
       serviceId: service.id,
       fieldOfficeId: selectedOfficeId,
       serviceVariantId: effectiveVariantId || null,
+      secondaryServiceVariantId: effectiveSecondaryVariantId && isGuid(effectiveSecondaryVariantId)
+        ? effectiveSecondaryVariantId
+        : null,
+      includeModification: effectiveIncludeModification,
+      includeDuplicate: effectiveIncludeDuplicate,
       serviceVariantElementIds: cohortElementId && isGuid(cohortElementId)
         ? [cohortElementId]
         : [],
