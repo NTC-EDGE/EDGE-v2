@@ -53,6 +53,7 @@ public class RegionalConfigurationDto
     public bool EnableInternalEmailNotifications { get; set; } = true;
     public bool AllowCrossFieldOfficeCashier { get; set; }
     public bool AllowCrossFieldOfficeAccountant { get; set; }
+    public bool RequireFeedbackBeforeRelease { get; set; } = true;
     public ReportSignatoriesDto? ReportSignatories { get; set; }
 }
 

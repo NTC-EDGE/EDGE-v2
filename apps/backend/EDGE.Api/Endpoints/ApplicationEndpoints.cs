@@ -976,6 +976,9 @@ public static class ApplicationEndpoints
         [FromQuery] Guid? applicantId,
         IApplicationFullRepository repository,
         IFormPrintingService printingService,
+        IFeedbackRepository feedbackRepository,
+        IRegionalConfigurationService regionalConfigurationService,
+        ITenantContextService tenantContextService,
         HttpContext httpContext,
         [FromQuery] bool? download = null,
         CancellationToken cancellationToken = default)
@@ -984,6 +987,32 @@ public static class ApplicationEndpoints
         if (app == null)
         {
             return Results.NotFound(new { message = $"Application with ID '{id}' was not found." });
+        }
+
+        var isInternalStaff = await tenantContextService.IsCurrentUserSuperAdminAsync(cancellationToken)
+            || (app.TenantId != Guid.Empty
+                && await tenantContextService.IsUserActiveMemberAsync(app.TenantId, cancellationToken));
+
+        if (!isInternalStaff && app.TenantId != Guid.Empty)
+        {
+            var regionalConfig = await regionalConfigurationService.GetConfigurationAsync(app.TenantId, cancellationToken);
+            if (regionalConfig.RequireFeedbackBeforeRelease)
+            {
+                var submittedFeedback =
+                    await feedbackRepository.GetByApplicationIdAsync(app.Id, "PreRelease", cancellationToken)
+                    ?? await feedbackRepository.GetByApplicationIdAsync(app.Id, null, cancellationToken);
+
+                if (submittedFeedback == null)
+                {
+                    return Results.Json(
+                        new
+                        {
+                            code = "FEEDBACK_REQUIRED",
+                            message = "Please complete the NTC Client Satisfaction Measurement (CSM) feedback form before viewing or downloading your accountable form."
+                        },
+                        statusCode: StatusCodes.Status428PreconditionRequired);
+                }
+            }
         }
 
         var orderedAppApplicants = (app.ApplicationApplicants ?? Enumerable.Empty<ApplicationApplicant>())

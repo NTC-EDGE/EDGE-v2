@@ -792,9 +792,17 @@ public class ApplicationDbContext : DbContext, IUnitOfWork
 
         modelBuilder.Entity<Feedback>(entity =>
         {
+            entity.Property(e => e.FeedbackContext).HasMaxLength(50).HasDefaultValue("General");
+            entity.Property(e => e.ReferenceNumber).HasMaxLength(100);
+            entity.Property(e => e.ServiceName).HasMaxLength(250);
+            entity.HasOne(e => e.Application)
+                .WithMany()
+                .HasForeignKey(e => e.ApplicationId)
+                .OnDelete(DeleteBehavior.SetNull);
             entity.HasIndex(e => e.CreatedAt);
             entity.HasIndex(e => e.Status);
             entity.HasIndex(e => new { e.TenantId, e.CreatedAt });
+            entity.HasIndex(e => new { e.ApplicationId, e.FeedbackContext });
         });
 
         modelBuilder.Entity<ApplicationHistory>(entity =>

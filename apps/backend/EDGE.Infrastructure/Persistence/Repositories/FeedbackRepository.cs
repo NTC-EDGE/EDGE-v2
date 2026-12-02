@@ -29,6 +29,22 @@ public class FeedbackRepository : IFeedbackRepository
             .FirstOrDefaultAsync(f => f.Id == id, cancellationToken);
     }
 
+    public async Task<FeedbackEntity?> GetByApplicationIdAsync(Guid applicationId, string? feedbackContext = null, CancellationToken cancellationToken = default)
+    {
+        var query = _context.Feedbacks
+            .AsNoTracking()
+            .Where(f => f.ApplicationId == applicationId);
+
+        if (!string.IsNullOrWhiteSpace(feedbackContext))
+        {
+            query = query.Where(f => f.FeedbackContext == feedbackContext);
+        }
+
+        return await query
+            .OrderByDescending(f => f.CreatedAt)
+            .FirstOrDefaultAsync(cancellationToken);
+    }
+
     public async Task<List<FeedbackEntity>> GetAllAsync(CancellationToken cancellationToken = default)
     {
         return await _context.Feedbacks

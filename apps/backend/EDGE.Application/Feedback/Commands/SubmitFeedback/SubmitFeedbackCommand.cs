@@ -11,6 +11,11 @@ public record SubmitFeedbackCommand(
     string Message,
     int Rating,
     bool IsAnonymous = false,
-    Guid? TenantId = null
+    Guid? TenantId = null,
+    Guid? ApplicationId = null,
+    string? FeedbackContext = null,
+    string? ReferenceNumber = null,
+    string? ServiceName = null,
+    string? SurveyRatingsJson = null
 ) : IRequest<FeedbackDto>;
 

@@ -94,6 +94,9 @@ public class RegionalConfigurationService : IRegionalConfigurationService
         var allowCrossFieldOfficeAccountantConfig = await _systemConfigRepository.GetByKeyAsync($"TenantConfig:{resolvedTenantId}:AllowCrossFieldOfficeAccountant", cancellationToken)
             ?? await _systemConfigRepository.GetByKeyAsync($"RegionalConfig:{cleanCode}:AllowCrossFieldOfficeAccountant", cancellationToken);
 
+        var requireFeedbackBeforeReleaseConfig = await _systemConfigRepository.GetByKeyAsync($"TenantConfig:{resolvedTenantId}:RequireFeedbackBeforeRelease", cancellationToken)
+            ?? await _systemConfigRepository.GetByKeyAsync($"RegionalConfig:{cleanCode}:RequireFeedbackBeforeRelease", cancellationToken);
+
         var allowManualSoa = bool.TryParse(allowManualSoaConfig?.Value, out var parsedManualSoa) && parsedManualSoa;
         var allowManualOp = bool.TryParse(allowManualOpConfig?.Value, out var parsedManualOp) && parsedManualOp;
         var enableInternalEmail = enableInternalEmailConfig == null
@@ -101,6 +104,9 @@ public class RegionalConfigurationService : IRegionalConfigurationService
             || parsedInternalEmail;
         var allowCrossFieldOfficeCashier = bool.TryParse(allowCrossFieldOfficeCashierConfig?.Value, out var parsedCrossCashier) && parsedCrossCashier;
         var allowCrossFieldOfficeAccountant = bool.TryParse(allowCrossFieldOfficeAccountantConfig?.Value, out var parsedCrossAccountant) && parsedCrossAccountant;
+        var requireFeedbackBeforeRelease = requireFeedbackBeforeReleaseConfig == null
+            || !bool.TryParse(requireFeedbackBeforeReleaseConfig.Value, out var parsedRequireFeedback)
+            || parsedRequireFeedback;
 
         async Task<string> ReadSignatoryAsync(string fieldKey, string defaultValue)
         {
@@ -177,6 +183,7 @@ public class RegionalConfigurationService : IRegionalConfigurationService
             EnableInternalEmailNotifications = enableInternalEmail,
             AllowCrossFieldOfficeCashier = allowCrossFieldOfficeCashier,
             AllowCrossFieldOfficeAccountant = allowCrossFieldOfficeAccountant,
+            RequireFeedbackBeforeRelease = requireFeedbackBeforeRelease,
             ReportSignatories = signatories
         };
     }
@@ -198,6 +205,7 @@ public class RegionalConfigurationService : IRegionalConfigurationService
         await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:EnableInternalEmailNotifications", dto.EnableInternalEmailNotifications.ToString().ToLowerInvariant(), $"Whether automated email alerts are enabled for internal officers of tenant {tenantId}", cancellationToken, "Boolean");
         await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:AllowCrossFieldOfficeCashier", dto.AllowCrossFieldOfficeCashier.ToString().ToLowerInvariant(), $"Whether Cashiers in any field office can access and process pending payments across all field offices in tenant {tenantId}", cancellationToken, "Boolean");
         await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:AllowCrossFieldOfficeAccountant", dto.AllowCrossFieldOfficeAccountant.ToString().ToLowerInvariant(), $"Whether Accountants in any field office can access and process applications/billing across all field offices in tenant {tenantId}", cancellationToken, "Boolean");
+        await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:RequireFeedbackBeforeRelease", dto.RequireFeedbackBeforeRelease.ToString().ToLowerInvariant(), $"Whether applicants must accomplish the NTC Client Satisfaction Measurement (CSM) feedback form before releasing accountable forms in tenant {tenantId}", cancellationToken, "Boolean");
 
         if (!string.IsNullOrWhiteSpace(dto.SupportEmail))
         {
