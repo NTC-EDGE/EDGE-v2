@@ -23,6 +23,12 @@ export const DEFAULT_REPORT_SIGNATORIES: ReportSignatoriesDto = {
   examProctorTitle: 'Authorized Examination Proctor',
 };
 
+export const DEFAULT_ENDORSEMENT_ONLY_EVALUATION_ROLES: readonly string[] = [
+  'regional_director',
+  'chief_eod',
+  'legal',
+];
+
 export const DEFAULT_TENANT_CONFIG: RegionalConfigDto = {
   tenantCode: '',
   tenantName: '',
@@ -38,6 +44,7 @@ export const DEFAULT_TENANT_CONFIG: RegionalConfigDto = {
   allowCrossFieldOfficeAccountant: false,
   requireFeedbackBeforeRelease: true,
   allowSystemAdminDataVisibility: true,
+  endorsementOnlyEvaluationRoles: [...DEFAULT_ENDORSEMENT_ONLY_EVALUATION_ROLES],
   reportSignatories: DEFAULT_REPORT_SIGNATORIES,
 };
 
@@ -114,6 +121,8 @@ export const updateTenantConfig = async (
       config.requireFeedbackBeforeRelease ?? DEFAULT_TENANT_CONFIG.requireFeedbackBeforeRelease,
     allowSystemAdminDataVisibility:
       config.allowSystemAdminDataVisibility ?? DEFAULT_TENANT_CONFIG.allowSystemAdminDataVisibility,
+    endorsementOnlyEvaluationRoles:
+      config.endorsementOnlyEvaluationRoles ?? [...DEFAULT_ENDORSEMENT_ONLY_EVALUATION_ROLES],
     reportSignatories: config.reportSignatories ?? DEFAULT_REPORT_SIGNATORIES,
   };
 };

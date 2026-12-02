@@ -50,6 +50,7 @@ export interface RegionalConfigDto {
   allowCrossFieldOfficeAccountant?: boolean;
   requireFeedbackBeforeRelease?: boolean;
   allowSystemAdminDataVisibility?: boolean;
+  endorsementOnlyEvaluationRoles?: string[];
   reportSignatories?: ReportSignatoriesDto;
 }
 

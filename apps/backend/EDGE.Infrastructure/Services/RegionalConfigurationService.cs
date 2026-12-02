@@ -100,6 +100,9 @@ public class RegionalConfigurationService : IRegionalConfigurationService
         var allowSystemAdminDataVisibilityConfig = await _systemConfigRepository.GetByKeyAsync($"TenantConfig:{resolvedTenantId}:AllowSystemAdminDataVisibility", cancellationToken)
             ?? await _systemConfigRepository.GetByKeyAsync($"RegionalConfig:{cleanCode}:AllowSystemAdminDataVisibility", cancellationToken);
 
+        var endorsementOnlyRolesConfig = await _systemConfigRepository.GetByKeyAsync($"TenantConfig:{resolvedTenantId}:EndorsementOnlyEvaluationRoles", cancellationToken)
+            ?? await _systemConfigRepository.GetByKeyAsync($"RegionalConfig:{cleanCode}:EndorsementOnlyEvaluationRoles", cancellationToken);
+
         var allowManualSoa = bool.TryParse(allowManualSoaConfig?.Value, out var parsedManualSoa) && parsedManualSoa;
         var allowManualOp = bool.TryParse(allowManualOpConfig?.Value, out var parsedManualOp) && parsedManualOp;
         var enableInternalEmail = enableInternalEmailConfig == null
@@ -113,6 +116,7 @@ public class RegionalConfigurationService : IRegionalConfigurationService
         var allowSystemAdminDataVisibility = allowSystemAdminDataVisibilityConfig == null
             || !bool.TryParse(allowSystemAdminDataVisibilityConfig.Value, out var parsedAllowSystemAdminVisibility)
             || parsedAllowSystemAdminVisibility;
+        var endorsementOnlyEvaluationRoles = ParseEndorsementOnlyEvaluationRoles(endorsementOnlyRolesConfig?.Value);
 
         async Task<string> ReadSignatoryAsync(string fieldKey, string defaultValue)
         {
@@ -191,6 +195,7 @@ public class RegionalConfigurationService : IRegionalConfigurationService
             AllowCrossFieldOfficeAccountant = allowCrossFieldOfficeAccountant,
             RequireFeedbackBeforeRelease = requireFeedbackBeforeRelease,
             AllowSystemAdminDataVisibility = allowSystemAdminDataVisibility,
+            EndorsementOnlyEvaluationRoles = endorsementOnlyEvaluationRoles,
             ReportSignatories = signatories
         };
     }
@@ -214,6 +219,13 @@ public class RegionalConfigurationService : IRegionalConfigurationService
         await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:AllowCrossFieldOfficeAccountant", dto.AllowCrossFieldOfficeAccountant.ToString().ToLowerInvariant(), $"Whether Accountants in any field office can access and process applications/billing across all field offices in tenant {tenantId}", cancellationToken, "Boolean");
         await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:RequireFeedbackBeforeRelease", dto.RequireFeedbackBeforeRelease.ToString().ToLowerInvariant(), $"Whether applicants must accomplish the NTC Client Satisfaction Measurement (CSM) feedback form before releasing accountable forms in tenant {tenantId}", cancellationToken, "Boolean");
         await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:AllowSystemAdminDataVisibility", dto.AllowSystemAdminDataVisibility.ToString().ToLowerInvariant(), $"Whether central System Admins (non-members) are allowed to view operational and transaction data for tenant {tenantId}", cancellationToken, "Boolean");
+        var normalizedEndorsementOnlyRoles = NormalizeEndorsementOnlyEvaluationRoles(dto.EndorsementOnlyEvaluationRoles);
+        await SetOrUpdateConfigAsync(
+            $"TenantConfig:{tenantId}:EndorsementOnlyEvaluationRoles",
+            JsonSerializer.Serialize(normalizedEndorsementOnlyRoles),
+            $"Tenant roles that cannot self-take unclaimed applications for evaluation and may only evaluate when endorsed in tenant {tenantId}",
+            cancellationToken,
+            "Json");
 
         if (!string.IsNullOrWhiteSpace(dto.SupportEmail))
         {
@@ -438,6 +450,54 @@ public class RegionalConfigurationService : IRegionalConfigurationService
         }
 
         return hiddenTenantIds;
+    }
+
+    private static readonly string[] DefaultEndorsementOnlyRoles =
+    {
+        "regional_director",
+        "chief_eod",
+        "legal"
+    };
+
+    private static List<string> ParseEndorsementOnlyEvaluationRoles(string? rawJson)
+    {
+        if (rawJson == null)
+        {
+            return new List<string>(DefaultEndorsementOnlyRoles);
+        }
+
+        if (string.IsNullOrWhiteSpace(rawJson))
+        {
+            return new List<string>();
+        }
+
+        try
+        {
+            var parsed = JsonSerializer.Deserialize<List<string>>(
+                rawJson,
+                new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+            return parsed == null
+                ? new List<string>(DefaultEndorsementOnlyRoles)
+                : NormalizeEndorsementOnlyEvaluationRoles(parsed);
+        }
+        catch
+        {
+            return new List<string>(DefaultEndorsementOnlyRoles);
+        }
+    }
+
+    private static List<string> NormalizeEndorsementOnlyEvaluationRoles(IEnumerable<string>? rawRoles)
+    {
+        if (rawRoles == null)
+        {
+            return new List<string>(DefaultEndorsementOnlyRoles);
+        }
+
+        return rawRoles
+            .Where(r => !string.IsNullOrWhiteSpace(r))
+            .Select(r => r.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
     }
 
     private static string BuildSystemAdminDataVisibilityConfigKey(Guid tenantId) =>

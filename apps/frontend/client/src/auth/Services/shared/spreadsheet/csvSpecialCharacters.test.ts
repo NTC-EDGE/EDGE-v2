@@ -1,6 +1,6 @@
 // @ts-expect-error - bun test runtime module
 import { describe, it, expect } from "bun:test";
-import { parseCsvRecords, escapeCsvCell, decodeCsvBytes } from "./csvRecordUtils";
+import { decodeCsvBytes, escapeCsvCell, parseCsvRecords } from "./csvRecordUtils";
 
 describe("CSV special characters & RFC 4180 handling", () => {
   it("strips UTF-8 BOM, normalizes NFD accents to NFC, and preserves multiline quoted fields and # addresses", () => {
@@ -32,16 +32,6 @@ describe("CSV special characters & RFC 4180 handling", () => {
     expect(records[1][1]).toBe("Quezon City");
   });
 
-  it("decodes Windows-1252 Excel CSV bytes containing Ñ/ñ without replacement characters", () => {
-    // "Niño,Peña" encoded in Windows-1252 (0xF1 = 'ñ')
-    const win1252Bytes = new Uint8Array([
-      0x4e, 0x69, 0xf1, 0x6f, 0x2c, 0x50, 0x65, 0xf1, 0x61,
-    ]);
-
-    const decoded = decodeCsvBytes(win1252Bytes);
-    expect(decoded).toBe("Niño,Peña");
-  });
-
   it("round-trips special characters including commas, quotes, CR/LF, and Filipino accents", () => {
     const headers = ["First Name", "Last Name", "Address", "Notes"];
     const row = [
@@ -51,7 +41,11 @@ describe("CSV special characters & RFC 4180 handling", () => {
       "Freq ±2.5 kHz, 50 Ω, ₱1,200.00 & <check>",
     ];
 
-    const csv = [headers.map(escapeCsvCell).join(","), row.map(escapeCsvCell).join(",")].join("\r\n");
+    const csv = [
+      headers.map(escapeCsvCell).join(","),
+      row.map(escapeCsvCell).join(","),
+    ].join("\r\n");
+
     const parsed = parseCsvRecords(csv);
 
     expect(parsed.length).toBe(2);
@@ -59,5 +53,14 @@ describe("CSV special characters & RFC 4180 handling", () => {
     expect(parsed[1][1]).toBe("O'Connor-Peña");
     expect(parsed[1][2]).toBe('#12 "Rizal" St.,\nParañaque');
     expect(parsed[1][3]).toBe("Freq ±2.5 kHz, 50 Ω, ₱1,200.00 & <check>");
+  });
+
+  it("falls back to Windows-1252 when Excel exports ANSI CSV bytes containing Ñ/ñ", () => {
+    // "Niño,Peña" in Windows-1252: 0xF1 = 'ñ'
+    const win1252Bytes = new Uint8Array([
+      0x4e, 0x69, 0xf1, 0x6f, 0x2c, 0x50, 0x65, 0xf1, 0x61,
+    ]);
+    const decoded = decodeCsvBytes(win1252Bytes);
+    expect(decoded).toBe("Niño,Peña");
   });
 });

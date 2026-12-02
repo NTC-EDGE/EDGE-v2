@@ -4,8 +4,10 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
+using EDGE.Domain.Authorization;
 using EDGE.Domain.Entities;
 using EDGE.Domain.Enums;
+using EDGE.Application.Applications.Helpers;
 using EDGE.Application.Common.Interfaces;
 using EDGE.Application.Common.Models;
 
@@ -24,6 +26,8 @@ public class UpdateApplicationStatusCommandHandler : IRequestHandler<UpdateAppli
     private readonly ISystemConfigRepository? _systemConfigRepository;
     private readonly IRegionalConfigurationService? _regionalConfigService;
     private readonly IUserRepository? _userRepository;
+    private readonly ITenantMemberRepository? _tenantMemberRepository;
+    private readonly ITenantContextService? _tenantContextService;
 
     public UpdateApplicationStatusCommandHandler(
         IApplicationFullRepository applicationRepository,
@@ -34,7 +38,9 @@ public class UpdateApplicationStatusCommandHandler : IRequestHandler<UpdateAppli
         IApplicationEmailNotificationService? emailNotificationService = null,
         ISystemConfigRepository? systemConfigRepository = null,
         IRegionalConfigurationService? regionalConfigService = null,
-        IUserRepository? userRepository = null)
+        IUserRepository? userRepository = null,
+        ITenantMemberRepository? tenantMemberRepository = null,
+        ITenantContextService? tenantContextService = null)
     {
         _applicationRepository = applicationRepository;
         _unitOfWork = unitOfWork;
@@ -45,6 +51,8 @@ public class UpdateApplicationStatusCommandHandler : IRequestHandler<UpdateAppli
         _systemConfigRepository = systemConfigRepository;
         _regionalConfigService = regionalConfigService;
         _userRepository = userRepository;
+        _tenantMemberRepository = tenantMemberRepository;
+        _tenantContextService = tenantContextService;
     }
 
     public async Task<ApiResponse<Guid>> Handle(UpdateApplicationStatusCommand request, CancellationToken cancellationToken)
@@ -105,6 +113,65 @@ public class UpdateApplicationStatusCommandHandler : IRequestHandler<UpdateAppli
         }
 
         var previousAppStatus = app.Status;
+
+        // Enforce per-tenant Endorsement-Only Evaluation Roles policy (e.g. Regional Director, Chief of EOD, Legal)
+        if (_regionalConfigService != null &&
+            app.TenantId != Guid.Empty &&
+            EvaluationTakePolicyHelper.IsEvaluationTakeAttempt(previousAppStatus, newStatus, request.Action))
+        {
+            var isSuperAdmin = _tenantContextService != null &&
+                await _tenantContextService.IsCurrentUserSuperAdminAsync(cancellationToken);
+
+            if (!isSuperAdmin)
+            {
+                var regionalConfig = await _regionalConfigService.GetConfigurationAsync(app.TenantId, cancellationToken);
+                var restrictedRoles = regionalConfig.EndorsementOnlyEvaluationRoles;
+
+                if (restrictedRoles != null && restrictedRoles.Count > 0)
+                {
+                    User? actingUser = _userRepository != null
+                        ? await _userRepository.ResolveCurrentUserAsync(_currentUserService, cancellationToken)
+                        : null;
+
+                    TenantMember? membership = null;
+                    if (actingUser != null && _tenantMemberRepository != null)
+                    {
+                        membership = await _tenantMemberRepository.GetByTenantAndUserAsync(app.TenantId, actingUser.Id, cancellationToken);
+                    }
+
+                    var roleKey = membership?.Role?.Key;
+                    var roleName = membership?.Role?.Name ?? request.StaffRole;
+
+                    var isTenantAdmin =
+                        string.Equals(EvaluationTakePolicyHelper.NormalizeRoleToken(roleKey), "admin", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(EvaluationTakePolicyHelper.NormalizeRoleToken(roleKey), "tenant_admin", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(EvaluationTakePolicyHelper.NormalizeRoleToken(roleName), "admin", StringComparison.OrdinalIgnoreCase);
+
+                    if (!isTenantAdmin &&
+                        EvaluationTakePolicyHelper.MatchesConfiguredRole(roleKey, roleName, restrictedRoles))
+                    {
+                        bool isLegalComplaintException =
+                            EvaluationTakePolicyHelper.IsLegalRole(roleKey, roleName) &&
+                            EvaluationTakePolicyHelper.IsComplaintOrRequestApplication(app) &&
+                            !string.Equals(regionalConfig.RequestAndComplaintRouting, "DirectToEvaluator", StringComparison.OrdinalIgnoreCase);
+
+                        bool isEndorsedToCaller = EvaluationTakePolicyHelper.IsApplicationActivelyEndorsedToUser(
+                            app,
+                            actingUser,
+                            request.StaffName ?? _currentUserService.FullName,
+                            _currentUserService.Email);
+
+                        if (!isLegalComplaintException && !isEndorsedToCaller)
+                        {
+                            return ApiResponse<Guid>.Fail(
+                                "403 Forbidden: Your role is configured as endorsement-only and cannot take unclaimed applications for evaluation. An application must be endorsed to you first.",
+                                ApiErrorCode.Forbidden);
+                        }
+                    }
+                }
+            }
+        }
+
         app.Status = newStatus;
         if (!string.IsNullOrWhiteSpace(request.Remarks))
         {

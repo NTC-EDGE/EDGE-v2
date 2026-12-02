@@ -27,6 +27,7 @@ import { useAuthContext } from "../../auth/context/AuthContext";
 import {
   applicationService,
   useAdminApplicationDetails,
+  useTenantConfig,
   mutateApplications,
   useNextAvailableOrNumber,
   PendingPaymentDto,
@@ -67,6 +68,11 @@ import {
   getApprovingEvaluator,
   canEvaluatorEditAttachment,
 } from "../utils/officerEvaluationHelper";
+import {
+  canSelfTakeEvaluation,
+  isComplaintOrRequestApp,
+  isRoleEndorsementOnlyForEvaluation,
+} from "../utils/evaluationTakePolicy";
 
 export interface ApplicationReviewScreenProps {
   applicationId?: string | null;
@@ -89,6 +95,17 @@ export function ApplicationReviewScreenContent({
   const { currentRole } = useRole();
   const { canEvaluate, canApprove, canDecline, canEndorse, canForwardToAccountant, canApproveAsAccountant, canVerifyCashier, canIssueDocument } = usePermissions();
   const isAdmin = currentRole === 'Admin';
+  const { config: tenantConfig } = useTenantConfig(applicationDto?.tenantId ?? user?.tenantId);
+  const isEndorsementOnlyRole = useMemo(
+    () =>
+      isRoleEndorsementOnlyForEvaluation({
+        currentRole,
+        userRoles: user?.roles,
+        configuredRoles: tenantConfig.endorsementOnlyEvaluationRoles,
+        isAdmin,
+      }),
+    [currentRole, user?.roles, tenantConfig.endorsementOnlyEvaluationRoles, isAdmin]
+  );
   const rawUserName = user?.name?.trim();
   const nonGenericUserName = rawUserName && rawUserName.toLowerCase() !== 'user' ? rawUserName : '';
   const officerName = (
@@ -551,14 +568,16 @@ export function ApplicationReviewScreenContent({
     isStageUnclaimed,
   } = evaluationState;
 
-  const isComplaintOrRequest =
-    app.category === 'Complaints and Request' ||
-    (typeof app.permitTitle === 'string' &&
-      (app.permitTitle.includes('1-24') ||
-       app.permitTitle.includes('1-25') ||
-       app.permitTitle.toLowerCase().includes('complaint') ||
-       app.permitTitle.toLowerCase().includes('blocking')));
+  const isComplaintOrRequest = isComplaintOrRequestApp(app);
   const canActAsLegal = currentRole === 'Legal' || isAdmin;
+  const canSelfTakeEval = canSelfTakeEvaluation({
+    isEndorsementOnlyRole,
+    isEndorsedToMe,
+    isComplaintOrRequest,
+    currentRole,
+    userRoles: user?.roles,
+    requestAndComplaintRouting: tenantConfig.requestAndComplaintRouting,
+  });
   const canEvaluateApplication = canEvaluate || isEvaluatorOrSupervisorRole(currentRole) || (isComplaintOrRequest && canActAsLegal) || isAdmin;
 
   // An evaluator is only actively evaluating (and allowed to edit details/requirements/crop attachments)
@@ -1053,7 +1072,7 @@ export function ApplicationReviewScreenContent({
     : false;
 
   /** Start evaluation button for Submitted applications */
-  const showStartEvalBtn = isSubmitted && !isEndorsedAwayFromMe && canEvaluateApplication;
+  const showStartEvalBtn = isSubmitted && !isEndorsedAwayFromMe && canEvaluateApplication && canSelfTakeEval;
   const isPaymentSubmitted = hasClientSubmittedPayment(app);
   const canActAsAccountant = currentRole === 'Accountant' || canApproveAsAccountant || isAdmin;
   const canActAsCashier = currentRole === 'Cashier' || canVerifyCashier || isAdmin;
@@ -1062,7 +1081,7 @@ export function ApplicationReviewScreenContent({
   /** Claim button for unclaimed stages */
   const showClaimBtn = !isEndorsedAwayFromMe && !isStageClaimedByOther && (
     showStartEvalBtn ||
-    ((isEvaluating || isReturned) && isStageUnclaimed && canEvaluateApplication) ||
+    ((isEvaluating || isReturned) && isStageUnclaimed && canEvaluateApplication && canSelfTakeEval) ||
     (isForAccountant && isStageUnclaimed && canActAsAccountant) ||
     (isPendingPayment && isStageUnclaimed && canActAsCashier)
   );
@@ -1361,7 +1380,7 @@ export function ApplicationReviewScreenContent({
       )}
 
       {/* Awaiting evaluation or authority claim banner for applications in queue */}
-      {!isEndorsedAwayFromMe && isStageUnclaimed && !isForIssuance && (
+      {!isEndorsedAwayFromMe && isStageUnclaimed && !isForIssuance && (showClaimBtn || !(isEndorsementOnlyRole && (isSubmitted || isEvaluating || isReturned))) && (
         <View style={[sc.endorsedBanner, { backgroundColor: isDark ? '#1E293B' : '#EFF6FF', borderBottomColor: isDark ? '#334155' : '#BFDBFE' }]}>
           <Lucide name="play-circle" size={14} color={isDark ? '#93C5FD' : '#2563EB'} />
           <Text style={[sc.endorsedText, { color: isDark ? '#DBEAFE' : '#1E40AF' }]}>

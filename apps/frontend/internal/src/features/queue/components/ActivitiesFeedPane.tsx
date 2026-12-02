@@ -31,6 +31,13 @@ import { ActivityCard } from "./ActivityCard";
 import { useApplicationActivities, applicationService, mutateApplications, useTenantConfig } from "@edge/api";
 import { mapActivityDtoToUI } from "../data/applicationMapper";
 import { isEvaluatorOrSupervisorRole } from "../data/officerResolutionHelpers";
+import { computeOfficerEvaluationState, resolveUserIdentifiers } from "../utils/officerEvaluationHelper";
+import {
+  canSelfTakeEvaluation,
+  isComplaintOrRequestApp,
+  isRoleEndorsementOnlyForEvaluation,
+  shouldShowEvaluationAppInActivitiesFeed,
+} from "../utils/evaluationTakePolicy";
 import {
   usePermissions,
   QueueTab,
@@ -178,11 +185,27 @@ export function ActivitiesFeedPane({
 }: ActivitiesFeedPaneProps) {
   const { visibleTabs, canEvaluate, canApproveAsAccountant, canVerifyCashier, canIssueDocument } = usePermissions();
   const { colors, isDark } = useTheme();
-  const { user } = useAuthContext();
+  const { user, clerkUser } = useAuthContext();
   const { currentRole } = useRole();
   const isAdmin = currentRole === "Admin";
   const officerName = user?.name || user?.email || "Evaluating Officer";
   const { config: tenantConfig } = useTenantConfig(user?.tenantId);
+
+  const currentUserIdentifiers = useMemo(
+    () => resolveUserIdentifiers(user, clerkUser, officerName),
+    [user, clerkUser, officerName]
+  );
+
+  const isEndorsementOnlyRole = useMemo(
+    () =>
+      isRoleEndorsementOnlyForEvaluation({
+        currentRole,
+        userRoles: user?.roles,
+        configuredRoles: tenantConfig.endorsementOnlyEvaluationRoles,
+        isAdmin,
+      }),
+    [currentRole, user?.roles, tenantConfig.endorsementOnlyEvaluationRoles, isAdmin]
+  );
 
   const workflowCapabilities = useMemo(
     () => ({
@@ -433,6 +456,27 @@ export function ActivitiesFeedPane({
         return false;
       }
 
+      // Endorsement-only roles (default: Regional Director, Chief of EOD, Legal — configurable per tenant)
+      // do not see evaluation-stage applications they are not allowed to take in Pending or Activity feeds
+      if (isEndorsementOnlyRole && (activeQueueTab === "pending" || activeQueueTab === "activity")) {
+        const evalState = computeOfficerEvaluationState({
+          application: app,
+          identifiers: currentUserIdentifiers,
+          isAdmin,
+        });
+        const allowedInFeed = shouldShowEvaluationAppInActivitiesFeed({
+          application: app,
+          evaluationState: evalState,
+          isEndorsementOnlyRole,
+          currentRole,
+          userRoles: user?.roles,
+          requestAndComplaintRouting: tenantConfig.requestAndComplaintRouting,
+        });
+        if (!allowedInFeed) {
+          return false;
+        }
+      }
+
       // Legal & Evaluator role separation for statutory complaints vs commercial applications
       if (activeQueueTab === "pending") {
         const complaintRouting = tenantConfig.requestAndComplaintRouting ?? "DirectToLegal";
@@ -552,7 +596,7 @@ export function ActivitiesFeedPane({
       return true;
     });
     return buildDateGroups(filtered, sortOrder);
-  }, [applications, activeQueueTab, searchQuery, activeStatuses, activeCategories, activeModes, dateFrom, dateTo, sortOrder, officerName, user, currentRole]);
+  }, [applications, activeQueueTab, searchQuery, activeStatuses, activeCategories, activeModes, dateFrom, dateTo, sortOrder, officerName, user, currentRole, isEndorsementOnlyRole, currentUserIdentifiers, isAdmin, tenantConfig.requestAndComplaintRouting]);
 
   const hasActiveFilters =
     activeStatuses.size > 0 ||
@@ -821,18 +865,26 @@ export function ActivitiesFeedPane({
                 </Pressable>
                 {!isCollapsed &&
                   group.items.map((app) => {
-                    const isComplaintOrRequest =
-                      app.category === "Complaints and Request" ||
-                      (typeof app.permitTitle === "string" &&
-                        (app.permitTitle.includes("1-24") ||
-                          app.permitTitle.includes("1-25") ||
-                          app.permitTitle.toLowerCase().includes("complaint") ||
-                          app.permitTitle.toLowerCase().includes("blocking")));
+                    const isComplaintOrRequest = isComplaintOrRequestApp(app);
+                    const cardEvalState = computeOfficerEvaluationState({
+                      application: app,
+                      identifiers: currentUserIdentifiers,
+                      isAdmin,
+                    });
+                    const canSelfTakeCard = canSelfTakeEvaluation({
+                      isEndorsementOnlyRole,
+                      isEndorsedToMe: cardEvalState.isEndorsedToMe,
+                      isComplaintOrRequest,
+                      currentRole,
+                      userRoles: user?.roles,
+                      requestAndComplaintRouting: tenantConfig.requestAndComplaintRouting,
+                    });
                     const canEvaluateCard =
-                      canEvaluate ||
-                      isEvaluatorOrSupervisorRole(currentRole) ||
-                      (isComplaintOrRequest && currentRole === "Legal") ||
-                      isAdmin;
+                      canSelfTakeCard &&
+                      (canEvaluate ||
+                        isEvaluatorOrSupervisorRole(currentRole) ||
+                        (isComplaintOrRequest && currentRole === "Legal") ||
+                        isAdmin);
 
                     return (
                       <ActivityCard

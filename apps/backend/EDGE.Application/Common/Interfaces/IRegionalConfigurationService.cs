@@ -55,6 +55,12 @@ public class RegionalConfigurationDto
     public bool AllowCrossFieldOfficeAccountant { get; set; }
     public bool RequireFeedbackBeforeRelease { get; set; } = true;
     public bool AllowSystemAdminDataVisibility { get; set; } = true;
+    public List<string> EndorsementOnlyEvaluationRoles { get; set; } = new()
+    {
+        "regional_director",
+        "chief_eod",
+        "legal"
+    };
     public ReportSignatoriesDto? ReportSignatories { get; set; }
 }
 

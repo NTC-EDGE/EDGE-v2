@@ -100,7 +100,8 @@ public class SpecialCharacterHandlingTests
         var htmlBody = ApplicationEmailNotificationService.RenderPlaceholders(template, placeholders, htmlEncodeValues: true);
         var subject = ApplicationEmailNotificationService.RenderPlaceholders("Application for {{Applicant Name}}", placeholders, htmlEncodeValues: false);
 
-        htmlBody.Should().Contain("Niño Peña — Santos &amp; Sons &lt;script&gt;alert(1)&lt;/script&gt;");
+        htmlBody.Should().Contain("Santos &amp; Sons &lt;script&gt;alert(1)&lt;/script&gt;");
+        System.Net.WebUtility.HtmlDecode(htmlBody).Should().Contain("Niño Peña — Santos & Sons <script>alert(1)</script>");
         htmlBody.Should().Contain("<tr><td>Filing Fee</td><td>₱100.00</td></tr>");
         htmlBody.Should().Contain("Cost is $100 ($&amp; / $1) for freq &lt; 50MHz &amp; &gt; 10MHz");
         subject.Should().Be("Application for Niño Peña — Santos & Sons <script>alert(1)</script>");
