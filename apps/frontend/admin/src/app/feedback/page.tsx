@@ -14,7 +14,7 @@ import {
   AlertTriangle,
   Calendar,
 } from "lucide-react";
-import { safeAsync } from "@edge/api";
+import { safeAsync, parseNtcCsmSurveyRatings } from "@edge/api";
 import {
   useFeedbackService,
   AdminFeedbackItem,
@@ -82,7 +82,9 @@ export default function FeedbackPage() {
         item.senderName.toLowerCase().includes(lower) ||
         item.senderEmail.toLowerCase().includes(lower) ||
         (item.tenantName ?? "").toLowerCase().includes(lower) ||
-        (item.tenantCode ?? "").toLowerCase().includes(lower);
+        (item.tenantCode ?? "").toLowerCase().includes(lower) ||
+        (item.referenceNumber ?? "").toLowerCase().includes(lower) ||
+        (item.serviceName ?? "").toLowerCase().includes(lower);
 
       const matchesRating =
         ratingFilter === "ALL" ||
@@ -307,7 +309,10 @@ export default function FeedbackPage() {
             </div>
           ) : (
             <div className="space-y-4">
-              {filteredFeedbacks.map((item) => (
+              {filteredFeedbacks.map((item) => {
+                const csmRatings = parseNtcCsmSurveyRatings(item.surveyRatingsJson);
+                const isPreReleaseCsm = item.feedbackContext === "PreRelease";
+                return (
                 <div
                   key={item.id}
                   className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 hover:border-indigo-500/40 dark:hover:border-slate-700 transition-all shadow-sm"
@@ -318,6 +323,18 @@ export default function FeedbackPage() {
                         <Building2 className="h-3.5 w-3.5" />
                         {item.tenantName || "NTC Central Office"}
                       </span>
+
+                      {isPreReleaseCsm && (
+                        <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20">
+                          Pre-Release CSM{csmRatings?.channel === "WalkIn" ? " (Walk-In)" : ""}
+                        </span>
+                      )}
+
+                      {typeof item.referenceNumber === "string" && item.referenceNumber.length > 0 && (
+                        <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-sky-500/10 text-sky-700 dark:text-sky-300 border border-sky-500/20">
+                          Ref: {item.referenceNumber}
+                        </span>
+                      )}
 
                       <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-purple-500/10 text-purple-700 dark:text-purple-300 border border-purple-500/20">
                         {item.subject || "General Feedback"}
@@ -352,6 +369,34 @@ export default function FeedbackPage() {
                     {item.message}
                   </p>
 
+                  {csmRatings !== null && (
+                    <div className="mt-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80">
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-2">
+                        ARTA CSM Breakdown ({csmRatings.clientType} · CC1: {csmRatings.cc1} · CC2: {csmRatings.cc2} · CC3: {csmRatings.cc3})
+                      </p>
+                      <div className="flex flex-wrap gap-1.5 text-[11px]">
+                        {[
+                          { label: "SQD0 Overall", value: csmRatings.sqd0 },
+                          { label: "SQD1 Time", value: csmRatings.sqd1 },
+                          { label: "SQD2 Steps", value: csmRatings.sqd2 },
+                          { label: "SQD3 Ease", value: csmRatings.sqd3 },
+                          { label: "SQD4 Info", value: csmRatings.sqd4 },
+                          { label: "SQD5 Fees", value: csmRatings.sqd5 },
+                          { label: "SQD6 Fairness", value: csmRatings.sqd6 },
+                          { label: "SQD7 Staff", value: csmRatings.sqd7 },
+                          { label: "SQD8 Outcome", value: csmRatings.sqd8 },
+                        ].map((metric) => (
+                          <span
+                            key={metric.label}
+                            className="px-2 py-0.5 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-medium"
+                          >
+                            {metric.label}: {String(metric.value)}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800/60 flex flex-wrap items-center gap-4 text-xs text-slate-500 dark:text-slate-400">
                     <span className="inline-flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-300">
                       <User className="h-3.5 w-3.5 text-slate-400" />
@@ -363,7 +408,8 @@ export default function FeedbackPage() {
                     </span>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </>
