@@ -14,6 +14,8 @@ export interface ClientSoaOpPreviewModalProps {
   app: Application;
   initialTab?: ClientReportTab;
   initialApplicantId?: string;
+  isIssuedLockedByFeedback?: boolean;
+  onRequestFeedback?: () => void;
   onClose: () => void;
   onProceedToPayment?: () => void;
 }

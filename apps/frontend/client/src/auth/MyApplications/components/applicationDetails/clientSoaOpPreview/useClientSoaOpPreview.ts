@@ -14,7 +14,9 @@ export function useClientSoaOpPreview(
   app: Application,
   visible: boolean,
   initialTab: ClientReportTab = 'form',
-  initialApplicantId?: string
+  initialApplicantId?: string,
+  isIssuedLockedByFeedback = false,
+  onRequestFeedback?: () => void
 ) {
   const meta = getPreviewApplicationMetadata(app);
 
@@ -103,6 +105,7 @@ export function useClientSoaOpPreview(
       visible &&
       Platform.OS === 'web' &&
       (viewFormat === 'pdf' || !isBillingReportTab(activeTab)) &&
+      !(activeTab === 'issued' && isIssuedLockedByFeedback) &&
       typeof app.id === 'string' &&
       app.id.trim().length > 0
     ) {
@@ -185,13 +188,26 @@ export function useClientSoaOpPreview(
     effectiveSelectedOr,
     orTemplate,
     effectiveSelectedApplicantId,
+    isIssuedLockedByFeedback,
   ]);
 
   const handlePrint = () => {
+    if (activeTab === 'issued' && isIssuedLockedByFeedback) {
+      if (onRequestFeedback !== undefined) {
+        onRequestFeedback();
+      }
+      return;
+    }
     void handlePrintDocument(app, activeTab, effectiveSelectedOr, orTemplate, effectiveSelectedApplicantId);
   };
 
   const handleDownloadDoc = (targetDoc: ClientReportTab, targetOrNumber?: string) => {
+    if (targetDoc === 'issued' && isIssuedLockedByFeedback) {
+      if (onRequestFeedback !== undefined) {
+        onRequestFeedback();
+      }
+      return;
+    }
     void handleDownloadSpecificDocument(
       app,
       targetDoc,

@@ -21,15 +21,25 @@ export function ClientSoaOpPreviewModal({
   app,
   initialTab = 'form',
   initialApplicantId,
+  isIssuedLockedByFeedback = false,
+  onRequestFeedback,
   onClose,
   onProceedToPayment,
 }: ClientSoaOpPreviewModalProps) {
   const { width } = useWindowDimensions();
   const isDesktop = width >= 768;
-  const p = useClientSoaOpPreview(app, visible, initialTab, initialApplicantId);
+  const p = useClientSoaOpPreview(
+    app,
+    visible,
+    initialTab,
+    initialApplicantId,
+    isIssuedLockedByFeedback,
+    onRequestFeedback
+  );
 
   if (!visible) return null;
 
+  const isIssuedLocked = p.activeTab === 'issued' && isIssuedLockedByFeedback;
   const isWebPdfView = Platform.OS === 'web' && (p.viewFormat === 'pdf' || !p.supportsGridView);
 
   return (
@@ -96,7 +106,87 @@ export function ClientSoaOpPreviewModal({
             onSelectApplicantId={p.setSelectedApplicantId}
           />
 
-          {isWebPdfView ? (
+          {isIssuedLocked ? (
+            <View
+              style={{
+                flex: 1,
+                minHeight: 360,
+                alignItems: 'center',
+                justifyContent: 'center',
+                padding: 28,
+                backgroundColor: '#F8FAFC',
+                gap: 14,
+              }}
+            >
+              <View
+                style={{
+                  width: 60,
+                  height: 60,
+                  borderRadius: 30,
+                  backgroundColor: '#FEF3C7',
+                  borderWidth: 1,
+                  borderColor: '#FDE68A',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <Icon name="lock" size={26} color="#B45309" />
+              </View>
+              <Text
+                style={{
+                  fontFamily: TYPOGRAPHY.fonts.primary,
+                  fontSize: 17,
+                  fontWeight: TYPOGRAPHY.weights.bold,
+                  color: '#0F2C59',
+                  textAlign: 'center',
+                }}
+              >
+                Complete NTC Client Satisfaction Feedback to Unlock
+              </Text>
+              <Text
+                style={{
+                  fontFamily: TYPOGRAPHY.fonts.primary,
+                  fontSize: 13,
+                  color: '#475569',
+                  textAlign: 'center',
+                  maxWidth: 460,
+                  lineHeight: 20,
+                }}
+              >
+                In compliance with RA 11032 (ARTA Harmonized CSM), please accomplish the short NTC Client Satisfaction Measurement survey first. Your {p.issuedDocLabel} will unlock immediately upon submission.
+              </Text>
+              <TouchableOpacity
+                onPress={() => {
+                  if (onRequestFeedback !== undefined) {
+                    onRequestFeedback();
+                  }
+                }}
+                activeOpacity={0.85}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 8,
+                  backgroundColor: '#0F2C59',
+                  paddingHorizontal: 20,
+                  paddingVertical: 12,
+                  borderRadius: 10,
+                  marginTop: 4,
+                }}
+              >
+                <Icon name="clipboard" size={16} color="#FFFFFF" />
+                <Text
+                  style={{
+                    fontFamily: TYPOGRAPHY.fonts.primary,
+                    fontSize: 13.5,
+                    fontWeight: TYPOGRAPHY.weights.bold,
+                    color: '#FFFFFF',
+                  }}
+                >
+                  Complete NTC Feedback Form
+                </Text>
+              </TouchableOpacity>
+            </View>
+          ) : isWebPdfView ? (
             <ClientSoaOpPdfViewer
               activeTab={p.activeTab}
               canonicalFormNumber={p.canonicalFormNumber}

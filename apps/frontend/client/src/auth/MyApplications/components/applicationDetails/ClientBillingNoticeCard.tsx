@@ -30,6 +30,10 @@ interface ClientBillingNoticeCardProps {
   onConvertToReal?: () => void;
   onRequestReassessment?: () => void;
   onOpenOfficialApplication?: (appId: string) => void;
+  isFeedbackPending?: boolean;
+  hasSubmittedFeedback?: boolean;
+  feedbackRating?: number | null;
+  onOpenFeedbackModal?: () => void;
 }
 
 export function ClientBillingNoticeCard({
@@ -43,6 +47,10 @@ export function ClientBillingNoticeCard({
   onConvertToReal,
   onRequestReassessment,
   onOpenOfficialApplication,
+  isFeedbackPending = false,
+  hasSubmittedFeedback = false,
+  feedbackRating = null,
+  onOpenFeedbackModal,
 }: ClientBillingNoticeCardProps) {
   const [showFeeDetails, setShowFeeDetails] = useState(true);
 
@@ -139,13 +147,144 @@ export function ClientBillingNoticeCard({
     compiledDocs.push({
       tab: 'issued',
       label: issuedDocLabel,
-      badge: issuedDocBadge,
+      badge: isFeedbackPending ? 'Feedback Required' : issuedDocBadge,
       iconName: 'award',
-      accentColor: '#6D28D9',
-      bgColor: '#F5F3FF',
-      borderColor: '#DDD6FE',
+      accentColor: isFeedbackPending ? '#B45309' : '#6D28D9',
+      bgColor: isFeedbackPending ? '#FFFBEB' : '#F5F3FF',
+      borderColor: isFeedbackPending ? '#FDE68A' : '#DDD6FE',
     });
   }
+
+  const renderFeedbackNoticeBanner = () => {
+    if (!hasOr && !hasIssuedDoc) return null;
+
+    if (hasSubmittedFeedback) {
+      return (
+        <View
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 8,
+            backgroundColor: '#ECFDF5',
+            borderWidth: 1,
+            borderColor: '#A7F3D0',
+            borderRadius: 10,
+            paddingHorizontal: 12,
+            paddingVertical: 10,
+            marginBottom: 12,
+          }}
+        >
+          <Icon name="check-circle" size={16} color="#059669" />
+          <Text
+            style={{
+              flex: 1,
+              fontFamily: TYPOGRAPHY.fonts.primary,
+              fontSize: 12.5,
+              fontWeight: '600',
+              color: '#065F46',
+            }}
+          >
+            NTC Client Satisfaction Feedback (CSM) Completed
+            {typeof feedbackRating === 'number' ? ` · Overall Rating: ${feedbackRating}/5` : ''}.
+            {hasIssuedDoc ? ' Your official accountable form is unlocked.' : ' Your accountable form will unlock automatically once released.'}
+          </Text>
+        </View>
+      );
+    }
+
+    if (isFeedbackPending && onOpenFeedbackModal !== undefined) {
+      return (
+        <View
+          style={{
+            flexDirection: isDesktop ? 'row' : 'column',
+            alignItems: isDesktop ? 'center' : 'flex-start',
+            justifyContent: 'space-between',
+            gap: 12,
+            backgroundColor: '#FFFBEB',
+            borderWidth: 1,
+            borderColor: '#FCD34D',
+            borderLeftWidth: 4,
+            borderLeftColor: '#D97706',
+            borderRadius: 10,
+            padding: 14,
+            marginBottom: 12,
+          }}
+        >
+          <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10, flex: 1 }}>
+            <View
+              style={{
+                width: 34,
+                height: 34,
+                borderRadius: 8,
+                backgroundColor: '#FEF3C7',
+                alignItems: 'center',
+                justifyContent: 'center',
+                marginTop: 2,
+              }}
+            >
+              <Icon name="clipboard" size={17} color="#B45309" />
+            </View>
+            <View style={{ flex: 1, gap: 3 }}>
+              <Text
+                style={{
+                  fontFamily: TYPOGRAPHY.fonts.primary,
+                  fontSize: 13.5,
+                  fontWeight: '700',
+                  color: '#92400E',
+                }}
+              >
+                {hasIssuedDoc
+                  ? 'Action Required: Complete NTC Feedback to Unlock Accountable Form'
+                  : 'Payment Verified — Complete Your NTC Client Satisfaction Feedback'}
+              </Text>
+              <Text
+                style={{
+                  fontFamily: TYPOGRAPHY.fonts.primary,
+                  fontSize: 12,
+                  lineHeight: 17,
+                  color: '#78350F',
+                }}
+              >
+                {hasIssuedDoc
+                  ? 'Please accomplish the official RA 11032 / ARTA Client Satisfaction Measurement (CSM) form to unlock viewing and downloading of your issued document.'
+                  : 'Your Official Receipt has been issued. Accomplish the official NTC Client Satisfaction Measurement (CSM) form now so your accountable form unlocks automatically upon agency release.'}
+              </Text>
+            </View>
+          </View>
+
+          <TouchableOpacity
+            onPress={onOpenFeedbackModal}
+            activeOpacity={0.85}
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 6,
+              backgroundColor: '#0F2C59',
+              paddingHorizontal: 14,
+              paddingVertical: 10,
+              borderRadius: 8,
+              alignSelf: isDesktop ? 'center' : 'stretch',
+              justifyContent: 'center',
+            }}
+          >
+            <Icon name="edit-3" size={14} color="#FFFFFF" />
+            <Text
+              style={{
+                fontFamily: TYPOGRAPHY.fonts.primary,
+                fontSize: 12.5,
+                fontWeight: '700',
+                color: '#FFFFFF',
+              }}
+            >
+              Complete NTC Feedback
+            </Text>
+          </TouchableOpacity>
+        </View>
+      );
+    }
+
+    return null;
+  };
 
   // Compact Official Printable Documents card before SOA/billing is generated (or for zero-fee applications)
   if (!hasBillingSection) {
@@ -205,6 +344,7 @@ export function ClientBillingNoticeCard({
             </TouchableOpacity>
           ))}
         </View>
+        {renderFeedbackNoticeBanner()}
       </View>
     );
   }
@@ -429,6 +569,8 @@ export function ClientBillingNoticeCard({
           </View>
         </View>
       )}
+
+      {renderFeedbackNoticeBanner()}
 
       {/* Compiled Official Printable Documents & Reports Section */}
       <View style={styles.compiledSectionBox}>

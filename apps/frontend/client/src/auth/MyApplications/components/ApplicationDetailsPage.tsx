@@ -41,6 +41,8 @@ import { EditReturnedApplicationModal } from './applicationDetails/EditReturnedA
 import { resolveApplicationTenantId, isGuid } from '../../../shared/helpers/tenantHelper';
 import { openApplicationDetail } from '../../../shared/helpers/applicationNavigationHelper';
 import { resolveFileFromUpload } from '../../Services/shared/helpers/requirementUploadHelper';
+import { PreReleaseFeedbackModal } from '../features/preReleaseFeedback/components/PreReleaseFeedbackModal';
+import { useApplicationFeedbackGate } from '../features/preReleaseFeedback/hooks/useApplicationFeedbackGate';
 
 interface SingleApplicationResponse {
   succeeded?: boolean;
@@ -81,6 +83,8 @@ export function ApplicationDetailsPage({
   const [isReprocessing, setIsReprocessing] = useState(false);
   const [uploadingDocId, setUploadingDocId] = useState<string | null>(null);
   const [isEditReturnedModalOpen, setIsEditReturnedModalOpen] = useState(false);
+  const [isFeedbackModalOpen, setIsFeedbackModalOpen] = useState(false);
+  const [pendingIssuedUnlock, setPendingIssuedUnlock] = useState<{ applicantId?: string } | null>(null);
 
   useEffect(() => {
     setAppState(initialApp);
@@ -135,7 +139,38 @@ export function ApplicationDetailsPage({
   const [previewCustomDoc, setPreviewCustomDoc] = useState<DocumentPreviewFile | null>(null);
   const [previewLoadingId, setPreviewLoadingId] = useState<string | null>(null);
 
+  const isFeedbackEligibleStage = useMemo(() => {
+    const raw = (app.rawStatus || app.status || '').toLowerCase();
+    const hasOr = Boolean(
+      (typeof app.officialReceiptNumber === 'string' && app.officialReceiptNumber.trim().length > 0) ||
+      (typeof app.op?.officialReceiptNumber === 'string' && app.op.officialReceiptNumber.trim().length > 0)
+    );
+    const hasIssued =
+      (Array.isArray(app.issuedDocumentDetails) && app.issuedDocumentDetails.length > 0) ||
+      raw === 'completed' ||
+      raw === 'approved' ||
+      raw === 'issued';
+    const isForIssuance = raw === 'forissuance' || raw === 'for_issuance' || raw === 'paid';
+    return hasOr || hasIssued || isForIssuance;
+  }, [app.rawStatus, app.status, app.officialReceiptNumber, app.op?.officialReceiptNumber, app.issuedDocumentDetails]);
+
+  const {
+    feedbackStatus,
+    hasSubmittedFeedback,
+    isFeedbackPending,
+    markCompletedOptimistically,
+    refreshFeedbackStatus,
+  } = useApplicationFeedbackGate({
+    applicationId: app.id,
+    isEligibleStage: isFeedbackEligibleStage,
+  });
+
   const openReportsModal = (tab: ClientReportTab, applicantId?: string) => {
+    if (tab === 'issued' && isFeedbackPending) {
+      setPendingIssuedUnlock({ applicantId });
+      setIsFeedbackModalOpen(true);
+      return;
+    }
     setSoaOpInitialTab(tab);
     setSoaOpInitialApplicantId(applicantId);
     setSoaOpModalVisible(true);
@@ -710,6 +745,13 @@ export function ApplicationDetailsPage({
             onConvertToReal={() => setIsConvertToRealModalOpen(true)}
             onRequestReassessment={() => setIsReassessmentModalOpen(true)}
             onOpenOfficialApplication={(targetId) => openApplicationDetail(targetId)}
+            isFeedbackPending={isFeedbackPending}
+            hasSubmittedFeedback={hasSubmittedFeedback}
+            feedbackRating={feedbackStatus?.rating ?? null}
+            onOpenFeedbackModal={() => {
+              setPendingIssuedUnlock(null);
+              setIsFeedbackModalOpen(true);
+            }}
           />
 
           {isBulk ? (
@@ -808,9 +850,60 @@ export function ApplicationDetailsPage({
         app={app}
         initialTab={soaOpInitialTab}
         initialApplicantId={soaOpInitialApplicantId}
+        isIssuedLockedByFeedback={isFeedbackPending}
+        onRequestFeedback={() => {
+          setPendingIssuedUnlock({ applicantId: soaOpInitialApplicantId });
+          setSoaOpModalVisible(false);
+          setIsFeedbackModalOpen(true);
+        }}
         onClose={() => setSoaOpModalVisible(false)}
         onProceedToPayment={() => setIsPaymentModalOpen(true)}
       />
+      {typeof app.id === 'string' && app.id.trim().length > 0 && (
+        <PreReleaseFeedbackModal
+          visible={isFeedbackModalOpen}
+          applicationId={app.id}
+          tenantId={resolveApplicationTenantId(app) ?? feedbackStatus?.tenantId ?? null}
+          officeName={app.office || app.tenantName || ''}
+          serviceName={app.serviceName}
+          referenceNumber={app.referenceNumber}
+          senderName={primaryName}
+          senderEmail={singleApplicant?.email || app.email || ''}
+          defaultClientType={
+            isBulk || (app.mode === 'SINGLE' && app.applicantType === 'COMPANY')
+              ? 'Business'
+              : 'Citizen'
+          }
+          defaultRegionOfResidence={app.region || ''}
+          unlockActionLabel={
+            pendingIssuedUnlock !== null
+              ? 'Submit Feedback & Unlock Accountable Form'
+              : 'Submit NTC CSM Feedback'
+          }
+          onClose={() => {
+            setIsFeedbackModalOpen(false);
+            setPendingIssuedUnlock(null);
+          }}
+          onSubmitted={(submitted) => {
+            markCompletedOptimistically(submitted.id, submitted.rating);
+            setIsFeedbackModalOpen(false);
+            toast.success(
+              'NTC CSM Feedback Submitted',
+              pendingIssuedUnlock !== null
+                ? 'Thank you! Your official accountable form is now unlocked.'
+                : 'Thank you for your feedback! Your accountable form will unlock automatically once released.'
+            );
+            void refreshFeedbackStatus();
+            if (pendingIssuedUnlock !== null) {
+              const targetApplicantId = pendingIssuedUnlock.applicantId;
+              setPendingIssuedUnlock(null);
+              setSoaOpInitialTab('issued');
+              setSoaOpInitialApplicantId(targetApplicantId);
+              setSoaOpModalVisible(true);
+            }
+          }}
+        />
+      )}
       <ClientPaymentSubmissionModal
         visible={isPaymentModalOpen}
         app={app}
