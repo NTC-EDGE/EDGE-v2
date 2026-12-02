@@ -103,6 +103,7 @@ public static class DependencyInjection
         services.AddScoped<IServiceVariantRequirementRepository, ServiceVariantRequirementRepository>();
         services.AddScoped<IServiceVariantElementRepository, ServiceVariantElementRepository>();
         services.AddScoped<IFeedbackRepository, FeedbackRepository>();
+        services.AddScoped<ISupportTicketRepository, SupportTicketRepository>();
         services.AddScoped<ISystemAnnouncementRepository, SystemAnnouncementRepository>();
         services.AddScoped<IAuditLogRepository, AuditLogRepository>();
         services.AddScoped<ISystemConfigRepository, SystemConfigRepository>();

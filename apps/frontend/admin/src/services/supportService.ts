@@ -1,13 +1,16 @@
 import { useApi } from './api';
 import {
+  ApiResponse,
   GlobalSupportUser,
   UserDiagnosticDetails,
   UpdateUserStatusRequest,
-  AddSupportNoteRequest
+  AddSupportNoteRequest,
+  SupportTicketDto,
+  UpdateSupportTicketStatusRequest,
 } from '@edge/api';
 
 export function useSupportService() {
-  const { useQuery, post, put, del } = useApi();
+  const { useQuery, post, put, patch, del } = useApi();
 
   const useGlobalUsers = (searchTerm?: string, tenantFilter?: string, statusFilter?: string) => {
     const params = new URLSearchParams();
@@ -59,9 +62,38 @@ export function useSupportService() {
     return del<{ success: boolean; message: string }>(`/api/v2/support/users/${userId}/sessions/${sessionId}`);
   };
 
+  const useSupportTickets = (params?: { status?: string; priority?: string; search?: string }) => {
+    const searchParams = new URLSearchParams();
+    if (params?.status && params.status !== 'ALL') {
+      searchParams.append('status', params.status);
+    }
+    if (params?.priority && params.priority !== 'ALL') {
+      searchParams.append('priority', params.priority);
+    }
+    if (params?.search && params.search.trim().length > 0) {
+      searchParams.append('search', params.search.trim());
+    }
+    const qs = searchParams.toString();
+    return useQuery<ApiResponse<SupportTicketDto[]>>(
+      `/api/v2/support-tickets${qs.length > 0 ? `?${qs}` : ''}`
+    );
+  };
+
+  const updateSupportTicketStatus = async (
+    ticketId: string,
+    payload: UpdateSupportTicketStatusRequest
+  ): Promise<ApiResponse<SupportTicketDto>> => {
+    return patch<ApiResponse<SupportTicketDto>, UpdateSupportTicketStatusRequest>(
+      `/api/v2/support-tickets/${ticketId}/status`,
+      payload
+    );
+  };
+
   return {
     useGlobalUsers,
     useUserDiagnostics,
+    useSupportTickets,
+    updateSupportTicketStatus,
     unlockAccount,
     resetPassword,
     revokeAllSessions,

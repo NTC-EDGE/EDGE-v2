@@ -27,30 +27,53 @@ export function TicketsTab({
       {/* Support Tickets Section */}
       <div className="space-y-3">
         <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-          <Ticket className="w-4 h-4 text-purple-500 dark:text-purple-400" /> Linked Tech Support Tickets
+          <Ticket className="w-4 h-4 text-purple-500 dark:text-purple-400" /> Linked Tech Support Tickets ({diagnosticData.supportTickets.length})
         </h3>
-        <div className="space-y-2">
-          {diagnosticData.supportTickets.map((tkt) => (
-            <div key={tkt.id} className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="font-mono text-xs text-purple-600 dark:text-purple-300 font-bold">{tkt.ticketNumber}</span>
-                  <span className="text-xs font-semibold text-slate-900 dark:text-white">{tkt.subject}</span>
+        {diagnosticData.supportTickets.length === 0 ? (
+          <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
+            No technical support tickets submitted by this user yet.
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {diagnosticData.supportTickets.map((tkt) => (
+              <div key={tkt.id} className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2">
+                <div className="flex items-center justify-between gap-4">
+                  <div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-mono text-xs text-purple-600 dark:text-purple-300 font-bold">{tkt.ticketNumber}</span>
+                      <span className="text-xs font-semibold text-slate-900 dark:text-white">{tkt.subject}</span>
+                    </div>
+                    <div className="text-[11px] text-slate-600 dark:text-slate-400 mt-1 flex items-center gap-3 flex-wrap">
+                      <span>Category: {tkt.category}</span>
+                      <span>Priority: {tkt.priority}</span>
+                      {tkt.affectedModule && <span>Module: {tkt.affectedModule}</span>}
+                      <span>Opened: {new Date(tkt.createdAt).toLocaleDateString()}</span>
+                    </div>
+                  </div>
+                  <span className={`px-2.5 py-1 rounded-full text-xs font-semibold border shrink-0 ${
+                    tkt.status === "Open"
+                      ? "bg-amber-500/20 text-amber-700 dark:text-amber-300 border-amber-500/30"
+                      : tkt.status === "In Progress"
+                      ? "bg-blue-500/20 text-blue-700 dark:text-blue-300 border-blue-500/30"
+                      : "bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-emerald-500/30"
+                  }`}>
+                    {tkt.status}
+                  </span>
                 </div>
-                <div className="text-[11px] text-slate-600 dark:text-slate-400 mt-1 flex items-center gap-3">
-                  <span>Category: {tkt.category}</span>
-                  <span>Priority: {tkt.priority}</span>
-                  <span>Opened: {new Date(tkt.createdAt).toLocaleDateString()}</span>
-                </div>
+                {tkt.description && (
+                  <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed pt-1 border-t border-slate-200/70 dark:border-slate-800">
+                    {tkt.description}
+                  </p>
+                )}
+                {tkt.resolutionNotes && (
+                  <div className="text-[11px] text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 border border-emerald-500/20 rounded-lg p-2">
+                    <span className="font-semibold">Resolution: </span>{tkt.resolutionNotes}
+                  </div>
+                )}
               </div>
-              <span className={`px-2.5 py-1 rounded-full text-xs font-semibold border ${
-                tkt.status === "Open" ? "bg-amber-500/20 text-amber-700 dark:text-amber-300 border-amber-500/30" : "bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-emerald-500/30"
-              }`}>
-                {tkt.status}
-              </span>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Support Notes Log */}

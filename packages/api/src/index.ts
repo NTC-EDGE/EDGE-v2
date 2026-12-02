@@ -60,6 +60,7 @@ export * from './hooks/useOperationalReportStatistics';
 export * from './utils/paymentBreakdown';
 export * from './utils/tenantUtils';
 export * from './services/soaNoteService';
+export * from './services/supportTicketService';
 
 export * from './utils/orNumberUtils';
 export * from './utils/ssoConfig';

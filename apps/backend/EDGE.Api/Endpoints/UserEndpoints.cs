@@ -1,10 +1,14 @@
 using System;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using MediatR;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using FluentValidation;
 using EDGE.Domain.Authorization;
+using EDGE.Application.Common.Interfaces;
 using EDGE.Infrastructure.Authorization;
 using EDGE.Application.Users.Queries;
 using EDGE.Application.Users.Queries.GetGlobalSupportUsers;
@@ -605,9 +609,46 @@ public static class UserEndpoints
     }
 
     [HasPermission(Permissions.SupportDiagnostics)]
-    public static Task<IResult> GetUserDiagnostics(string id, IMediator mediator)
+    public static async Task<IResult> GetUserDiagnostics(
+        string id,
+        ISupportTicketRepository supportTicketRepository,
+        IUserRepository userRepository,
+        CancellationToken cancellationToken)
     {
-        return Task.FromResult<IResult>(Results.Ok(new
+        Guid? resolvedUserId = null;
+        if (Guid.TryParse(id, out var parsedGuid))
+        {
+            resolvedUserId = parsedGuid;
+        }
+        else if (!string.IsNullOrWhiteSpace(id))
+        {
+            var matchedUser = await userRepository.GetByAuthUserIdAsync(id.Trim(), cancellationToken);
+            if (matchedUser != null)
+            {
+                resolvedUserId = matchedUser.Id;
+            }
+        }
+
+        var tickets = resolvedUserId.HasValue
+            ? await supportTicketRepository.GetByUserIdAsync(resolvedUserId.Value, cancellationToken)
+            : new System.Collections.Generic.List<EDGE.Domain.Entities.SupportTicket>();
+
+        var supportTicketSummaries = tickets.Select(t => new
+        {
+            id = t.Id,
+            ticketNumber = t.TicketNumber,
+            subject = t.Subject,
+            category = t.Category,
+            status = t.Status,
+            priority = t.Priority,
+            description = t.Description,
+            affectedModule = t.AffectedModule,
+            resolutionNotes = t.ResolutionNotes,
+            createdAt = t.CreatedAt.ToString("o"),
+            lastUpdatedAt = (t.LastModifiedAt ?? t.CreatedAt).ToString("o"),
+        }).ToArray();
+
+        return Results.Ok(new
         {
             userId = id,
             status = "active",
@@ -620,9 +661,9 @@ public static class UserEndpoints
                 new { id = "log-1", timestamp = DateTime.UtcNow.ToString("o"), status = "success", ipAddress = "112.198.102.4", deviceInfo = "Edge 126" }
             },
             effectivePermissions = new[] { "PERM_USER_READ", "PERM_TENANT_ACCESS", "PERM_LICENSING_SUBMIT" },
-            supportTickets = Array.Empty<object>(),
+            supportTickets = supportTicketSummaries,
             diagnosticNotes = Array.Empty<object>()
-        }));
+        });
     }
 
     [HasPermission(Permissions.SupportDiagnostics)]

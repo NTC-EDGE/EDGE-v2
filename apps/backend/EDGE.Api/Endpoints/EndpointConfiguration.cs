@@ -52,6 +52,7 @@ public static class EndpointConfiguration
         apiV2Group.MapServiceVariantEndpoints();
         apiV2Group.MapFormEndpoints();
         apiV2Group.MapFeedbackEndpoints();
+        apiV2Group.MapSupportTicketEndpoints();
         apiV2Group.MapSystemAnnouncementEndpoints();
         apiV2Group.MapAuditLogEndpoints();
         apiV2Group.MapSystemConfigEndpoints();

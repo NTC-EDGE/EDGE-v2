@@ -32,12 +32,13 @@ import {
   calculatePasswordStrength,
   validatePasswordChange,
 } from "../utils/settingsUtils";
+import { HelpAndSupportTab } from "../components/HelpAndSupportTab";
 
 const VALID_SETTINGS_TABS: readonly TabType[] = ["profile", "security", "appearance", "support"];
 
 export function SettingsScreen(): React.ReactElement {
   const { colors, isDark, setMode } = useTheme();
-  const { clerkUser } = useAuthContext();
+  const { clerkUser, user } = useAuthContext();
   const { currentRole } = useRole();
   const navigation = useAppNavigation();
 
@@ -548,32 +549,13 @@ export function SettingsScreen(): React.ReactElement {
             )}
 
             {activeTab === "support" && (
-              <AnimatedCard delay={0} padding={28} style={styles.card}>
-                <View style={styles.cardHeader}>
-                  <Text style={[styles.cardTitle, { color: colors.text }]}>Help & System Support</Text>
-                  <Text style={[styles.cardSubtitle, { color: colors.textMuted }]}>
-                    NTC EDGE operational guide and technical support desk.
-                  </Text>
-                </View>
-
-                <View style={styles.supportList}>
-                  <TouchableOpacity style={[styles.supportItem, { backgroundColor: isDark ? colors.neutral[800] : colors.neutral[50], borderColor: colors.border }]}>
-                    <Lucide name="book-open" size={20} color={isDark ? colors.brand.primary : colors.brand.secondary} />
-                    <View style={styles.supportText}>
-                      <Text style={[styles.supportTitle, { color: colors.text }]}>NTC Edge Staff Manual</Text>
-                      <Text style={[styles.supportDesc, { color: colors.textMuted }]}>Comprehensive guidelines on queue evaluation workflows.</Text>
-                    </View>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity style={[styles.supportItem, { backgroundColor: isDark ? colors.neutral[800] : colors.neutral[50], borderColor: colors.border }]}>
-                    <Lucide name="mail" size={20} color={colors.semantic.success} />
-                    <View style={styles.supportText}>
-                      <Text style={[styles.supportTitle, { color: colors.text }]}>Submit Support Ticket</Text>
-                      <Text style={[styles.supportDesc, { color: colors.textMuted }]}>Reach out to the NTC Central IT team.</Text>
-                    </View>
-                  </TouchableOpacity>
-                </View>
-              </AnimatedCard>
+              <HelpAndSupportTab
+                reporterName={[firstName, lastName].filter((s) => s.trim().length > 0).join(" ") || username || email}
+                reporterEmail={email}
+                reporterRole={currentRole}
+                tenantId={user?.tenantId}
+                cardPadding={28}
+              />
             )}
           </View>
         </View>

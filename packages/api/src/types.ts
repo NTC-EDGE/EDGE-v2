@@ -561,20 +561,68 @@ export interface LoginAuditLog {
   failureReason?: string | null;
 }
 
+export type SupportTicketCategory =
+  | "Login Issue"
+  | "Access Rights"
+  | "MFA Problem"
+  | "Region Scope"
+  | "Queue & Workflow"
+  | "Billing & Printing"
+  | "General Troubleshooting";
+
+export type SupportTicketStatus = "Open" | "In Progress" | "Resolved" | "Closed";
+export type SupportTicketPriority = "Low" | "Medium" | "High" | "Urgent";
+
 export interface SupportTicketSummary {
   id: string;
   ticketNumber: string;
   subject: string;
-  category:
-    | "Login Issue"
-    | "Access Rights"
-    | "MFA Problem"
-    | "Region Scope"
-    | "General Troubleshooting";
-  status: "Open" | "In Progress" | "Resolved" | "Closed";
-  priority: "Low" | "Medium" | "High" | "Urgent";
+  category: SupportTicketCategory;
+  status: SupportTicketStatus;
+  priority: SupportTicketPriority;
+  description?: string;
+  affectedModule?: string | null;
+  resolutionNotes?: string | null;
   createdAt: string;
   lastUpdatedAt: string;
+}
+
+export interface SupportTicketDto {
+  id: string;
+  ticketNumber: string;
+  userId: string;
+  tenantId?: string | null;
+  tenantName?: string | null;
+  tenantCode?: string | null;
+  reporterName: string;
+  reporterEmail: string;
+  reporterRole?: string | null;
+  category: SupportTicketCategory;
+  priority: SupportTicketPriority;
+  affectedModule?: string | null;
+  subject: string;
+  description: string;
+  status: SupportTicketStatus;
+  resolutionNotes?: string | null;
+  resolvedByUserId?: string | null;
+  resolvedAt?: string | null;
+  createdAt: string;
+  lastUpdatedAt: string;
+}
+
+export interface SubmitSupportTicketRequest {
+  category: SupportTicketCategory;
+  priority: SupportTicketPriority;
+  subject: string;
+  description: string;
+  affectedModule?: string;
+  reporterRole?: string;
+  tenantId?: string;
+}
+
+export interface UpdateSupportTicketStatusRequest {
+  status: SupportTicketStatus;
+  resolutionNotes?: string;
 }
 
 export interface SupportDiagnosticNote {

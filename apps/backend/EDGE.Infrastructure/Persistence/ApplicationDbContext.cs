@@ -52,6 +52,7 @@ public class ApplicationDbContext : DbContext, IUnitOfWork
     public DbSet<FieldOffice> FieldOffices => Set<FieldOffice>();
     public DbSet<ServiceNote> ServiceNotes => Set<ServiceNote>();
     public DbSet<Feedback> Feedbacks => Set<Feedback>();
+    public DbSet<SupportTicket> SupportTickets => Set<SupportTicket>();
     public DbSet<SystemAnnouncement> SystemAnnouncements => Set<SystemAnnouncement>();
 
     public DbSet<Fee> Fees => Set<Fee>();
@@ -1080,6 +1081,37 @@ public class ApplicationDbContext : DbContext, IUnitOfWork
             entity.HasIndex(e => new { e.UserId, e.IsRead });
             entity.HasIndex(e => new { e.UserId, e.CreatedAt });
             entity.HasIndex(e => new { e.UserId, e.IsRead, e.CreatedAt });
+
+            entity.HasOne(e => e.User)
+                  .WithMany()
+                  .HasForeignKey(e => e.UserId)
+                  .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(e => e.Tenant)
+                  .WithMany()
+                  .HasForeignKey(e => e.TenantId)
+                  .OnDelete(DeleteBehavior.SetNull);
+        });
+
+        modelBuilder.Entity<SupportTicket>(entity =>
+        {
+            entity.Property(e => e.TicketNumber).IsRequired().HasMaxLength(40);
+            entity.Property(e => e.ReporterName).IsRequired().HasMaxLength(150);
+            entity.Property(e => e.ReporterEmail).IsRequired().HasMaxLength(200);
+            entity.Property(e => e.ReporterRole).HasMaxLength(100);
+            entity.Property(e => e.Category).IsRequired().HasMaxLength(80);
+            entity.Property(e => e.Priority).IsRequired().HasMaxLength(30);
+            entity.Property(e => e.AffectedModule).HasMaxLength(100);
+            entity.Property(e => e.Subject).IsRequired().HasMaxLength(200);
+            entity.Property(e => e.Description).IsRequired().HasMaxLength(4000);
+            entity.Property(e => e.Status).IsRequired().HasMaxLength(30);
+            entity.Property(e => e.ResolutionNotes).HasMaxLength(2000);
+
+            entity.HasIndex(e => e.TicketNumber).IsUnique();
+            entity.HasIndex(e => e.UserId);
+            entity.HasIndex(e => e.TenantId);
+            entity.HasIndex(e => e.Status);
+            entity.HasIndex(e => e.CreatedAt);
 
             entity.HasOne(e => e.User)
                   .WithMany()
