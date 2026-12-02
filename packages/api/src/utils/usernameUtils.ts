@@ -10,9 +10,20 @@
  * - TypeScript: `packages/api/src/utils/usernameUtils.test.ts`
  * - C# / .NET: `apps/backend/EDGE.Application.UnitTests/Users/GenerateSafeFallbackUsernameTests.cs`
  */
+function foldToAsciiAlphanumeric(value: string | undefined): string {
+  if (typeof value !== 'string' || value.length === 0) {
+    return '';
+  }
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-zA-Z0-9]/g, '')
+    .toLowerCase();
+}
+
 export function generateSafeUsername(firstName?: string, lastName?: string, email?: string): string {
-  const cleanFirst = (firstName ?? '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
-  const cleanLast = (lastName ?? '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+  const cleanFirst = foldToAsciiAlphanumeric(firstName);
+  const cleanLast = foldToAsciiAlphanumeric(lastName);
 
   let base = '';
   if (cleanFirst.length > 0 && cleanLast.length > 0) {
@@ -22,7 +33,7 @@ export function generateSafeUsername(firstName?: string, lastName?: string, emai
   } else if (cleanLast.length > 0) {
     base = cleanLast;
   } else {
-    const emailPrefix = (email?.split('@')[0] ?? '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+    const emailPrefix = foldToAsciiAlphanumeric(email?.split('@')[0]);
     base = emailPrefix.length > 0 ? emailPrefix : 'user';
   }
 

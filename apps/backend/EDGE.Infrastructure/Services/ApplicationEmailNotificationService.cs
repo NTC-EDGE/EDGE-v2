@@ -76,7 +76,7 @@ public class ApplicationEmailNotificationService : IApplicationEmailNotification
                     context.ApplicantName,
                     placeholders,
                     fallbackSubject: $"Application Received – {context.ServiceName} ({context.ReferenceNumber})",
-                    fallbackHtml: $"<p>Hello {context.ApplicantName},</p><p>Your application <strong>{context.ReferenceNumber}</strong> for <strong>{context.ServiceName}</strong> has been received and queued for evaluation. No payment is required at this stage.</p>",
+                    fallbackHtml: $"<p>Hello {Enc(context.ApplicantName)},</p><p>Your application <strong>{Enc(context.ReferenceNumber)}</strong> for <strong>{Enc(context.ServiceName)}</strong> has been received and queued for evaluation. No payment is required at this stage.</p>",
                     cancellationToken);
             }
 
@@ -117,7 +117,7 @@ public class ApplicationEmailNotificationService : IApplicationEmailNotification
                         fallbackSubject: routeDirectToLegal
                             ? $"New Request/Complaint Assigned to Legal – {context.ReferenceNumber}"
                             : $"New Application for Evaluation – {context.ReferenceNumber}",
-                        fallbackHtml: $"<p>Hello {officer.Name},</p><p>A new application <strong>{context.ReferenceNumber}</strong> ({context.ServiceName}) from <strong>{context.ApplicantName}</strong> has been assigned to your {(routeDirectToLegal ? "Legal Review" : "Evaluation")} queue.</p>",
+                        fallbackHtml: $"<p>Hello {Enc(officer.Name)},</p><p>A new application <strong>{Enc(context.ReferenceNumber)}</strong> ({Enc(context.ServiceName)}) from <strong>{Enc(context.ApplicantName)}</strong> has been assigned to your {(routeDirectToLegal ? "Legal Review" : "Evaluation")} queue.</p>",
                         cancellationToken);
                 }
             }
@@ -153,7 +153,7 @@ public class ApplicationEmailNotificationService : IApplicationEmailNotification
                     context.ApplicantName,
                     placeholders,
                     fallbackSubject: $"Action Required: Compliance Requested – {context.ServiceName} ({context.ReferenceNumber})",
-                    fallbackHtml: $"<p>Hello {context.ApplicantName},</p><p>Your application <strong>{context.ReferenceNumber}</strong> requires compliance updates:</p><pre>{effectiveRemarks}</pre><p>Next Step: Open your application in the NTC EDGE Client Portal and click <strong>Edit Application</strong> to update your details or replace attachments.</p>",
+                    fallbackHtml: $"<p>Hello {Enc(context.ApplicantName)},</p><p>Your application <strong>{Enc(context.ReferenceNumber)}</strong> requires compliance updates:</p><pre>{Enc(effectiveRemarks)}</pre><p>Next Step: Open your application in the NTC EDGE Client Portal and click <strong>Edit Application</strong> to update your details or replace attachments.</p>",
                     cancellationToken);
             }
 
@@ -198,7 +198,7 @@ public class ApplicationEmailNotificationService : IApplicationEmailNotification
                     fallbackSubject: isAssessmentOnly
                         ? $"Pre-Assessment Completed – Statement of Account Ready ({context.ReferenceNumber})"
                         : $"Technical Evaluation Approved – Fee Assessment in Progress ({context.ReferenceNumber})",
-                    fallbackHtml: $"<p>Hello {context.ApplicantName},</p><p>{placeholders["Next Step Notice"]}</p>",
+                    fallbackHtml: $"<p>Hello {Enc(context.ApplicantName)},</p><p>{Enc(placeholders["Next Step Notice"])}</p>",
                     cancellationToken);
             }
 
@@ -237,7 +237,7 @@ public class ApplicationEmailNotificationService : IApplicationEmailNotification
                             accountant.Name,
                             internalPlaceholders,
                             fallbackSubject: $"Action Required: Generate SOA & OP – {context.ReferenceNumber}",
-                            fallbackHtml: $"<p>Hello {accountant.Name},</p><p>Application <strong>{context.ReferenceNumber}</strong> ({context.ServiceName}) for <strong>{context.ApplicantName}</strong> has been approved by the Evaluator and is ready for SOA/OP approval.</p>",
+                            fallbackHtml: $"<p>Hello {Enc(accountant.Name)},</p><p>Application <strong>{Enc(context.ReferenceNumber)}</strong> ({Enc(context.ServiceName)}) for <strong>{Enc(context.ApplicantName)}</strong> has been approved by the Evaluator and is ready for SOA/OP approval.</p>",
                             cancellationToken);
                     }
                 }
@@ -268,7 +268,7 @@ public class ApplicationEmailNotificationService : IApplicationEmailNotification
                     context.ApplicantName,
                     placeholders,
                     fallbackSubject: $"Approved & Ready for Payment – {context.ServiceName} ({context.ReferenceNumber})",
-                    fallbackHtml: $"<p>Congratulations {context.ApplicantName}!</p><p>Your Order of Payment for <strong>{context.ServiceName}</strong> ({context.ReferenceNumber}) has been issued. Total Amount Due: <strong>₱{context.TotalAmountFormatted}</strong>. Please log in to the NTC EDGE Portal to submit your payment details.</p>",
+                    fallbackHtml: $"<p>Congratulations {Enc(context.ApplicantName)}!</p><p>Your Order of Payment for <strong>{Enc(context.ServiceName)}</strong> ({Enc(context.ReferenceNumber)}) has been issued. Total Amount Due: <strong>₱{Enc(context.TotalAmountFormatted)}</strong>. Please log in to the NTC EDGE Portal to submit your payment details.</p>",
                     cancellationToken);
             }
 
@@ -318,7 +318,7 @@ public class ApplicationEmailNotificationService : IApplicationEmailNotification
                     cashier.Name,
                     internalPlaceholders,
                     fallbackSubject: $"Payment Verification Queue – {context.ReferenceNumber}",
-                    fallbackHtml: $"<p>Hello {cashier.Name},</p><p>Applicant <strong>{context.ApplicantName}</strong> submitted payment via <strong>{internalPlaceholders["Payment Method"]}</strong> (Ref: {paymentReference ?? "N/A"}) for application <strong>{context.ReferenceNumber}</strong>. Please verify payment and issue the Official Receipt (OR).</p>",
+                    fallbackHtml: $"<p>Hello {Enc(cashier.Name)},</p><p>Applicant <strong>{Enc(context.ApplicantName)}</strong> submitted payment via <strong>{Enc(internalPlaceholders["Payment Method"])}</strong> (Ref: {Enc(paymentReference ?? "N/A")}) for application <strong>{Enc(context.ReferenceNumber)}</strong>. Please verify payment and issue the Official Receipt (OR).</p>",
                     cancellationToken);
             }
         }
@@ -355,7 +355,7 @@ public class ApplicationEmailNotificationService : IApplicationEmailNotification
                     context.ApplicantName,
                     placeholders,
                     fallbackSubject: $"Payment Confirmed (OR #{orNumber}) – Processing Official Document ({context.ReferenceNumber})",
-                    fallbackHtml: $"<p>Hello {context.ApplicantName},</p><p>Your payment of <strong>₱{amountFormatted}</strong> for application <strong>{context.ReferenceNumber}</strong> ({context.ServiceName}) has been verified under Official Receipt <strong>#{orNumber}</strong>. No further payment is required. Your official document is now being finalized for release.</p>",
+                    fallbackHtml: $"<p>Hello {Enc(context.ApplicantName)},</p><p>Your payment of <strong>₱{Enc(amountFormatted)}</strong> for application <strong>{Enc(context.ReferenceNumber)}</strong> ({Enc(context.ServiceName)}) has been verified under Official Receipt <strong>#{Enc(orNumber)}</strong>. No further payment is required. Your official document is now being finalized for release.</p>",
                     cancellationToken);
             }
 
@@ -401,7 +401,7 @@ public class ApplicationEmailNotificationService : IApplicationEmailNotification
                     context.ApplicantName,
                     placeholders,
                     fallbackSubject: $"Application Completed – Official Documents Ready ({context.ReferenceNumber})",
-                    fallbackHtml: $"<p>Congratulations {context.ApplicantName}!</p><p>Your application <strong>{context.ReferenceNumber}</strong> for <strong>{context.ServiceName}</strong> is complete. Your official document (<strong>{docLabel}</strong>) and Official Receipt are now ready for download in the NTC EDGE Portal.</p>",
+                    fallbackHtml: $"<p>Congratulations {Enc(context.ApplicantName)}!</p><p>Your application <strong>{Enc(context.ReferenceNumber)}</strong> for <strong>{Enc(context.ServiceName)}</strong> is complete. Your official document (<strong>{Enc(docLabel)}</strong>) and Official Receipt are now ready for download in the NTC EDGE Portal.</p>",
                     cancellationToken);
             }
 
@@ -439,13 +439,27 @@ public class ApplicationEmailNotificationService : IApplicationEmailNotification
         var rawSubject = !string.IsNullOrWhiteSpace(template?.Subject) ? template!.Subject : fallbackSubject;
         var rawBody = !string.IsNullOrWhiteSpace(template?.BodyHtml) ? template!.BodyHtml : fallbackHtml;
 
-        var renderedSubject = RenderPlaceholders(rawSubject, placeholders);
-        var renderedBody = RenderPlaceholders(rawBody, placeholders);
+        var renderedSubject = RenderPlaceholders(rawSubject, placeholders, htmlEncodeValues: false);
+        var renderedBody = RenderPlaceholders(rawBody, placeholders, htmlEncodeValues: true);
 
         await _emailService.SendEmailAsync(toEmail, toName, renderedSubject, renderedBody, cancellationToken);
     }
 
-    public static string RenderPlaceholders(string templateText, Dictionary<string, string> placeholders)
+    private static string Enc(string? value) =>
+        System.Net.WebUtility.HtmlEncode(value ?? string.Empty);
+
+    private static readonly HashSet<string> RawHtmlPlaceholderKeys = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Fee Breakdown Rows",
+        "FeeBreakdownRows",
+        "Fee Breakdown",
+        "FeeBreakdown"
+    };
+
+    public static string RenderPlaceholders(
+        string templateText,
+        Dictionary<string, string> placeholders,
+        bool htmlEncodeValues = false)
     {
         if (string.IsNullOrEmpty(templateText))
         {
@@ -477,11 +491,14 @@ public class ApplicationEmailNotificationService : IApplicationEmailNotification
         foreach (var kvp in placeholders)
         {
             var key = Regex.Escape(kvp.Key);
-            var val = kvp.Value ?? string.Empty;
+            var rawVal = kvp.Value ?? string.Empty;
+            var safeVal = htmlEncodeValues && !RawHtmlPlaceholderKeys.Contains(kvp.Key)
+                ? System.Net.WebUtility.HtmlEncode(rawVal)
+                : rawVal;
 
-            // Replace both {{Key}} and {Key} case-insensitively
-            result = Regex.Replace(result, @"\{\{\s*" + key + @"\s*\}\}", val, RegexOptions.IgnoreCase);
-            result = Regex.Replace(result, @"\{\s*" + key + @"\s*\}", val, RegexOptions.IgnoreCase);
+            // Replace both {{Key}} and {Key} case-insensitively using a MatchEvaluator so '$' in values is never misinterpreted as a regex substitution token.
+            result = Regex.Replace(result, @"\{\{\s*" + key + @"\s*\}\}", _ => safeVal, RegexOptions.IgnoreCase);
+            result = Regex.Replace(result, @"\{\s*" + key + @"\s*\}", _ => safeVal, RegexOptions.IgnoreCase);
         }
 
         return result;

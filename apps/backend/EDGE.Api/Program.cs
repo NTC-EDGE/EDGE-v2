@@ -53,6 +53,7 @@ try
     {
         options.SerializerOptions.ReferenceHandler = System.Text.Json.Serialization.ReferenceHandler.IgnoreCycles;
         options.SerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter());
+        options.SerializerOptions.Converters.Add(new EDGE.Application.Common.JsonConverters.UnicodeNormalizingStringJsonConverter());
         options.SerializerOptions.Converters.Add(new EDGE.Application.Common.JsonConverters.FlexibleDateOnlyJsonConverter());
         options.SerializerOptions.Converters.Add(new EDGE.Application.Common.JsonConverters.FlexibleNullableDateOnlyJsonConverter());
         options.SerializerOptions.Converters.Add(new EDGE.Application.Common.JsonConverters.FlexibleGuidJsonConverter());

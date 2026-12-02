@@ -399,8 +399,8 @@ public class AdminCreateUserCommandHandler : IRequestHandler<AdminCreateUserComm
 
     private static string GenerateSafeClerkUsername(string firstName, string lastName, string email)
     {
-        var cleanFirst = new string(firstName.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
-        var cleanLast = new string(lastName.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
+        var cleanFirst = EDGE.Application.Common.Helpers.TextNormalizationHelper.FoldToAsciiAlphanumeric(firstName);
+        var cleanLast = EDGE.Application.Common.Helpers.TextNormalizationHelper.FoldToAsciiAlphanumeric(lastName);
 
         string baseName;
         if (!string.IsNullOrWhiteSpace(cleanFirst) && !string.IsNullOrWhiteSpace(cleanLast))
@@ -411,10 +411,14 @@ public class AdminCreateUserCommandHandler : IRequestHandler<AdminCreateUserComm
         {
             baseName = cleanFirst;
         }
+        else if (!string.IsNullOrWhiteSpace(cleanLast))
+        {
+            baseName = cleanLast;
+        }
         else
         {
             var emailPrefix = email.Split('@')[0];
-            baseName = new string(emailPrefix.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
+            baseName = EDGE.Application.Common.Helpers.TextNormalizationHelper.FoldToAsciiAlphanumeric(emailPrefix);
         }
 
         if (string.IsNullOrWhiteSpace(baseName) || baseName.Length < 3)

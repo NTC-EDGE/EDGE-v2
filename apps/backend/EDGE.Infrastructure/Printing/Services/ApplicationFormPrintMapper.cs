@@ -3338,10 +3338,7 @@ public static class ApplicationFormPrintMapper
     private static string SanitizeFileToken(string raw)
     {
         if (string.IsNullOrWhiteSpace(raw)) return "FORM";
-        var safeChars = raw
-            .Select(ch => char.IsLetterOrDigit(ch) || ch == '-' || ch == '_' ? ch : '_')
-            .ToArray();
-        var cleaned = new string(safeChars).Trim('_');
+        var cleaned = EDGE.Application.Common.Helpers.TextNormalizationHelper.FoldToAsciiFileToken(raw, allowDot: false);
         return string.IsNullOrWhiteSpace(cleaned) ? "FORM" : cleaned;
     }
 }

@@ -1,4 +1,5 @@
 import { GeneralApplicantData, initialGeneralApplicant } from "../types/generalApplicantTypes";
+import { parseCsvRecords } from "./csvRecordUtils";
 import { NTCService } from "../../data/servicesData";
 import { FormDto, FieldDto, FormSectionDto } from "../../../../shared/components/dynamic-form/dynamicFormTypes";
 import {
@@ -57,6 +58,8 @@ export function normalizeHeaderKey(raw: string): string {
     .toLowerCase()
     .replace(/[^a-z0-9]/g, "");
 }
+
+export { parseCsvRecords };
 
 export function parseCsvLine(line: string): string[] {
   const result: string[] = [];
@@ -203,12 +206,9 @@ export function parseSpreadsheetContent(
   form?: FormDto | null,
   evaluationContext?: FormEvaluationContext
 ): CsvParseResult {
-  const lines = csvContent
-    .split(/\r\n|\n|\r/)
-    .map((l) => l.trim())
-    .filter((l) => l.length > 0 && !l.startsWith("#"));
+  const records = parseCsvRecords(csvContent);
 
-  if (lines.length <= 1) {
+  if (records.length <= 1) {
     return {
       totalRows: 0,
       validCount: 0,
@@ -248,7 +248,7 @@ export function parseSpreadsheetContent(
     formValues: evaluationContext?.formValues,
   };
 
-  const rawHeaders = parseCsvLine(lines[0] || "");
+  const rawHeaders = records[0] || [];
   const headers = rawHeaders.map((h) => normalizeHeaderKey(h));
 
   // Identify base applicant column indices so non-applicant fields don't accidentally bind to them
@@ -544,11 +544,9 @@ export function parseSpreadsheetContent(
   const results: ParsedRowResult[] = [];
   const applicants: GeneralApplicantData[] = [];
 
-  for (let i = 1; i < lines.length; i++) {
-    const rawLine = lines[i];
-    if (!rawLine) continue;
-
-    const cols = parseCsvLine(rawLine);
+  for (let i = 1; i < records.length; i++) {
+    const cols = records[i];
+    if (!cols || cols.length === 0) continue;
     const rowDict: Record<string, string> = {};
     for (let h = 0; h < headers.length && h < cols.length; h++) {
       const headerKey = headers[h];

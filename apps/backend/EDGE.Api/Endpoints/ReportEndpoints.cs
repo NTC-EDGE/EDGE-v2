@@ -174,12 +174,13 @@ public static class ReportEndpoints
         }
 
         var pdfResult = result.Data;
+        var safeFileName = EDGE.Application.Common.Helpers.HttpFileNameHelper.SanitizeAsciiPdfFileName(pdfResult.FileName, "Report.pdf");
         if (download == true)
         {
-            return Results.File(pdfResult.PdfBytes, "application/pdf", pdfResult.FileName);
+            return Results.File(pdfResult.PdfBytes, "application/pdf", safeFileName);
         }
 
-        httpContext.Response.Headers.ContentDisposition = $"inline; filename=\"{pdfResult.FileName}\"";
+        httpContext.Response.Headers.ContentDisposition = EDGE.Application.Common.Helpers.HttpFileNameHelper.BuildInlineContentDisposition(pdfResult.FileName, "Report.pdf");
         return Results.File(pdfResult.PdfBytes, "application/pdf", enableRangeProcessing: true);
     }
 }

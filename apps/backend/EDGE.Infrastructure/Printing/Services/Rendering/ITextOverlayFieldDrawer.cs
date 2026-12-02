@@ -5,7 +5,9 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using EDGE.Infrastructure.Printing.Models;
+using EDGE.Infrastructure.Printing.Services.Initialization;
 using iText.Forms;
+using iText.IO.Font;
 using iText.IO.Font.Constants;
 using iText.IO.Image;
 using iText.Kernel.Colors;
@@ -73,8 +75,7 @@ public static class ITextOverlayFieldDrawer
                 return outputStream.ToArray();
             }
 
-            var regularFont = PdfFontFactory.CreateFont(StandardFonts.HELVETICA);
-            var boldFont = PdfFontFactory.CreateFont(StandardFonts.HELVETICA_BOLD);
+            var (regularFont, boldFont, isUnicodeFont) = CreateOverlayFonts(logger);
 
             // Stamp overlays on page 1 (all calibrated NTC flat form templates target page index 0).
             var page = pdfDoc.GetPage(1);
@@ -105,7 +106,7 @@ public static class ITextOverlayFieldDrawer
                         switch (overlay)
                         {
                             case TextFieldOverlay textOverlay:
-                                DrawTextOverlay(canvas, regularFont, boldFont, originX, topY, textOverlay);
+                                DrawTextOverlay(canvas, regularFont, boldFont, isUnicodeFont, originX, topY, textOverlay);
                                 break;
                             case CheckboxFieldOverlay checkboxOverlay:
                                 DrawCheckboxOverlay(canvas, originX, topY, checkboxOverlay);
@@ -171,10 +172,43 @@ public static class ITextOverlayFieldDrawer
         }
     }
 
+    private static (PdfFont Regular, PdfFont Bold, bool IsUnicodeFont) CreateOverlayFonts(ILogger? logger)
+    {
+        try
+        {
+            var resolver = CrossPlatformPdfFontResolver.EnsureRegistered();
+            var regularBytes = resolver.GetFont(CrossPlatformPdfFontResolver.FaceRegular);
+            var boldBytes = resolver.GetFont(CrossPlatformPdfFontResolver.FaceBold) ?? regularBytes;
+
+            if (regularBytes is { Length: > 0 } && boldBytes is { Length: > 0 })
+            {
+                var regularFont = PdfFontFactory.CreateFont(
+                    regularBytes,
+                    PdfEncodings.IDENTITY_H,
+                    PdfFontFactory.EmbeddingStrategy.PREFER_EMBEDDED);
+                var boldFont = PdfFontFactory.CreateFont(
+                    boldBytes,
+                    PdfEncodings.IDENTITY_H,
+                    PdfFontFactory.EmbeddingStrategy.PREFER_EMBEDDED);
+                return (regularFont, boldFont, true);
+            }
+        }
+        catch (Exception ex)
+        {
+            logger?.LogWarning(ex, "Could not load Unicode TrueType font for iText7 overlay; falling back to WinAnsi Helvetica.");
+        }
+
+        return (
+            PdfFontFactory.CreateFont(StandardFonts.HELVETICA),
+            PdfFontFactory.CreateFont(StandardFonts.HELVETICA_BOLD),
+            false);
+    }
+
     private static void DrawTextOverlay(
         PdfCanvas canvas,
         PdfFont regularFont,
         PdfFont boldFont,
+        bool isUnicodeFont,
         float originX,
         float topY,
         TextFieldOverlay textOverlay)
@@ -185,14 +219,16 @@ public static class ITextOverlayFieldDrawer
         }
 
         var field = textOverlay.Field;
+        var font = field.IsBold ? boldFont : regularFont;
         var rawFormatted = TextFormatter.Apply(textOverlay.Text, field);
-        var text = SanitizeForWinAnsi(rawFormatted);
+        var text = isUnicodeFont
+            ? SanitizeForUnicodeFont(rawFormatted, font)
+            : SanitizeForWinAnsi(rawFormatted);
         if (string.IsNullOrWhiteSpace(text))
         {
             return;
         }
 
-        var font = field.IsBold ? boldFont : regularFont;
         float safeFontSize = (float)(field.FontSize > 0 ? field.FontSize : 8.0);
         float minFontSize = (float)(field.MinFontSize.HasValue && field.MinFontSize.Value > 0 ? field.MinFontSize.Value : 5.5);
         var color = ResolveColor(field.TextColor);
@@ -775,6 +811,76 @@ public static class ITextOverlayFieldDrawer
 
     private static bool IsCentered(PdfAnchor anchor) =>
         anchor is PdfAnchor.Center or PdfAnchor.BaselineCenter;
+
+    /// <summary>
+    /// Preserves full Unicode characters supported by the embedded TrueType font (including Ñ/ñ,
+    /// accented letters, technical symbols like °, ±, ², ³, µ, Ω, ≤, ≥, and ₱ when present in the font),
+    /// gracefully substituting only glyphs absent from the resolved font face so tofu boxes never appear.
+    /// </summary>
+    private static string SanitizeForUnicodeFont(string? input, PdfFont font)
+    {
+        if (string.IsNullOrEmpty(input))
+        {
+            return string.Empty;
+        }
+
+        var sb = new StringBuilder(input.Length);
+        foreach (var ch in input)
+        {
+            if (ch == '\r' || ch == '\n')
+            {
+                sb.Append(ch);
+                continue;
+            }
+
+            if (ch == '\t' || ch == '\u00A0')
+            {
+                sb.Append(' ');
+                continue;
+            }
+
+            if (char.IsControl(ch))
+            {
+                continue;
+            }
+
+            if (font.ContainsGlyph(ch))
+            {
+                sb.Append(ch);
+                continue;
+            }
+
+            switch (ch)
+            {
+                case '\u20B1': // Philippine Peso sign ₱
+                    sb.Append("PHP ");
+                    break;
+                case '\u2018':
+                case '\u2019':
+                    sb.Append('\'');
+                    break;
+                case '\u201C':
+                case '\u201D':
+                    sb.Append('"');
+                    break;
+                case '\u2013':
+                case '\u2014':
+                    sb.Append('-');
+                    break;
+                case '\u2022':
+                    sb.Append('*');
+                    break;
+                case '\u2026':
+                    sb.Append("...");
+                    break;
+                default:
+                    sb.Append('?');
+                    break;
+            }
+        }
+
+        return sb.ToString();
+    }
 
     /// <summary>
     /// Normalizes text to WinAnsi-safe characters (preserving Latin-1 accents like Ñ/ñ)

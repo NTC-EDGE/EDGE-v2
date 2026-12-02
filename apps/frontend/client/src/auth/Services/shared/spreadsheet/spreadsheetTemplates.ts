@@ -1169,15 +1169,8 @@ export function getSpreadsheetTemplateForService(
 }
 
 export function generateCsvContent(config: SpreadsheetTemplateConfig): string {
-  const escapeCell = (val: string): string => {
-    if (val.includes(",") || val.includes("\"") || val.includes("\n")) {
-      return `"${val.replace(/"/g, '""')}"`;
-    }
-    return val;
-  };
-
-  const headerLine = config.headers.map(escapeCell).join(",");
-  const rowLines = config.sampleRows.map((row) => row.map(escapeCell).join(","));
+  const headerLine = config.headers.map(escapeCsvCell).join(",");
+  const rowLines = config.sampleRows.map((row) => row.map(escapeCsvCell).join(","));
 
   return [headerLine, ...rowLines].join("\r\n");
 }

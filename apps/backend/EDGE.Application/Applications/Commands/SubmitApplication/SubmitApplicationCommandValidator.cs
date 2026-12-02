@@ -72,7 +72,11 @@ public class SubmitApplicationCommandValidator : AbstractValidator<SubmitApplica
             applicant.RuleFor(a => a.ContactNumber)
                 .NotEmpty()
                 .WithMessage("Applicant contact number is required.")
-                .Matches(@"^(0\d{10}|\+63\d{10}|63\d{10})$")
+                .Must(v =>
+                {
+                    var normalized = EDGE.Application.Common.Helpers.TextNormalizationHelper.NormalizeContactNumber(v);
+                    return System.Text.RegularExpressions.Regex.IsMatch(normalized, @"^(0\d{10}|\+63\d{10}|63\d{10})$");
+                })
                 .WithMessage("Applicant contact number must start with 0 (11 digits, e.g. 09171234567) or +63 (e.g. +639171234567).");
 
             // Each FormFieldValue must have a non-empty FieldId

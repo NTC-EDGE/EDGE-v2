@@ -3,11 +3,13 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using EDGE.Application.Applications.Commands.SubmitApplication;
 using EDGE.Application.Applications.Dtos;
+using EDGE.Application.Common.Helpers;
 using EDGE.Application.Common.Interfaces;
 using EDGE.Domain.Entities;
 
@@ -24,13 +26,11 @@ public class CsvSchemaParserService : ICsvSchemaParserService
 
     public async Task<CsvValidationResultDto> ParseAndValidateCsvAsync(Stream csvStream, Guid? serviceId = null, CancellationToken cancellationToken = default)
     {
-        using var reader = new StreamReader(csvStream);
-        var content = await reader.ReadToEndAsync(cancellationToken);
-
-        var lines = content.Split(new[] { "\r\n", "\r", "\n" }, StringSplitOptions.RemoveEmptyEntries);
+        var content = await ReadCsvTextWithEncodingFallbackAsync(csvStream, cancellationToken);
+        var records = ParseCsvRecords(content);
         var result = new CsvValidationResultDto();
 
-        if (lines.Length <= 1)
+        if (records.Count <= 1)
         {
             return result;
         }
@@ -41,11 +41,11 @@ public class CsvSchemaParserService : ICsvSchemaParserService
             form = await _formRepository.GetFormByServiceIdAsync(serviceId.Value, cancellationToken);
         }
 
-        var headers = SplitCsvLine(lines[0]);
+        var headers = records[0];
 
-        for (int i = 1; i < lines.Length; i++)
+        for (int i = 1; i < records.Count; i++)
         {
-            var cols = SplitCsvLine(lines[i]);
+            var cols = records[i];
             var rowData = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             for (int h = 0; h < headers.Length && h < cols.Length; h++)
             {
@@ -261,20 +261,171 @@ public class CsvSchemaParserService : ICsvSchemaParserService
         return result;
     }
 
-    private static string[] SplitCsvLine(string line)
+    /// <summary>
+    /// Reads CSV bytes using strict UTF-8 decoding first (stripping UTF-8 BOM if present),
+    /// and falls back to Windows-1252 / Latin-1 when Excel exports ANSI CSVs containing Ñ/ñ or accented characters.
+    /// </summary>
+    private static async Task<string> ReadCsvTextWithEncodingFallbackAsync(Stream csvStream, CancellationToken cancellationToken)
     {
-        var pattern = @"(?:^|,)(?:\s*""(?<val>(?:[^""]|"""")*)""|(?<val>[^,]*))";
-        var matches = Regex.Matches(line, pattern);
-        var list = new List<string>();
-        foreach (Match m in matches)
+        using var ms = new MemoryStream();
+        await csvStream.CopyToAsync(ms, cancellationToken);
+        var bytes = ms.ToArray();
+
+        if (bytes.Length == 0)
         {
-            if (m.Success)
+            return string.Empty;
+        }
+
+        int offset = 0;
+        if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
+        {
+            offset = 3;
+        }
+
+        try
+        {
+            var strictUtf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+            return strictUtf8.GetString(bytes, offset, bytes.Length - offset);
+        }
+        catch (DecoderFallbackException)
+        {
+            return DecodeWindows1252(bytes, offset);
+        }
+    }
+
+    private static string DecodeWindows1252(byte[] bytes, int offset)
+    {
+        var sb = new StringBuilder(bytes.Length - offset);
+        for (int i = offset; i < bytes.Length; i++)
+        {
+            byte b = bytes[i];
+            sb.Append(b switch
             {
-                var val = m.Groups["val"].Value.Trim().Replace("\"\"", "\"");
-                list.Add(val);
+                0x80 => '\u20AC', // €
+                0x82 => '\u201A',
+                0x83 => '\u0192',
+                0x84 => '\u201E',
+                0x85 => '\u2026', // …
+                0x86 => '\u2020',
+                0x87 => '\u2021',
+                0x88 => '\u02C6',
+                0x89 => '\u2030',
+                0x8A => '\u0160',
+                0x8B => '\u2039',
+                0x8C => '\u0152',
+                0x8E => '\u017D',
+                0x91 => '\u2018', // ‘
+                0x92 => '\u2019', // ’
+                0x93 => '\u201C', // “
+                0x94 => '\u201D', // ”
+                0x95 => '\u2022', // •
+                0x96 => '\u2013', // –
+                0x97 => '\u2014', // —
+                0x98 => '\u02DC',
+                0x99 => '\u2122', // ™
+                0x9A => '\u0161',
+                0x9B => '\u203A',
+                0x9C => '\u0153',
+                0x9E => '\u017E',
+                0x9F => '\u0178',
+                _ => (char)b // Latin-1 maps 0x00..0x7F and 0xA0..0xFF directly (including Ñ=0xD1, ñ=0xF1)
+            });
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// RFC 4180 quote-aware CSV record parser that preserves commas, doubled quotes (""),
+    /// and embedded newlines inside quoted fields, normalizing each value to Unicode NFC.
+    /// </summary>
+    public static List<string[]> ParseCsvRecords(string content)
+    {
+        var records = new List<string[]>();
+        if (string.IsNullOrEmpty(content))
+        {
+            return records;
+        }
+
+        if (content[0] == '\uFEFF')
+        {
+            content = content[1..];
+        }
+
+        var currentRow = new List<string>();
+        var currentField = new StringBuilder();
+        bool inQuotes = false;
+
+        void CommitField()
+        {
+            var normalized = TextNormalizationHelper.NormalizeUnicodeInput(currentField.ToString()) ?? string.Empty;
+            currentRow.Add(normalized.Trim());
+            currentField.Clear();
+        }
+
+        void CommitRow()
+        {
+            if (currentRow.Any(c => !string.IsNullOrWhiteSpace(c)))
+            {
+                records.Add(currentRow.ToArray());
+            }
+            currentRow.Clear();
+        }
+
+        for (int i = 0; i < content.Length; i++)
+        {
+            char ch = content[i];
+            if (inQuotes)
+            {
+                if (ch == '"')
+                {
+                    if (i + 1 < content.Length && content[i + 1] == '"')
+                    {
+                        currentField.Append('"');
+                        i++;
+                    }
+                    else
+                    {
+                        inQuotes = false;
+                    }
+                }
+                else
+                {
+                    currentField.Append(ch);
+                }
+            }
+            else
+            {
+                if (ch == '"' && currentField.Length == 0)
+                {
+                    inQuotes = true;
+                }
+                else if (ch == ',')
+                {
+                    CommitField();
+                }
+                else if (ch == '\r' || ch == '\n')
+                {
+                    if (ch == '\r' && i + 1 < content.Length && content[i + 1] == '\n')
+                    {
+                        i++;
+                    }
+                    CommitField();
+                    CommitRow();
+                }
+                else
+                {
+                    currentField.Append(ch);
+                }
             }
         }
-        return list.ToArray();
+
+        if (currentField.Length > 0 || currentRow.Count > 0)
+        {
+            CommitField();
+            CommitRow();
+        }
+
+        return records;
     }
 
     private static string GetValue(Dictionary<string, string> dict, params string[] possibleKeys)

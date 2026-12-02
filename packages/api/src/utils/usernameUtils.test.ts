@@ -65,6 +65,12 @@ describe("generateSafeUsername", () => {
   it("should only contain lowercase alphanumeric characters and underscores", () => {
     const username = generateSafeUsername("Élizabeth 123!", "D'Souza-Smith #456", "test@domain.com");
     expect(username).toMatch(/^[a-z0-9_]+$/);
+    expect(username).toMatch(/^elizabeth123_dsouzasmith456_[a-z0-9]{6}$/);
+  });
+
+  it("should fold Filipino diacritics like Ñ/ñ into ASCII letters instead of dropping them", () => {
+    const username = generateSafeUsername("Niño", "Peña");
+    expect(username).toMatch(/^nino_pena_[a-z0-9]{6}$/);
   });
 });
 

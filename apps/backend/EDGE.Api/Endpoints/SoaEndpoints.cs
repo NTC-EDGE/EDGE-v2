@@ -525,15 +525,8 @@ public static class SoaEndpoints
         return null;
     }
 
-    private static string SanitizePdfFileName(string rawName)
-    {
-        if (string.IsNullOrWhiteSpace(rawName)) return "SOA.pdf";
-        var safeChars = rawName
-            .Select(ch => char.IsLetterOrDigit(ch) || ch == '-' || ch == '_' || ch == '.' ? ch : '_')
-            .ToArray();
-        var cleaned = new string(safeChars).Trim('_');
-        return string.IsNullOrWhiteSpace(cleaned) ? "SOA.pdf" : cleaned;
-    }
+    private static string SanitizePdfFileName(string rawName) =>
+        EDGE.Application.Common.Helpers.HttpFileNameHelper.SanitizeAsciiPdfFileName(rawName, "SOA.pdf");
 }
 
 public record UpdateSoaNumberRequest(string SoaNumber, string? Remarks = null);

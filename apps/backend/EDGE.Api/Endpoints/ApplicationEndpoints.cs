@@ -1392,20 +1392,12 @@ public static class ApplicationEndpoints
             return Results.File(pdfBytes, "application/pdf", safeFileName);
         }
 
-        httpContext.Response.Headers.ContentDisposition = $"inline; filename=\"{safeFileName}\"";
+        httpContext.Response.Headers.ContentDisposition = EDGE.Application.Common.Helpers.HttpFileNameHelper.BuildInlineContentDisposition(rawFileName, "Document.pdf");
         return Results.File(pdfBytes, "application/pdf", enableRangeProcessing: true);
     }
 
-    private static string SanitizePdfFileName(string rawName)
-    {
-        if (string.IsNullOrWhiteSpace(rawName)) return "Document.pdf";
-        var safeChars = rawName
-            .Select(ch => char.IsLetterOrDigit(ch) || ch == '-' || ch == '_' || ch == '.' ? ch : '_')
-            .ToArray();
-        var cleaned = new string(safeChars).Trim('_');
-        if (string.IsNullOrWhiteSpace(cleaned)) return "Document.pdf";
-        return cleaned.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) ? cleaned : $"{cleaned}.pdf";
-    }
+    private static string SanitizePdfFileName(string rawName) =>
+        EDGE.Application.Common.Helpers.HttpFileNameHelper.SanitizeAsciiPdfFileName(rawName, "Document.pdf");
 }
 
 public record TogglePinRequest(bool? IsPinned);
