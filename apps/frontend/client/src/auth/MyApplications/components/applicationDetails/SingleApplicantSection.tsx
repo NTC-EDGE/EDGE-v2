@@ -1,13 +1,10 @@
-import React, { useMemo } from 'react';
+import React from 'react';
 import { View, Text } from 'react-native';
 import { Icon, TYPOGRAPHY } from '@edge/ui';
 import { Application, ApplicationDocument, RawRequirement } from '../../data/applicationsData';
 import {
   resolvePreviewApplicationType,
   resolvePreviewElements,
-  detectCanonicalForm,
-  EquivalentFormHeaderCard,
-  CanonicalFormMetadata,
 } from '../../../../shared/formPreview';
 import { SubmittedFormStructuredView } from './SubmittedFormStructuredView';
 import { ApplicantParticularsCard } from './ApplicantParticularsCard';
@@ -104,35 +101,8 @@ export function SingleApplicantSection({
     formFieldValues,
   });
 
-  const canonicalForm = useMemo<CanonicalFormMetadata>(() => {
-    const detected = detectCanonicalForm(
-      {
-        id: singleApplicant?.serviceId || app.serviceId,
-        title: app.serviceName,
-        category: app.serviceCategory,
-      },
-      variantLabel
-    );
-    if (detected !== null) return detected;
-    return {
-      code: 'NTC_FORM',
-      formNumber: 'Official Form',
-      title: app.serviceName || 'NTC Official Application Form',
-      shortTitle: app.serviceName || 'Application Form',
-      category: app.serviceCategory || 'Application',
-      viewType: 'permits',
-      description: 'Official statutory application form and submitted particulars.',
-      canonicalServiceId: singleApplicant?.serviceId || app.serviceId || '',
-      associatedServiceCodes: [],
-      associatedServiceIds: [],
-    };
-  }, [singleApplicant?.serviceId, app.serviceId, app.serviceName, app.serviceCategory, variantLabel]);
-
   return (
     <View style={{ gap: 20 }}>
-      {/* Official Application Form Header Card (Above Applicant Details) */}
-      <EquivalentFormHeaderCard canonicalForm={canonicalForm} />
-
       {/* Schedule & Venue or Processing Office Banner */}
       {Boolean(scheduleSummaryText) && (
         <View
