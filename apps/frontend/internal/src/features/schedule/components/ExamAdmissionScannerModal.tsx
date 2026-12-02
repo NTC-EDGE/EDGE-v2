@@ -27,6 +27,11 @@ import {
   ScheduleItemDto,
   ExamAdmissionVerificationDto,
 } from '@edge/api';
+import { useWebCameraQrScanner } from '../hooks/useWebCameraQrScanner';
+import {
+  decodeQrFromImageBlob,
+  normalizeScannedAdmissionCode,
+} from '../utils/qrDecoder';
 
 interface ExamAdmissionScannerModalProps {
   visible: boolean;
@@ -37,10 +42,6 @@ interface ExamAdmissionScannerModalProps {
 }
 
 type ScannerTabMode = 'scanner' | 'roster';
-
-function isObjectRecord(val: unknown): val is Record<string, unknown> {
-  return typeof val === 'object' && val !== null;
-}
 
 export function ExamAdmissionScannerModal({
   visible,
@@ -68,36 +69,8 @@ export function ExamAdmissionScannerModal({
   const [rosterSearch, setRosterSearch] = useState('');
 
   // Camera state (web)
-  const [isCameraActive, setIsCameraActive] = useState(false);
-  const [cameraStatusMessage, setCameraStatusMessage] = useState<string | null>(null);
   const cameraHostId = useRef(`edge-qr-cam-${Math.random().toString(36).slice(2, 9)}`).current;
-  const mediaStreamRef = useRef<MediaStream | null>(null);
-  const scanIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
-
-  const stopCamera = useCallback(() => {
-    if (scanIntervalRef.current !== null) {
-      clearInterval(scanIntervalRef.current);
-      scanIntervalRef.current = null;
-    }
-    if (mediaStreamRef.current !== null) {
-      const tracks = mediaStreamRef.current.getTracks();
-      for (const track of tracks) {
-        try {
-          track.stop();
-        } catch {
-          // ignore
-        }
-      }
-      mediaStreamRef.current = null;
-    }
-    if (Platform.OS === 'web' && typeof document !== 'undefined') {
-      const container = document.getElementById(cameraHostId);
-      if (container !== null) {
-        container.innerHTML = '';
-      }
-    }
-    setIsCameraActive(false);
-  }, [cameraHostId]);
+  const lastScanUsedCameraRef = useRef(false);
 
   const loadRoster = useCallback(async () => {
     setIsLoadingRoster(true);
@@ -111,27 +84,10 @@ export function ExamAdmissionScannerModal({
     }
   }, [schedule?.id, schedule?.tenantId, tenantId]);
 
-  useEffect(() => {
-    if (visible) {
-      setErrorMessage(null);
-      setSuccessBanner(null);
-      void loadRoster();
-    } else {
-      stopCamera();
-      setVerifiedExaminee(null);
-      setCodeInput('');
-      setAdmissionRemarks('');
-      setErrorMessage(null);
-      setSuccessBanner(null);
-    }
-    return () => {
-      stopCamera();
-    };
-  }, [visible, loadRoster, stopCamera]);
-
   const handleVerifyCode = useCallback(
     async (overrideCode?: string) => {
-      const targetCode = (overrideCode !== undefined ? overrideCode : codeInput).trim();
+      const rawTarget = (overrideCode !== undefined ? overrideCode : codeInput).trim();
+      const targetCode = normalizeScannedAdmissionCode(rawTarget);
       if (targetCode.length === 0) {
         setErrorMessage('Please scan a QR code or enter an Admission Verification Code / Control Number.');
         return;
@@ -162,92 +118,57 @@ export function ExamAdmissionScannerModal({
     [codeInput, schedule?.id, schedule?.tenantId, tenantId]
   );
 
-  const startCamera = useCallback(async () => {
-    if (Platform.OS !== 'web' || typeof navigator === 'undefined' || !navigator.mediaDevices) {
-      setCameraStatusMessage('Camera streaming is unavailable in this environment. Use QR image upload or manual code input below.');
-      return;
-    }
+  const handleCameraQrDetected = useCallback(
+    (scannedCode: string) => {
+      lastScanUsedCameraRef.current = true;
+      setCodeInput(scannedCode);
+      void handleVerifyCode(scannedCode);
+    },
+    [handleVerifyCode]
+  );
 
-    stopCamera();
+  const {
+    isCameraActive,
+    isStartingCamera,
+    isQrDetectedFlash,
+    cameraStatusMessage,
+    availableCameras,
+    activeDeviceId,
+    startCamera,
+    stopCamera,
+    switchCamera,
+  } = useWebCameraQrScanner({
+    hostElementId: cameraHostId,
+    onQrDetected: handleCameraQrDetected,
+  });
+
+  useEffect(() => {
+    if (visible) {
+      setErrorMessage(null);
+      setSuccessBanner(null);
+      void loadRoster();
+    } else {
+      stopCamera();
+      lastScanUsedCameraRef.current = false;
+      setVerifiedExaminee(null);
+      setCodeInput('');
+      setAdmissionRemarks('');
+      setErrorMessage(null);
+      setSuccessBanner(null);
+    }
+    return () => {
+      stopCamera();
+    };
+  }, [visible, loadRoster, stopCamera]);
+
+  const handleStartCameraPress = useCallback(() => {
     setErrorMessage(null);
-    setCameraStatusMessage('Initializing camera...');
-
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'environment' },
-        audio: false,
-      });
-      mediaStreamRef.current = stream;
-      setIsCameraActive(true);
-      setCameraStatusMessage(null);
-
-      setTimeout(() => {
-        if (typeof document === 'undefined') return;
-        const host = document.getElementById(cameraHostId);
-        if (host === null) return;
-        host.innerHTML = '';
-
-        const videoEl = document.createElement('video');
-        videoEl.setAttribute('playsinline', 'true');
-        videoEl.setAttribute('autoplay', 'true');
-        videoEl.muted = true;
-        videoEl.srcObject = stream;
-        videoEl.style.width = '100%';
-        videoEl.style.height = '100%';
-        videoEl.style.objectFit = 'cover';
-        videoEl.style.borderRadius = '12px';
-        host.appendChild(videoEl);
-        void videoEl.play().catch(() => {
-          // ignore autoplay block
-        });
-
-        const BarcodeDetectorCtor =
-          typeof window !== 'undefined' && Reflect.has(window, 'BarcodeDetector')
-            ? Reflect.get(window, 'BarcodeDetector')
-            : null;
-
-        if (typeof BarcodeDetectorCtor === 'function') {
-          let detector: unknown = null;
-          try {
-            detector = Reflect.construct(BarcodeDetectorCtor, [{ formats: ['qr_code'] }]);
-          } catch {
-            detector = null;
-          }
-
-          if (isObjectRecord(detector) && typeof detector.detect === 'function') {
-            const detectFn = detector.detect.bind(detector);
-            scanIntervalRef.current = setInterval(async () => {
-              if (videoEl.readyState < 2) return;
-              try {
-                const rawBarcodes: unknown = await detectFn(videoEl);
-                if (Array.isArray(rawBarcodes) && rawBarcodes.length > 0) {
-                  const first = rawBarcodes[0];
-                  if (isObjectRecord(first) && typeof first.rawValue === 'string' && first.rawValue.trim().length > 0) {
-                    const scannedValue = first.rawValue.trim();
-                    stopCamera();
-                    setCodeInput(scannedValue);
-                    void handleVerifyCode(scannedValue);
-                  }
-                }
-              } catch {
-                // ignore frame decode error
-              }
-            }, 350);
-          } else {
-            setCameraStatusMessage('Camera active. Point at QR code or use USB scanner / manual input below.');
-          }
-        } else {
-          setCameraStatusMessage('Camera active. If your browser does not support automatic QR detection, use "Scan QR Image" or enter the code below.');
-        }
-      }, 80);
-    } catch {
-      setIsCameraActive(false);
-      setCameraStatusMessage('Camera permission denied or no camera detected. You can upload a QR image or use a USB scanner / manual code below.');
-    }
-  }, [cameraHostId, handleVerifyCode, stopCamera]);
+    void startCamera(activeDeviceId ?? undefined);
+  }, [activeDeviceId, startCamera]);
 
   const handlePickQrImage = useCallback(async () => {
     setErrorMessage(null);
+    lastScanUsedCameraRef.current = false;
     try {
       const pickerRes = await DocumentPicker.getDocumentAsync({
         type: ['image/*'],
@@ -261,24 +182,21 @@ export function ExamAdmissionScannerModal({
       const asset = pickerRes.assets[0];
       if (!asset) return;
 
-      if (Platform.OS === 'web' && typeof window !== 'undefined' && Reflect.has(window, 'BarcodeDetector')) {
-        const BarcodeDetectorCtor = Reflect.get(window, 'BarcodeDetector');
-        if (typeof BarcodeDetectorCtor === 'function') {
-          const detector: unknown = Reflect.construct(BarcodeDetectorCtor, [{ formats: ['qr_code'] }]);
-          if (isObjectRecord(detector) && typeof detector.detect === 'function') {
-            const resp = await fetch(asset.uri);
-            const blob = await resp.blob();
-            const bitmap = await createImageBitmap(blob);
-            const barcodes: unknown = await detector.detect.call(detector, bitmap);
-            if (Array.isArray(barcodes) && barcodes.length > 0) {
-              const first = barcodes[0];
-              if (isObjectRecord(first) && typeof first.rawValue === 'string' && first.rawValue.trim().length > 0) {
-                const decoded = first.rawValue.trim();
-                setCodeInput(decoded);
-                await handleVerifyCode(decoded);
-                return;
-              }
-            }
+      if (Platform.OS === 'web') {
+        let imageBlob: Blob | null = null;
+        if ('file' in asset && asset.file instanceof Blob) {
+          imageBlob = asset.file;
+        } else if (typeof asset.uri === 'string' && asset.uri.trim().length > 0) {
+          const resp = await fetch(asset.uri);
+          imageBlob = await resp.blob();
+        }
+
+        if (imageBlob !== null) {
+          const decoded = await decodeQrFromImageBlob(imageBlob);
+          if (decoded !== null) {
+            setCodeInput(decoded.normalizedCode);
+            await handleVerifyCode(decoded.normalizedCode);
+            return;
           }
         }
       }
@@ -291,7 +209,7 @@ export function ExamAdmissionScannerModal({
         return;
       }
 
-      setErrorMessage('Could not decode a QR code from the selected image. Please enter the NTC-VERIFY code printed below the QR box or select the examinee from the Roster tab.');
+      setErrorMessage('Could not decode a QR code from the selected image. Ensure the QR code is clear and uncropped, or enter the NTC-VERIFY code printed below the QR box.');
     } catch {
       setErrorMessage('Failed to process the selected QR image.');
     }
@@ -336,7 +254,10 @@ export function ExamAdmissionScannerModal({
     setAdmissionRemarks('');
     setErrorMessage(null);
     setSuccessBanner(null);
-  }, []);
+    if (Platform.OS === 'web' && lastScanUsedCameraRef.current) {
+      void startCamera(activeDeviceId ?? undefined);
+    }
+  }, [activeDeviceId, startCamera]);
 
   const rosterStats = useMemo(() => {
     let admitted = 0;
@@ -469,7 +390,10 @@ export function ExamAdmissionScannerModal({
                   },
                   Platform.select({ web: { cursor: 'pointer' } }),
                 ]}
-                onPress={() => setActiveTab('roster')}
+                onPress={() => {
+                  stopCamera();
+                  setActiveTab('roster');
+                }}
               >
                 <Lucide
                   name="users"
@@ -532,21 +456,44 @@ export function ExamAdmissionScannerModal({
 
                     <View style={styles.cameraActionsRow}>
                       {Platform.OS === 'web' && (
-                        <Button
-                          variant={isCameraActive ? 'danger' : 'secondary'}
-                          size="sm"
-                          fullWidth={false}
-                          leftIcon={
-                            <Lucide
-                              name={isCameraActive ? 'video-off' : 'camera'}
-                              size={14}
-                              color={isCameraActive ? COLORS.neutral.white : colors.text}
-                            />
-                          }
-                          onPress={isCameraActive ? stopCamera : startCamera}
-                        >
-                          {isCameraActive ? 'Stop Camera' : 'Use Camera'}
-                        </Button>
+                        <>
+                          <Button
+                            variant={isCameraActive ? 'danger' : 'secondary'}
+                            size="sm"
+                            fullWidth={false}
+                            isDisabled={isStartingCamera}
+                            leftIcon={
+                              isStartingCamera ? (
+                                <ActivityIndicator size="small" color={colors.text} />
+                              ) : (
+                                <Lucide
+                                  name={isCameraActive ? 'video-off' : 'camera'}
+                                  size={14}
+                                  color={isCameraActive ? COLORS.neutral.white : colors.text}
+                                />
+                              )
+                            }
+                            onPress={isCameraActive ? stopCamera : handleStartCameraPress}
+                          >
+                            {isStartingCamera
+                              ? 'Starting...'
+                              : isCameraActive
+                                ? 'Stop Camera'
+                                : 'Use Camera'}
+                          </Button>
+
+                          {isCameraActive && availableCameras.length > 1 && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              fullWidth={false}
+                              leftIcon={<Lucide name="refresh-cw" size={13} color={colors.text} />}
+                              onPress={switchCamera}
+                            >
+                              Switch Camera
+                            </Button>
+                          )}
+                        </>
                       )}
 
                       <Button
@@ -566,10 +513,30 @@ export function ExamAdmissionScannerModal({
                     <View style={styles.cameraViewfinderWrap}>
                       <View nativeID={cameraHostId} style={styles.cameraVideoBox} />
                       <View style={styles.viewfinderFrameOverlay} pointerEvents="none">
-                        <View style={styles.viewfinderTargetBox} />
-                        <Text style={styles.viewfinderHintText}>
-                          Align the Admission Slip QR code inside the frame
-                        </Text>
+                        <View
+                          style={[
+                            styles.viewfinderTargetBox,
+                            isQrDetectedFlash && styles.viewfinderTargetBoxDetected,
+                          ]}
+                        />
+                        <View
+                          style={[
+                            styles.viewfinderStatusPill,
+                            isQrDetectedFlash && styles.viewfinderStatusPillDetected,
+                          ]}
+                        >
+                          <View
+                            style={[
+                              styles.viewfinderStatusDot,
+                              { backgroundColor: isQrDetectedFlash ? '#4ADE80' : '#38BDF8' },
+                            ]}
+                          />
+                          <Text style={styles.viewfinderHintText}>
+                            {isQrDetectedFlash
+                              ? 'QR Code Detected! Verifying...'
+                              : 'Live QR Scanner Active — Show QR code in front of camera'}
+                          </Text>
+                        </View>
                       </View>
                     </View>
                   )}
@@ -1236,11 +1203,12 @@ const styles = StyleSheet.create({
   cameraActionsRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexWrap: 'wrap',
     gap: SPACING[8],
   },
   cameraViewfinderWrap: {
     width: '100%',
-    height: 260,
+    height: 290,
     borderRadius: RADIUS.card,
     overflow: 'hidden',
     backgroundColor: '#0F172A',
@@ -1263,21 +1231,39 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   viewfinderTargetBox: {
-    width: 170,
-    height: 170,
+    width: 185,
+    height: 185,
     borderWidth: 2.5,
     borderColor: '#38BDF8',
     borderRadius: 16,
-    backgroundColor: 'rgba(56, 189, 248, 0.08)',
+    backgroundColor: 'rgba(56, 189, 248, 0.06)',
+  },
+  viewfinderTargetBoxDetected: {
+    borderColor: '#22C55E',
+    borderWidth: 3.5,
+    backgroundColor: 'rgba(34, 197, 94, 0.16)',
+  },
+  viewfinderStatusPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: 'rgba(15, 23, 42, 0.82)',
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
+  viewfinderStatusPillDetected: {
+    backgroundColor: 'rgba(21, 128, 61, 0.92)',
+  },
+  viewfinderStatusDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
   },
   viewfinderHintText: {
     color: '#F8FAFC',
     fontSize: 12,
     fontWeight: '600',
-    backgroundColor: 'rgba(15, 23, 42, 0.75)',
-    paddingHorizontal: 12,
-    paddingVertical: 5,
-    borderRadius: 999,
   },
   infoBanner: {
     flexDirection: 'row',

@@ -269,12 +269,17 @@ public static class IssuedDocumentAcroFormFiller
             var qr = new BarcodeQRCode(qrValue);
             var formXObject = qr.CreateFormXObject(ColorConstants.BLACK, pdfDoc);
 
-            const float pad = 3.0f;
+            const float pad = 5.0f;
+            var availableW = Math.Max(10f, rect.GetWidth() - (pad * 2f));
+            var availableH = Math.Max(10f, rect.GetHeight() - (pad * 2f));
+            var squareSide = Math.Min(availableW, availableH);
+            var squareX = rect.GetX() + ((rect.GetWidth() - squareSide) / 2f);
+            var squareY = rect.GetY() + ((rect.GetHeight() - squareSide) / 2f);
             var innerRect = new iText.Kernel.Geom.Rectangle(
-                rect.GetX() + pad,
-                rect.GetY() + pad,
-                Math.Max(10f, rect.GetWidth() - (pad * 2f)),
-                Math.Max(10f, rect.GetHeight() - (pad * 2f)));
+                squareX,
+                squareY,
+                squareSide,
+                squareSide);
 
             canvas.AddXObjectFittedIntoRectangle(formXObject, innerRect);
             canvas.RestoreState();

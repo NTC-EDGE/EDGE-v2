@@ -7,6 +7,7 @@ import {
   AccountableFormTemplate,
 } from '../types/documentPrintTypes';
 import { resolveTemplateFields } from './calibrationGeometry';
+import { generateScannableQrSvg } from './qrSvgGenerator';
 
 function safeStr(val: unknown, fallback = ''): string {
   if (val === null || val === undefined) return fallback;
@@ -209,36 +210,7 @@ export function generateStatutoryDocumentHtml(
 
     const headerQrHtml = `
       <div class="qr-box">
-        <svg width="100%" height="100%" viewBox="0 0 100 100" fill="none" style="display: block;">
-          <rect width="100" height="100" fill="#ffffff" />
-          <rect x="5" y="5" width="28" height="28" rx="2" stroke="#000000" stroke-width="3.5" fill="none" />
-          <rect x="11" y="11" width="16" height="16" fill="#000000" />
-          <rect x="67" y="5" width="28" height="28" rx="2" stroke="#000000" stroke-width="3.5" fill="none" />
-          <rect x="73" y="11" width="16" height="16" fill="#000000" />
-          <rect x="5" y="67" width="28" height="28" rx="2" stroke="#000000" stroke-width="3.5" fill="none" />
-          <rect x="11" y="73" width="16" height="16" fill="#000000" />
-          <rect x="40" y="8" width="6" height="6" fill="#000" />
-          <rect x="52" y="8" width="6" height="6" fill="#000" />
-          <rect x="40" y="20" width="6" height="12" fill="#000" />
-          <rect x="52" y="24" width="6" height="6" fill="#000" />
-          <rect x="8" y="40" width="12" height="6" fill="#000" />
-          <rect x="24" y="40" width="6" height="14" fill="#000" />
-          <rect x="36" y="40" width="10" height="10" fill="#000" />
-          <rect x="52" y="38" width="8" height="8" fill="#000" />
-          <rect x="68" y="40" width="8" height="6" fill="#000" />
-          <rect x="82" y="40" width="10" height="6" fill="#000" />
-          <rect x="40" y="56" width="6" height="12" fill="#000" />
-          <rect x="52" y="52" width="10" height="6" fill="#000" />
-          <rect x="68" y="54" width="6" height="10" fill="#000" />
-          <rect x="80" y="54" width="12" height="6" fill="#000" />
-          <rect x="40" y="74" width="12" height="6" fill="#000" />
-          <rect x="58" y="70" width="6" height="12" fill="#000" />
-          <rect x="70" y="68" width="6" height="16" fill="#000" />
-          <rect x="84" y="68" width="8" height="8" fill="#000" />
-          <rect x="52" y="86" width="14" height="6" fill="#000" />
-          <rect x="72" y="86" width="8" height="6" fill="#000" />
-          <rect x="86" y="80" width="6" height="14" fill="#000" />
-        </svg>
+        ${generateScannableQrSvg(itemQrCodeVal)}
       </div>
       <div class="qr-sub-text">${itemQrCodeVal}</div>`;
 
@@ -846,36 +818,7 @@ export function generateAccountableFormOverlayHtml(
         const qrCodeVal = itemQrCodeVal;
         return `
           <div class="overlay-field" style="top: ${topPos}mm; left: ${leftPos}mm; ${widthStyle} ${heightStyle} display: flex; flex-direction: column; align-items: center; justify-content: center; box-sizing: border-box;">
-            <svg width="100%" height="100%" viewBox="0 0 100 100" fill="none" style="display: block;">
-              <rect width="100" height="100" fill="#ffffff" />
-              <rect x="5" y="5" width="28" height="28" rx="2" stroke="#000000" stroke-width="3.5" fill="none" />
-              <rect x="11" y="11" width="16" height="16" fill="#000000" />
-              <rect x="67" y="5" width="28" height="28" rx="2" stroke="#000000" stroke-width="3.5" fill="none" />
-              <rect x="73" y="11" width="16" height="16" fill="#000000" />
-              <rect x="5" y="67" width="28" height="28" rx="2" stroke="#000000" stroke-width="3.5" fill="none" />
-              <rect x="11" y="73" width="16" height="16" fill="#000000" />
-              <rect x="40" y="8" width="6" height="6" fill="#000" />
-              <rect x="52" y="8" width="6" height="6" fill="#000" />
-              <rect x="40" y="20" width="6" height="12" fill="#000" />
-              <rect x="52" y="24" width="6" height="6" fill="#000" />
-              <rect x="8" y="40" width="12" height="6" fill="#000" />
-              <rect x="24" y="40" width="6" height="14" fill="#000" />
-              <rect x="36" y="40" width="10" height="10" fill="#000" />
-              <rect x="52" y="38" width="8" height="8" fill="#000" />
-              <rect x="68" y="40" width="8" height="6" fill="#000" />
-              <rect x="82" y="40" width="10" height="6" fill="#000" />
-              <rect x="40" y="56" width="6" height="12" fill="#000" />
-              <rect x="52" y="52" width="10" height="6" fill="#000" />
-              <rect x="68" y="54" width="6" height="10" fill="#000" />
-              <rect x="80" y="54" width="12" height="6" fill="#000" />
-              <rect x="40" y="74" width="12" height="6" fill="#000" />
-              <rect x="58" y="70" width="6" height="12" fill="#000" />
-              <rect x="70" y="68" width="6" height="16" fill="#000" />
-              <rect x="84" y="68" width="8" height="8" fill="#000" />
-              <rect x="52" y="86" width="14" height="6" fill="#000" />
-              <rect x="72" y="86" width="8" height="6" fill="#000" />
-              <rect x="86" y="80" width="6" height="14" fill="#000" />
-            </svg>
+            ${generateScannableQrSvg(qrCodeVal)}
             <div style="font-family: 'Courier New', monospace; font-size: 5pt; font-weight: bold; color: #000000; text-align: center; margin-top: 0.5mm; letter-spacing: 0.2px;">
               ${qrCodeVal}
             </div>
