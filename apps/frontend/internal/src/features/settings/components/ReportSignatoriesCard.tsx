@@ -18,6 +18,7 @@ import {
   useTenantMembers,
 } from '@edge/api';
 import { COLORS, Icon as Lucide, RADIUS, SHADOWS, SPACING, TYPOGRAPHY, useTheme } from '@edge/ui';
+import { ConfirmConfigSaveModal } from './ConfirmConfigSaveModal';
 
 type IconName = keyof typeof Lucide.glyphMap;
 
@@ -184,6 +185,7 @@ export function ReportSignatoriesCard({
   const baseline = useMemo(() => normalizeSignatories(signatories), [signatories]);
   const [formState, setFormState] = useState<ReportSignatoriesDto>(baseline);
   const [isSaving, setIsSaving] = useState(false);
+  const [isConfirmSaveOpen, setIsConfirmSaveOpen] = useState(false);
 
   const [pickerSlot, setPickerSlot] = useState<SignatorySlotConfig | null>(null);
   const [staffSearch, setStaffSearch] = useState('');
@@ -279,6 +281,7 @@ export function ReportSignatoriesCard({
         examProctorTitle: formState.examProctorTitle.trim(),
       };
       await onSave(trimmedPayload);
+      setIsConfirmSaveOpen(false);
     } finally {
       setIsSaving(false);
     }
@@ -520,7 +523,9 @@ export function ReportSignatoriesCard({
 
           <Pressable
             onPress={() => {
-              void handleSave();
+              if (!isSaving && isDirty) {
+                setIsConfirmSaveOpen(true);
+              }
             }}
             disabled={isSaving || !isDirty}
             style={({ pressed }) => [
@@ -745,6 +750,22 @@ export function ReportSignatoriesCard({
           </Pressable>
         </Pressable>
       </Modal>
+
+      {/* Confirmation Modal Before Saving Statutory Report Signatories */}
+      <ConfirmConfigSaveModal
+        visible={isConfirmSaveOpen}
+        title="Confirm Statutory Report Signatories"
+        description="Save these official signatory names and designations? Newly generated regional statutory and compliance PDF reports (COA, BIR, BTr, MIS, and Examination Masterlists) will use these updated signatories."
+        changeSummary={`${configuredCount} of 6 signatory slot(s) configured`}
+        confirmLabel="Confirm & Save"
+        isLoading={isSaving}
+        onClose={() => {
+          if (!isSaving) {
+            setIsConfirmSaveOpen(false);
+          }
+        }}
+        onConfirm={handleSave}
+      />
     </View>
   );
 }

@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { COLORS, SPACING, RADIUS, SHADOWS, TYPOGRAPHY, Icon as Lucide, useTheme } from '@edge/ui';
 import { fieldOfficeSchema } from '../schemas/fieldOffice.schema';
+import { ConfirmConfigSaveModal } from './ConfirmConfigSaveModal';
 
 export type ModalType =
   | 'edit-config'
@@ -180,6 +181,13 @@ export function AdminSettingsModal({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isConfirmConfigOpen, setIsConfirmConfigOpen] = useState(false);
+
+  useEffect(() => {
+    if (!visible) {
+      setIsConfirmConfigOpen(false);
+    }
+  }, [visible]);
 
   // Form Validation Satisfaction Check via Zod
   const isFormSatisfied = useMemo(() => {
@@ -574,17 +582,37 @@ export function AdminSettingsModal({
         allowManualSoaNumber: allowManualSoaNumberToggle,
         allowManualOpNumber: allowManualOpNumberToggle,
       });
+      setIsConfirmConfigOpen(false);
       onClose();
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Failed to save. Please check your inputs.';
       setErrorMessage(message);
+      setIsConfirmConfigOpen(false);
     } finally {
       setIsSubmitting(false);
     }
   };
 
+  const handleSavePress = () => {
+    if (type === 'edit-config') {
+      setIsConfirmConfigOpen(true);
+      return;
+    }
+    void handleSave();
+  };
+
+  const regionalConfigSummary = [
+    `RC SOA: ${rcCodeSoaInput.trim() || '—'}`,
+    `RC OP: ${rcCodeOpInput.trim() || '—'}`,
+    `Fund Cluster: ${fundClusterInput.trim() || '01'}`,
+    `Routing: ${routingInput === 'DirectToEvaluator' ? 'Direct to Evaluators' : 'Direct to Legal'}`,
+    `Manual SOA #: ${allowManualSoaNumberToggle ? 'Enabled' : 'Auto'}`,
+    `Manual OP #: ${allowManualOpNumberToggle ? 'Enabled' : 'Auto'}`,
+  ].join(' · ');
+
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <>
+    <Modal visible={visible && !isConfirmConfigOpen} transparent animationType="fade" onRequestClose={onClose}>
       <View style={styles.backdrop}>
         <View
           style={[
@@ -2891,7 +2919,7 @@ export function AdminSettingsModal({
                 styles.saveBtn,
                 isSaveDisabled && styles.saveBtnDisabled,
               ]}
-              onPress={handleSave}
+              onPress={handleSavePress}
               disabled={isSaveDisabled}
             >
               <Text style={[styles.saveBtnText, isSaveDisabled && styles.saveBtnTextDisabled]}>
@@ -2902,6 +2930,22 @@ export function AdminSettingsModal({
         </View>
       </View>
     </Modal>
+
+    <ConfirmConfigSaveModal
+      visible={visible && isConfirmConfigOpen}
+      title="Confirm Regional Office Configuration"
+      description="Are you sure you want to save these regional office parameters? Updated numbering codes, routing preferences, and support details will take effect immediately."
+      changeSummary={regionalConfigSummary}
+      confirmLabel="Confirm & Save"
+      isLoading={isSubmitting}
+      onClose={() => {
+        if (!isSubmitting) {
+          setIsConfirmConfigOpen(false);
+        }
+      }}
+      onConfirm={handleSave}
+    />
+    </>
   );
 }
 

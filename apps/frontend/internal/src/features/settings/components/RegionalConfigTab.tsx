@@ -16,9 +16,18 @@ import {
   useAdminRoles,
 } from '@edge/api';
 import { RegionalConfigCard, BranchOffice, BranchOfficeStats } from '../types/adminSettingsTypes';
-import { DeleteAdminItemModal } from './DeleteAdminItemModal';
+import { ConfirmConfigSaveModal } from './ConfirmConfigSaveModal';
 import { ReportSignatoriesCard } from './ReportSignatoriesCard';
 import { normalizeRoleToken } from '../../queue/utils/evaluationTakePolicy';
+
+interface PendingConfigConfirmation {
+  title: string;
+  description: string;
+  changeSummary: string;
+  confirmLabel: string;
+  variant: 'primary' | 'warning';
+  onConfirm: () => Promise<void>;
+}
 
 interface EndorsementRoleOption {
   token: string;
@@ -200,6 +209,35 @@ export function RegionalConfigTab({
     return Array.from(optionMap.entries()).map(([token, label]) => ({ token, label }));
   }, [tenantRoles, selectedEndorsementOnlyRoles]);
 
+  const baselineEndorsementOnlyRoles = useMemo<string[]>(() => {
+    return endorsementOnlyEvaluationRoles !== undefined
+      ? endorsementOnlyEvaluationRoles
+      : [...DEFAULT_ENDORSEMENT_ONLY_EVALUATION_ROLES];
+  }, [endorsementOnlyEvaluationRoles]);
+
+  const normalizedBaselineEndorsementRoles = useMemo(() => {
+    const tokens = new Set<string>();
+    for (const role of baselineEndorsementOnlyRoles) {
+      const normalized = normalizeRoleToken(role);
+      if (normalized.length > 0) {
+        tokens.add(normalized);
+      }
+    }
+    return tokens;
+  }, [baselineEndorsementOnlyRoles]);
+
+  const isEndorsementRolesDirty = useMemo(() => {
+    if (normalizedSelectedEndorsementRoles.size !== normalizedBaselineEndorsementRoles.size) {
+      return true;
+    }
+    for (const token of normalizedSelectedEndorsementRoles) {
+      if (!normalizedBaselineEndorsementRoles.has(token)) {
+        return true;
+      }
+    }
+    return false;
+  }, [normalizedSelectedEndorsementRoles, normalizedBaselineEndorsementRoles]);
+
   const isDefaultEndorsementSelection = useMemo(() => {
     if (normalizedSelectedEndorsementRoles.size !== DEFAULT_ENDORSEMENT_ONLY_EVALUATION_ROLES.length) {
       return false;
@@ -209,9 +247,28 @@ export function RegionalConfigTab({
     );
   }, [normalizedSelectedEndorsementRoles]);
 
+  const [pendingConfigConfirm, setPendingConfigConfirm] = useState<PendingConfigConfirmation | null>(null);
+  const [isConfirmingConfig, setIsConfirmingConfig] = useState(false);
+
+  const formatRoleLabels = (tokens: readonly string[]): string => {
+    const labelMap = new Map<string, string>();
+    for (const option of endorsementRoleOptions) {
+      labelMap.set(option.token, option.label);
+    }
+    const labels: string[] = [];
+    const seen = new Set<string>();
+    for (const raw of tokens) {
+      const normalized = normalizeRoleToken(raw);
+      if (normalized.length === 0 || seen.has(normalized)) continue;
+      seen.add(normalized);
+      labels.push(labelMap.get(normalized) ?? raw);
+    }
+    return labels.length > 0 ? labels.join(', ') : 'None (all roles may self-take applications)';
+  };
+
   const persistEndorsementOnlyRoles = async (nextRoles: string[]) => {
     if (isSavingEndorsementRoles) return;
-    const previousRoles = selectedEndorsementOnlyRoles;
+    const previousRoles = baselineEndorsementOnlyRoles;
     setIsSavingEndorsementRoles(true);
     setSelectedEndorsementOnlyRoles(nextRoles);
     try {
@@ -228,7 +285,7 @@ export function RegionalConfigTab({
     }
   };
 
-  const handleToggleEndorsementOnlyRole = async (token: string) => {
+  const handleToggleEndorsementOnlyRoleDraft = (token: string) => {
     const normalized = normalizeRoleToken(token);
     if (normalized.length === 0) return;
 
@@ -237,11 +294,39 @@ export function RegionalConfigTab({
       ? selectedEndorsementOnlyRoles.filter((role) => normalizeRoleToken(role) !== normalized)
       : [...selectedEndorsementOnlyRoles.filter((role) => normalizeRoleToken(role) !== normalized), normalized];
 
-    await persistEndorsementOnlyRoles(nextRoles);
+    setSelectedEndorsementOnlyRoles(nextRoles);
   };
 
-  const handleResetEndorsementOnlyRoles = async () => {
-    await persistEndorsementOnlyRoles([...DEFAULT_ENDORSEMENT_ONLY_EVALUATION_ROLES]);
+  const requestSaveEndorsementOnlyRoles = () => {
+    if (isSavingEndorsementRoles || !isEndorsementRolesDirty) return;
+    const rolesToSave = [...selectedEndorsementOnlyRoles];
+    setPendingConfigConfirm({
+      title: 'Confirm Endorsement-Only Roles',
+      description:
+        'Are you sure you want to update which roles require endorsement before evaluating applications? This change takes effect immediately for officers in this regional office.',
+      changeSummary: `Endorsement-Only Roles: ${formatRoleLabels(rolesToSave)}`,
+      confirmLabel: 'Confirm & Save',
+      variant: 'primary',
+      onConfirm: async () => {
+        await persistEndorsementOnlyRoles(rolesToSave);
+      },
+    });
+  };
+
+  const requestResetEndorsementOnlyRoles = () => {
+    if (isSavingEndorsementRoles) return;
+    const defaultRoles = [...DEFAULT_ENDORSEMENT_ONLY_EVALUATION_ROLES];
+    setPendingConfigConfirm({
+      title: 'Reset Endorsement-Only Roles to Default',
+      description:
+        'Are you sure you want to restore the default endorsement-only evaluation roles for this regional office?',
+      changeSummary: `Default Roles: ${formatRoleLabels(defaultRoles)}`,
+      confirmLabel: 'Confirm & Reset',
+      variant: 'primary',
+      onConfirm: async () => {
+        await persistEndorsementOnlyRoles(defaultRoles);
+      },
+    });
   };
 
   const handleToggleSystemAdminDataVisibility = async (nextValue: boolean) => {
@@ -263,6 +348,24 @@ export function RegionalConfigTab({
     }
   };
 
+  const requestToggleSystemAdminDataVisibility = (nextValue: boolean) => {
+    if (isSavingSystemAdminVisibility) return;
+    setPendingConfigConfirm({
+      title: nextValue
+        ? 'Allow System Admin Data Visibility'
+        : 'Restrict System Admin Data Visibility',
+      description: nextValue
+        ? 'Allow central System Admins (non-members of this regional office) to view this region\'s transactions, applications, official receipts, reports, and audit logs?'
+        : 'Restrict central System Admins (non-members of this regional office) from viewing this region\'s transactions, applications, official receipts, reports, and audit logs?',
+      changeSummary: `System Admin Data Visibility: ${isSystemAdminDataVisible ? 'ALLOWED' : 'RESTRICTED'} → ${nextValue ? 'ALLOWED' : 'RESTRICTED'}`,
+      confirmLabel: nextValue ? 'Allow Visibility' : 'Restrict Visibility',
+      variant: nextValue ? 'primary' : 'warning',
+      onConfirm: async () => {
+        await handleToggleSystemAdminDataVisibility(nextValue);
+      },
+    });
+  };
+
   const handleToggleFeedbackGate = async (nextValue: boolean) => {
     if (isSavingFeedbackGate) return;
     setIsSavingFeedbackGate(true);
@@ -274,6 +377,22 @@ export function RegionalConfigTab({
     } finally {
       setIsSavingFeedbackGate(false);
     }
+  };
+
+  const requestToggleFeedbackGate = (nextValue: boolean) => {
+    if (isSavingFeedbackGate) return;
+    setPendingConfigConfirm({
+      title: 'Confirm Pre-Release CSM Feedback Setting',
+      description: nextValue
+        ? 'Require applicants to complete the ARTA Harmonized Client Satisfaction Measurement (CSM) form before unlocking or releasing accountable forms?'
+        : 'Make the Pre-Release ARTA CSM feedback form optional so accountable forms can be released without requiring feedback first?',
+      changeSummary: `Pre-Release CSM Feedback: ${isFeedbackGateEnabled ? 'REQUIRED' : 'OPTIONAL'} → ${nextValue ? 'REQUIRED' : 'OPTIONAL'}`,
+      confirmLabel: 'Confirm & Save',
+      variant: nextValue ? 'primary' : 'warning',
+      onConfirm: async () => {
+        await handleToggleFeedbackGate(nextValue);
+      },
+    });
   };
 
   const handleToggleCrossAccess = async (role: 'cashier' | 'accountant', nextValue: boolean) => {
@@ -292,10 +411,55 @@ export function RegionalConfigTab({
       setSavingCrossAccessRole(null);
     }
   };
-  const [toggleConfirmModal, setToggleConfirmModal] = useState<{ visible: boolean; nextState: boolean }>({
-    visible: false,
-    nextState: false,
-  });
+
+  const requestToggleCrossAccess = (role: 'cashier' | 'accountant', nextValue: boolean) => {
+    if (savingCrossAccessRole !== null) return;
+    const roleLabel = role === 'cashier' ? 'Cashiers' : 'Accountants';
+    const currentEnabled = role === 'cashier' ? isCrossCashierEnabled : isCrossAccountantEnabled;
+    setPendingConfigConfirm({
+      title: `Confirm Cross-Field Office Access (${roleLabel})`,
+      description: nextValue
+        ? `Allow ${roleLabel} stationed in any Field Office to view and process transactions across all Field Offices in this regional tenant?`
+        : `Restrict ${roleLabel} to only view and process transactions assigned to their own Field Office?`,
+      changeSummary: `${roleLabel} Field Office Scope: ${currentEnabled ? 'ALL OFFICES' : 'OWN OFFICE'} → ${nextValue ? 'ALL OFFICES' : 'OWN OFFICE'}`,
+      confirmLabel: 'Confirm & Save',
+      variant: 'primary',
+      onConfirm: async () => {
+        await handleToggleCrossAccess(role, nextValue);
+      },
+    });
+  };
+
+  const requestToggleEmailNotifications = (nextValue: boolean) => {
+    setPendingConfigConfirm({
+      title: nextValue
+        ? 'Enable Internal Officer Email Alerts'
+        : 'Disable Internal Officer Email Alerts',
+      description: nextValue
+        ? 'Enable automated email notifications for regional internal officers (Evaluators, Legal, Accountants, Cashiers)?'
+        : 'Disable automated email notifications for regional internal officers? Client email notifications will still be sent.',
+      changeSummary: `Internal Officer Email Alerts: ${isEmailNotificationActive ? 'ACTIVE' : 'INACTIVE'} → ${nextValue ? 'ACTIVE' : 'INACTIVE'}`,
+      confirmLabel: nextValue ? 'Enable Alerts' : 'Disable Alerts',
+      variant: nextValue ? 'primary' : 'warning',
+      onConfirm: async () => {
+        setIsEmailNotificationActive(nextValue);
+        if (onToggleInternalEmailNotifications !== undefined) {
+          await onToggleInternalEmailNotifications(nextValue);
+        }
+      },
+    });
+  };
+
+  const handleConfirmPendingConfig = async () => {
+    if (pendingConfigConfirm === null || isConfirmingConfig) return;
+    setIsConfirmingConfig(true);
+    try {
+      await pendingConfigConfirm.onConfirm();
+    } finally {
+      setIsConfirmingConfig(false);
+      setPendingConfigConfirm(null);
+    }
+  };
   const [branchSearchQuery, setBranchSearchQuery] = useState('');
   const [selectedBranchFilter, setSelectedBranchFilter] = useState<'All' | 'Main Office' | 'Field Office'>('All');
 
@@ -355,7 +519,7 @@ export function RegionalConfigTab({
             </View>
 
             <Pressable
-              onPress={() => setToggleConfirmModal({ visible: true, nextState: !isEmailNotificationActive })}
+              onPress={() => requestToggleEmailNotifications(!isEmailNotificationActive)}
               style={{
                 flexDirection: 'row',
                 alignItems: 'center',
@@ -472,7 +636,7 @@ export function RegionalConfigTab({
               </View>
               <Pressable
                 onPress={() => {
-                  void handleToggleCrossAccess('cashier', !isCrossCashierEnabled);
+                  requestToggleCrossAccess('cashier', !isCrossCashierEnabled);
                 }}
                 disabled={savingCrossAccessRole !== null}
                 style={{
@@ -560,7 +724,7 @@ export function RegionalConfigTab({
               </View>
               <Pressable
                 onPress={() => {
-                  void handleToggleCrossAccess('accountant', !isCrossAccountantEnabled);
+                  requestToggleCrossAccess('accountant', !isCrossAccountantEnabled);
                 }}
                 disabled={savingCrossAccessRole !== null}
                 style={{
@@ -663,7 +827,7 @@ export function RegionalConfigTab({
 
             <Pressable
               onPress={() => {
-                void handleToggleFeedbackGate(!isFeedbackGateEnabled);
+                requestToggleFeedbackGate(!isFeedbackGateEnabled);
               }}
               disabled={isSavingFeedbackGate}
               style={{
@@ -769,7 +933,7 @@ export function RegionalConfigTab({
 
             <Pressable
               onPress={() => {
-                void handleToggleSystemAdminDataVisibility(!isSystemAdminDataVisible);
+                requestToggleSystemAdminDataVisibility(!isSystemAdminDataVisible);
               }}
               disabled={isSavingSystemAdminVisibility}
               style={{
@@ -874,41 +1038,106 @@ export function RegionalConfigTab({
                 </View>
               </View>
 
-              {!isDefaultEndorsementSelection && (
-                <Pressable
-                  onPress={() => {
-                    void handleResetEndorsementOnlyRoles();
-                  }}
-                  disabled={isSavingEndorsementRoles}
-                  style={({ pressed }) => [
-                    {
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      gap: 6,
-                      paddingHorizontal: 10,
-                      paddingVertical: 6,
-                      borderRadius: RADIUS.sm,
-                      borderWidth: 1,
-                      borderColor: colors.border,
-                      backgroundColor: isDark ? colors.neutral[800] : colors.neutral[50],
-                      opacity: isSavingEndorsementRoles ? 0.6 : pressed ? 0.8 : 1,
-                    },
-                    Platform.select({ web: { cursor: 'pointer' } }),
-                  ]}
-                >
-                  <Lucide name="rotate-ccw" size={12} color={colors.textMuted} />
-                  <Text
-                    style={{
-                      fontFamily: TYPOGRAPHY.fonts.primary,
-                      fontSize: 11,
-                      fontWeight: TYPOGRAPHY.weights.semibold,
-                      color: colors.textMuted,
-                    }}
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACING[8], flexWrap: 'wrap' }}>
+                {!isDefaultEndorsementSelection && (
+                  <Pressable
+                    onPress={requestResetEndorsementOnlyRoles}
+                    disabled={isSavingEndorsementRoles}
+                    style={({ pressed }) => [
+                      {
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 6,
+                        paddingHorizontal: 10,
+                        paddingVertical: 7,
+                        borderRadius: RADIUS.sm,
+                        borderWidth: 1,
+                        borderColor: colors.border,
+                        backgroundColor: isDark ? colors.neutral[800] : colors.neutral[50],
+                        opacity: isSavingEndorsementRoles ? 0.6 : pressed ? 0.8 : 1,
+                      },
+                      Platform.select({ web: { cursor: 'pointer' } }),
+                    ]}
                   >
-                    Reset Default
-                  </Text>
-                </Pressable>
-              )}
+                    <Lucide name="rotate-ccw" size={12} color={colors.textMuted} />
+                    <Text
+                      style={{
+                        fontFamily: TYPOGRAPHY.fonts.primary,
+                        fontSize: 11,
+                        fontWeight: TYPOGRAPHY.weights.semibold,
+                        color: colors.textMuted,
+                      }}
+                    >
+                      Reset Default
+                    </Text>
+                  </Pressable>
+                )}
+
+                {isEndorsementRolesDirty && (
+                  <>
+                    <Pressable
+                      onPress={() => setSelectedEndorsementOnlyRoles([...baselineEndorsementOnlyRoles])}
+                      disabled={isSavingEndorsementRoles}
+                      style={({ pressed }) => [
+                        {
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          gap: 6,
+                          paddingHorizontal: 10,
+                          paddingVertical: 7,
+                          borderRadius: RADIUS.sm,
+                          borderWidth: 1,
+                          borderColor: colors.border,
+                          backgroundColor: isDark ? colors.neutral[800] : colors.neutral[100],
+                          opacity: isSavingEndorsementRoles ? 0.6 : pressed ? 0.8 : 1,
+                        },
+                        Platform.select({ web: { cursor: 'pointer' } }),
+                      ]}
+                    >
+                      <Text
+                        style={{
+                          fontFamily: TYPOGRAPHY.fonts.primary,
+                          fontSize: 11,
+                          fontWeight: TYPOGRAPHY.weights.semibold,
+                          color: colors.text,
+                        }}
+                      >
+                        Cancel
+                      </Text>
+                    </Pressable>
+
+                    <Pressable
+                      onPress={requestSaveEndorsementOnlyRoles}
+                      disabled={isSavingEndorsementRoles}
+                      style={({ pressed }) => [
+                        {
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          gap: 6,
+                          paddingHorizontal: 12,
+                          paddingVertical: 7,
+                          borderRadius: RADIUS.sm,
+                          backgroundColor: isDark ? colors.brand[600] : colors.brand.primary,
+                          opacity: isSavingEndorsementRoles ? 0.6 : pressed ? 0.85 : 1,
+                        },
+                        Platform.select({ web: { cursor: 'pointer' } }),
+                      ]}
+                    >
+                      <Lucide name="save" size={12} color={COLORS.neutral.white} />
+                      <Text
+                        style={{
+                          fontFamily: TYPOGRAPHY.fonts.primary,
+                          fontSize: 11,
+                          fontWeight: TYPOGRAPHY.weights.bold,
+                          color: COLORS.neutral.white,
+                        }}
+                      >
+                        {isSavingEndorsementRoles ? 'Saving...' : 'Save Changes'}
+                      </Text>
+                    </Pressable>
+                  </>
+                )}
+              </View>
             </View>
 
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: SPACING[8] }}>
@@ -918,7 +1147,7 @@ export function RegionalConfigTab({
                   <Pressable
                     key={option.token}
                     onPress={() => {
-                      void handleToggleEndorsementOnlyRole(option.token);
+                      handleToggleEndorsementOnlyRoleDraft(option.token);
                     }}
                     disabled={isSavingEndorsementRoles}
                     style={({ pressed }) => [
@@ -1403,20 +1632,24 @@ export function RegionalConfigTab({
       )}
     </View>
 
-      {/* Confirmation Modal for Email Notification Toggle */}
-      <DeleteAdminItemModal
-        visible={toggleConfirmModal.visible}
-        itemTitle={`Internal Officers Email Alerts (${toggleConfirmModal.nextState ? 'ENABLE' : 'DISABLE'})`}
-        itemType="System Notification Status"
-        onClose={() => setToggleConfirmModal((prev) => ({ ...prev, visible: false }))}
-        onConfirm={async () => {
-          const nextState = toggleConfirmModal.nextState;
-          setIsEmailNotificationActive(nextState);
-          setToggleConfirmModal((prev) => ({ ...prev, visible: false }));
-          if (onToggleInternalEmailNotifications) {
-            await onToggleInternalEmailNotifications(nextState);
+      {/* Unified Confirmation Modal for All Regional System Configuration Saves */}
+      <ConfirmConfigSaveModal
+        visible={pendingConfigConfirm !== null}
+        title={pendingConfigConfirm?.title ?? 'Confirm Configuration Change'}
+        description={
+          pendingConfigConfirm?.description ??
+          'Are you sure you want to save this system configuration change?'
+        }
+        changeSummary={pendingConfigConfirm?.changeSummary}
+        confirmLabel={pendingConfigConfirm?.confirmLabel ?? 'Confirm & Save'}
+        variant={pendingConfigConfirm?.variant ?? 'primary'}
+        isLoading={isConfirmingConfig}
+        onClose={() => {
+          if (!isConfirmingConfig) {
+            setPendingConfigConfirm(null);
           }
         }}
+        onConfirm={handleConfirmPendingConfig}
       />
     </View>
   );
