@@ -103,12 +103,22 @@ export function ApplicationDetailsTab({
 
   const appliedServices = useMemo(() => {
     const defaultName = app.serviceName || app.permitTitle || `${app.serviceCategory || app.category} Application`;
+    const rootIsCombined =
+      Boolean(app.includeModification) ||
+      Boolean(app.includeDuplicate) ||
+      Boolean(app.secondaryServiceVariantId) ||
+      Boolean(app.combinationLabel && app.combinationLabel.includes("+"));
+    const rootCombinationVariant =
+      rootIsCombined && app.combinationLabel
+        ? app.combinationLabel
+        : effectiveVariant || app.serviceVariantName || undefined;
+
     if (!app.services?.length) {
       return [{
         name: defaultName,
         category: app.serviceCategory || app.category,
-        variant: effectiveVariant || app.serviceVariantName || undefined,
-        applicationType: effectiveAppType ?? undefined,
+        variant: rootCombinationVariant,
+        applicationType: rootIsCombined && app.combinationLabel ? app.combinationLabel : (effectiveAppType ?? undefined),
         element: effectiveElements ?? undefined,
       }];
     }
@@ -118,7 +128,22 @@ export function ApplicationDetailsTab({
       const matchedApplicant = app.applicantsList?.find((a) => a.id === s.applicantId) || app.applicantsList?.[0];
       const itemFormFields = matchedApplicant?.formFieldValues?.length ? matchedApplicant.formFieldValues : app.formFieldValues;
 
+      const itemCombinationLabel =
+        s.combinationLabel ||
+        matchedApplicant?.combinationLabel ||
+        (rootIsCombined ? app.combinationLabel : undefined);
+      const itemIsCombined =
+        Boolean(s.includeModification) ||
+        Boolean(s.includeDuplicate) ||
+        Boolean(s.secondaryServiceVariantId) ||
+        Boolean(matchedApplicant?.includeModification) ||
+        Boolean(matchedApplicant?.includeDuplicate) ||
+        Boolean(matchedApplicant?.secondaryServiceVariantId) ||
+        Boolean(itemCombinationLabel && itemCombinationLabel.includes("+")) ||
+        rootIsCombined;
+
       const itemVariant =
+        (itemIsCombined && itemCombinationLabel ? itemCombinationLabel : undefined) ||
         resolvePreviewVariant({
           variantName: s.serviceVariantName,
           serviceVariantName: matchedApplicant?.serviceVariantName || effectiveVariant,
@@ -130,6 +155,7 @@ export function ApplicationDetailsTab({
         undefined;
 
       const itemAppType =
+        (itemIsCombined && itemCombinationLabel ? itemCombinationLabel : undefined) ||
         resolvePreviewApplicationType({
           applicationType: s.applicationType || matchedApplicant?.applicationType || app.serviceVariantType,
           element: s.element || s.elements || matchedApplicant?.element || s.serviceVariantName,
@@ -170,6 +196,10 @@ export function ApplicationDetailsTab({
     app.category,
     app.serviceVariantName,
     app.serviceVariantType,
+    app.includeModification,
+    app.includeDuplicate,
+    app.secondaryServiceVariantId,
+    app.combinationLabel,
     effectiveVariant,
     effectiveAppType,
     effectiveElements,

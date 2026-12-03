@@ -375,6 +375,11 @@ export function ApplicationReviewScreenContent({
       checkDate: itemApp.payment?.checkDate || undefined,
       isBulkApplication: isBulkApp,
       bulkOpItems,
+      serviceVariantName: selectedApplicant?.serviceVariantName ?? itemApp.serviceVariantName ?? null,
+      combinationLabel: selectedApplicant?.combinationLabel ?? itemApp.combinationLabel ?? null,
+      includeModification: Boolean(selectedApplicant?.includeModification ?? itemApp.includeModification),
+      includeDuplicate: Boolean(selectedApplicant?.includeDuplicate ?? itemApp.includeDuplicate),
+      artaProcessingTier: selectedApplicant?.artaProcessingTier ?? itemApp.artaProcessingTier ?? null,
     };
   }, [selectedApplication, user?.tenantId, selectedApplicantIndex]);
 
@@ -1156,9 +1161,12 @@ export function ApplicationReviewScreenContent({
     ))
   );
 
-  const showReturnBtn = canDecline && !isEndorsedAwayFromMe && app.queueTab !== "history" && (
-    (isForIssuance && canActAsReleasing) || !isStageClaimedByOther
-  );
+  const showReturnBtn =
+    canDecline &&
+    !isEndorsedAwayFromMe &&
+    app.queueTab !== "history" &&
+    (canDeclineAction || showClaimBtn) &&
+    ((isForIssuance && canActAsReleasing) || !isStageClaimedByOther);
   const isReturnDisabled = !canDeclineAction;
 
   // Endorse button: Available when actively evaluating, or when Cashier is reviewing in PendingPayment
@@ -1291,7 +1299,7 @@ export function ApplicationReviewScreenContent({
         <View style={[sc.endorsedBanner, { backgroundColor: isDark ? '#1E1B4B' : '#EEF2FF', borderBottomColor: isDark ? '#4338CA' : '#C7D2FE' }]}>
           <Lucide name="share-2" size={14} color={isDark ? '#A5B4FC' : '#4F46E5'} />
           <Text style={[sc.endorsedText, { color: isDark ? '#E0E7FF' : '#3730A3' }]}>
-            Endorsed to <Text style={{ fontWeight: '700' }}>{app.endorsedTo}</Text>{app.endorsedBy ? ` by ${app.endorsedBy}` : ''}. Actions restricted to endorsed officer.
+            Endorsed to <Text style={{ fontWeight: '700' }}>{app.endorsedTo}</Text>{app.endorsedBy ? ` by ${app.endorsedBy}` : ''}.
           </Text>
         </View>
       )}
@@ -1316,13 +1324,13 @@ export function ApplicationReviewScreenContent({
         </View>
       )}
 
-      {/* Locked / Under Review by another officer banner */}
+      {/* Under Review by another officer banner */}
       {!isEndorsedAwayFromMe && !isEndorsedToMe && !isForIssuance && (isEvaluatedByOther || isStageClaimedByOther) && (
         <View style={[sc.lockedBanner, { backgroundColor: isDark ? '#3E2415' : '#FEF3C7', borderBottomColor: isDark ? '#B45309' : '#F59E0B', flexDirection: 'row', alignItems: 'center' }]}>
-          <Lucide name="lock" size={14} color={isDark ? '#FBBF24' : '#D97706'} />
+          <Lucide name="user-check" size={14} color={isDark ? '#FBBF24' : '#D97706'} />
           <Text style={[sc.lockedText, { color: isDark ? '#FDE68A' : '#92400E', flex: 1 }]}>
             Under {isForAccountant ? 'financial review' : isPendingPayment ? 'payment processing' : 'evaluation'} by{' '}
-            <Text style={{ fontWeight: '700' }}>{currentStageOfficer || evaluatingOfficer || 'another officer'}</Text>. Actions locked.
+            <Text style={{ fontWeight: '700' }}>{currentStageOfficer || evaluatingOfficer || 'another officer'}</Text>.
           </Text>
           {isAdmin && (
             <Pressable
@@ -1380,7 +1388,7 @@ export function ApplicationReviewScreenContent({
       )}
 
       {/* Awaiting evaluation or authority claim banner for applications in queue */}
-      {!isEndorsedAwayFromMe && isStageUnclaimed && !isForIssuance && (showClaimBtn || !(isEndorsementOnlyRole && (isSubmitted || isEvaluating || isReturned))) && (
+      {!isEndorsedAwayFromMe && isStageUnclaimed && !isForIssuance && (showClaimBtn || !isEndorsementOnlyRole) && (
         <View style={[sc.endorsedBanner, { backgroundColor: isDark ? '#1E293B' : '#EFF6FF', borderBottomColor: isDark ? '#334155' : '#BFDBFE' }]}>
           <Lucide name="play-circle" size={14} color={isDark ? '#93C5FD' : '#2563EB'} />
           <Text style={[sc.endorsedText, { color: isDark ? '#DBEAFE' : '#1E40AF' }]}>
@@ -1398,7 +1406,7 @@ export function ApplicationReviewScreenContent({
       )}
 
       {/* Read-only banner */}
-      {!isEditable && !isEndorsedAwayFromMe && !isStageUnclaimed && !isEvaluatedByOther && !isStageClaimedByOther && app.queueTab === 'history' && (
+      {!isEndorsementOnlyRole && !isEditable && !isEndorsedAwayFromMe && !isStageUnclaimed && !isEvaluatedByOther && !isStageClaimedByOther && app.queueTab === 'history' && (
         <View style={[sc.readOnlyBanner, { backgroundColor: colors.brand.yellowLight }]}>
           <Lucide name="lock" size={12} color={isDark ? colors.neutral[400] : colors.neutral[500]} />
           <Text style={[sc.readOnlyText, { color: COLORS.semantic.warningText }]}>

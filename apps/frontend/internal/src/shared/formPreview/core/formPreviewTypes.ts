@@ -130,6 +130,10 @@ export interface ActiveApplicantSnapshot {
   selectedVariantName?: string;
   selectedVariantId?: string;
   selectedVariantDescription?: string;
+  secondaryServiceVariantId?: string | null;
+  secondaryServiceVariantName?: string | null;
+  includeModification?: boolean;
+  includeDuplicate?: boolean;
   applicationType?: string;
   examineeType?: string;
   examType?: string;
@@ -145,6 +149,10 @@ export interface ApplicationSnapshot {
   serviceCategory?: string;
   serviceVariantId?: string | null;
   serviceVariantName?: string | null;
+  secondaryServiceVariantId?: string | null;
+  secondaryServiceVariantName?: string | null;
+  includeModification?: boolean;
+  includeDuplicate?: boolean;
   applicantName?: string;
   companyName?: string | null;
   mode?: string;
@@ -161,6 +169,10 @@ export interface BuildDynamicSectionsOptions {
   showApplicantCard?: boolean;
   selectedVariantName?: string | null;
   selectedVariantId?: string | null;
+  secondaryVariantId?: string | null;
+  secondaryVariantName?: string | null;
+  includeModification?: boolean;
+  includeDuplicate?: boolean;
   serviceTitle?: string | null;
   serviceName?: string | null;
   serviceCode?: string | null;

@@ -342,6 +342,44 @@ export function SoaParticularsTable({
                   )}
                 </>
               )}
+              {(Boolean(app.includeModification) ||
+                Boolean(app.includeDuplicate) ||
+                Boolean(app.secondaryServiceVariantId) ||
+                Boolean(app.combinationLabel && app.combinationLabel.includes('+'))) ? (
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 4,
+                    paddingHorizontal: 8,
+                    paddingVertical: 2,
+                    borderRadius: 12,
+                    backgroundColor: isDark ? 'rgba(16, 185, 129, 0.2)' : '#ECFDF5',
+                    borderWidth: 1,
+                    borderColor: isDark ? '#059669' : '#A7F3D0',
+                  }}
+                >
+                  <Lucide name="layers" size={10} color={isDark ? '#34D399' : '#047857'} />
+                  <Text style={{ fontSize: 10, fontWeight: '700', color: isDark ? '#34D399' : '#047857' }}>
+                    {(app.combinationLabel || 'COMBINED APPLICATION').toUpperCase()}
+                  </Text>
+                </View>
+              ) : app.serviceVariantName ? (
+                <View
+                  style={{
+                    paddingHorizontal: 8,
+                    paddingVertical: 2,
+                    borderRadius: 12,
+                    backgroundColor: isDark ? colors.neutral[800] : '#F1F5F9',
+                    borderWidth: 1,
+                    borderColor: isDark ? colors.neutral[600] : '#CBD5E1',
+                  }}
+                >
+                  <Text style={{ fontSize: 10, fontWeight: '600', color: isDark ? colors.neutral[300] : colors.neutral[700] }}>
+                    {app.serviceVariantName}
+                  </Text>
+                </View>
+              ) : null}
               {app.applicationType === 'BULK' && (
                 <View
                   style={{

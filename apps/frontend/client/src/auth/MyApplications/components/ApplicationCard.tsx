@@ -50,7 +50,14 @@ export function ApplicationCard({
   const daysRemaining = getRenewalDaysRemaining(app);
   const hasActiveRenewal = Boolean(app.hasActiveRenewal);
 
+  const isCombinedTransaction =
+    Boolean(app.includeModification) ||
+    Boolean(app.includeDuplicate) ||
+    Boolean(app.secondaryServiceVariantId) ||
+    Boolean(app.combinationLabel && app.combinationLabel.includes('+'));
+
   const resolvedVariant =
+    (isCombinedTransaction && app.combinationLabel ? app.combinationLabel : undefined) ||
     app.serviceVariantName ||
     app.variant ||
     (app.formFieldValues?.find(
@@ -288,9 +295,22 @@ export function ApplicationCard({
           ) : null}
 
           {resolvedVariant ? (
-            <View style={styles.variantBadge}>
-              <Icon name="layers" size={11} color="#4338CA" />
-              <Text style={styles.variantBadgeText} numberOfLines={1}>
+            <View
+              style={[
+                styles.variantBadge,
+                isCombinedTransaction
+                  ? { backgroundColor: '#ECFDF5', borderColor: '#A7F3D0' }
+                  : null,
+              ]}
+            >
+              <Icon name="layers" size={11} color={isCombinedTransaction ? '#047857' : '#4338CA'} />
+              <Text
+                style={[
+                  styles.variantBadgeText,
+                  isCombinedTransaction ? { color: '#047857' } : null,
+                ]}
+                numberOfLines={1}
+              >
                 {resolvedVariant}
               </Text>
             </View>

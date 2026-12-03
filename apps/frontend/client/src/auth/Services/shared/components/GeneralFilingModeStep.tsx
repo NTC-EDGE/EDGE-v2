@@ -138,6 +138,7 @@ export function GeneralFilingModeStep({
   errors = {},
 }: GeneralFilingModeStepProps) {
   const [loading, setLoading] = useState(false);
+  const [showCombinationInfo, setShowCombinationInfo] = useState(false);
   const [pendingImportResult, setPendingImportResult] = useState<CsvParseResult | null>(null);
   const [localSelectedClassId, setLocalSelectedClassId] = useState<string>("");
   const [selectedGeoRegionId, setSelectedGeoRegionId] = useState<string>("");
@@ -633,32 +634,60 @@ export function GeneralFilingModeStep({
               gap: 10,
             }}
           >
-            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 6 }}>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1 }}>
                 <Icon name="layers" size={15} color="#1D4ED8" />
                 <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 13, fontWeight: "700", color: "#0F2C59" }}>
                   Combine Additional Request(s) — Optional
                 </Text>
               </View>
+              <TouchableOpacity
+                activeOpacity={0.75}
+                onPress={() => setShowCombinationInfo((prev) => !prev)}
+                accessibilityRole="button"
+                accessibilityLabel="Toggle combination application regulations"
+                style={{
+                  width: 28,
+                  height: 28,
+                  borderRadius: 14,
+                  backgroundColor: showCombinationInfo ? "#DBEAFE" : "#EFF6FF",
+                  borderWidth: 1,
+                  borderColor: showCombinationInfo ? "#3B82F6" : "#BFDBFE",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <Icon name="info" size={14} color="#1D4ED8" />
+              </TouchableOpacity>
+            </View>
+
+            {showCombinationInfo && (
               <View
                 style={{
                   backgroundColor: "#EFF6FF",
-                  borderRadius: 999,
-                  paddingHorizontal: 8,
-                  paddingVertical: 2,
                   borderWidth: 1,
                   borderColor: "#BFDBFE",
+                  borderRadius: 8,
+                  padding: 10,
+                  gap: 4,
                 }}
               >
-                <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 10, fontWeight: "700", color: "#1D4ED8" }}>
-                  ARTA SINGLE FILING
+                <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 11.5, fontWeight: "700", color: "#1E40AF" }}>
+                  NTC Citizen&apos;s Charter &amp; RA 11032 (ARTA) Single Filing
                 </Text>
+                <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 11.5, color: "#1E3A8A", lineHeight: 16 }}>
+                  Related actions on the same existing credential may be combined in one unified filing with one Statement of Account and a single ₱30.00 Documentary Stamp Tax (DST).
+                  {isDuplicateCombined
+                    ? " Duplicate Replacement requires a Notarized Affidavit of Loss in place of surrendering the original credential."
+                    : ""}
+                </Text>
+                {hasActiveCombination && (
+                  <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 11.5, fontWeight: "600", color: "#047857", marginTop: 2 }}>
+                    ARTA Processing Classification: {effectiveArtaTier}
+                  </Text>
+                )}
               </View>
-            </View>
-
-            <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, color: "#475569", lineHeight: 17 }}>
-              Under the NTC Citizen&apos;s Charter &amp; RA 11032 (ARTA), you may combine related actions on the same existing credential in one unified filing with one Statement of Account and a single ₱30.00 Documentary Stamp Tax (DST).
-            </Text>
+            )}
 
             {combinationCapabilities.canIncludeModification && (
               <TouchableOpacity
@@ -760,15 +789,16 @@ export function GeneralFilingModeStep({
                   borderWidth: 1,
                   borderColor: "#A7F3D0",
                   borderRadius: 8,
-                  padding: 10,
-                  gap: 4,
+                  paddingHorizontal: 10,
+                  paddingVertical: 8,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 6,
                 }}
               >
-                <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, fontWeight: "700", color: "#065F46" }}>
-                  Combined Transaction: {activeCombinationLabel}
-                </Text>
-                <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 11.5, color: "#047857" }}>
-                  ARTA Processing Classification: {effectiveArtaTier}
+                <Icon name="layers" size={13} color="#047857" />
+                <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, fontWeight: "700", color: "#065F46", flex: 1 }}>
+                  Selected Combination: {activeCombinationLabel}
                 </Text>
               </View>
             )}

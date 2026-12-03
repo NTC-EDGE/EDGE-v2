@@ -1,5 +1,6 @@
-import React from 'react';
-import { View } from 'react-native';
+import React, { useState } from 'react';
+import { View, Text, TouchableOpacity } from 'react-native';
+import { Icon, TYPOGRAPHY } from '@edge/ui';
 import { NTCService } from '../../../data/servicesData';
 import { GeneralApplicantData } from '../../hooks/useGeneralServiceWizard';
 import { SectionCard, SummaryRow } from '../../../../../shared/formPreview';
@@ -47,6 +48,8 @@ export function JurisdictionParametersCard({
   applicationTypeLabel,
   elementsLabel,
 }: JurisdictionParametersCardProps) {
+  const [showCombinationInfo, setShowCombinationInfo] = useState(false);
+
   const effectiveElements = elementsLabel && elementsLabel.trim().length > 0
     ? elementsLabel.trim()
     : activeApplicant.selectedElementTitle && activeApplicant.selectedElementTitle.trim().length > 0
@@ -124,9 +127,68 @@ export function JurisdictionParametersCard({
             <SummaryRow label="Filing Mode" value={appModeLabel} />
           </View>
         </View>
-        {hasCombination && artaTierLabel ? (
-          <SummaryRow label="ARTA Processing Classification" value={artaTierLabel} />
-        ) : null}
+        {hasCombination && (
+          <View style={{ marginTop: 4 }}>
+            <TouchableOpacity
+              activeOpacity={0.75}
+              onPress={() => setShowCombinationInfo((prev) => !prev)}
+              accessibilityRole="button"
+              accessibilityLabel="Toggle combined application guidelines"
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                alignSelf: 'flex-start',
+                gap: 6,
+                paddingHorizontal: 10,
+                paddingVertical: 5,
+                borderRadius: 999,
+                backgroundColor: showCombinationInfo ? '#DBEAFE' : '#F1F5F9',
+                borderWidth: 1,
+                borderColor: showCombinationInfo ? '#93C5FD' : '#CBD5E1',
+              }}
+            >
+              <Icon name="info" size={12} color={showCombinationInfo ? '#1D4ED8' : '#475569'} />
+              <Text
+                style={{
+                  fontFamily: TYPOGRAPHY.fonts.primary,
+                  fontSize: 11.5,
+                  fontWeight: '600',
+                  color: showCombinationInfo ? '#1D4ED8' : '#475569',
+                }}
+              >
+                {showCombinationInfo ? 'Hide Filing Information' : 'Combined Filing Information'}
+              </Text>
+            </TouchableOpacity>
+            {showCombinationInfo && (
+              <View
+                style={{
+                  marginTop: 8,
+                  backgroundColor: '#F8FAFC',
+                  borderWidth: 1,
+                  borderColor: '#CBD5E1',
+                  borderRadius: 8,
+                  padding: 10,
+                  gap: 4,
+                }}
+              >
+                <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, fontWeight: '700', color: '#0F2C59' }}>
+                  NTC Citizen&apos;s Charter &amp; RA 11032 (ARTA) Single Filing
+                </Text>
+                <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 11.5, color: '#475569', lineHeight: 16 }}>
+                  Combined requests on the same credential are processed under one Statement of Account with a single ₱30.00 Documentary Stamp Tax (DST).
+                  {activeApplicant.includeDuplicate
+                    ? ' Duplicate Replacement requires a Notarized Affidavit of Loss in place of surrendering the original credential.'
+                    : ''}
+                </Text>
+                {artaTierLabel ? (
+                  <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 11.5, fontWeight: '600', color: '#1D4ED8' }}>
+                    ARTA Processing Classification: {artaTierLabel}
+                  </Text>
+                ) : null}
+              </View>
+            )}
+          </View>
+        )}
         {effectiveExamineeType ? (
           <SummaryRow label="Examinee Classification" value={effectiveExamineeType} />
         ) : null}

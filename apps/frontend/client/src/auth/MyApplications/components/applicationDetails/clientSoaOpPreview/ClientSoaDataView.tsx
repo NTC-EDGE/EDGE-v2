@@ -62,6 +62,17 @@ export function ClientSoaDataView({
       ? `${serviceName} (${categoryName})`
       : serviceName;
 
+  const isCombinedTransaction =
+    Boolean(app.includeModification) ||
+    Boolean(app.includeDuplicate) ||
+    Boolean(app.secondaryServiceVariantId) ||
+    Boolean(app.combinationLabel && app.combinationLabel.includes('+'));
+  const transactionTypeLabel =
+    (isCombinedTransaction && app.combinationLabel ? app.combinationLabel : undefined) ||
+    app.serviceVariantName ||
+    app.variant ||
+    null;
+
   return (
     <View>
       <View style={dataViewStyles.soaBanner}>
@@ -132,6 +143,14 @@ export function ClientSoaDataView({
               {isForAssessmentOnly ? 'For Assessment Only' : 'Official Application'}
             </Text>
           </Text>
+          {transactionTypeLabel ? (
+            <Text style={dataViewStyles.infoCardDetail}>
+              <Text style={dataViewStyles.boldText}>Transaction Type:</Text>{' '}
+              <Text style={{ fontWeight: '700', color: isCombinedTransaction ? '#047857' : '#0F172A' }}>
+                {transactionTypeLabel}
+              </Text>
+            </Text>
+          ) : null}
           <Text style={dataViewStyles.infoCardDetail}>
             <Text style={dataViewStyles.boldText}>Filing Mode:</Text> {filingMode}
           </Text>

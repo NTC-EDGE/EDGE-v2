@@ -86,6 +86,10 @@ export function GeneralReviewSubmitStep(props: GeneralReviewSubmitStepProps) {
         specialOrderNo={reviewData.resolvedSpecialOrderNo}
         selectedVariantName={reviewData.variantLabel || activeApplicant.selectedVariantName}
         selectedVariantId={activeApplicant.selectedVariantId}
+        secondaryVariantId={activeApplicant.secondaryServiceVariantId}
+        secondaryVariantName={activeApplicant.secondaryServiceVariantName}
+        includeModification={Boolean(activeApplicant.includeModification)}
+        includeDuplicate={Boolean(activeApplicant.includeDuplicate)}
         applicationType={effectiveAppType}
         elements={effectiveElements}
         isExamService={reviewData.isExamService}

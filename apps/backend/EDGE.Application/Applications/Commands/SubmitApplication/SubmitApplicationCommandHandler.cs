@@ -965,6 +965,7 @@ public class SubmitApplicationCommandHandler
                         Guid.Parse("fd000000-0000-0000-0000-000000000014"), // typeOfCertificate
                         Guid.Parse("fd000000-0000-0000-0000-000000000024"), // permitType
                         Guid.Parse("fd000000-0000-0000-0000-000000000025"), // classOfStation
+                        Guid.Parse("fd000000-0000-0000-0000-000000000037"), // circumstances (Duplicate / Affidavit of Loss)
                         Guid.Parse("fd000000-0000-0000-0000-000000000041"), // sex
                         Guid.Parse("fd000000-0000-0000-0000-000000000042"), // civilStatus
                         Guid.Parse("fd000000-0000-0000-0000-000000000043"), // nationality
@@ -984,6 +985,7 @@ public class SubmitApplicationCommandHandler
                         Guid.Parse("fd000000-0000-0000-0000-000000000083"), // representativePosition
                         Guid.Parse("fd000000-0000-0000-0000-000000000086"), // dtiSecRegistration
                         Guid.Parse("fd000000-0000-0000-0000-000000000088"), // applicantName
+                        Guid.Parse("fd000000-0000-0000-0000-000000000204"), // modificationDueTo (Modification / Combination)
                         Guid.Parse("fd000000-0000-0000-0000-000000000210"), // middleName
                         Guid.Parse("fd000000-0000-0000-0000-000000000211"), // suffix
                     };

@@ -91,6 +91,14 @@ export function PendingPaymentsView({
                 Boolean(payment.paymentReferenceNumber) ||
                 Boolean(payment.checkNumber) ||
                 Boolean(payment.checkBank);
+              const isCombinedPayment =
+                Boolean(payment.includeModification) ||
+                Boolean(payment.includeDuplicate) ||
+                Boolean(payment.combinationLabel && payment.combinationLabel.includes('+'));
+              const paymentAppTypeLabel =
+                (isCombinedPayment && payment.combinationLabel ? payment.combinationLabel : undefined) ||
+                payment.serviceVariantName ||
+                null;
 
               return (
                 <View
@@ -157,6 +165,20 @@ export function PendingPaymentsView({
                           {payment.serviceName}
                         </Text>
                       </View>
+                      {paymentAppTypeLabel ? (
+                        <View style={styles.metaItem}>
+                          <Text style={[styles.metaLabel, { color: colors.textMuted }]}>Application Type</Text>
+                          <Text
+                            style={[
+                              styles.metaValue,
+                              { color: isCombinedPayment ? '#047857' : colors.text, fontWeight: isCombinedPayment ? '700' : '600' },
+                            ]}
+                            numberOfLines={1}
+                          >
+                            {paymentAppTypeLabel}
+                          </Text>
+                        </View>
+                      ) : null}
                       <View style={styles.metaItem}>
                         <Text style={[styles.metaLabel, { color: colors.textMuted }]}>SOA Ref</Text>
                         <Text style={[styles.metaValue, { color: colors.text }]}>{payment.soaNumber || 'N/A'}</Text>

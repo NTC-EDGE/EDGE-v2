@@ -70,6 +70,10 @@ export interface BaseApplicationPreviewProps {
   selectedVariantName?: string | null;
   selectedVariantId?: string | null;
   selectedVariantDescription?: string | null;
+  secondaryVariantId?: string | null;
+  secondaryVariantName?: string | null;
+  includeModification?: boolean;
+  includeDuplicate?: boolean;
   applicationType?: string | null;
   elements?: string | null;
   showEquivalentFormHeader?: boolean;
@@ -119,6 +123,10 @@ export function BaseApplicationPreview({
   selectedVariantName,
   selectedVariantId,
   selectedVariantDescription,
+  secondaryVariantId,
+  secondaryVariantName,
+  includeModification,
+  includeDuplicate,
   applicationType,
   elements,
   showEquivalentFormHeader = false,
@@ -196,6 +204,26 @@ export function BaseApplicationPreview({
 
   const extension = getPreviewExtension(service);
 
+  const effectiveSecondaryVariantId =
+    secondaryVariantId ??
+    activeApplicant?.secondaryServiceVariantId ??
+    null;
+
+  const effectiveSecondaryVariantName =
+    secondaryVariantName ??
+    activeApplicant?.secondaryServiceVariantName ??
+    null;
+
+  const effectiveIncludeModification = Boolean(
+    includeModification ||
+    activeApplicant?.includeModification ||
+    (typeof effectiveSecondaryVariantId === 'string' && effectiveSecondaryVariantId.trim().length > 0)
+  );
+
+  const effectiveIncludeDuplicate = Boolean(
+    includeDuplicate || activeApplicant?.includeDuplicate
+  );
+
   const { dynamicSectionsToRender, remainingFields } = useMemo(() => {
     return buildDynamicSections(form, formFieldValues, {
       actorRole: 'client',
@@ -206,6 +234,10 @@ export function BaseApplicationPreview({
       showApplicantCard,
       selectedVariantName: effectiveVariantName,
       selectedVariantId: effectiveVariantId,
+      secondaryVariantId: effectiveSecondaryVariantId,
+      secondaryVariantName: effectiveSecondaryVariantName,
+      includeModification: effectiveIncludeModification,
+      includeDuplicate: effectiveIncludeDuplicate,
       serviceTitle: service.title,
       serviceName: service.name,
       serviceCode: form?.serviceCode,
@@ -221,6 +253,10 @@ export function BaseApplicationPreview({
     showApplicantCard,
     effectiveVariantName,
     effectiveVariantId,
+    effectiveSecondaryVariantId,
+    effectiveSecondaryVariantName,
+    effectiveIncludeModification,
+    effectiveIncludeDuplicate,
     service.title,
     service.name,
     form?.serviceCode,

@@ -211,6 +211,10 @@ interface EditFormValuesModalProps {
   serviceCode?: string | null;
   selectedVariantName?: string | null;
   selectedVariantId?: string | null;
+  secondaryVariantId?: string | null;
+  secondaryVariantName?: string | null;
+  includeModification?: boolean;
+  includeDuplicate?: boolean;
   applicationType?: string | null;
   applicantType?: "individual" | "company" | null;
   onSuccess: () => Promise<void> | void;
@@ -229,6 +233,10 @@ export function EditFormValuesModal({
   serviceCode,
   selectedVariantName,
   selectedVariantId,
+  secondaryVariantId,
+  secondaryVariantName,
+  includeModification,
+  includeDuplicate,
   applicationType,
   applicantType,
   onSuccess,
@@ -312,6 +320,10 @@ export function EditFormValuesModal({
         serviceCode,
         selectedVariantName,
         selectedVariantId,
+        secondaryVariantId,
+        secondaryVariantName,
+        includeModification,
+        includeDuplicate,
         applicationType,
         applicantType,
         formValuesMap: liveValuesMap,
@@ -382,6 +394,10 @@ export function EditFormValuesModal({
     serviceCode,
     selectedVariantName,
     selectedVariantId,
+    secondaryVariantId,
+    secondaryVariantName,
+    includeModification,
+    includeDuplicate,
     applicationType,
     applicantType,
   ]);

@@ -36,7 +36,6 @@ import {
   canSelfTakeEvaluation,
   isComplaintOrRequestApp,
   isRoleEndorsementOnlyForEvaluation,
-  shouldShowEvaluationAppInActivitiesFeed,
 } from "../utils/evaluationTakePolicy";
 import {
   usePermissions,
@@ -456,29 +455,11 @@ export function ActivitiesFeedPane({
         return false;
       }
 
-      // Endorsement-only roles (default: Regional Director, Chief of EOD, Legal — configurable per tenant)
-      // do not see evaluation-stage applications they are not allowed to take in Pending or Activity feeds
-      if (isEndorsementOnlyRole && (activeQueueTab === "pending" || activeQueueTab === "activity")) {
-        const evalState = computeOfficerEvaluationState({
-          application: app,
-          identifiers: currentUserIdentifiers,
-          isAdmin,
-        });
-        const allowedInFeed = shouldShowEvaluationAppInActivitiesFeed({
-          application: app,
-          evaluationState: evalState,
-          isEndorsementOnlyRole,
-          currentRole,
-          userRoles: user?.roles,
-          requestAndComplaintRouting: tenantConfig.requestAndComplaintRouting,
-        });
-        if (!allowedInFeed) {
-          return false;
-        }
-      }
-
       // Legal & Evaluator role separation for statutory complaints vs commercial applications
-      if (activeQueueTab === "pending") {
+      // Note: Restricted endorsement-only roles (e.g. Regional Director, Chief of EOD, Legal) retain
+      // full read-only visibility across All, Pending, For Release, and Processed tabs; action buttons
+      // are silently hidden via canSelfTakeEvaluation when the officer is not permitted to take action.
+      if (activeQueueTab === "pending" && !isEndorsementOnlyRole) {
         const complaintRouting = tenantConfig.requestAndComplaintRouting ?? "DirectToLegal";
         if (complaintRouting === "DirectToLegal") {
           if (currentRole === "Legal") {
@@ -531,14 +512,16 @@ export function ActivitiesFeedPane({
           (typeof app.soaNumber === "string" && app.soaNumber.toLowerCase().includes(q)) ||
           (typeof app.soaId === "string" && app.soaId.toLowerCase().includes(q));
 
-        // 5. Service Variant & Service Title
+        // 5. Service Variant, Combination Label & Service Title
         const matchesServiceVariant =
+          (typeof app.combinationLabel === "string" && app.combinationLabel.toLowerCase().includes(q)) ||
           (typeof app.serviceVariantName === "string" && app.serviceVariantName.toLowerCase().includes(q)) ||
           (typeof app.permitTitle === "string" && app.permitTitle.toLowerCase().includes(q)) ||
           (typeof app.serviceName === "string" && app.serviceName.toLowerCase().includes(q)) ||
           (Array.isArray(app.services) &&
             app.services.some(
               (s) =>
+                (typeof s.combinationLabel === "string" && s.combinationLabel.toLowerCase().includes(q)) ||
                 (typeof s.serviceVariantName === "string" && s.serviceVariantName.toLowerCase().includes(q)) ||
                 (typeof s.serviceName === "string" && s.serviceName.toLowerCase().includes(q))
             ));

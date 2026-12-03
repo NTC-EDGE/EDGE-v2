@@ -165,10 +165,12 @@ export function canSelfTakeEvaluation(params: {
 }
 
 /**
- * Determines whether an evaluation-stage application should be displayed in the Activities feed
- * (Pending / Activity tabs) for an officer whose role is configured as endorsement-only.
+ * Determines whether an evaluation-stage application should be displayed in the Activities feed.
+ * Restricted endorsement-only roles (Regional Director, Chief of EOD, Legal) retain full read-only
+ * visibility across All, Pending, For Release, and Processed tabs; action buttons are hidden
+ * via `canSelfTakeEvaluation` when the officer is not permitted to take action.
  */
-export function shouldShowEvaluationAppInActivitiesFeed(params: {
+export function shouldShowEvaluationAppInActivitiesFeed(_params: {
   application: ApplicationData;
   evaluationState: OfficerEvaluationState;
   isEndorsementOnlyRole: boolean;
@@ -176,40 +178,5 @@ export function shouldShowEvaluationAppInActivitiesFeed(params: {
   userRoles?: readonly string[] | null;
   requestAndComplaintRouting?: 'DirectToLegal' | 'DirectToEvaluator';
 }): boolean {
-  const {
-    application,
-    evaluationState,
-    isEndorsementOnlyRole,
-    currentRole,
-    userRoles,
-    requestAndComplaintRouting = 'DirectToLegal',
-  } = params;
-
-  if (!isEndorsementOnlyRole) {
-    return true;
-  }
-
-  const statusLower = (application.status ?? '').toLowerCase();
-  const isEvaluationStage =
-    statusLower === 'submitted' ||
-    statusLower === 'evaluating' ||
-    statusLower === 'returned';
-
-  if (!isEvaluationStage) {
-    return true;
-  }
-
-  if (evaluationState.isEndorsedToMe || evaluationState.isEvaluatedByMe) {
-    return true;
-  }
-
-  const isComplaintOrRequest = isComplaintOrRequestApp(application);
-  return canSelfTakeEvaluation({
-    isEndorsementOnlyRole,
-    isEndorsedToMe: evaluationState.isEndorsedToMe,
-    isComplaintOrRequest,
-    currentRole,
-    userRoles,
-    requestAndComplaintRouting,
-  });
+  return true;
 }

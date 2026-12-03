@@ -90,6 +90,19 @@ export function PendingPaymentDetailsModal({
     payment.payorAddress ??
     'N/A';
   const companyName = primaryApplicant?.company?.name ?? app?.filingUser?.company?.name ?? null;
+  const isCombinedPayment =
+    Boolean(payment.includeModification) ||
+    Boolean(payment.includeDuplicate) ||
+    Boolean(payment.combinationLabel && payment.combinationLabel.includes('+')) ||
+    Boolean(app?.includeModification) ||
+    Boolean(app?.includeDuplicate) ||
+    Boolean(app?.combinationLabel && app.combinationLabel.includes('+'));
+  const resolvedApplicationTypeLabel =
+    (isCombinedPayment ? (payment.combinationLabel || app?.combinationLabel) : null) ||
+    payment.serviceVariantName ||
+    app?.serviceVariantName ||
+    primaryApplicant?.serviceVariantName ||
+    null;
 
   const handleOpenPrintOp = () => {
     if (payment.applicationId) {
@@ -307,6 +320,19 @@ export function PendingPaymentDetailsModal({
                       <Text style={[styles.infoLabel, { color: colors.textMuted }]}>CATEGORY</Text>
                       <Text style={[styles.infoValue, { color: colors.text }]}>{payment.serviceCategory || 'N/A'}</Text>
                     </View>
+                    {resolvedApplicationTypeLabel ? (
+                      <View style={styles.infoCol}>
+                        <Text style={[styles.infoLabel, { color: colors.textMuted }]}>APPLICATION TYPE</Text>
+                        <Text
+                          style={[
+                            styles.infoValueBold,
+                            { color: isCombinedPayment ? '#047857' : colors.text },
+                          ]}
+                        >
+                          {resolvedApplicationTypeLabel}
+                        </Text>
+                      </View>
+                    ) : null}
                     <View style={styles.infoCol}>
                       <Text style={[styles.infoLabel, { color: colors.textMuted }]}>SUBMISSION MODE</Text>
                       <Text style={[styles.infoValue, { color: colors.text }]}>{app?.submissionMode || 'Online'}</Text>

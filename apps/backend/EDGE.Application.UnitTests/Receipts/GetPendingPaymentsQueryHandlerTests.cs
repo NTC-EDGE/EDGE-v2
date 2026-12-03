@@ -136,4 +136,93 @@ public class GetPendingPaymentsQueryHandlerTests
         result.Succeeded.Should().BeTrue();
         capturedFieldOffice.Should().BeNull();
     }
+
+    [Fact]
+    public async Task Handle_CombinedApplication_ProjectsCombinationLabelAndFlagsOntoPendingPaymentDto()
+    {
+        // Arrange
+        var tenantId = Guid.NewGuid();
+        var appId = Guid.NewGuid();
+        var soaId = Guid.NewGuid();
+        var opId = Guid.NewGuid();
+        var applicantId = Guid.NewGuid();
+        var renVarId = Guid.NewGuid();
+        var modVarId = Guid.NewGuid();
+
+        _mockCurrentUserService.Setup(u => u.UserId).Returns(string.Empty);
+        _mockTenantContextService.Setup(t => t.IsCurrentUserSuperAdminAsync(It.IsAny<CancellationToken>())).ReturnsAsync(false);
+
+        var service = new Service
+        {
+            Id = Guid.NewGuid(),
+            Name = "Amateur Radio Station License",
+            Code = "NTC-1-04",
+            ServiceCategory = new ServiceCategory { Id = Guid.NewGuid(), Name = "Licenses", Type = ServiceCategoryType.License }
+        };
+        var primaryVariant = new ServiceVariant { Id = renVarId, Type = ServiceVariantType.Renewal, Description = "Renewal" };
+        var secondaryVariant = new ServiceVariant { Id = modVarId, Type = ServiceVariantType.Modification, Description = "Modification" };
+        var applicant = new Applicant
+        {
+            Id = applicantId,
+            ApplicantType = ApplicantType.Individual,
+            Service = service,
+            ServiceVariantId = renVarId,
+            ServiceVariant = primaryVariant,
+            SecondaryServiceVariantId = modVarId,
+            SecondaryServiceVariant = secondaryVariant,
+            IncludeModification = true,
+            IncludeDuplicate = true,
+            ApplicantDetail = new ApplicantDetail { FirstName = "Maria", LastName = "Clara" }
+        };
+        var app = new EDGE.Domain.Entities.Application
+        {
+            Id = appId,
+            TenantId = tenantId,
+            ApplicationNumber = "APP-2026-501",
+            ReferenceNumber = "REF-2026-501",
+            ApplicationApplicants = new List<ApplicationApplicant>
+            {
+                new() { ApplicationId = appId, ApplicantId = applicantId, Applicant = applicant }
+            }
+        };
+        var op = new OrderOfPayment
+        {
+            Id = opId,
+            ApplicationId = appId,
+            Application = app,
+            StatementOfAccountId = soaId,
+            StatementOfAccount = new StatementOfAccount
+            {
+                Id = soaId,
+                ApplicationId = appId,
+                ApplicantId = applicantId,
+                SoaNumber = "SOA-2026-501",
+                LineItems = new List<SoaLineItem>()
+            },
+            OpNumber = "OP-2026-501",
+            AmountDue = 630m,
+            Status = OpStatus.Billed,
+            CreatedAt = DateTime.UtcNow
+        };
+
+        _mockReceiptRepo.Setup(r => r.GetPendingOrdersOfPaymentAsync(
+            tenantId,
+            It.IsAny<string?>(),
+            It.IsAny<string?>(),
+            It.IsAny<CancellationToken>()
+        )).ReturnsAsync(new List<OrderOfPayment> { op });
+
+        // Act
+        var result = await _handler.Handle(new GetPendingPaymentsQuery(tenantId), CancellationToken.None);
+
+        // Assert
+        result.Succeeded.Should().BeTrue();
+        result.Data.Should().HaveCount(1);
+        var dto = result.Data![0];
+        dto.ServiceVariantName.Should().Be("Renewal");
+        dto.CombinationLabel.Should().Be("Renewal + Modification + Duplicate");
+        dto.IncludeModification.Should().BeTrue();
+        dto.IncludeDuplicate.Should().BeTrue();
+        dto.ArtaProcessingTier.Should().NotBeNullOrWhiteSpace();
+    }
 }

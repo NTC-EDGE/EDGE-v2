@@ -101,7 +101,20 @@ export function IssueDocumentModal({
     app.category ||
     'Statutory License / Permit';
 
+  const isCombinedApplication =
+    Boolean(activeApplicant?.includeModification) ||
+    Boolean(activeApplicant?.includeDuplicate) ||
+    Boolean(activeApplicant?.secondaryServiceVariantId) ||
+    Boolean(app.includeModification) ||
+    Boolean(app.includeDuplicate) ||
+    Boolean(app.secondaryServiceVariantId) ||
+    Boolean(activeApplicant?.combinationLabel && activeApplicant.combinationLabel.includes('+')) ||
+    Boolean(app.combinationLabel && app.combinationLabel.includes('+'));
+
   const applicationVariant =
+    (isCombinedApplication
+      ? (activeApplicant?.combinationLabel || app.combinationLabel)
+      : null) ||
     activeApplicant?.serviceVariantName ||
     app.serviceVariantName ||
     app.services?.[0]?.serviceVariantName ||
@@ -630,6 +643,42 @@ export function IssueDocumentModal({
                     {app.applicant}
                   </Text>
                 </Text>
+                {applicationVariant.length > 0 && (
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      alignSelf: 'flex-start',
+                      gap: 5,
+                      marginTop: 6,
+                      paddingHorizontal: 8,
+                      paddingVertical: 3,
+                      borderRadius: 999,
+                      backgroundColor: isCombinedApplication
+                        ? (isDark ? 'rgba(16, 185, 129, 0.2)' : '#ECFDF5')
+                        : (isDark ? colors.neutral[700] : '#F1F5F9'),
+                      borderWidth: 1,
+                      borderColor: isCombinedApplication
+                        ? (isDark ? '#059669' : '#A7F3D0')
+                        : (isDark ? colors.neutral[600] : '#CBD5E1'),
+                    }}
+                  >
+                    <Lucide
+                      name="layers"
+                      size={11}
+                      color={isCombinedApplication ? (isDark ? '#34D399' : '#047857') : (isDark ? colors.neutral[300] : '#475569')}
+                    />
+                    <Text
+                      style={{
+                        fontSize: 11,
+                        fontWeight: '700',
+                        color: isCombinedApplication ? (isDark ? '#34D399' : '#047857') : (isDark ? colors.neutral[200] : '#334155'),
+                      }}
+                    >
+                      {isCombinedApplication ? `Combined: ${applicationVariant}` : applicationVariant}
+                    </Text>
+                  </View>
+                )}
               </View>
             </View>
 

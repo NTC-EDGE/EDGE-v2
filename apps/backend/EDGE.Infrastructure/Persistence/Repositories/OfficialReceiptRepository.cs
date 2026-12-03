@@ -206,6 +206,14 @@ public class OfficialReceiptRepository : IOfficialReceiptRepository
                     .ThenInclude(aa => aa.Applicant)
                         .ThenInclude(a => a!.Service)
                             .ThenInclude(s => s!.ServiceCategory)
+            .Include(op => op.Application)
+                .ThenInclude(app => app.ApplicationApplicants)
+                    .ThenInclude(aa => aa.Applicant)
+                        .ThenInclude(a => a!.ServiceVariant)
+            .Include(op => op.Application)
+                .ThenInclude(app => app.ApplicationApplicants)
+                    .ThenInclude(aa => aa.Applicant)
+                        .ThenInclude(a => a!.SecondaryServiceVariant)
             .Where(op => (op.Status == OpStatus.Billed || op.Status == OpStatus.Processing) &&
                          op.Application != null &&
                          !op.Application.IsArchived &&

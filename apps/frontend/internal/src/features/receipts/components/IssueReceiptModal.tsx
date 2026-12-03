@@ -175,9 +175,35 @@ export function IssueReceiptModal({
                 </Text>
                 <Text style={[styles.subtitle, { color: colors.textMuted }]} numberOfLines={1}>
                   {isFromPendingPayment && pendingPayment
-                    ? `${pendingPayment.serviceName || 'Application Payment'}${hasBulkOpOptions ? ` • Bulk (${bulkOpItems.length} Applicants)` : ''}`
+                    ? `${pendingPayment.serviceName || 'Application Payment'}${pendingPayment.combinationLabel || pendingPayment.serviceVariantName ? ` • ${pendingPayment.combinationLabel || pendingPayment.serviceVariantName}` : ''}${hasBulkOpOptions ? ` • Bulk (${bulkOpItems.length} Applicants)` : ''}`
                     : 'Enter receipt details and particulars below'}
                 </Text>
+                {isFromPendingPayment &&
+                  pendingPayment &&
+                  (Boolean(pendingPayment.includeModification) ||
+                    Boolean(pendingPayment.includeDuplicate) ||
+                    Boolean(pendingPayment.combinationLabel && pendingPayment.combinationLabel.includes('+'))) && (
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      alignSelf: 'flex-start',
+                      gap: 4,
+                      marginTop: 4,
+                      paddingHorizontal: 8,
+                      paddingVertical: 2,
+                      borderRadius: 999,
+                      backgroundColor: '#ECFDF5',
+                      borderWidth: 1,
+                      borderColor: '#A7F3D0',
+                    }}
+                  >
+                    <Lucide name="layers" size={10} color="#047857" />
+                    <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#047857' }}>
+                      COMBINED: {(pendingPayment.combinationLabel || 'COMBINED APPLICATION').toUpperCase()}
+                    </Text>
+                  </View>
+                )}
               </View>
             </View>
             <TouchableOpacity onPress={onClose} style={styles.closeBtn} accessibilityLabel="Close Modal">

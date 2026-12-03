@@ -345,6 +345,22 @@ describe('SOA and OP Report Generator', () => {
       expect(html).toContain('[✓]</strong> For Assessment Only');
       expect(html).toContain('[ ]</strong> Official Application');
     });
+
+    it('should check Ren, Mod, and Dup simultaneously on combined applications', () => {
+      const combinedApp: ApplicationData = {
+        ...mockApplication,
+        serviceVariantName: 'Renewal',
+        secondaryServiceVariantId: 'var-mod-01',
+        includeModification: true,
+        includeDuplicate: true,
+        combinationLabel: 'Renewal + Modification + Duplicate',
+      };
+      const html = generateSoaPrintableHtml(combinedApp);
+      expect(html).toContain('<span class="cb-mark">[ ]</span> <span class="cb-label">New</span>');
+      expect(html).toContain('<span class="cb-mark">[✓]</span> <span class="cb-label">Ren</span>');
+      expect(html).toContain('<span class="cb-mark">[✓]</span> <span class="cb-label">Mod</span>');
+      expect(html).toContain('<span class="cb-mark">[✓]</span> <span class="cb-label">Dup</span>');
+    });
   });
 
   describe('generateOpPrintableHtml', () => {

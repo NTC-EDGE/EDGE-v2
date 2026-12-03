@@ -232,23 +232,71 @@ function matchesPreviewVariant(
   return false;
 }
 
+interface PreviewVariantContext {
+  variantName: string;
+  variantId?: string | null;
+}
+
+export function buildPreviewVariantContexts(
+  options: Pick<
+    BuildDynamicSectionsOptions,
+    'selectedVariantName' | 'selectedVariantId' | 'secondaryVariantName' | 'secondaryVariantId' | 'includeModification' | 'includeDuplicate'
+  >
+): PreviewVariantContext[] {
+  const contexts: PreviewVariantContext[] = [];
+  const primaryName = (options.selectedVariantName || '').trim();
+  const primaryId = (options.selectedVariantId || '').trim();
+  if (primaryName.length > 0 || primaryId.length > 0) {
+    contexts.push({
+      variantName: primaryName,
+      variantId: primaryId.length > 0 ? primaryId : null,
+    });
+  }
+
+  const secondaryName = (options.secondaryVariantName || '').trim();
+  const secondaryId = (options.secondaryVariantId || '').trim();
+  if (Boolean(options.includeModification) || secondaryId.length > 0 || secondaryName.length > 0) {
+    const resolvedModName = secondaryName.length > 0 ? secondaryName : 'Modification';
+    contexts.push({
+      variantName: resolvedModName,
+      variantId: secondaryId.length > 0 ? secondaryId : null,
+    });
+    if (!resolvedModName.toLowerCase().includes('modification')) {
+      contexts.push({
+        variantName: 'Modification',
+        variantId: secondaryId.length > 0 ? secondaryId : null,
+      });
+    }
+  }
+
+  if (Boolean(options.includeDuplicate)) {
+    contexts.push({
+      variantName: 'Duplicate',
+      variantId: null,
+    });
+  }
+
+  return contexts;
+}
+
 function resolvePreviewFieldLabel(
   field: { label?: string; validationRules?: string | null },
-  variantName: string,
-  variantId?: string | null
+  variantContexts: PreviewVariantContext[]
 ): string {
   const baseLabel = field.label || '';
-  if (!variantName && !variantId) return baseLabel;
+  if (variantContexts.length === 0) return baseLabel;
   const parsed = parseJsonObjectSafe(field.validationRules);
   if (parsed && isRecord(parsed['variantOverrides'])) {
-    for (const [key, entry] of Object.entries(parsed['variantOverrides'])) {
-      if (
-        matchesPreviewVariant(key, variantName, variantId) &&
-        isRecord(entry) &&
-        typeof entry['label'] === 'string' &&
-        entry['label'].trim()
-      ) {
-        return entry['label'].trim();
+    for (const ctx of variantContexts) {
+      for (const [key, entry] of Object.entries(parsed['variantOverrides'])) {
+        if (
+          matchesPreviewVariant(key, ctx.variantName, ctx.variantId) &&
+          isRecord(entry) &&
+          typeof entry['label'] === 'string' &&
+          entry['label'].trim()
+        ) {
+          return entry['label'].trim();
+        }
       }
     }
   }
@@ -258,24 +306,27 @@ function resolvePreviewFieldLabel(
 function resolvePreviewSectionTitle(
   section: PreviewRawSection,
   sIdx: number,
-  variantName: string,
-  variantId?: string | null
+  variantContexts: PreviewVariantContext[]
 ): string {
   const baseTitle = section.title || `Section ${sIdx + 1}`;
-  if (!variantName && !variantId) return baseTitle;
+  if (variantContexts.length === 0) return baseTitle;
   const metaObj = parseJsonObjectSafe(section.metadataJson);
   if (metaObj && isRecord(metaObj['sectionVariantTitles'])) {
-    for (const [key, titleVal] of Object.entries(metaObj['sectionVariantTitles'])) {
-      if (matchesPreviewVariant(key, variantName, variantId) && typeof titleVal === 'string' && titleVal.trim()) {
-        return titleVal.trim();
+    for (const ctx of variantContexts) {
+      for (const [key, titleVal] of Object.entries(metaObj['sectionVariantTitles'])) {
+        if (matchesPreviewVariant(key, ctx.variantName, ctx.variantId) && typeof titleVal === 'string' && titleVal.trim()) {
+          return titleVal.trim();
+        }
       }
     }
   }
   const firstRules = parseJsonObjectSafe(section.fields?.[0]?.validationRules);
   if (firstRules && isRecord(firstRules['sectionVariantTitles'])) {
-    for (const [key, titleVal] of Object.entries(firstRules['sectionVariantTitles'])) {
-      if (matchesPreviewVariant(key, variantName, variantId) && typeof titleVal === 'string' && titleVal.trim()) {
-        return titleVal.trim();
+    for (const ctx of variantContexts) {
+      for (const [key, titleVal] of Object.entries(firstRules['sectionVariantTitles'])) {
+        if (matchesPreviewVariant(key, ctx.variantName, ctx.variantId) && typeof titleVal === 'string' && titleVal.trim()) {
+          return titleVal.trim();
+        }
       }
     }
   }
@@ -321,6 +372,7 @@ export function evaluateConditionForPreview(
   const parsed = parseJsonObjectSafe(conditionString);
   if (!parsed) return true;
 
+  const variantContexts = buildPreviewVariantContexts(options);
   const variantName = (options.selectedVariantName || '').toLowerCase().trim();
   const variantId = (options.selectedVariantId || '').toLowerCase().trim();
   const appType = (options.applicationType || '').toLowerCase().trim();
@@ -352,7 +404,7 @@ export function evaluateConditionForPreview(
     if (!matchesCode) return false;
   }
 
-  // 3. Service Variants constraint (including variantType / variantIds aliases)
+  // 3. Service Variants constraint (union across primary + combined secondary variants)
   const variantsList = [
     ...toStringArray(parsed['variants']),
     ...toStringArray(parsed['variantType']),
@@ -363,20 +415,29 @@ export function evaluateConditionForPreview(
     if (variantsList.every((v) => v.trim().toUpperCase() === '__NONE__')) {
       return false;
     }
-    if (variantName.length === 0 && variantId.length === 0) {
+    if (variantContexts.length === 0 && variantName.length === 0 && variantId.length === 0) {
       return false;
     }
-    const matchesVariant = variantsList.some((v) => matchesPreviewVariant(v, variantName, variantId));
+    const matchesVariant = variantsList.some((v) =>
+      variantContexts.length > 0
+        ? variantContexts.some((ctx) => matchesPreviewVariant(v, ctx.variantName, ctx.variantId))
+        : matchesPreviewVariant(v, variantName, variantId)
+    );
     if (!matchesVariant) return false;
   }
 
-  // 3b. Excluded Variants constraint
+  // 3b. Excluded Variants constraint (only exclude if EVERY active variant context is excluded)
   const excludedVariantsList = toStringArray(parsed['excludedVariants']);
   if (excludedVariantsList.length > 0) {
     if (excludedVariantsList.some((v) => v.trim().toUpperCase() === 'ALL')) {
       return false;
     }
-    if (
+    if (variantContexts.length > 0) {
+      const allExcluded = variantContexts.every((ctx) =>
+        excludedVariantsList.some((v) => matchesPreviewVariant(v, ctx.variantName, ctx.variantId))
+      );
+      if (allExcluded) return false;
+    } else if (
       (variantName.length > 0 || variantId.length > 0) &&
       excludedVariantsList.some((v) => matchesPreviewVariant(v, variantName, variantId))
     ) {
@@ -384,19 +445,21 @@ export function evaluateConditionForPreview(
     }
   }
 
-  // 4. Application Types constraint (including variantDescription alias)
+  // 4. Application Types constraint (including variantDescription alias; union across active variants)
   const appTypesList = [
     ...toStringArray(parsed['applicationTypes']),
     ...toStringArray(parsed['variantDescription']),
   ];
   if (appTypesList.length > 0) {
+    const candidateNames = [
+      appType,
+      variantName,
+      ...variantContexts.map((ctx) => ctx.variantName.toLowerCase().trim()),
+    ].filter((s) => s.length > 0);
     const matchesAppType = appTypesList.some((t) => {
       const tLower = t.toLowerCase().trim();
-      return (
-        tLower === appType ||
-        tLower === variantName ||
-        (variantName.length > 0 && variantName.includes(tLower)) ||
-        (appType.length > 0 && appType.includes(tLower))
+      return candidateNames.some(
+        (cand) => tLower === cand || cand.includes(tLower)
       );
     });
     if (!matchesAppType) return false;
@@ -405,13 +468,15 @@ export function evaluateConditionForPreview(
   // 5. Elements constraint (e.g. examinee classifications)
   const elements = toStringArray(parsed['elements']);
   if (elements.length > 0) {
+    const candidateNames = [
+      appType,
+      variantName,
+      ...variantContexts.map((ctx) => ctx.variantName.toLowerCase().trim()),
+    ].filter((s) => s.length > 0);
     const matchesElement = elements.some((el) => {
       const elLower = el.toLowerCase().trim();
-      return (
-        elLower === appType ||
-        elLower === variantName ||
-        (variantName.length > 0 && variantName.includes(elLower)) ||
-        (appType.length > 0 && appType.includes(elLower))
+      return candidateNames.some(
+        (cand) => elLower === cand || cand.includes(elLower)
       );
     });
     if (!matchesElement) return false;
@@ -552,12 +617,11 @@ export function buildDynamicSections(
   const dynamicSectionsToRender: DynamicSectionGroup[] = [];
 
   if (form?.sections && Array.isArray(form.sections) && form.sections.length > 0) {
-    const previewVarName = (options.selectedVariantName || '').trim();
-    const previewVarId = (options.selectedVariantId || '').trim();
+    const variantContexts = buildPreviewVariantContexts(options);
 
     form.sections.forEach((section, sIdx) => {
       const sectionKey = section.key || section.id || '';
-      const sectionTitle = resolvePreviewSectionTitle(section, sIdx, previewVarName, previewVarId);
+      const sectionTitle = resolvePreviewSectionTitle(section, sIdx, variantContexts);
       const sectionAccessMode = extractSectionAccessMode(section);
 
       const markSectionRendered = () => {
@@ -615,7 +679,7 @@ export function buildDynamicSections(
         const fieldLabel = field.label || '';
         const idLower = fieldId.toLowerCase().trim();
         const labelLower = fieldLabel.toLowerCase().trim();
-        const resolvedLabel = resolvePreviewFieldLabel(field, previewVarName, previewVarId) || fieldLabel;
+        const resolvedLabel = resolvePreviewFieldLabel(field, variantContexts) || fieldLabel;
         const resolvedLabelLower = resolvedLabel.toLowerCase().trim();
 
         const matchedFv = formFieldValues.find((fv) => {
@@ -818,9 +882,57 @@ export function buildDynamicSections(
   }
 
   // ── 2. Collect remaining fields not yet rendered ───────────────────────────
-  // When a Form Builder schema is loaded, do NOT leak unmapped/legacy fields into remainingFields.
+  // Preserve fallback combination particulars (Modification Reason / Circumstances of Loss)
+  // even when a Form Builder schema is loaded without dedicated schema sections for them.
   const hasSchema = Boolean(form?.sections && Array.isArray(form.sections) && form.sections.length > 0);
   if (hasSchema) {
+    const combinationFallbackFieldIds = new Set([
+      'fd000000-0000-0000-0000-000000000204',
+      'fd000000-0000-0000-0000-000000000037',
+      'modificationdueto',
+      'modificationreason',
+      'circumstancesofloss',
+      'circumstances',
+    ]);
+    const combinationFields: DynamicSectionGroup['fields'] = [];
+    const seenCombKeys = new Set<string>();
+    for (const fv of formFieldValues) {
+      const fidLower = (fv.fieldId || '').toLowerCase().trim();
+      const lblLower = (fv.fieldLabel || '').toLowerCase().trim();
+      if (!fv.value || isSuppressedValue(fv.value)) continue;
+      if (
+        renderedIds.has(fv.fieldId) ||
+        renderedIds.has(fidLower) ||
+        renderedIds.has(fv.fieldLabel) ||
+        renderedIds.has(lblLower)
+      ) {
+        continue;
+      }
+      const isCombField =
+        combinationFallbackFieldIds.has(fidLower) ||
+        lblLower.includes('modification due to') ||
+        lblLower.includes('modification reason') ||
+        lblLower.includes('circumstances of loss') ||
+        lblLower.includes('circumstances relating to lost');
+      if (!isCombField) continue;
+      const dedupKey = fidLower || lblLower;
+      if (seenCombKeys.has(dedupKey)) continue;
+      seenCombKeys.add(dedupKey);
+      combinationFields.push({
+        fieldId: fv.fieldId || dedupKey,
+        label: fv.fieldLabel || (fidLower.includes('0037') || lblLower.includes('circumstances') ? 'Circumstances of Loss or Mutilation' : 'Modification Due To'),
+        value: fv.value.trim(),
+      });
+    }
+    if (combinationFields.length > 0) {
+      dynamicSectionsToRender.push({
+        id: 'combined-application-particulars',
+        title: 'Combined Application Particulars',
+        icon: 'layers',
+        accentColor: getSectionAccentColor(dynamicSectionsToRender.length),
+        fields: combinationFields,
+      });
+    }
     return { dynamicSectionsToRender, remainingFields: [] };
   }
 

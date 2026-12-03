@@ -175,6 +175,16 @@ export function generateSoaPrintableHtml(
   const isForAssessmentOnly = Boolean(app.isAssessmentOnly || app.intent === 'AssessmentOnly');
   const isOfficialApplication = !isForAssessmentOnly;
   const applicationTypeLabel = isForAssessmentOnly ? 'For Assessment Only' : 'Official Application';
+  const isCombinedTransaction =
+    Boolean(app.includeModification) ||
+    Boolean(app.includeDuplicate) ||
+    Boolean(app.secondaryServiceVariantId) ||
+    Boolean(app.combinationLabel && app.combinationLabel.includes('+'));
+  const transactionTypeLabel =
+    (isCombinedTransaction && app.combinationLabel ? app.combinationLabel : undefined) ||
+    app.serviceVariantName ||
+    app.variant ||
+    '';
 
   const effectivePreparer = safeString(
     preparerName || app.soa?.preparedByName || app.evaluatingOfficer,
@@ -335,6 +345,7 @@ export function generateSoaPrintableHtml(
               ${applicationTypeLabel}
             </span>
           </div>
+          ${transactionTypeLabel ? `<div class="info-sub" style="margin-top: 3px;"><strong>Transaction Type:</strong> <span style="font-weight: 700; color: ${isCombinedTransaction ? '#047857' : '#0f172a'};">${transactionTypeLabel}</span></div>` : ''}
           <div class="info-sub" style="margin-top: 4px;">
             <strong>Payment Due Date:</strong>
             <span class="due-date-badge">${dueDateStr}</span>

@@ -154,6 +154,14 @@ export const FIELD_GUID_MAP: Record<string, string> = {
   'existing license no':      'fd000000-0000-0000-0000-000000000202',
   'license expiry date':      'fd000000-0000-0000-0000-000000000203',
   'modification due to':      'fd000000-0000-0000-0000-000000000204',
+  'modificationdueto':        'fd000000-0000-0000-0000-000000000204',
+  'modification reason':      'fd000000-0000-0000-0000-000000000204',
+  'modification reason / particulars': 'fd000000-0000-0000-0000-000000000204',
+  'circumstances':            'fd000000-0000-0000-0000-000000000037',
+  'circumstances of loss':    'fd000000-0000-0000-0000-000000000037',
+  'circumstances of loss or mutilation': 'fd000000-0000-0000-0000-000000000037',
+  'circumstances relating to lost/mutilation of permit/license/certificate': 'fd000000-0000-0000-0000-000000000037',
+  'circumstancesofloss':      'fd000000-0000-0000-0000-000000000037',
   'place of exam / seminar':  'fd000000-0000-0000-0000-000000000205',
   'date of exam / seminar':   'fd000000-0000-0000-0000-000000000206',
   'ratings / exam score details': 'fd000000-0000-0000-0000-000000000207',
@@ -987,6 +995,28 @@ export function synthesizeAllApplicantFieldValues(
       addField('fd000000-0000-0000-0000-000000000014', 'Type of Certificate', variantVal);
       addField(undefined, 'Service Variant', variantVal);
     }
+  }
+
+  // ── 3b. Synthesize Combination Fallback Particulars (if filled outside schema) ──
+  if (
+    typeof applicant.combinationModificationReason === 'string' &&
+    applicant.combinationModificationReason.trim().length > 0
+  ) {
+    addField(
+      'fd000000-0000-0000-0000-000000000204',
+      'Modification Due To',
+      applicant.combinationModificationReason.trim()
+    );
+  }
+  if (
+    typeof applicant.combinationCircumstancesOfLoss === 'string' &&
+    applicant.combinationCircumstancesOfLoss.trim().length > 0
+  ) {
+    addField(
+      'fd000000-0000-0000-0000-000000000037',
+      'Circumstances of Loss or Mutilation',
+      applicant.combinationCircumstancesOfLoss.trim()
+    );
   }
 
   // ── 4. Align with DB Schema Fields if schema fields exist ───────────────────

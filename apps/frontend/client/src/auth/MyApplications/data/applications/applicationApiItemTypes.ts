@@ -55,6 +55,12 @@ export interface ApiApplicantDto extends ApiApplicantDetailsDto {
   serviceId?: string;
   serviceVariantId?: string;
   serviceVariantType?: string;
+  secondaryServiceVariantId?: string | null;
+  secondaryServiceVariantName?: string | null;
+  includeModification?: boolean;
+  includeDuplicate?: boolean;
+  combinationLabel?: string | null;
+  artaProcessingTier?: string | null;
   requirements?: RawRequirement[];
   Requirements?: RawRequirement[];
   applicationRequirements?: RawRequirement[];

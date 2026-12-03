@@ -769,13 +769,18 @@ export function GeneralFilingDetailsStep({
               <TextInput
                 value={
                   activeApplicant.combinationModificationReason ||
+                  dynamicValuesRecord["fd000000-0000-0000-0000-000000000204"] ||
                   dynamicValuesRecord["modificationdueto"] ||
                   dynamicValuesRecord["modificationreason"] ||
                   ""
                 }
                 onChangeText={(text) => {
                   updateActiveApplicant({ combinationModificationReason: text });
-                  handleDynamicFieldChange("modificationDueTo", "Modification Reason", text);
+                  handleDynamicFieldChange(
+                    "fd000000-0000-0000-0000-000000000204",
+                    "Modification Due To",
+                    text
+                  );
                 }}
                 placeholder="e.g., Change of address, update of radio equipment/serial number, or change of name"
                 placeholderTextColor={COLORS.neutral[400]}
@@ -806,13 +811,18 @@ export function GeneralFilingDetailsStep({
               <TextInput
                 value={
                   activeApplicant.combinationCircumstancesOfLoss ||
+                  dynamicValuesRecord["fd000000-0000-0000-0000-000000000037"] ||
                   dynamicValuesRecord["circumstancesofloss"] ||
                   dynamicValuesRecord["circumstances"] ||
                   ""
                 }
                 onChangeText={(text) => {
                   updateActiveApplicant({ combinationCircumstancesOfLoss: text });
-                  handleDynamicFieldChange("circumstancesOfLoss", "Circumstances of Loss or Mutilation", text);
+                  handleDynamicFieldChange(
+                    "fd000000-0000-0000-0000-000000000037",
+                    "Circumstances of Loss or Mutilation",
+                    text
+                  );
                 }}
                 placeholder="Briefly explain how the previous certificate/license/permit was lost, damaged, or mutilated"
                 placeholderTextColor={COLORS.neutral[400]}

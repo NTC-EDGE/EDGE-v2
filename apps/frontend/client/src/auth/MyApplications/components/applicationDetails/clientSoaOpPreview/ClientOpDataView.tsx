@@ -27,6 +27,20 @@ export function ClientOpDataView({
         : `Paid via ${formatOrDisplayNumber(orList.length > 0 ? orList[0] : orNum)}`)
     : 'Pending Cashier Verification / Collection';
 
+  const isCombinedTransaction =
+    Boolean(app.includeModification) ||
+    Boolean(app.includeDuplicate) ||
+    Boolean(app.secondaryServiceVariantId) ||
+    Boolean(app.combinationLabel && app.combinationLabel.includes('+'));
+  const transactionTypeLabel =
+    (isCombinedTransaction && app.combinationLabel ? app.combinationLabel : undefined) ||
+    app.serviceVariantName ||
+    app.variant ||
+    null;
+  const serviceWithVariantDisplay = transactionTypeLabel
+    ? `${serviceName} — ${transactionTypeLabel}`
+    : serviceName;
+
   return (
     <View>
       <View style={dataViewStyles.opBanner}>
@@ -60,8 +74,10 @@ export function ClientOpDataView({
           <Text style={dataViewStyles.opPayorVal}>{formattedAddr}</Text>
         </View>
         <View style={dataViewStyles.opPayorRow}>
-          <Text style={dataViewStyles.opPayorLabel}>Service Variant:</Text>
-          <Text style={dataViewStyles.opPayorVal}>{serviceName}</Text>
+          <Text style={dataViewStyles.opPayorLabel}>Service / Transaction:</Text>
+          <Text style={[dataViewStyles.opPayorVal, isCombinedTransaction ? { color: '#047857', fontWeight: '700' } : null]}>
+            {serviceWithVariantDisplay}
+          </Text>
         </View>
       </View>
 

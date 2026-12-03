@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
 using EDGE.Domain.Enums;
+using EDGE.Application.Applications.Helpers;
 using EDGE.Application.Common.Interfaces;
 using EDGE.Application.Common.Models;
 using EDGE.Application.Receipts.Dtos;
@@ -64,7 +65,12 @@ public record PendingPaymentDto(
     string? PayorName = null,
     string? PayorAddress = null,
     bool IsBulkApplication = false,
-    List<BulkPaymentOpItemDto>? BulkOpItems = null
+    List<BulkPaymentOpItemDto>? BulkOpItems = null,
+    string? ServiceVariantName = null,
+    string? CombinationLabel = null,
+    bool IncludeModification = false,
+    bool IncludeDuplicate = false,
+    string? ArtaProcessingTier = null
 );
 
 public record GetPendingPaymentsQuery(
@@ -476,6 +482,36 @@ public class GetPendingPaymentsQueryHandler : IRequestHandler<GetPendingPayments
                 }).ToList();
             }
 
+            var primaryVariant = primaryApplicant?.ServiceVariant;
+            var primaryVariantName = !string.IsNullOrWhiteSpace(primaryVariant?.Description)
+                ? primaryVariant.Description
+                : primaryVariant?.Type.ToString();
+            var includeModification = primaryApplicant?.IncludeModification == true
+                || (primaryApplicant?.SecondaryServiceVariantId.HasValue == true
+                    && primaryVariant?.Type != ServiceVariantType.Modification);
+            var includeDuplicate = primaryApplicant?.IncludeDuplicate == true;
+            var isCombined = CombinationApplicationPolicyHelper.IsCombinedApplication(
+                primaryVariant?.Type,
+                primaryApplicant?.SecondaryServiceVariantId,
+                includeModification,
+                includeDuplicate);
+            var combinationLabel = isCombined
+                ? CombinationApplicationPolicyHelper.FormatCombinationLabel(
+                    primaryVariant?.Type,
+                    includeModification,
+                    includeDuplicate,
+                    primaryVariantName)
+                : primaryVariantName;
+            var artaTier = isCombined
+                ? CombinationApplicationPolicyHelper.ResolveArtaProcessingTier(
+                    service?.ServiceCategory?.Type,
+                    service?.Code,
+                    service?.Name,
+                    primaryVariant?.Type,
+                    includeModification,
+                    includeDuplicate)
+                : null;
+
             return new PendingPaymentDto(
                 op.Id,
                 op.ApplicationId,
@@ -503,7 +539,12 @@ public class GetPendingPaymentsQueryHandler : IRequestHandler<GetPendingPayments
                 effectivePayorName,
                 op.StatementOfAccount?.IssuedToAddress,
                 isBulkApp,
-                bulkOpItems
+                bulkOpItems,
+                primaryVariantName,
+                combinationLabel,
+                includeModification,
+                includeDuplicate,
+                artaTier
             );
         }).ToList();
 

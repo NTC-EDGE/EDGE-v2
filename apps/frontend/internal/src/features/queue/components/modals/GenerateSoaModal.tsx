@@ -850,7 +850,35 @@ export function GenerateSoaModal({
                   ]}
                 >
                   Ref #{app.referenceNumber} • {app.serviceName}
+                  {(app.combinationLabel || app.serviceVariantName)
+                    ? ` • ${app.combinationLabel || app.serviceVariantName}`
+                    : ''}
                 </Text>
+                {(Boolean(app.includeModification) ||
+                  Boolean(app.includeDuplicate) ||
+                  Boolean(app.secondaryServiceVariantId) ||
+                  Boolean(app.combinationLabel && app.combinationLabel.includes('+'))) && (
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      alignSelf: 'flex-start',
+                      gap: 4,
+                      marginTop: 4,
+                      paddingHorizontal: 8,
+                      paddingVertical: 2,
+                      borderRadius: 999,
+                      backgroundColor: isDark ? 'rgba(16, 185, 129, 0.2)' : '#ECFDF5',
+                      borderWidth: 1,
+                      borderColor: isDark ? '#059669' : '#A7F3D0',
+                    }}
+                  >
+                    <Lucide name="layers" size={10} color={isDark ? '#34D399' : '#047857'} />
+                    <Text style={{ fontSize: 10.5, fontWeight: '700', color: isDark ? '#34D399' : '#047857' }}>
+                      COMBINED: {(app.combinationLabel || 'COMBINED APPLICATION').toUpperCase()}
+                    </Text>
+                  </View>
+                )}
               </View>
             </View>
             <Pressable style={styles.closeBtn} onPress={onClose} hitSlop={8}>

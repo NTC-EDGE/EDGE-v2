@@ -257,28 +257,46 @@ export function HeroReviewHeader({
                   </Text>
                 </View>
               )}
-              {activeServices[0]?.variant && (
-                <View
-                  style={[
-                    styles.tagBadge,
-                    {
-                      backgroundColor: isDark ? 'rgba(14, 165, 233, 0.15)' : '#F0F9FF',
-                      borderColor: isDark ? '#0284C7' : '#BAE6FD',
-                    },
-                  ]}
-                >
-                  <Icon name="layers" size={10} color={isDark ? '#38BDF8' : '#0284C7'} />
-                  <Text
+              {activeServices[0]?.variant && (() => {
+                const variantStr = activeServices[0].variant;
+                const isCombinedVariant = variantStr.includes('+');
+                return (
+                  <View
                     style={[
-                      styles.tagBadgeText,
-                      { color: isDark ? '#38BDF8' : '#0284C7', fontWeight: '600' },
+                      styles.tagBadge,
+                      isCombinedVariant
+                        ? {
+                            backgroundColor: isDark ? 'rgba(16, 185, 129, 0.2)' : '#ECFDF5',
+                            borderColor: isDark ? '#059669' : '#A7F3D0',
+                          }
+                        : {
+                            backgroundColor: isDark ? 'rgba(14, 165, 233, 0.15)' : '#F0F9FF',
+                            borderColor: isDark ? '#0284C7' : '#BAE6FD',
+                          },
                     ]}
                   >
-                    Variant: {activeServices[0]?.variant}
-                  </Text>
-                </View>
-              )}
-              {activeServices[0]?.applicationType && (
+                    <Icon
+                      name="layers"
+                      size={10}
+                      color={isCombinedVariant ? (isDark ? '#34D399' : '#047857') : (isDark ? '#38BDF8' : '#0284C7')}
+                    />
+                    <Text
+                      style={[
+                        styles.tagBadgeText,
+                        {
+                          color: isCombinedVariant ? (isDark ? '#34D399' : '#047857') : (isDark ? '#38BDF8' : '#0284C7'),
+                          fontWeight: '700',
+                        },
+                      ]}
+                    >
+                      {isCombinedVariant ? `Combined: ${variantStr}` : `Variant: ${variantStr}`}
+                    </Text>
+                  </View>
+                );
+              })()}
+              {activeServices[0]?.applicationType &&
+                activeServices[0].applicationType.trim().toLowerCase() !==
+                  (activeServices[0]?.variant || '').trim().toLowerCase() && (
                 <View
                   style={[
                     styles.tagBadge,

@@ -174,7 +174,7 @@ describe('evaluationTakePolicy', () => {
     ).toBe(false);
   });
 
-  it('hides non-endorsed evaluation-stage applications from RD/EOD/Legal Activities feed while preserving endorsed and non-evaluation items', () => {
+  it('keeps all applications visible in Activities feed for restricted RD/EOD/Legal roles while action permissions remain governed by canSelfTakeEvaluation', () => {
     const regularSubmitted = createBaseApp({ status: 'Submitted' });
     const regularForIssuance = createBaseApp({ status: 'ForIssuance' });
     const complaintSubmitted = createBaseApp({
@@ -183,7 +183,7 @@ describe('evaluationTakePolicy', () => {
       permitTitle: 'NTC Form 1-24 Mobile Phone Blocking',
     });
 
-    // Unendorsed regular submitted app is hidden for RD/EOD/Legal
+    // Unendorsed regular submitted app remains visible in feed for RD/EOD/Legal (silent read-only)
     expect(
       shouldShowEvaluationAppInActivitiesFeed({
         application: regularSubmitted,
@@ -191,7 +191,7 @@ describe('evaluationTakePolicy', () => {
         isEndorsementOnlyRole: true,
         currentRole: 'Regional Director',
       })
-    ).toBe(false);
+    ).toBe(true);
 
     // Endorsed regular submitted/evaluating app IS shown
     expect(
@@ -213,7 +213,7 @@ describe('evaluationTakePolicy', () => {
       })
     ).toBe(true);
 
-    // Legal sees Complaints & Requests when DirectToLegal, hidden when DirectToEvaluator
+    // Legal sees Complaints & Requests in feed under both DirectToLegal and DirectToEvaluator
     expect(
       shouldShowEvaluationAppInActivitiesFeed({
         application: complaintSubmitted,
@@ -232,6 +232,6 @@ describe('evaluationTakePolicy', () => {
         currentRole: 'Legal',
         requestAndComplaintRouting: 'DirectToEvaluator',
       })
-    ).toBe(false);
+    ).toBe(true);
   });
 });

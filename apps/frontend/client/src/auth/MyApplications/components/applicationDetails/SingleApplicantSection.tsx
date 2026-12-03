@@ -19,6 +19,11 @@ interface SingleApplicantSectionProps {
     serviceId?: string;
     serviceVariantId?: string;
     serviceVariantName?: string;
+    secondaryServiceVariantId?: string | null;
+    secondaryServiceVariantName?: string | null;
+    includeModification?: boolean;
+    includeDuplicate?: boolean;
+    combinationLabel?: string | null;
     applicantName: string;
     applicantType?: string | null;
     sex: string;

@@ -249,18 +249,31 @@ export function generateSoaPrintableHtml(
   const dueDateStr = dueDateObj.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
   const formattedDate = dateObj.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
 
-  // Classify transaction type checkboxes
-  const variantText = (
-    app.serviceVariantName ||
-    app.applicantsList?.find((a) => typeof a.serviceVariantName === 'string' && a.serviceVariantName.length > 0)?.serviceVariantName ||
-    app.services?.find((s) => typeof s.serviceVariantName === 'string' && s.serviceVariantName.length > 0)?.serviceVariantName ||
-    app.category ||
-    ''
-  ).toLowerCase();
+  // Classify transaction type checkboxes (supports multi-checkbox combination filings: REN + MOD + DUP)
+  const variantText = [
+    app.combinationLabel || '',
+    app.serviceVariantName || '',
+    app.applicantsList?.find((a) => typeof a.combinationLabel === 'string' && a.combinationLabel.length > 0)?.combinationLabel || '',
+    app.applicantsList?.find((a) => typeof a.serviceVariantName === 'string' && a.serviceVariantName.length > 0)?.serviceVariantName || '',
+    app.services?.find((s) => typeof s.combinationLabel === 'string' && s.combinationLabel.length > 0)?.combinationLabel || '',
+    app.services?.find((s) => typeof s.serviceVariantName === 'string' && s.serviceVariantName.length > 0)?.serviceVariantName || '',
+    app.category || '',
+  ]
+    .filter((s) => s.length > 0)
+    .join(' ')
+    .toLowerCase();
+
+  const hasCombinedModFlag =
+    Boolean(app.includeModification) ||
+    Boolean(app.secondaryServiceVariantId) ||
+    Boolean(app.applicantsList?.some((a) => a.includeModification || a.secondaryServiceVariantId));
+  const hasCombinedDupFlag =
+    Boolean(app.includeDuplicate) ||
+    Boolean(app.applicantsList?.some((a) => a.includeDuplicate));
 
   const isRen = /\b(renew|renewal)\b/i.test(variantText);
-  const isMod = !isRen && /\b(mod|modification|upgrade|amend|amendment)\b/i.test(variantText);
-  const isDup = /\b(dup|duplicate|replacement|lost)\b/i.test(variantText);
+  const isMod = hasCombinedModFlag || /\b(mod|modification|upgrade|amend|amendment)\b/i.test(variantText);
+  const isDup = hasCombinedDupFlag || /\b(dup|duplicate|replacement|lost)\b/i.test(variantText);
   const isCv = /\bcv\b/i.test(variantText) || variantText.includes('change of vehicle');
   const isRoc = /\broc\b/i.test(variantText) || variantText.includes('radio operator certificate');
   const isCo = /\bco\b/i.test(variantText) || variantText.includes('change of ownership');

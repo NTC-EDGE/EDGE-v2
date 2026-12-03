@@ -592,6 +592,10 @@ export function ApplicantRecordTab({
                   formFieldValues={flatFormValues}
                   selectedVariantName={effectiveVariantName}
                   selectedVariantId={effectiveVariantId}
+                  secondaryVariantId={activeApplicant?.secondaryServiceVariantId ?? app.secondaryServiceVariantId ?? null}
+                  secondaryVariantName={activeApplicant?.secondaryServiceVariantName ?? app.secondaryServiceVariantName ?? null}
+                  includeModification={Boolean(activeApplicant?.includeModification ?? app.includeModification)}
+                  includeDuplicate={Boolean(activeApplicant?.includeDuplicate ?? app.includeDuplicate)}
                   applicationType={effectiveAppType}
                   elements={effectiveElements}
                   activeApplicant={activeApplicant ? {
@@ -688,6 +692,10 @@ export function ApplicantRecordTab({
         serviceCode={canonicalForm.code}
         selectedVariantName={effectiveVariantName}
         selectedVariantId={effectiveVariantId}
+        secondaryVariantId={activeApplicant?.secondaryServiceVariantId ?? app.secondaryServiceVariantId ?? null}
+        secondaryVariantName={activeApplicant?.secondaryServiceVariantName ?? app.secondaryServiceVariantName ?? null}
+        includeModification={Boolean(activeApplicant?.includeModification ?? app.includeModification)}
+        includeDuplicate={Boolean(activeApplicant?.includeDuplicate ?? app.includeDuplicate)}
         applicationType={effectiveAppType}
         applicantType={
           (activeApplicant?.applicantType || app.applicantType || '').toLowerCase() === 'company'

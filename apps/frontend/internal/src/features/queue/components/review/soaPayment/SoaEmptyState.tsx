@@ -48,7 +48,7 @@ export function SoaEmptyState({
           }}
         >
           <Lucide
-            name={isEvaluationReady ? "file-plus" : "lock"}
+            name={isEvaluationReady ? "file-plus" : "file-text"}
             size={26}
             color={isEvaluationReady ? (isDark ? colors.brand[400] : colors.brand[600]) : (isDark ? '#fbbf24' : '#d97706')}
           />

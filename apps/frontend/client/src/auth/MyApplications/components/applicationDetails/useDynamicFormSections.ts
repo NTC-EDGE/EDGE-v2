@@ -49,12 +49,32 @@ export function useDynamicFormSections(
 
   const { dynamicSectionsToRender, remainingFields } = useMemo(() => {
     return buildDynamicSections(form, formFieldValues, {
+      actorRole: 'client',
       isAmateurCertService: isAmateurCert,
       isVasCertService: isVasCert,
       skipFieldIds: extension?.skipFieldIds,
       skipFieldLabels: extension?.skipFieldLabels,
+      selectedVariantId: app.serviceVariantId,
+      selectedVariantName: app.serviceVariantName || app.variant,
+      secondaryVariantId: app.secondaryServiceVariantId,
+      secondaryVariantName: app.secondaryServiceVariantName,
+      includeModification: Boolean(app.includeModification),
+      includeDuplicate: Boolean(app.includeDuplicate),
     });
-  }, [form, formFieldValues, isAmateurCert, isVasCert, extension]);
+  }, [
+    form,
+    formFieldValues,
+    isAmateurCert,
+    isVasCert,
+    extension,
+    app.serviceVariantId,
+    app.serviceVariantName,
+    app.variant,
+    app.secondaryServiceVariantId,
+    app.secondaryServiceVariantName,
+    app.includeModification,
+    app.includeDuplicate,
+  ]);
 
   const { declarations, signatures } = useMemo(() => {
     const decs: Array<{ fieldId: string; fieldLabel: string; value: string }> = [];
