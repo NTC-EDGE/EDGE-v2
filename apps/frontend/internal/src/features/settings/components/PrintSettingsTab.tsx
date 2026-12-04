@@ -41,6 +41,7 @@ export function PrintSettingsTab() {
   const { colors, isDark } = useTheme();
   const { width: viewportWidth } = useWindowDimensions();
   const isDesktop = viewportWidth >= 1024;
+  const isMobile = viewportWidth < 768;
   const { user, clerkUser } = useAuthContext();
   const activeUserId = user?.id ?? clerkUser?.id ?? null;
   const activeUserName = user?.name || clerkUser?.fullName || user?.email || 'Officer';
@@ -127,7 +128,7 @@ export function PrintSettingsTab() {
   };
 
   return (
-    <ScrollView style={styles.container} showsVerticalScrollIndicator={false}>
+    <ScrollView style={[styles.container, isMobile && styles.containerMobile]} showsVerticalScrollIndicator={false}>
       {/* Header Banner */}
       <View
         style={[
@@ -142,7 +143,7 @@ export function PrintSettingsTab() {
           <View style={[styles.iconWrap, { backgroundColor: isDark ? colors.brand[900] : colors.brand[50] }]}>
             <Lucide name="printer" size={24} color={isDark ? colors.brand[400] : colors.brand[600]} />
           </View>
-          <View style={{ flex: 1 }}>
+          <View style={{ flex: 1, minWidth: 0 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <Text style={[styles.headerTitle, { color: isDark ? colors.neutral[100] : colors.neutral[900] }]}>
                 Printing Sizes &amp; Accountable Forms Configuration
@@ -631,21 +632,26 @@ const styles = StyleSheet.create({
     flex: 1,
     padding: SPACING[20],
   },
+  containerMobile: {
+    padding: SPACING[12],
+  },
   headerCard: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
     padding: SPACING[16],
     borderRadius: RADIUS.card,
     borderWidth: 1,
     marginBottom: SPACING[20],
-    gap: SPACING[16],
+    gap: SPACING[12],
   },
   headerLeft: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: SPACING[12],
     flex: 1,
+    minWidth: 200,
   },
   iconWrap: {
     width: 48,
@@ -690,6 +696,7 @@ const styles = StyleSheet.create({
   },
   profileCardHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: SPACING[8],
     marginBottom: 4,
@@ -731,6 +738,7 @@ const styles = StyleSheet.create({
   },
   cardHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: SPACING[8],
     marginBottom: 4,
@@ -739,6 +747,7 @@ const styles = StyleSheet.create({
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontSize: 14,
     fontWeight: TYPOGRAPHY.weights.bold,
+    flexShrink: 1,
   },
   cardDesc: {
     fontFamily: TYPOGRAPHY.fonts.primary,
@@ -752,10 +761,11 @@ const styles = StyleSheet.create({
   },
   sizePill: {
     paddingVertical: SPACING[10],
-    paddingHorizontal: SPACING[16],
+    paddingHorizontal: SPACING[12],
     borderRadius: RADIUS.card,
     borderWidth: 1.5,
-    minWidth: 140,
+    minWidth: 120,
+    flexGrow: 1,
   },
   sizePillActive: {
     backgroundColor: '#FAF5FF',
@@ -772,11 +782,13 @@ const styles = StyleSheet.create({
   },
   customDimBox: {
     flexDirection: 'row',
-    gap: SPACING[16],
+    flexWrap: 'wrap',
+    gap: SPACING[12],
     marginTop: SPACING[12],
   },
   customDimCol: {
     flex: 1,
+    minWidth: 120,
   },
   dimLabel: {
     fontFamily: TYPOGRAPHY.fonts.primary,
@@ -794,6 +806,7 @@ const styles = StyleSheet.create({
   },
   orientationWrap: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: SPACING[10],
     marginTop: 4,
   },
@@ -845,7 +858,7 @@ const styles = StyleSheet.create({
   },
   calibItem: {
     flex: 1,
-    minWidth: 200,
+    minWidth: 160,
   },
   calibLabel: {
     fontFamily: TYPOGRAPHY.fonts.primary,
@@ -855,6 +868,7 @@ const styles = StyleSheet.create({
   },
   calibInputWrap: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 6,
   },
@@ -916,8 +930,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
     paddingVertical: SPACING[10],
-    paddingHorizontal: SPACING[20],
+    paddingHorizontal: SPACING[16],
     borderRadius: RADIUS.button,
+    maxWidth: '100%',
     ...SHADOWS.card,
   },
   saveBtnText: {
@@ -925,5 +940,6 @@ const styles = StyleSheet.create({
     fontSize: 13.5,
     fontWeight: TYPOGRAPHY.weights.bold,
     color: '#FFFFFF',
+    flexShrink: 1,
   },
 });

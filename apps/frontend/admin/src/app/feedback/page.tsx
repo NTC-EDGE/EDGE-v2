@@ -171,9 +171,9 @@ export default function FeedbackPage() {
   };
 
   return (
-    <div className="p-6 md:p-8 space-y-6 max-w-[1400px] mx-auto transition-colors duration-200">
+    <div className="space-y-6 max-w-[1400px] mx-auto transition-colors duration-200">
       {/* Header Banner */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white/90 dark:bg-slate-900/60 p-6 rounded-2xl border border-slate-200 dark:border-slate-800 backdrop-blur-md shadow-sm">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white/90 dark:bg-slate-900/60 p-4 sm:p-6 rounded-2xl border border-slate-200 dark:border-slate-800 backdrop-blur-md shadow-sm">
         <div className="flex items-center gap-4">
           <div className="p-3 bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 rounded-xl border border-indigo-500/20">
             <MessageSquare className="h-8 w-8" />
@@ -255,7 +255,7 @@ export default function FeedbackPage() {
           <select
             value={selectedTenantId}
             onChange={(e) => setSelectedTenantId(e.target.value)}
-            className="px-3.5 py-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-800 rounded-xl text-sm text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500 cursor-pointer"
+            className="w-full sm:w-auto max-w-full min-w-0 px-3.5 py-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-800 rounded-xl text-sm text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500 cursor-pointer"
           >
             <option value="ALL">All NTC Regional Offices</option>
             {regionalOffices.map((office) => (
@@ -266,7 +266,7 @@ export default function FeedbackPage() {
           </select>
         </div>
 
-        <div className="flex items-center gap-2 overflow-x-auto">
+        <div className="flex flex-wrap items-center gap-2">
           {[
             { key: "ALL", label: "All Ratings" },
             { key: "5", label: "5 ★" },
@@ -402,7 +402,7 @@ export default function FeedbackPage() {
                     </div>
                   </div>
 
-                  <p className="mt-3 text-sm text-slate-700 dark:text-slate-200 leading-relaxed whitespace-pre-wrap">
+                  <p className="mt-3 text-sm text-slate-700 dark:text-slate-200 leading-relaxed whitespace-pre-wrap break-words">
                     {item.message}
                   </p>
 

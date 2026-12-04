@@ -33,6 +33,7 @@ export const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 14,
     flex: 1,
+    minWidth: 0,
   },
   iconBox: {
     width: 44,
@@ -149,7 +150,7 @@ export const styles = StyleSheet.create({
   },
   orBadgeContainer: {
     flex: 1,
-    minWidth: 220,
+    minWidth: 160,
   },
   orBadgeLabel: {
     fontSize: 11,
@@ -191,8 +192,9 @@ export const styles = StyleSheet.create({
     fontWeight: '600',
   },
   methodSelector: {
-    alignItems: 'flex-end',
-    minWidth: 200,
+    alignItems: 'flex-start',
+    minWidth: 0,
+    flexShrink: 1,
   },
   methodSelectorLabel: {
     fontSize: 11,
@@ -202,7 +204,8 @@ export const styles = StyleSheet.create({
   },
   methodPillGroup: {
     flexDirection: 'row',
-    gap: 6,
+    flexWrap: 'wrap',
+    gap: 8,
   },
   methodPill: {
     flexDirection: 'row',
@@ -322,6 +325,25 @@ export const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
   },
+  lineItemRowStacked: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
+    gap: 8,
+  },
+  lineItemDescStacked: {
+    width: '100%',
+    position: 'relative',
+  },
+  lineItemAmountInlineRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  lineItemAmountActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    width: '100%',
+  },
   searchInputWrapper: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -436,10 +458,12 @@ export const styles = StyleSheet.create({
   },
   footer: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'flex-end',
-    gap: 10,
-    paddingHorizontal: 24,
-    paddingVertical: 14,
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
     borderTopWidth: 1,
   },
   cancelBtn: {

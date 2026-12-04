@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, TouchableOpacity, Platform } from 'react-native';
+import { View, Text, TouchableOpacity, Platform, useWindowDimensions } from 'react-native';
 import { Icon } from '@edge/ui';
 import { applicationService } from '@edge/api';
 import { Application, ApplicationDocument, RawRequirement } from '../../data/applicationsData';
@@ -29,6 +29,8 @@ export function DocumentsSection({
   previewLoadingId,
   setPreviewLoadingId,
 }: DocumentsSectionProps) {
+  const { width } = useWindowDimensions();
+  const isMobile = width < 640;
   const isMountedRef = React.useRef(true);
 
   React.useEffect(() => {
@@ -109,6 +111,7 @@ export function DocumentsSection({
             key={doc.id}
             style={[
               styles.docRowCard,
+              isMobile && { flexDirection: 'column', alignItems: 'stretch', gap: 12, padding: 14 },
               isIssuedPermit && {
                 borderColor: '#059669',
                 backgroundColor: '#F0FDF4',
@@ -116,63 +119,66 @@ export function DocumentsSection({
               },
             ]}
           >
-            <View
-              style={[
-                styles.docIconBox,
-                isIssuedPermit && { backgroundColor: '#DCFCE7' },
-              ]}
-            >
-              <Icon
-                name={isIssuedPermit ? 'award' : 'file-text'}
-                size={20}
-                color={isIssuedPermit ? '#059669' : '#1D4ED8'}
-              />
-            </View>
-
-            <View style={styles.docInfoCol}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 2 }}>
-                <Text style={styles.docNameText} numberOfLines={1}>
-                  {doc.name}
-                </Text>
-                {isIssuedPermit && (
-                  <View
-                    style={{
-                      backgroundColor: '#059669',
-                      paddingHorizontal: 6,
-                      paddingVertical: 1,
-                      borderRadius: 4,
-                    }}
-                  >
-                    <Text
-                      style={{
-                        color: '#FFFFFF',
-                        fontSize: 9,
-                        fontWeight: 'bold',
-                        letterSpacing: 0.5,
-                      }}
-                    >
-                      OFFICIAL
-                    </Text>
-                  </View>
-                )}
-              </View>
-              <Text
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: isMobile ? undefined : 1, minWidth: 0 }}>
+              <View
                 style={[
-                  styles.docSubtext,
-                  isIssuedPermit && { color: '#059669' },
+                  styles.docIconBox,
+                  isIssuedPermit && { backgroundColor: '#DCFCE7' },
                 ]}
               >
-                {isIssuedPermit
-                  ? 'OFFICIALLY ISSUED STATUTORY PERMIT · 1.4 MB · PDF'
-                  : `${doc.category.replace('_', ' ')} · ${doc.size} · ${doc.type}`}
-              </Text>
+                <Icon
+                  name={isIssuedPermit ? 'award' : 'file-text'}
+                  size={20}
+                  color={isIssuedPermit ? '#059669' : '#1D4ED8'}
+                />
+              </View>
+
+              <View style={[styles.docInfoCol, { minWidth: 0 }]}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 2, flexWrap: 'wrap' }}>
+                  <Text style={[styles.docNameText, { flexShrink: 1 }]} numberOfLines={isMobile ? 2 : 1}>
+                    {doc.name}
+                  </Text>
+                  {isIssuedPermit && (
+                    <View
+                      style={{
+                        backgroundColor: '#059669',
+                        paddingHorizontal: 6,
+                        paddingVertical: 1,
+                        borderRadius: 4,
+                      }}
+                    >
+                      <Text
+                        style={{
+                          color: '#FFFFFF',
+                          fontSize: 9,
+                          fontWeight: 'bold',
+                          letterSpacing: 0.5,
+                        }}
+                      >
+                        OFFICIAL
+                      </Text>
+                    </View>
+                  )}
+                </View>
+                <Text
+                  style={[
+                    styles.docSubtext,
+                    isIssuedPermit && { color: '#059669' },
+                  ]}
+                >
+                  {isIssuedPermit
+                    ? 'OFFICIALLY ISSUED STATUTORY PERMIT · 1.4 MB · PDF'
+                    : `${doc.category.replace('_', ' ')} · ${doc.size} · ${doc.type}`}
+                </Text>
+              </View>
             </View>
 
-            <View style={styles.docActionsRowGroup}>
+            <View style={[styles.docActionsRowGroup, isMobile && { width: '100%' }]}>
               <TouchableOpacity
                 onPress={handlePreview}
                 style={[
                   styles.docPreviewPillBtn,
+                  isMobile && { flex: 1, justifyContent: 'center' },
                   isIssuedPermit && { borderColor: '#A7F3D0', backgroundColor: '#ECFDF5' },
                 ]}
                 activeOpacity={0.8}
@@ -198,6 +204,7 @@ export function DocumentsSection({
                 onPress={handleDownload}
                 style={[
                   styles.docDownloadBtn,
+                  isMobile && { flex: 1, justifyContent: 'center' },
                   isIssuedPermit && { backgroundColor: '#059669', borderColor: '#059669' },
                 ]}
                 activeOpacity={0.8}

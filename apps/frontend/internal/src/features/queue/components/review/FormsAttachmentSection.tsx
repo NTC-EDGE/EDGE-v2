@@ -52,28 +52,30 @@ export function FormsAttachmentSection({
                 style={[
                   styles.formCard,
                   {
+                    flexWrap: "wrap",
+                    gap: 8,
                     borderBottomColor: isDark ? colors.neutral[800] : colors.neutral[100],
                     borderLeftColor: isDark ? colors.brand[500] : colors.brand[700],
                     backgroundColor: isDark ? colors.neutral[800] : COLORS.neutral.white,
                   },
                 ]}
               >
-                <View style={styles.formCardLeft}>
-                  <View style={[styles.formDocIcon, { backgroundColor: isDark ? colors.neutral[800] : '#EFF6FF' }]}>
+                <View style={[styles.formCardLeft, { minWidth: 160 }]}>
+                  <View style={[styles.formDocIcon, { backgroundColor: isDark ? colors.neutral[800] : '#EFF6FF', flexShrink: 0 }]}>
                     <Lucide
                       name="file-text"
                       size={18}
                       color={isDark ? colors.brand[500] : COLORS.brand[700]}
                     />
                   </View>
-                  <View>
+                  <View style={{ flex: 1, minWidth: 0 }}>
                     <Text style={[styles.formDocLabel, { color: isDark ? colors.neutral[500] : colors.neutral[400] }]}>
                       DOCUMENT ATTACHMENT
                     </Text>
                     <Text style={[styles.formDocName, { color: isDark ? colors.neutral[100] : colors.neutral[900] }]}>
                       {form.name}
                     </Text>
-                    <View style={styles.formActions}>
+                    <View style={[styles.formActions, { flexWrap: "wrap" }]}>
                       {form.canView && (
                         <Pressable onPress={() => handleAction(form, "View")}>
                           <Text style={[styles.formActionLink, { color: isDark ? colors.brand[500] : colors.brand[700] }]}>

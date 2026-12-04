@@ -541,7 +541,7 @@ export function EditFormValuesModal({
               { borderBottomColor: isDark ? colors.neutral[800] : colors.neutral[200] },
             ]}
           >
-            <View style={{ flex: 1 }}>
+            <View style={{ flex: 1, minWidth: 0 }}>
               <View style={modalStyles.titleRow}>
                 <Icon name="sliders" size={18} color="#1D4ED8" />
                 <Text
@@ -980,6 +980,7 @@ const modalStyles = StyleSheet.create({
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontSize: 17,
     fontWeight: "700",
+    flexShrink: 1,
   },
   subtitle: {
     fontFamily: TYPOGRAPHY.fonts.primary,
@@ -1050,12 +1051,13 @@ const modalStyles = StyleSheet.create({
   },
   footer: {
     flexDirection: "row",
+    flexWrap: "wrap",
     justifyContent: "flex-end",
     alignItems: "center",
-    paddingHorizontal: 20,
+    paddingHorizontal: 16,
     paddingVertical: 14,
     borderTopWidth: 1,
-    gap: 10,
+    gap: 8,
   },
   btnCancel: {
     paddingHorizontal: 16,

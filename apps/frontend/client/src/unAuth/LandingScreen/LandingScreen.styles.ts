@@ -287,7 +287,9 @@ export const styles = StyleSheet.create({
   },
   mockupHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
+    gap: 8,
     backgroundColor: '#F8FAFC',
     paddingVertical: 12,
     paddingHorizontal: 18,
@@ -361,8 +363,10 @@ export const styles = StyleSheet.create({
   },
   mockupAppHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
+    gap: 8,
     marginBottom: 14,
   },
   mockupAppTitle: {
@@ -761,7 +765,7 @@ export const styles = StyleSheet.create({
     padding: SPACING[24],
     alignItems: 'center',
     justifyContent: 'center',
-    height: 195,
+    minHeight: 195,
   },
   stepCircleBadge: {
     width: 44,

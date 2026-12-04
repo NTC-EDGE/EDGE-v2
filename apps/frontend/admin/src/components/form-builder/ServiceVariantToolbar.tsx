@@ -124,7 +124,7 @@ export function ServiceVariantToolbar({
         </div>
 
         {/* Action Buttons */}
-        <div className="flex items-center gap-2 shrink-0 self-start md:self-center">
+        <div className="flex flex-wrap items-center gap-2 shrink-0 self-start md:self-center">
           {isFiltered && (
             <button
               type="button"
@@ -151,9 +151,9 @@ export function ServiceVariantToolbar({
 
       {/* Search & Filter Controls */}
       <div className="px-4 py-2.5 bg-slate-50/70 dark:bg-slate-950/40 border-b border-slate-100 dark:border-slate-800/60 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
-        <div className="flex items-center gap-2 flex-1 min-w-0">
+        <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
           {/* Search Box */}
-          <div className="relative flex-1 max-w-sm">
+          <div className="relative flex-1 min-w-[180px] max-w-sm">
             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5 pointer-events-none" />
             <input
               type="text"
@@ -175,12 +175,12 @@ export function ServiceVariantToolbar({
 
           {/* Service Dropdown Filter */}
           {distinctServices.length > 1 && (
-            <div className="flex items-center gap-1.5 shrink-0">
-              <Filter className="w-3.5 h-3.5 text-slate-400" />
+            <div className="flex items-center gap-1.5 w-full sm:w-auto min-w-0">
+              <Filter className="w-3.5 h-3.5 text-slate-400 shrink-0" />
               <select
                 value={selectedServiceFilter}
                 onChange={(e) => setSelectedServiceFilter(e.target.value)}
-                className="px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 max-w-[200px] truncate"
+                className="w-full sm:w-auto max-w-full sm:max-w-[200px] min-w-0 px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 truncate"
               >
                 <option value="ALL">All Services ({variants.length})</option>
                 {distinctServices.map((svc) => (
@@ -194,12 +194,12 @@ export function ServiceVariantToolbar({
 
           {/* Application Type Dropdown Filter */}
           {distinctApplicationTypes.length > 1 && (
-            <div className="flex items-center gap-1.5 shrink-0">
-              <SlidersHorizontal className="w-3.5 h-3.5 text-slate-400" />
+            <div className="flex items-center gap-1.5 w-full sm:w-auto min-w-0">
+              <SlidersHorizontal className="w-3.5 h-3.5 text-slate-400 shrink-0" />
               <select
                 value={selectedAppTypeFilter}
                 onChange={(e) => setSelectedAppTypeFilter(e.target.value)}
-                className="px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 max-w-[180px] truncate"
+                className="w-full sm:w-auto max-w-full sm:max-w-[180px] min-w-0 px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 truncate"
               >
                 <option value="ALL">All Application Types</option>
                 {distinctApplicationTypes.map((appType) => (
@@ -307,8 +307,8 @@ export function ServiceVariantToolbar({
 
       {/* Active Variant Live Banner */}
       {isFiltered && (
-        <div className="px-4 py-2 bg-gradient-to-r from-indigo-500/10 via-sky-500/10 to-transparent border-t border-indigo-100 dark:border-indigo-950 flex items-center justify-between text-xs">
-          <div className="flex items-center gap-2 min-w-0">
+        <div className="px-4 py-2 bg-gradient-to-r from-indigo-500/10 via-sky-500/10 to-transparent border-t border-indigo-100 dark:border-indigo-950 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
             <Sparkles className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
             <span className="text-slate-600 dark:text-slate-300 truncate">
               Editor Active Variant: <strong className="text-indigo-700 dark:text-indigo-300 font-bold">{selectedVariant}</strong>
@@ -318,7 +318,7 @@ export function ServiceVariantToolbar({
             </span>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0 ml-3">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             {onRevertVariantToBase && customizedVariantNames.some((cv) => variantNamesMatch(cv, selectedVariant)) && (
               <button
                 type="button"

@@ -29,11 +29,11 @@ export function ClientOrDataView({
   return (
     <View>
       <View style={dataViewStyles.orBanner}>
-        <View>
+        <View style={{ flexShrink: 1 }}>
           <Text style={dataViewStyles.bannerTitle}>OFFICIAL RECEIPT (OR)</Text>
           <Text style={dataViewStyles.bannerSubtitle}>Accountable Form No. 51 (Revised 2006)</Text>
         </View>
-        <View style={dataViewStyles.bannerRight}>
+        <View style={[dataViewStyles.bannerRight, !isDesktop && { alignItems: 'flex-start' }]}>
           <Text style={[dataViewStyles.bannerDocNum, { color: '#34D399' }]}>{displayOrDocNum}</Text>
           <Text style={dataViewStyles.bannerDate}>Date Issued: {paidDateFormatted}</Text>
         </View>
@@ -66,16 +66,39 @@ export function ClientOrDataView({
       </View>
 
       <View style={tableStyles.dataTable}>
-        <View style={[tableStyles.tableHeader, { backgroundColor: '#ECFDF5', borderBottomColor: '#A7F3D0' }]}>
-          <Text style={[tableStyles.thCell, { flex: 3, color: '#065F46' }]}>NATURE OF COLLECTION</Text>
-          <Text style={[tableStyles.thCell, { width: 140, textAlign: 'center', color: '#065F46' }]}>FUND / CODE</Text>
-          <Text style={[tableStyles.thCell, { width: 140, textAlign: 'right', color: '#065F46' }]}>AMOUNT (PHP)</Text>
-        </View>
+        {isDesktop && (
+          <View style={[tableStyles.tableHeader, { backgroundColor: '#ECFDF5', borderBottomColor: '#A7F3D0' }]}>
+            <Text style={[tableStyles.thCell, { flex: 3, color: '#065F46' }]}>NATURE OF COLLECTION</Text>
+            <Text style={[tableStyles.thCell, { width: 140, textAlign: 'center', color: '#065F46' }]}>FUND / CODE</Text>
+            <Text style={[tableStyles.thCell, { width: 140, textAlign: 'right', color: '#065F46' }]}>AMOUNT (PHP)</Text>
+          </View>
+        )}
 
         {lineItems.map((item, idx) => {
           const units = typeof item.noOfUnits === 'number' && item.noOfUnits > 0 ? item.noOfUnits : 1;
           const rate = typeof item.feeRate === 'number' && !isNaN(item.feeRate) ? item.feeRate : (item.amount / units);
           const amount = typeof item.amount === 'number' && !isNaN(item.amount) ? item.amount : rate * units;
+
+          if (!isDesktop) {
+            return (
+              <View key={item.id || idx} style={[tableStyles.mobileItemCard, idx % 2 === 1 && tableStyles.tableRowEven]}>
+                <Text style={tableStyles.tdParticularName}>{item.particular}</Text>
+                <View style={tableStyles.mobileItemMetaRow}>
+                  <Text
+                    style={[
+                      tableStyles.mobileItemMetaText,
+                      { fontFamily: Platform.select({ ios: 'Courier', default: 'monospace' }) },
+                    ]}
+                  >
+                    Code: {item.itemCode || 'NTC-FEE'}
+                  </Text>
+                  <Text style={tableStyles.mobileItemAmountText}>
+                    {formatCurrency(amount).replace('PHP ', '₱')}
+                  </Text>
+                </View>
+              </View>
+            );
+          }
 
           return (
             <View key={item.id || idx} style={[tableStyles.tableRow, idx % 2 === 1 && tableStyles.tableRowEven]}>

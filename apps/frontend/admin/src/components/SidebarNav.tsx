@@ -53,7 +53,7 @@ export function SidebarNav() {
   return (
     <>
       {/* Mobile Top Bar */}
-      <div className="md:hidden flex items-center justify-between px-4 py-3 bg-slate-100 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800">
+      <div className="md:hidden shrink-0 flex items-center justify-between px-4 py-3 bg-slate-100 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800">
         <div className="flex items-center gap-2">
           <Image
             src="/logo.png"
@@ -88,14 +88,62 @@ export function SidebarNav() {
         </button>
       </div>
 
+      {/* Mobile Drawer Backdrop */}
+      {mobileOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-black/40 backdrop-blur-[1px] md:hidden"
+          onClick={() => setMobileOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+
       {/* Sidebar Navigation */}
       <aside
-        className={`w-full md:w-72 bg-slate-50/90 dark:bg-slate-900 border-b md:border-b-0 md:border-r border-slate-200 dark:border-slate-800 flex flex-col flex-shrink-0 transition-colors duration-200 ${
-          mobileOpen ? "block" : "hidden md:flex"
+        className={`bg-slate-50/95 dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex-col flex-shrink-0 transition-colors duration-200 md:flex md:static md:inset-auto md:z-auto md:h-auto md:w-72 md:max-w-none md:shadow-none ${
+          mobileOpen
+            ? "fixed inset-y-0 left-0 z-50 w-72 max-w-[85vw] h-full flex shadow-2xl"
+            : "hidden"
         }`}
       >
-        {/* Sidebar Brand Header (Desktop only - Mobile already has Top Bar) */}
-        <div className="hidden md:flex h-16 items-center justify-between px-5 border-b border-slate-200 dark:border-slate-800">
+        {/* Mobile Drawer Header */}
+        <div className="flex md:hidden h-14 shrink-0 items-center justify-between px-4 border-b border-slate-200 dark:border-slate-800">
+          <div className="flex items-center gap-2 min-w-0">
+            <Image
+              src="/logo.png"
+              alt="NTC Logo"
+              width={110}
+              height={30}
+              className="block dark:hidden h-6 w-auto object-contain"
+              priority
+            />
+            <Image
+              src="/footer-logo.png"
+              alt="NTC Logo"
+              width={110}
+              height={30}
+              className="hidden dark:block h-6 w-auto object-contain"
+              priority
+            />
+            <span className={`text-[10px] font-bold uppercase tracking-widest px-1.5 py-0.5 rounded shrink-0 ${
+              isSuperAdmin
+                ? "text-amber-500 dark:text-amber-400 bg-amber-500/10 border border-amber-500/30"
+                : "text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border border-emerald-500/20"
+            }`}>
+              {isSuperAdmin ? "SuperAdmin" : "Admin"}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setMobileOpen(false)}
+            className="p-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800 shrink-0"
+            aria-label="Close navigation menu"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        {/* Sidebar Brand Header (Desktop only - Mobile uses Top Bar & Drawer Header) */}
+        <div className="hidden md:flex h-16 shrink-0 items-center justify-between px-5 border-b border-slate-200 dark:border-slate-800">
           <div className="flex items-center gap-2.5">
             <Image
               src="/logo.png"
@@ -406,7 +454,7 @@ export function SidebarNav() {
         </nav>
 
         {/* Sidebar Footer */}
-        <div className="p-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-100/60 dark:bg-slate-900/60">
+        <div className="shrink-0 p-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-100/60 dark:bg-slate-900/60">
           <div className="flex items-center gap-3 overflow-hidden">
             <UserButton />
             <div className="text-left overflow-hidden">

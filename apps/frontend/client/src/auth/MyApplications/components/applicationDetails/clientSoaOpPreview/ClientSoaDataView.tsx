@@ -76,12 +76,12 @@ export function ClientSoaDataView({
   return (
     <View>
       <View style={dataViewStyles.soaBanner}>
-        <View>
+        <View style={{ flexShrink: 1 }}>
           <Text style={dataViewStyles.bannerTitle}>STATEMENT OF ACCOUNT (SOA)</Text>
           <Text style={dataViewStyles.bannerSubtitle}>Official Regulatory Fee Assessment &amp; Schedule</Text>
         </View>
-        <View style={dataViewStyles.bannerRight}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+        <View style={[dataViewStyles.bannerRight, !isDesktop && { alignItems: 'flex-start' }]}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, justifyContent: isDesktop ? 'flex-end' : 'flex-start', flexWrap: 'wrap' }}>
             <Text style={dataViewStyles.bannerDocNum}>{soaNum}</Text>
             <View
               style={{
@@ -162,19 +162,38 @@ export function ClientSoaDataView({
       </View>
 
       <View style={tableStyles.dataTable}>
-        <View style={tableStyles.tableHeader}>
-          <Text style={[tableStyles.thCell, { flex: 3 }]}>PARTICULARS / NATURE OF COLLECTION</Text>
-          <Text style={[tableStyles.thCell, { width: 50, textAlign: 'center' }]}>QTY</Text>
-          <Text style={[tableStyles.thCell, { width: 60, textAlign: 'center' }]}>YRS</Text>
-          <Text style={[tableStyles.thCell, { width: 100, textAlign: 'right' }]}>RATE (PHP)</Text>
-          <Text style={[tableStyles.thCell, { width: 110, textAlign: 'right' }]}>AMOUNT (PHP)</Text>
-        </View>
+        {isDesktop && (
+          <View style={tableStyles.tableHeader}>
+            <Text style={[tableStyles.thCell, { flex: 3 }]}>PARTICULARS / NATURE OF COLLECTION</Text>
+            <Text style={[tableStyles.thCell, { width: 50, textAlign: 'center' }]}>QTY</Text>
+            <Text style={[tableStyles.thCell, { width: 60, textAlign: 'center' }]}>YRS</Text>
+            <Text style={[tableStyles.thCell, { width: 100, textAlign: 'right' }]}>RATE (PHP)</Text>
+            <Text style={[tableStyles.thCell, { width: 110, textAlign: 'right' }]}>AMOUNT (PHP)</Text>
+          </View>
+        )}
 
         {lineItems.map((item, idx) => {
           const units = typeof item.noOfUnits === 'number' && item.noOfUnits > 0 ? item.noOfUnits : 1;
           const validity = typeof item.validityYears === 'number' && item.validityYears > 0 ? item.validityYears : 1;
           const rate = typeof item.feeRate === 'number' && !isNaN(item.feeRate) ? item.feeRate : (item.amount / units);
           const amount = typeof item.amount === 'number' && !isNaN(item.amount) ? item.amount : rate * units;
+
+          if (!isDesktop) {
+            return (
+              <View key={item.id || idx} style={[tableStyles.mobileItemCard, idx % 2 === 1 && tableStyles.tableRowEven]}>
+                <Text style={tableStyles.tdParticularName}>{item.particular}</Text>
+                <Text style={tableStyles.tdParticularSub}>Code: {item.itemCode || 'NTC-FEE'}</Text>
+                <View style={tableStyles.mobileItemMetaRow}>
+                  <Text style={tableStyles.mobileItemMetaText}>
+                    Qty: {units} • {validity} yr(s) • Rate: {formatCurrency(rate).replace('PHP ', '₱')}
+                  </Text>
+                  <Text style={tableStyles.mobileItemAmountText}>
+                    {formatCurrency(amount).replace('PHP ', '₱')}
+                  </Text>
+                </View>
+              </View>
+            );
+          }
 
           return (
             <View key={item.id || idx} style={[tableStyles.tableRow, idx % 2 === 1 && tableStyles.tableRowEven]}>
@@ -249,7 +268,7 @@ export function ClientSoaDataView({
           </View>
         )}
 
-        <View style={[signatoryStyles.signatoriesRow, { flexDirection: 'row', gap: 16, marginTop: 0 }]}>
+        <View style={[signatoryStyles.signatoriesRow, { flexDirection: isDesktop ? 'row' : 'column', gap: 16, marginTop: 0 }]}>
           <View style={signatoryStyles.sigBlock}>
             <Text style={signatoryStyles.sigName}>{app.soa?.preparedByName || app.evaluatingOfficer || (app.office ? `EVALUATOR, ${app.office}` : 'EVALUATOR')}</Text>
             <Text style={signatoryStyles.sigRole}>{app.soa?.preparedByTitle || 'Assessed & Prepared By'}</Text>

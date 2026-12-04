@@ -192,7 +192,7 @@ export function CategoryGrid({
       {/* NTC e-Services Citizen Welcome Hero Banner */}
       <View style={styles.greetingBanner}>
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 16 }}>
-          <View style={{ flex: 1, minWidth: 260 }}>
+          <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={styles.greetingText}>
               {greeting}, <Text style={styles.greetingName}>{displayName}!</Text>
             </Text>
@@ -251,22 +251,6 @@ export function CategoryGrid({
                   isActive && styles.categoryCardActive,
                 ]}
               >
-                {categoryDraftsCount > 0 && (
-                  <TouchableOpacity
-                    onPress={(e) => {
-                      e.stopPropagation?.();
-                      onViewDrafts(backendCat?.id || category.id);
-                    }}
-                    activeOpacity={0.7}
-                    style={styles.categoryDraftBadge}
-                  >
-                    <Icon name="file-text" size={11} color="#1D4ED8" />
-                    <Text style={styles.categoryDraftBadgeText}>
-                      {categoryDraftsCount} {categoryDraftsCount === 1 ? "Draft" : "Drafts"}
-                    </Text>
-                  </TouchableOpacity>
-                )}
-
                 {CATEGORY_IMAGES[staticId] !== undefined ? (
                   <Image
                     source={CATEGORY_IMAGES[staticId]}
@@ -292,6 +276,22 @@ export function CategoryGrid({
                     </Text>
                   );
                 })()}
+
+                {categoryDraftsCount > 0 && (
+                  <TouchableOpacity
+                    onPress={(e) => {
+                      e.stopPropagation?.();
+                      onViewDrafts(backendCat?.id || category.id);
+                    }}
+                    activeOpacity={0.7}
+                    style={styles.categoryDraftBadge}
+                  >
+                    <Icon name="file-text" size={11} color="#1D4ED8" />
+                    <Text style={styles.categoryDraftBadgeText}>
+                      {categoryDraftsCount} {categoryDraftsCount === 1 ? "Draft" : "Drafts"}
+                    </Text>
+                  </TouchableOpacity>
+                )}
               </TouchableOpacity>
             );
           })}

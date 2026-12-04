@@ -69,7 +69,7 @@ export function AssignMemberModal({
             </div>
           )}
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-1.5">
               <label className="text-xs font-semibold text-slate-300">Target Tenant *</label>
               <select
@@ -103,7 +103,7 @@ export function AssignMemberModal({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-1.5">
               <label className="text-xs font-semibold text-slate-300">Assigned Role *</label>
               <select
@@ -137,7 +137,7 @@ export function AssignMemberModal({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-1.5">
               <label className="text-xs font-semibold text-slate-300">Division *</label>
               <input
@@ -163,7 +163,7 @@ export function AssignMemberModal({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-1.5">
               <label className="text-xs font-semibold text-slate-300">Job Title</label>
               <input
@@ -187,7 +187,7 @@ export function AssignMemberModal({
             </div>
           </div>
 
-          <DialogFooter className="pt-4 border-t border-slate-800 flex gap-2">
+          <DialogFooter className="pt-4 border-t border-slate-800">
             <Button
               type="button"
               variant="outline"

@@ -139,7 +139,7 @@ export function SupportTicketsPanel({
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="px-3 py-2 text-xs rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white"
+            className="w-full sm:w-auto max-w-full min-w-0 px-3 py-2 text-xs rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white"
           >
             <option value="ALL">All Statuses</option>
             {STATUS_OPTIONS.map((st) => (
@@ -152,7 +152,7 @@ export function SupportTicketsPanel({
           <select
             value={priorityFilter}
             onChange={(e) => setPriorityFilter(e.target.value)}
-            className="px-3 py-2 text-xs rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white"
+            className="w-full sm:w-auto max-w-full min-w-0 px-3 py-2 text-xs rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white"
           >
             <option value="ALL">All Priorities</option>
             <option value="Urgent">Urgent</option>
@@ -317,7 +317,7 @@ export function SupportTicketsPanel({
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
                         {ticket.status === "Resolved" || ticket.status === "Closed" ? (
                           <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />

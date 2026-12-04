@@ -2070,7 +2070,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: SPACING[12],
     flex: 1,
-    minWidth: 260,
+    minWidth: 180,
   },
   bannerIconWrapper: {
     width: 40,
@@ -2081,6 +2081,7 @@ const styles = StyleSheet.create({
   },
   bannerTextWrapper: {
     flex: 1,
+    minWidth: 0,
   },
   bannerTitle: {
     fontSize: TYPOGRAPHY.sizes.body,
@@ -2115,25 +2116,30 @@ const styles = StyleSheet.create({
   },
   card: {
     flex: 1,
-    minWidth: 280,
+    minWidth: 220,
     borderRadius: RADIUS.card,
     padding: SPACING[16],
     borderWidth: 1,
     gap: SPACING[12],
   },
   cardMobile: {
+    flex: 0,
     width: '100%',
+    minWidth: 0,
   },
   cardHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: SPACING[8],
   },
   cardTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: SPACING[10],
     flex: 1,
+    minWidth: 160,
   },
   cardIconBox: {
     width: 36,
@@ -2144,6 +2150,7 @@ const styles = StyleSheet.create({
   },
   cardHeaderTitles: {
     flex: 1,
+    minWidth: 0,
   },
   cardCategoryText: {
     fontSize: TYPOGRAPHY.sizes.body,
@@ -2164,6 +2171,7 @@ const styles = StyleSheet.create({
   },
   codesRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: SPACING[8],
   },
@@ -2182,6 +2190,7 @@ const styles = StyleSheet.create({
   },
   commissionerRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 6,
   },
@@ -2198,6 +2207,7 @@ const styles = StyleSheet.create({
   },
   routingRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: SPACING[6],
     paddingHorizontal: SPACING[10],
@@ -2209,6 +2219,7 @@ const styles = StyleSheet.create({
   routingText: {
     fontSize: TYPOGRAPHY.sizes.caption,
     fontFamily: TYPOGRAPHY.fonts.primary,
+    flexShrink: 1,
   },
   supportTitle: {
     fontFamily: TYPOGRAPHY.fonts.primary,
@@ -2218,12 +2229,14 @@ const styles = StyleSheet.create({
   },
   supportLine: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 6,
   },
   supportValue: {
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontSize: TYPOGRAPHY.sizes.caption,
+    flexShrink: 1,
   },
   cardFooter: {
     flexDirection: 'row',
@@ -2260,8 +2273,10 @@ const styles = StyleSheet.create({
   // Section Header
   sectionHeaderRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: SPACING[10],
     marginTop: SPACING[12],
   },
   sectionHeaderMobile: {
@@ -2312,6 +2327,7 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   statCardMobile: {
+    flex: 0,
     width: '100%',
   },
   statNumber: {
@@ -2352,6 +2368,7 @@ const styles = StyleSheet.create({
   },
   branchFilterGroup: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: SPACING[6],
   },
   filterPillBtn: {
@@ -2389,8 +2406,10 @@ const styles = StyleSheet.create({
   },
   branchCardRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: SPACING[8],
     padding: SPACING[12],
     borderRadius: RADIUS.card,
     borderWidth: 1,
@@ -2400,6 +2419,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: SPACING[12],
     flex: 1,
+    minWidth: 180,
   },
   branchPinBox: {
     width: 36,
@@ -2411,16 +2431,19 @@ const styles = StyleSheet.create({
   branchInfo: {
     gap: 2,
     flex: 1,
+    minWidth: 0,
   },
   branchTitleLine: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
-    gap: SPACING[8],
+    gap: SPACING[6],
   },
   branchName: {
     fontSize: TYPOGRAPHY.sizes.body,
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontWeight: TYPOGRAPHY.weights.bold,
+    flexShrink: 1,
   },
   branchDetailsRow: {
     flexDirection: 'row',

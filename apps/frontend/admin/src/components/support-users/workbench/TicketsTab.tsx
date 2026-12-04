@@ -37,7 +37,7 @@ export function TicketsTab({
           <div className="space-y-2">
             {diagnosticData.supportTickets.map((tkt) => (
               <div key={tkt.id} className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2">
-                <div className="flex items-center justify-between gap-4">
+                <div className="flex flex-wrap items-start justify-between gap-2 sm:gap-4">
                   <div>
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-mono text-xs text-purple-600 dark:text-purple-300 font-bold">{tkt.ticketNumber}</span>
@@ -92,18 +92,18 @@ export function TicketsTab({
             onChange={(e) => onNewNoteTextChange(e.target.value)}
             className="w-full p-3 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-lg text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500"
           />
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3">
             <input
               type="text"
               placeholder="Action Taken Tag (e.g., Unlocked password, Revoked tokens)"
               value={actionTag}
               onChange={(e) => onActionTagChange(e.target.value)}
-              className="px-3 py-1.5 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-lg text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500 flex-1 max-w-sm"
+              className="px-3 py-1.5 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-lg text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500 w-full sm:flex-1 sm:max-w-sm"
             />
             <Button
               type="submit"
               disabled={actionLoading || !newNoteText.trim()}
-              className="bg-cyan-600 hover:bg-cyan-500 text-white font-semibold text-xs px-4 py-1.5 rounded-lg flex items-center gap-1.5"
+              className="bg-cyan-600 hover:bg-cyan-500 text-white font-semibold text-xs px-4 py-1.5 rounded-lg flex items-center justify-center gap-1.5 w-full sm:w-auto shrink-0"
             >
               {actionLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
               <span>Log Note</span>
@@ -115,7 +115,7 @@ export function TicketsTab({
         <div className="space-y-2.5">
           {diagnosticData.diagnosticNotes.map((note) => (
             <div key={note.id} className="p-3.5 rounded-xl bg-slate-100/80 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800/80 space-y-1.5">
-              <div className="flex items-center justify-between text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
                 <span className="font-semibold text-cyan-700 dark:text-cyan-300">{note.authorName} ({note.authorRole})</span>
                 <span className="text-[10px] text-slate-500">{new Date(note.createdAt).toLocaleString()}</span>
               </div>

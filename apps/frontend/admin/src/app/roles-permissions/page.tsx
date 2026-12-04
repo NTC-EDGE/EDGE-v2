@@ -115,7 +115,7 @@ function RoleFormDialog({
         className="absolute inset-0 bg-black/60 backdrop-blur-sm"
         onClick={onClose}
       />
-      <div className="relative bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl w-full max-w-md mx-4 p-6 animate-in fade-in zoom-in-95 duration-200 text-slate-900 dark:text-white">
+      <div className="relative bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl w-full max-w-md max-h-[90vh] overflow-y-auto mx-4 p-4 sm:p-6 animate-in fade-in zoom-in-95 duration-200 text-slate-900 dark:text-white">
         <div className="flex items-center justify-between mb-6">
           <div className="flex items-center gap-2.5">
             <div className="p-1.5 rounded-lg bg-purple-500/10 border border-purple-500/20">
@@ -660,8 +660,8 @@ export default function RolesPermissionsPage() {
                               </p>
                             )}
                         </div>
-                        {/* Hover actions */}
-                        <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+                        {/* Touch-visible on mobile/tablet, hover-reveal on desktop */}
+                        <div className="flex items-center gap-0.5 opacity-100 lg:opacity-0 lg:group-hover:opacity-100 transition-opacity shrink-0">
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
@@ -701,7 +701,7 @@ export default function RolesPermissionsPage() {
           </div>
 
           {/* ─── Right: Permissions panel ───────────────────────────────── */}
-          <div className="flex-1 min-w-0">
+          <div className="w-full flex-1 min-w-0">
             {selectedRole === null ? (
               /* Empty state */
               <div className="h-[500px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl flex flex-col items-center justify-center text-center p-8 shadow-sm">

@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, TextInput, TouchableOpacity } from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, useWindowDimensions } from 'react-native';
 import { Icon, DatePickerInput } from '@edge/ui';
 import {
   ModeOfPayment,
@@ -43,6 +43,9 @@ export function SingleModeDetails({
   setCheckProofFile,
   onPreviewCheckProof,
 }: SingleModeDetailsProps) {
+  const { width } = useWindowDimensions();
+  const isCompact = width < 520;
+
   if (selectedMode === 'Combination') {
     return null;
   }
@@ -61,8 +64,8 @@ export function SingleModeDetails({
   if (selectedMode === 'Check') {
     return (
       <View style={styles.checkCardSection}>
-        <View style={styles.inlineCheckRow}>
-          <View style={[styles.inputGroup, { flex: 1 }]}>
+        <View style={[styles.inlineCheckRow, isCompact && { flexDirection: 'column' }]}>
+          <View style={[styles.inputGroup, !isCompact && { flex: 1 }]}>
             <Text style={styles.inputLabel}>
               Check Number <Text style={styles.requiredStar}>*</Text>
             </Text>
@@ -74,7 +77,7 @@ export function SingleModeDetails({
               placeholderTextColor="#94A3B8"
             />
           </View>
-          <View style={[styles.inputGroup, { flex: 1 }]}>
+          <View style={[styles.inputGroup, !isCompact && { flex: 1 }]}>
             <Text style={styles.inputLabel}>
               Drawee Bank <Text style={styles.requiredStar}>*</Text>
             </Text>

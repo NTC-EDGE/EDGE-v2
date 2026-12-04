@@ -190,7 +190,7 @@ function ConfigSliderSwitch({
     : disabledLabel;
 
   return (
-    <div className="flex items-center gap-3 shrink-0">
+    <div className="flex flex-wrap items-center gap-2 sm:gap-3 shrink-0">
       {/* Live Color Status Pill (Green vs Orange/Red) */}
       <div
         className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-bold border transition-all duration-200 ${badgeClasses}`}
@@ -505,9 +505,9 @@ export default function SystemConfigPage() {
   };
 
   return (
-    <div className="w-full p-6 md:p-8 pb-28 space-y-6 transition-colors duration-200">
+    <div className="w-full pb-28 space-y-6 transition-colors duration-200">
       {/* ── 1. Page Header ─────────────────────────────────────────────────── */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5 bg-gradient-to-br from-white via-white to-indigo-50/40 dark:from-slate-900 dark:via-slate-900 dark:to-indigo-950/30 p-6 md:p-7 rounded-2xl border border-slate-200/90 dark:border-slate-800 backdrop-blur-md shadow-sm">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 sm:gap-5 bg-gradient-to-br from-white via-white to-indigo-50/40 dark:from-slate-900 dark:via-slate-900 dark:to-indigo-950/30 p-4 sm:p-6 md:p-7 rounded-2xl border border-slate-200/90 dark:border-slate-800 backdrop-blur-md shadow-sm">
         <div className="flex items-start sm:items-center gap-4">
           <div className="p-3.5 bg-gradient-to-br from-indigo-600 to-indigo-500 text-white rounded-2xl shadow-lg shadow-indigo-600/25 shrink-0">
             <Sliders className="h-7 w-7" />
@@ -536,7 +536,7 @@ export default function SystemConfigPage() {
         </div>
 
         {/* Save Changes & Discard Buttons — Only visible when changes are made */}
-        <div className="flex items-center gap-3 self-end lg:self-center">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3 self-end lg:self-center">
           {hasUnsavedChanges ? (
             <>
               <button
@@ -812,7 +812,7 @@ export default function SystemConfigPage() {
       )}
 
       {!error && (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 md:p-8 space-y-6 shadow-sm">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-6 md:p-8 space-y-6 shadow-sm">
           {/* ── TAB 1: GENERAL ─────────────────────────────────────────────── */}
           {activeTab === "General" && (
             <div className="space-y-6 w-full">
@@ -1391,7 +1391,7 @@ export default function SystemConfigPage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 self-end sm:self-center shrink-0">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 self-end sm:self-center shrink-0">
             <button
               type="button"
               onClick={handleDiscardAllChanges}
@@ -1432,15 +1432,15 @@ export default function SystemConfigPage() {
           onClick={() => !isSaving && setPendingNavigation(null)}
         >
           <div
-            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl animate-in zoom-in-95 duration-200"
+            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto shadow-2xl animate-in zoom-in-95 duration-200"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="p-6">
-              <div className="flex items-start gap-4">
+            <div className="p-4 sm:p-6">
+              <div className="flex items-start gap-3 sm:gap-4">
                 <div className="p-3 rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 shrink-0">
                   <AlertTriangle className="h-6 w-6" />
                 </div>
-                <div className="flex-1">
+                <div className="flex-1 min-w-0">
                   <h3 className="text-lg font-bold text-slate-900 dark:text-white">
                     Unsaved Configuration Changes
                   </h3>
@@ -1452,11 +1452,11 @@ export default function SystemConfigPage() {
                   {/* List of modified settings */}
                   <div className="mt-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 max-h-36 overflow-y-auto space-y-1.5">
                     {dirtyKeys.map((k) => (
-                      <div key={k} className="flex items-center justify-between text-xs gap-2">
-                        <span className="font-semibold text-slate-700 dark:text-slate-300">
+                      <div key={k} className="flex flex-wrap items-center justify-between text-xs gap-1 sm:gap-2">
+                        <span className="font-semibold text-slate-700 dark:text-slate-300 break-words">
                           {CONFIG_LABELS[k] ?? k}
                         </span>
-                        <span className="font-mono text-[11px] text-amber-600 dark:text-amber-400">
+                        <span className="font-mono text-[11px] text-amber-600 dark:text-amber-400 break-all">
                           {k === "SMTP_PASSWORD"
                             ? "Updated"
                             : `${savedConfigsState[k] || "(empty)"} → ${configsState[k] || "(empty)"}`}

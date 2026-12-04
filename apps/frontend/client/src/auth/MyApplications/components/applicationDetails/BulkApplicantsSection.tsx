@@ -293,7 +293,7 @@ export function BulkApplicantsSection({
         </View>
 
         {/* Right Column: Full Unified Application Preview Summary */}
-        <View style={styles.bulkRightContent}>
+        <View style={[styles.bulkRightContent, !isDesktop && { width: '100%', flex: undefined }]}>
           {activeApplicant ? (() => {
             const activeDetails = (activeApplicant.details || activeApplicant) as RawApplicantDetails;
             const findSelectedField = (predicate: (l: string, id: string) => boolean) =>

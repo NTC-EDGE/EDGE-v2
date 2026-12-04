@@ -134,7 +134,7 @@ export function TransactionsTab({ currentTenant }: TransactionsTabProps) {
                 <p className="text-xs text-slate-600 dark:text-slate-400 truncate">{tx.serviceType}</p>
               </div>
 
-              <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-200/80 dark:border-slate-800/60">
+              <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 sm:gap-3 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-200/80 dark:border-slate-800/60">
                 <span className="text-sm font-extrabold text-slate-900 dark:text-white font-mono">
                   ₱{(tx.amount ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                 </span>

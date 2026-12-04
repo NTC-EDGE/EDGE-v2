@@ -44,6 +44,7 @@ export function PendingPaymentDetailsModal({
   const { colors } = useTheme();
   const { width } = useWindowDimensions();
   const isMobile = width < 768;
+  const isCompactParticulars = width < 520;
 
   const [activeTab, setActiveTab] = useState<DetailsTab>('overview');
   const [previewProofDoc, setPreviewProofDoc] = useState<DocumentPreviewFile | null>(null);
@@ -155,7 +156,7 @@ export function PendingPaymentDetailsModal({
               <View style={[styles.headerIconBox, { backgroundColor: colors.brand.indigoLight }]}>
                 <Lucide name="file-text" size={22} color={colors.brand.primary} />
               </View>
-              <View style={{ flex: 1 }}>
+              <View style={{ flex: 1, minWidth: 0 }}>
                 <View style={styles.headerTitleRow}>
                   <Text style={[styles.modalTitle, { color: colors.text }]}>Application Details</Text>
                   <View style={[styles.statusBadge, { backgroundColor: '#DCFCE7', borderColor: '#86EFAC' }]}>
@@ -184,7 +185,12 @@ export function PendingPaymentDetailsModal({
           </View>
 
           {/* Sub-Navigation Tabs */}
-          <View style={[styles.tabBar, { borderBottomColor: colors.border, backgroundColor: colors.neutral[50] }]}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={[styles.tabBarScroll, { borderBottomColor: colors.border, backgroundColor: colors.neutral[50] }]}
+            contentContainerStyle={styles.tabBar}
+          >
             <TouchableOpacity
               onPress={() => setActiveTab('overview')}
               style={[
@@ -276,7 +282,7 @@ export function PendingPaymentDetailsModal({
                 Audit Timeline
               </Text>
             </TouchableOpacity>
-          </View>
+          </ScrollView>
 
           {/* Modal Body */}
           <ScrollView style={styles.modalBody} showsVerticalScrollIndicator={false}>
@@ -530,52 +536,101 @@ export function PendingPaymentDetailsModal({
                     </View>
                   </View>
 
-                  <View style={styles.particularsTable}>
-                    <View style={[styles.tableHeader, { backgroundColor: colors.neutral[100], borderColor: colors.border }]}>
-                      <Text style={[styles.thCode, { color: colors.textMuted }]}>FEE CODE</Text>
-                      <Text style={[styles.thDesc, { color: colors.textMuted }]}>DESCRIPTION</Text>
-                      <Text style={[styles.thAmt, { color: colors.textMuted }]}>AMOUNT (₱)</Text>
-                    </View>
+                  {isCompactParticulars ? (
+                    payment.lineItems && payment.lineItems.length > 0 ? (
+                      <View style={{ gap: 8 }}>
+                        {payment.lineItems.map((item, idx) => {
+                          const upperCode = (item.feeCode || '').toUpperCase();
+                          const isDst = upperCode === 'DST' || (item.description || '').toUpperCase().includes('DOCUMENTARY STAMP');
+                          const isSurcharge = upperCode === 'SUR' || upperCode.includes('SUR') || (item.description || '').toUpperCase().includes('SURCHARGE');
+                          const rowAccent = isSurcharge
+                            ? '#DC2626'
+                            : isDst
+                              ? '#059669'
+                              : colors.brand.primary;
 
-                    {payment.lineItems && payment.lineItems.length > 0 ? (
-                      payment.lineItems.map((item, idx) => {
-                        const upperCode = (item.feeCode || '').toUpperCase();
-                        const isDst = upperCode === 'DST' || (item.description || '').toUpperCase().includes('DOCUMENTARY STAMP');
-                        const isSurcharge = upperCode === 'SUR' || upperCode.includes('SUR') || (item.description || '').toUpperCase().includes('SURCHARGE');
-                        const rowAccent = isSurcharge
-                          ? '#DC2626'
-                          : isDst
-                            ? '#059669'
-                            : colors.brand.primary;
-
-                        return (
-                          <View
-                            key={idx}
-                            style={[
-                              styles.tableRow,
-                              {
-                                borderBottomColor: colors.border,
-                                borderLeftWidth: 4,
-                                borderLeftColor: rowAccent,
-                              },
-                            ]}
-                          >
-                            <Text style={[styles.tdCode, { color: rowAccent }]}>{item.feeCode}</Text>
-                            <Text style={[styles.tdDesc, { color: colors.text, fontWeight: '600' }]}>{item.description}</Text>
-                            <Text style={[styles.tdAmt, { color: '#065F46', fontWeight: '800' }]}>
-                              ₱{(item.amount ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                            </Text>
-                          </View>
-                        );
-                      })
+                          return (
+                            <View
+                              key={idx}
+                              style={[
+                                styles.particularMobileCard,
+                                {
+                                  borderColor: colors.border,
+                                  borderLeftColor: rowAccent,
+                                  backgroundColor: colors.neutral[50],
+                                },
+                              ]}
+                            >
+                              <View style={styles.particularMobileTop}>
+                                <Text style={[styles.tdCode, { width: undefined, color: rowAccent }]}>
+                                  {item.feeCode || 'FEE'}
+                                </Text>
+                                <Text style={[styles.tdAmt, { width: undefined, color: '#065F46', fontWeight: '800' }]}>
+                                  ₱{(item.amount ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                </Text>
+                              </View>
+                              <Text style={[styles.tdDesc, { flex: undefined, color: colors.text, fontWeight: '600' }]}>
+                                {item.description}
+                              </Text>
+                            </View>
+                          );
+                        })}
+                      </View>
                     ) : (
                       <View style={styles.emptyTableBox}>
                         <Text style={[styles.emptyTableText, { color: colors.textMuted }]}>
                           No statutory fee line items recorded for this OP.
                         </Text>
                       </View>
-                    )}
-                  </View>
+                    )
+                  ) : (
+                    <View style={styles.particularsTable}>
+                      <View style={[styles.tableHeader, { backgroundColor: colors.neutral[100], borderColor: colors.border }]}>
+                        <Text style={[styles.thCode, { color: colors.textMuted }]}>FEE CODE</Text>
+                        <Text style={[styles.thDesc, { color: colors.textMuted }]}>DESCRIPTION</Text>
+                        <Text style={[styles.thAmt, { color: colors.textMuted }]}>AMOUNT (₱)</Text>
+                      </View>
+
+                      {payment.lineItems && payment.lineItems.length > 0 ? (
+                        payment.lineItems.map((item, idx) => {
+                          const upperCode = (item.feeCode || '').toUpperCase();
+                          const isDst = upperCode === 'DST' || (item.description || '').toUpperCase().includes('DOCUMENTARY STAMP');
+                          const isSurcharge = upperCode === 'SUR' || upperCode.includes('SUR') || (item.description || '').toUpperCase().includes('SURCHARGE');
+                          const rowAccent = isSurcharge
+                            ? '#DC2626'
+                            : isDst
+                              ? '#059669'
+                              : colors.brand.primary;
+
+                          return (
+                            <View
+                              key={idx}
+                              style={[
+                                styles.tableRow,
+                                {
+                                  borderBottomColor: colors.border,
+                                  borderLeftWidth: 4,
+                                  borderLeftColor: rowAccent,
+                                },
+                              ]}
+                            >
+                              <Text style={[styles.tdCode, { color: rowAccent }]}>{item.feeCode}</Text>
+                              <Text style={[styles.tdDesc, { color: colors.text, fontWeight: '600' }]}>{item.description}</Text>
+                              <Text style={[styles.tdAmt, { color: '#065F46', fontWeight: '800' }]}>
+                                ₱{(item.amount ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                              </Text>
+                            </View>
+                          );
+                        })
+                      ) : (
+                        <View style={styles.emptyTableBox}>
+                          <Text style={[styles.emptyTableText, { color: colors.textMuted }]}>
+                            No statutory fee line items recorded for this OP.
+                          </Text>
+                        </View>
+                      )}
+                    </View>
+                  )}
                 </View>
 
                 {/* Client Preferred Payment & Uploaded Proof */}
@@ -934,6 +989,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 12,
     flex: 1,
+    minWidth: 0,
   },
   headerIconBox: {
     width: 42,
@@ -982,9 +1038,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginLeft: 12,
   },
+  tabBarScroll: {
+    flexGrow: 0,
+    flexShrink: 0,
+    borderBottomWidth: 1,
+  },
   tabBar: {
     flexDirection: 'row',
-    borderBottomWidth: 1,
     paddingHorizontal: 12,
   },
   tabBtn: {
@@ -995,6 +1055,7 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderBottomWidth: 2,
     borderBottomColor: 'transparent',
+    flexShrink: 0,
   },
   tabBtnText: {
     fontSize: 12,
@@ -1130,6 +1191,19 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     borderWidth: 1,
     borderColor: '#E5E7EB',
+  },
+  particularMobileCard: {
+    borderRadius: 8,
+    borderWidth: 1,
+    borderLeftWidth: 4,
+    padding: 10,
+    gap: 4,
+  },
+  particularMobileTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
   },
   tableHeader: {
     flexDirection: 'row',
@@ -1324,8 +1398,9 @@ const styles = StyleSheet.create({
   },
   footerRight: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
-    gap: 10,
+    gap: 8,
   },
   endorseActionBtn: {
     flexDirection: 'row',

@@ -5,6 +5,7 @@ import {
   TouchableOpacity,
   ScrollView,
   Alert,
+  useWindowDimensions,
 } from "react-native";
 import { Icon, COLORS, TYPOGRAPHY } from "@edge/ui";
 import { NTCService } from "../../data/servicesData";
@@ -108,6 +109,8 @@ export function GeneralBulkApplicationFlow({
   onFilingIntentChange,
   triggerBulkSubmit = 0,
 }: GeneralBulkApplicationFlowProps) {
+  const { width } = useWindowDimensions();
+  const isMobile = width < 640;
   const [subView, setSubView] = useState<BulkSubView>("FILING_DETAILS");
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const prevTrigger = React.useRef(triggerOpenApplicant);
@@ -689,13 +692,13 @@ export function GeneralBulkApplicationFlow({
     <View style={{ flex: 1, backgroundColor: COLORS.bg }}>
       <ScrollView
         style={{ flex: 1 }}
-        contentContainerStyle={{ padding: 24, paddingBottom: 40 }}
+        contentContainerStyle={{ padding: isMobile ? 12 : 24, paddingBottom: 40 }}
         showsVerticalScrollIndicator={true}
       >
         {/* Page Header */}
-        <View style={{ marginBottom: 16, flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start" }}>
-          <View style={{ flex: 1, paddingRight: 12 }}>
-            <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 20, fontWeight: "700", color: "#0F172A", marginBottom: 4 }}>
+        <View style={{ marginBottom: 16, flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", alignItems: "flex-start", gap: 10 }}>
+          <View style={{ flex: 1, minWidth: 180, paddingRight: isMobile ? 0 : 12 }}>
+            <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: isMobile ? 18 : 20, fontWeight: "700", color: "#0F172A", marginBottom: 4 }}>
               {service.title}
             </Text>
             <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 13, color: "#64748B" }}>
@@ -731,16 +734,18 @@ export function GeneralBulkApplicationFlow({
           style={{
             backgroundColor: "#EFF6FF",
             borderRadius: 12,
-            padding: 14,
+            padding: isMobile ? 12 : 14,
             marginBottom: 20,
             borderWidth: 1,
             borderColor: "#93C5FD",
             flexDirection: "row",
+            flexWrap: "wrap",
             alignItems: "center",
             justifyContent: "space-between",
+            gap: 10,
           }}
         >
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1, minWidth: 180 }}>
             <View style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: "#1D4ED8", justifyContent: "center", alignItems: "center" }}>
               <Icon
                 name={subView === "FILING_DETAILS" ? "users" : subView === "DOCUMENT_UPLOAD" ? "paperclip" : "check-circle"}
@@ -748,7 +753,7 @@ export function GeneralBulkApplicationFlow({
                 color="#FFFFFF"
               />
             </View>
-            <View style={{ flex: 1 }}>
+            <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, fontWeight: "700", color: "#1E40AF" }}>
                 BULK APPLICANT {currentApplicantIndex + 1} OF {applicants.length}
               </Text>
@@ -837,8 +842,8 @@ export function GeneralBulkApplicationFlow({
           backgroundColor: "#FFFFFF",
           borderTopWidth: 1,
           borderTopColor: "#E2E8F0",
-          paddingVertical: 12,
-          paddingHorizontal: 20,
+          paddingVertical: isMobile ? 10 : 12,
+          paddingHorizontal: isMobile ? 12 : 20,
           shadowColor: "#000",
           shadowOffset: { width: 0, height: -3 },
           shadowOpacity: 0.06,
@@ -852,10 +857,10 @@ export function GeneralBulkApplicationFlow({
             width: "100%",
             maxWidth: 1200,
             alignSelf: "center",
-            flexDirection: "row",
-            alignItems: "center",
+            flexDirection: isMobile ? "column" : "row",
+            alignItems: isMobile ? "stretch" : "center",
             justifyContent: "space-between",
-            gap: 16,
+            gap: isMobile ? 8 : 16,
           }}
         >
           {/* Progress / Cohort Counter Pill */}
@@ -864,8 +869,8 @@ export function GeneralBulkApplicationFlow({
               style={{
                 backgroundColor: "#F1F5F9",
                 borderRadius: 8,
-                paddingVertical: 6,
-                paddingHorizontal: 12,
+                paddingVertical: isMobile ? 4 : 6,
+                paddingHorizontal: isMobile ? 10 : 12,
                 borderWidth: 1,
                 borderColor: "#E2E8F0",
               }}
@@ -877,12 +882,14 @@ export function GeneralBulkApplicationFlow({
           </View>
 
           {/* Action Buttons */}
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: isMobile ? 8 : 12, width: isMobile ? "100%" : undefined }}>
             {(subView === "REVIEW" || subView === "DOCUMENT_UPLOAD" || currentApplicantIndex > 0) && (
               <TouchableOpacity
                 onPress={handleBottomBack}
                 activeOpacity={0.7}
                 style={{
+                  flex: isMobile ? 1 : undefined,
+                  minWidth: isMobile ? 0 : 110,
                   flexDirection: "row",
                   alignItems: "center",
                   justifyContent: "center",
@@ -892,13 +899,21 @@ export function GeneralBulkApplicationFlow({
                   backgroundColor: "#FFFFFF",
                   borderRadius: 10,
                   paddingVertical: 10,
-                  paddingHorizontal: 20,
-                  minWidth: 110,
+                  paddingHorizontal: isMobile ? 12 : 20,
                 }}
               >
                 <Icon name="arrow-left" size={15} color={COLORS.neutral[700]} />
-                <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 13, fontWeight: "700", color: COLORS.neutral[700] }}>
-                  {subView === "REVIEW" ? "Back to Documents" : subView === "DOCUMENT_UPLOAD" ? "Back to Details" : "Prev Applicant"}
+                <Text
+                  style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 13, fontWeight: "700", color: COLORS.neutral[700] }}
+                  numberOfLines={1}
+                >
+                  {isMobile
+                    ? "Back"
+                    : subView === "REVIEW"
+                    ? "Back to Documents"
+                    : subView === "DOCUMENT_UPLOAD"
+                    ? "Back to Details"
+                    : "Prev Applicant"}
                 </Text>
               </TouchableOpacity>
             )}
@@ -913,15 +928,16 @@ export function GeneralBulkApplicationFlow({
               }
               activeOpacity={0.8}
               style={{
+                flex: isMobile ? 1 : undefined,
+                minWidth: isMobile ? 0 : 140,
                 flexDirection: "row",
                 alignItems: "center",
                 justifyContent: "center",
-                gap: 8,
+                gap: 6,
                 backgroundColor: subView === "REVIEW" ? "#16A34A" : "#0F2C59",
                 borderRadius: 10,
                 paddingVertical: 10,
-                paddingHorizontal: 24,
-                minWidth: 140,
+                paddingHorizontal: isMobile ? 12 : 24,
                 shadowColor: subView === "REVIEW" ? "#16A34A" : "#0F2C59",
                 shadowOffset: { width: 0, height: 2 },
                 shadowOpacity: 0.15,
@@ -929,11 +945,24 @@ export function GeneralBulkApplicationFlow({
                 elevation: 3,
               }}
             >
-              <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 13.5, fontWeight: "700", color: "#FFFFFF" }}>
-                {subView === "FILING_DETAILS"
+              <Text
+                style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 13.5, fontWeight: "700", color: "#FFFFFF" }}
+                numberOfLines={1}
+              >
+                {isMobile
+                  ? subView === "FILING_DETAILS"
+                    ? "Next"
+                    : subView === "DOCUMENT_UPLOAD"
+                    ? currentApplicantIndex < applicants.length - 1
+                      ? "Next"
+                      : "Review"
+                    : `Submit (${applicants.length})`
+                  : subView === "FILING_DETAILS"
                   ? "Proceed to Documents"
                   : subView === "DOCUMENT_UPLOAD"
-                  ? (currentApplicantIndex < applicants.length - 1 ? "Next Applicant" : "Proceed to Cohort Review")
+                  ? currentApplicantIndex < applicants.length - 1
+                    ? "Next Applicant"
+                    : "Proceed to Cohort Review"
                   : `Confirm & Submit Cohort (${applicants.length})`}
               </Text>
               <Icon

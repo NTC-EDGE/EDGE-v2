@@ -1326,9 +1326,9 @@ export function ApplicationReviewScreenContent({
 
       {/* Under Review by another officer banner */}
       {!isEndorsedAwayFromMe && !isEndorsedToMe && !isForIssuance && (isEvaluatedByOther || isStageClaimedByOther) && (
-        <View style={[sc.lockedBanner, { backgroundColor: isDark ? '#3E2415' : '#FEF3C7', borderBottomColor: isDark ? '#B45309' : '#F59E0B', flexDirection: 'row', alignItems: 'center' }]}>
+        <View style={[sc.lockedBanner, { backgroundColor: isDark ? '#3E2415' : '#FEF3C7', borderBottomColor: isDark ? '#B45309' : '#F59E0B', flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' }]}>
           <Lucide name="user-check" size={14} color={isDark ? '#FBBF24' : '#D97706'} />
-          <Text style={[sc.lockedText, { color: isDark ? '#FDE68A' : '#92400E', flex: 1 }]}>
+          <Text style={[sc.lockedText, { color: isDark ? '#FDE68A' : '#92400E', flex: 1, minWidth: 160 }]}>
             Under {isForAccountant ? 'financial review' : isPendingPayment ? 'payment processing' : 'evaluation'} by{' '}
             <Text style={{ fontWeight: '700' }}>{currentStageOfficer || evaluatingOfficer || 'another officer'}</Text>.
           </Text>
@@ -1358,9 +1358,9 @@ export function ApplicationReviewScreenContent({
 
       {/* Claimed by me banner */}
       {!isEndorsedAwayFromMe && isStageClaimedByMe && !isForIssuance && app.queueTab !== 'history' && (
-        <View style={[sc.endorsedBanner, { backgroundColor: isDark ? '#064E3B' : '#ECFDF5', borderBottomColor: isDark ? '#047857' : '#A7F3D0', flexDirection: 'row', alignItems: 'center' }]}>
+        <View style={[sc.endorsedBanner, { backgroundColor: isDark ? '#064E3B' : '#ECFDF5', borderBottomColor: isDark ? '#047857' : '#A7F3D0', flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' }]}>
           <Lucide name="check-circle" size={14} color={isDark ? '#6EE7B7' : '#059669'} />
-          <Text style={[sc.endorsedText, { color: isDark ? '#D1FAE5' : '#065F46', flex: 1 }]}>
+          <Text style={[sc.endorsedText, { color: isDark ? '#D1FAE5' : '#065F46', flex: 1, minWidth: 160 }]}>
             You have claimed authority for {isForAccountant ? 'financial review' : isPendingPayment ? 'payment verification' : 'evaluation'}.
           </Text>
           {canReleaseApplication && (
@@ -1704,6 +1704,8 @@ function WorkflowActionBar({
   onPreviewOp,
   onPreviewOr,
 }: WorkflowActionBarProps) {
+  const { width } = useWindowDimensions();
+  const isCompactMobile = width < 520;
   const primaryGreen = isDark ? '#166534' : '#15803D';
   const primaryBlue = isDark ? colors.brand[600] : colors.brand[700];
   const primaryColor = approveIcon === 'credit-card' ? primaryBlue : primaryGreen;
@@ -1734,6 +1736,7 @@ function WorkflowActionBar({
         <View
           style={[
             sc.actionBar,
+            isCompactMobile && sc.actionBarMobile,
             {
               borderTopColor: isDark ? colors.neutral[700] : colors.neutral[200],
               backgroundColor: isDark ? colors.neutral[800] : COLORS.neutral.white,
@@ -1744,17 +1747,18 @@ function WorkflowActionBar({
             <Pressable
               style={[
                 sc.actionBtnOutline,
+                isCompactMobile && sc.actionBtnCompact,
                 {
                   backgroundColor: outlineBg,
                   borderColor: isDark ? colors.neutral[600] : colors.neutral[300],
                   borderWidth: 1.5,
                 },
-                Platform.select({ web: { cursor: 'pointer' } as object }),
+                Platform.select({ web: { cursor: 'pointer' } }),
               ]}
               onPress={onPrintSoa}
             >
               <Lucide name="file-text" size={14} color={isDark ? colors.neutral[300] : colors.neutral[700]} />
-              <Text style={[sc.actionBtnOutlineText, { color: isDark ? colors.neutral[300] : colors.neutral[700] }]}>
+              <Text style={[sc.actionBtnOutlineText, isCompactMobile && sc.actionBtnTextCompact, { color: isDark ? colors.neutral[300] : colors.neutral[700] }]}>
                 View Application Reports
               </Text>
             </Pressable>
@@ -1764,17 +1768,18 @@ function WorkflowActionBar({
             <Pressable
               style={[
                 sc.actionBtnPrimary,
+                isCompactMobile && sc.actionBtnCompact,
                 {
                   backgroundColor: isDark ? colors.brand[600] : colors.brand[700],
                   borderColor: 'transparent',
                   borderWidth: 1,
                 },
-                Platform.select({ web: { cursor: 'pointer' } as object }),
+                Platform.select({ web: { cursor: 'pointer' } }),
               ]}
               onPress={onPrintAccountableForm}
             >
               <Lucide name="printer" size={15} color={COLORS.neutral.white} />
-              <Text style={[sc.actionBtnPrimaryText, { color: COLORS.neutral.white }]}>
+              <Text style={[sc.actionBtnPrimaryText, isCompactMobile && sc.actionBtnTextCompact, { color: COLORS.neutral.white }]}>
                 Re-print Accountable Form
               </Text>
             </Pressable>
@@ -1789,6 +1794,7 @@ function WorkflowActionBar({
     <View
       style={[
         sc.actionBar,
+        isCompactMobile && sc.actionBarMobile,
         {
           borderTopColor: isDark ? colors.neutral[700] : colors.neutral[200],
           backgroundColor: isDark ? colors.neutral[800] : COLORS.neutral.white,
@@ -1800,6 +1806,7 @@ function WorkflowActionBar({
         <Pressable
           style={[
             sc.actionBtnOutline,
+            isCompactMobile && sc.actionBtnCompact,
             {
               backgroundColor: returnEnabled ? outlineBg : disabledBg,
               borderColor: returnEnabled ? outlineBorder : disabledBorder,
@@ -1807,13 +1814,13 @@ function WorkflowActionBar({
               opacity: returnEnabled ? 1 : 0.5,
             },
             !returnEnabled && sc.actionBtnDisabled,
-            Platform.select({ web: { cursor: returnEnabled ? 'pointer' : 'not-allowed' } as object }),
+            Platform.select({ web: { cursor: returnEnabled ? 'pointer' : 'auto' } }),
           ]}
           onPress={returnEnabled ? onReturn : undefined}
           disabled={!returnEnabled}
         >
           <Lucide name="rotate-ccw" size={14} color={returnEnabled ? outlineText : disabledText} />
-          <Text style={[sc.actionBtnOutlineText, { color: returnEnabled ? outlineText : disabledText }]}>Return</Text>
+          <Text style={[sc.actionBtnOutlineText, isCompactMobile && sc.actionBtnTextCompact, { color: returnEnabled ? outlineText : disabledText }]}>Return</Text>
         </Pressable>
       )}
 
@@ -1822,12 +1829,13 @@ function WorkflowActionBar({
         <Pressable
           style={[
             sc.actionBtnOutline,
+            isCompactMobile && sc.actionBtnCompact,
             {
               backgroundColor: outlineBg,
               borderColor: isDark ? '#F59E0B' : '#D97706',
               borderWidth: 1.5,
             },
-            Platform.select({ web: { cursor: 'pointer' } as object }),
+            Platform.select({ web: { cursor: 'pointer' } }),
           ]}
           onPress={onRelease}
         >
@@ -1835,6 +1843,7 @@ function WorkflowActionBar({
           <Text
             style={[
               sc.actionBtnOutlineText,
+              isCompactMobile && sc.actionBtnTextCompact,
               { color: isDark ? '#FBBF24' : '#B45309' },
             ]}
           >
@@ -1848,12 +1857,13 @@ function WorkflowActionBar({
         <Pressable
           style={[
             sc.actionBtnOutline,
+            isCompactMobile && sc.actionBtnCompact,
             {
               backgroundColor: outlineBg,
               borderColor: isDark ? colors.brand[400] : colors.brand[600],
               borderWidth: 1.5,
             },
-            Platform.select({ web: { cursor: 'pointer' } as object }),
+            Platform.select({ web: { cursor: 'pointer' } }),
           ]}
           onPress={onEndorse}
         >
@@ -1861,6 +1871,7 @@ function WorkflowActionBar({
           <Text
             style={[
               sc.actionBtnOutlineText,
+              isCompactMobile && sc.actionBtnTextCompact,
               { color: isDark ? colors.brand[400] : colors.brand[600] },
             ]}
           >
@@ -1874,12 +1885,13 @@ function WorkflowActionBar({
         <Pressable
           style={[
             sc.actionBtnOutline,
+            isCompactMobile && sc.actionBtnCompact,
             {
               backgroundColor: outlineBg,
               borderColor: isDark ? colors.brand[400] : colors.brand[600],
               borderWidth: 1.5,
             },
-            Platform.select({ web: { cursor: 'pointer' } as object }),
+            Platform.select({ web: { cursor: 'pointer' } }),
           ]}
           onPress={onPreviewOp}
         >
@@ -1887,6 +1899,7 @@ function WorkflowActionBar({
           <Text
             style={[
               sc.actionBtnOutlineText,
+              isCompactMobile && sc.actionBtnTextCompact,
               { color: isDark ? colors.brand[400] : colors.brand[600] },
             ]}
           >
@@ -1900,12 +1913,13 @@ function WorkflowActionBar({
         <Pressable
           style={[
             sc.actionBtnOutline,
+            isCompactMobile && sc.actionBtnCompact,
             {
               backgroundColor: outlineBg,
               borderColor: isDark ? colors.brand[400] : colors.brand[600],
               borderWidth: 1.5,
             },
-            Platform.select({ web: { cursor: 'pointer' } as object }),
+            Platform.select({ web: { cursor: 'pointer' } }),
           ]}
           onPress={onPreviewOr}
         >
@@ -1913,6 +1927,7 @@ function WorkflowActionBar({
           <Text
             style={[
               sc.actionBtnOutlineText,
+              isCompactMobile && sc.actionBtnTextCompact,
               { color: isDark ? colors.brand[400] : colors.brand[600] },
             ]}
           >
@@ -1926,6 +1941,7 @@ function WorkflowActionBar({
         <Pressable
           style={[
             sc.actionBtnPrimary,
+            isCompactMobile && sc.actionBtnCompact,
             {
               backgroundColor: approveEnabled ? primaryColor : disabledBg,
               borderColor: approveEnabled ? 'transparent' : disabledBorder,
@@ -1933,7 +1949,7 @@ function WorkflowActionBar({
             },
             !approveEnabled && sc.actionBtnDisabled,
             Platform.select({
-              web: { cursor: approveEnabled ? 'pointer' : 'not-allowed' } as object,
+              web: { cursor: approveEnabled ? 'pointer' : 'auto' },
             }),
           ]}
           onPress={onApprove}
@@ -1947,6 +1963,7 @@ function WorkflowActionBar({
           <Text
             style={[
               sc.actionBtnPrimaryText,
+              isCompactMobile && sc.actionBtnTextCompact,
               { color: approveEnabled ? COLORS.neutral.white : disabledText },
             ]}
           >
@@ -1980,16 +1997,19 @@ const sc = StyleSheet.create({
   tabUnderline: { position: 'absolute', bottom: 0, left: 0, right: 0, height: 2, borderRadius: 1 },
   tabSpacer: { flex: 1 },
   iconBtn: { padding: SPACING[8], borderRadius: RADIUS.button },
-  endorsedBanner: { flexDirection: 'row', alignItems: 'center', gap: SPACING[8], paddingHorizontal: SPACING[16], paddingVertical: SPACING[10], borderBottomWidth: 1 },
-  endorsedText: { fontFamily: TYPOGRAPHY.fonts.primary, fontSize: TYPOGRAPHY.sizes.label, flex: 1 },
-  lockedBanner: { flexDirection: 'row', alignItems: 'center', gap: SPACING[8], paddingHorizontal: SPACING[16], paddingVertical: SPACING[10], borderBottomWidth: 1 },
-  lockedText: { fontFamily: TYPOGRAPHY.fonts.primary, fontSize: TYPOGRAPHY.sizes.label, flex: 1 },
-  readOnlyBanner: { flexDirection: 'row', alignItems: 'center', gap: SPACING[8], paddingHorizontal: SPACING[16], paddingVertical: SPACING[8] },
-  readOnlyText: { fontFamily: TYPOGRAPHY.fonts.primary, fontSize: TYPOGRAPHY.sizes.label, flex: 1 },
+  endorsedBanner: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: SPACING[8], paddingHorizontal: SPACING[16], paddingVertical: SPACING[10], borderBottomWidth: 1 },
+  endorsedText: { fontFamily: TYPOGRAPHY.fonts.primary, fontSize: TYPOGRAPHY.sizes.label, flex: 1, minWidth: 0 },
+  lockedBanner: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: SPACING[8], paddingHorizontal: SPACING[16], paddingVertical: SPACING[10], borderBottomWidth: 1 },
+  lockedText: { fontFamily: TYPOGRAPHY.fonts.primary, fontSize: TYPOGRAPHY.sizes.label, flex: 1, minWidth: 0 },
+  readOnlyBanner: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: SPACING[8], paddingHorizontal: SPACING[16], paddingVertical: SPACING[8] },
+  readOnlyText: { fontFamily: TYPOGRAPHY.fonts.primary, fontSize: TYPOGRAPHY.sizes.label, flex: 1, minWidth: 0 },
   actionBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: SPACING[8], paddingHorizontal: SPACING[16], paddingVertical: SPACING[12], borderTopWidth: 1, flexWrap: 'wrap' },
+  actionBarMobile: { paddingHorizontal: SPACING[10], paddingVertical: SPACING[8], gap: SPACING[6] },
   actionBtnPrimary: { flexDirection: 'row', alignItems: 'center', gap: SPACING[6], paddingHorizontal: SPACING[16], paddingVertical: SPACING[8], borderRadius: RADIUS.button },
   actionBtnPrimaryText: { fontFamily: TYPOGRAPHY.fonts.primary, fontSize: TYPOGRAPHY.sizes.body, fontWeight: TYPOGRAPHY.weights.semibold },
   actionBtnOutline: { flexDirection: 'row', alignItems: 'center', gap: SPACING[6], paddingHorizontal: SPACING[16], paddingVertical: SPACING[8], borderRadius: RADIUS.button },
   actionBtnOutlineText: { fontFamily: TYPOGRAPHY.fonts.primary, fontSize: TYPOGRAPHY.sizes.body, fontWeight: TYPOGRAPHY.weights.semibold },
+  actionBtnCompact: { paddingHorizontal: SPACING[10], paddingVertical: 6, gap: 4 },
+  actionBtnTextCompact: { fontSize: 12 },
   actionBtnDisabled: { opacity: 0.5 },
 });

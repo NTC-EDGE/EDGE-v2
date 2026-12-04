@@ -35,7 +35,7 @@ export function ElementDialog({ isOpen, onClose, onSubmit, editingElement, isSub
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl w-full max-w-md mx-4">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl w-full max-w-md max-h-[90vh] overflow-y-auto mx-4">
         <div className="flex items-center justify-between p-5 border-b border-slate-200 dark:border-slate-800">
           <div className="flex items-center gap-2.5">
             <div className="p-2 rounded-xl bg-indigo-500/10 dark:bg-indigo-600/20 border border-indigo-500/20 dark:border-indigo-500/30">
@@ -90,7 +90,7 @@ export function ElementDialog({ isOpen, onClose, onSubmit, editingElement, isSub
             />
           </div>
 
-          <div className="flex gap-2.5 pt-1">
+          <div className="flex flex-col-reverse sm:flex-row gap-2.5 pt-1">
             <Button type="button" variant="outline" onClick={onClose} className="flex-1 text-sm py-2.5" disabled={isSubmitting}>
               Cancel
             </Button>

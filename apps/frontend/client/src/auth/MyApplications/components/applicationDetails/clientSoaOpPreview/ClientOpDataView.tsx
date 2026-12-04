@@ -44,13 +44,13 @@ export function ClientOpDataView({
   return (
     <View>
       <View style={dataViewStyles.opBanner}>
-        <View>
+        <View style={{ flexShrink: 1 }}>
           <Text style={dataViewStyles.bannerTitle}>ORDER OF PAYMENT (OP)</Text>
           <Text style={dataViewStyles.bannerSubtitle}>
             Authorized National Telecommunications Commission Payment Voucher
           </Text>
         </View>
-        <View style={dataViewStyles.bannerRight}>
+        <View style={[dataViewStyles.bannerRight, !isDesktop && { alignItems: 'flex-start' }]}>
           <Text style={dataViewStyles.bannerDocNum}>{opNum}</Text>
           <Text style={dataViewStyles.bannerDate}>
             Issued: {new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
@@ -82,15 +82,29 @@ export function ClientOpDataView({
       </View>
 
       <View style={tableStyles.dataTable}>
-        <View style={[tableStyles.tableHeader, { backgroundColor: '#F0FDF4', borderBottomColor: '#BBF7D0' }]}>
-          <Text style={[tableStyles.thCell, { flex: 3, color: '#065F46' }]}>NATURE OF COLLECTION / PARTICULARS</Text>
-          <Text style={[tableStyles.thCell, { width: 140, textAlign: 'right', color: '#065F46' }]}>AMOUNT (PHP)</Text>
-        </View>
+        {isDesktop && (
+          <View style={[tableStyles.tableHeader, { backgroundColor: '#F0FDF4', borderBottomColor: '#BBF7D0' }]}>
+            <Text style={[tableStyles.thCell, { flex: 3, color: '#065F46' }]}>NATURE OF COLLECTION / PARTICULARS</Text>
+            <Text style={[tableStyles.thCell, { width: 140, textAlign: 'right', color: '#065F46' }]}>AMOUNT (PHP)</Text>
+          </View>
+        )}
 
         {lineItems.map((item, idx) => {
           const units = typeof item.noOfUnits === 'number' && item.noOfUnits > 0 ? item.noOfUnits : 1;
           const rate = typeof item.feeRate === 'number' && !isNaN(item.feeRate) ? item.feeRate : (item.amount / units);
           const amount = typeof item.amount === 'number' && !isNaN(item.amount) ? item.amount : rate * units;
+
+          if (!isDesktop) {
+            return (
+              <View key={item.id || idx} style={[tableStyles.mobileItemCard, idx % 2 === 1 && tableStyles.tableRowEven]}>
+                <Text style={tableStyles.tdParticularName}>{item.particular}</Text>
+                <View style={tableStyles.mobileItemMetaRow}>
+                  <Text style={tableStyles.tdParticularSub}>Code: {item.itemCode || 'NTC-FEE'}</Text>
+                  <Text style={tableStyles.mobileItemAmountText}>{formatCurrency(amount)}</Text>
+                </View>
+              </View>
+            );
+          }
 
           return (
             <View key={item.id || idx} style={[tableStyles.tableRow, idx % 2 === 1 && tableStyles.tableRowEven]}>
@@ -158,7 +172,7 @@ export function ClientOpDataView({
           </View>
         )}
 
-        <View style={[signatoryStyles.signatoriesRow, { flexDirection: 'row', gap: 16, marginTop: 0 }]}>
+        <View style={[signatoryStyles.signatoriesRow, { flexDirection: isDesktop ? 'row' : 'column', gap: 16, marginTop: 0 }]}>
           <View style={signatoryStyles.sigBlock}>
             <Text style={signatoryStyles.sigName}>REGIONAL ASSESSMENT OFFICER</Text>
             <Text style={signatoryStyles.sigRole}>Authorized Assessment Officer</Text>

@@ -198,7 +198,7 @@ export function ExternalUsersTab({ currentTenant, getRegionName, getRegionCode }
           />
         </div>
 
-        <div className="flex items-center gap-2 w-full sm:w-auto">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto min-w-0">
           <span className="text-xs text-slate-600 dark:text-slate-400 shrink-0">Category Filter:</span>
           <select
             value={externalCategoryFilter}
@@ -206,7 +206,7 @@ export function ExternalUsersTab({ currentTenant, getRegionName, getRegionCode }
               setExternalCategoryFilter(e.target.value);
               setExternalPage(1);
             }}
-            className="w-full sm:w-auto bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-purple-500 cursor-pointer"
+            className="w-full sm:w-auto max-w-full min-w-0 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-purple-500 cursor-pointer"
           >
             <option value="ALL" className="bg-white dark:bg-slate-950 text-slate-900 dark:text-white">All Categories ({totalCount.toLocaleString()})</option>
             <option value="Public Telecommunications Entity (PTE)" className="bg-white dark:bg-slate-950 text-slate-900 dark:text-white">Public Telecommunications Entity (PTE)</option>

@@ -72,6 +72,8 @@ export function DashboardScreen(): React.ReactElement {
   const { colors, isDark } = useTheme();
   const { width } = useWindowDimensions();
   const isDesktop = width >= 1024;
+  const isMobileQueue = width < 640;
+  const mobileContentPadding = width < 480 ? 12 : width < 768 ? 16 : SPACING[24];
   const [timeRange, setTimeRange] = useState<TimeRange>('7d');
 
   // Fetch live applications & metrics scoped to the active tenant / queue
@@ -207,7 +209,7 @@ export function DashboardScreen(): React.ReactElement {
   return (
     <ScrollView
       style={[styles.scroll, { backgroundColor: canvasBg }]}
-      contentContainerStyle={styles.content}
+      contentContainerStyle={[styles.content, { padding: mobileContentPadding }]}
       showsVerticalScrollIndicator={false}
     >
       {/* ── Page Title Row ─────────────────────────────────────────────── */}
@@ -270,7 +272,7 @@ export function DashboardScreen(): React.ReactElement {
         {/* Chart Card */}
         <View style={[styles.chartCard, { backgroundColor: cardBg, borderColor }]}>
           <View style={styles.cardHeader}>
-            <View>
+            <View style={{ flex: 1, minWidth: 160 }}>
               <Text style={[styles.cardTitle, { color: textColor }]}>Evaluation Velocity</Text>
               <Text style={[styles.cardSub, { color: mutedColor }]}>
                 Applications received and processed by day
@@ -341,9 +343,11 @@ export function DashboardScreen(): React.ReactElement {
         </View>
 
         {/* Activity Feed */}
-        <View style={[styles.activityCard, { backgroundColor: cardBg, borderColor }]}>
+        <View style={[styles.activityCard, isMobileQueue && { minWidth: 0 }, { backgroundColor: cardBg, borderColor }]}>
           <View style={styles.cardHeader}>
-            <Text style={[styles.cardTitle, { color: textColor }]}>Live Activity Feed</Text>
+            <View style={{ flex: 1, minWidth: 160 }}>
+              <Text style={[styles.cardTitle, { color: textColor }]}>Live Activity Feed</Text>
+            </View>
             <Pressable onPress={() => navigation.navigate('Activities')}>
               <Text style={[styles.seeAll, { color: isDark ? colors.brand[500] : colors.brand[700] }]}>
                 See all →
@@ -407,7 +411,7 @@ export function DashboardScreen(): React.ReactElement {
       {/* ── Queue Table ─────────────────────────────────────────────────── */}
       <View style={[styles.tableCard, { backgroundColor: cardBg, borderColor }]}>
         <View style={[styles.cardHeader, styles.tableCardHeader]}>
-          <View>
+          <View style={{ flex: 1, minWidth: 160 }}>
             <Text style={[styles.cardTitle, { color: textColor }]}>Application Queue</Text>
             <Text style={[styles.cardSub, { color: mutedColor }]}>
               Active evaluation queue — {applications.length} active submissions
@@ -425,30 +429,36 @@ export function DashboardScreen(): React.ReactElement {
           </Pressable>
         </View>
 
-        {/* Table header */}
-        <View style={[styles.tableHeader, { backgroundColor: tableHdrBg, borderBottomColor: borderColor }]}>
-          {(['Application ID', 'Applicant', 'Type', 'Submitted', 'Status'] as const).map((col) => (
-            <Text
-              key={col}
-              style={[
-                styles.tableHdrCell,
-                { color: mutedColor },
-                col === 'Application ID' ? styles.colId : col === 'Status' ? styles.colStatus : styles.colDefault,
-              ]}
-            >
-              {col.toUpperCase()}
-            </Text>
-          ))}
-        </View>
+        {/* Table header (desktop/tablet) */}
+        {!isMobileQueue && (
+          <View style={[styles.tableHeader, { backgroundColor: tableHdrBg, borderBottomColor: borderColor }]}>
+            {['Application ID', 'Applicant', 'Type', 'Submitted', 'Status'].map((col) => (
+              <Text
+                key={col}
+                style={[
+                  styles.tableHdrCell,
+                  { color: mutedColor },
+                  col === 'Application ID' ? styles.colId : col === 'Status' ? styles.colStatus : styles.colDefault,
+                ]}
+              >
+                {col.toUpperCase()}
+              </Text>
+            ))}
+          </View>
+        )}
 
-        {/* Table rows */}
+        {/* Table rows / Mobile cards */}
         {isLoading && applications.length === 0 ? (
           [0, 1, 2, 3].map((idx) => (
             <View key={idx} style={[styles.tableRow, { borderBottomColor: borderColor }]}>
               <View style={styles.colId}><SkeletonLoader height={14} width={100} borderRadius={4} /></View>
-              <View style={styles.colDefault}><SkeletonLoader height={14} width={120} borderRadius={4} /></View>
-              <View style={styles.colDefault}><SkeletonLoader height={14} width={110} borderRadius={4} /></View>
-              <View style={styles.colDefault}><SkeletonLoader height={14} width={80} borderRadius={4} /></View>
+              {!isMobileQueue && (
+                <>
+                  <View style={styles.colDefault}><SkeletonLoader height={14} width={120} borderRadius={4} /></View>
+                  <View style={styles.colDefault}><SkeletonLoader height={14} width={110} borderRadius={4} /></View>
+                  <View style={styles.colDefault}><SkeletonLoader height={14} width={80} borderRadius={4} /></View>
+                </>
+              )}
               <View style={styles.colStatus}><SkeletonLoader height={18} width={70} borderRadius={4} /></View>
             </View>
           ))
@@ -458,6 +468,49 @@ export function DashboardScreen(): React.ReactElement {
               No applications pending in evaluation queue.
             </Text>
           </View>
+        ) : isMobileQueue ? (
+          applications.slice(0, 6).map((row, idx) => {
+            const rawStatus = row.status ?? 'Submitted';
+            const statusConfig = STATUS_COLORS[rawStatus] ?? { text: '#4B5563', bg: '#F3F4F6' };
+            const applicantName = row.filingUser?.name ?? row.filingUser?.company?.name ?? 'Applicant';
+            const serviceName = row.serviceName ?? row.serviceCategory ?? 'Permit Service';
+            const appNumber = row.applicationNumber ?? row.referenceNumber ?? row.id.slice(0, 8);
+
+            return (
+              <Pressable
+                key={row.id}
+                onPress={() => handleReviewApp(row.id)}
+                style={({ pressed }) => [
+                  styles.mobileQueueCard,
+                  { borderBottomColor: borderColor },
+                  idx === Math.min(applications.length, 6) - 1 && { borderBottomWidth: 0 },
+                  pressed && { opacity: 0.8 },
+                ]}
+              >
+                <View style={styles.mobileQueueTop}>
+                  <Text style={[styles.monoCell, { color: isDark ? colors.brand[400] : colors.brand[700], fontWeight: '700' }]}>
+                    {appNumber}
+                  </Text>
+                  <View style={[styles.statusBadge, { backgroundColor: statusConfig.bg }]}>
+                    <Text style={[styles.statusBadgeText, { color: statusConfig.text }]}>
+                      {rawStatus}
+                    </Text>
+                  </View>
+                </View>
+                <Text style={[styles.tableCell, { color: textColor, fontWeight: '600' }]} numberOfLines={1}>
+                  {applicantName}
+                </Text>
+                <View style={styles.mobileQueueBottom}>
+                  <Text style={[styles.cardSub, { color: mutedColor, flex: 1 }]} numberOfLines={1}>
+                    {serviceName}
+                  </Text>
+                  <Text style={[styles.cardSub, { color: mutedColor }]}>
+                    {formatDisplayDate(row.createdAt)}
+                  </Text>
+                </View>
+              </Pressable>
+            );
+          })
         ) : (
           applications.slice(0, 6).map((row, idx) => {
             const rawStatus = row.status ?? 'Submitted';
@@ -554,7 +607,7 @@ const styles = StyleSheet.create({
   kpiRow: { gap: SPACING[12] },
   kpiCard: {
     flex: 1,
-    minWidth: 160,
+    minWidth: 135,
     padding: SPACING[12],
     borderRadius: 8,
     borderWidth: 1,
@@ -609,10 +662,11 @@ const styles = StyleSheet.create({
   },
   cardHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
     marginBottom: SPACING[12],
-    gap: SPACING[12],
+    gap: 8,
   },
   cardTitle: {
     fontFamily: TYPOGRAPHY.fonts.primary,
@@ -663,7 +717,7 @@ const styles = StyleSheet.create({
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontSize: 9,
   },
-  legend: { flexDirection: 'row', gap: SPACING[12] },
+  legend: { flexDirection: 'row', flexWrap: 'wrap', gap: SPACING[12] },
   legendItem: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   legendDot: { width: 6, height: 6, borderRadius: 3 },
   legendText: { fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 10 },
@@ -793,5 +847,25 @@ const styles = StyleSheet.create({
   emptyTableText: {
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontSize: 12,
+  },
+  mobileQueueCard: {
+    paddingHorizontal: SPACING[12],
+    paddingVertical: SPACING[12],
+    borderBottomWidth: 1,
+    gap: 4,
+    ...Platform.select({ web: { cursor: 'pointer' } }),
+  },
+  mobileQueueTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  mobileQueueBottom: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginTop: 2,
   },
 });

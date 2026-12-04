@@ -204,9 +204,9 @@ export default function AuditLogsPage() {
   ];
 
   return (
-    <div className="p-6 md:p-8 space-y-8 max-w-[1400px] mx-auto animate-fade-in transition-colors duration-200">
+    <div className="space-y-6 sm:space-y-8 max-w-[1400px] mx-auto animate-fade-in transition-colors duration-200">
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white/90 dark:bg-slate-900/60 p-6 rounded-2xl border border-slate-200 dark:border-slate-800 backdrop-blur-md shadow-sm">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white/90 dark:bg-slate-900/60 p-4 sm:p-6 rounded-2xl border border-slate-200 dark:border-slate-800 backdrop-blur-md shadow-sm">
         <div className="flex items-center gap-4">
           <div className="p-3 bg-indigo-500/10 text-indigo-500 dark:text-indigo-400 rounded-xl border border-indigo-500/20">
             <Activity className="h-8 w-8" />
@@ -237,7 +237,7 @@ export default function AuditLogsPage() {
         </div>
 
         {/* Category Filters */}
-        <div className="flex items-center gap-2 overflow-x-auto w-full sm:w-auto pb-1 sm:pb-0">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto pb-1 sm:pb-0">
           <SlidersHorizontal className="w-3.5 h-3.5 text-slate-500 hidden sm:inline-block mr-1" />
           {["ALL", "Security", "User", "Data", "Auth", "System"].map((t) => (
             <button
@@ -306,7 +306,7 @@ export default function AuditLogsPage() {
 
       {/* Structured Audit Log Inspection Modal */}
       <Dialog open={Boolean(selectedLog)} onOpenChange={() => setSelectedLog(null)}>
-        <DialogContent className="bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white max-w-2xl rounded-2xl p-6">
+        <DialogContent className="bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white max-w-2xl rounded-2xl p-4 sm:p-6">
           <DialogHeader>
             <DialogTitle className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
               <FileText className="h-5 w-5 text-indigo-500 dark:text-indigo-400" />
@@ -318,49 +318,49 @@ export default function AuditLogsPage() {
             <div className="space-y-4 mt-3">
               {/* Event Banner */}
               <div className="p-4 bg-slate-50 dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="font-bold text-slate-900 dark:text-white text-sm">{getReadableDetails(selectedLog)}</h3>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-bold text-slate-900 dark:text-white text-sm break-words min-w-0">{getReadableDetails(selectedLog)}</h3>
                   {getActionBadge(selectedLog.action)}
                 </div>
-                <div className="flex items-center gap-4 text-xs text-slate-600 dark:text-slate-400 flex-wrap">
+                <div className="flex items-center gap-x-4 gap-y-1 text-xs text-slate-600 dark:text-slate-400 flex-wrap">
                   <span className="flex items-center gap-1">
-                    <Calendar className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500" />
+                    <Calendar className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 shrink-0" />
                     {formatLogDate(selectedLog.timestamp || selectedLog.createdAt)}
                   </span>
-                  <span className="flex items-center gap-1">
-                    <Globe className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500" />
+                  <span className="flex items-center gap-1 break-all">
+                    <Globe className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 shrink-0" />
                     IP: {selectedLog.ipAddress || "192.168.1.105"}
                   </span>
                   <span className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
-                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                     Status: {selectedLog.status || "Success"}
                   </span>
                 </div>
               </div>
 
               {/* Grid Overview */}
-              <div className="grid grid-cols-2 gap-3 text-xs">
-                <div className="p-3 bg-slate-50 dark:bg-slate-900/60 rounded-xl border border-slate-200 dark:border-slate-800 space-y-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div className="p-3 bg-slate-50 dark:bg-slate-900/60 rounded-xl border border-slate-200 dark:border-slate-800 space-y-1 min-w-0">
                   <p className="text-slate-500 font-semibold uppercase text-[10px] tracking-wider">Operator / Actor</p>
-                  <p className="font-medium text-slate-900 dark:text-white">{selectedLog.actor || selectedLog.userEmail || "System Administrator"}</p>
+                  <p className="font-medium text-slate-900 dark:text-white break-words">{selectedLog.actor || selectedLog.userEmail || "System Administrator"}</p>
                 </div>
 
-                <div className="p-3 bg-slate-50 dark:bg-slate-900/60 rounded-xl border border-slate-200 dark:border-slate-800 space-y-1">
+                <div className="p-3 bg-slate-50 dark:bg-slate-900/60 rounded-xl border border-slate-200 dark:border-slate-800 space-y-1 min-w-0">
                   <p className="text-slate-500 font-semibold uppercase text-[10px] tracking-wider">Target Entity</p>
-                  <p className="font-medium text-slate-900 dark:text-white flex items-center gap-1.5">
+                  <p className="font-medium text-slate-900 dark:text-white flex items-center gap-1.5 break-words">
                     {getTypeIcon(selectedLog.type)}
-                    <span>{selectedLog.entityName}</span>
+                    <span className="break-words">{selectedLog.entityName}</span>
                   </p>
                 </div>
 
-                <div className="p-3 bg-slate-50 dark:bg-slate-900/60 rounded-xl border border-slate-200 dark:border-slate-800 space-y-1">
+                <div className="p-3 bg-slate-50 dark:bg-slate-900/60 rounded-xl border border-slate-200 dark:border-slate-800 space-y-1 min-w-0">
                   <p className="text-slate-500 font-semibold uppercase text-[10px] tracking-wider">Event Category</p>
-                  <p className="font-medium text-slate-900 dark:text-white">{selectedLog.type || "System"}</p>
+                  <p className="font-medium text-slate-900 dark:text-white break-words">{selectedLog.type || "System"}</p>
                 </div>
 
-                <div className="p-3 bg-slate-50 dark:bg-slate-900/60 rounded-xl border border-slate-200 dark:border-slate-800 space-y-1">
+                <div className="p-3 bg-slate-50 dark:bg-slate-900/60 rounded-xl border border-slate-200 dark:border-slate-800 space-y-1 min-w-0">
                   <p className="text-slate-500 font-semibold uppercase text-[10px] tracking-wider">Resource Path</p>
-                  <p className="font-mono text-slate-700 dark:text-slate-300">{selectedLog.resource || `/${(selectedLog.entityName || "resource").toLowerCase()}s`}</p>
+                  <p className="font-mono text-slate-700 dark:text-slate-300 break-all">{selectedLog.resource || `/${(selectedLog.entityName || "resource").toLowerCase()}s`}</p>
                 </div>
               </div>
 
@@ -377,9 +377,9 @@ export default function AuditLogsPage() {
                         {Object.entries(changesObj)
                           .filter(([key]) => !key.toLowerCase().includes("id") && !key.toLowerCase().includes("guid"))
                           .map(([key, val]) => (
-                            <div key={key} className="flex items-center justify-between text-xs border-b border-slate-200 dark:border-slate-800/60 pb-1.5 last:border-0 last:pb-0">
-                              <span className="text-slate-600 dark:text-slate-400 font-medium">{key}:</span>
-                              <span className="text-slate-900 dark:text-slate-200 font-mono font-medium">
+                            <div key={key} className="flex flex-wrap items-start justify-between gap-2 text-xs border-b border-slate-200 dark:border-slate-800/60 pb-1.5 last:border-0 last:pb-0">
+                              <span className="text-slate-600 dark:text-slate-400 font-medium break-words">{key}:</span>
+                              <span className="text-slate-900 dark:text-slate-200 font-mono font-medium break-all">
                                 {typeof val === "object" ? JSON.stringify(val) : String(val ?? "None")}
                               </span>
                             </div>

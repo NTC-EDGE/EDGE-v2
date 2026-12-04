@@ -107,7 +107,7 @@ export function InternalLoginScreen(): React.ReactElement {
                   </Text>
                 </View>
 
-                <View style={[styles.cardMainBody, isMobile && { padding: 20 }]}>
+                <View style={[styles.cardMainBody, isMobile && { padding: width < 380 ? 16 : 20 }]}>
                   <Text style={[styles.formMainHeading, { color: colors.text }]}>Sign In to Workstation</Text>
                   <Text style={[styles.formSubHeading, { color: colors.textMuted }]}>
                     {loginState.showGoogleSso
@@ -249,6 +249,8 @@ const styles = StyleSheet.create({
     maxWidth: 560,
   },
   heroLeftColMobile: {
+    flex: 0,
+    width: "100%",
     maxWidth: "100%",
     alignItems: "center",
   },
@@ -352,8 +354,10 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     borderBottomWidth: 1,
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "space-between",
+    gap: 8,
   },
   windowControls: {
     flexDirection: "row",
@@ -386,6 +390,7 @@ const styles = StyleSheet.create({
   securityBox: {
     marginTop: 20,
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
@@ -397,11 +402,14 @@ const styles = StyleSheet.create({
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontSize: 11,
     fontWeight: TYPOGRAPHY.weights.medium,
+    flexShrink: 1,
+    textAlign: "center",
   },
   footerWrap: {
     marginTop: 60,
     alignItems: "center",
     gap: 12,
+    paddingHorizontal: 16,
   },
   footerLinks: {
     flexDirection: "row",
@@ -420,6 +428,7 @@ const styles = StyleSheet.create({
   copyRightNotice: {
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontSize: 12,
+    textAlign: "center",
   },
   modalBackdrop: {
     flex: 1,

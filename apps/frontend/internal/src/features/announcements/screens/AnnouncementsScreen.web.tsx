@@ -8,6 +8,7 @@ import {
   Text,
   TextInput,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { Icon as Lucide, SPACING, TYPOGRAPHY, useTheme, SkeletonLoader, toast } from '@edge/ui';
 import { useAdminAnnouncements, announcementService, SystemAnnouncementDto } from '@edge/api';
@@ -24,6 +25,8 @@ const TYPE_STYLE: Record<string, { text: string; bg: string; icon: 'info' | 'ale
 
 export function AnnouncementsScreen() {
   const { colors, isDark } = useTheme();
+  const { width } = useWindowDimensions();
+  const isMobile = width < 768;
   const { announcements, isLoading, isError, refetch } = useAdminAnnouncements();
 
   const [activeFilter, setActiveFilter] = useState<'All' | 'Active' | 'Inactive'>('All');
@@ -188,14 +191,14 @@ export function AnnouncementsScreen() {
   return (
     <ScrollView
       style={[styles.scroll, { backgroundColor: canvasBg }]}
-      contentContainerStyle={styles.content}
+      contentContainerStyle={[styles.content, isMobile && styles.contentMobile]}
       showsVerticalScrollIndicator={false}
     >
       {/* Floating toast notification handles feedback via Sonner */}
 
       {/* ── Page Title ─────────────────────────────────────────────────── */}
       <View style={styles.titleRow}>
-        <View>
+        <View style={{ flex: 1, minWidth: 180 }}>
           <Text style={[styles.pageTitle, { color: textColor }]}>Announcements</Text>
           <Text style={[styles.pageSub, { color: mutedColor }]}>
             Publish system banners and operational updates across the platform
@@ -517,8 +520,8 @@ export function AnnouncementsScreen() {
                   onChangeText={setTargetAudience}
                 />
 
-                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: SPACING[16] }}>
-                  <Text style={[styles.inputLabel, { color: textColor, marginBottom: 0 }]}>Publish Immediately (Active)</Text>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: SPACING[16] }}>
+                  <Text style={[styles.inputLabel, { color: textColor, marginBottom: 0, flexShrink: 1 }]}>Publish Immediately (Active)</Text>
                   <Switch value={isActive} onValueChange={setIsActive} />
                 </View>
               </ScrollView>
@@ -610,6 +613,9 @@ const styles = StyleSheet.create({
     gap: SPACING[16],
     width: '100%',
   },
+  contentMobile: {
+    padding: SPACING[16],
+  },
   toastContainer: {
     position: 'absolute',
     top: SPACING[16],
@@ -648,6 +654,7 @@ const styles = StyleSheet.create({
   },
   filterRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: SPACING[8],
   },
   filterPill: {
@@ -671,13 +678,18 @@ const styles = StyleSheet.create({
   },
   annCardHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: SPACING[8],
   },
   annTitleRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: SPACING[8],
     alignItems: 'center',
+    flex: 1,
+    minWidth: 160,
   },
   typeBadge: {
     flexDirection: 'row',
@@ -722,8 +734,9 @@ const styles = StyleSheet.create({
   },
   annCardFooter: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
-    gap: SPACING[16],
+    gap: SPACING[12],
     paddingTop: SPACING[12],
     marginTop: SPACING[4],
     borderTopWidth: 1,
@@ -782,6 +795,8 @@ const styles = StyleSheet.create({
   modalTitle: {
     fontSize: 16,
     fontWeight: '700',
+    flex: 1,
+    minWidth: 0,
   },
   inputLabel: {
     fontSize: 12,
@@ -819,9 +834,10 @@ const styles = StyleSheet.create({
   },
   modalFooter: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'flex-end',
     gap: SPACING[8],
-    paddingHorizontal: SPACING[20],
+    paddingHorizontal: SPACING[16],
     paddingVertical: 14,
     borderTopWidth: 1,
   },

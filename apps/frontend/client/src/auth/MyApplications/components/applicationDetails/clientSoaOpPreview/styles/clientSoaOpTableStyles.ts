@@ -35,6 +35,35 @@ export const tableStyles = StyleSheet.create({
   tableRowEven: {
     backgroundColor: '#FFFFFF',
   },
+  mobileItemCard: {
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
+    gap: 4,
+  },
+  mobileItemMetaRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 6,
+    marginTop: 4,
+    paddingTop: 4,
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
+  },
+  mobileItemMetaText: {
+    fontFamily: TYPOGRAPHY.fonts.primary,
+    fontSize: 11,
+    color: '#475569',
+  },
+  mobileItemAmountText: {
+    fontFamily: TYPOGRAPHY.fonts.primary,
+    fontSize: 12,
+    fontWeight: TYPOGRAPHY.weights.bold,
+    color: '#0F172A',
+  },
   tdParticularName: {
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontSize: 12,
@@ -54,8 +83,10 @@ export const tableStyles = StyleSheet.create({
   },
   tableTotalRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 6,
     backgroundColor: '#FFFFFF',
     paddingVertical: 10,
     paddingHorizontal: 12,
@@ -76,8 +107,10 @@ export const tableStyles = StyleSheet.create({
   },
   opTotalRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 6,
     backgroundColor: '#F0FDF4',
     paddingVertical: 10,
     paddingHorizontal: 12,

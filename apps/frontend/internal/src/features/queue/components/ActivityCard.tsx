@@ -606,8 +606,8 @@ export function ActivityCard({
         </View>
 
         {/* Bottom row: Assignment + Evaluator Indicator + Type badges */}
-        <View style={styles.bottomRow}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1, minWidth: 0 }}>
+        <View style={[styles.bottomRow, { flexWrap: "wrap", gap: 6 }]}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6, flexShrink: 1, minWidth: 0 }}>
             {effectiveOffice.length > 0 ? (
               <View style={[styles.assignPill, { backgroundColor: isDark ? colors.neutral[800] : colors.neutral[100] }]}>
                 <Lucide name="map-pin" size={10} color={textMuted} />

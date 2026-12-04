@@ -280,6 +280,7 @@ function renderCellValue(v: unknown, fieldKey?: string): React.ReactNode {
                   key={sk}
                   style={{
                     flexDirection: 'row',
+                    flexWrap: 'wrap',
                     justifyContent: 'space-between',
                     alignItems: 'center',
                     gap: 6,
@@ -317,6 +318,7 @@ function renderCellValue(v: unknown, fieldKey?: string): React.ReactNode {
             key={sk}
             style={{
               flexDirection: 'row',
+              flexWrap: 'wrap',
               justifyContent: 'space-between',
               alignItems: 'center',
               gap: 6,
@@ -372,8 +374,10 @@ export function JsonTableSummaryRow({
       <View
         style={{
           flexDirection: 'row',
+          flexWrap: 'wrap',
           alignItems: 'center',
           justifyContent: 'space-between',
+          gap: 6,
           marginBottom: 10,
         }}
       >
@@ -385,6 +389,7 @@ export function JsonTableSummaryRow({
             color: '#475569',
             textTransform: 'uppercase',
             letterSpacing: 0.5,
+            flexShrink: 1,
           }}
         >
           {label}
@@ -485,7 +490,8 @@ export function JsonTableSummaryRow({
                       key={k}
                       style={{
                         flex: isSerial ? 2 : isMakeOrModel ? 1.4 : isDeviceType ? 1.5 : 1,
-                        minWidth: isSerial ? 180 : 140,
+                        minWidth: isSerial ? 150 : 120,
+                        maxWidth: '100%',
                         backgroundColor: '#F8FAFC',
                         padding: 10,
                         borderRadius: 8,

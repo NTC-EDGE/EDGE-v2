@@ -6,6 +6,7 @@ import {
   Pressable,
   ScrollView,
   Platform,
+  useWindowDimensions,
 } from 'react-native';
 import {
   COLORS,
@@ -33,6 +34,8 @@ import { ExamAdmissionScannerModal } from '../components/ExamAdmissionScannerMod
 
 export function ScheduleScreen() {
   const { colors, isDark } = useTheme();
+  const { width } = useWindowDimensions();
+  const isMobile = width < 768;
   const state = useScheduleState();
 
   const filterOptions: Array<{ id: ScheduleStatusFilter; label: string; count?: number }> = [
@@ -46,7 +49,7 @@ export function ScheduleScreen() {
     <View style={[styles.screen, { backgroundColor: colors.bg }]}>
       <ScrollView
         style={{ flex: 1 }}
-        contentContainerStyle={styles.container}
+        contentContainerStyle={[styles.container, isMobile && styles.containerMobile]}
         showsVerticalScrollIndicator={false}
       >
         {/* Page Header */}
@@ -201,7 +204,7 @@ export function ScheduleScreen() {
         {!state.isLoading && state.paginatedSchedules.length > 0 && (
           <View style={styles.cardsGrid}>
             {state.paginatedSchedules.map((schedule, idx) => (
-              <View key={schedule.id} style={styles.gridItem}>
+              <View key={schedule.id} style={[styles.gridItem, isMobile && styles.gridItemMobile]}>
                 <ScheduleCard
                   schedule={schedule}
                   index={idx}
@@ -234,7 +237,7 @@ export function ScheduleScreen() {
                 styles.pageBtn,
                 { borderColor: isDark ? 'rgba(255, 255, 255, 0.15)' : colors.border, backgroundColor: isDark ? colors.neutral[800] : colors.cardBg },
                 state.currentPage === 1 && styles.pageBtnDisabled,
-                Platform.select({ web: { cursor: state.currentPage === 1 ? 'not-allowed' : 'pointer' } as object }),
+                Platform.select({ web: { cursor: state.currentPage === 1 ? 'auto' : 'pointer' } }),
               ]}
               disabled={state.currentPage === 1}
               onPress={() => state.setCurrentPage((p) => Math.max(1, p - 1))}
@@ -256,7 +259,7 @@ export function ScheduleScreen() {
                 styles.pageBtn,
                 { borderColor: isDark ? 'rgba(255, 255, 255, 0.15)' : colors.border, backgroundColor: isDark ? colors.neutral[800] : colors.cardBg },
                 state.currentPage === state.totalPages && styles.pageBtnDisabled,
-                Platform.select({ web: { cursor: state.currentPage === state.totalPages ? 'not-allowed' : 'pointer' } as object }),
+                Platform.select({ web: { cursor: state.currentPage === state.totalPages ? 'auto' : 'pointer' } }),
               ]}
               disabled={state.currentPage === state.totalPages}
               onPress={() => state.setCurrentPage((p) => Math.min(state.totalPages, p + 1))}
@@ -345,9 +348,11 @@ const styles = StyleSheet.create({
   toastContainer: {
     position: 'absolute',
     top: SPACING[20],
-    right: SPACING[24],
+    left: SPACING[16],
+    right: SPACING[16],
     zIndex: 999999,
     maxWidth: 420,
+    alignSelf: 'flex-end',
   },
   container: {
     padding: SPACING[20],
@@ -355,8 +360,11 @@ const styles = StyleSheet.create({
     gap: SPACING[16],
     width: '100%',
   },
+  containerMobile: {
+    padding: SPACING[12],
+    paddingBottom: 90,
+  },
   createBtn: {
-    minWidth: 160,
     paddingHorizontal: SPACING[16],
   },
   statsGrid: {
@@ -366,7 +374,7 @@ const styles = StyleSheet.create({
   },
   statCard: {
     flex: 1,
-    minWidth: 200,
+    minWidth: 140,
     padding: SPACING[12],
     borderRadius: RADIUS.card,
     borderWidth: 1,
@@ -441,6 +449,11 @@ const styles = StyleSheet.create({
     overflow: 'visible',
     position: 'relative',
   },
+  gridItemMobile: {
+    flex: 0,
+    width: '100%',
+    minWidth: 0,
+  },
   floatingPaginationOverlay: {
     position: 'absolute',
     bottom: SPACING[16],
@@ -451,9 +464,11 @@ const styles = StyleSheet.create({
   },
   paginationGlassPill: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: SPACING[10],
+    gap: SPACING[8],
+    maxWidth: '94%',
     paddingHorizontal: SPACING[12],
     paddingVertical: SPACING[8],
     borderRadius: RADIUS.circle,

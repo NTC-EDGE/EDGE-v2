@@ -449,19 +449,21 @@ export function ApplicantRecordTab({
 
       {/* Applicant nav bar */}
       {localApplicants.length > 1 && (
-        <View style={[styles.applicantSelectorBar, { backgroundColor: isDark ? colors.neutral[900] : colors.brand[50], borderColor: isDark ? colors.neutral[700] : colors.brand[200], marginTop: SPACING[8], marginBottom: SPACING[4], zIndex: 10 }]}>
+        <View style={[styles.applicantSelectorBar, { flexWrap: 'wrap', gap: 6, backgroundColor: isDark ? colors.neutral[900] : colors.brand[50], borderColor: isDark ? colors.neutral[700] : colors.brand[200], marginTop: SPACING[8], marginBottom: SPACING[4], zIndex: 10 }]}>
           {localApplicants.length > 1 && (
             <Pressable disabled={activeIdx === 0} onPress={() => onSelectApplicantIndex?.(Math.max(0, activeIdx - 1))} style={[styles.selectorNavBtn, activeIdx === 0 && { opacity: 0.3 }]}>
               <Lucide name="chevron-left" size={14} color={isDark ? colors.brand[400] : colors.brand[800]} />
               <Text style={[styles.selectorNavBtnText, { color: isDark ? colors.brand[400] : colors.brand[800] }]}>Previous</Text>
             </Pressable>
           )}
-          <View style={styles.selectorCenter}>
+          <View style={[styles.selectorCenter, { flex: 1, minWidth: 0, flexWrap: 'wrap' }]}>
             <Lucide name="user" size={14} color={isDark ? colors.brand[400] : colors.brand[800]} />
-            <Text style={[styles.selectorTitleText, { color: isDark ? colors.neutral[300] : colors.neutral[700] }]}>
-              {localApplicants.length > 1 ? `Applicant Record ${activeIdx + 1} of ${localApplicants.length}:` : 'Applicant Record:'}
+            <Text style={[styles.selectorTitleText, { color: isDark ? colors.neutral[300] : colors.neutral[700] }]} numberOfLines={1}>
+              {localApplicants.length > 1 ? `Applicant ${activeIdx + 1}/${localApplicants.length}:` : 'Applicant:'}
             </Text>
-            <Text style={[styles.selectorNameText, { color: isDark ? colors.brand[300] : colors.brand[900] }]}>{activeApplicant?.name}</Text>
+            <Text style={[styles.selectorNameText, { color: isDark ? colors.brand[300] : colors.brand[900], flexShrink: 1 }]} numberOfLines={1}>
+              {activeApplicant?.name}
+            </Text>
           </View>
           {localApplicants.length > 1 && (
             <Pressable disabled={activeIdx >= localApplicants.length - 1} onPress={() => onSelectApplicantIndex?.(Math.min(localApplicants.length - 1, activeIdx + 1))} style={[styles.selectorNavBtn, activeIdx >= localApplicants.length - 1 && { opacity: 0.3 }]}>

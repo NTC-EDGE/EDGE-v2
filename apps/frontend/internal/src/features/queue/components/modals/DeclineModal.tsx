@@ -170,8 +170,10 @@ const styles = StyleSheet.create({
   },
   hintRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 4,
     marginTop: SPACING[4],
   },
   mandatoryHint: {

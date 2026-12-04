@@ -453,6 +453,8 @@ const styles = StyleSheet.create({
     gap: 10,
     flexWrap: 'wrap',
     flex: 1,
+    flexShrink: 1,
+    minWidth: 0,
   },
 
   rightHeaderGroup: {
@@ -557,13 +559,15 @@ const styles = StyleSheet.create({
     backgroundColor: '#EEF2FF',
     borderWidth: 1,
     borderColor: '#C7D2FE',
-    maxWidth: 280,
+    maxWidth: '100%',
+    flexShrink: 1,
   },
   variantBadgeText: {
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontSize: 11,
     fontWeight: TYPOGRAPHY.weights.semibold,
     color: '#4338CA',
+    flexShrink: 1,
   },
 
   serviceName: {

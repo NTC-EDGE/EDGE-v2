@@ -7,6 +7,7 @@ import {
   Text,
   TextInput,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { Icon as Lucide, SPACING, useTheme, SkeletonLoader } from '@edge/ui';
 import { useAdminAuditLogs, AuditLogDto } from '@edge/api';
@@ -78,6 +79,8 @@ function safeParseJson(jsonString?: string | null): Record<string, unknown> | nu
 
 export function AuditLogsScreen() {
   const { colors, isDark } = useTheme();
+  const { width } = useWindowDimensions();
+  const isMobile = width < 768;
   const { user } = useAuthContext();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<LogStatus | 'All'>('All');
@@ -161,12 +164,12 @@ export function AuditLogsScreen() {
   return (
     <ScrollView
       style={[styles.scroll, { backgroundColor: canvasBg }]}
-      contentContainerStyle={styles.content}
+      contentContainerStyle={[styles.content, isMobile && styles.contentMobile]}
       showsVerticalScrollIndicator={false}
     >
       {/* ── Page Title ─────────────────────────────────────────────────── */}
       <View style={styles.titleRow}>
-        <View>
+        <View style={{ flex: 1, minWidth: 160 }}>
           <Text style={[styles.pageTitle, { color: textColor }]}>Audit Logs</Text>
           <Text style={[styles.pageSub, { color: mutedColor }]}>
             Immutable audit trail — {totalCount} events recorded today
@@ -185,7 +188,7 @@ export function AuditLogsScreen() {
       <View style={[styles.tableCard, { backgroundColor: cardBg, borderColor }]}>
         <View style={[styles.toolbar, { borderBottomColor: borderColor }]}>
           {/* Search */}
-          <View style={[styles.searchBox, { backgroundColor: inputBg, borderColor }]}>
+          <View style={[styles.searchBox, isMobile && styles.searchBoxMobile, { backgroundColor: inputBg, borderColor }]}>
             <Lucide name="search" size={13} color={mutedColor} />
             <TextInput
               style={[styles.searchInput, { color: textColor }]}
@@ -261,15 +264,17 @@ export function AuditLogsScreen() {
           </View>
         </View>
 
-        {/* ── Table Header ────────────────────────────────────────────── */}
-        <View style={[styles.tableHeader, { backgroundColor: isDark ? colors.neutral[900] : colors.neutral[50], borderBottomColor: borderColor }]}>
-          <Text style={[styles.th, styles.colTs, { color: mutedColor }]}>TIMESTAMP</Text>
-          <Text style={[styles.th, styles.colEvent, { color: mutedColor }]}>EVENT</Text>
-          <Text style={[styles.th, styles.colType, { color: mutedColor }]}>TYPE</Text>
-          <Text style={[styles.th, styles.colActor, { color: mutedColor }]}>ACTOR</Text>
-          <Text style={[styles.th, styles.colIp, { color: mutedColor }]}>IP ADDRESS</Text>
-          <Text style={[styles.th, styles.colStatus, { color: mutedColor }]}>STATUS</Text>
-        </View>
+        {/* ── Table Header (Desktop) ──────────────────────────────────── */}
+        {!isMobile && (
+          <View style={[styles.tableHeader, { backgroundColor: isDark ? colors.neutral[900] : colors.neutral[50], borderBottomColor: borderColor }]}>
+            <Text style={[styles.th, styles.colTs, { color: mutedColor }]}>TIMESTAMP</Text>
+            <Text style={[styles.th, styles.colEvent, { color: mutedColor }]}>EVENT</Text>
+            <Text style={[styles.th, styles.colType, { color: mutedColor }]}>TYPE</Text>
+            <Text style={[styles.th, styles.colActor, { color: mutedColor }]}>ACTOR</Text>
+            <Text style={[styles.th, styles.colIp, { color: mutedColor }]}>IP ADDRESS</Text>
+            <Text style={[styles.th, styles.colStatus, { color: mutedColor }]}>STATUS</Text>
+          </View>
+        )}
 
         {/* ── Loading Skeleton ───────────────────────────────────────── */}
         {isLoading && (
@@ -280,8 +285,48 @@ export function AuditLogsScreen() {
           </View>
         )}
 
-        {/* ── Table Rows ─────────────────────────────────────────────── */}
-        {!isLoading && filtered.map((log, idx) => {
+        {/* ── Table Rows / Mobile Audit Cards ────────────────────────── */}
+        {!isLoading && isMobile && filtered.map((log, idx) => {
+          const st = getStatusStyle(log.status);
+          const tp = getTypeStyle(log.type);
+          return (
+            <Pressable
+              key={log.id}
+              onPress={() => setSelectedLog(log)}
+              style={[
+                styles.mobileLogCard,
+                { borderBottomColor: borderColor },
+                idx === filtered.length - 1 && { borderBottomWidth: 0 },
+              ]}
+            >
+              <View style={styles.mobileLogTop}>
+                <Text style={[styles.td, { color: textColor, fontWeight: '600', flex: 1 }]}>
+                  {log.event || log.action}
+                </Text>
+                <Lucide name="chevron-right" size={14} color={mutedColor} />
+              </View>
+              <View style={styles.mobileLogBadges}>
+                <View style={[styles.badge, { backgroundColor: tp.bg }]}>
+                  <Text style={[styles.badgeText, { color: tp.text }]}>{log.type || 'System'}</Text>
+                </View>
+                <View style={[styles.badge, { backgroundColor: st.bg }]}>
+                  <View style={[styles.statusDot, { backgroundColor: st.dot }]} />
+                  <Text style={[styles.badgeText, { color: st.text }]}>{log.status || 'Success'}</Text>
+                </View>
+              </View>
+              <View style={styles.mobileLogMeta}>
+                <Text style={[styles.mobileMetaText, { color: mutedColor }]} numberOfLines={1}>
+                  Actor: {log.actor}
+                </Text>
+                <Text style={[styles.mobileMetaText, styles.monoFont, { color: mutedColor }]}>
+                  {formatTimestamp(log.timestamp)} • {log.ipAddress}
+                </Text>
+              </View>
+            </Pressable>
+          );
+        })}
+
+        {!isLoading && !isMobile && filtered.map((log, idx) => {
           const st = getStatusStyle(log.status);
           const tp = getTypeStyle(log.type);
           return (
@@ -337,8 +382,10 @@ export function AuditLogsScreen() {
           <View
             style={{
               flexDirection: 'row',
+              flexWrap: 'wrap',
               alignItems: 'center',
               justifyContent: 'space-between',
+              gap: 8,
               paddingHorizontal: SPACING[16],
               paddingVertical: SPACING[12],
               borderTopWidth: 1,
@@ -389,8 +436,8 @@ export function AuditLogsScreen() {
             <View style={[styles.modalContent, { backgroundColor: cardBg, borderColor }]}>
               {/* Modal Header */}
               <View style={[styles.modalHeader, { borderBottomColor: borderColor }]}>
-                <View style={{ flex: 1, gap: 4 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
                     <Text style={[styles.modalTitle, { color: textColor }]}>
                       {selectedLog.event || selectedLog.action}
                     </Text>
@@ -531,10 +578,15 @@ const styles = StyleSheet.create({
     gap: SPACING[16],
     width: '100%',
   },
+  contentMobile: {
+    padding: SPACING[12],
+  },
   titleRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: SPACING[12],
   },
   pageTitle: {
     fontSize: 22,
@@ -565,11 +617,12 @@ const styles = StyleSheet.create({
   },
   toolbar: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     padding: SPACING[12],
     borderBottomWidth: 1,
-    gap: SPACING[12],
+    gap: SPACING[10],
   },
   searchBox: {
     flexDirection: 'row',
@@ -580,7 +633,12 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     borderWidth: 1,
     flex: 1,
+    minWidth: 200,
     maxWidth: 400,
+  },
+  searchBoxMobile: {
+    minWidth: '100%',
+    maxWidth: '100%',
   },
   searchInput: {
     flex: 1,
@@ -589,6 +647,7 @@ const styles = StyleSheet.create({
   },
   filters: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: SPACING[6],
   },
   filterPill: {
@@ -660,6 +719,29 @@ const styles = StyleSheet.create({
   },
   emptyText: {
     fontSize: 13,
+  },
+  mobileLogCard: {
+    paddingHorizontal: SPACING[12],
+    paddingVertical: SPACING[12],
+    borderBottomWidth: 1,
+    gap: 6,
+  },
+  mobileLogTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  mobileLogBadges: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  mobileLogMeta: {
+    gap: 2,
+  },
+  mobileMetaText: {
+    fontSize: 11.5,
   },
   // Modal styles
   modalOverlay: {

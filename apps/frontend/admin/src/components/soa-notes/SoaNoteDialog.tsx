@@ -178,7 +178,7 @@ export function SoaNoteDialog({
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center justify-between">
+            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex flex-wrap items-center justify-between gap-1">
               <span>
                 Notes / Terms Content <span className="text-rose-500">*</span>
               </span>
@@ -196,7 +196,7 @@ export function SoaNoteDialog({
             />
           </div>
 
-          <DialogFooter className="pt-2 gap-2 sm:gap-0">
+          <DialogFooter className="pt-2">
             <Button
               type="button"
               variant="outline"

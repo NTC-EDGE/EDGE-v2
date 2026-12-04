@@ -1,5 +1,5 @@
 import React from "react";
-import { View, Text, StyleSheet, TouchableOpacity } from "react-native";
+import { View, Text, StyleSheet, TouchableOpacity, useWindowDimensions } from "react-native";
 import { COLORS, TYPOGRAPHY, SPACING, Icon } from "@edge/ui";
 import { Select } from "../../../shared/components/Select";
 import { Button } from "../../../shared/components/Button";
@@ -24,6 +24,9 @@ export function PreferencesSettingsTab({
   onSave,
   isSaving,
 }: PreferencesSettingsTabProps) {
+  const { width } = useWindowDimensions();
+  const isMobile = width < 640;
+
   return (
     <View style={styles.container}>
       {/* ── 1. Default Regional Routing Card ────────────────────── */}
@@ -41,7 +44,7 @@ export function PreferencesSettingsTab({
         </View>
 
         <View style={styles.grid}>
-          <View style={styles.col6}>
+          <View style={[styles.col6, isMobile && { width: "100%" }]}>
             <Text style={styles.selectLabel}>Default NTC Region</Text>
             <Select
               placeholder={loadingTenants ? "Loading Regions..." : "Select default region..."}
@@ -54,7 +57,7 @@ export function PreferencesSettingsTab({
             />
           </View>
 
-          <View style={styles.col6}>
+          <View style={[styles.col6, isMobile && { width: "100%" }]}>
             <Text style={styles.selectLabel}>Default Field Office</Text>
             <Select
               placeholder={
@@ -88,7 +91,7 @@ export function PreferencesSettingsTab({
         <View style={styles.optionsList}>
           {/* Mode Selection */}
           <View style={styles.optionRow}>
-            <View style={{ flex: 1 }}>
+            <View style={{ flex: 1, minWidth: 160 }}>
               <Text style={styles.optionTitle}>Default Filing Mode</Text>
               <Text style={styles.optionSubtitle}>
                 Choose whether you primarily file as an Individual Applicant or on behalf of a Corporate Entity.
@@ -259,7 +262,7 @@ const styles = StyleSheet.create({
   col6: {
     width: "50%",
     paddingHorizontal: 8,
-    minWidth: 260,
+    minWidth: 0,
   },
   selectLabel: {
     fontFamily: TYPOGRAPHY.fonts.primary,
@@ -273,9 +276,10 @@ const styles = StyleSheet.create({
   },
   optionRow: {
     flexDirection: "row",
+    flexWrap: "wrap",
     justifyContent: "space-between",
     alignItems: "center",
-    gap: 16,
+    gap: 12,
   },
   optionTitle: {
     fontFamily: TYPOGRAPHY.fonts.primary,

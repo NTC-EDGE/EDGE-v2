@@ -39,6 +39,8 @@ export function SectionCard({ icon, title, accentColor = '#0F2C59', children }: 
         </View>
         <Text
           style={{
+            flex: 1,
+            flexShrink: 1,
             fontFamily: TYPOGRAPHY.fonts.primary,
             fontSize: 14,
             fontWeight: '700',

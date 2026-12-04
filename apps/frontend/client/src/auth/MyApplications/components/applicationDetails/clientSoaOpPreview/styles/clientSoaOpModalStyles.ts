@@ -27,7 +27,7 @@ export const modalStyles = StyleSheet.create({
   },
   modalBody: {
     flex: 1,
-    minHeight: 500,
+    minHeight: 0,
     backgroundColor: '#FFFFFF',
   },
   modalBodyContent: {
@@ -82,6 +82,7 @@ export const modalStyles = StyleSheet.create({
   },
   modalFooter: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'flex-end',
     alignItems: 'center',
     paddingHorizontal: SPACING[20],

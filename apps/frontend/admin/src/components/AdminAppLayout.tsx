@@ -67,9 +67,11 @@ export function AdminAppLayout({ children }: { children: React.ReactNode }) {
         {/* Main Area */}
         <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
           {/* Top Header */}
-          <header className="h-16 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between px-4 md:px-6 bg-white/80 dark:bg-slate-900/80 backdrop-blur-md flex-shrink-0 transition-colors duration-200">
-            <BackendStatusIndicator />
-            <div className="flex items-center gap-4">
+          <header className="h-16 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 px-4 md:px-6 bg-white/80 dark:bg-slate-900/80 backdrop-blur-md flex-shrink-0 transition-colors duration-200">
+            <div className="min-w-0 flex-1">
+              <BackendStatusIndicator />
+            </div>
+            <div className="flex items-center gap-2 sm:gap-4 shrink-0">
               <ThemeToggle />
               <UserButton />
             </div>

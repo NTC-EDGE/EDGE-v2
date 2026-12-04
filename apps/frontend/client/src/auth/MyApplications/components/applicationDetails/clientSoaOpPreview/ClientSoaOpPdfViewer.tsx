@@ -84,7 +84,7 @@ export function ClientSoaOpPdfViewer({
       <View style={pdfStyles.pdfContainer}>
         {React.createElement('iframe', {
           src: pdfBlobUrl,
-          style: { width: '100%', height: '100%', minHeight: '680px', border: 'none', borderRadius: '8px' },
+          style: { width: '100%', height: '100%', flex: 1, border: 'none', borderRadius: '8px' },
           title: iframeTitle,
         })}
       </View>

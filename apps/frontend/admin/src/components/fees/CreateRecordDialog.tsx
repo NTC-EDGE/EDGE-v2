@@ -297,7 +297,7 @@ export function CreateRecordDialog({
               </div>
 
               <div className="space-y-2.5">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <label className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider block">Service Fees & Amounts *</label>
                   <Button
                     type="button"
@@ -310,7 +310,7 @@ export function CreateRecordDialog({
                 </div>
                 <div className="space-y-3 h-[260px] overflow-y-auto pr-1">
                   {feeEntries.map((entry, index) => (
-                    <div key={index} className="flex gap-2 items-center bg-slate-50 dark:bg-slate-950 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800/80">
+                    <div key={index} className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-end bg-slate-50 dark:bg-slate-950 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800/80">
                       <div className="flex-1 space-y-1.5 min-w-0">
                         <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase">Fee Code</label>
                         <select
@@ -327,33 +327,35 @@ export function CreateRecordDialog({
                         </select>
                       </div>
 
-                      <div className="w-28 space-y-1.5 shrink-0">
-                        <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase">Amount</label>
-                        <div className="relative">
-                          <span className="absolute left-2.5 top-1.5 text-slate-400 text-xs font-semibold pointer-events-none">₱</span>
-                          <input
-                            type="number"
-                            min="0"
-                            step="0.01"
-                            required
-                            placeholder="0.00"
-                            value={entry.amount}
-                            onChange={(e) => handleUpdateFeeEntry(index, "amount", Number(e.target.value))}
-                            className="w-full pl-6 pr-2 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-800 rounded-lg text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500 font-mono"
-                          />
+                      <div className="flex items-end gap-2">
+                        <div className="flex-1 sm:w-28 sm:flex-none space-y-1.5">
+                          <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase">Amount</label>
+                          <div className="relative">
+                            <span className="absolute left-2.5 top-1.5 text-slate-400 text-xs font-semibold pointer-events-none">₱</span>
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              required
+                              placeholder="0.00"
+                              value={entry.amount}
+                              onChange={(e) => handleUpdateFeeEntry(index, "amount", Number(e.target.value))}
+                              className="w-full pl-6 pr-2 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-800 rounded-lg text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500 font-mono"
+                            />
+                          </div>
                         </div>
-                      </div>
 
-                      {feeEntries.length > 1 && (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          onClick={() => handleRemoveFeeEntry(index)}
-                          className="h-8 w-8 p-0 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 rounded-lg shrink-0 self-end mb-0.5"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </Button>
-                      )}
+                        {feeEntries.length > 1 && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            onClick={() => handleRemoveFeeEntry(index)}
+                            className="h-8 w-8 p-0 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 rounded-lg shrink-0 mb-0.5"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </Button>
+                        )}
+                      </div>
                     </div>
                   ))}
                 </div>

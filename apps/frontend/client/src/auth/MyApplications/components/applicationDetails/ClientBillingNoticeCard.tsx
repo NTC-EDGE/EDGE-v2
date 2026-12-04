@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Platform } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, Platform, useWindowDimensions } from 'react-native';
 import { Icon, SPACING, TYPOGRAPHY } from '@edge/ui';
 import { Application } from '../../data/applicationsData';
 import {
@@ -52,6 +52,8 @@ export function ClientBillingNoticeCard({
   feedbackRating = null,
   onOpenFeedbackModal,
 }: ClientBillingNoticeCardProps) {
+  const { width } = useWindowDimensions();
+  const isMobile = width < 640;
   const [showFeeDetails, setShowFeeDetails] = useState(true);
 
   const meta = getPreviewApplicationMetadata(app);
@@ -386,6 +388,7 @@ export function ClientBillingNoticeCard({
     <View
       style={[
         styles.cardContainer,
+        isMobile && { padding: 14 },
         isAssessmentOnly && {
           borderColor: '#DDD6FE',
           borderLeftColor: '#7C3AED',
@@ -558,20 +561,41 @@ export function ClientBillingNoticeCard({
         />
       </TouchableOpacity>
 
-      {/* Inline Fee Items Breakdown Table */}
+      {/* Inline Fee Items Breakdown Table / Stacked Mobile Cards */}
       {showFeeDetails && (
         <View style={styles.tableContainer}>
-          <View style={styles.tableHeader}>
-            <Text style={[styles.thCell, { flex: 3 }]}>Particular / Description</Text>
-            <Text style={[styles.thCell, { width: 55, textAlign: 'center' }]}>Units</Text>
-            <Text style={[styles.thCell, { width: 90, textAlign: 'right' }]}>Rate</Text>
-            <Text style={[styles.thCell, { width: 100, textAlign: 'right' }]}>Amount</Text>
-          </View>
+          {!isMobile && (
+            <View style={styles.tableHeader}>
+              <Text style={[styles.thCell, { flex: 3 }]}>Particular / Description</Text>
+              <Text style={[styles.thCell, { width: 55, textAlign: 'center' }]}>Units</Text>
+              <Text style={[styles.thCell, { width: 90, textAlign: 'right' }]}>Rate</Text>
+              <Text style={[styles.thCell, { width: 100, textAlign: 'right' }]}>Amount</Text>
+            </View>
+          )}
 
           {lineItems.map((item, idx) => {
             const units = typeof item.noOfUnits === 'number' && item.noOfUnits > 0 ? item.noOfUnits : 1;
             const rate = typeof item.feeRate === 'number' && !isNaN(item.feeRate) ? item.feeRate : (item.amount / units);
             const amount = typeof item.amount === 'number' && !isNaN(item.amount) ? item.amount : rate * units;
+
+            if (isMobile) {
+              return (
+                <View key={item.id || idx} style={[styles.mobileFeeCard, idx % 2 === 1 && styles.tableRowEven]}>
+                  <Text style={styles.particularName}>{item.particular}</Text>
+                  <Text style={styles.particularSub}>
+                    Code: {item.itemCode || 'NTC-FEE'} • Validity: {item.validityYears || 1} yr(s)
+                  </Text>
+                  <View style={styles.mobileFeeMathRow}>
+                    <Text style={styles.mobileFeeMathText}>
+                      {units} × {formatCurrency(rate).replace('PHP ', '₱')}
+                    </Text>
+                    <Text style={styles.mobileFeeAmountText}>
+                      {formatCurrency(amount).replace('PHP ', '₱')}
+                    </Text>
+                  </View>
+                </View>
+              );
+            }
 
             return (
               <View key={item.id || idx} style={[styles.tableRow, idx % 2 === 1 && styles.tableRowEven]}>
@@ -592,7 +616,7 @@ export function ClientBillingNoticeCard({
             );
           })}
 
-          <View style={styles.tableTotalRow}>
+          <View style={[styles.tableTotalRow, { flexWrap: 'wrap', gap: 6 }]}>
             <Text style={styles.tableTotalLabel}>Total Amount Payable:</Text>
             <Text style={styles.tableTotalAmount}>{formatCurrency(totalAmount)}</Text>
           </View>
@@ -646,7 +670,16 @@ export function ClientBillingNoticeCard({
       </View>
 
       {/* Action Buttons Toolbar */}
-      <View style={[styles.actionRow, { flexDirection: isDesktop ? 'row' : 'column', gap: 10 }]}>
+      <View
+        style={[
+          styles.actionRow,
+          {
+            flexDirection: isDesktop ? 'row' : 'column',
+            alignItems: isDesktop ? 'center' : 'stretch',
+            gap: 10,
+          },
+        ]}
+      >
         <View style={styles.docButtonsGroup}>
           <TouchableOpacity
             style={styles.viewReportsBtn}
@@ -829,7 +862,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 12,
     flex: 1,
-    minWidth: 260,
+    minWidth: 0,
   },
   iconCircle: {
     width: 40,
@@ -948,6 +981,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+    flex: 1,
+    minWidth: 0,
   },
   tableToggleTitle: {
     fontFamily: TYPOGRAPHY.fonts.primary,
@@ -955,6 +990,7 @@ const styles = StyleSheet.create({
     fontWeight: TYPOGRAPHY.weights.bold,
     color: '#0369A1',
     letterSpacing: 0.5,
+    flexShrink: 1,
   },
   tableContainer: {
     borderWidth: 1,
@@ -989,6 +1025,34 @@ const styles = StyleSheet.create({
   },
   tableRowEven: {
     backgroundColor: '#F8FAFC',
+  },
+  mobileFeeCard: {
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
+    gap: 4,
+  },
+  mobileFeeMathRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 4,
+    paddingTop: 4,
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
+    gap: 8,
+  },
+  mobileFeeMathText: {
+    fontFamily: TYPOGRAPHY.fonts.primary,
+    fontSize: 11,
+    color: '#475569',
+  },
+  mobileFeeAmountText: {
+    fontFamily: TYPOGRAPHY.fonts.primary,
+    fontSize: 12,
+    fontWeight: TYPOGRAPHY.weights.bold,
+    color: '#0F172A',
   },
   tdCell: {
     fontFamily: TYPOGRAPHY.fonts.primary,
@@ -1044,6 +1108,7 @@ const styles = StyleSheet.create({
   viewReportsBtn: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 8,
     backgroundColor: '#F0F9FF',
     borderWidth: 1,
@@ -1051,12 +1116,15 @@ const styles = StyleSheet.create({
     paddingVertical: 9,
     paddingHorizontal: 14,
     borderRadius: 8,
+    flexShrink: 1,
+    maxWidth: '100%',
   },
   viewReportsBtnText: {
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontSize: 12.5,
     fontWeight: TYPOGRAPHY.weights.semibold,
     color: '#0369A1',
+    flexShrink: 1,
   },
   orBadgeFigure: {
     flexDirection: 'row',
@@ -1079,6 +1147,7 @@ const styles = StyleSheet.create({
   payBtn: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 8,
     backgroundColor: '#0284C7',
     paddingVertical: 10,
@@ -1156,6 +1225,7 @@ const styles = StyleSheet.create({
   },
   compiledSectionHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
     gap: 8,
@@ -1166,6 +1236,7 @@ const styles = StyleSheet.create({
     fontWeight: TYPOGRAPHY.weights.bold,
     color: '#0F2C59',
     letterSpacing: 0.5,
+    flexShrink: 1,
   },
   openAllLinkBtn: {
     flexDirection: 'row',

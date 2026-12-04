@@ -10,6 +10,7 @@ import {
   Platform,
   Linking,
   Animated,
+  useWindowDimensions,
 } from 'react-native';
 import {
   COLORS,
@@ -112,6 +113,8 @@ export function SoaReportPreviewModal({
   updateApplication,
 }: SoaReportPreviewModalProps) {
   const { colors, isDark } = useTheme();
+  const { width } = useWindowDimensions();
+  const isNarrowOp = width < 520;
   const { config: tenantConfig } = useTenantConfig(app.tenantId);
   const allowManualOpNumber = tenantConfig.allowManualOpNumber === true;
   const [editingOpNumber, setEditingOpNumber] = useState<boolean>(false);
@@ -773,11 +776,19 @@ export function SoaReportPreviewModal({
         </View>
 
         {/* Voucher Footer: OR Stamp Box + Collecting Officer Signature */}
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', marginTop: 4 }}>
+        <View
+          style={{
+            flexDirection: isNarrowOp ? 'column' : 'row',
+            justifyContent: 'space-between',
+            alignItems: isNarrowOp ? 'stretch' : 'flex-end',
+            gap: isNarrowOp ? 12 : 0,
+            marginTop: 4,
+          }}
+        >
           {/* OR Stamp Box */}
           <View
             style={{
-              width: 190,
+              width: isNarrowOp ? '100%' : 190,
               borderWidth: 1,
               borderColor: isDark ? colors.neutral[600] : '#000000',
               padding: 6,
@@ -811,7 +822,7 @@ export function SoaReportPreviewModal({
           </View>
 
           {/* Signature Box */}
-          <View style={{ flex: 1, paddingLeft: 24, alignItems: 'center' }}>
+          <View style={{ flex: isNarrowOp ? undefined : 1, paddingLeft: isNarrowOp ? 0 : 24, alignItems: 'center' }}>
             <View style={{ width: 180, borderBottomWidth: 1, borderBottomColor: isDark ? colors.neutral[400] : '#000000', marginBottom: 4 }} />
             <Text style={{ fontSize: 10, fontWeight: '700', color: isDark ? colors.neutral[100] : '#0f172a' }}>
               {officerName}
@@ -882,7 +893,7 @@ export function SoaReportPreviewModal({
                   color={isDark ? colors.brand[400] : colors.brand[600]}
                 />
               </View>
-              <View>
+              <View style={{ flex: 1, minWidth: 0 }}>
                 <Text
                   style={[
                     styles.modalTitle,
@@ -961,6 +972,7 @@ export function SoaReportPreviewModal({
                 style={[
                   styles.dropdownMenu,
                   {
+                    maxWidth: Math.max(200, width - 32),
                     backgroundColor: isDark ? colors.neutral[900] : COLORS.neutral.white,
                     borderColor: isDark ? colors.neutral[700] : colors.neutral[300],
                   },
@@ -1111,14 +1123,17 @@ export function SoaReportPreviewModal({
           </View>
 
           {/* Document Tab Selector */}
-          <View
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
             style={[
-              styles.tabBar,
+              styles.tabBarScroll,
               {
                 backgroundColor: isDark ? colors.neutral[800] : colors.neutral[100],
                 borderBottomColor: isDark ? colors.neutral[800] : colors.neutral[200],
               },
             ]}
+            contentContainerStyle={styles.tabBar}
           >
             <Pressable
               style={[
@@ -1299,7 +1314,7 @@ export function SoaReportPreviewModal({
                 Application Dossier
               </Text>
             </Pressable>
-          </View>
+          </ScrollView>
 
           {/* Individual SOA / Individual OP Applicant Selector Bar */}
           {(docType === 'soa' || docType === 'op') && isIndividualBillingMode && app.soasList && app.soasList.length > 0 && (
@@ -2411,7 +2426,7 @@ export function SoaReportPreviewModal({
               </Pressable>
             )}
 
-            <View style={{ flex: 1 }} />
+            {!isNarrowOp && <View style={{ flex: 1 }} />}
 
             <Pressable
               style={[
@@ -2494,6 +2509,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: SPACING[12],
     flex: 1,
+    minWidth: 0,
   },
   headerActions: {
     flexDirection: 'row',
@@ -2592,12 +2608,16 @@ const styles = StyleSheet.create({
     padding: SPACING[6],
     borderRadius: RADIUS.sm,
   },
+  tabBarScroll: {
+    flexGrow: 0,
+    flexShrink: 0,
+    borderBottomWidth: 1,
+  },
   tabBar: {
     flexDirection: 'row',
     paddingHorizontal: SPACING[16],
     paddingVertical: SPACING[8],
     gap: SPACING[8],
-    borderBottomWidth: 1,
   },
   tabItem: {
     flexDirection: 'row',
@@ -2608,6 +2628,7 @@ const styles = StyleSheet.create({
     borderRadius: RADIUS.sm,
     borderWidth: 1,
     borderColor: 'transparent',
+    flexShrink: 0,
   },
   tabText: {
     fontFamily: TYPOGRAPHY.fonts.primary,
@@ -2781,8 +2802,10 @@ const styles = StyleSheet.create({
   },
   modalFooter: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
-    gap: SPACING[12],
+    justifyContent: 'flex-end',
+    gap: SPACING[10],
     paddingHorizontal: SPACING[20],
     paddingVertical: SPACING[12],
     borderTopWidth: 1,

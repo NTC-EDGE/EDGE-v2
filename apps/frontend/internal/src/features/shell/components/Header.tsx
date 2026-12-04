@@ -10,6 +10,7 @@ import {
   Text,
   View,
   ViewStyle,
+  useWindowDimensions,
 } from 'react-native';
 import {
   COLORS,
@@ -265,6 +266,9 @@ export function Header({
   onNavigate,
 }: HeaderProps) {
   const { colors, isDark } = useTheme();
+  const { width } = useWindowDimensions();
+  const isVeryNarrow = width < 360;
+  const clampedNotifWidth = Math.min(320, Math.max(240, width - 24));
   const [profileOpen, setProfileOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
@@ -446,10 +450,11 @@ export function Header({
         styles.header,
         headerDynamicStyle,
         isMobile && styles.headerMobile,
+        isVeryNarrow && styles.headerVeryNarrow,
       ]}
     >
       {/* ── Left: Hamburger (mobile) + Logo ─────────────────────────────── */}
-      <View style={styles.left}>
+      <View style={[styles.left, isVeryNarrow && styles.leftVeryNarrow]}>
         {isMobile && onMenuPress !== undefined && (
           <Pressable onPress={onMenuPress} style={[styles.iconBtn, { backgroundColor: iconBtnBg }]}>
             <Lucide name="menu" size={18} color={iconColor} />
@@ -457,7 +462,7 @@ export function Header({
         )}
         <Image
           source={footerLogoAsset}
-          style={isMobile ? styles.logoMobile : styles.logo}
+          style={isVeryNarrow ? styles.logoVeryNarrow : isMobile ? styles.logoMobile : styles.logo}
           resizeMode="contain"
         />
       </View>
@@ -476,7 +481,7 @@ export function Header({
       )}
 
       {/* ── Right: Controls ─────────────────────────────────────────────── */}
-      <View style={styles.right}>
+      <View style={[styles.right, isVeryNarrow && styles.rightVeryNarrow]}>
         {/* Theme toggle — icon only */}
         <ThemeToggle
           variant="icon"
@@ -511,12 +516,16 @@ export function Header({
             animationType="none"
             onRequestClose={() => setNotifOpen(false)}
           >
-            <Pressable style={styles.modalOverlay} onPress={() => setNotifOpen(false)}>
+            <Pressable
+              style={[styles.modalOverlay, isMobile && styles.modalOverlayMobile]}
+              onPress={() => setNotifOpen(false)}
+            >
               <Pressable
                 style={[
                   styles.notifDropdown,
                   SHADOWS.modal,
                   {
+                    width: clampedNotifWidth,
                     backgroundColor: dropdownBg,
                     borderColor: dropdownBorder,
                   },
@@ -635,7 +644,7 @@ export function Header({
         </View>
 
         {/* Vertical divider */}
-        <View style={[styles.divider, { backgroundColor: dividerColor }]} />
+        <View style={[styles.divider, isVeryNarrow && styles.dividerVeryNarrow, { backgroundColor: dividerColor }]} />
 
         {/* Profile */}
         {!isMobile ? (
@@ -803,11 +812,18 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACING[12],
     height: 56,
   },
+  headerVeryNarrow: {
+    paddingHorizontal: SPACING[8],
+    gap: SPACING[6],
+  },
   left: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: SPACING[10],
     flexShrink: 0,
+  },
+  leftVeryNarrow: {
+    gap: SPACING[6],
   },
   logo: {
     height: 40,
@@ -816,6 +832,10 @@ const styles = StyleSheet.create({
   logoMobile: {
     height: 34,
     width: 110,
+  },
+  logoVeryNarrow: {
+    height: 28,
+    width: 84,
   },
   breadcrumb: {
     flex: 1,
@@ -840,6 +860,9 @@ const styles = StyleSheet.create({
     gap: SPACING[8],
     marginLeft: 'auto',
   },
+  rightVeryNarrow: {
+    gap: SPACING[4],
+  },
   iconBtn: {
     width: 34,
     height: 34,
@@ -861,6 +884,10 @@ const styles = StyleSheet.create({
     alignItems: 'flex-end',
     paddingTop: 54,
     paddingRight: 16,
+  },
+  modalOverlayMobile: {
+    paddingRight: 12,
+    paddingLeft: 12,
   },
   bellWrap: {
     position: 'relative',
@@ -890,6 +917,9 @@ const styles = StyleSheet.create({
     width: 1,
     height: 20,
     marginHorizontal: 4,
+  },
+  dividerVeryNarrow: {
+    marginHorizontal: 2,
   },
   profileBtn: {
     flexDirection: 'row',

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, Text, TouchableOpacity } from 'react-native';
+import { View, Text, TouchableOpacity, useWindowDimensions } from 'react-native';
 import { Icon, TYPOGRAPHY } from '@edge/ui';
 import { NTCService } from '../../../data/servicesData';
 import { GeneralApplicantData } from '../../hooks/useGeneralServiceWizard';
@@ -48,6 +48,8 @@ export function JurisdictionParametersCard({
   applicationTypeLabel,
   elementsLabel,
 }: JurisdictionParametersCardProps) {
+  const { width } = useWindowDimensions();
+  const isMobile = width < 640;
   const [showCombinationInfo, setShowCombinationInfo] = useState(false);
 
   const effectiveElements = elementsLabel && elementsLabel.trim().length > 0
@@ -103,27 +105,27 @@ export function JurisdictionParametersCard({
   return (
     <SectionCard icon="sliders" title="Application & Service Parameters" accentColor="#0F2C59">
       <View style={{ gap: 4 }}>
-        <View style={{ flexDirection: 'row', gap: 8 }}>
-          <View style={{ flex: 1 }}>
+        <View style={{ flexDirection: isMobile ? 'column' : 'row', gap: isMobile ? 4 : 8 }}>
+          <View style={isMobile ? undefined : { flex: 1 }}>
             <SummaryRow label="Selected Service" value={service.title} />
           </View>
-          <View style={{ flex: 1 }}>
+          <View style={isMobile ? undefined : { flex: 1 }}>
             <SummaryRow label="Service Category" value={service.category || 'Standard Licensing'} />
           </View>
         </View>
-        <View style={{ flexDirection: 'row', gap: 8 }}>
-          <View style={{ flex: 1 }}>
+        <View style={{ flexDirection: isMobile ? 'column' : 'row', gap: isMobile ? 4 : 8 }}>
+          <View style={isMobile ? undefined : { flex: 1 }}>
             <SummaryRow label="Regional Office Jurisdiction" value={regionName} />
           </View>
-          <View style={{ flex: 1 }}>
+          <View style={isMobile ? undefined : { flex: 1 }}>
             <SummaryRow label="Processing Office / Branch" value={officeName} />
           </View>
         </View>
-        <View style={{ flexDirection: 'row', gap: 8 }}>
-          <View style={{ flex: 1 }}>
+        <View style={{ flexDirection: isMobile ? 'column' : 'row', gap: isMobile ? 4 : 8 }}>
+          <View style={isMobile ? undefined : { flex: 1 }}>
             <SummaryRow label="Variant" value={combinationDisplayLabel || variantLabel} />
           </View>
-          <View style={{ flex: 1 }}>
+          <View style={isMobile ? undefined : { flex: 1 }}>
             <SummaryRow label="Filing Mode" value={appModeLabel} />
           </View>
         </View>

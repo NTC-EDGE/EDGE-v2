@@ -95,9 +95,9 @@ function StatCard({
         </div>
       </div>
 
-      <div className="mt-4 flex items-center justify-between">
-        <span className="text-[11px] text-slate-500">{subtitle}</span>
-        <span className={`text-xs font-semibold flex items-center gap-1 ${textColor} opacity-0 group-hover:opacity-100 transition-opacity`}>
+      <div className="mt-4 flex items-center justify-between gap-2">
+        <span className="text-[11px] text-slate-500 min-w-0 truncate">{subtitle}</span>
+        <span className={`text-xs font-semibold flex items-center gap-1 shrink-0 ${textColor} opacity-100 lg:opacity-0 lg:group-hover:opacity-100 transition-opacity`}>
           View <ArrowRight className="h-3 w-3" />
         </span>
       </div>
@@ -338,12 +338,12 @@ export default function Dashboard() {
             <Activity className="w-5 h-5 text-indigo-500 dark:text-indigo-400" />
             <h2 className="text-2xl font-extrabold text-slate-900 dark:text-white tracking-tight">System Admin Dashboard</h2>
           </div>
-          <p className="text-sm text-slate-600 dark:text-slate-400 ml-7">
+          <p className="text-sm text-slate-600 dark:text-slate-400 sm:ml-7">
             Real-time configuration overview for the NTC-EDGE ecosystem.
           </p>
         </div>
 
-        <div className="px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center gap-2 shadow-sm">
+        <div className="px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center gap-2 shadow-sm self-start md:self-auto">
           <UserCheck className="w-4 h-4 text-indigo-500 dark:text-indigo-400" />
           <span className="text-xs text-slate-500 dark:text-slate-400">Active Scope:</span>
           <span className="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider font-mono">
@@ -382,14 +382,14 @@ export default function Dashboard() {
               <Link
                 key={i}
                 href={link.href}
-                className={`p-4 rounded-xl bg-white dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800 ${link.hover} transition-colors group space-y-1.5 shadow-sm`}
+                className={`block min-w-0 p-4 rounded-xl bg-white dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800 ${link.hover} transition-colors group space-y-1.5 shadow-sm`}
               >
-                <div className="flex items-center justify-between">
-                  <span className={`text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 ${link.color}`}>
-                    <link.icon className="w-4 h-4" />
-                    {link.label}
+                <div className="flex items-center justify-between gap-2">
+                  <span className={`text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 min-w-0 ${link.color}`}>
+                    <link.icon className="w-4 h-4 shrink-0" />
+                    <span className="truncate">{link.label}</span>
                   </span>
-                  <ArrowRight className={`w-4 h-4 text-slate-400 dark:text-slate-600 group-hover:${link.color} transition-colors`} />
+                  <ArrowRight className={`w-4 h-4 shrink-0 text-slate-400 dark:text-slate-600 group-hover:${link.color} transition-colors`} />
                 </div>
                 <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{link.desc}</p>
               </Link>

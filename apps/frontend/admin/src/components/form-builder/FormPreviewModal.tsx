@@ -236,7 +236,7 @@ function PreviewField({ field, value = "", onChange, effectiveState, role }: Pre
 
   if (field.type === "section-header") {
     return (
-      <div className="col-span-2 pt-3 pb-1 border-b border-indigo-200 dark:border-indigo-800 flex items-center justify-between gap-2">
+      <div className="col-span-1 sm:col-span-2 pt-3 pb-1 border-b border-indigo-200 dark:border-indigo-800 flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-bold text-slate-900 dark:text-white uppercase tracking-wider">
           {field.sectionTitle || field.label}
         </h3>
@@ -266,10 +266,10 @@ function PreviewField({ field, value = "", onChange, effectiveState, role }: Pre
   }
 
   if (field.type === "divider") {
-    return <div className="col-span-2"><hr className="border-slate-200 dark:border-slate-800 my-2" /></div>;
+    return <div className="col-span-1 sm:col-span-2"><hr className="border-slate-200 dark:border-slate-800 my-2" /></div>;
   }
 
-  const colSpanClass = (field.cols ?? 2) === 1 ? "col-span-1" : "col-span-2";
+  const colSpanClass = (field.cols ?? 2) === 1 ? "col-span-1" : "col-span-1 sm:col-span-2";
 
   if (field.type === "textarea") {
     return (
@@ -677,7 +677,7 @@ function RepeaterFieldPreview({
   };
 
   return (
-    <div className="col-span-2 space-y-2 pt-1">
+    <div className="col-span-1 sm:col-span-2 space-y-2 pt-1">
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-2">
           <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">

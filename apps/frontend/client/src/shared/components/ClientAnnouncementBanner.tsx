@@ -296,10 +296,11 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "flex-start",
     flex: 1,
-    minWidth: 260,
+    minWidth: 0,
   },
   textColumn: {
     flex: 1,
+    minWidth: 0,
     gap: 2,
   },
   titleRow: {
@@ -323,6 +324,7 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: TYPOGRAPHY.weights.bold,
     fontFamily: TYPOGRAPHY.fonts.primary,
+    flexShrink: 1,
   },
   message: {
     fontSize: 12,
@@ -332,6 +334,7 @@ const styles = StyleSheet.create({
   },
   actionsRow: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     gap: 8,
   },

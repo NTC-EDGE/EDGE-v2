@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, StyleSheet } from 'react-native';
+import { View, Text, StyleSheet, useWindowDimensions } from 'react-native';
 import { Icon, TYPOGRAPHY, RADIUS, SPACING, useTheme } from '@edge/ui';
 
 export interface AppliedServiceDetail {
@@ -41,6 +41,8 @@ export function HeroReviewHeader({
   isAssessmentOnly = false,
 }: HeroReviewHeaderProps) {
   const { colors, isDark } = useTheme();
+  const { width } = useWindowDimensions();
+  const isCompact = !isDesktop || width < 640;
 
   // Consolidate services list
   const activeServices: AppliedServiceDetail[] = React.useMemo(() => {
@@ -353,6 +355,7 @@ export function HeroReviewHeader({
                 key={svc.id ?? `svc-${idx}`}
                 style={[
                   styles.serviceCard,
+                  isCompact && { minWidth: 0, width: '100%', flex: undefined },
                   { backgroundColor: itemBg, borderColor: itemBorder },
                 ]}
               >
@@ -548,6 +551,7 @@ const styles = StyleSheet.create({
   },
   singleServiceInfo: {
     flex: 1,
+    minWidth: 0,
     gap: 3,
   },
   serviceSectionTitle: {

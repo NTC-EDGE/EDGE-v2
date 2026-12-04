@@ -94,7 +94,9 @@ export function ClientSoaOpHeader({
           <Icon name={iconName} size={20} color={iconColor} />
         </View>
         <View style={{ flex: 1, minWidth: 0 }}>
-          <Text style={headerStyles.modalTitle} numberOfLines={1}>Official Documents • {tabTitle}</Text>
+          <Text style={headerStyles.modalTitle} numberOfLines={isMobile ? 2 : 1}>
+            {isMobile ? tabTitle : `Official Documents • ${tabTitle}`}
+          </Text>
           <Text style={headerStyles.modalSubtitle} numberOfLines={1}>
             Ref #{refNum} • {applicantName}
           </Text>

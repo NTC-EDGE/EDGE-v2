@@ -279,8 +279,8 @@ export function ApplicantRequirementsSection({
 
             return (
               <View key={reqItem.requirementId} style={[styles.reqItem, { borderBottomColor: isDark ? colors.neutral[800] : colors.neutral[100] }]}>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                  <Text style={[styles.reqLabel, { color: isDark ? colors.neutral[200] : colors.neutral[800] }]}>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+                  <Text style={[styles.reqLabel, { flex: 1, minWidth: 140, color: isDark ? colors.neutral[200] : colors.neutral[800] }]}>
                     {reqItem.requirementName}
                   </Text>
                   <View style={{ flexDirection: 'row', gap: 6 }}>
@@ -292,9 +292,9 @@ export function ApplicantRequirementsSection({
                   </View>
                 </View>
 
-                <View style={[styles.reqFileRow, { position: 'relative', zIndex: isMenuOpen ? 100 : 1 }]}>
+                <View style={[styles.reqFileRow, { flexWrap: 'wrap', position: 'relative', zIndex: isMenuOpen ? 100 : 1 }]}>
                   <Lucide name={reqItem.contentType?.includes('pdf') || reqItem.fileName?.endsWith('.pdf') ? 'file-text' : 'image'} size={14} color={isDark ? colors.brand[400] : colors.brand[700]} />
-                  <Text style={[styles.reqFilename, { color: isDark ? colors.neutral[300] : colors.neutral[700] }]} numberOfLines={1}>
+                  <Text style={[styles.reqFilename, { minWidth: 120, color: isDark ? colors.neutral[300] : colors.neutral[700] }]} numberOfLines={1}>
                     {reqItem.fileName || 'No document file attached'}
                   </Text>
                   {isAttached && (

@@ -23,7 +23,7 @@ export const employeesToolbarStyles = StyleSheet.create({
   },
   searchBox: {
     flex: 1,
-    minWidth: 260,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: COLORS.neutral[50],
@@ -54,6 +54,7 @@ export const employeesToolbarStyles = StyleSheet.create({
   },
   dropdownContainer: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     position: 'relative',
     gap: 8,
@@ -76,7 +77,8 @@ export const employeesToolbarStyles = StyleSheet.create({
     borderRadius: RADIUS.button,
     paddingHorizontal: SPACING[12],
     height: 40,
-    minWidth: 150,
+    minWidth: 120,
+    flexShrink: 1,
     gap: 8,
     ...Platform.select({
       web: {
@@ -89,12 +91,14 @@ export const employeesToolbarStyles = StyleSheet.create({
     fontSize: 13,
     fontWeight: TYPOGRAPHY.weights.semibold,
     color: COLORS.neutral[800],
+    flexShrink: 1,
   },
   dropdownMenu: {
     position: 'absolute',
     top: 46,
-    left: 45,
+    left: 0,
     width: 190,
+    maxWidth: '100%',
     backgroundColor: COLORS.neutral.white,
     borderRadius: RADIUS.button,
     borderWidth: 1,

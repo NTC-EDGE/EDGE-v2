@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, TouchableOpacity, ActivityIndicator } from 'react-native';
+import { View, Text, TouchableOpacity, ActivityIndicator, useWindowDimensions } from 'react-native';
 import { Icon } from '@edge/ui';
 import { styles } from './paymentSubmissionStyles';
 
@@ -16,8 +16,11 @@ export function PaymentSubmissionFooter({
   onClose,
   onSubmit,
 }: PaymentSubmissionFooterProps) {
+  const { width } = useWindowDimensions();
+  const isMobile = width < 640;
+
   return (
-    <View style={styles.footer}>
+    <View style={[styles.footer, isMobile && { paddingHorizontal: 12 }]}>
       <TouchableOpacity style={styles.cancelBtn} onPress={onClose} disabled={isSubmitting}>
         <Text style={styles.cancelBtnText}>Cancel</Text>
       </TouchableOpacity>

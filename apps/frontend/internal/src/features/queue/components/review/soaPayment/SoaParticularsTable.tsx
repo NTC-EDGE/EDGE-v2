@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { View, Text, TextInput, Pressable, Platform } from "react-native";
+import { View, Text, TextInput, Pressable, Platform, useWindowDimensions } from "react-native";
 import { useTheme, COLORS, RADIUS, TYPOGRAPHY, Icon as Lucide, DatePickerInput, toast } from "@edge/ui";
 import {
   extractOrNumbers,
@@ -45,6 +45,8 @@ export function SoaParticularsTable({
   updateApplication,
 }: SoaParticularsTableProps) {
   const { colors, isDark } = useTheme();
+  const { width } = useWindowDimensions();
+  const isCompactTable = width < 640;
   const [editingDueDate, setEditingDueDate] = useState(false);
   const [dueDraft, setDueDraft] = useState(app.dueDate);
   const [optimisticDueDate, setOptimisticDueDate] = useState<string | null>(null);
@@ -261,7 +263,7 @@ export function SoaParticularsTable({
       ]}
     >
       <View style={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, marginBottom: 12 }}>
-        <View style={{ flex: 1, minWidth: 220 }}>
+        <View style={{ flex: 1, minWidth: isCompactTable ? 0 : 220 }}>
           <Text style={[styles.billingLabel, { color: isDark ? colors.brand[500] : colors.brand[700] }]}>OFFICIAL BILLING RECORD</Text>
           <Text style={[styles.billingTitle, { color: isDark ? colors.neutral[100] : colors.neutral[900] }]}>Statement of Account</Text>
           {displayedSoaNumber !== null && displayedSoaNumber !== undefined && displayedSoaNumber.trim().length > 0 ? (
@@ -621,52 +623,109 @@ export function SoaParticularsTable({
         </View>
       )}
 
-      <View style={[styles.feeTable, { borderColor: isDark ? colors.neutral[700] : colors.neutral[200] }]}>
-        <View style={[styles.feeTableHeader, { backgroundColor: isDark ? colors.neutral[900] : colors.neutral[50] }]}>
-          {["Particular", "No. of Years", "%", "No. of Units", "Fees", "Amount"].map((col) => (
-            <Text
-              key={col}
+      {isCompactTable ? (
+        <View style={styles.feeMobileList}>
+          {displayedSoaItems.map((item: SoaItem, idx: number) => (
+            <View
+              key={idx}
               style={[
-                styles.feeTableHeaderCell,
-                { color: isDark ? colors.neutral[300] : colors.neutral[600] },
-                col === "Particular" ? { flex: 2 } : { flex: 1, textAlign: "right" },
+                styles.feeMobileCard,
+                {
+                  borderColor: isDark ? colors.neutral[700] : colors.neutral[200],
+                  backgroundColor: isDark ? colors.neutral[900] : colors.neutral[50],
+                },
               ]}
             >
-              {col}
-            </Text>
+              <View style={styles.feeMobileHeader}>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={[styles.feeParticularName, { color: isDark ? colors.neutral[100] : colors.neutral[900] }]}>
+                    {item.particular}
+                  </Text>
+                  <Text style={[styles.feeParticularSub, { color: isDark ? colors.neutral[500] : colors.neutral[400] }]}>
+                    {item.validityYears > 0 ? `Validity • ${item.validityYears} Year(s) • ` : ''}Code: {item.code}
+                  </Text>
+                </View>
+                <Text style={[styles.feeMobileAmount, { color: isDark ? colors.brand[300] : colors.brand[700] }]}>
+                  {formatAmount(item.amount)}
+                </Text>
+              </View>
+              <View style={[styles.feeMobileMetaGrid, { borderTopColor: isDark ? colors.neutral[700] : colors.neutral[200] }]}>
+                <View style={styles.feeMobileMetaCell}>
+                  <Text style={[styles.feeMobileMetaLabel, { color: isDark ? colors.neutral[400] : colors.neutral[500] }]}>YEARS</Text>
+                  <Text style={[styles.feeMobileMetaValue, { color: isDark ? colors.neutral[200] : colors.neutral[800] }]}>
+                    {item.validityYears > 0 ? item.validityYears : '—'}
+                  </Text>
+                </View>
+                <View style={styles.feeMobileMetaCell}>
+                  <Text style={[styles.feeMobileMetaLabel, { color: isDark ? colors.neutral[400] : colors.neutral[500] }]}>%</Text>
+                  <Text style={[styles.feeMobileMetaValue, { color: isDark ? colors.neutral[200] : colors.neutral[800] }]}>
+                    {item.percentage}
+                  </Text>
+                </View>
+                <View style={styles.feeMobileMetaCell}>
+                  <Text style={[styles.feeMobileMetaLabel, { color: isDark ? colors.neutral[400] : colors.neutral[500] }]}>UNITS</Text>
+                  <Text style={[styles.feeMobileMetaValue, { color: isDark ? colors.neutral[200] : colors.neutral[800] }]}>
+                    {item.noOfUnits}
+                  </Text>
+                </View>
+                <View style={styles.feeMobileMetaCell}>
+                  <Text style={[styles.feeMobileMetaLabel, { color: isDark ? colors.neutral[400] : colors.neutral[500] }]}>FEES</Text>
+                  <Text style={[styles.feeMobileMetaValue, { color: isDark ? colors.neutral[200] : colors.neutral[800] }]}>
+                    {typeof item.fees === 'number' ? formatAmount(item.fees) : (item.fees || '₱0.00')}
+                  </Text>
+                </View>
+              </View>
+            </View>
           ))}
         </View>
-        <View style={[styles.feeTableDivider, { backgroundColor: isDark ? colors.neutral[700] : colors.neutral[200] }]} />
-
-        {displayedSoaItems.map((item: SoaItem, idx: number) => (
-          <View key={idx} style={[styles.feeTableRow, { borderTopColor: isDark ? colors.neutral[800] : colors.neutral[100] }]}>
-            <View style={{ flex: 2 }}>
-              <Text style={[styles.feeParticularName, { color: isDark ? colors.neutral[100] : colors.neutral[900] }]}>{item.particular}</Text>
-              {item.validityYears > 0 && (
-                <Text style={[styles.feeParticularSub, { color: isDark ? colors.neutral[500] : colors.neutral[400] }]}>
-                  Validity • {item.validityYears} Year(s)
-                </Text>
-              )}
-              <Text style={[styles.feeParticularSub, { color: isDark ? colors.neutral[500] : colors.neutral[400] }]}>Code: {item.code}</Text>
-            </View>
-            <Text style={[styles.feeTableCell, { flex: 1, color: isDark ? colors.neutral[200] : colors.neutral[700] }]}>
-              {item.validityYears > 0 ? item.validityYears : '—'}
-            </Text>
-            <Text style={[styles.feeTableCell, { flex: 1, color: isDark ? colors.neutral[200] : colors.neutral[700] }]}>
-              {item.percentage}
-            </Text>
-            <Text style={[styles.feeTableCell, { flex: 1, color: isDark ? colors.neutral[200] : colors.neutral[700] }]}>
-              {item.noOfUnits}
-            </Text>
-            <Text style={[styles.feeTableCell, { flex: 1, color: isDark ? colors.neutral[200] : colors.neutral[700] }]}>
-              {typeof item.fees === 'number' ? formatAmount(item.fees) : (item.fees || '₱0.00')}
-            </Text>
-            <Text style={[styles.feeTableCell, { flex: 1, color: isDark ? colors.neutral[200] : colors.neutral[700] }]}>
-              {formatAmount(item.amount)}
-            </Text>
+      ) : (
+        <View style={[styles.feeTable, { borderColor: isDark ? colors.neutral[700] : colors.neutral[200] }]}>
+          <View style={[styles.feeTableHeader, { backgroundColor: isDark ? colors.neutral[900] : colors.neutral[50] }]}>
+            {["Particular", "No. of Years", "%", "No. of Units", "Fees", "Amount"].map((col) => (
+              <Text
+                key={col}
+                style={[
+                  styles.feeTableHeaderCell,
+                  { color: isDark ? colors.neutral[300] : colors.neutral[600] },
+                  col === "Particular" ? { flex: 2 } : { flex: 1, textAlign: "right" },
+                ]}
+              >
+                {col}
+              </Text>
+            ))}
           </View>
-        ))}
-      </View>
+          <View style={[styles.feeTableDivider, { backgroundColor: isDark ? colors.neutral[700] : colors.neutral[200] }]} />
+
+          {displayedSoaItems.map((item: SoaItem, idx: number) => (
+            <View key={idx} style={[styles.feeTableRow, { borderTopColor: isDark ? colors.neutral[800] : colors.neutral[100] }]}>
+              <View style={{ flex: 2 }}>
+                <Text style={[styles.feeParticularName, { color: isDark ? colors.neutral[100] : colors.neutral[900] }]}>{item.particular}</Text>
+                {item.validityYears > 0 && (
+                  <Text style={[styles.feeParticularSub, { color: isDark ? colors.neutral[500] : colors.neutral[400] }]}>
+                    Validity • {item.validityYears} Year(s)
+                  </Text>
+                )}
+                <Text style={[styles.feeParticularSub, { color: isDark ? colors.neutral[500] : colors.neutral[400] }]}>Code: {item.code}</Text>
+              </View>
+              <Text style={[styles.feeTableCell, { flex: 1, color: isDark ? colors.neutral[200] : colors.neutral[700] }]}>
+                {item.validityYears > 0 ? item.validityYears : '—'}
+              </Text>
+              <Text style={[styles.feeTableCell, { flex: 1, color: isDark ? colors.neutral[200] : colors.neutral[700] }]}>
+                {item.percentage}
+              </Text>
+              <Text style={[styles.feeTableCell, { flex: 1, color: isDark ? colors.neutral[200] : colors.neutral[700] }]}>
+                {item.noOfUnits}
+              </Text>
+              <Text style={[styles.feeTableCell, { flex: 1, color: isDark ? colors.neutral[200] : colors.neutral[700] }]}>
+                {typeof item.fees === 'number' ? formatAmount(item.fees) : (item.fees || '₱0.00')}
+              </Text>
+              <Text style={[styles.feeTableCell, { flex: 1, color: isDark ? colors.neutral[200] : colors.neutral[700] }]}>
+                {formatAmount(item.amount)}
+              </Text>
+            </View>
+          ))}
+        </View>
+      )}
 
       <View
         style={[

@@ -34,6 +34,13 @@ function FormBuilderContent() {
   const [isSaveConfirmOpen, setIsSaveConfirmOpen] = useState(false);
   const [isLeftPanelOpen, setIsLeftPanelOpen] = useState(true);
   const [isRightPanelOpen, setIsRightPanelOpen] = useState(true);
+
+  useEffect(() => {
+    if (typeof window !== "undefined" && window.innerWidth < 1024) {
+      setIsLeftPanelOpen(false);
+      setIsRightPanelOpen(false);
+    }
+  }, []);
   const [masterBaseForm, setMasterBaseForm] = useState<FormSchema | null>(null);
   const [selectedVariant, setSelectedVariant] = useState<string>("ALL");
   const [isVariantEditMode, setIsVariantEditMode] = useState<boolean>(false);

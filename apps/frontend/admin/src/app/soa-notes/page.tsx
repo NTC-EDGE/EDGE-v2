@@ -186,14 +186,14 @@ function SoaNotesContent() {
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
           {tenants.length > 0 && isSystemAdmin && (
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold text-slate-500">Tenant Filter:</span>
+            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto min-w-0">
+              <span className="text-xs font-semibold text-slate-500 shrink-0">Tenant Filter:</span>
               <select
                 value={filterTenantId}
                 onChange={(e) => setFilterTenantId(e.target.value)}
-                className="h-9 px-3 rounded-xl border border-slate-300 dark:border-slate-800 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500 font-medium"
+                className="w-full sm:w-auto max-w-full min-w-0 h-9 px-3 rounded-xl border border-slate-300 dark:border-slate-800 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500 font-medium"
               >
                 <option value="ALL">All Tenants</option>
                 {tenants.map((t) => (

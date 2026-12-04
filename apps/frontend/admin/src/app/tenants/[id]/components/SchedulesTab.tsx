@@ -99,7 +99,7 @@ export function SchedulesTab({ currentTenant, showToast }: SchedulesTabProps) {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
         <div>
           <h3 className="text-base font-bold text-slate-900 dark:text-white">Regional Exam Schedules</h3>
           <p className="text-xs text-slate-600 dark:text-slate-400">Licensure examination schedules and publish toggle control.</p>
@@ -276,7 +276,7 @@ export function SchedulesTab({ currentTenant, showToast }: SchedulesTabProps) {
               </select>
             </div>
 
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-1.5">
                 <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Examination Title *</label>
                 <input
@@ -314,7 +314,7 @@ export function SchedulesTab({ currentTenant, showToast }: SchedulesTabProps) {
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-1.5">
                 <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Exam Date & Time *</label>
                 <input

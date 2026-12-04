@@ -135,10 +135,10 @@ export function ApplicationHeaderCard({
         ) : null}
 
         {app.combinationLabel && isCombinedTransaction ? (
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <View style={[styles.headerVariantBadge, { backgroundColor: '#ECFDF5', borderColor: '#A7F3D0' }]}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1, maxWidth: '100%', flexWrap: 'wrap' }}>
+            <View style={[styles.headerVariantBadge, { backgroundColor: '#ECFDF5', borderColor: '#A7F3D0', flexShrink: 1, maxWidth: '100%' }]}>
               <Icon name="layers" size={11} color="#047857" />
-              <Text style={[styles.headerVariantBadgeText, { color: '#047857' }]}>
+              <Text style={[styles.headerVariantBadgeText, { color: '#047857', flexShrink: 1 }]}>
                 {app.combinationLabel.toUpperCase()}
               </Text>
             </View>
@@ -162,9 +162,9 @@ export function ApplicationHeaderCard({
             </TouchableOpacity>
           </View>
         ) : resolvedServiceVariant ? (
-          <View style={styles.headerVariantBadge}>
+          <View style={[styles.headerVariantBadge, { flexShrink: 1, maxWidth: '100%' }]}>
             <Icon name="layers" size={11} color="#4338CA" />
-            <Text style={styles.headerVariantBadgeText}>
+            <Text style={[styles.headerVariantBadgeText, { flexShrink: 1 }]}>
               {resolvedServiceVariant}
             </Text>
           </View>

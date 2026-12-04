@@ -307,6 +307,9 @@ export const reviewStyles = StyleSheet.create({
   selectorCenter: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
+    flex: 1,
+    minWidth: 0,
     gap: 6,
   },
   selectorTitleText: {
@@ -699,6 +702,51 @@ export const reviewStyles = StyleSheet.create({
     fontSize: TYPOGRAPHY.sizes.label,
     textAlign: "right",
   },
+  feeMobileList: {
+    gap: SPACING[10],
+    marginBottom: SPACING[16],
+  },
+  feeMobileCard: {
+    borderWidth: 1,
+    borderRadius: RADIUS.card,
+    padding: SPACING[12],
+    gap: SPACING[8],
+  },
+  feeMobileHeader: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    justifyContent: "space-between",
+    gap: SPACING[8],
+  },
+  feeMobileAmount: {
+    fontFamily: TYPOGRAPHY.fonts.primary,
+    fontSize: 14,
+    fontWeight: TYPOGRAPHY.weights.bold,
+    flexShrink: 0,
+  },
+  feeMobileMetaGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: SPACING[8],
+    borderTopWidth: 1,
+    paddingTop: SPACING[8],
+  },
+  feeMobileMetaCell: {
+    minWidth: 68,
+    flex: 1,
+  },
+  feeMobileMetaLabel: {
+    fontFamily: TYPOGRAPHY.fonts.primary,
+    fontSize: 9,
+    fontWeight: TYPOGRAPHY.weights.bold,
+    letterSpacing: 0.4,
+  },
+  feeMobileMetaValue: {
+    fontFamily: TYPOGRAPHY.fonts.primary,
+    fontSize: 12,
+    fontWeight: TYPOGRAPHY.weights.semibold,
+    marginTop: 2,
+  },
   totalBox: {
     borderWidth: 1,
     borderRadius: RADIUS.card,
@@ -734,20 +782,23 @@ export const reviewStyles = StyleSheet.create({
   },
   dueDateHeaderRow: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: SPACING[8],
+    gap: 6,
   },
   dueDateLabelGroup: {
     flexDirection: "row",
     alignItems: "center",
     gap: SPACING[6],
+    flexShrink: 1,
   },
   dueDateHighlightLabel: {
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontSize: 11,
     fontWeight: TYPOGRAPHY.weights.bold,
     letterSpacing: 0.5,
+    flexShrink: 1,
   },
   dueDateValueRow: {
     flexDirection: "row",
@@ -869,6 +920,13 @@ export const reviewStyles = StyleSheet.create({
     flexDirection: "row",
     gap: SPACING[12],
   },
+  paymentRowStacked: {
+    flexDirection: "column",
+  },
+  stackedFullWidthCard: {
+    flex: undefined,
+    width: "100%",
+  },
   amountReceivedCard: {
     borderRadius: RADIUS.card,
     padding: SPACING[12],
@@ -927,14 +985,17 @@ export const reviewStyles = StyleSheet.create({
   },
   orValueRow: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "space-between",
+    gap: 6,
     marginTop: 4,
   },
   orValue: {
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontSize: TYPOGRAPHY.sizes.body,
     fontWeight: TYPOGRAPHY.weights.semibold,
+    flexShrink: 1,
   },
   orEditBtn: {
     flexDirection: "row",
@@ -1038,19 +1099,22 @@ export const reviewStyles = StyleSheet.create({
   },
   soaActionBtn: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
-    gap: 5,
+    gap: 6,
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: RADIUS.sm,
     borderWidth: 1,
+    maxWidth: "100%",
     ...Platform.select({
-      web: { cursor: "pointer" } as object,
+      web: { cursor: "pointer" },
     }),
   },
   soaActionBtnText: {
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontSize: 12,
     fontWeight: TYPOGRAPHY.weights.semibold,
+    flexShrink: 1,
   },
 });

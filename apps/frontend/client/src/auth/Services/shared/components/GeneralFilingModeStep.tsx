@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from "react";
-import { View, Text, TouchableOpacity, Alert, Platform, ActivityIndicator } from "react-native";
+import { View, Text, TouchableOpacity, Alert, Platform, ActivityIndicator, useWindowDimensions } from "react-native";
 import * as DocumentPicker from "expo-document-picker";
 import { Icon, COLORS, TYPOGRAPHY } from "@edge/ui";
 import { Select } from "../../../../shared/components/Select";
@@ -137,6 +137,8 @@ export function GeneralFilingModeStep({
   onApplicantsImported,
   errors = {},
 }: GeneralFilingModeStepProps) {
+  const { width } = useWindowDimensions();
+  const isMobile = width < 640;
   const [loading, setLoading] = useState(false);
   const [showCombinationInfo, setShowCombinationInfo] = useState(false);
   const [pendingImportResult, setPendingImportResult] = useState<CsvParseResult | null>(null);
@@ -1123,8 +1125,8 @@ export function GeneralFilingModeStep({
                 </Text>
               </View>
 
-              <View style={{ flexDirection: "row", gap: 12 }}>
-                <View style={{ flex: 1 }}>
+              <View style={{ flexDirection: isMobile ? "column" : "row", gap: 12 }}>
+                <View style={isMobile ? undefined : { flex: 1 }}>
                   <ValidatedInput
                     label="First Name"
                     required={true}
@@ -1144,7 +1146,7 @@ export function GeneralFilingModeStep({
                     }}
                   />
                 </View>
-                <View style={{ flex: 1 }}>
+                <View style={isMobile ? undefined : { flex: 1 }}>
                   <ValidatedInput
                     label="Middle Name"
                     placeholder="e.g., Protacio"
@@ -1162,7 +1164,7 @@ export function GeneralFilingModeStep({
                     }}
                   />
                 </View>
-                <View style={{ flex: 1 }}>
+                <View style={isMobile ? undefined : { flex: 1 }}>
                   <ValidatedInput
                     label="Last Name"
                     required={true}
@@ -1182,7 +1184,7 @@ export function GeneralFilingModeStep({
                     }}
                   />
                 </View>
-                <View style={{ flex: 0.8 }}>
+                <View style={isMobile ? undefined : { flex: 0.8 }}>
                   <Select
                     label="Suffix"
                     options={SUFFIX_OPTIONS}
@@ -1202,8 +1204,8 @@ export function GeneralFilingModeStep({
                 </View>
               </View>
 
-              <View style={{ flexDirection: "row", gap: 12 }}>
-                <View style={{ flex: 1 }}>
+              <View style={{ flexDirection: isMobile ? "column" : "row", gap: 12 }}>
+                <View style={isMobile ? undefined : { flex: 1 }}>
                   <ValidatedInput
                     label="Representative Position / Designation"
                     placeholder="e.g., Authorized Representative / Manager / Trustee / Liaison Officer"
@@ -1217,8 +1219,8 @@ export function GeneralFilingModeStep({
                 </View>
               </View>
 
-              <View style={{ flexDirection: "row", gap: 12 }}>
-                <View style={{ flex: 1 }}>
+              <View style={{ flexDirection: isMobile ? "column" : "row", gap: 12 }}>
+                <View style={isMobile ? undefined : { flex: 1 }}>
                   <ValidatedInput
                     label="Contact Number"
                     placeholder="e.g., 09171234567"
@@ -1236,7 +1238,7 @@ export function GeneralFilingModeStep({
                     }}
                   />
                 </View>
-                <View style={{ flex: 1 }}>
+                <View style={isMobile ? undefined : { flex: 1 }}>
                   <ValidatedInput
                     label="Email Address"
                     placeholder="e.g., representative@domain.com"
@@ -1318,8 +1320,8 @@ export function GeneralFilingModeStep({
                     </Text>
                   </View>
 
-                  <View style={{ flexDirection: "row", gap: 12 }}>
-                    <View style={{ flex: 1 }}>
+                  <View style={{ flexDirection: isMobile ? "column" : "row", gap: 12 }}>
+                    <View style={isMobile ? undefined : { flex: 1 }}>
                       <Select
                         label="Region"
                         placeholder={loadingRegions ? "Loading regions..." : "Select Region..."}
@@ -1346,7 +1348,7 @@ export function GeneralFilingModeStep({
                         }}
                       />
                     </View>
-                    <View style={{ flex: 1 }}>
+                    <View style={isMobile ? undefined : { flex: 1 }}>
                       <Select
                         label="Province"
                         placeholder={
@@ -1387,8 +1389,8 @@ export function GeneralFilingModeStep({
                     </View>
                   </View>
 
-                  <View style={{ flexDirection: "row", gap: 12 }}>
-                    <View style={{ flex: 1 }}>
+                  <View style={{ flexDirection: isMobile ? "column" : "row", gap: 12 }}>
+                    <View style={isMobile ? undefined : { flex: 1 }}>
                       <Select
                         label="City / Municipality"
                         placeholder={
@@ -1427,7 +1429,7 @@ export function GeneralFilingModeStep({
                         }}
                       />
                     </View>
-                    <View style={{ flex: 1 }}>
+                    <View style={isMobile ? undefined : { flex: 1 }}>
                       <Select
                         label="Barangay"
                         placeholder={
@@ -1462,8 +1464,8 @@ export function GeneralFilingModeStep({
                     </View>
                   </View>
 
-                  <View style={{ flexDirection: "row", gap: 12 }}>
-                    <View style={{ flex: 2 }}>
+                  <View style={{ flexDirection: isMobile ? "column" : "row", gap: 12 }}>
+                    <View style={isMobile ? undefined : { flex: 2 }}>
                       <ValidatedInput
                         label="Street / Building / Unit No."
                         placeholder="e.g., 123 Ayala Avenue, Tower One"
@@ -1492,7 +1494,7 @@ export function GeneralFilingModeStep({
                         }}
                       />
                     </View>
-                    <View style={{ flex: 1 }}>
+                    <View style={isMobile ? undefined : { flex: 1 }}>
                       <ValidatedInput
                         label="Zip Code"
                         placeholder="e.g., 1226"
@@ -1553,6 +1555,7 @@ export function GeneralFilingModeStep({
           <View
             style={{
               flexDirection: "row",
+              flexWrap: "wrap",
               alignItems: "center",
               padding: 14,
               borderRadius: 10,
@@ -1574,7 +1577,7 @@ export function GeneralFilingModeStep({
             >
               <Icon name="user" size={16} color="#15803D" />
             </View>
-            <View style={{ flex: 1 }}>
+            <View style={{ flex: 1, minWidth: 160 }}>
               <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 13, fontWeight: "700", color: "#15803D" }}>
                 Single Application (1 Individual Applicant)
               </Text>

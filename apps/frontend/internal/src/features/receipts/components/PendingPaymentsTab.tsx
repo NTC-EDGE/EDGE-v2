@@ -172,7 +172,7 @@ export function PendingPaymentsTab({
                   {/* Card Body */}
                   <View style={styles.cardBody}>
                     <View style={styles.detailsRow}>
-                      <View style={{ flex: 1 }}>
+                      <View style={{ flex: 1, minWidth: 140 }}>
                         <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>APPLICANT / PAYOR</Text>
                         <Text style={[styles.applicantName, { color: colors.text }]}>{payment.applicantName}</Text>
                         <Text style={[styles.applicantType, { color: colors.textMuted }]}>{payment.applicantType}</Text>
@@ -352,6 +352,7 @@ const styles = StyleSheet.create({
   },
   actionBar: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     padding: 12,
@@ -361,6 +362,7 @@ const styles = StyleSheet.create({
   },
   searchBox: {
     flex: 1,
+    minWidth: 180,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
@@ -452,16 +454,20 @@ const styles = StyleSheet.create({
   },
   cardHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 6,
     paddingHorizontal: 14,
     paddingVertical: 10,
     borderBottomWidth: 1,
   },
   headerLeft: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
-    gap: 10,
+    gap: 8,
+    flexShrink: 1,
   },
   statusBadge: {
     flexDirection: 'row',
@@ -496,8 +502,10 @@ const styles = StyleSheet.create({
   },
   detailsRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
+    gap: 8,
   },
   fieldLabel: {
     fontSize: 10,
@@ -528,12 +536,14 @@ const styles = StyleSheet.create({
   },
   metaGrid: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     padding: 10,
     borderRadius: 6,
-    gap: 16,
+    gap: 8,
   },
   metaItem: {
     flex: 1,
+    minWidth: 120,
   },
   metaLabel: {
     fontSize: 10,

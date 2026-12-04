@@ -58,7 +58,7 @@ export function BackendStatusIndicator() {
 
   const toastElement = showToast && (
     <div
-      className={`fixed bottom-6 right-6 z-[9999] flex items-center gap-3 px-4 py-3.5 rounded-xl border shadow-2xl transition-all duration-300 transform translate-y-0 ${
+      className={`fixed bottom-4 left-4 right-4 sm:bottom-6 sm:left-auto sm:right-6 sm:max-w-md z-[9999] flex items-center gap-3 px-4 py-3.5 rounded-xl border shadow-2xl transition-all duration-300 transform translate-y-0 ${
         isOffline
           ? "bg-white dark:bg-slate-900 border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-200 animate-bounce"
           : "bg-white dark:bg-slate-900 border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-200"
@@ -84,16 +84,21 @@ export function BackendStatusIndicator() {
 
   return (
     <>
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-2 sm:gap-3 min-w-0">
         <span
-          className={`h-2.5 w-2.5 rounded-full animate-pulse transition-colors duration-300 ${
+          className={`h-2.5 w-2.5 shrink-0 rounded-full animate-pulse transition-colors duration-300 ${
             isOffline ? "bg-rose-500" : "bg-emerald-500"
           }`}
         ></span>
-        <span className="text-xs text-slate-700 dark:text-slate-300 font-medium transition-colors duration-300">
-          {isOffline
-            ? "System Configuration Service Offline"
-            : "System Configuration Service Connected"}
+        <span className="text-xs text-slate-700 dark:text-slate-300 font-medium transition-colors duration-300 truncate">
+          <span className="sm:hidden">
+            {isOffline ? "Service Offline" : "Service Connected"}
+          </span>
+          <span className="hidden sm:inline">
+            {isOffline
+              ? "System Configuration Service Offline"
+              : "System Configuration Service Connected"}
+          </span>
         </span>
       </div>
 

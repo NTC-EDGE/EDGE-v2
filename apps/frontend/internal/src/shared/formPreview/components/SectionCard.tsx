@@ -21,10 +21,11 @@ export function SectionCard({ icon, title, accentColor = '#0F2C59', children }: 
         borderLeftWidth: 5,
         borderLeftColor: accentColor,
         marginBottom: 16,
+        minWidth: 0,
         ...Platform.select({ web: { boxShadow: '0 2px 4px -1px rgba(0, 0, 0, 0.04)' } }),
       }}
     >
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 14 }}>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginBottom: 14 }}>
         <View
           style={{
             width: 28,
@@ -43,6 +44,9 @@ export function SectionCard({ icon, title, accentColor = '#0F2C59', children }: 
             fontSize: 14,
             fontWeight: '700',
             color: '#0F2C59',
+            flex: 1,
+            flexShrink: 1,
+            minWidth: 0,
           }}
         >
           {title}

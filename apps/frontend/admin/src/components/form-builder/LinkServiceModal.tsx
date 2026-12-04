@@ -176,8 +176,8 @@ export function LinkServiceModal({
 
         {/* Primary Service Banner */}
         {form.serviceName && (
-          <div className="px-5 py-2.5 bg-indigo-50/70 dark:bg-indigo-950/40 border-b border-indigo-100 dark:border-indigo-900/40 flex items-center justify-between text-xs">
-            <div className="flex items-center gap-2">
+          <div className="px-4 sm:px-5 py-2.5 bg-indigo-50/70 dark:bg-indigo-950/40 border-b border-indigo-100 dark:border-indigo-900/40 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
               <Sparkles className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
               <span className="text-slate-600 dark:text-slate-300">
                 Primary Assigned Service:
@@ -216,7 +216,7 @@ export function LinkServiceModal({
               <select
                 value={selectedCategoryId}
                 onChange={(e) => setSelectedCategoryId(e.target.value)}
-                className="px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+                className="w-full sm:w-auto max-w-full min-w-0 px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
               >
                 <option value="">All Service Categories</option>
                 {catalogCategories.map((cat) => (
@@ -314,7 +314,7 @@ export function LinkServiceModal({
               If this form uses specialized variant titles not listed in the catalog, add them here so buttons are created at the top of the form builder.
             </p>
 
-            <div className="flex gap-2 mb-2.5">
+            <div className="flex flex-col sm:flex-row gap-2 mb-2.5">
               <input
                 type="text"
                 value={newVariantInput}
@@ -363,12 +363,12 @@ export function LinkServiceModal({
         </div>
 
         {/* Modal Footer */}
-        <div className="p-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/50 flex items-center justify-between">
+        <div className="p-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/50 flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
-            <Info className="w-3.5 h-3.5 text-indigo-500" />
+            <Info className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
             <span>Changes take effect immediately on the form canvas.</span>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
             <button
               type="button"
               onClick={onClose}

@@ -139,7 +139,7 @@ export function PendingPaymentsView({
                   {/* Card Body */}
                   <View style={styles.cardBody}>
                     <View style={styles.detailsRow}>
-                      <View style={{ flex: 1 }}>
+                      <View style={{ flex: 1, minWidth: 140 }}>
                         <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>APPLICANT / PAYEE</Text>
                         <Text style={[styles.applicantName, { color: colors.text }]}>{payment.applicantName}</Text>
                         <Text style={[styles.applicantType, { color: colors.textMuted }]}>{payment.applicantType}</Text>

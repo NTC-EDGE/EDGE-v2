@@ -106,7 +106,7 @@ export function OfficialReceiptsTab({
           <Text
             style={[
               styles.subViewBtnText,
-              { color: colors.neutral[600] },
+              { color: colors.neutral[600], flexShrink: 1 },
               activeSubView === 'pending' && { color: colors.brand.primary, fontWeight: '800' },
             ]}
           >
@@ -134,7 +134,7 @@ export function OfficialReceiptsTab({
           <Text
             style={[
               styles.subViewBtnText,
-              { color: colors.neutral[600] },
+              { color: colors.neutral[600], flexShrink: 1 },
               activeSubView === 'issued' && { color: colors.brand.primary, fontWeight: '800' },
             ]}
           >

@@ -381,19 +381,19 @@ export function ManageLinkedFeesDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-4xl max-h-[90vh] flex flex-col p-0 gap-0 overflow-hidden bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl">
+      <DialogContent className="w-[calc(100vw-1.5rem)] sm:w-full max-w-4xl max-h-[90vh] flex flex-col p-0 gap-0 overflow-hidden bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 rounded-2xl sm:rounded-3xl shadow-2xl">
         {/* Header */}
-        <DialogHeader className="p-6 pb-4 bg-slate-50/80 dark:bg-slate-950/70 border-b border-slate-200 dark:border-slate-800">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
-              <div className="p-2.5 rounded-2xl bg-indigo-50 dark:bg-indigo-950/70 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800/80">
+        <DialogHeader className="p-4 sm:p-6 pb-4 pr-12 sm:pr-12 shrink-0 bg-slate-50/80 dark:bg-slate-950/70 border-b border-slate-200 dark:border-slate-800 text-left">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="p-2.5 rounded-2xl bg-indigo-50 dark:bg-indigo-950/70 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800/80 shrink-0">
                 {isService && <Boxes className="w-5 h-5" />}
                 {isVariant && <Scale className="w-5 h-5" />}
                 {isElement && <Blocks className="w-5 h-5" />}
               </div>
-              <div>
+              <div className="min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <DialogTitle className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
+                  <DialogTitle className="text-base sm:text-lg font-bold text-slate-900 dark:text-white break-words">
                     {entityTitle}
                   </DialogTitle>
                   {entitySubtitle !== undefined && entitySubtitle !== "" && (
@@ -411,9 +411,9 @@ export function ManageLinkedFeesDialog({
             </div>
 
             {/* Metrics & Add action */}
-            <div className="flex items-center gap-2.5 flex-wrap sm:flex-nowrap">
+            <div className="flex items-center gap-2 flex-wrap shrink-0">
               <div className="px-3 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-400 text-xs font-mono font-bold flex items-center gap-1.5">
-                <Coins className="w-4 h-4" />
+                <Coins className="w-4 h-4 shrink-0" />
                 <span>
                   {isElement ? "Rate / Element: ₱" : "Base Total: ₱"}
                   {(totalBaseSum ?? 0).toLocaleString(undefined, {
@@ -435,10 +435,13 @@ export function ManageLinkedFeesDialog({
               )}
             </div>
           </div>
+        </DialogHeader>
 
-          {/* Statutory Formula Display / Editor in Header */}
+        {/* Content Body (includes Statutory Formula & Editor so table is never crushed) */}
+        <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
+          {/* Statutory Formula Display / Editor */}
           {compositeFormula !== null && (
-            <div className="mt-4 px-4 py-3.5 rounded-2xl bg-indigo-500/10 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800/80 shadow-sm space-y-3">
+            <div className="px-4 py-3.5 rounded-2xl bg-indigo-500/10 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800/80 shadow-sm space-y-3">
               {!isEditingFormula ? (
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                   <div className="flex items-center gap-2.5 flex-wrap min-w-0 flex-1">
@@ -632,10 +635,6 @@ export function ManageLinkedFeesDialog({
               )}
             </div>
           )}
-        </DialogHeader>
-
-        {/* Content Body */}
-        <div className="flex-1 overflow-y-auto p-6">
           {isLoading ? (
             <div className="py-16 text-center text-slate-400 flex flex-col items-center justify-center gap-2">
               <Loader2 className="w-6 h-6 animate-spin text-indigo-500" />
@@ -855,7 +854,7 @@ export function ManageLinkedFeesDialog({
         </div>
 
         {/* Footer */}
-        <DialogFooter className="p-4 bg-slate-50/80 dark:bg-slate-950/70 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between sm:justify-between">
+        <DialogFooter className="p-4 shrink-0 bg-slate-50/80 dark:bg-slate-950/70 border-t border-slate-200 dark:border-slate-800 flex flex-row flex-wrap items-center justify-between gap-2 sm:justify-between">
           <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
             <FileSpreadsheet className="w-4 h-4 text-slate-400" />
             <span>

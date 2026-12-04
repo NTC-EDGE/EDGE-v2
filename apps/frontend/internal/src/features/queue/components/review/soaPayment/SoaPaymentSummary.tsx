@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { View, Text, TextInput, Pressable } from "react-native";
+import { View, Text, TextInput, Pressable, useWindowDimensions } from "react-native";
 import { useTheme, COLORS, SPACING, RADIUS, TYPOGRAPHY, Icon as Lucide, toast } from "@edge/ui";
 import { ApplicationData } from "../../../../../types/application";
 import { parsePaymentBreakdown, extractOrNumbers, useTenantConfig, applicationService, mutateApplications } from "@edge/api";
@@ -26,6 +26,8 @@ export function SoaPaymentSummary({
   updateApplication,
 }: SoaPaymentSummaryProps) {
   const { colors, isDark } = useTheme();
+  const { width } = useWindowDimensions();
+  const isStackedPayment = width < 520;
   const [editingOrNumber, setEditingOrNumber] = useState(false);
   const [orDraft, setOrDraft] = useState(app.payment.orNumber);
   const { config: tenantConfig } = useTenantConfig(app.tenantId);
@@ -92,8 +94,14 @@ export function SoaPaymentSummary({
       </View>
 
       {hasPayment ? (
-        <View style={styles.paymentRow}>
-          <View style={[styles.amountReceivedCard, { backgroundColor: isDark ? colors.brand[500] : colors.brand[800] }]}>
+        <View style={[styles.paymentRow, isStackedPayment && styles.paymentRowStacked]}>
+          <View
+            style={[
+              styles.amountReceivedCard,
+              isStackedPayment && styles.stackedFullWidthCard,
+              { backgroundColor: isDark ? colors.brand[500] : colors.brand[800] },
+            ]}
+          >
             <Text style={styles.amountReceivedLabel}>AMOUNT RECEIVED</Text>
             <Text style={[styles.amountReceivedValue, { color: isDark ? colors.neutral[800] : COLORS.neutral.white }]}>
               PHP {app.payment.amountReceived.toLocaleString('en-US', { minimumFractionDigits: 2 })}
@@ -113,7 +121,7 @@ export function SoaPaymentSummary({
             </View>
           </View>
 
-          <View style={styles.orColumn}>
+          <View style={[styles.orColumn, isStackedPayment && styles.stackedFullWidthCard]}>
             <Text style={[styles.orLabel, { color: isDark ? colors.neutral[400] : colors.neutral[500] }]}>
               OFFICIAL RECEIPT (OR) NUMBER
             </Text>
@@ -236,7 +244,7 @@ export function SoaPaymentSummary({
           }}
         >
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1, minWidth: 180 }}>
               <View
                 style={{
                   width: 36,
@@ -245,11 +253,12 @@ export function SoaPaymentSummary({
                   backgroundColor: isDark ? '#312e81' : '#e0e7ff',
                   alignItems: 'center',
                   justifyContent: 'center',
+                  flexShrink: 0,
                 }}
               >
                 <Lucide name="file-text" size={18} color={isDark ? '#a5b4fc' : '#4f46e5'} />
               </View>
-              <View>
+              <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 13, fontWeight: '700', color: isDark ? '#e0e7ff' : '#3730a3' }}>
                   {isIndividualMode
                     ? `Individual Order(s) of Payment (${Math.max(opsCount, app.soasList?.length ?? 1)} OP) — Ready for Review`

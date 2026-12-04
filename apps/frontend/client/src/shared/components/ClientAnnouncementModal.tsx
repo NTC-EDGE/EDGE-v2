@@ -117,7 +117,7 @@ export function ClientAnnouncementModal({
               <View style={[styles.iconCircle, { backgroundColor: cfg.badgeBg }]}>
                 <Icon name={cfg.icon} size={20} color={cfg.text} />
               </View>
-              <View>
+              <View style={{ flex: 1, minWidth: 0 }}>
                 <View style={[styles.typeBadge, { backgroundColor: cfg.badgeBg, borderColor: cfg.border }]}>
                   <Text style={[styles.typeBadgeText, { color: cfg.text }]}>{cfg.label}</Text>
                 </View>
@@ -206,6 +206,7 @@ const styles = StyleSheet.create({
   cardContainer: {
     width: "100%",
     maxWidth: 580,
+    maxHeight: "90%",
     backgroundColor: "#FFFFFF",
     borderRadius: 16,
     overflow: "hidden",
@@ -230,6 +231,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: SPACING[12],
     flex: 1,
+    minWidth: 0,
   },
   iconCircle: {
     width: 38,
@@ -326,8 +328,10 @@ const styles = StyleSheet.create({
   },
   footerRow: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "flex-end",
+    gap: 8,
     paddingHorizontal: SPACING[20],
     paddingVertical: SPACING[16],
     borderTopWidth: 1,

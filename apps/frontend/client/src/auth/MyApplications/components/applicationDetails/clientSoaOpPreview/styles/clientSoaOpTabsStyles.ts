@@ -199,6 +199,7 @@ export const tabsStyles = StyleSheet.create({
   },
   orTemplateChipsRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 6,
   },

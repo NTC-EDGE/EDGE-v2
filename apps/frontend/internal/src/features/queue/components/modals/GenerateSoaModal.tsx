@@ -9,6 +9,7 @@ import {
   TextInput,
   ActivityIndicator,
   Platform,
+  useWindowDimensions,
 } from 'react-native';
 import {
   COLORS,
@@ -86,6 +87,8 @@ export function GenerateSoaModal({
   onSuccess,
 }: GenerateSoaModalProps) {
   const { colors, isDark } = useTheme();
+  const { width } = useWindowDimensions();
+  const isNarrow = width < 640;
 
   const isBulkApp =
     app.applicationType === 'BULK' ||
@@ -834,7 +837,7 @@ export function GenerateSoaModal({
                   color={isDark ? colors.brand[400] : colors.brand[600]}
                 />
               </View>
-              <View>
+              <View style={{ flex: 1, minWidth: 0 }}>
                 <Text
                   style={[
                     styles.modalTitle,
@@ -1449,7 +1452,7 @@ export function GenerateSoaModal({
                     style={[
                       {
                         flex: 1,
-                        minWidth: 240,
+                        minWidth: isNarrow ? 0 : 200,
                         padding: 12,
                         borderRadius: RADIUS.card,
                         borderWidth: 1.5,
@@ -1497,7 +1500,7 @@ export function GenerateSoaModal({
                     style={[
                       {
                         flex: 1,
-                        minWidth: 240,
+                        minWidth: isNarrow ? 0 : 200,
                         padding: 12,
                         borderRadius: RADIUS.card,
                         borderWidth: 1.5,
@@ -1687,7 +1690,7 @@ export function GenerateSoaModal({
                 </View>
               </View>
 
-              <View style={styles.formRow}>
+              <View style={[styles.formRow, isNarrow && styles.formRowStacked]}>
                 {allowManualSoaNumber && (
                   <View style={styles.formField}>
                     <Text
@@ -1740,7 +1743,7 @@ export function GenerateSoaModal({
                   />
                 </View>
 
-                <View style={[styles.formField, { flex: 0.5 }]}>
+                <View style={[styles.formField, isNarrow ? { flex: undefined, width: '100%' } : { flex: 0.5 }]}>
                   <DatePickerInput
                     label="Due Date"
                     required
@@ -1790,7 +1793,7 @@ export function GenerateSoaModal({
               ]}
             >
               <View style={styles.sectionHeaderRow}>
-                <View style={[styles.sectionHeaderWithIcon, { flex: 1, minWidth: 240 }]}>
+                <View style={[styles.sectionHeaderWithIcon, { flex: 1, minWidth: 0 }]}>
                   <View
                     style={[
                       styles.sectionIconBadge,
@@ -2122,7 +2125,7 @@ export function GenerateSoaModal({
                         </View>
 
                         <View style={styles.itemGrid}>
-                          <View style={{ flex: 2 }}>
+                          <View style={{ flex: 2, minWidth: 180 }}>
                             <Text
                               style={[
                                 styles.miniLabel,
@@ -2165,7 +2168,7 @@ export function GenerateSoaModal({
                             </Pressable>
                           </View>
 
-                          <View style={{ flex: 0.9 }}>
+                          <View style={{ flex: 0.9, minWidth: 90 }}>
                             <Text
                               style={[
                                 styles.miniLabel,
@@ -2190,7 +2193,7 @@ export function GenerateSoaModal({
                           </View>
 
                           {appAsksForYears && (
-                            <View style={{ flex: 0.7 }}>
+                            <View style={{ flex: 0.7, minWidth: 90 }}>
                               <Text
                                 style={[
                                   styles.miniLabel,
@@ -2236,7 +2239,7 @@ export function GenerateSoaModal({
                             </View>
                           )}
 
-                          <View style={{ flex: 0.7 }}>
+                          <View style={{ flex: 0.7, minWidth: 90 }}>
                             <Text
                               style={[
                                 styles.miniLabel,
@@ -2263,7 +2266,7 @@ export function GenerateSoaModal({
                             />
                           </View>
 
-                          <View style={{ flex: 1 }}>
+                          <View style={{ flex: 1, minWidth: 105 }}>
                             <Text
                               style={[
                                 styles.miniLabel,
@@ -2290,7 +2293,7 @@ export function GenerateSoaModal({
                             />
                           </View>
 
-                          <View style={{ flex: 1.1 }}>
+                          <View style={{ flex: 1.1, minWidth: 110 }}>
                             <Text
                               style={[
                                 styles.miniLabel,
@@ -2625,14 +2628,14 @@ export function GenerateSoaModal({
               { borderTopColor: isDark ? colors.neutral[800] : colors.neutral[200] },
             ]}
           >
-            <View style={{ flex: 1, minWidth: 200, marginRight: 12 }}>
+            <View style={{ flex: 1, minWidth: isNarrow ? 0 : 200, marginRight: isNarrow ? 0 : 12 }}>
               <Text style={{ fontSize: 11, color: isDark ? colors.neutral[400] : colors.neutral[500], lineHeight: 15 }}>
                 {isExistingSoa
                   ? 'Saves updated fee particulars. Technical evaluation remains active until formally approved.'
                   : 'Prepares billing assessment. Technical evaluation remains active until formally approved.'}
               </Text>
             </View>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACING[12] }}>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: SPACING[10] }}>
               <Pressable
                 style={[
                   styles.cancelBtn,
@@ -2717,6 +2720,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: SPACING[12],
+    flex: 1,
+    minWidth: 0,
   },
   iconCircle: {
     width: 38,
@@ -2893,6 +2898,10 @@ const styles = StyleSheet.create({
   formRow: {
     flexDirection: 'row',
     gap: SPACING[12],
+  },
+  formRowStacked: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
   },
   formField: {
     flex: 1,
@@ -3113,8 +3122,10 @@ const styles = StyleSheet.create({
   },
   totalSummaryCard: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: SPACING[10],
     padding: SPACING[12],
     borderRadius: RADIUS.sm,
     borderWidth: 1,

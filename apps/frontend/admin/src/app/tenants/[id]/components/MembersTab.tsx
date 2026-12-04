@@ -627,7 +627,7 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
       {/* Filter Pills + Search */}
       {tenantMembersList.length > 0 && (
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 self-start">
+          <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 self-start max-w-full">
             <button
               type="button"
               onClick={() => setStatusFilter("all")}
@@ -933,7 +933,7 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
           </DialogHeader>
 
           {/* Mode Switcher Tabs */}
-          <div className="flex items-center gap-2 p-1 bg-slate-100 dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-slate-800 mt-2">
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 sm:gap-2 p-1 bg-slate-100 dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-slate-800 mt-2">
             <button
               type="button"
               onClick={() => setAddMode("create")}

@@ -1,5 +1,5 @@
 import React from 'react';
-import { StyleSheet, View, Text, Pressable, ScrollView, Platform, LayoutAnimation, UIManager, Animated } from 'react-native';
+import { StyleSheet, View, Text, Pressable, ScrollView, Platform, LayoutAnimation, UIManager, Animated, useWindowDimensions } from 'react-native';
 import {
   COLORS,
   useTheme,
@@ -61,6 +61,8 @@ function AnimatedFeedbackDrawer({ isExpanded, children }: { isExpanded: boolean;
 
 export function FeedbackScreen() {
   const { colors, isDark } = useTheme();
+  const { width } = useWindowDimensions();
+  const isMobile = width < 768;
   const state = useFeedbackState();
 
   const handleToggleExpand = (id: string) => {
@@ -140,7 +142,7 @@ export function FeedbackScreen() {
     <View style={[styles.screen, { backgroundColor: colors.bg }]}>
       <ScrollView
         style={{ flex: 1 }}
-        contentContainerStyle={styles.container}
+        contentContainerStyle={[styles.container, isMobile && styles.containerMobile]}
         showsVerticalScrollIndicator={false}
       >
       {/* ── Page Header ── */}
@@ -462,7 +464,7 @@ export function FeedbackScreen() {
                 styles.pageBtn,
                 { borderColor: isDark ? 'rgba(255, 255, 255, 0.15)' : colors.border, backgroundColor: isDark ? colors.neutral[800] : colors.cardBg },
                 state.currentPage === 1 && styles.pageBtnDisabled,
-                Platform.select({ web: { cursor: state.currentPage === 1 ? 'not-allowed' : 'pointer' } as object }),
+                Platform.select({ web: { cursor: state.currentPage === 1 ? 'auto' : 'pointer' } }),
               ]}
               disabled={state.currentPage === 1}
               onPress={() => state.setCurrentPage((p) => Math.max(1, p - 1))}
@@ -484,7 +486,7 @@ export function FeedbackScreen() {
                 styles.pageBtn,
                 { borderColor: isDark ? 'rgba(255, 255, 255, 0.15)' : colors.border, backgroundColor: isDark ? colors.neutral[800] : colors.cardBg },
                 state.currentPage === state.totalPages && styles.pageBtnDisabled,
-                Platform.select({ web: { cursor: state.currentPage === state.totalPages ? 'not-allowed' : 'pointer' } as object }),
+                Platform.select({ web: { cursor: state.currentPage === state.totalPages ? 'auto' : 'pointer' } }),
               ]}
               disabled={state.currentPage === state.totalPages}
               onPress={() => state.setCurrentPage((p) => Math.min(state.totalPages, p + 1))}
@@ -522,6 +524,10 @@ const styles = StyleSheet.create({
     gap: SPACING[16],
     width: '100%',
   },
+  containerMobile: {
+    padding: SPACING[12],
+    paddingBottom: 80,
+  },
   headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -534,7 +540,7 @@ const styles = StyleSheet.create({
   },
   statCard: {
     flex: 1,
-    minWidth: 200,
+    minWidth: 140,
     padding: SPACING[12],
     borderRadius: RADIUS.card,
     borderWidth: 1,
@@ -615,14 +621,17 @@ const styles = StyleSheet.create({
   },
   cardHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
+    gap: SPACING[8],
   },
   avatarGroup: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: SPACING[10],
     flex: 1,
+    minWidth: 160,
   },
   avatarCircle: {
     width: 36,
@@ -638,6 +647,7 @@ const styles = StyleSheet.create({
   },
   senderInfo: {
     flex: 1,
+    minWidth: 0,
   },
   senderNameRow: {
     flexDirection: 'row',
@@ -669,8 +679,9 @@ const styles = StyleSheet.create({
   },
   headerRight: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
-    gap: SPACING[10],
+    gap: SPACING[8],
   },
   ratingBadge: {
     flexDirection: 'row',
@@ -714,7 +725,8 @@ const styles = StyleSheet.create({
   },
   expandedMetaRow: {
     flexDirection: 'row',
-    gap: SPACING[16],
+    flexWrap: 'wrap',
+    gap: SPACING[12],
   },
   expandedMetaItem: {
     gap: 2,
@@ -732,8 +744,10 @@ const styles = StyleSheet.create({
   },
   cardFooter: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: SPACING[8],
     paddingTop: SPACING[8],
     borderTopWidth: 1,
   },
@@ -741,6 +755,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
+    flexShrink: 1,
   },
   dateText: {
     fontFamily: TYPOGRAPHY.fonts.primary,
@@ -761,9 +776,11 @@ const styles = StyleSheet.create({
   },
   paginationGlassPill: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: SPACING[10],
+    gap: SPACING[8],
+    maxWidth: '94%',
     paddingHorizontal: SPACING[12],
     paddingVertical: SPACING[8],
     borderRadius: RADIUS.circle,

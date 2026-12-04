@@ -44,7 +44,7 @@ export function ClientSoaOpPreviewModal({
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <View style={modalStyles.modalOverlay}>
+      <View style={[modalStyles.modalOverlay, !isDesktop && { padding: 8 }]}>
         <View style={[modalStyles.modalContainer, { maxWidth: 920, width: '100%' }]}>
           <ClientSoaOpHeader
             activeTab={p.activeTab}
@@ -110,10 +110,10 @@ export function ClientSoaOpPreviewModal({
             <View
               style={{
                 flex: 1,
-                minHeight: 360,
+                minHeight: 0,
                 alignItems: 'center',
                 justifyContent: 'center',
-                padding: 28,
+                padding: isDesktop ? 28 : 16,
                 backgroundColor: '#F8FAFC',
                 gap: 14,
               }}
@@ -202,10 +202,18 @@ export function ClientSoaOpPreviewModal({
           ) : (
             <ScrollView
               style={modalStyles.modalBody}
-              contentContainerStyle={modalStyles.modalBodyContent}
+              contentContainerStyle={[
+                modalStyles.modalBodyContent,
+                !isDesktop && { padding: 8 },
+              ]}
               showsVerticalScrollIndicator={true}
             >
-              <View style={modalStyles.paperContainer}>
+              <View
+                style={[
+                  modalStyles.paperContainer,
+                  !isDesktop && { padding: 12 },
+                ]}
+              >
                 <ClientSoaOpPaperHeader officeName={p.officeName} activeTab={p.activeTab} />
 
                 {p.activeTab === 'soa' ? (

@@ -258,7 +258,7 @@ export function EndorseModal({
       title="Endorse Application"
       variant="purple"
       maxWidth={540}
-      confirmText={selectedPerson !== null ? `Endorse to ${selectedPerson.name}` : 'Select a Person'}
+      confirmText={selectedPerson !== null ? `Endorse to ${selectedPerson.name.split(' ')[0] ?? selectedPerson.name}` : 'Select a Person'}
       subtitle={
         <View style={{ alignItems: 'center', marginBottom: SPACING[16] }}>
           <Text
@@ -621,7 +621,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    flexWrap: 'nowrap',
+    flexWrap: 'wrap',
   },
   personName: {
     fontFamily: TYPOGRAPHY.fonts.primary,

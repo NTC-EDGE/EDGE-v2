@@ -36,6 +36,7 @@ export const styles = StyleSheet.create({
   },
   headerTitles: {
     flex: 1,
+    minWidth: 0,
   },
   title: {
     fontFamily: TYPOGRAPHY.fonts.primary,
@@ -71,8 +72,10 @@ export const styles = StyleSheet.create({
   },
   soaSummaryRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 6,
   },
   soaSummaryLabel: {
     fontFamily: TYPOGRAPHY.fonts.primary,
@@ -84,6 +87,7 @@ export const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: TYPOGRAPHY.weights.bold,
     color: '#1E3A8A',
+    flexShrink: 1,
   },
   sectionCard: {
     backgroundColor: '#FFFFFF',
@@ -312,8 +316,10 @@ export const styles = StyleSheet.create({
   },
   allocationBanner: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
     padding: SPACING[10],
     borderRadius: 8,
     borderWidth: 1,
@@ -365,6 +371,7 @@ export const styles = StyleSheet.create({
   },
   combinationItemHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 8,
   },
@@ -393,6 +400,7 @@ export const styles = StyleSheet.create({
   },
   amountInputInlineWrapper: {
     flex: 1,
+    minWidth: 120,
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#FFFFFF',
@@ -473,6 +481,7 @@ export const styles = StyleSheet.create({
   },
   footer: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'flex-end',
     alignItems: 'center',
     paddingHorizontal: SPACING[20],
@@ -480,7 +489,7 @@ export const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: '#E2E8F0',
     backgroundColor: '#F8FAFC',
-    gap: 10,
+    gap: 8,
   },
   cancelBtn: {
     paddingVertical: 10,

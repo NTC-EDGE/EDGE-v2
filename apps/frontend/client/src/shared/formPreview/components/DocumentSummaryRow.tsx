@@ -19,11 +19,13 @@ export function DocumentSummaryRow({ label, trimmedVal, onPreviewFile }: Documen
         borderColor: '#E2E8F0',
         marginBottom: 8,
         flexDirection: 'row',
+        flexWrap: 'wrap',
         alignItems: 'center',
         justifyContent: 'space-between',
+        gap: 8,
       }}
     >
-      <View style={{ flex: 1 }}>
+      <View style={{ flex: 1, minWidth: 160 }}>
         <Text
           style={{
             fontFamily: TYPOGRAPHY.fonts.primary,

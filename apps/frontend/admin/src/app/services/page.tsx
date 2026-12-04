@@ -48,15 +48,15 @@ function ServicesPageContent() {
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white font-sans transition-colors duration-200">
-      <div className="border-b border-slate-200 dark:border-slate-900 bg-white/80 dark:bg-slate-900/50 backdrop-blur-md px-6 py-5 flex items-center justify-between sticky top-0 z-20 transition-colors duration-200">
-        <div>
+      <div className="border-b border-slate-200 dark:border-slate-900 bg-white/80 dark:bg-slate-900/50 backdrop-blur-md px-4 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 md:sticky md:top-0 z-20 transition-colors duration-200">
+        <div className="min-w-0">
           <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-white flex items-center gap-2">
-            <Boxes className="h-5 w-5 text-indigo-500" /> Services
+            <Boxes className="h-5 w-5 text-indigo-500 shrink-0" /> Services
           </h1>
           <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">Configure service directories, forms, checklists, elements, notes, and document verification rules.</p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           {p.activeTab === "services" && (
             <>
               <Button onClick={() => { p.setEditingCategory(null); p.setIsCategoryModalOpen(true); }} variant="outline" className="text-xs py-1.5 h-auto">
@@ -105,7 +105,7 @@ function ServicesPageContent() {
         </div>
       </div>
 
-      <div className="border-b border-slate-200 dark:border-slate-900 bg-slate-100/50 dark:bg-slate-900/30 px-6 py-2.5 flex items-center justify-between gap-4 flex-wrap transition-colors duration-200">
+      <div className="border-b border-slate-200 dark:border-slate-900 bg-slate-100/50 dark:bg-slate-900/30 px-4 sm:px-6 py-2.5 flex items-center justify-between gap-3 flex-wrap transition-colors duration-200">
         <div className="flex items-center gap-1 bg-slate-200/60 dark:bg-slate-950 p-0.5 rounded-xl border border-slate-300/60 dark:border-slate-800 flex-wrap">
           {allTabs.map((tab) => (
             <button
@@ -122,7 +122,7 @@ function ServicesPageContent() {
 
         {/* Global Search bar */}
         {p.activeTab !== "service-requirements" && p.activeTab !== "variant-elements" && p.activeTab !== "notes" && p.activeTab !== "service-information" && (
-          <div className="relative w-64">
+          <div className="relative w-full sm:w-64">
             <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400 dark:text-slate-500" />
             <input
               type="text"

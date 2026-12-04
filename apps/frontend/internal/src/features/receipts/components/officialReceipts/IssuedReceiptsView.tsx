@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, TouchableOpacity, ScrollView, TextInput, ActivityIndicator } from 'react-native';
+import { View, Text, TouchableOpacity, ScrollView, TextInput, ActivityIndicator, useWindowDimensions } from 'react-native';
 import { Icon as Lucide, useTheme } from '@edge/ui';
 import { OfficialReceiptDto } from '@edge/api';
 import { styles } from './officialReceiptsStyles';
@@ -47,6 +47,8 @@ export function IssuedReceiptsView({
   onCancelReceipt,
 }: IssuedReceiptsViewProps) {
   const { colors } = useTheme();
+  const { width } = useWindowDimensions();
+  const isMobile = width < 768;
 
   return (
     <View style={{ flex: 1, gap: 12 }}>
@@ -132,6 +134,143 @@ export function IssuedReceiptsView({
               ? 'No official receipts matched your search filters.'
               : 'Start by collecting a pending application payment or issuing a walk-in official receipt.'}
           </Text>
+        </View>
+      ) : isMobile ? (
+        <View style={{ gap: 10 }}>
+          {receipts.map((r) => {
+            const isIssued = isReceiptIssued(r.status);
+            const isDeposited = isReceiptDeposited(r.status);
+            const isCancelled = isReceiptCancelled(r.status);
+
+            return (
+              <View
+                key={r.id}
+                style={[
+                  styles.paymentCard,
+                  { backgroundColor: colors.cardBg, borderColor: colors.border },
+                  isCancelled && styles.tableRowCancelled,
+                ]}
+              >
+                <View style={[styles.cardHeader, { borderBottomColor: colors.border }]}>
+                  <View style={{ flex: 1, minWidth: 120 }}>
+                    <Text
+                      style={[
+                        styles.orNum,
+                        { color: colors.text },
+                        isCancelled && styles.textCancelled,
+                      ]}
+                    >
+                      {r.officialReceiptNumber}
+                    </Text>
+                    <Text style={[styles.orDate, { color: colors.textMuted }]}>
+                      {new Date(r.issuedAt).toLocaleDateString()}
+                    </Text>
+                  </View>
+                  <View
+                    style={[
+                      styles.statusBadge,
+                      isIssued && styles.statusIssued,
+                      isDeposited && styles.statusDeposited,
+                      isCancelled && styles.statusCancelled,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.statusBadgeText,
+                        isIssued && styles.statusTextIssued,
+                        isDeposited && styles.statusTextDeposited,
+                        isCancelled && styles.statusTextCancelled,
+                      ]}
+                    >
+                      {getReceiptStatusLabel(r.status)}
+                    </Text>
+                  </View>
+                </View>
+
+                <View style={styles.cardBody}>
+                  <View style={styles.detailsRow}>
+                    <View style={{ flex: 1, minWidth: 140 }}>
+                      <Text
+                        style={[
+                          styles.payorName,
+                          { color: colors.text },
+                          isCancelled && styles.textCancelled,
+                        ]}
+                      >
+                        {r.payorName}
+                      </Text>
+                      {r.opNumber && (
+                        <Text style={[styles.opRef, { color: colors.textMuted }]}>OP: {r.opNumber}</Text>
+                      )}
+                      {r.issuedByUserName && (
+                        <Text style={[styles.opRef, { color: colors.brand.primary, fontWeight: '600' }]}>
+                          Cashier: {r.issuedByUserName}
+                        </Text>
+                      )}
+                    </View>
+                    <View style={styles.amountBox}>
+                      <Text
+                        style={[
+                          styles.amountValue,
+                          { color: colors.text, fontSize: 15 },
+                          isCancelled && styles.textCancelled,
+                        ]}
+                      >
+                        ₱{(r.amount ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      </Text>
+                      <Text style={[styles.payMethod, { color: colors.textMuted }]}>{r.paymentMethod}</Text>
+                    </View>
+                  </View>
+
+                  {(r.checkNumber || r.depositSlipNumber) && (
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 2 }}>
+                      {r.checkNumber && (
+                        <Text style={styles.checkRef}>
+                          Check #{r.checkNumber} ({r.checkBank})
+                        </Text>
+                      )}
+                      {r.depositSlipNumber && (
+                        <Text style={styles.depositRef}>DEP: {r.depositSlipNumber}</Text>
+                      )}
+                    </View>
+                  )}
+                </View>
+
+                <View style={[styles.cardFooter, { borderTopColor: colors.border, justifyContent: 'flex-end' }]}>
+                  <TouchableOpacity
+                    onPress={() => onViewReceipt(r)}
+                    style={[styles.viewDetailsBtn, { borderColor: colors.border, backgroundColor: colors.neutral[50] }]}
+                    accessibilityLabel="Preview Receipt"
+                  >
+                    <Lucide name="printer" size={14} color={colors.brand.primary} />
+                    <Text style={[styles.viewDetailsBtnText, { color: colors.brand.primary }]}>Print</Text>
+                  </TouchableOpacity>
+
+                  {canEditReceiptPerm && isIssued && (
+                    <TouchableOpacity
+                      onPress={() => onEditReceipt(r)}
+                      style={[styles.viewDetailsBtn, { borderColor: colors.border, backgroundColor: colors.neutral[50] }]}
+                      accessibilityLabel="Edit Receipt"
+                    >
+                      <Lucide name="edit-2" size={14} color={colors.neutral[700]} />
+                      <Text style={[styles.viewDetailsBtnText, { color: colors.neutral[700] }]}>Edit</Text>
+                    </TouchableOpacity>
+                  )}
+
+                  {canCancelReceiptPerm && isIssued && (
+                    <TouchableOpacity
+                      onPress={() => onCancelReceipt(r)}
+                      style={[styles.viewDetailsBtn, { borderColor: '#FECACA', backgroundColor: '#FEF2F2' }]}
+                      accessibilityLabel="Cancel Receipt"
+                    >
+                      <Lucide name="slash" size={14} color={colors.semantic.error} />
+                      <Text style={[styles.viewDetailsBtnText, { color: colors.semantic.error }]}>Cancel</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+              </View>
+            );
+          })}
         </View>
       ) : (
         <ScrollView style={styles.tableScroll} showsVerticalScrollIndicator={false}>

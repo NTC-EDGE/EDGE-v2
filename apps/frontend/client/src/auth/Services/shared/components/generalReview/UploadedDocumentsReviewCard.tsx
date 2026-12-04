@@ -120,6 +120,7 @@ export function UploadedDocumentsReviewCard({
                 key={key}
                 style={{
                   flexDirection: 'row',
+                  flexWrap: 'wrap',
                   alignItems: 'center',
                   gap: 10,
                   backgroundColor: hasFile ? '#F0FDF4' : '#FFFDF5',
@@ -150,7 +151,7 @@ export function UploadedDocumentsReviewCard({
                     {idx + 1}
                   </Text>
                 </View>
-                <View style={{ flex: 1 }}>
+                <View style={{ flex: 1, minWidth: 140 }}>
                   <Text
                     style={{
                       fontFamily: TYPOGRAPHY.fonts.primary,

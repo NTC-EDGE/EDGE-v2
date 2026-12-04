@@ -203,13 +203,13 @@ export function HelpCenterModal({
                       isMobile && { flexDirection: "column" },
                     ]}
                   >
-                    <View style={styles.contactItemBox}>
+                    <View style={[styles.contactItemBox, isMobile && { flex: undefined, width: "100%", minWidth: 0 }]}>
                       <Lucide
                         name="map-pin"
                         size={15}
                         color={COLORS.brand[800]}
                       />
-                      <View style={{ flex: 1 }}>
+                      <View style={{ flex: 1, minWidth: 0 }}>
                         <Text style={styles.contactItemLabel}>
                           Regional Office Address
                         </Text>
@@ -219,13 +219,13 @@ export function HelpCenterModal({
                       </View>
                     </View>
 
-                    <View style={styles.contactItemBox}>
+                    <View style={[styles.contactItemBox, isMobile && { flex: undefined, width: "100%", minWidth: 0 }]}>
                       <Lucide
                         name="phone"
                         size={15}
                         color={COLORS.brand[800]}
                       />
-                      <View style={{ flex: 1 }}>
+                      <View style={{ flex: 1, minWidth: 0 }}>
                         <Text style={styles.contactItemLabel}>
                           Telephone / Hotline
                         </Text>
@@ -235,9 +235,9 @@ export function HelpCenterModal({
                       </View>
                     </View>
 
-                    <View style={styles.contactItemBox}>
+                    <View style={[styles.contactItemBox, isMobile && { flex: undefined, width: "100%", minWidth: 0 }]}>
                       <Lucide name="mail" size={15} color={COLORS.brand[800]} />
-                      <View style={{ flex: 1 }}>
+                      <View style={{ flex: 1, minWidth: 0 }}>
                         <Text style={styles.contactItemLabel}>
                           Official Support Email
                         </Text>
@@ -453,8 +453,9 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    gap: 8,
     backgroundColor: "#F8FAFC",
-    paddingHorizontal: 18,
+    paddingHorizontal: 14,
     paddingVertical: 12,
     borderBottomWidth: 1,
     borderBottomColor: COLORS.neutral[200],
@@ -473,12 +474,15 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
+    flexShrink: 1,
+    minWidth: 0,
   },
   headerBadgeText: {
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontSize: 11,
     fontWeight: "700",
     color: COLORS.neutral[600],
+    flexShrink: 1,
   },
   closeBtn: {
     padding: 4,

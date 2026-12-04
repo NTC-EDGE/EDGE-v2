@@ -1053,6 +1053,7 @@ export function IssueDocumentModal({
                         <View
                           style={{
                             flexDirection: 'row',
+                            flexWrap: 'wrap',
                             alignItems: 'center',
                             justifyContent: 'space-between',
                             backgroundColor: isDark ? 'rgba(217, 119, 6, 0.15)' : '#FFFBEB',
@@ -1146,8 +1147,8 @@ export function IssueDocumentModal({
                       )}
 
                       {/* Control Numbers: Form Control Number & License/Permit Number */}
-                      <View style={styles.row}>
-                        <View style={[styles.fieldGroup, { flex: 1 }]}>
+                      <View style={[styles.row, !isDesktop && styles.rowStacked]}>
+                        <View style={[styles.fieldGroup, isDesktop && { flex: 1 }]}>
                           <Text
                             style={[
                               styles.label,
@@ -1174,7 +1175,7 @@ export function IssueDocumentModal({
                           />
                         </View>
 
-                        <View style={[styles.fieldGroup, { flex: 1 }]}>
+                        <View style={[styles.fieldGroup, isDesktop && { flex: 1 }]}>
                           <Text
                             style={[
                               styles.label,
@@ -1204,8 +1205,8 @@ export function IssueDocumentModal({
 
                       {/* Station Class & Frequency Band (if applicable) */}
                       {isLicenseCategory && (
-                        <View style={styles.row}>
-                          <View style={[styles.fieldGroup, { flex: 1 }]}>
+                        <View style={[styles.row, !isDesktop && styles.rowStacked]}>
+                          <View style={[styles.fieldGroup, isDesktop && { flex: 1 }]}>
                             <Text
                               style={[
                                 styles.label,
@@ -1230,7 +1231,7 @@ export function IssueDocumentModal({
                             />
                           </View>
 
-                          <View style={[styles.fieldGroup, { flex: 1 }]}>
+                          <View style={[styles.fieldGroup, isDesktop && { flex: 1 }]}>
                             <Text
                               style={[
                                 styles.label,
@@ -1258,8 +1259,8 @@ export function IssueDocumentModal({
                       )}
 
                       {/* Dates: Issue Date & Validity Date with DatePickerInput */}
-                      <View style={styles.row}>
-                        <View style={[styles.fieldGroup, { flex: 1 }]}>
+                      <View style={[styles.row, !isDesktop && styles.rowStacked]}>
+                        <View style={[styles.fieldGroup, isDesktop && { flex: 1 }]}>
                           <DatePickerInput
                             label="Issue Date"
                             required
@@ -1269,7 +1270,7 @@ export function IssueDocumentModal({
                           />
                         </View>
 
-                        <View style={[styles.fieldGroup, { flex: 1 }]}>
+                        <View style={[styles.fieldGroup, isDesktop && { flex: 1 }]}>
                           <DatePickerInput
                             label="Validity Date"
                             value={expiryDate}
@@ -1676,6 +1677,7 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
     gap: SPACING[12],
     flex: 1,
+    minWidth: 0,
   },
   closeButton: {
     width: 32,
@@ -1695,6 +1697,7 @@ const styles = StyleSheet.create({
   },
   headerText: {
     flex: 1,
+    minWidth: 0,
   },
   title: {
     fontFamily: TYPOGRAPHY.fonts.primary,
@@ -1862,6 +1865,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: SPACING[12],
   },
+  rowStacked: {
+    flexDirection: 'column',
+  },
   fieldGroup: {
     gap: SPACING[4],
   },
@@ -1891,11 +1897,14 @@ const styles = StyleSheet.create({
   },
   actions: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: SPACING[10],
     marginTop: SPACING[4],
   },
   cancelBtn: {
     flex: 1,
+    minWidth: 96,
+    paddingHorizontal: SPACING[12],
     paddingVertical: SPACING[10],
     borderRadius: RADIUS.button,
     borderWidth: 1,
@@ -1909,6 +1918,8 @@ const styles = StyleSheet.create({
   },
   confirmBtn: {
     flex: 1.8,
+    minWidth: 130,
+    paddingHorizontal: SPACING[12],
     paddingVertical: SPACING[10],
     borderRadius: RADIUS.button,
     flexDirection: 'row',
@@ -1964,6 +1975,7 @@ const styles = StyleSheet.create({
   },
   previewFormatSwitcher: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 6,
   },

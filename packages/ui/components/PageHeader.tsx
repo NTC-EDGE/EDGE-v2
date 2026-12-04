@@ -76,7 +76,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     flex: 1,
-    minWidth: 240,
+    minWidth: 0,
     gap: 12,
   },
   backButton: {
@@ -86,14 +86,17 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   titleColumn: {
     flex: 1,
+    minWidth: 0,
     gap: 2,
   },
   titleRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexWrap: 'wrap',
     gap: 8,
   },
   title: {
@@ -101,6 +104,7 @@ const styles = StyleSheet.create({
     fontSize: 22,
     fontWeight: TYPOGRAPHY.weights.bold,
     letterSpacing: -0.3,
+    flexShrink: 1,
   },
   badgeWrapper: {
     justifyContent: 'center',
@@ -113,6 +117,7 @@ const styles = StyleSheet.create({
   actionContainer: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexWrap: 'wrap',
     gap: 8,
     flexShrink: 0,
   },

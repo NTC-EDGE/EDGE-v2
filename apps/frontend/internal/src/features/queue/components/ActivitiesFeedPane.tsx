@@ -10,6 +10,7 @@ import {
   FlatList,
   Platform,
   ActivityIndicator,
+  useWindowDimensions,
 } from "react-native";
 import {
   COLORS,
@@ -182,6 +183,8 @@ export function ActivitiesFeedPane({
   activeQueueTab = "activity",
   onSelectQueueTab: setActiveQueueTab,
 }: ActivitiesFeedPaneProps) {
+  const { width } = useWindowDimensions();
+  const isNarrowDate = width < 400;
   const { visibleTabs, canEvaluate, canApproveAsAccountant, canVerifyCashier, canIssueDocument } = usePermissions();
   const { colors, isDark } = useTheme();
   const { user, clerkUser } = useAuthContext();
@@ -669,9 +672,9 @@ export function ActivitiesFeedPane({
       {showDatePicker && (
         <View style={[styles.inlinePanel, { backgroundColor: surface, borderBottomColor: border }]}>
           <Text style={[styles.panelSectionTitle, { color: textMuted }]}>DATE RANGE FILTER</Text>
-          <View style={styles.dateRow}>
+          <View style={[styles.dateRow, isNarrowDate && styles.dateRowStacked]}>
             {(["From", "To"] as const).map((label, i) => (
-              <View key={label} style={styles.dateField}>
+              <View key={label} style={isNarrowDate ? styles.dateFieldStacked : styles.dateField}>
                 <DatePickerInput
                   label={label.toUpperCase()}
                   placeholder="YYYY-MM-DD"
@@ -701,6 +704,7 @@ export function ActivitiesFeedPane({
       {/* ── Filter Panel ── */}
       {showFilterPanel && (
         <View style={[styles.inlinePanel, { backgroundColor: surface, borderBottomColor: border }]}>
+          <ScrollView style={styles.filterPanelScroll} showsVerticalScrollIndicator nestedScrollEnabled>
           <View style={styles.filterPanelHeader}>
             <Text style={[styles.panelSectionTitle, { color: textMuted }]}>Status Filters</Text>
             <Pressable onPress={() => setShowFilterPanel(false)}>
@@ -757,6 +761,7 @@ export function ActivitiesFeedPane({
               />
             </View>
           ))}
+          </ScrollView>
         </View>
       )}
 
@@ -779,7 +784,12 @@ export function ActivitiesFeedPane({
       </View>
 
       {/* ── Tab Bar ── */}
-      <View style={[styles.tabBar, { backgroundColor: surface, borderBottomColor: border }]}>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={[styles.tabBarScroll, { backgroundColor: surface, borderBottomColor: border }]}
+        contentContainerStyle={styles.tabBar}
+      >
         {visibleTabDefs.map((tab) => {
           const isActive = activeQueueTab === tab.key;
           return (
@@ -795,7 +805,7 @@ export function ActivitiesFeedPane({
             </Pressable>
           );
         })}
-      </View>
+      </ScrollView>
 
       {/* ── Feed List ── */}
       <ScrollView style={styles.feedScroll} showsVerticalScrollIndicator={false}>
@@ -989,6 +999,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACING[12],
     paddingVertical: SPACING[10],
   },
+  filterPanelScroll: {
+    maxHeight: 280,
+  },
   panelSectionTitle: {
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontSize: TYPOGRAPHY.sizes.overline,
@@ -1014,8 +1027,16 @@ const styles = StyleSheet.create({
     gap: SPACING[8],
     marginBottom: SPACING[10],
   },
+  dateRowStacked: {
+    flexDirection: "column",
+    alignItems: "stretch",
+  },
   dateField: {
     flex: 1,
+    gap: 3,
+  },
+  dateFieldStacked: {
+    width: "100%",
     gap: 3,
   },
   dateLabel: {
@@ -1096,15 +1117,20 @@ const styles = StyleSheet.create({
     fontSize: TYPOGRAPHY.sizes.body,
     outlineStyle: "none",
   } as object,
+  tabBarScroll: {
+    flexGrow: 0,
+    flexShrink: 0,
+    borderBottomWidth: 1,
+  },
   tabBar: {
     flexDirection: "row",
-    borderBottomWidth: 1,
     paddingHorizontal: SPACING[12],
   },
   tabItem: {
     paddingHorizontal: SPACING[12],
     paddingVertical: SPACING[8],
     position: "relative",
+    flexShrink: 0,
     ...Platform.select({ web: { cursor: "pointer" } }),
   },
   tabText: {

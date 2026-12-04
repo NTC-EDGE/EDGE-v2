@@ -9,6 +9,7 @@ import {
   ScrollView,
   Switch,
   Platform,
+  useWindowDimensions,
 } from 'react-native';
 import { COLORS, SPACING, RADIUS, SHADOWS, TYPOGRAPHY, Icon as Lucide, useTheme } from '@edge/ui';
 import {
@@ -184,6 +185,8 @@ export function AdminSettingsModal({
   onSave,
 }: AdminSettingsModalProps) {
   const { colors, isDark } = useTheme();
+  const { width } = useWindowDimensions();
+  const isCompact = width < 600;
   const effectiveRegionId = regionId ?? initialData?.regionId;
   const { provinces } = useGeographicLocations({ regionId: effectiveRegionId });
   const { members: tenantMembers } = useTenantMembers(tenantId);
@@ -762,6 +765,7 @@ export function AdminSettingsModal({
         <View
           style={[
             styles.modalCard,
+            isCompact && styles.modalCardCompact,
             { backgroundColor: colors.cardBg, borderColor: colors.border },
             (type === 'edit-config' || type === 'add-branch' || isRequirementModal || isFeeModal || isNoteModal || isFormModal) && styles.modalCardWide,
             SHADOWS.modal,
@@ -1201,8 +1205,8 @@ export function AdminSettingsModal({
 
                       <View style={styles.featureSectionDivider} />
 
-                      <View style={styles.rowTwoInputs}>
-                        <View style={[styles.inputGroup, { flex: 2 }]}>
+                      <View style={[styles.rowTwoInputs, isCompact && styles.stackedRow]}>
+                        <View style={[styles.inputGroup, !isCompact && { flex: 2 }]}>
                           <Text style={[styles.inputLabel, { color: colors.textMuted }]}>REGION / TENANT NAME *</Text>
                           <TextInput
                             style={[
@@ -1221,7 +1225,7 @@ export function AdminSettingsModal({
                             onChangeText={setNameInput}
                           />
                         </View>
-                        <View style={[styles.inputGroup, { flex: 1 }]}>
+                        <View style={[styles.inputGroup, !isCompact && { flex: 1 }]}>
                           <Text style={[styles.inputLabel, { color: colors.textMuted }]}>TENANT CODE *</Text>
                           <TextInput
                             style={[
@@ -1290,8 +1294,8 @@ export function AdminSettingsModal({
                         />
                       </View>
 
-                      <View style={styles.twoColumnRow}>
-                        <View style={[styles.inputGroup, styles.flexColumn]}>
+                      <View style={[styles.twoColumnRow, isCompact && styles.stackedRow]}>
+                        <View style={[styles.inputGroup, !isCompact && styles.flexColumn]}>
                           <Text style={[styles.inputLabel, { color: colors.textMuted }]}>SUPPORT EMAIL</Text>
                           <TextInput
                             style={[
@@ -1444,8 +1448,8 @@ export function AdminSettingsModal({
 
                       <View style={styles.featureSectionDivider} />
 
-                      <View style={styles.twoColumnRow}>
-                        <View style={[styles.inputGroup, styles.flexColumn]}>
+                      <View style={[styles.twoColumnRow, isCompact && styles.stackedRow]}>
+                        <View style={[styles.inputGroup, !isCompact && styles.flexColumn]}>
                           <Text style={[styles.inputLabel, { color: colors.textMuted }]}>RC CODE (SOA)</Text>
                           <TextInput
                             style={[
@@ -1463,7 +1467,7 @@ export function AdminSettingsModal({
                             onChangeText={setRcCodeSoaInput}
                           />
                         </View>
-                        <View style={[styles.inputGroup, styles.flexColumn]}>
+                        <View style={[styles.inputGroup, !isCompact && styles.flexColumn]}>
                           <Text style={[styles.inputLabel, { color: colors.textMuted }]}>RC CODE (OP)</Text>
                           <TextInput
                             style={[
@@ -1796,7 +1800,7 @@ export function AdminSettingsModal({
 
                       <View style={styles.featureSectionDivider} />
 
-                      <View style={styles.routingOptionsRow}>
+                      <View style={[styles.routingOptionsRow, isCompact && styles.stackedRow]}>
                         <Pressable
                           style={[
                             styles.routingOptionCard,
@@ -1946,8 +1950,8 @@ export function AdminSettingsModal({
 
                   <View style={styles.featureSectionDivider} />
 
-                  <View style={styles.rowTwoInputs}>
-                    <View style={[styles.inputGroup, { flex: 2 }]}>
+                  <View style={[styles.rowTwoInputs, isCompact && styles.stackedRow]}>
+                    <View style={[styles.inputGroup, !isCompact && { flex: 2 }]}>
                       <Text style={[styles.inputLabel, { color: colors.textMuted }]}>BRANCH NAME *</Text>
                       <TextInput
                         style={[
@@ -1972,7 +1976,7 @@ export function AdminSettingsModal({
                       {fieldErrors.name ? <Text style={styles.fieldErrorText}>{fieldErrors.name}</Text> : null}
                     </View>
 
-                    <View style={[styles.inputGroup, { flex: 1 }]}>
+                    <View style={[styles.inputGroup, !isCompact && { flex: 1 }]}>
                       <Text style={[styles.inputLabel, { color: colors.textMuted }]}>BRANCH CODE *</Text>
                       <TextInput
                         style={[
@@ -2000,7 +2004,7 @@ export function AdminSettingsModal({
 
                   <View style={styles.inputGroup}>
                     <Text style={[styles.inputLabel, { color: colors.textMuted }]}>BRANCH CATEGORY</Text>
-                    <View style={styles.radioContainer}>
+                    <View style={[styles.radioContainer, isCompact && styles.stackedRow]}>
                       <Pressable
                         style={[
                           styles.radioOption,
@@ -2292,8 +2296,8 @@ export function AdminSettingsModal({
                     )}
                   </View>
 
-                  <View style={styles.rowTwoInputs}>
-                    <View style={[styles.inputGroup, { flex: 1 }]}>
+                  <View style={[styles.rowTwoInputs, isCompact && styles.stackedRow]}>
+                    <View style={[styles.inputGroup, !isCompact && { flex: 1 }]}>
                       <Text style={[styles.inputLabel, { color: colors.textMuted }]}>CONTACT PHONE *</Text>
                       <TextInput
                         style={[
@@ -3098,9 +3102,9 @@ export function AdminSettingsModal({
                 </View>
 
                 {/* Form Code & Status 2-Column Row */}
-                <View style={styles.twoColumnRow}>
+                <View style={[styles.twoColumnRow, isCompact && styles.stackedRow]}>
                   {/* Form Code Column */}
-                  <View style={[styles.inputGroup, styles.flexColumn]}>
+                  <View style={[styles.inputGroup, !isCompact && styles.flexColumn]}>
                     <Text style={styles.inputLabel}>FORM CODE</Text>
                     <TextInput
                       style={styles.textInput}
@@ -3115,7 +3119,7 @@ export function AdminSettingsModal({
                   <View
                     style={[
                       styles.inputGroup,
-                      styles.flexColumn,
+                      !isCompact && styles.flexColumn,
                       isFormStatusDropdownOpen && { zIndex: 10000 },
                     ]}
                   >
@@ -3249,6 +3253,12 @@ const styles = StyleSheet.create({
   modalCardWide: {
     maxWidth: 640,
   },
+  modalCardCompact: {
+    padding: SPACING[16],
+  },
+  stackedRow: {
+    flexDirection: 'column',
+  },
   modalScroll: {
     flex: 1,
     flexShrink: 1,
@@ -3262,6 +3272,7 @@ const styles = StyleSheet.create({
   },
   modalTitleContainer: {
     flex: 1,
+    minWidth: 0,
     paddingRight: SPACING[12],
   },
   topBadgeText: {
@@ -3302,6 +3313,7 @@ const styles = StyleSheet.create({
   },
   flexColumn: {
     flex: 1,
+    minWidth: 0,
   },
   inputGroup: {
     gap: 6,
@@ -3350,8 +3362,10 @@ const styles = StyleSheet.create({
   },
   switchRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
     marginTop: 8,
     marginBottom: 4,
   },
@@ -3360,6 +3374,7 @@ const styles = StyleSheet.create({
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontWeight: '700',
     color: COLORS.neutral[900],
+    flexShrink: 1,
   },
   dropdownTrigger: {
     flexDirection: 'row',
@@ -3375,6 +3390,7 @@ const styles = StyleSheet.create({
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontWeight: '700',
     color: COLORS.neutral[900],
+    flexShrink: 1,
   },
   dropdownMenu: {
     position: 'absolute',
@@ -3416,8 +3432,10 @@ const styles = StyleSheet.create({
   },
   checklistHeaderRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
   },
   addItemBtn: {
     flexDirection: 'row',
@@ -3435,6 +3453,7 @@ const styles = StyleSheet.create({
   },
   docRowCard: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     backgroundColor: COLORS.neutral[50],
     borderColor: COLORS.neutral[200],
@@ -3442,7 +3461,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     paddingHorizontal: 12,
     paddingVertical: 10,
-    gap: 10,
+    gap: 8,
   },
   feeRowCard: {
     flexDirection: 'row',
@@ -3464,6 +3483,7 @@ const styles = StyleSheet.create({
   },
   docNameInput: {
     flex: 1,
+    minWidth: 140,
     fontSize: 14,
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontWeight: '700',
@@ -3471,6 +3491,7 @@ const styles = StyleSheet.create({
   },
   feeTypeBox: {
     flex: 1,
+    minWidth: 150,
     position: 'relative',
     zIndex: 999,
   },
@@ -3490,6 +3511,7 @@ const styles = StyleSheet.create({
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontWeight: '700',
     color: COLORS.neutral[900],
+    flexShrink: 1,
   },
   feeDropdownMenu: {
     position: 'absolute',
@@ -3577,10 +3599,11 @@ const styles = StyleSheet.create({
 
   modalFooter: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'flex-end',
     gap: SPACING[12],
-    marginTop: SPACING[24],
+    marginTop: SPACING[20],
   },
   cancelBtn: {
     paddingHorizontal: 20,
@@ -3718,11 +3741,13 @@ const styles = StyleSheet.create({
   },
   feeTopRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: SPACING[8],
   },
   calculationModeRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 8,
     marginTop: 6,

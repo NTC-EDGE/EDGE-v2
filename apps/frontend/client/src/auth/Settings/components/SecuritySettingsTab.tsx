@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { View, Text, StyleSheet, TouchableOpacity, TextInput } from "react-native";
+import { View, Text, StyleSheet, TouchableOpacity, TextInput, useWindowDimensions } from "react-native";
 import { COLORS, TYPOGRAPHY, SPACING, Icon } from "@edge/ui";
 import { useAuth } from "@clerk/expo";
 import { useApi } from "../../../shared/hooks/useApi";
@@ -31,6 +31,8 @@ export function SecuritySettingsTab({
   clerkUser,
   onClearLocalDraftCache,
 }: SecuritySettingsTabProps) {
+  const { width } = useWindowDimensions();
+  const isMobile = width < 640;
   const { signOut } = useAuth();
   const toast = useToast();
   const api = useApi();
@@ -178,17 +180,17 @@ export function SecuritySettingsTab({
         </View>
 
         <View style={styles.securityGrid}>
-          <View style={styles.securityItem}>
+          <View style={[styles.securityItem, isMobile && { width: "100%" }]}>
             <Text style={styles.securityItemLabel}>Account ID</Text>
             <Text style={styles.securityItemValue} numberOfLines={1} ellipsizeMode="middle">
               {clerkUser?.id || "N/A"}
             </Text>
           </View>
 
-          <View style={styles.securityItem}>
+          <View style={[styles.securityItem, isMobile && { width: "100%" }]}>
             <Text style={styles.securityItemLabel}>Primary Email</Text>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-              <Text style={styles.securityItemValue}>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+              <Text style={[styles.securityItemValue, { flexShrink: 1 }]}>
                 {userEmail || "N/A"}
               </Text>
               <View style={styles.verifiedTag}>
@@ -198,12 +200,12 @@ export function SecuritySettingsTab({
             </View>
           </View>
 
-          <View style={styles.securityItem}>
+          <View style={[styles.securityItem, isMobile && { width: "100%" }]}>
             <Text style={styles.securityItemLabel}>Member Since</Text>
             <Text style={styles.securityItemValue}>{createdAtDate}</Text>
           </View>
 
-          <View style={styles.securityItem}>
+          <View style={[styles.securityItem, isMobile && { width: "100%" }]}>
             <Text style={styles.securityItemLabel}>Auth Type</Text>
             <Text style={styles.securityItemValue}>
               {hasPassword ? "Password + Email" : "Email Code / Passwordless"}
@@ -383,7 +385,7 @@ export function SecuritySettingsTab({
 
         <View style={styles.actionList}>
           <View style={styles.actionRow}>
-            <View style={{ flex: 1 }}>
+            <View style={{ flex: 1, minWidth: 160 }}>
               <Text style={styles.actionTitle}>Request Password Reset Link</Text>
               <Text style={styles.actionSubtitle}>
                 A secure one-time link will be delivered to{" "}
@@ -422,7 +424,7 @@ export function SecuritySettingsTab({
 
         <View style={styles.actionList}>
           <View style={styles.actionRow}>
-            <View style={{ flex: 1 }}>
+            <View style={{ flex: 1, minWidth: 160 }}>
               <Text style={styles.actionTitle}>Clear Local Form Drafts Cache</Text>
               <Text style={styles.actionSubtitle}>
                 Removes locally cached auto-save form drafts and temporary wizard states on this device.
@@ -440,7 +442,7 @@ export function SecuritySettingsTab({
           <View style={styles.divider} />
 
           <View style={styles.actionRow}>
-            <View style={{ flex: 1 }}>
+            <View style={{ flex: 1, minWidth: 160 }}>
               <Text style={styles.actionTitle}>Session Management</Text>
               <Text style={styles.actionSubtitle}>
                 Sign out of this session safely across your devices.
@@ -556,7 +558,7 @@ const styles = StyleSheet.create({
   securityItem: {
     width: "50%",
     paddingHorizontal: 8,
-    minWidth: 240,
+    minWidth: 0,
     gap: 4,
   },
   securityItemLabel: {

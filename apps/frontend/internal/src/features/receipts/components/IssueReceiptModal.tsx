@@ -38,6 +38,7 @@ export function IssueReceiptModal({
   const { colors } = useTheme();
   const { width } = useWindowDimensions();
   const isDesktop = width >= 860;
+  const isMobile = width < 640;
   const { feeCatalog, isLoading: isLoadingFeeCatalog } = useReceiptFeeCatalog(undefined, visible);
 
   const {
@@ -169,7 +170,7 @@ export function IssueReceiptModal({
               <View style={[styles.iconBox, { backgroundColor: '#F1F5F9' }]}>
                 <Lucide name="printer" size={18} color={colors.neutral[700]} />
               </View>
-              <View style={{ flex: 1 }}>
+              <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={[styles.title, { color: colors.text }]}>
                   {isFromPendingPayment ? 'Issue Official Receipt for Order of Payment' : 'Manual Official Receipt Issuance'}
                 </Text>
@@ -462,7 +463,7 @@ export function IssueReceiptModal({
               <Text style={[styles.cancelBtnText, { color: colors.neutral[700] }]}>Cancel</Text>
             </TouchableOpacity>
 
-            <View style={{ flex: 1 }} />
+            {!isMobile && <View style={{ flex: 1 }} />}
 
             {pendingPayment?.applicationId !== undefined && (
               <TouchableOpacity

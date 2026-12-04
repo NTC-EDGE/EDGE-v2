@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from "react";
-import { Modal, View, Text, TouchableOpacity, ScrollView, ActivityIndicator } from "react-native";
+import { Modal, View, Text, TouchableOpacity, ScrollView, ActivityIndicator, useWindowDimensions } from "react-native";
 import { Icon, COLORS, TYPOGRAPHY } from "@edge/ui";
 import { useApi } from "../../../shared/hooks/useApi";
 import { ConfirmationDialog } from "../../../shared/components/ConfirmationDialog";
@@ -74,6 +74,8 @@ export function DraftsModal({
   deleteDrafts,
   backendCategories,
 }: DraftsModalProps) {
+  const { width } = useWindowDimensions();
+  const isMobile = width < 640;
   const api = useApi();
   const [draftToDelete, setDraftToDelete] = useState<ApplicationDraftItem | null>(null);
   const [deleteErrorMessage, setDeleteErrorMessage] = useState<string | null>(null);
@@ -283,7 +285,7 @@ export function DraftsModal({
           backgroundColor: "rgba(0,0,0,0.5)",
           justifyContent: "center",
           alignItems: "center",
-          padding: 20,
+          padding: isMobile ? 12 : 20,
         }}
       >
         <View
@@ -293,8 +295,8 @@ export function DraftsModal({
             maxWidth: 560,
             borderRadius: 16,
             overflow: "hidden",
-            padding: 24,
-            maxHeight: "85%",
+            padding: isMobile ? 16 : 24,
+            maxHeight: "88%",
           }}
         >
           {/* Header */}
@@ -304,22 +306,24 @@ export function DraftsModal({
               justifyContent: "space-between",
               alignItems: "center",
               marginBottom: 16,
+              gap: 8,
             }}
           >
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1, minWidth: 0 }}>
               <Icon name="file-text" size={20} color="#1D4ED8" />
               <Text
                 style={{
                   fontFamily: TYPOGRAPHY.fonts.primary,
-                  fontSize: 18,
+                  fontSize: isMobile ? 16 : 18,
                   fontWeight: "700",
                   color: COLORS.neutral[900],
+                  flexShrink: 1,
                 }}
               >
                 Saved Drafts {currentCategory !== undefined && currentCategory.name ? `• ${currentCategory.name}` : "(All Categories)"}
               </Text>
             </View>
-            <TouchableOpacity onPress={onClose} style={{ padding: 4 }} accessibilityLabel="Close Drafts Modal">
+            <TouchableOpacity onPress={onClose} style={{ padding: 4, flexShrink: 0 }} accessibilityLabel="Close Drafts Modal">
               <Icon name="x" size={20} color={COLORS.neutral[500]} />
             </TouchableOpacity>
           </View>
@@ -329,8 +333,10 @@ export function DraftsModal({
             <View
               style={{
                 flexDirection: "row",
+                flexWrap: "wrap",
                 alignItems: "center",
                 justifyContent: "space-between",
+                gap: 8,
                 paddingVertical: 10,
                 paddingHorizontal: 12,
                 backgroundColor: COLORS.neutral[100] || "#F1F5F9",
@@ -368,7 +374,7 @@ export function DraftsModal({
               </TouchableOpacity>
 
               {selectedDraftIds.size > 0 && (
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
                   <TouchableOpacity
                     onPress={() => setSelectedDraftIds(new Set())}
                     style={{ paddingVertical: 4, paddingHorizontal: 6 }}
@@ -549,7 +555,7 @@ export function DraftsModal({
 
                     <TouchableOpacity
                       onPress={() => loadDraft(draft)}
-                      style={{ flex: 1, paddingRight: 12 }}
+                      style={{ flex: 1, minWidth: 0, paddingRight: 8 }}
                     >
                       <Text
                         style={{
@@ -638,8 +644,10 @@ export function DraftsModal({
             <View
               style={{
                 flexDirection: "row",
+                flexWrap: "wrap",
                 alignItems: "center",
                 justifyContent: "space-between",
+                gap: 8,
                 paddingTop: 16,
                 marginTop: 8,
                 borderTopWidth: 1,

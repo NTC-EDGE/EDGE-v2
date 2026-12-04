@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, TouchableOpacity, TextInput } from 'react-native';
+import { View, Text, TouchableOpacity, TextInput, useWindowDimensions } from 'react-native';
 import { Icon, DatePickerInput } from '@edge/ui';
 import { PaymentItemMode } from '@edge/api';
 import {
@@ -41,6 +41,9 @@ export function CombinationPaymentSection({
   onUpdateRow,
   onPreviewCheckProof,
 }: CombinationPaymentSectionProps) {
+  const { width } = useWindowDimensions();
+  const isCompact = width < 520;
+
   return (
     <View style={styles.combinationContainer}>
       {/* Presets */}
@@ -91,7 +94,7 @@ export function CombinationPaymentSection({
             : styles.allocationBannerPending,
         ]}
       >
-        <View style={{ flex: 1 }}>
+        <View style={{ flex: 1, minWidth: 160 }}>
           <Text
             style={[
               styles.allocationTitle,
@@ -218,16 +221,16 @@ export function CombinationPaymentSection({
             {/* Sub-fields for Check row */}
             {row.mode === 'Check' && (
               <View style={{ gap: 6 }}>
-                <View style={styles.subFieldsRow}>
+                <View style={[styles.subFieldsRow, isCompact && { flexDirection: 'column' }]}>
                   <TextInput
-                    style={[styles.textInput, styles.compactInput, { flex: 1 }]}
+                    style={[styles.textInput, styles.compactInput, !isCompact && { flex: 1 }]}
                     placeholder="Check Number *"
                     placeholderTextColor="#94A3B8"
                     value={row.checkNumber}
                     onChangeText={(val) => onUpdateRow(row.id, { checkNumber: val })}
                   />
                   <TextInput
-                    style={[styles.textInput, styles.compactInput, { flex: 1 }]}
+                    style={[styles.textInput, styles.compactInput, !isCompact && { flex: 1 }]}
                     placeholder="Drawee Bank *"
                     placeholderTextColor="#94A3B8"
                     value={row.checkBank}

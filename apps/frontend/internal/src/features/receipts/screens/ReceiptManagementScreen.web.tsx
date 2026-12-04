@@ -144,15 +144,15 @@ export function ReceiptManagementScreen() {
   ];
   const TABS: TabDefinition[] = ALL_TABS.filter((t) => t.visible);
 
-  return (
-    <View style={[styles.root, { backgroundColor: colors.bg }]}>
+  const mainContent = (
+    <>
       {/* Page Title Header */}
       <View style={[styles.header, { backgroundColor: colors.cardBg, borderColor: colors.border }]}>
         <View style={styles.headerLeft}>
           <View style={[styles.headerIconBox, { backgroundColor: colors.brand.indigoLight }]}>
             <Lucide name="printer" size={24} color={colors.brand.primary} />
           </View>
-          <View>
+          <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={[styles.pageTitle, { color: colors.text }]}>Receipt & Cashiering Management</Text>
             <Text style={[styles.pageSubtitle, { color: colors.textMuted }]}>
               Government Accountable Form 51, sequential OR booklets, collections remittance, and RCD reporting
@@ -227,7 +227,7 @@ export function ReceiptManagementScreen() {
       </View>
 
       {/* Main Content Area */}
-      <View style={[styles.contentArea, { width: '100%' }]}>
+      <View style={[styles.contentArea, isMobile && styles.contentAreaMobile, { width: '100%' }]}>
         {state.activeTab === 'receipts' && canViewReceiptsTab && (
           <OfficialReceiptsTab
             receipts={state.receipts}
@@ -300,6 +300,23 @@ export function ReceiptManagementScreen() {
           />
         )}
       </View>
+    </>
+  );
+
+  return (
+    <View style={[styles.root, isMobile && styles.rootMobile, { backgroundColor: colors.bg }]}>
+      {isMobile ? (
+        <ScrollView
+          style={{ flex: 1 }}
+          contentContainerStyle={styles.mobileScrollContent}
+          showsVerticalScrollIndicator={false}
+          nestedScrollEnabled
+        >
+          {mainContent}
+        </ScrollView>
+      ) : (
+        mainContent
+      )}
 
       {/* Modals */}
       <>
@@ -404,6 +421,13 @@ const styles = StyleSheet.create({
     flex: 1,
     padding: 16,
   },
+  rootMobile: {
+    padding: 0,
+  },
+  mobileScrollContent: {
+    padding: 12,
+    paddingBottom: 24,
+  },
   restrictedContainer: {
     justifyContent: 'center',
     alignItems: 'center',
@@ -472,7 +496,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 12,
     flex: 1,
-    minWidth: 280,
+    minWidth: 0,
   },
   headerIconBox: {
     width: 48,
@@ -535,5 +559,8 @@ const styles = StyleSheet.create({
   },
   contentArea: {
     flex: 1,
+  },
+  contentAreaMobile: {
+    flex: undefined,
   },
 });
