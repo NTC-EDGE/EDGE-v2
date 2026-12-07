@@ -6,6 +6,7 @@ import { getAuthorizedNavigationLinks } from "../context/RoleContext";
 import { usePermissions } from "../context/PermissionContext";
 import { Sidebar } from "./Sidebar";
 import { Header } from "./Header";
+import { InternalAnnouncementBanner } from "../../announcements/components/InternalAnnouncementBanner";
 import { StandardScreenWrapper } from "./StandardScreenWrapper";
 import { SignOutConfirmModal } from "../../auth/components/SignOutConfirmModal";
 import { IncomingCallModal } from "../../meet/components/IncomingCallModal";
@@ -94,6 +95,12 @@ export function AppLayout({
           onLogout={promptSignOut}
           isMobile={false}
           onNavigate={handleLinkPress}
+        />
+
+        <InternalAnnouncementBanner
+          userId={user?.id ?? user?.email}
+          tenantId={user?.tenantId}
+          isMobile={false}
         />
 
         <View style={styles.bodyWrapper}>

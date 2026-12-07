@@ -9,7 +9,13 @@ import {
   Platform,
 } from "react-native";
 import { Icon, COLORS, TYPOGRAPHY, SPACING } from "@edge/ui";
-import { SystemAnnouncementDto } from "@edge/api";
+import {
+  SystemAnnouncementDto,
+  normalizeAnnouncementType,
+  normalizeAnnouncementScope,
+  getAnnouncementAudienceLabel,
+  getAnnouncementScopeLabel,
+} from "@edge/api";
 
 export interface ClientAnnouncementModalProps {
   visible: boolean;
@@ -21,7 +27,7 @@ export interface ClientAnnouncementModalProps {
 const TYPE_CONFIG: Record<
   string,
   {
-    icon: "info" | "alert-triangle" | "alert-circle" | "tool";
+    icon: "info" | "bell" | "alert-triangle" | "alert-circle" | "tool";
     label: string;
     bg: string;
     border: string;
@@ -61,6 +67,14 @@ const TYPE_CONFIG: Record<
     text: "#5B21B6",
     badgeBg: "#EDE9FE",
   },
+  Reminder: {
+    icon: "bell",
+    label: "OFFICIAL REMINDER",
+    bg: "#F0FDFA",
+    border: "#5EEAD4",
+    text: "#115E59",
+    badgeBg: "#CCFBF1",
+  },
   Info: {
     icon: "info",
     label: "OFFICIAL PUBLIC NOTICE",
@@ -94,7 +108,11 @@ export function ClientAnnouncementModal({
 }: ClientAnnouncementModalProps) {
   if (announcement === null) return null;
 
-  const cfg = TYPE_CONFIG[announcement.type] ?? TYPE_CONFIG.Info;
+  const normType = normalizeAnnouncementType(announcement.type);
+  const cfg = TYPE_CONFIG[normType] ?? TYPE_CONFIG.Info;
+  const isRegional = normalizeAnnouncementScope(announcement.scope, announcement.tenantId) === "Regional";
+  const scopeLabel = getAnnouncementScopeLabel(announcement);
+  const audienceLabel = getAnnouncementAudienceLabel(announcement.targetAudience, announcement.scope);
 
   const hasDateRange =
     (announcement.startDate !== null && announcement.startDate !== undefined && announcement.startDate.length > 0) ||
@@ -145,6 +163,11 @@ export function ClientAnnouncementModal({
 
             {/* Scope / Metadata Badges */}
             <View style={styles.metaRow}>
+              <View style={styles.metaChip}>
+                <Icon name={isRegional ? "map-pin" : "globe"} size={13} color="#64748B" />
+                <Text style={styles.metaChipText}>Issued by: {scopeLabel}</Text>
+              </View>
+
               {hasDateRange && (
                 <View style={styles.metaChip}>
                   <Icon name="calendar" size={13} color="#64748B" />
@@ -155,12 +178,10 @@ export function ClientAnnouncementModal({
                 </View>
               )}
 
-              {announcement.targetAudience && (
-                <View style={styles.metaChip}>
-                  <Icon name="users" size={13} color="#64748B" />
-                  <Text style={styles.metaChipText}>Audience: {announcement.targetAudience}</Text>
-                </View>
-              )}
+              <View style={styles.metaChip}>
+                <Icon name="users" size={13} color="#64748B" />
+                <Text style={styles.metaChipText}>Audience: {audienceLabel}</Text>
+              </View>
             </View>
 
             {/* Message Body */}
@@ -172,7 +193,9 @@ export function ClientAnnouncementModal({
             <View style={styles.authorityFootnote}>
               <Icon name="shield" size={14} color="#0284C7" />
               <Text style={styles.authorityFootnoteText}>
-                National Telecommunications Commission · Official Citizen & Licensee Advisory
+                {isRegional
+                  ? `${scopeLabel} · Official Regional Client Advisory`
+                  : "National Telecommunications Commission · Official Citizen & Licensee Advisory"}
               </Text>
             </View>
           </ScrollView>

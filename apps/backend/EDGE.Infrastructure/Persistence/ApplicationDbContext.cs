@@ -1136,6 +1136,25 @@ public class ApplicationDbContext : DbContext, IUnitOfWork
                   .HasForeignKey(e => e.TenantId)
                   .OnDelete(DeleteBehavior.SetNull);
         });
+
+        modelBuilder.Entity<SystemAnnouncement>(entity =>
+        {
+            entity.Property(e => e.Title).IsRequired().HasMaxLength(200);
+            entity.Property(e => e.Message).IsRequired();
+            entity.Property(e => e.Type).IsRequired().HasMaxLength(30).HasDefaultValue(AnnouncementTypes.Info);
+            entity.Property(e => e.TargetAudience).IsRequired().HasMaxLength(30).HasDefaultValue(AnnouncementAudiences.All);
+            entity.Property(e => e.Scope).IsRequired().HasMaxLength(30).HasDefaultValue(AnnouncementScopes.SystemWide);
+            entity.Property(e => e.CreatedBySystemAdmin).HasDefaultValue(false);
+
+            entity.HasIndex(e => e.TenantId);
+            entity.HasIndex(e => new { e.Scope, e.TenantId, e.IsActive });
+            entity.HasIndex(e => new { e.IsActive, e.StartDate, e.EndDate });
+
+            entity.HasOne(e => e.Tenant)
+                  .WithMany()
+                  .HasForeignKey(e => e.TenantId)
+                  .OnDelete(DeleteBehavior.Cascade);
+        });
     }
 
     private static System.Linq.Expressions.LambdaExpression ConvertFilterExpression(Type type)

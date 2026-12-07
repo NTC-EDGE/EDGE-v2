@@ -138,7 +138,7 @@ export default function Dashboard() {
   const { data: categoriesResp } = useServiceCategories();
   const { data: servicesResp, isLoading: servicesLoading } = useServices(undefined, 1, 1);
   const { data: rolesData, isLoading: rolesLoading } = useRoles(undefined, false);
-  const { data: announcementsData, isLoading: announcementsLoading } = useAnnouncements(1, 1);
+  const { data: announcementsData, isLoading: announcementsLoading } = useAnnouncements({ pageNumber: 1, pageSize: 1 });
   const { data: schedulesData, isLoading: schedulesLoading } = useSchedules();
   const { data: supportUsersData, isLoading: supportUsersLoading } = useGlobalUsers();
   const feesResult = useFees(1, 1);

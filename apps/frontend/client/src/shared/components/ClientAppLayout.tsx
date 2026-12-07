@@ -16,9 +16,10 @@ import {
   PagedApplicationListDto,
   ApplicationSummaryDto,
   StatementOfAccountDto,
-  useAdminAnnouncements,
+  useClientAnnouncements,
   usePublicSystemConfig,
   SystemAnnouncementDto,
+  getAnnouncementScopeLabel,
   getSharedLastActivityTs,
   recordSharedActivity,
   subscribeSharedActivity,
@@ -114,9 +115,9 @@ export function ClientAppLayout({
     { revalidateOnFocus: true, refreshInterval: 30000 }
   );
 
-  // Active System Announcements published for clients
-  const { announcements } = useAdminAnnouncements({
-    isActive: true,
+  // Active Announcements published for clients (System-Wide + regions where client has transactions)
+  const { announcements } = useClientAnnouncements({
+    portal: clerkUser !== null && clerkUser !== undefined ? "client" : "public",
     revalidateOnFocus: true,
     refreshInterval: 60000,
   });
@@ -234,9 +235,10 @@ export function ClientAppLayout({
         }
 
         const notifId = `client_ann_${ann.id}`;
+        const scopeLabel = getAnnouncementScopeLabel(ann);
         list.push({
           id: notifId,
-          title: `Announcement: ${ann.title}`,
+          title: `[${scopeLabel}] ${ann.title}`,
           description: ann.message,
           timestamp: ann.createdAt,
           type: "announcement",
@@ -347,7 +349,7 @@ export function ClientAppLayout({
     }
 
     return list;
-  }, [myAppsData, readNotifIds]);
+  }, [myAppsData, readNotifIds, announcements, activeTab, publicConfig.renewalMaxDaysBeforeExpiration]);
 
   const unreadCount = useMemo(() => {
     return clientNotifications.filter((n) => !n.isRead).length;
@@ -719,7 +721,11 @@ export function ClientAppLayout({
       )}
 
       {/* ── 2b. Active Published Announcement Banner (from API) ──────────── */}
-      <ClientAnnouncementBanner userId={clerkUser?.id} isMobile={isMobile} />
+      <ClientAnnouncementBanner
+        userId={clerkUser?.id}
+        isAuthenticated={clerkUser !== null && clerkUser !== undefined}
+        isMobile={isMobile}
+      />
 
       {/* ── 3. Dismissable Processing Hours Notice ────────────────────────── */}
       {!isNoticeDismissed && (

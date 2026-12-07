@@ -1066,15 +1066,26 @@ export interface PublicRegionalOfficeDto {
   fieldOffices: PublicFieldOfficeDto[];
 }
 
+export type AnnouncementScope = 'SystemWide' | 'Regional';
+export type AnnouncementAudience = 'All' | 'Staff' | 'Clients';
+export type AnnouncementType = 'Info' | 'Reminder' | 'Warning' | 'Maintenance' | 'Emergency';
+
 export interface SystemAnnouncementDto {
   id: string;
   title: string;
   message: string;
-  type: 'Info' | 'Warning' | 'Maintenance' | 'Emergency';
+  type: AnnouncementType | string;
   isActive: boolean;
   startDate?: string | null;
   endDate?: string | null;
-  targetAudience: string;
+  targetAudience: AnnouncementAudience | string;
+  scope: AnnouncementScope | string;
+  tenantId?: string | null;
+  tenantName?: string | null;
+  tenantCode?: string | null;
+  createdBy?: string | null;
+  createdBySystemAdmin?: boolean;
+  canManage?: boolean;
   createdAt: string;
 }
 

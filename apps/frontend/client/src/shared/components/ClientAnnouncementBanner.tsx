@@ -7,7 +7,13 @@ import {
   Platform,
 } from "react-native";
 import { Icon, TYPOGRAPHY, SPACING } from "@edge/ui";
-import { useAdminAnnouncements, SystemAnnouncementDto } from "@edge/api";
+import {
+  useClientAnnouncements,
+  SystemAnnouncementDto,
+  normalizeAnnouncementType,
+  normalizeAnnouncementScope,
+  getAnnouncementScopeLabel,
+} from "@edge/api";
 import { ClientAnnouncementModal } from "./ClientAnnouncementModal";
 
 const CLIENT_DISMISSED_ANNOUNCEMENTS_KEY = "edge_client_dismissed_announcements";
@@ -50,6 +56,7 @@ function saveDismissedAnnouncementIds(set: Set<string>, userId?: string): void {
 
 interface ClientAnnouncementBannerProps {
   userId?: string;
+  isAuthenticated?: boolean;
   isMobile?: boolean;
 }
 
@@ -61,7 +68,7 @@ const TYPE_STYLES: Record<
     text: string;
     badgeBg: string;
     badgeText: string;
-    icon: "info" | "alert-triangle" | "alert-circle" | "tool";
+    icon: "info" | "bell" | "alert-triangle" | "alert-circle" | "tool";
     iconColor: string;
   }
 > = {
@@ -101,6 +108,15 @@ const TYPE_STYLES: Record<
     icon: "tool",
     iconColor: "#7C3AED",
   },
+  Reminder: {
+    bg: "#F0FDFA",
+    border: "#5EEAD4",
+    text: "#115E59",
+    badgeBg: "#CCFBF1",
+    badgeText: "#115E59",
+    icon: "bell",
+    iconColor: "#0D9488",
+  },
   Info: {
     bg: "#EFF6FF",
     border: "#BFDBFE",
@@ -112,9 +128,16 @@ const TYPE_STYLES: Record<
   },
 };
 
-export function ClientAnnouncementBanner({ userId, isMobile = false }: ClientAnnouncementBannerProps) {
-  const { announcements } = useAdminAnnouncements({
-    isActive: true,
+export function ClientAnnouncementBanner({
+  userId,
+  isAuthenticated,
+  isMobile = false,
+}: ClientAnnouncementBannerProps) {
+  const effectiveAuthenticated =
+    isAuthenticated !== undefined ? isAuthenticated : userId !== undefined && userId.length > 0;
+
+  const { announcements } = useClientAnnouncements({
+    portal: effectiveAuthenticated ? "client" : "public",
     revalidateOnFocus: true,
     refreshInterval: 60000,
   });
@@ -175,14 +198,17 @@ export function ClientAnnouncementBanner({ userId, isMobile = false }: ClientAnn
     return null;
   }
 
-  const styleCfg = TYPE_STYLES[currentAnnouncement.type] ?? TYPE_STYLES.Info;
+  const normType = normalizeAnnouncementType(currentAnnouncement.type);
+  const styleCfg = TYPE_STYLES[normType] ?? TYPE_STYLES.Info;
+  const isRegional = normalizeAnnouncementScope(currentAnnouncement.scope, currentAnnouncement.tenantId) === "Regional";
+  const scopeLabel = getAnnouncementScopeLabel(currentAnnouncement);
 
   return (
     <>
       <View
         accessibilityRole="alert"
         accessible={true}
-        accessibilityLabel={`System Announcement: ${currentAnnouncement.title ?? ""}`}
+        accessibilityLabel={`Announcement: ${currentAnnouncement.title ?? ""}`}
         style={[
           styles.bannerContainer,
           { backgroundColor: styleCfg.bg, borderColor: styleCfg.border },
@@ -198,7 +224,13 @@ export function ClientAnnouncementBanner({ userId, isMobile = false }: ClientAnn
               <View style={styles.titleRow}>
                 <View style={[styles.badge, { backgroundColor: styleCfg.badgeBg, borderColor: styleCfg.border }]}>
                   <Text style={[styles.badgeText, { color: styleCfg.badgeText }]}>
-                    {currentAnnouncement.type.toUpperCase()}
+                    {normType.toUpperCase()}
+                  </Text>
+                </View>
+                <View style={styles.scopeChip}>
+                  <Icon name={isRegional ? "map-pin" : "globe"} size={10} color={styleCfg.text} />
+                  <Text style={[styles.scopeChipText, { color: styleCfg.text }]} numberOfLines={1}>
+                    {scopeLabel}
                   </Text>
                 </View>
                 <Text style={[styles.title, { color: styleCfg.text }]} numberOfLines={1}>
@@ -319,6 +351,20 @@ const styles = StyleSheet.create({
     fontSize: 9,
     fontWeight: TYPOGRAPHY.weights.bold,
     letterSpacing: 0.5,
+  },
+  scopeChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+    backgroundColor: "rgba(255,255,255,0.7)",
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: 4,
+    maxWidth: 180,
+  },
+  scopeChipText: {
+    fontSize: 10,
+    fontWeight: TYPOGRAPHY.weights.semibold,
   },
   title: {
     fontSize: 13,

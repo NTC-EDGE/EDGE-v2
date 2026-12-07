@@ -13,6 +13,7 @@ import { getAuthorizedNavigationLinks } from "../context/RoleContext";
 import { usePermissions } from "../context/PermissionContext";
 import { Sidebar } from "./Sidebar";
 import { Header } from "./Header";
+import { InternalAnnouncementBanner } from "../../announcements/components/InternalAnnouncementBanner";
 import { MobileBottomTabBar } from "./MobileBottomTabBar";
 import { SignOutConfirmModal } from "../../auth/components/SignOutConfirmModal";
 import { IncomingCallModal } from "../../meet/components/IncomingCallModal";
@@ -132,6 +133,12 @@ export function AppLayout({
             isMobile={true}
             onMenuPress={toggleSidebar}
             onNavigate={handleLinkPress}
+          />
+
+          <InternalAnnouncementBanner
+            userId={user?.id ?? user?.email}
+            tenantId={user?.tenantId}
+            isMobile={true}
           />
 
           <View style={styles.bodyWrapper}>

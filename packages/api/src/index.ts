@@ -7,6 +7,7 @@ export * from './services/authService';
 export * from './services/feeMasterService';
 export * from './services/roleService';
 export * from './services/announcementService';
+export * from './utils/announcementHelpers';
 export * from './services/auditLogService';
 export * from './services/apiErrorService';
 export * from './services/tokenManager';

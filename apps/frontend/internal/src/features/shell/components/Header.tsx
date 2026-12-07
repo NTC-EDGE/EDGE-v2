@@ -22,7 +22,8 @@ import {
   ThemeToggle,
   useTheme,
 } from '@edge/ui';
-import { useApplicationActivities, useAdminAnnouncements } from '@edge/api';
+import { useApplicationActivities, useStaffAnnouncements, SystemAnnouncementDto, getAnnouncementScopeLabel } from '@edge/api';
+import { InternalAnnouncementModal } from '../../announcements/components/InternalAnnouncementModal';
 import { useMeetingsList } from '../../meet/hooks/useMeetingsList';
 import { useChatConversations } from '../../chat/hooks/useChatConversations';
 import { UserRole, NAV_GROUP_ORDER, ROLE_NAVIGATION_LINKS, NavigationLink } from '../context/RoleContext';
@@ -272,6 +273,7 @@ export function Header({
   const [profileOpen, setProfileOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+  const [selectedAnnouncement, setSelectedAnnouncement] = useState<SystemAnnouncementDto | null>(null);
   const [readNotifIds, setReadNotifIds] = useState<Set<string>>(() => getStoredReadNotifs(user?.email));
 
   useEffect(() => {
@@ -300,9 +302,11 @@ export function Header({
     }
   );
 
-  const { announcements } = useAdminAnnouncements({
+  const { announcements } = useStaffAnnouncements({
+    tenantId: user?.tenantId,
     refreshInterval: 60000,
     revalidateOnFocus: true,
+    enabled: user !== null,
   });
 
   const { meetings } = useMeetingsList(user?.tenantId);
@@ -318,6 +322,7 @@ export function Header({
       type: 'evaluation' | 'announcement' | 'meeting' | 'chat';
       screen: string;
       isRead: boolean;
+      rawAnnouncement?: SystemAnnouncementDto;
     }> = [];
 
     if (Array.isArray(meetings)) {
@@ -374,14 +379,16 @@ export function Header({
     if (Array.isArray(announcements)) {
       for (const item of announcements) {
         if (item.isActive) {
+          const origin = getAnnouncementScopeLabel(item);
           list.push({
             id: `ann_${item.id}`,
-            title: item.title,
+            title: `[${origin}] ${item.title}`,
             description: item.message,
             timestamp: item.createdAt,
             type: 'announcement',
             screen: 'Announcements',
             isRead: readNotifIds.has(`ann_${item.id}`),
+            rawAnnouncement: item,
           });
         }
       }
@@ -567,6 +574,10 @@ export function Header({
                         onPress={() => {
                           markAsRead(item.id);
                           setNotifOpen(false);
+                          if (item.type === 'announcement' && item.rawAnnouncement !== undefined) {
+                            setSelectedAnnouncement(item.rawAnnouncement);
+                            return;
+                          }
                           if (item.appId !== undefined && item.appId !== null && item.appId !== '') {
                             openQueueApplication(item.appId);
                           }
@@ -789,6 +800,11 @@ export function Header({
       <EditAccountModal
         visible={settingsModalOpen}
         onClose={() => setSettingsModalOpen(false)}
+      />
+      <InternalAnnouncementModal
+        visible={selectedAnnouncement !== null}
+        announcement={selectedAnnouncement}
+        onClose={() => setSelectedAnnouncement(null)}
       />
     </View>
   );

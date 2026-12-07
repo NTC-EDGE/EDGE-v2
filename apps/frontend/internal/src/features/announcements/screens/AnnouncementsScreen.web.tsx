@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   Modal,
   Pressable,
@@ -11,31 +11,114 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { Icon as Lucide, SPACING, TYPOGRAPHY, useTheme, SkeletonLoader, toast } from '@edge/ui';
-import { useAdminAnnouncements, announcementService, SystemAnnouncementDto } from '@edge/api';
+import {
+  useManagedAnnouncements,
+  announcementService,
+  SystemAnnouncementDto,
+  AnnouncementAudience,
+  AnnouncementType,
+  ANNOUNCEMENT_TYPES,
+  normalizeAnnouncementAudience,
+  normalizeAnnouncementScope,
+  normalizeAnnouncementType,
+  getAnnouncementAudienceLabel,
+  getAnnouncementScopeLabel,
+  getAnnouncementScheduleStatus,
+} from '@edge/api';
+import { useAuthContext } from '../../auth/context/AuthContext';
 
-type AnnType = 'Info' | 'Warning' | 'Critical' | 'Maintenance' | 'Emergency';
+type StatusFilter = 'All' | 'Active' | 'Inactive';
+type ScopeTab = 'All' | 'Regional' | 'SystemWide';
 
-const TYPE_STYLE: Record<string, { text: string; bg: string; icon: 'info' | 'alert-triangle' | 'alert-circle' | 'tool' }> = {
-  Info:        { text: '#1E40AF', bg: '#DBEAFE', icon: 'info' },
-  Warning:     { text: '#92400E', bg: '#FEF3C7', icon: 'alert-triangle' },
-  Critical:    { text: '#991B1B', bg: '#FEE2E2', icon: 'alert-circle' },
-  Emergency:   { text: '#991B1B', bg: '#FEE2E2', icon: 'alert-circle' },
+const STATUS_FILTERS: readonly StatusFilter[] = ['All', 'Active', 'Inactive'];
+const SCOPE_TABS: readonly { key: ScopeTab; label: string }[] = [
+  { key: 'All', label: 'All Notices' },
+  { key: 'Regional', label: 'My Regional Office' },
+  { key: 'SystemWide', label: 'System-Wide (Read-Only)' },
+];
+
+const AUDIENCE_OPTIONS: readonly {
+  value: AnnouncementAudience;
+  label: string;
+  description: string;
+}[] = [
+  {
+    value: 'All',
+    label: 'Officers & Clients',
+    description: 'Regional internal officers + clients with transactions in this region',
+  },
+  {
+    value: 'Staff',
+    label: 'Officers Only',
+    description: 'Internal officers and employees assigned to this regional office',
+  },
+  {
+    value: 'Clients',
+    label: 'Clients Only',
+    description: 'Authenticated clients who have submitted/active transactions in this region',
+  },
+];
+
+const TYPE_STYLE: Record<
+  AnnouncementType,
+  { text: string; bg: string; icon: 'info' | 'bell' | 'alert-triangle' | 'alert-circle' | 'tool' }
+> = {
+  Info: { text: '#1E40AF', bg: '#DBEAFE', icon: 'info' },
+  Reminder: { text: '#115E59', bg: '#CCFBF1', icon: 'bell' },
+  Warning: { text: '#92400E', bg: '#FEF3C7', icon: 'alert-triangle' },
   Maintenance: { text: '#5B21B6', bg: '#EDE9FE', icon: 'tool' },
+  Emergency: { text: '#991B1B', bg: '#FEE2E2', icon: 'alert-circle' },
 };
+
+function toDateOnlyInput(isoStr?: string | null): string {
+  if (isoStr === null || isoStr === undefined || isoStr.trim().length === 0) return '';
+  const d = new Date(isoStr);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function parseDateInputToIso(dateStr: string, endOfDay: boolean): string | null | 'INVALID' {
+  const trimmed = dateStr.trim();
+  if (trimmed.length === 0) return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return 'INVALID';
+  const suffix = endOfDay ? 'T23:59:59.000Z' : 'T00:00:00.000Z';
+  const parsed = new Date(`${trimmed}${suffix}`);
+  if (Number.isNaN(parsed.getTime())) return 'INVALID';
+  return parsed.toISOString();
+}
+
+function formatDate(dateStr?: string | null): string {
+  if (dateStr === null || dateStr === undefined || dateStr.trim().length === 0) return '—';
+  const d = new Date(dateStr);
+  if (Number.isNaN(d.getTime())) return dateStr;
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
 
 export function AnnouncementsScreen() {
   const { colors, isDark } = useTheme();
   const { width } = useWindowDimensions();
   const isMobile = width < 768;
-  const { announcements, isLoading, isError, refetch } = useAdminAnnouncements();
+  const { user } = useAuthContext();
 
-  const [activeFilter, setActiveFilter] = useState<'All' | 'Active' | 'Inactive'>('All');
+  const activeTenantId = user?.tenantId;
+  const activeTenantName = user?.tenantName ?? 'Your Regional Office';
+
+  const { announcements, isLoading, isError, refetch } = useManagedAnnouncements({
+    tenantId: activeTenantId,
+    includeSystemWide: true,
+    pageSize: 100,
+    revalidateOnFocus: true,
+  });
+
+  const [scopeTab, setScopeTab] = useState<ScopeTab>('All');
+  const [activeFilter, setActiveFilter] = useState<StatusFilter>('All');
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [editingAnn, setEditingAnn] = useState<SystemAnnouncementDto | null>(null);
   const [annToDelete, setAnnToDelete] = useState<SystemAnnouncementDto | null>(null);
   const [publishModalTarget, setPublishModalTarget] = useState<{ ann: SystemAnnouncementDto; nextState: boolean } | null>(null);
 
-  // Modal Error States (Keeps modals open on failure)
+  // Modal Error States
   const [formError, setFormError] = useState<string | null>(null);
   const [publishError, setPublishError] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -43,8 +126,10 @@ export function AnnouncementsScreen() {
   // Form State
   const [title, setTitle] = useState('');
   const [message, setMessage] = useState('');
-  const [type, setType] = useState<AnnType>('Info');
-  const [targetAudience, setTargetAudience] = useState('All Users');
+  const [type, setType] = useState<AnnouncementType>('Info');
+  const [targetAudience, setTargetAudience] = useState<AnnouncementAudience>('All');
+  const [startDateInput, setStartDateInput] = useState('');
+  const [endDateInput, setEndDateInput] = useState('');
   const [isActive, setIsActive] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -55,26 +140,43 @@ export function AnnouncementsScreen() {
   const mutedColor = isDark ? colors.neutral[400] : colors.neutral[500];
   const inputBg = isDark ? colors.neutral[900] : colors.neutral[50];
 
-  const showToast = (msg: string, type: 'success' | 'error' = 'success') => {
-    if (type === 'error') {
+  const showToast = (msg: string, kind: 'success' | 'error' = 'success') => {
+    if (kind === 'error') {
       toast.error(msg);
     } else {
       toast.success(msg);
     }
   };
 
-  const filtered = announcements.filter((a) => {
-    if (activeFilter === 'Active') return a.isActive;
-    if (activeFilter === 'Inactive') return !a.isActive;
-    return true;
-  });
+  const filtered = useMemo(() => {
+    return announcements.filter((a) => {
+      const scope = normalizeAnnouncementScope(a.scope, a.tenantId);
+      if (scopeTab === 'Regional' && scope !== 'Regional') return false;
+      if (scopeTab === 'SystemWide' && scope !== 'SystemWide') return false;
+
+      if (activeFilter === 'Active' && !a.isActive) return false;
+      if (activeFilter === 'Inactive' && a.isActive) return false;
+      return true;
+    });
+  }, [announcements, scopeTab, activeFilter]);
+
+  const regionalCount = useMemo(
+    () => announcements.filter((a) => normalizeAnnouncementScope(a.scope, a.tenantId) === 'Regional').length,
+    [announcements]
+  );
+  const systemWideCount = useMemo(
+    () => announcements.filter((a) => normalizeAnnouncementScope(a.scope, a.tenantId) === 'SystemWide').length,
+    [announcements]
+  );
 
   const openCreateModal = () => {
     setEditingAnn(null);
     setTitle('');
     setMessage('');
     setType('Info');
-    setTargetAudience('All Users');
+    setTargetAudience('All');
+    setStartDateInput('');
+    setEndDateInput('');
     setIsActive(true);
     setFormError(null);
     setIsAddModalOpen(true);
@@ -84,23 +186,36 @@ export function AnnouncementsScreen() {
     setEditingAnn(ann);
     setTitle(ann.title);
     setMessage(ann.message);
-    setType((ann.type as AnnType) || 'Info');
-    setTargetAudience(ann.targetAudience || 'All Users');
-    setIsActive(false);
+    setType(normalizeAnnouncementType(ann.type));
+    setTargetAudience(normalizeAnnouncementAudience(ann.targetAudience));
+    setStartDateInput(toDateOnlyInput(ann.startDate));
+    setEndDateInput(toDateOnlyInput(ann.endDate));
+    setIsActive(ann.isActive);
     setFormError(null);
     setIsAddModalOpen(true);
   };
 
   const handleSaveAnnouncement = async () => {
-    if (!title.trim() || !message.trim()) {
-      setFormError('Please enter both title and message payload.');
+    if (title.trim().length === 0 || message.trim().length === 0) {
+      setFormError('Please enter both a title and a message.');
+      return;
+    }
+
+    const parsedStart = parseDateInputToIso(startDateInput, false);
+    const parsedEnd = parseDateInputToIso(endDateInput, true);
+    if (parsedStart === 'INVALID' || parsedEnd === 'INVALID') {
+      setFormError('Schedule dates must use YYYY-MM-DD format (e.g. 2026-12-31).');
+      return;
+    }
+    if (parsedStart !== null && parsedEnd !== null && new Date(parsedEnd) < new Date(parsedStart)) {
+      setFormError('End date must be on or after the start date.');
       return;
     }
 
     setIsSubmitting(true);
     setFormError(null);
 
-    if (editingAnn) {
+    if (editingAnn !== null) {
       const [data, err] = await announcementService.updateAnnouncement(editingAnn.id, {
         id: editingAnn.id,
         title: title.trim(),
@@ -108,17 +223,21 @@ export function AnnouncementsScreen() {
         type,
         targetAudience,
         isActive,
+        startDate: parsedStart,
+        endDate: parsedEnd,
+        scope: 'Regional',
+        tenantId: editingAnn.tenantId ?? activeTenantId ?? null,
       });
 
       setIsSubmitting(false);
 
-      if (data) {
+      if (data !== null) {
         setIsAddModalOpen(false);
         setEditingAnn(null);
-        showToast('Announcement updated successfully!', 'success');
+        showToast('Regional announcement updated successfully.', 'success');
         await refetch();
       } else {
-        setFormError(err || 'Failed to update announcement. Please check input values and try again.');
+        setFormError(err ?? 'Failed to update announcement. Please check your input and try again.');
       }
     } else {
       const [data, err] = await announcementService.createAnnouncement({
@@ -127,22 +246,31 @@ export function AnnouncementsScreen() {
         type,
         targetAudience,
         isActive,
+        startDate: parsedStart,
+        endDate: parsedEnd,
+        scope: 'Regional',
+        tenantId: activeTenantId ?? null,
       });
 
       setIsSubmitting(false);
 
-      if (data) {
+      if (data !== null) {
         setIsAddModalOpen(false);
-        showToast('Announcement created and published successfully!', 'success');
+        showToast(
+          isActive
+            ? 'Regional announcement published successfully.'
+            : 'Regional announcement saved as draft.',
+          'success'
+        );
         await refetch();
       } else {
-        setFormError(err || 'Failed to create announcement. Please check input values and try again.');
+        setFormError(err ?? 'Failed to create announcement. Please check your input and try again.');
       }
     }
   };
 
   const handleConfirmTogglePublish = async () => {
-    if (!publishModalTarget) return;
+    if (publishModalTarget === null) return;
     const { ann, nextState } = publishModalTarget;
     setIsSubmitting(true);
     setPublishError(null);
@@ -150,41 +278,32 @@ export function AnnouncementsScreen() {
     const [data, err] = await announcementService.togglePublish(ann.id, nextState);
     setIsSubmitting(false);
 
-    if (data) {
+    if (data !== null) {
       setPublishModalTarget(null);
       showToast(
-        `Announcement ${nextState ? 'published' : 'unpublished'} successfully!`,
+        `Announcement ${nextState ? 'published' : 'unpublished'} successfully.`,
         'success'
       );
       await refetch();
     } else {
-      setPublishError(err || `Failed to ${nextState ? 'publish' : 'unpublish'} announcement. Click Try Again to retry.`);
+      setPublishError(err ?? `Failed to ${nextState ? 'publish' : 'unpublish'} announcement.`);
     }
   };
 
   const handleDeleteAnnouncement = async () => {
-    if (!annToDelete) return;
+    if (annToDelete === null) return;
     setIsSubmitting(true);
     setDeleteError(null);
 
     const [ok, err] = await announcementService.deleteAnnouncement(annToDelete.id);
     setIsSubmitting(false);
 
-    if (ok) {
+    if (ok === true) {
       setAnnToDelete(null);
-      showToast('Announcement deleted successfully!', 'success');
+      showToast('Announcement deleted successfully.', 'success');
       await refetch();
     } else {
-      setDeleteError(err || 'Failed to delete announcement. Click Try Again to retry.');
-    }
-  };
-
-  const formatDate = (dateStr?: string) => {
-    if (!dateStr) return '—';
-    try {
-      return new Date(dateStr).toLocaleString();
-    } catch {
-      return dateStr;
+      setDeleteError(err ?? 'Failed to delete announcement.');
     }
   };
 
@@ -194,14 +313,12 @@ export function AnnouncementsScreen() {
       contentContainerStyle={[styles.content, isMobile && styles.contentMobile]}
       showsVerticalScrollIndicator={false}
     >
-      {/* Floating toast notification handles feedback via Sonner */}
-
-      {/* ── Page Title ─────────────────────────────────────────────────── */}
+      {/* Page Title */}
       <View style={styles.titleRow}>
         <View style={{ flex: 1, minWidth: 180 }}>
-          <Text style={[styles.pageTitle, { color: textColor }]}>Announcements</Text>
+          <Text style={[styles.pageTitle, { color: textColor }]}>Regional Announcements & Reminders</Text>
           <Text style={[styles.pageSub, { color: mutedColor }]}>
-            Publish system banners and operational updates across the platform
+            {activeTenantName} · Broadcast notices to regional officers, transacting clients, or both
           </Text>
         </View>
         <Pressable
@@ -209,71 +326,121 @@ export function AnnouncementsScreen() {
           onPress={openCreateModal}
         >
           <Lucide name="plus" size={13} color="#FFFFFF" />
-          <Text style={styles.newBtnText}>New Announcement</Text>
+          <Text style={styles.newBtnText}>New Regional Notice</Text>
         </Pressable>
       </View>
 
-      {/* ── Status Filter Pills ─────────────────────────────────────────── */}
+      {/* Scope Tabs */}
       <View style={styles.filterRow}>
-        {(['All', 'Active', 'Inactive'] as const).map((f) => (
+        {SCOPE_TABS.map((tab) => {
+          const count =
+            tab.key === 'All'
+              ? announcements.length
+              : tab.key === 'Regional'
+              ? regionalCount
+              : systemWideCount;
+          const active = scopeTab === tab.key;
+          return (
+            <Pressable
+              key={tab.key}
+              onPress={() => setScopeTab(tab.key)}
+              style={[
+                styles.filterPill,
+                {
+                  backgroundColor: active
+                    ? isDark ? colors.brand[800] : colors.brand[700]
+                    : isDark ? colors.neutral[800] : colors.neutral[100],
+                  borderWidth: 1,
+                  borderColor: active ? 'transparent' : borderColor,
+                },
+              ]}
+            >
+              <Text style={[styles.filterPillText, { color: active ? '#FFFFFF' : mutedColor }]}>
+                {tab.label} ({count})
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
+      {/* Status Filter Pills */}
+      <View style={styles.filterRow}>
+        {STATUS_FILTERS.map((f) => (
           <Pressable
             key={f}
             onPress={() => setActiveFilter(f)}
             style={[
-              styles.filterPill,
+              styles.statusFilterPill,
               {
                 backgroundColor:
                   activeFilter === f
-                    ? (isDark ? colors.brand[800] : colors.brand[700])
-                    : (isDark ? colors.neutral[700] : colors.neutral[100]),
+                    ? isDark ? colors.neutral[700] : colors.neutral[200]
+                    : 'transparent',
+                borderColor,
               },
             ]}
           >
-            <Text
-              style={[
-                styles.filterPillText,
-                { color: activeFilter === f ? '#FFFFFF' : mutedColor },
-              ]}
-            >
-              {f}{' '}
-              <Text style={{ opacity: 0.7 }}>
-                ({f === 'All'
-                  ? announcements.length
-                  : announcements.filter((a) => (f === 'Active' ? a.isActive : !a.isActive)).length})
-              </Text>
+            <Text style={[styles.filterPillText, { color: activeFilter === f ? textColor : mutedColor }]}>
+              {f}
             </Text>
           </Pressable>
         ))}
       </View>
 
-      {/* ── Loading Skeleton ───────────────────────────────────────────── */}
-      {isLoading && (
-        <View style={{ gap: SPACING[12] }}>
-          <SkeletonLoader height={100} borderRadius={12} />
-          <SkeletonLoader height={100} borderRadius={12} />
+      {/* Error State */}
+      {isError && !isLoading && (
+        <View style={[styles.emptyState, { backgroundColor: cardBg, borderColor }]}>
+          <Lucide name="alert-circle" size={28} color="#EF4444" />
+          <Text style={[styles.emptyTitle, { color: textColor }]}>Failed to load announcements</Text>
+          <Pressable
+            style={[styles.newBtn, { backgroundColor: isDark ? colors.brand[800] : colors.brand[700] }]}
+            onPress={() => {
+              void refetch();
+            }}
+          >
+            <Text style={styles.newBtnText}>Retry</Text>
+          </Pressable>
         </View>
       )}
 
-      {/* ── Announcement Cards ─────────────────────────────────────────── */}
-      {!isLoading && (
+      {/* Loading Skeleton */}
+      {isLoading && (
+        <View style={{ gap: SPACING[12] }}>
+          <SkeletonLoader height={110} borderRadius={12} />
+          <SkeletonLoader height={110} borderRadius={12} />
+        </View>
+      )}
+
+      {/* Announcement Cards */}
+      {!isLoading && !isError && (
         <View style={styles.cardList}>
           {filtered.length === 0 ? (
             <View style={[styles.emptyState, { backgroundColor: cardBg, borderColor }]}>
               <Lucide name="volume-x" size={32} color={mutedColor} />
               <Text style={[styles.emptyTitle, { color: textColor }]}>No Announcements Found</Text>
               <Text style={[styles.emptySub, { color: mutedColor }]}>
-                No announcements match your current filter.
+                No regional or system-wide announcements match your current filter.
               </Text>
             </View>
           ) : (
             filtered.map((ann) => {
-              const typeSt = TYPE_STYLE[ann.type] || TYPE_STYLE['Info'];
+              const normType = normalizeAnnouncementType(ann.type);
+              const typeSt = TYPE_STYLE[normType];
+              const isRegional = normalizeAnnouncementScope(ann.scope, ann.tenantId) === 'Regional';
+              const scopeLabel = getAnnouncementScopeLabel(ann);
+              const audienceLabel = getAnnouncementAudienceLabel(ann.targetAudience, ann.scope);
+              const scheduleStatus = getAnnouncementScheduleStatus(ann);
+              const canManage = ann.canManage === true;
+              const hasSchedule =
+                (ann.startDate !== null && ann.startDate !== undefined && ann.startDate.length > 0) ||
+                (ann.endDate !== null && ann.endDate !== undefined && ann.endDate.length > 0);
+
               return (
                 <View
                   key={ann.id}
                   style={[
                     styles.annCard,
-                    { backgroundColor: cardBg, borderColor, borderLeftColor: typeSt.bg },
+                    { backgroundColor: cardBg, borderColor, borderLeftColor: typeSt.text },
                   ]}
                 >
                   {/* Card header */}
@@ -282,86 +449,144 @@ export function AnnouncementsScreen() {
                       <View style={[styles.typeBadge, { backgroundColor: typeSt.bg }]}>
                         <Lucide name={typeSt.icon} size={11} color={typeSt.text} />
                         <Text style={[styles.typeBadgeText, { color: typeSt.text }]}>
-                          {ann.type}
+                          {normType}
                         </Text>
                       </View>
-                      
-                      {/* Dedicated Publish Status Toggle Button */}
-                      <Pressable
-                        onPress={() => {
-                          setPublishError(null);
-                          setPublishModalTarget({ ann, nextState: !ann.isActive });
-                        }}
+
+                      <View
                         style={[
-                          styles.statusToggleBtn,
+                          styles.scopePill,
                           {
-                            backgroundColor: ann.isActive ? '#D1FAE5' : '#FEF3C7',
-                            borderColor: ann.isActive ? '#10B981' : '#F59E0B',
+                            backgroundColor: isRegional ? '#EEF2FF' : isDark ? colors.neutral[700] : '#F1F5F9',
+                            borderColor: isRegional ? '#C7D2FE' : borderColor,
                           },
                         ]}
                       >
                         <Lucide
-                          name={ann.isActive ? 'check-circle' : 'pause-circle'}
-                          size={12}
-                          color={ann.isActive ? '#065F46' : '#92400E'}
+                          name={isRegional ? 'map-pin' : 'globe'}
+                          size={10}
+                          color={isRegional ? '#3730A3' : mutedColor}
                         />
                         <Text
                           style={[
-                            styles.statusBadgeText,
-                            { color: ann.isActive ? '#065F46' : '#92400E' },
+                            styles.scopePillText,
+                            { color: isRegional ? '#3730A3' : textColor },
                           ]}
                         >
-                          {ann.isActive ? 'Published (Active)' : 'Draft (Inactive)'}
+                          {scopeLabel}
                         </Text>
-                      </Pressable>
+                      </View>
+
+                      {canManage ? (
+                        <Pressable
+                          onPress={() => {
+                            setPublishError(null);
+                            setPublishModalTarget({ ann, nextState: !ann.isActive });
+                          }}
+                          style={[
+                            styles.statusToggleBtn,
+                            {
+                              backgroundColor:
+                                scheduleStatus === 'Published'
+                                  ? '#D1FAE5'
+                                  : scheduleStatus === 'Scheduled'
+                                  ? '#DBEAFE'
+                                  : '#FEF3C7',
+                              borderColor:
+                                scheduleStatus === 'Published'
+                                  ? '#10B981'
+                                  : scheduleStatus === 'Scheduled'
+                                  ? '#3B82F6'
+                                  : '#F59E0B',
+                            },
+                          ]}
+                        >
+                          <Lucide
+                            name={ann.isActive ? 'check-circle' : 'pause-circle'}
+                            size={12}
+                            color={
+                              scheduleStatus === 'Published'
+                                ? '#065F46'
+                                : scheduleStatus === 'Scheduled'
+                                ? '#1E40AF'
+                                : '#92400E'
+                            }
+                          />
+                          <Text
+                            style={[
+                              styles.statusBadgeText,
+                              {
+                                color:
+                                  scheduleStatus === 'Published'
+                                    ? '#065F46'
+                                    : scheduleStatus === 'Scheduled'
+                                    ? '#1E40AF'
+                                    : '#92400E',
+                              },
+                            ]}
+                          >
+                            {scheduleStatus}
+                          </Text>
+                        </Pressable>
+                      ) : (
+                        <View style={[styles.readOnlyBadge, { borderColor }]}>
+                          <Lucide name="lock" size={10} color={mutedColor} />
+                          <Text style={[styles.readOnlyText, { color: mutedColor }]}>
+                            System Admin · Read-Only
+                          </Text>
+                        </View>
+                      )}
                     </View>
 
-                    <View style={styles.annActions}>
-                      <Pressable
-                        style={styles.iconActionBtn}
-                        onPress={() => openEditModal(ann)}
-                      >
-                        <Lucide name="edit-2" size={13} color={mutedColor} />
-                      </Pressable>
-                      <Pressable
-                        style={styles.iconActionBtn}
-                        onPress={() => {
-                          setDeleteError(null);
-                          setAnnToDelete(ann);
-                        }}
-                      >
-                        <Lucide name="trash-2" size={13} color={isDark ? '#F87171' : '#EF4444'} />
-                      </Pressable>
-                    </View>
+                    {canManage && (
+                      <View style={styles.annActions}>
+                        <Pressable
+                          style={styles.iconActionBtn}
+                          onPress={() => openEditModal(ann)}
+                          accessibilityLabel="Edit announcement"
+                        >
+                          <Lucide name="edit-2" size={13} color={mutedColor} />
+                        </Pressable>
+                        <Pressable
+                          style={styles.iconActionBtn}
+                          onPress={() => {
+                            setDeleteError(null);
+                            setAnnToDelete(ann);
+                          }}
+                          accessibilityLabel="Delete announcement"
+                        >
+                          <Lucide name="trash-2" size={13} color={isDark ? '#F87171' : '#EF4444'} />
+                        </Pressable>
+                      </View>
+                    )}
                   </View>
 
                   <Text style={[styles.annTitle, { color: textColor }]}>{ann.title}</Text>
-                  <Text style={[styles.annBody, { color: mutedColor }]}>
-                    {ann.message}
-                  </Text>
+                  <Text style={[styles.annBody, { color: mutedColor }]}>{ann.message}</Text>
 
                   {/* Card footer */}
                   <View style={[styles.annCardFooter, { borderTopColor: borderColor }]}>
                     <View style={styles.footerMeta}>
                       <Lucide name="users" size={11} color={mutedColor} />
                       <Text style={[styles.footerText, { color: mutedColor }]}>
-                        {ann.targetAudience}
+                        {audienceLabel}
                       </Text>
                     </View>
+                    {hasSchedule && (
+                      <View style={styles.footerMeta}>
+                        <Lucide name="calendar" size={11} color={mutedColor} />
+                        <Text style={[styles.footerText, { color: mutedColor }]}>
+                          {ann.startDate ? formatDate(ann.startDate) : 'Immediate'} –{' '}
+                          {ann.endDate ? formatDate(ann.endDate) : 'No expiry'}
+                        </Text>
+                      </View>
+                    )}
                     <View style={styles.footerMeta}>
                       <Lucide name="clock" size={11} color={mutedColor} />
                       <Text style={[styles.footerText, { color: mutedColor }]}>
                         {formatDate(ann.createdAt)}
                       </Text>
                     </View>
-                    <Text
-                      style={[
-                        styles.footerId,
-                        { color: isDark ? colors.neutral[600] : colors.neutral[300] },
-                      ]}
-                    >
-                      {ann.id}
-                    </Text>
                   </View>
                 </View>
               );
@@ -370,19 +595,19 @@ export function AnnouncementsScreen() {
         </View>
       )}
 
-      {/* ── Dedicated Publish / Unpublish Confirmation Modal ──────────── */}
-      {publishModalTarget && (
+      {/* Publish / Unpublish Confirmation Modal */}
+      {publishModalTarget !== null && (
         <Modal
           transparent
           animationType="fade"
-          visible={!!publishModalTarget}
+          visible={true}
           onRequestClose={() => setPublishModalTarget(null)}
         >
           <View style={styles.modalOverlay}>
             <View style={[styles.modalContent, { maxWidth: 460, backgroundColor: cardBg, borderColor }]}>
               <View style={[styles.modalHeader, { borderBottomColor: borderColor }]}>
                 <Text style={[styles.modalTitle, { color: textColor }]}>
-                  {publishModalTarget.nextState ? 'Publish Announcement' : 'Unpublish Announcement'}
+                  {publishModalTarget.nextState ? 'Publish Regional Notice' : 'Unpublish Regional Notice'}
                 </Text>
                 <Pressable onPress={() => setPublishModalTarget(null)}>
                   <Lucide name="x" size={18} color={textColor} />
@@ -390,8 +615,7 @@ export function AnnouncementsScreen() {
               </View>
 
               <View style={{ padding: SPACING[20], gap: 12 }}>
-                {/* Error Banner inside modal */}
-                {publishError && (
+                {publishError !== null && (
                   <View style={[styles.errorBox, { backgroundColor: isDark ? '#7F1D1D' : '#FEE2E2' }]}>
                     <Lucide name="alert-triangle" size={16} color={isDark ? '#FCA5A5' : '#991B1B'} />
                     <View style={{ flex: 1 }}>
@@ -408,8 +632,8 @@ export function AnnouncementsScreen() {
                 </Text>
                 <Text style={{ fontSize: 12, color: mutedColor, lineHeight: 16 }}>
                   {publishModalTarget.nextState
-                    ? `This will make the operational banner immediately visible to ${publishModalTarget.ann.targetAudience}.`
-                    : 'Unpublishing will hide the announcement banner from users until re-activated.'}
+                    ? `Target audience: ${getAnnouncementAudienceLabel(publishModalTarget.ann.targetAudience, publishModalTarget.ann.scope)}.`
+                    : 'Unpublishing will hide this notice from targeted officers and regional clients until re-activated.'}
                 </Text>
               </View>
 
@@ -422,8 +646,8 @@ export function AnnouncementsScreen() {
                     styles.submitBtn,
                     {
                       backgroundColor: publishModalTarget.nextState
-                        ? (isDark ? colors.brand[800] : colors.brand[700])
-                        : (isDark ? '#B91C1C' : '#EF4444'),
+                        ? isDark ? colors.brand[800] : colors.brand[700]
+                        : isDark ? '#B91C1C' : '#EF4444',
                     },
                   ]}
                   onPress={handleConfirmTogglePublish}
@@ -432,8 +656,6 @@ export function AnnouncementsScreen() {
                   <Text style={styles.submitBtnText}>
                     {isSubmitting
                       ? 'Updating...'
-                      : publishError
-                      ? 'Try Again'
                       : publishModalTarget.nextState
                       ? 'Publish Now'
                       : 'Unpublish Now'}
@@ -445,14 +667,14 @@ export function AnnouncementsScreen() {
         </Modal>
       )}
 
-      {/* ── Create / Edit Announcement Modal ───────────────────────────── */}
+      {/* Create / Edit Modal */}
       {isAddModalOpen && (
         <Modal transparent animationType="fade" visible={isAddModalOpen} onRequestClose={() => setIsAddModalOpen(false)}>
           <View style={styles.modalOverlay}>
             <View style={[styles.modalContent, { backgroundColor: cardBg, borderColor }]}>
               <View style={[styles.modalHeader, { borderBottomColor: borderColor }]}>
                 <Text style={[styles.modalTitle, { color: textColor }]}>
-                  {editingAnn ? 'Edit System Announcement' : 'New System Announcement'}
+                  {editingAnn !== null ? 'Edit Regional Announcement' : 'New Regional Announcement / Reminder'}
                 </Text>
                 <Pressable onPress={() => setIsAddModalOpen(false)}>
                   <Lucide name="x" size={18} color={textColor} />
@@ -460,9 +682,16 @@ export function AnnouncementsScreen() {
               </View>
 
               <ScrollView style={{ padding: SPACING[20] }} showsVerticalScrollIndicator={false}>
-                {/* Error Banner inside modal */}
-                {formError && (
-                  <View style={[styles.errorBox, { backgroundColor: isDark ? '#7F1D1D' : '#FEE2E2' }]}>
+                {/* Locked Scope Notice */}
+                <View style={[styles.scopeInfoBox, { backgroundColor: isDark ? colors.neutral[900] : '#EFF6FF', borderColor: isDark ? colors.neutral[700] : '#BFDBFE' }]}>
+                  <Lucide name="map-pin" size={14} color={isDark ? colors.brand[400] : '#1D4ED8'} />
+                  <Text style={[styles.scopeInfoText, { color: isDark ? colors.neutral[200] : '#1E3A8A' }]}>
+                    Scoped strictly to <Text style={{ fontWeight: '700' }}>{activeTenantName}</Text>. Clients only receive regional notices if they have transactions in your region.
+                  </Text>
+                </View>
+
+                {formError !== null && (
+                  <View style={[styles.errorBox, { backgroundColor: isDark ? '#7F1D1D' : '#FEE2E2', marginTop: SPACING[12] }]}>
                     <Lucide name="alert-triangle" size={16} color={isDark ? '#FCA5A5' : '#991B1B'} />
                     <View style={{ flex: 1 }}>
                       <Text style={[styles.errorText, { color: isDark ? '#FCA5A5' : '#991B1B' }]}>
@@ -472,29 +701,31 @@ export function AnnouncementsScreen() {
                   </View>
                 )}
 
-                <Text style={[styles.inputLabel, { color: textColor }]}>Title</Text>
+                <Text style={[styles.inputLabel, { color: textColor, marginTop: SPACING[12] }]}>Title</Text>
                 <TextInput
                   style={[styles.textInput, { backgroundColor: inputBg, borderColor, color: textColor }]}
-                  placeholder="e.g. Scheduled System Maintenance"
+                  placeholder="e.g. Regional Office Holiday Schedule or Filing Reminder"
                   placeholderTextColor={mutedColor}
+                  maxLength={200}
                   value={title}
                   onChangeText={setTitle}
                 />
 
-                <Text style={[styles.inputLabel, { color: textColor, marginTop: SPACING[12] }]}>Message Payload</Text>
+                <Text style={[styles.inputLabel, { color: textColor, marginTop: SPACING[12] }]}>Message</Text>
                 <TextInput
                   style={[styles.textInput, styles.textArea, { backgroundColor: inputBg, borderColor, color: textColor }]}
-                  placeholder="Detailed announcement description..."
+                  placeholder="Detailed regional announcement or reminder..."
                   placeholderTextColor={mutedColor}
                   multiline
                   numberOfLines={4}
+                  maxLength={4000}
                   value={message}
                   onChangeText={setMessage}
                 />
 
-                <Text style={[styles.inputLabel, { color: textColor, marginTop: SPACING[12] }]}>Announcement Type</Text>
+                <Text style={[styles.inputLabel, { color: textColor, marginTop: SPACING[12] }]}>Category / Type</Text>
                 <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
-                  {(['Info', 'Warning', 'Maintenance', 'Emergency'] as const).map((t) => (
+                  {ANNOUNCEMENT_TYPES.map((t) => (
                     <Pressable
                       key={t}
                       onPress={() => setType(t)}
@@ -506,22 +737,73 @@ export function AnnouncementsScreen() {
                         },
                       ]}
                     >
-                      <Text style={{ fontSize: 12, fontWeight: '600', color: type === t ? '#FFFFFF' : textColor }}>{t}</Text>
+                      <Text style={{ fontSize: 12, fontWeight: '600', color: type === t ? '#FFFFFF' : textColor }}>
+                        {t}
+                      </Text>
                     </Pressable>
                   ))}
                 </View>
 
-                <Text style={[styles.inputLabel, { color: textColor, marginTop: SPACING[12] }]}>Target Audience</Text>
-                <TextInput
-                  style={[styles.textInput, { backgroundColor: inputBg, borderColor, color: textColor }]}
-                  placeholder="e.g. All Users, Internal Staff, Applicants"
-                  placeholderTextColor={mutedColor}
-                  value={targetAudience}
-                  onChangeText={setTargetAudience}
-                />
+                <Text style={[styles.inputLabel, { color: textColor, marginTop: SPACING[16] }]}>
+                  Target Audience
+                </Text>
+                <View style={{ gap: 8 }}>
+                  {AUDIENCE_OPTIONS.map((opt) => {
+                    const selected = targetAudience === opt.value;
+                    return (
+                      <Pressable
+                        key={opt.value}
+                        onPress={() => setTargetAudience(opt.value)}
+                        style={[
+                          styles.audienceCard,
+                          {
+                            backgroundColor: selected
+                              ? isDark ? 'rgba(59, 130, 246, 0.16)' : '#EFF6FF'
+                              : inputBg,
+                            borderColor: selected
+                              ? isDark ? colors.brand[500] : colors.brand[600]
+                              : borderColor,
+                          },
+                        ]}
+                      >
+                        <Text style={{ fontSize: 13, fontWeight: '700', color: textColor }}>
+                          {opt.label}
+                        </Text>
+                        <Text style={{ fontSize: 11, color: mutedColor, marginTop: 2 }}>
+                          {opt.description}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
 
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: SPACING[16] }}>
-                  <Text style={[styles.inputLabel, { color: textColor, marginBottom: 0, flexShrink: 1 }]}>Publish Immediately (Active)</Text>
+                <View style={[styles.dateRow, isMobile && { flexDirection: 'column' }]}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.inputLabel, { color: textColor }]}>Start Date (YYYY-MM-DD)</Text>
+                    <TextInput
+                      style={[styles.textInput, { backgroundColor: inputBg, borderColor, color: textColor }]}
+                      placeholder="Optional, e.g. 2026-12-08"
+                      placeholderTextColor={mutedColor}
+                      value={startDateInput}
+                      onChangeText={setStartDateInput}
+                    />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.inputLabel, { color: textColor }]}>End Date (YYYY-MM-DD)</Text>
+                    <TextInput
+                      style={[styles.textInput, { backgroundColor: inputBg, borderColor, color: textColor }]}
+                      placeholder="Optional, e.g. 2026-12-31"
+                      placeholderTextColor={mutedColor}
+                      value={endDateInput}
+                      onChangeText={setEndDateInput}
+                    />
+                  </View>
+                </View>
+
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: SPACING[16], marginBottom: SPACING[8] }}>
+                  <Text style={[styles.inputLabel, { color: textColor, marginBottom: 0, flexShrink: 1 }]}>
+                    Publish Immediately (Active)
+                  </Text>
                   <Switch value={isActive} onValueChange={setIsActive} />
                 </View>
               </ScrollView>
@@ -538,11 +820,9 @@ export function AnnouncementsScreen() {
                   <Text style={styles.submitBtnText}>
                     {isSubmitting
                       ? 'Saving...'
-                      : formError
-                      ? 'Try Again'
-                      : editingAnn
-                      ? (isActive ? 'Publish Changes' : 'Save as Draft')
-                      : (isActive ? 'Publish Announcement' : 'Save as Draft')}
+                      : editingAnn !== null
+                      ? isActive ? 'Save & Publish' : 'Save as Draft'
+                      : isActive ? 'Publish Notice' : 'Save as Draft'}
                   </Text>
                 </Pressable>
               </View>
@@ -551,9 +831,9 @@ export function AnnouncementsScreen() {
         </Modal>
       )}
 
-      {/* ── Delete Confirmation Modal ──────────────────────────────────── */}
-      {annToDelete && (
-        <Modal transparent animationType="fade" visible={!!annToDelete} onRequestClose={() => setAnnToDelete(null)}>
+      {/* Delete Confirmation Modal */}
+      {annToDelete !== null && (
+        <Modal transparent animationType="fade" visible={true} onRequestClose={() => setAnnToDelete(null)}>
           <View style={styles.modalOverlay}>
             <View style={[styles.modalContent, { maxWidth: 440, backgroundColor: cardBg, borderColor }]}>
               <View style={[styles.modalHeader, { borderBottomColor: borderColor }]}>
@@ -563,8 +843,7 @@ export function AnnouncementsScreen() {
                 </Pressable>
               </View>
               <View style={{ padding: SPACING[20], gap: 12 }}>
-                {/* Error Banner inside delete modal */}
-                {deleteError && (
+                {deleteError !== null && (
                   <View style={[styles.errorBox, { backgroundColor: isDark ? '#7F1D1D' : '#FEE2E2' }]}>
                     <Lucide name="alert-triangle" size={16} color={isDark ? '#FCA5A5' : '#991B1B'} />
                     <View style={{ flex: 1 }}>
@@ -579,7 +858,7 @@ export function AnnouncementsScreen() {
                   Are you sure you want to delete <Text style={{ fontWeight: '700' }}>"{annToDelete.title}"</Text>?
                 </Text>
                 <Text style={{ fontSize: 12, color: mutedColor }}>
-                  This action cannot be undone and will remove the announcement banner for all users.
+                  This action cannot be undone and will remove the announcement from your regional office feed.
                 </Text>
               </View>
               <View style={[styles.modalFooter, { borderTopColor: borderColor }]}>
@@ -592,7 +871,7 @@ export function AnnouncementsScreen() {
                   disabled={isSubmitting}
                 >
                   <Text style={styles.submitBtnText}>
-                    {isSubmitting ? 'Deleting...' : deleteError ? 'Try Again' : 'Delete'}
+                    {isSubmitting ? 'Deleting...' : 'Delete'}
                   </Text>
                 </Pressable>
               </View>
@@ -604,23 +883,17 @@ export function AnnouncementsScreen() {
   );
 }
 
-// ─── Styles ──────────────────────────────────────────────────────────────────
-
 const styles = StyleSheet.create({
   scroll: { flex: 1 },
   content: {
     padding: SPACING[24],
     gap: SPACING[16],
     width: '100%',
+    maxWidth: 1200,
+    alignSelf: 'center',
   },
   contentMobile: {
     padding: SPACING[16],
-  },
-  toastContainer: {
-    position: 'absolute',
-    top: SPACING[16],
-    right: SPACING[24],
-    zIndex: 9999,
   },
   titleRow: {
     flexDirection: 'row',
@@ -659,8 +932,14 @@ const styles = StyleSheet.create({
   },
   filterPill: {
     paddingHorizontal: SPACING[12],
-    paddingVertical: 6,
+    paddingVertical: 7,
+    borderRadius: 8,
+  },
+  statusFilterPill: {
+    paddingHorizontal: SPACING[10],
+    paddingVertical: 5,
     borderRadius: 6,
+    borderWidth: 1,
   },
   filterPillText: {
     fontSize: 12,
@@ -686,7 +965,7 @@ const styles = StyleSheet.create({
   annTitleRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: SPACING[8],
+    gap: SPACING[6],
     alignItems: 'center',
     flex: 1,
     minWidth: 160,
@@ -703,6 +982,19 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '600',
   },
+  scopePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+    borderWidth: 1,
+  },
+  scopePillText: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
   statusToggleBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -714,6 +1006,19 @@ const styles = StyleSheet.create({
   },
   statusBadgeText: {
     fontSize: 11,
+    fontWeight: '600',
+  },
+  readOnlyBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+    borderWidth: 1,
+  },
+  readOnlyText: {
+    fontSize: 10,
     fontWeight: '600',
   },
   annActions: {
@@ -749,13 +1054,8 @@ const styles = StyleSheet.create({
   footerText: {
     fontSize: 11,
   },
-  footerId: {
-    marginLeft: 'auto',
-    fontSize: 11,
-    fontFamily: 'monospace',
-  },
   emptyState: {
-    padding: SPACING[40],
+    padding: SPACING[32],
     borderRadius: 12,
     borderWidth: 1,
     alignItems: 'center',
@@ -767,8 +1067,8 @@ const styles = StyleSheet.create({
   },
   emptySub: {
     fontSize: 13,
+    textAlign: 'center',
   },
-  // Modal styles
   modalOverlay: {
     flex: 1,
     backgroundColor: 'rgba(0, 0, 0, 0.5)',
@@ -779,6 +1079,7 @@ const styles = StyleSheet.create({
   modalContent: {
     width: '100%',
     maxWidth: 560,
+    alignSelf: 'center',
     maxHeight: '90%',
     borderRadius: 16,
     borderWidth: 1,
@@ -798,52 +1099,74 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
   },
-  inputLabel: {
+  scopeInfoBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    padding: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  scopeInfoText: {
     fontSize: 12,
-    fontWeight: '600',
-    marginBottom: 4,
-  },
-  textInput: {
-    borderRadius: 8,
-    borderWidth: 1,
-    paddingHorizontal: SPACING[12],
-    paddingVertical: 8,
-    fontSize: 13,
-  },
-  textArea: {
-    height: 80,
-    textAlignVertical: 'top',
-  },
-  typeOption: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 6,
-    borderWidth: 1,
+    lineHeight: 17,
+    flex: 1,
   },
   errorBox: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    padding: SPACING[12],
+    padding: 10,
     borderRadius: 8,
-    marginBottom: SPACING[12],
   },
   errorText: {
     fontSize: 12,
     fontWeight: '600',
   },
+  inputLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+    marginBottom: 6,
+  },
+  textInput: {
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 13,
+  },
+  textArea: {
+    minHeight: 96,
+    textAlignVertical: 'top',
+  },
+  typeOption: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  audienceCard: {
+    padding: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  dateRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: SPACING[16],
+  },
   modalFooter: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'flex-end',
-    gap: SPACING[8],
-    paddingHorizontal: SPACING[16],
-    paddingVertical: 14,
+    gap: 10,
+    paddingHorizontal: SPACING[20],
+    paddingVertical: SPACING[16],
     borderTopWidth: 1,
   },
   cancelBtn: {
-    paddingHorizontal: SPACING[16],
-    paddingVertical: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 9,
     borderRadius: 8,
     borderWidth: 1,
   },
@@ -852,8 +1175,8 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   submitBtn: {
-    paddingHorizontal: SPACING[16],
-    paddingVertical: 8,
+    paddingHorizontal: 18,
+    paddingVertical: 9,
     borderRadius: 8,
   },
   submitBtnText: {
