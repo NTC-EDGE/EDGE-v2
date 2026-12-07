@@ -1,6 +1,7 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef } from 'react';
 import {
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -95,9 +96,99 @@ function formatDate(dateStr?: string | null): string {
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
+interface ScheduleDatePickerProps {
+  label: string;
+  value: string;
+  onChange: (next: string) => void;
+  minDate?: string;
+  inputBg: string;
+  borderColor: string;
+  textColor: string;
+  mutedColor: string;
+  isDark: boolean;
+}
+
+function ScheduleDatePicker({
+  label,
+  value,
+  onChange,
+  minDate,
+  inputBg,
+  borderColor,
+  textColor,
+  mutedColor,
+  isDark,
+}: ScheduleDatePickerProps) {
+  return (
+    <View style={{ flex: 1 }}>
+      <Text style={[styles.inputLabel, { color: textColor }]}>{label}</Text>
+      {Platform.OS === 'web' ? (
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: '8px',
+            height: '42px',
+            borderWidth: '1px',
+            borderStyle: 'solid',
+            borderColor,
+            backgroundColor: inputBg,
+            borderRadius: '8px',
+            paddingLeft: '10px',
+            paddingRight: '10px',
+            boxSizing: 'border-box',
+          }}
+        >
+          <Lucide name="calendar" size={15} color={mutedColor} />
+          <input
+            type="date"
+            value={value}
+            min={minDate}
+            onChange={(e) => {
+              const target = e.currentTarget;
+              if (target !== null && typeof target.value === 'string') {
+                onChange(target.value);
+              }
+            }}
+            style={{
+              flex: 1,
+              height: '100%',
+              background: 'transparent',
+              border: 'none',
+              outline: 'none',
+              fontFamily: TYPOGRAPHY.fonts.primary,
+              fontSize: '13px',
+              color: textColor,
+              cursor: 'pointer',
+              colorScheme: isDark ? 'dark' : 'light',
+            }}
+          />
+        </div>
+      ) : (
+        <View
+          style={[
+            styles.nativeDateBox,
+            { backgroundColor: inputBg, borderColor },
+          ]}
+        >
+          <Lucide name="calendar" size={15} color={mutedColor} />
+          <TextInput
+            style={[styles.nativeDateInput, { color: textColor }]}
+            placeholder="YYYY-MM-DD"
+            placeholderTextColor={mutedColor}
+            value={value}
+            onChangeText={onChange}
+          />
+        </View>
+      )}
+    </View>
+  );
+}
+
 export function AnnouncementsScreen() {
   const { colors, isDark } = useTheme();
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const isMobile = width < 768;
   const { user } = useAuthContext();
 
@@ -129,6 +220,12 @@ export function AnnouncementsScreen() {
   const [type, setType] = useState<AnnouncementType>('Info');
   const [targetAudience, setTargetAudience] = useState<AnnouncementAudience>('All');
   const [isAudienceDropdownOpen, setIsAudienceDropdownOpen] = useState(false);
+  const [audienceMenuRect, setAudienceMenuRect] = useState<{
+    top: number;
+    left: number;
+    width: number;
+  } | null>(null);
+  const audienceTriggerRef = useRef<View | null>(null);
   const [startDateInput, setStartDateInput] = useState('');
   const [endDateInput, setEndDateInput] = useState('');
   const [isActive, setIsActive] = useState(true);
@@ -177,6 +274,7 @@ export function AnnouncementsScreen() {
     setType('Info');
     setTargetAudience('All');
     setIsAudienceDropdownOpen(false);
+    setAudienceMenuRect(null);
     setStartDateInput('');
     setEndDateInput('');
     setIsActive(true);
@@ -191,11 +289,43 @@ export function AnnouncementsScreen() {
     setType(normalizeAnnouncementType(ann.type));
     setTargetAudience(normalizeAnnouncementAudience(ann.targetAudience));
     setIsAudienceDropdownOpen(false);
+    setAudienceMenuRect(null);
     setStartDateInput(toDateOnlyInput(ann.startDate));
     setEndDateInput(toDateOnlyInput(ann.endDate));
     setIsActive(ann.isActive);
     setFormError(null);
     setIsAddModalOpen(true);
+  };
+
+  const handleToggleAudienceDropdown = () => {
+    if (isAudienceDropdownOpen) {
+      setIsAudienceDropdownOpen(false);
+      return;
+    }
+
+    const triggerNode = audienceTriggerRef.current;
+    if (triggerNode !== null && typeof triggerNode.measureInWindow === 'function') {
+      triggerNode.measureInWindow((x, y, triggerW, triggerH) => {
+        const estimatedMenuHeight = 210;
+        const menuWidth = Math.max(220, Math.min(triggerW > 0 ? triggerW : width - 48, width - 24));
+        const spaceBelow = height - (y + triggerH);
+        const top =
+          spaceBelow >= estimatedMenuHeight + 12
+            ? y + triggerH + 4
+            : Math.max(16, y - estimatedMenuHeight - 4);
+        const left = Math.max(12, Math.min(x, width - menuWidth - 12));
+        setAudienceMenuRect({ top, left, width: menuWidth });
+        setIsAudienceDropdownOpen(true);
+      });
+    } else {
+      const menuWidth = Math.min(480, width - 32);
+      setAudienceMenuRect({
+        top: Math.max(80, Math.floor((height - 210) / 2)),
+        left: Math.max(16, Math.floor((width - menuWidth) / 2)),
+        width: menuWidth,
+      });
+      setIsAudienceDropdownOpen(true);
+    }
   };
 
   const handleSaveAnnouncement = async () => {
@@ -750,11 +880,11 @@ export function AnnouncementsScreen() {
                 <Text style={[styles.inputLabel, { color: textColor, marginTop: SPACING[16] }]}>
                   Target Audience
                 </Text>
-                <View style={styles.dropdownWrapper}>
+                <View ref={audienceTriggerRef} collapsable={false} style={styles.dropdownWrapper}>
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel="Select target audience"
-                    onPress={() => setIsAudienceDropdownOpen((prev) => !prev)}
+                    onPress={handleToggleAudienceDropdown}
                     style={[
                       styles.dropdownTrigger,
                       {
@@ -779,77 +909,30 @@ export function AnnouncementsScreen() {
                       color={mutedColor}
                     />
                   </Pressable>
-
-                  {isAudienceDropdownOpen && (
-                    <View
-                      style={[
-                        styles.dropdownMenu,
-                        {
-                          backgroundColor: cardBg,
-                          borderColor,
-                        },
-                      ]}
-                    >
-                      {AUDIENCE_OPTIONS.map((opt, idx) => {
-                        const selected = targetAudience === opt.value;
-                        return (
-                          <Pressable
-                            key={opt.value}
-                            onPress={() => {
-                              setTargetAudience(opt.value);
-                              setIsAudienceDropdownOpen(false);
-                            }}
-                            style={[
-                              styles.dropdownOption,
-                              idx > 0 && { borderTopWidth: 1, borderTopColor: borderColor },
-                              selected && {
-                                backgroundColor: isDark ? 'rgba(59, 130, 246, 0.16)' : '#EFF6FF',
-                              },
-                            ]}
-                          >
-                            <View style={{ flex: 1, minWidth: 0 }}>
-                              <Text style={{ fontSize: 13, fontWeight: '600', color: textColor }}>
-                                {opt.label}
-                              </Text>
-                              <Text style={{ fontSize: 11, color: mutedColor, marginTop: 2 }}>
-                                {opt.description}
-                              </Text>
-                            </View>
-                            {selected && (
-                              <Lucide
-                                name="check"
-                                size={15}
-                                color={isDark ? colors.brand[400] : colors.brand[600]}
-                              />
-                            )}
-                          </Pressable>
-                        );
-                      })}
-                    </View>
-                  )}
                 </View>
 
                 <View style={[styles.dateRow, isMobile && { flexDirection: 'column' }]}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={[styles.inputLabel, { color: textColor }]}>Start Date (YYYY-MM-DD)</Text>
-                    <TextInput
-                      style={[styles.textInput, { backgroundColor: inputBg, borderColor, color: textColor }]}
-                      placeholder="Optional, e.g. 2026-12-08"
-                      placeholderTextColor={mutedColor}
-                      value={startDateInput}
-                      onChangeText={setStartDateInput}
-                    />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={[styles.inputLabel, { color: textColor }]}>End Date (YYYY-MM-DD)</Text>
-                    <TextInput
-                      style={[styles.textInput, { backgroundColor: inputBg, borderColor, color: textColor }]}
-                      placeholder="Optional, e.g. 2026-12-31"
-                      placeholderTextColor={mutedColor}
-                      value={endDateInput}
-                      onChangeText={setEndDateInput}
-                    />
-                  </View>
+                  <ScheduleDatePicker
+                    label="Start Date (Optional)"
+                    value={startDateInput}
+                    onChange={setStartDateInput}
+                    inputBg={inputBg}
+                    borderColor={borderColor}
+                    textColor={textColor}
+                    mutedColor={mutedColor}
+                    isDark={isDark}
+                  />
+                  <ScheduleDatePicker
+                    label="End Date (Optional)"
+                    value={endDateInput}
+                    onChange={setEndDateInput}
+                    minDate={startDateInput.length > 0 ? startDateInput : undefined}
+                    inputBg={inputBg}
+                    borderColor={borderColor}
+                    textColor={textColor}
+                    mutedColor={mutedColor}
+                    isDark={isDark}
+                  />
                 </View>
 
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: SPACING[16], marginBottom: SPACING[8] }}>
@@ -880,6 +963,70 @@ export function AnnouncementsScreen() {
               </View>
             </View>
           </View>
+        </Modal>
+      )}
+
+      {/* Floating Target Audience Dropdown Overlay (prevents dialog layout shift) */}
+      {isAudienceDropdownOpen && audienceMenuRect !== null && (
+        <Modal
+          transparent
+          animationType="none"
+          visible={true}
+          onRequestClose={() => setIsAudienceDropdownOpen(false)}
+        >
+          <Pressable
+            style={styles.dropdownBackdrop}
+            onPress={() => setIsAudienceDropdownOpen(false)}
+          >
+            <View
+              style={[
+                styles.floatingDropdownMenu,
+                {
+                  top: audienceMenuRect.top,
+                  left: audienceMenuRect.left,
+                  width: audienceMenuRect.width,
+                  backgroundColor: cardBg,
+                  borderColor,
+                },
+              ]}
+            >
+              {AUDIENCE_OPTIONS.map((opt, idx) => {
+                const selected = targetAudience === opt.value;
+                return (
+                  <Pressable
+                    key={opt.value}
+                    onPress={() => {
+                      setTargetAudience(opt.value);
+                      setIsAudienceDropdownOpen(false);
+                    }}
+                    style={[
+                      styles.dropdownOption,
+                      idx > 0 && { borderTopWidth: 1, borderTopColor: borderColor },
+                      selected && {
+                        backgroundColor: isDark ? 'rgba(59, 130, 246, 0.16)' : '#EFF6FF',
+                      },
+                    ]}
+                  >
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={{ fontSize: 13, fontWeight: '600', color: textColor }}>
+                        {opt.label}
+                      </Text>
+                      <Text style={{ fontSize: 11, color: mutedColor, marginTop: 2 }}>
+                        {opt.description}
+                      </Text>
+                    </View>
+                    {selected && (
+                      <Lucide
+                        name="check"
+                        size={15}
+                        color={isDark ? colors.brand[400] : colors.brand[600]}
+                      />
+                    )}
+                  </Pressable>
+                );
+              })}
+            </View>
+          </Pressable>
         </Modal>
       )}
 
@@ -1210,10 +1357,20 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10,
   },
-  dropdownMenu: {
+  dropdownBackdrop: {
+    flex: 1,
+    backgroundColor: 'transparent',
+  },
+  floatingDropdownMenu: {
+    position: 'absolute',
     borderWidth: 1,
     borderRadius: 10,
     overflow: 'hidden',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.18,
+    shadowRadius: 16,
+    elevation: 12,
   },
   dropdownOption: {
     flexDirection: 'row',
@@ -1227,6 +1384,20 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 10,
     marginTop: SPACING[16],
+  },
+  nativeDateBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    height: 42,
+  },
+  nativeDateInput: {
+    flex: 1,
+    fontSize: 13,
+    paddingVertical: 6,
   },
   modalFooter: {
     flexDirection: 'row',
