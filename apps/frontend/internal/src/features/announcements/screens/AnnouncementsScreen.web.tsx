@@ -128,6 +128,7 @@ export function AnnouncementsScreen() {
   const [message, setMessage] = useState('');
   const [type, setType] = useState<AnnouncementType>('Info');
   const [targetAudience, setTargetAudience] = useState<AnnouncementAudience>('All');
+  const [isAudienceDropdownOpen, setIsAudienceDropdownOpen] = useState(false);
   const [startDateInput, setStartDateInput] = useState('');
   const [endDateInput, setEndDateInput] = useState('');
   const [isActive, setIsActive] = useState(true);
@@ -175,6 +176,7 @@ export function AnnouncementsScreen() {
     setMessage('');
     setType('Info');
     setTargetAudience('All');
+    setIsAudienceDropdownOpen(false);
     setStartDateInput('');
     setEndDateInput('');
     setIsActive(true);
@@ -188,6 +190,7 @@ export function AnnouncementsScreen() {
     setMessage(ann.message);
     setType(normalizeAnnouncementType(ann.type));
     setTargetAudience(normalizeAnnouncementAudience(ann.targetAudience));
+    setIsAudienceDropdownOpen(false);
     setStartDateInput(toDateOnlyInput(ann.startDate));
     setEndDateInput(toDateOnlyInput(ann.endDate));
     setIsActive(ann.isActive);
@@ -747,34 +750,83 @@ export function AnnouncementsScreen() {
                 <Text style={[styles.inputLabel, { color: textColor, marginTop: SPACING[16] }]}>
                   Target Audience
                 </Text>
-                <View style={{ gap: 8 }}>
-                  {AUDIENCE_OPTIONS.map((opt) => {
-                    const selected = targetAudience === opt.value;
-                    return (
-                      <Pressable
-                        key={opt.value}
-                        onPress={() => setTargetAudience(opt.value)}
-                        style={[
-                          styles.audienceCard,
-                          {
-                            backgroundColor: selected
-                              ? isDark ? 'rgba(59, 130, 246, 0.16)' : '#EFF6FF'
-                              : inputBg,
-                            borderColor: selected
-                              ? isDark ? colors.brand[500] : colors.brand[600]
-                              : borderColor,
-                          },
-                        ]}
-                      >
-                        <Text style={{ fontSize: 13, fontWeight: '700', color: textColor }}>
-                          {opt.label}
-                        </Text>
-                        <Text style={{ fontSize: 11, color: mutedColor, marginTop: 2 }}>
-                          {opt.description}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
+                <View style={styles.dropdownWrapper}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Select target audience"
+                    onPress={() => setIsAudienceDropdownOpen((prev) => !prev)}
+                    style={[
+                      styles.dropdownTrigger,
+                      {
+                        backgroundColor: inputBg,
+                        borderColor: isAudienceDropdownOpen
+                          ? isDark ? colors.brand[500] : colors.brand[600]
+                          : borderColor,
+                      },
+                    ]}
+                  >
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={{ fontSize: 13, fontWeight: '600', color: textColor }} numberOfLines={1}>
+                        {(AUDIENCE_OPTIONS.find((o) => o.value === targetAudience) ?? AUDIENCE_OPTIONS[0]).label}
+                      </Text>
+                      <Text style={{ fontSize: 11, color: mutedColor, marginTop: 1 }} numberOfLines={1}>
+                        {(AUDIENCE_OPTIONS.find((o) => o.value === targetAudience) ?? AUDIENCE_OPTIONS[0]).description}
+                      </Text>
+                    </View>
+                    <Lucide
+                      name={isAudienceDropdownOpen ? 'chevron-up' : 'chevron-down'}
+                      size={16}
+                      color={mutedColor}
+                    />
+                  </Pressable>
+
+                  {isAudienceDropdownOpen && (
+                    <View
+                      style={[
+                        styles.dropdownMenu,
+                        {
+                          backgroundColor: cardBg,
+                          borderColor,
+                        },
+                      ]}
+                    >
+                      {AUDIENCE_OPTIONS.map((opt, idx) => {
+                        const selected = targetAudience === opt.value;
+                        return (
+                          <Pressable
+                            key={opt.value}
+                            onPress={() => {
+                              setTargetAudience(opt.value);
+                              setIsAudienceDropdownOpen(false);
+                            }}
+                            style={[
+                              styles.dropdownOption,
+                              idx > 0 && { borderTopWidth: 1, borderTopColor: borderColor },
+                              selected && {
+                                backgroundColor: isDark ? 'rgba(59, 130, 246, 0.16)' : '#EFF6FF',
+                              },
+                            ]}
+                          >
+                            <View style={{ flex: 1, minWidth: 0 }}>
+                              <Text style={{ fontSize: 13, fontWeight: '600', color: textColor }}>
+                                {opt.label}
+                              </Text>
+                              <Text style={{ fontSize: 11, color: mutedColor, marginTop: 2 }}>
+                                {opt.description}
+                              </Text>
+                            </View>
+                            {selected && (
+                              <Lucide
+                                name="check"
+                                size={15}
+                                color={isDark ? colors.brand[400] : colors.brand[600]}
+                              />
+                            )}
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  )}
                 </View>
 
                 <View style={[styles.dateRow, isMobile && { flexDirection: 'column' }]}>
@@ -1145,10 +1197,31 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     borderWidth: 1,
   },
-  audienceCard: {
-    padding: 10,
-    borderRadius: 10,
+  dropdownWrapper: {
+    gap: 6,
+  },
+  dropdownTrigger: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
     borderWidth: 1,
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  dropdownMenu: {
+    borderWidth: 1,
+    borderRadius: 10,
+    overflow: 'hidden',
+  },
+  dropdownOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
   },
   dateRow: {
     flexDirection: 'row',

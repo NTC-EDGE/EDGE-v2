@@ -673,7 +673,7 @@ export default function AnnouncementsPage() {
 
             <div>
               <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                Announcement Message
+                Message
               </label>
               <textarea
                 required
