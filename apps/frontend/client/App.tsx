@@ -1,17 +1,28 @@
 import { StatusBar } from "expo-status-bar";
-import { useAuth } from "@clerk/expo";
+import { useAuth, useClerk } from "@clerk/expo";
 import { ClerkProvider } from "@clerk/expo";
 import * as WebBrowser from "expo-web-browser";
 import { tokenCache } from "@clerk/expo/token-cache";
-import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from "react-native";
-import { useEffect, useState } from "react";
+import { ActivityIndicator, Platform, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { useEffect, useRef, useState } from "react";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { Icon, TYPOGRAPHY, ThemeProvider } from "@edge/ui";
-import { setTokenProvider, usePublicSystemConfig } from "@edge/api";
+import {
+  isWebSsoCallbackSearch,
+  setTokenProvider,
+  storeOneTimeSsoError,
+  stripSsoCallbackParams,
+  toSameOriginRelativePath,
+  usePublicSystemConfig,
+} from "@edge/api";
 import { UnauthNavigation, AuthNavigation, clientLinking } from "./src/routes";
 import { ToastProvider } from "./src/shared/components/Toast";
 
-WebBrowser.maybeCompleteAuthSession();
+if (Platform.OS !== "web") {
+  WebBrowser.maybeCompleteAuthSession();
+}
+
+const CLIENT_SSO_ERROR_KEY = "edge_client_sso_error";
 
 const getClerkKey = (): string => {
   const key = process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY;
@@ -31,6 +42,7 @@ if (publishableKey.length === 0) {
 
 function AppContent() {
   const { isSignedIn, isLoaded, getToken, signOut } = useAuth();
+  const clerk = useClerk();
   const {
     config: publicConfig,
     isLoading: isCheckingConfig,
@@ -40,6 +52,81 @@ function AppContent() {
     refreshInterval: 15000,
   });
   const [isRefreshingStatus, setIsRefreshingStatus] = useState(false);
+  const ssoCallbackHandledRef = useRef(false);
+  const [isHandlingSsoCallback, setIsHandlingSsoCallback] = useState<boolean>(() => {
+    if (Platform.OS !== "web" || typeof window === "undefined") {
+      return false;
+    }
+    return isWebSsoCallbackSearch(window.location.search);
+  });
+
+  // Complete same-tab Web SSO redirect callbacks cleanly inside the current tab
+  useEffect(() => {
+    if (
+      Platform.OS !== "web" ||
+      typeof window === "undefined" ||
+      !isLoaded ||
+      ssoCallbackHandledRef.current
+    ) {
+      return;
+    }
+
+    if (!isWebSsoCallbackSearch(window.location.search)) {
+      setIsHandlingSsoCallback(false);
+      return;
+    }
+
+    ssoCallbackHandledRef.current = true;
+    setIsHandlingSsoCallback(true);
+
+    const handleCallbackFn =
+      typeof clerk === "object" && clerk !== null
+        ? Reflect.get(clerk, "handleRedirectCallback")
+        : undefined;
+
+    if (typeof handleCallbackFn !== "function") {
+      const cleaned = stripSsoCallbackParams(window.location.pathname, window.location.search);
+      window.history.replaceState(null, "", cleaned);
+      setIsHandlingSsoCallback(false);
+      return;
+    }
+
+    const sameTabNavigate = (to: string): Promise<void> => {
+      const relative = toSameOriginRelativePath(to, window.location.origin);
+      if (relative !== null) {
+        window.history.replaceState(null, "", relative);
+      }
+      return Promise.resolve();
+    };
+
+    void Promise.resolve(
+      Reflect.apply(handleCallbackFn, clerk, [
+        {
+          signInUrl: "/login",
+          signUpUrl: "/signup",
+          signInFallbackRedirectUrl: "/services",
+          signUpFallbackRedirectUrl: "/services",
+          continueSignUpUrl: "/signup",
+        },
+        sameTabNavigate,
+      ])
+    )
+      .catch((err: unknown) => {
+        console.error("[ClientApp] Clerk SSO redirect callback error:", err);
+        const message =
+          err instanceof Error && err.message.trim().length > 0
+            ? err.message
+            : "Google sign-in could not be completed. Please try again.";
+        storeOneTimeSsoError(CLIENT_SSO_ERROR_KEY, message);
+      })
+      .finally(() => {
+        if (isWebSsoCallbackSearch(window.location.search)) {
+          const cleaned = stripSsoCallbackParams(window.location.pathname, window.location.search);
+          window.history.replaceState(null, "", cleaned);
+        }
+        setIsHandlingSsoCallback(false);
+      });
+  }, [isLoaded, clerk]);
 
   // Register Clerk's getToken with the API tokenManager so the Axios interceptor
   // can attach Bearer tokens on every outgoing request. Without this, the
@@ -69,7 +156,7 @@ function AppContent() {
     };
   }, []);
 
-  if (!isLoaded) {
+  if (!isLoaded || isHandlingSsoCallback) {
     return (
       <View style={{ flex: 1, justifyContent: "center", alignItems: "center" }}>
         <ActivityIndicator size="large" color="#0284C7" />

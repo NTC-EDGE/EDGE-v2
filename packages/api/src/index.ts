@@ -8,6 +8,7 @@ export * from './services/feeMasterService';
 export * from './services/roleService';
 export * from './services/announcementService';
 export * from './utils/announcementHelpers';
+export * from './utils/webSsoRedirect';
 export * from './services/auditLogService';
 export * from './services/apiErrorService';
 export * from './services/tokenManager';

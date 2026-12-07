@@ -20,6 +20,10 @@ import {
   subscribeSharedActivity,
   generateSafeUsername,
   isClerkUnknownParamError,
+  isWebSsoCallbackSearch,
+  storeOneTimeSsoError,
+  stripSsoCallbackParams,
+  toSameOriginRelativePath,
 } from "@edge/api";
 import { RegionSelectionModal } from "../../login/components/RegionSelectionModal";
 import {
@@ -194,13 +198,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return;
     }
 
-    const search = window.location.search;
-    const isSsoCallback =
-      search.includes("sso_callback=1") ||
-      search.includes("__clerk_status") ||
-      search.includes("rotating_token_nonce");
-
-    if (!isSsoCallback) {
+    if (!isWebSsoCallbackSearch(window.location.search)) {
       return;
     }
 
@@ -210,18 +208,45 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         ? Reflect.get(clerk, "handleRedirectCallback")
         : undefined;
 
-    if (typeof handleCallbackFn === "function") {
-      void Promise.resolve(
-        Reflect.apply(handleCallbackFn, clerk, [
-          {
-            signInFallbackRedirectUrl: "/dashboard",
-            signUpFallbackRedirectUrl: "/internal/login",
-          },
-        ])
-      ).catch((err: unknown) => {
-        console.error("[AuthContext] Clerk SSO redirect callback error:", err);
-      });
+    if (typeof handleCallbackFn !== "function") {
+      const cleaned = stripSsoCallbackParams(window.location.pathname, window.location.search);
+      window.history.replaceState(null, "", cleaned);
+      return;
     }
+
+    const sameTabNavigate = (to: string): Promise<void> => {
+      const relative = toSameOriginRelativePath(to, window.location.origin);
+      if (relative !== null) {
+        window.history.replaceState(null, "", relative);
+      }
+      return Promise.resolve();
+    };
+
+    void Promise.resolve(
+      Reflect.apply(handleCallbackFn, clerk, [
+        {
+          signInUrl: "/internal/login",
+          signUpUrl: "/internal/login",
+          signInFallbackRedirectUrl: "/dashboard",
+          signUpFallbackRedirectUrl: "/internal/login",
+        },
+        sameTabNavigate,
+      ])
+    )
+      .catch((err: unknown) => {
+        console.error("[AuthContext] Clerk SSO redirect callback error:", err);
+        const msg =
+          err instanceof Error && err.message.trim().length > 0
+            ? err.message
+            : "Google sign-in could not be completed. Please verify your staff account and try again.";
+        storeOneTimeSsoError("edge_internal_sso_error", msg);
+      })
+      .finally(() => {
+        if (isWebSsoCallbackSearch(window.location.search)) {
+          const cleaned = stripSsoCallbackParams(window.location.pathname, window.location.search);
+          window.history.replaceState(null, "", cleaned);
+        }
+      });
   }, [isClerkEnabled, clerkAuth.isLoaded, clerk]);
 
   const getTokenRef = useRef(clerkAuth.getToken);

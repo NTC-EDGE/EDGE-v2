@@ -16,7 +16,12 @@ import { Input } from "../../shared/components/Input";
 import { Button } from "../../shared/components/Button";
 import { Logo } from "../../shared/components/Logo";
 import { useAppNavigation } from "../../navigation";
-import { isGoogleSsoEnabled } from "@edge/api";
+import {
+  buildSameTabSsoUrls,
+  consumeOneTimeSsoError,
+  isGoogleSsoEnabled,
+  startWebSameTabSso,
+} from "@edge/api";
 import { isClerkAPIResponseError, useSSO } from "@clerk/expo";
 import { useSignIn } from "@clerk/expo/legacy";
 
@@ -105,6 +110,15 @@ export function LoginScreen() {
   const [googleLoading, setGoogleLoading] = useState(false);
   const [resendingCode, setResendingCode] = useState(false);
   const [success, setSuccess] = useState(false);
+
+  useEffect(() => {
+    if (Platform.OS === "web") {
+      const pendingSsoErr = consumeOneTimeSsoError("edge_client_sso_error");
+      if (pendingSsoErr !== null) {
+        setGeneralError(pendingSsoErr);
+      }
+    }
+  }, []);
 
   // Animations
   const cardFade = useRef(new Animated.Value(0)).current;
@@ -377,6 +391,22 @@ export function LoginScreen() {
     setGoogleLoading(true);
     setGeneralError("");
     try {
+      // On Web, always perform a same-tab OAuth redirect so the browser stays in
+      // the active tab and NEVER spawns a secondary popup window.
+      if (Platform.OS === "web" && typeof window !== "undefined") {
+        const urls = buildSameTabSsoUrls(window.location.origin, "/login", "/services");
+        const started = await startWebSameTabSso(signIn, {
+          strategy: "oauth_google",
+          redirectCallbackUrl: urls.redirectCallbackUrl,
+          redirectUrl: urls.redirectUrl,
+        });
+        if (!started) {
+          setGeneralError("Authentication service is still loading. Please try again.");
+        }
+        return;
+      }
+
+      // On Native (iOS / Android), use Expo's native SSO flow
       const res = await startSSOFlow({ strategy: "oauth_google" });
       if (
         res !== null &&

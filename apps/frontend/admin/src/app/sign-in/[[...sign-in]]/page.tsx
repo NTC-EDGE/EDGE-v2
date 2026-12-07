@@ -218,6 +218,7 @@ export default function SignInPage() {
                     routing="path"
                     path="/sign-in"
                     withSignUp={false}
+                    oauthFlow="redirect"
                     fallbackRedirectUrl="/"
                     appearance={{
                       elements: {

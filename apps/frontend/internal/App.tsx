@@ -1,10 +1,12 @@
 import { StatusBar } from "expo-status-bar";
-import { StyleSheet, Text, View } from "react-native";
+import { Platform, StyleSheet, Text, View } from "react-native";
 import { ClerkProvider } from "@clerk/expo";
 import * as WebBrowser from "expo-web-browser";
 import { tokenCache } from "./tokenCache";
 
-WebBrowser.maybeCompleteAuthSession();
+if (Platform.OS !== "web") {
+  WebBrowser.maybeCompleteAuthSession();
+}
 import { COLORS, RADIUS, SPACING, TYPOGRAPHY, ThemeProvider } from "@edge/ui";
 import { AuthProvider } from "./src/features/auth/context/AuthContext";
 import { RoleProvider } from "./src/features/shell/context/RoleContext";

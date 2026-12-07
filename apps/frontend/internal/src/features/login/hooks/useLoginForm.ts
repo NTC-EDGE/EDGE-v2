@@ -3,7 +3,13 @@ import { Platform } from "react-native";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useSSO, useSignIn, useClerk } from "@clerk/expo";
-import { isGoogleSsoEnabled, safeAsync } from "@edge/api";
+import {
+  buildSameTabSsoUrls,
+  consumeOneTimeSsoError,
+  isGoogleSsoEnabled,
+  safeAsync,
+  startWebSameTabSso,
+} from "@edge/api";
 import { useAuthContext } from "../../auth/context/AuthContext";
 import { loginSchema, LoginFormData } from "../schemas/authSchemas";
 
@@ -24,6 +30,15 @@ export function useLoginForm() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isGoogleSubmitting, setIsGoogleSubmitting] = useState(false);
   const hasProcessedTicketRef = useRef(false);
+
+  useEffect(() => {
+    if (Platform.OS === "web") {
+      const pendingSsoErr = consumeOneTimeSsoError("edge_internal_sso_error");
+      if (pendingSsoErr !== null) {
+        setToastMessage(pendingSsoErr);
+      }
+    }
+  }, []);
 
   // Automatically consume Clerk Email Invitation ticket (?__clerk_ticket=...) on Web
   useEffect(() => {
@@ -120,27 +135,23 @@ export function useLoginForm() {
     setIsGoogleSubmitting(true);
 
     const [, error] = await safeAsync(async () => {
-      // On Web, perform a same-tab OAuth redirect via Clerk's signIn.sso() so the
-      // browser stays in the current tab instead of spawning a new popup/window.
+      // On Web, ALWAYS perform a same-tab OAuth redirect so the browser stays
+      // in the current tab and NEVER falls through to startSSOFlow (window.open popup).
       if (Platform.OS === "web" && typeof window !== "undefined") {
-        const ssoFn =
-          typeof signIn === "object" && signIn !== null ? Reflect.get(signIn, "sso") : undefined;
-        if (typeof ssoFn === "function") {
-          const origin = window.location.origin;
-          const res: unknown = await Reflect.apply(ssoFn, signIn, [
-            {
-              strategy: "oauth_google",
-              redirectCallbackUrl: `${origin}/internal/login?sso_callback=1`,
-              redirectUrl: `${origin}/dashboard`,
-            },
-          ]);
-          const resError =
-            typeof res === "object" && res !== null ? Reflect.get(res, "error") : undefined;
-          if (resError !== null && resError !== undefined) {
-            throw resError;
-          }
-          return res;
+        const urls = buildSameTabSsoUrls(
+          window.location.origin,
+          "/internal/login",
+          "/dashboard"
+        );
+        const started = await startWebSameTabSso(signIn, {
+          strategy: "oauth_google",
+          redirectCallbackUrl: urls.redirectCallbackUrl,
+          redirectUrl: urls.redirectUrl,
+        });
+        if (!started) {
+          throw new Error("Authentication service is still loading. Please try again.");
         }
+        return true;
       }
 
       // On Native (iOS / Android), use Expo's non-deprecated useSSO flow
