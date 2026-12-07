@@ -304,7 +304,7 @@ export default function AnnouncementsPage() {
   };
 
   return (
-    <div className="space-y-6 sm:space-y-8 max-w-[1400px] mx-auto transition-colors duration-200">
+    <div className="w-full space-y-6 sm:space-y-8 transition-colors duration-200">
       {/* Header Banner */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white/90 dark:bg-slate-900/60 p-4 sm:p-6 rounded-2xl border border-slate-200 dark:border-slate-800 backdrop-blur-md shadow-sm">
         <div className="flex items-center gap-4">

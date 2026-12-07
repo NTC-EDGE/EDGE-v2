@@ -1088,8 +1088,6 @@ const styles = StyleSheet.create({
     padding: SPACING[24],
     gap: SPACING[16],
     width: '100%',
-    maxWidth: 1200,
-    alignSelf: 'center',
   },
   contentMobile: {
     padding: SPACING[16],

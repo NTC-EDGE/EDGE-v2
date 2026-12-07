@@ -316,8 +316,6 @@ const styles = StyleSheet.create({
   },
   bannerInner: {
     width: "100%",
-    maxWidth: 1200,
-    alignSelf: "center",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
