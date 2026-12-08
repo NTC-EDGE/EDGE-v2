@@ -23,6 +23,7 @@ import {
 } from '../types/statutoryReports';
 import {
   STATUTORY_REPORTS_LIST,
+  countExpandedMisTransactions,
   generateStatutoryCsv,
   downloadCsvFile,
   getPaidTransactions,
@@ -929,17 +930,17 @@ export function useReportsState() {
         complianceRate = 100;
         totalAmount = stats.totalCollected;
       } else if (meta.code === 'NTC-MIS-OPS' || meta.code === 'NTC-BAR-1') {
-        recordCount = filteredApplications.length;
+        recordCount = countExpandedMisTransactions(filteredApplications);
         complianceRate = stats.approvalRate;
         totalAmount = stats.totalCollected;
       } else if (meta.code === 'NTC-APP-SUM-EVAL' || meta.code === 'NTC-APP-SUM-SVC' || meta.code === 'NTC-APP-SUM-ENT') {
         const scoped = filterApplicationsForStatutoryReport(meta.code, filteredApplications, filterOpts, user?.name);
         const scopedApproved = scoped.filter((a) => a.status === 'Approved' || a.status === 'Completed').length;
-        recordCount = scoped.length;
+        recordCount = countExpandedMisTransactions(scoped);
         complianceRate = scoped.length > 0 ? Math.round((scopedApproved / scoped.length) * 100) : 100;
         totalAmount = stats.totalCollected;
       } else if (meta.code === 'NTC-APP-VOL-01') {
-        recordCount = filteredApplications.length;
+        recordCount = countExpandedMisTransactions(filteredApplications);
         complianceRate = stats.approvalRate;
         totalAmount = stats.totalCollected;
       } else if (meta.code === 'NTC-EXAM-MST-01') {

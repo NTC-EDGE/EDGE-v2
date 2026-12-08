@@ -10,6 +10,7 @@ using EDGE.Application.Common.Interfaces;
 using EDGE.Application.Common.Models;
 using EDGE.Application.Reports.Constants;
 using EDGE.Application.Reports.DTOs;
+using EDGE.Application.Reports.Helpers;
 using EDGE.Application.Tenants.DTOs;
 using EDGE.Domain.Authorization;
 using FeedbackEntity = EDGE.Domain.Entities.Feedback;
@@ -339,7 +340,7 @@ public class GetOperationalReportStatisticsQueryHandler : IRequestHandler<GetOpe
         // Filter feedback by period criteria
         var filteredFeedback = allFeedback.Where(f => IsMatchingPeriod(f.CreatedAt)).ToList();
 
-        // 1. KPI Summary Calculation
+        // 1. KPI Summary Calculation (expanded per regulatory transaction so combined filings e.g. Renewal + Modification count as 2)
         static bool IsApprovedOrCompleted(ApplicationSummaryDto a) =>
             string.Equals(a.Status, "Approved", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(a.Status, "Completed", StringComparison.OrdinalIgnoreCase);
@@ -351,10 +352,13 @@ public class GetOperationalReportStatisticsQueryHandler : IRequestHandler<GetOpe
         static bool IsInProcess(ApplicationSummaryDto a) =>
             !IsApprovedOrCompleted(a) && !IsReturnedOrRejected(a);
 
-        var totalApps = filteredApps.Count;
-        var approvedCount = filteredApps.Count(IsApprovedOrCompleted);
-        var evaluatingCount = filteredApps.Count(IsInProcess);
-        var returnedCount = filteredApps.Count(IsReturnedOrRejected);
+        var expandedFilteredTx = MisTransactionExpander.ExpandAll(filteredApps);
+        var expandedTenantTx = MisTransactionExpander.ExpandAll(tenantApps);
+
+        var totalApps = expandedFilteredTx.Count;
+        var approvedCount = expandedFilteredTx.Count(tx => IsApprovedOrCompleted(tx.SourceApplication));
+        var evaluatingCount = expandedFilteredTx.Count(tx => IsInProcess(tx.SourceApplication));
+        var returnedCount = expandedFilteredTx.Count(tx => IsReturnedOrRejected(tx.SourceApplication));
         var approvalRate = totalApps > 0 ? (int)Math.Round((double)approvedCount / totalApps * 100) : 100;
 
         var totalCollected = filteredTx.Where(t => string.Equals(t.PaymentStatus, "Paid", StringComparison.OrdinalIgnoreCase)).Sum(t => t.Amount);
@@ -380,9 +384,9 @@ public class GetOperationalReportStatisticsQueryHandler : IRequestHandler<GetOpe
         // 2. Category Breakdown
         var categoryBreakdown = ReportConstants.StandardCategories.Select(cat =>
         {
-            var count = filteredApps.Count(a =>
-                (!string.IsNullOrEmpty(a.ServiceCategory) && a.ServiceCategory.Contains(cat, StringComparison.OrdinalIgnoreCase)) ||
-                (!string.IsNullOrEmpty(a.ServiceName) && a.ServiceName.Contains(cat, StringComparison.OrdinalIgnoreCase)));
+            var count = expandedFilteredTx.Count(tx =>
+                (!string.IsNullOrEmpty(tx.SourceApplication.ServiceCategory) && tx.SourceApplication.ServiceCategory.Contains(cat, StringComparison.OrdinalIgnoreCase)) ||
+                (!string.IsNullOrEmpty(tx.SourceApplication.ServiceName) && tx.SourceApplication.ServiceName.Contains(cat, StringComparison.OrdinalIgnoreCase)));
             var pct = totalApps > 0 ? Math.Round((double)count / totalApps * 100, 1) : 0;
             return new CategoryBreakdownDto(cat, count, pct);
         }).ToList();
@@ -393,14 +397,14 @@ public class GetOperationalReportStatisticsQueryHandler : IRequestHandler<GetOpe
         {
             for (int m = 0; m < 12; m++)
             {
-                var mApps = tenantApps.Where(a => a.CreatedAt.Year == activeYear && a.CreatedAt.Month - 1 == m).ToList();
+                var mApps = expandedTenantTx.Where(tx => tx.SourceApplication.CreatedAt.Year == activeYear && tx.SourceApplication.CreatedAt.Month - 1 == m).ToList();
                 var mTx = transactions.Where(t => t.Date.Year == activeYear && t.Date.Month - 1 == m).ToList();
                 var mFb = allFeedback.Where(f => f.CreatedAt.Year == activeYear && f.CreatedAt.Month - 1 == m).ToList();
 
                 var mTotal = mApps.Count;
-                var mAppr = mApps.Count(IsApprovedOrCompleted);
-                var mEval = mApps.Count(IsInProcess);
-                var mRet = mApps.Count(IsReturnedOrRejected);
+                var mAppr = mApps.Count(tx => IsApprovedOrCompleted(tx.SourceApplication));
+                var mEval = mApps.Count(tx => IsInProcess(tx.SourceApplication));
+                var mRet = mApps.Count(tx => IsReturnedOrRejected(tx.SourceApplication));
                 var mRate = mTotal > 0 ? (int)Math.Round((double)mAppr / mTotal * 100) : 100;
                 var mRev = mTx.Where(t => string.Equals(t.PaymentStatus, "Paid", StringComparison.OrdinalIgnoreCase)).Sum(t => t.Amount);
                 var mCsat = mFb.Count > 0 ? mFb.Average(f => f.Rating).ToString("0.0", CultureInfo.InvariantCulture) : "5.0";
@@ -424,14 +428,14 @@ public class GetOperationalReportStatisticsQueryHandler : IRequestHandler<GetOpe
         {
             foreach (var (qCode, qLabel, startM, endM) in ReportConstants.QuarterDefinitions)
             {
-                var qApps = tenantApps.Where(a => a.CreatedAt.Year == activeYear && a.CreatedAt.Month - 1 >= startM && a.CreatedAt.Month - 1 <= endM).ToList();
+                var qApps = expandedTenantTx.Where(tx => tx.SourceApplication.CreatedAt.Year == activeYear && tx.SourceApplication.CreatedAt.Month - 1 >= startM && tx.SourceApplication.CreatedAt.Month - 1 <= endM).ToList();
                 var qTx = transactions.Where(t => t.Date.Year == activeYear && t.Date.Month - 1 >= startM && t.Date.Month - 1 <= endM).ToList();
                 var qFb = allFeedback.Where(f => f.CreatedAt.Year == activeYear && f.CreatedAt.Month - 1 >= startM && f.CreatedAt.Month - 1 <= endM).ToList();
 
                 var qTotal = qApps.Count;
-                var qAppr = qApps.Count(IsApprovedOrCompleted);
-                var qEval = qApps.Count(IsInProcess);
-                var qRet = qApps.Count(IsReturnedOrRejected);
+                var qAppr = qApps.Count(tx => IsApprovedOrCompleted(tx.SourceApplication));
+                var qEval = qApps.Count(tx => IsInProcess(tx.SourceApplication));
+                var qRet = qApps.Count(tx => IsReturnedOrRejected(tx.SourceApplication));
                 var qRate = qTotal > 0 ? (int)Math.Round((double)qAppr / qTotal * 100) : 100;
                 var qRev = qTx.Where(t => string.Equals(t.PaymentStatus, "Paid", StringComparison.OrdinalIgnoreCase)).Sum(t => t.Amount);
                 var qCsat = qFb.Count > 0 ? qFb.Average(f => f.Rating).ToString("0.0", CultureInfo.InvariantCulture) : "5.0";
@@ -456,14 +460,14 @@ public class GetOperationalReportStatisticsQueryHandler : IRequestHandler<GetOpe
             var years = new[] { activeYear - 2, activeYear - 1, activeYear };
             foreach (var yr in years)
             {
-                var yrApps = tenantApps.Where(a => a.CreatedAt.Year == yr).ToList();
+                var yrApps = expandedTenantTx.Where(tx => tx.SourceApplication.CreatedAt.Year == yr).ToList();
                 var yrTx = transactions.Where(t => t.Date.Year == yr).ToList();
                 var yrFb = allFeedback.Where(f => f.CreatedAt.Year == yr).ToList();
 
                 var yrTotal = yrApps.Count;
-                var yrAppr = yrApps.Count(IsApprovedOrCompleted);
-                var yrEval = yrApps.Count(IsInProcess);
-                var yrRet = yrApps.Count(IsReturnedOrRejected);
+                var yrAppr = yrApps.Count(tx => IsApprovedOrCompleted(tx.SourceApplication));
+                var yrEval = yrApps.Count(tx => IsInProcess(tx.SourceApplication));
+                var yrRet = yrApps.Count(tx => IsReturnedOrRejected(tx.SourceApplication));
                 var yrRate = yrTotal > 0 ? (int)Math.Round((double)yrAppr / yrTotal * 100) : 100;
                 var yrRev = yrTx.Where(t => string.Equals(t.PaymentStatus, "Paid", StringComparison.OrdinalIgnoreCase)).Sum(t => t.Amount);
                 var yrCsat = yrFb.Count > 0 ? yrFb.Average(f => f.Rating).ToString("0.0", CultureInfo.InvariantCulture) : "5.0";
@@ -661,7 +665,7 @@ public class GetOperationalReportStatisticsQueryHandler : IRequestHandler<GetOpe
                 Frequency: ReportConstants.SpectrumInventory.Frequency,
                 LegalBasis: ReportConstants.SpectrumInventory.LegalBasis,
                 BadgeColor: ReportConstants.SpectrumInventory.BadgeColor,
-                RecordCount: filteredApps.Count(a => a.ServiceCategory != null && (a.ServiceCategory.Contains("Radio", StringComparison.OrdinalIgnoreCase) || a.ServiceCategory.Contains("Permit", StringComparison.OrdinalIgnoreCase))),
+                RecordCount: expandedFilteredTx.Count(tx => tx.SourceApplication.ServiceCategory != null && (tx.SourceApplication.ServiceCategory.Contains("Radio", StringComparison.OrdinalIgnoreCase) || tx.SourceApplication.ServiceCategory.Contains("Permit", StringComparison.OrdinalIgnoreCase))),
                 ComplianceRate: 98,
                 TotalAmount: null
             ),

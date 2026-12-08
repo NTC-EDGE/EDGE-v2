@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using EDGE.Application.Applications.Dtos;
+using EDGE.Application.Reports.Helpers;
 using EDGE.Application.Tenants.DTOs;
 using EDGE.Domain.Enums;
 using QuestPDF.Fluent;
@@ -85,27 +86,12 @@ public partial class StatutoryReportDocument
 
     private static string ResolveFilingTypeCode(ApplicationSummaryDto app)
     {
-        string raw = app.ServiceVariantType
-            ?? app.Services?.FirstOrDefault()?.ApplicationType
-            ?? app.Applicants?.FirstOrDefault()?.ApplicationType
-            ?? app.ServiceVariantName
-            ?? (app.RenewedFromApplicationId.HasValue ? "RENEWAL" : "NEW");
-
-        string upper = raw.Trim().ToUpperInvariant();
-        if (upper.Contains("RENEW")) return "REN";
-        if (upper.Contains("DUP")) return "DUP";
-        if (upper.Contains("MOD")) return "MOD";
-        if (upper.Contains("NEW")) return "NEW";
-        return upper.Length > 10 ? upper[..10] : upper;
+        return MisTransactionExpander.FormatFilingTypeShortCode(app);
     }
 
-    private static string ClassifyFiveCategoryVolumeStream(ApplicationSummaryDto app)
+    private static string ClassifyFiveCategoryVolumeStream(string serviceCorpus)
     {
-        var applicantServices = app.Applicants != null && app.Applicants.Count > 0
-            ? string.Join(" ", app.Applicants.Select(ap => $"{ap.ServiceName ?? ""} {ap.ServiceVariantName ?? ""}"))
-            : string.Empty;
-        string text = $"{app.ServiceCategory ?? ""} {app.ServiceName ?? ""} {app.ServiceVariantName ?? ""} {applicantServices}".ToLowerInvariant();
-
+        string text = (serviceCorpus ?? string.Empty).ToLowerInvariant();
         if (text.Contains("exam") || text.Contains("roce") || text.Contains("admission") || text.Contains("1-01"))
             return "Exams";
         if (text.Contains("accredit") || text.Contains("vas") || text.Contains("value added") || text.Contains("supplier") || text.Contains("service center"))
@@ -371,6 +357,7 @@ public partial class StatutoryReportDocument
             string byStaff = ResolveApplicationStaffDisplayName(app, issuedDoc);
 
             return (
+                SourceApp: app,
                 AppType: appType,
                 CompanyName: companyOrName,
                 StatusCode: statusCode,
@@ -385,6 +372,8 @@ public partial class StatutoryReportDocument
                 By: byStaff
             );
         }).ToList();
+
+        int totalExpandedTransactions = MisTransactionExpander.CountExpandedTransactions(apps);
 
         string filterSubtitle = !string.IsNullOrWhiteSpace(_model.SecondaryFilter) && !string.Equals(_model.SecondaryFilter, "all", StringComparison.OrdinalIgnoreCase)
             ? _model.SecondaryFilter!
@@ -416,8 +405,8 @@ public partial class StatutoryReportDocument
                     t.ColumnsDefinition(cd =>
                     {
                         cd.ConstantColumn(68);   // REFERENCE NUMBER
-                        cd.RelativeColumn(1.4f); // Application Type
-                        cd.ConstantColumn(44);   // STATUS(NEW/REN/DUP)
+                        cd.RelativeColumn(1.35f);// Application Type
+                        cd.ConstantColumn(52);   // STATUS(NEW/REN/DUP)
                         cd.RelativeColumn(1.4f); // ADDRESS
                         cd.ConstantColumn(62);   // PERMIT NO.
                         cd.ConstantColumn(48);   // DATE OF FILING
@@ -466,7 +455,10 @@ public partial class StatutoryReportDocument
                         }
                     }
 
-                    RenderTotalCell(t, $"TOTAL ({rows.Count} COMPLETED APPLICATIONS)", colspan: 8, alignLeft: true);
+                    string entityTotalLabel = totalExpandedTransactions != rows.Count
+                        ? $"TOTAL ({rows.Count} COMPLETED APPLICATIONS • {totalExpandedTransactions} TRANSACTIONS)"
+                        : $"TOTAL ({rows.Count} COMPLETED APPLICATIONS)";
+                    RenderTotalCell(t, entityTotalLabel, colspan: 8, alignLeft: true);
                     RenderTotalCell(t, FormatCurrency(rows.Sum(x => x.Amount)), alignRight: true);
                     RenderTotalCell(t, string.Empty, colspan: 2);
                 });
@@ -478,9 +470,9 @@ public partial class StatutoryReportDocument
                 {
                     t.ColumnsDefinition(cd =>
                     {
-                        cd.RelativeColumn(1.3f); // Application Type
-                        cd.RelativeColumn(1.25f);// COMPANY NAME / NAME
-                        cd.ConstantColumn(42);   // STATUS(NEW/REN/DUP)
+                        cd.RelativeColumn(1.25f);// Application Type
+                        cd.RelativeColumn(1.2f); // COMPANY NAME / NAME
+                        cd.ConstantColumn(52);   // STATUS(NEW/REN/DUP)
                         cd.RelativeColumn(1.2f); // FULL ADDRESS
                         cd.ConstantColumn(58);   // PERMIT NO.
                         cd.ConstantColumn(62);   // REFERENCE NUMBER
@@ -532,15 +524,40 @@ public partial class StatutoryReportDocument
                         }
                     }
 
-                    RenderTotalCell(t, $"TOTAL ({rows.Count} APPLICATIONS)", colspan: 9, alignLeft: true);
+                    string summaryTotalLabel = totalExpandedTransactions != rows.Count
+                        ? $"TOTAL ({rows.Count} APPLICATIONS • {totalExpandedTransactions} TRANSACTIONS)"
+                        : $"TOTAL ({rows.Count} APPLICATIONS)";
+                    RenderTotalCell(t, summaryTotalLabel, colspan: 9, alignLeft: true);
                     RenderTotalCell(t, FormatCurrency(rows.Sum(x => x.Amount)), alignRight: true);
                     RenderTotalCell(t, string.Empty, colspan: 2);
                 });
             }
 
-            // Bottom SUMMARY Table (Exact TYPE | NUMBER(S) + TOTAL from Google Sheets)
-            var summaryGroups = rows
-                .GroupBy(r => $"{r.AppType} ({r.StatusCode})", StringComparer.OrdinalIgnoreCase)
+            // Bottom SUMMARY Table (Exact TYPE | NUMBER(S) + TOTAL from Google Sheets, expanded per transaction)
+            var expandedSummaryEntries = new List<string>();
+            foreach (var r in rows)
+            {
+                var expanded = MisTransactionExpander.ExpandTransactions(r.SourceApp);
+                if (expanded.Count == 0)
+                {
+                    expandedSummaryEntries.Add($"{r.AppType} ({r.StatusCode})");
+                    continue;
+                }
+                foreach (var tx in expanded)
+                {
+                    string actionCode = tx.ActionKind switch
+                    {
+                        MisActionKind.Renewal => "REN",
+                        MisActionKind.Modification => "MOD",
+                        MisActionKind.Duplicate => "DUP",
+                        _ => "NEW"
+                    };
+                    expandedSummaryEntries.Add($"{r.AppType} ({actionCode})");
+                }
+            }
+
+            var summaryGroups = expandedSummaryEntries
+                .GroupBy(label => label, StringComparer.OrdinalIgnoreCase)
                 .Select(g => (TypeLabel: g.Key, Count: g.Count()))
                 .OrderBy(g => g.TypeLabel, StringComparer.OrdinalIgnoreCase)
                 .ToList();
@@ -575,7 +592,7 @@ public partial class StatutoryReportDocument
                 }
 
                 RenderTotalCell(t, "TOTAL", alignLeft: true);
-                RenderTotalCell(t, rows.Count.ToString("N0"));
+                RenderTotalCell(t, expandedSummaryEntries.Count.ToString("N0"));
             });
 
             col.Item().Element(ComposePreparedByFooter);
@@ -589,6 +606,7 @@ public partial class StatutoryReportDocument
     private void ComposeApplicationVolumeNtcSheet(IContainer container)
     {
         var apps = _model.Applications;
+        var expandedTx = MisTransactionExpander.ExpandAll(apps);
         var monthBuckets = BuildVolumeMonthBuckets();
         var categories = new[] { "Accreditations", "Certificates", "Exams", "Licenses", "Permits" };
         bool isCompactMonths = monthBuckets.Count > 8;
@@ -628,14 +646,14 @@ public partial class StatutoryReportDocument
 
                 foreach (var cat in categories)
                 {
-                    var catApps = apps.Where(a => string.Equals(ClassifyFiveCategoryVolumeStream(a), cat, StringComparison.OrdinalIgnoreCase)).ToList();
+                    var catTx = expandedTx.Where(tx => string.Equals(ClassifyFiveCategoryVolumeStream(tx.ServiceCorpus), cat, StringComparison.OrdinalIgnoreCase)).ToList();
                     RenderBodyCell(t, cat, alignLeft: true, bold: true);
 
                     int rowSum = 0;
                     for (int i = 0; i < monthBuckets.Count; i++)
                     {
                         var mb = monthBuckets[i];
-                        int count = catApps.Count(a => a.CreatedAt.Year == mb.Year && a.CreatedAt.Month == mb.Month);
+                        int count = catTx.Count(tx => tx.SourceApplication.CreatedAt.Year == mb.Year && tx.SourceApplication.CreatedAt.Month == mb.Month);
                         colTotals[i] += count;
                         rowSum += count;
                         RenderBodyCell(t, count.ToString("N0"), bold: count > 0);
@@ -944,125 +962,167 @@ public partial class StatutoryReportDocument
     private void ComposeMisLicensingNtcSheet(IContainer container)
     {
         var apps = _model.Applications;
+        var expandedTransactions = MisTransactionExpander.ExpandAll(apps);
         const string BannerBg = "#FCE4D6";
         const string GroupBg = "#E2EFDA";
 
-        bool IsNewApp(ApplicationSummaryDto a)
-        {
-            var variant = $"{a.ServiceVariantType ?? ""} {a.ServiceVariantName ?? ""} {a.Intent ?? ""}".ToLowerInvariant();
-            return !variant.Contains("renew") && !variant.Contains("mod") && !variant.Contains("dup");
-        }
-
-        string Corpus(ApplicationSummaryDto a)
+        string AppServiceCorpus(ApplicationSummaryDto a)
         {
             var applicantServices = a.Applicants != null && a.Applicants.Count > 0
-                ? string.Join(" ", a.Applicants.Select(ap => $"{ap.ServiceName ?? ""} {ap.ServiceVariantName ?? ""} {ap.Element ?? ""}"))
+                ? string.Join(" ", a.Applicants.Select(ap => $"{ap.ServiceName ?? ""} {ap.Element ?? ""}"))
                 : string.Empty;
             var issuedTypes = a.IssuedDocumentDetails != null && a.IssuedDocumentDetails.Count > 0
                 ? string.Join(" ", a.IssuedDocumentDetails.Select(d => $"{d.DocumentType} {d.StationClass ?? ""}"))
                 : string.Empty;
-            return $"{a.ServiceCategory ?? ""} {a.ServiceName ?? ""} {a.ServiceVariantName ?? ""} {a.Element ?? ""} {applicantServices} {issuedTypes}".ToLowerInvariant();
+            return $"{a.ServiceCategory ?? ""} {a.ServiceName ?? ""} {a.Element ?? ""} {applicantServices} {issuedTypes}".ToLowerInvariant();
         }
 
-        (int NewCount, int RenCount) CountPair(Func<string, bool> matcher)
+        var rslGroups = new (string GroupName, (string Key, string Label, Func<string, bool> Match)[] Rows)[]
         {
-            int n = 0, r = 0;
-            foreach (var a in apps)
+            ("Amateur Service", new (string, string, Func<string, bool>)[]
             {
-                if (!matcher(Corpus(a))) continue;
-                int units = a.Applicants != null && a.Applicants.Count > 1 ? a.Applicants.Count : 1;
-                if (IsNewApp(a)) n += units; else r += units;
-            }
-            return (n, r);
-        }
-
-        var rslGroups = new (string GroupName, (string Label, Func<string, bool> Match)[] Rows)[]
-        {
-            ("Amateur Service", new (string, Func<string, bool>)[]
-            {
-                ("Amateur Repeater (ATR)", c => c.Contains("amateur") && (c.Contains("repeater") || c.Contains("atr"))),
-                ("AT Repeater Club", c => c.Contains("amateur") && c.Contains("club")),
-                ("AT Radio Lic. Temp. Permit", c => c.Contains("amateur") && (c.Contains("temp") || c.Contains("special") || c.Contains("vanity")))
+                ("s-rsl-atr", "Amateur Repeater (ATR)", c => c.Contains("amateur") && (c.Contains("repeater") || c.Contains("atr"))),
+                ("s-rsl-club", "AT Repeater Club", c => c.Contains("amateur") && c.Contains("club")),
+                ("s-rsl-temp", "AT Radio Lic. Temp. Permit", c => c.Contains("amateur") && (c.Contains("temp") || c.Contains("special") || c.Contains("vanity")))
             }),
-            ("Fixed/Land Mobile Service/Private", new (string, Func<string, bool>)[]
+            ("Fixed/Land Mobile Service/Private", new (string, string, Func<string, bool>)[]
             {
-                ("Private Portable (P-CV)", c => (c.Contains("private") || c.Contains("p-cv")) && c.Contains("portable") && !c.Contains("gov")),
-                ("Private Land Mobile (ML-CV)", c => (c.Contains("private") || c.Contains("ml-cv")) && c.Contains("mobile") && !c.Contains("gov")),
-                ("Private Land Base (FB)", c => (c.Contains("private") || c.Contains("fb")) && c.Contains("base") && !c.Contains("gov") && !c.Contains("bts")),
-                ("Private Fixed (FX-CV) / (FX-FB-CV)", c => (c.Contains("private") || c.Contains("fx-cv") || c.Contains("fx-fb")) && c.Contains("fixed") && !c.Contains("gov")),
-                ("Private Repeater (RPT-CV) / Trunk Repeater", c => (c.Contains("repeater") || c.Contains("rpt-cv") || c.Contains("trunk")) && !c.Contains("amateur") && !c.Contains("gov") && !c.Contains("cp")),
-                ("PRS (Land Base / ML / Portable) & Civic Action", c => c.Contains("prs") || c.Contains("civic") || c.Contains("citizens")),
-                ("VSAT / Private Earth Station / Telemetry", c => (c.Contains("vsat") || c.Contains("earth station") || c.Contains("telemetry")) && !c.Contains("tc-cp")),
-                ("WDN (Base / Portable / Mobile)", c => c.Contains("wdn") || c.Contains("wireless data"))
+                ("s-rsl-pcv", "Private Portable (P-CV)", c => (c.Contains("private") || c.Contains("p-cv")) && c.Contains("portable") && !c.Contains("gov")),
+                ("s-rsl-mlcv", "Private Land Mobile (ML-CV)", c => (c.Contains("private") || c.Contains("ml-cv")) && c.Contains("mobile") && !c.Contains("gov")),
+                ("s-rsl-fb", "Private Land Base (FB)", c => (c.Contains("private") || c.Contains("fb")) && c.Contains("base") && !c.Contains("gov") && !c.Contains("bts")),
+                ("s-rsl-fxcv", "Private Fixed (FX-CV) / (FX-FB-CV)", c => (c.Contains("private") || c.Contains("fx-cv") || c.Contains("fx-fb")) && c.Contains("fixed") && !c.Contains("gov")),
+                ("s-rsl-rpt", "Private Repeater (RPT-CV) / Trunk Repeater", c => (c.Contains("repeater") || c.Contains("rpt-cv") || c.Contains("trunk")) && !c.Contains("amateur") && !c.Contains("gov") && !c.Contains("cp")),
+                ("s-rsl-prs", "PRS (Land Base / ML / Portable) & Civic Action", c => c.Contains("prs") || c.Contains("civic") || c.Contains("citizens")),
+                ("s-rsl-vsat", "VSAT / Private Earth Station / Telemetry", c => (c.Contains("vsat") || c.Contains("earth station") || c.Contains("telemetry")) && !c.Contains("tc-cp")),
+                ("s-rsl-wdn", "WDN (Base / Portable / Mobile)", c => c.Contains("wdn") || c.Contains("wireless data"))
             }),
-            ("Maritime Service", new (string, Func<string, bool>)[]
+            ("Maritime Service", new (string, string, Func<string, bool>)[]
             {
-                ("Int'l (MS) Ship Stn. License", c => c.Contains("ship") && !c.Contains("domestic") && !c.Contains("inmarsat")),
-                ("Int'l Cert. SESC / SSAS / LRIT / SESF / SEFB", c => c.Contains("inmarsat") || c.Contains("sesc") || c.Contains("ssas") || c.Contains("lrit") || c.Contains("sesf") || c.Contains("sefb")),
-                ("Coastal / FC", c => c.Contains("coastal")),
-                ("Fishing Boat / Ship MS (Domestic)", c => c.Contains("fishing") || (c.Contains("ship") && c.Contains("domestic")))
+                ("s-rsl-ship", "Int'l (MS) Ship Stn. License", c => c.Contains("ship") && !c.Contains("domestic") && !c.Contains("inmarsat")),
+                ("s-rsl-inm", "Int'l Cert. SESC / SSAS / LRIT / SESF / SEFB", c => c.Contains("inmarsat") || c.Contains("sesc") || c.Contains("ssas") || c.Contains("lrit") || c.Contains("sesf") || c.Contains("sefb")),
+                ("s-rsl-coast", "Coastal / FC", c => c.Contains("coastal")),
+                ("s-rsl-fish", "Fishing Boat / Ship MS (Domestic)", c => c.Contains("fishing") || (c.Contains("ship") && c.Contains("domestic")))
             }),
-            ("Aeronautical Service", new (string, Func<string, bool>)[]
+            ("Aeronautical Service", new (string, string, Func<string, bool>)[]
             {
-                ("Aircraft / MA", c => c.Contains("aircraft") && !c.Contains("rroc") && !c.Contains("operator")),
-                ("Aeronautical FA", c => c.Contains("aeronautical") && !c.Contains("rroc"))
+                ("s-rsl-air", "Aircraft / MA", c => c.Contains("aircraft") && !c.Contains("rroc") && !c.Contains("operator")),
+                ("s-rsl-aero", "Aeronautical FA", c => c.Contains("aeronautical") && !c.Contains("rroc"))
             }),
-            ("Fixed/Land Mobile - Government", new (string, Func<string, bool>)[]
+            ("Fixed/Land Mobile - Government", new (string, string, Func<string, bool>)[]
             {
-                ("Gov't (P-CO / ML-CO / FX-CO / FB-CO / RPT-CO / Gov't PRS)", c => c.Contains("gov") && (c.Contains("station") || c.Contains("rsl") || c.Contains("co") || c.Contains("prs")))
+                ("s-rsl-gov", "Gov't (P-CO / ML-CO / FX-CO / FB-CO / RPT-CO / Gov't PRS)", c => c.Contains("gov") && (c.Contains("station") || c.Contains("rsl") || c.Contains("co") || c.Contains("prs")))
             }),
-            ("Public Correspondence (NFD)", new (string, Func<string, bool>)[]
+            ("Public Correspondence (NFD)", new (string, string, Func<string, bool>)[]
             {
-                ("RPT-CP / Fixed Microwave (FX-CP) / Cellsites (FB/CP)", c => c.Contains("rpt-cp") || c.Contains("fx-cp") || c.Contains("bts") || c.Contains("cellsite") || c.Contains("microwave")),
-                ("TC/CP (TELCO) / VSAT (TC-CP) / Broadband WDN / Public Earth Stn.", c => c.Contains("telco") || c.Contains("tc-cp") || c.Contains("public correspondence"))
+                ("s-rsl-nfd1", "RPT-CP / Fixed Microwave (FX-CP) / Cellsites (FB/CP)", c => c.Contains("rpt-cp") || c.Contains("fx-cp") || c.Contains("bts") || c.Contains("cellsite") || c.Contains("microwave")),
+                ("s-rsl-nfd2", "TC/CP (TELCO) / VSAT (TC-CP) / Broadband WDN / Public Earth Stn.", c => c.Contains("telco") || c.Contains("tc-cp") || c.Contains("public correspondence"))
             }),
-            ("Broadcast", new (string, Func<string, bool>)[]
+            ("Broadcast", new (string, string, Func<string, bool>)[]
             {
-                ("TVRO Reg. (One time - New) / TVRO License", c => c.Contains("tvro")),
-                ("CATV License", c => c.Contains("catv")),
-                ("STL License (Studio to Transmitter Link)", c => c.Contains("stl") || c.Contains("broadcast"))
+                ("s-rsl-tvro", "TVRO Reg. (One time - New) / TVRO License", c => c.Contains("tvro")),
+                ("s-rsl-catv", "CATV License", c => c.Contains("catv")),
+                ("s-rsl-stl", "STL License (Studio to Transmitter Link)", c => c.Contains("stl") || c.Contains("broadcast"))
             })
         };
 
-        var otherPermits = new (string Label, Func<string, bool> Match)[]
+        const string SheetDupModRowKey = "s-oth-dupmod";
+        var otherPermits = new (string Key, string Label, Func<string, bool> Match)[]
         {
-            ("Permit to Transport", c => c.Contains("transport")),
-            ("Permit to Purchase", c => c.Contains("purchase") && !c.Contains("possess")),
-            ("Permit to Possess", c => c.Contains("possess")),
-            ("Permit to Sell/Transfer", c => c.Contains("sell") || c.Contains("transfer")),
-            ("Construction Permit", c => c.Contains("construction") || c.Contains("1-11")),
-            ("Dealer / MFTR (Manufacturer Transceiver Permit)", c => (c.Contains("dealer") || c.Contains("mftr") || c.Contains("manufacturer")) && !c.Contains("mobile phone") && !c.Contains("wdn") && !c.Contains("cpe")),
-            ("MPDP (Mobile Phone Dealers Permit)", c => c.Contains("mpdp") || (c.Contains("mobile phone") && c.Contains("dealer"))),
-            ("MPRR (Mobile Phone Retailer/Reseller Permit)", c => c.Contains("mprr") || c.Contains("retailer") || c.Contains("reseller")),
-            ("MPSCP (Mobile Phone Service Center Permit)", c => c.Contains("mpscp") || (c.Contains("mobile phone") && c.Contains("service center"))),
-            ("Service Center (RCE / WDN)", c => c.Contains("service center") && !c.Contains("mobile phone")),
-            ("SRD / WDN / TVRO / RFID / Radio Registration", c => c.Contains("srd") || c.Contains("rfid") || c.Contains("registration") || c.Contains("1-19")),
-            ("Commercial Radio Dealer / Commercial WDN Dealer / CPE Supplier", c => c.Contains("cpe") || c.Contains("supplier") || (c.Contains("commercial") && c.Contains("dealer"))),
-            ("Permit to Import / Certificate of Exemption / Release Clearance", c => c.Contains("import") || c.Contains("exemption") || c.Contains("release clearance")),
-            ("Demo Permit / TP / Storage", c => c.Contains("demo") || c.Contains("storage")),
-            ("RSL Duplicate / Permit to Duplicate / Permit for Modification", c => c.Contains("duplicate") || c.Contains("modification")),
-            ("VAS (Value Added Service)", c => c.Contains("vas") || c.Contains("value added"))
+            ("s-oth-trans", "Permit to Transport", c => c.Contains("transport")),
+            ("s-oth-purch", "Permit to Purchase", c => c.Contains("purchase") && !c.Contains("possess")),
+            ("s-oth-poss", "Permit to Possess", c => c.Contains("possess")),
+            ("s-oth-sell", "Permit to Sell/Transfer", c => c.Contains("sell") || c.Contains("transfer")),
+            ("s-oth-cp", "Construction Permit", c => c.Contains("construction") || c.Contains("1-11")),
+            ("s-oth-dlr", "Dealer / MFTR (Manufacturer Transceiver Permit)", c => (c.Contains("dealer") || c.Contains("mftr") || c.Contains("manufacturer")) && !c.Contains("mobile phone") && !c.Contains("wdn") && !c.Contains("cpe")),
+            ("s-oth-mpdp", "MPDP (Mobile Phone Dealers Permit)", c => c.Contains("mpdp") || (c.Contains("mobile phone") && c.Contains("dealer"))),
+            ("s-oth-mprr", "MPRR (Mobile Phone Retailer/Reseller Permit)", c => c.Contains("mprr") || c.Contains("retailer") || c.Contains("reseller")),
+            ("s-oth-mpscp", "MPSCP (Mobile Phone Service Center Permit)", c => c.Contains("mpscp") || (c.Contains("mobile phone") && c.Contains("service center"))),
+            ("s-oth-sc", "Service Center (RCE / WDN)", c => c.Contains("service center") && !c.Contains("mobile phone")),
+            ("s-oth-srd", "SRD / WDN / TVRO / RFID / Radio Registration", c => c.Contains("srd") || c.Contains("rfid") || c.Contains("registration") || c.Contains("1-19")),
+            ("s-oth-cpe", "Commercial Radio Dealer / Commercial WDN Dealer / CPE Supplier", c => c.Contains("cpe") || c.Contains("supplier") || (c.Contains("commercial") && c.Contains("dealer"))),
+            ("s-oth-imp", "Permit to Import / Certificate of Exemption / Release Clearance", c => c.Contains("import") || c.Contains("exemption") || c.Contains("release clearance")),
+            ("s-oth-demo", "Demo Permit / TP / Storage", c => c.Contains("demo") || c.Contains("storage")),
+            (SheetDupModRowKey, "RSL Duplicate / Permit to Duplicate / Permit for Modification", c => c.Contains("duplicate") || c.Contains("modification")),
+            ("s-oth-vas", "VAS (Value Added Service)", c => c.Contains("vas") || c.Contains("value added"))
         };
 
-        var commOps = new (string Label, Func<string, bool> Match)[]
+        var commOps = new (string Key, string Label, Func<string, bool> Match)[]
         {
-            ("1st RTG", c => c.Contains("1rtg") || c.Contains("1st rtg")),
-            ("1st PHN", c => c.Contains("1phn") || c.Contains("1st phn")),
-            ("2nd RTG", c => c.Contains("2rtg") || c.Contains("2nd rtg")),
-            ("2nd PHN", c => c.Contains("2phn") || c.Contains("2nd phn")),
-            ("3rd RTG", c => c.Contains("3rtg") || c.Contains("3rd rtg")),
-            ("3rd PHN", c => c.Contains("3phn") || c.Contains("3rd phn"))
+            ("s-op-1rtg", "1st RTG", c => c.Contains("1rtg") || c.Contains("1st rtg")),
+            ("s-op-1phn", "1st PHN", c => c.Contains("1phn") || c.Contains("1st phn")),
+            ("s-op-2rtg", "2nd RTG", c => c.Contains("2rtg") || c.Contains("2nd rtg")),
+            ("s-op-2phn", "2nd PHN", c => c.Contains("2phn") || c.Contains("2nd phn")),
+            ("s-op-3rtg", "3rd RTG", c => c.Contains("3rtg") || c.Contains("3rd rtg")),
+            ("s-op-3phn", "3rd PHN", c => c.Contains("3phn") || c.Contains("3rd phn"))
         };
 
-        var specOps = new (string Label, Func<string, bool> Match)[]
+        var specOps = new (string Key, string Label, Func<string, bool> Match)[]
         {
-            ("Amateur Certificate (Operator only) / Class A / B / C / D", c => c.Contains("amateur") && !c.Contains("station") && !c.Contains("repeater") && !c.Contains("exam")),
-            ("RLMOP", c => c.Contains("rlm") || c.Contains("rlmop")),
-            ("RROC-Aircraft (RMAP)", c => (c.Contains("rroc") || c.Contains("rmap")) && c.Contains("aircraft")),
-            ("RROC - SHIP", c => c.Contains("rroc") && c.Contains("ship")),
-            ("RSTP / SLOP / RTTY", c => c.Contains("rstp") || c.Contains("slop") || c.Contains("rtty")),
-            ("SROP-FB / SROP-GOV (GROC)", c => c.Contains("srop") || c.Contains("groc"))
+            ("s-op-amat", "Amateur Certificate (Operator only) / Class A / B / C / D", c => c.Contains("amateur") && !c.Contains("station") && !c.Contains("repeater") && !c.Contains("exam")),
+            ("s-op-rlm", "RLMOP", c => c.Contains("rlm") || c.Contains("rlmop")),
+            ("s-op-rroca", "RROC-Aircraft (RMAP)", c => (c.Contains("rroc") || c.Contains("rmap")) && c.Contains("aircraft")),
+            ("s-op-rrocs", "RROC - SHIP", c => c.Contains("rroc") && c.Contains("ship")),
+            ("s-op-rstp", "RSTP / SLOP / RTTY", c => c.Contains("rstp") || c.Contains("slop") || c.Contains("rtty")),
+            ("s-op-srop", "SROP-FB / SROP-GOV (GROC)", c => c.Contains("srop") || c.Contains("groc"))
         };
+
+        var pairCountsByKey = new Dictionary<string, (int NewCount, int RenCount)>(StringComparer.Ordinal);
+
+        void RecordPair(string key, ExpandedMisTransaction tx)
+        {
+            pairCountsByKey.TryGetValue(key, out var cur);
+            bool isNew = tx.ActionKind == MisActionKind.New;
+            pairCountsByKey[key] = isNew ? (cur.NewCount + 1, cur.RenCount) : (cur.NewCount, cur.RenCount + 1);
+        }
+
+        string? FindFirstKey(string corpus, IEnumerable<(string Key, string Label, Func<string, bool> Match)> defs)
+        {
+            foreach (var d in defs)
+            {
+                if (d.Match(corpus)) return d.Key;
+            }
+            return null;
+        }
+
+        var flatRsl = rslGroups.SelectMany(g => g.Rows).ToList();
+        var allOps = commOps.Concat(specOps).ToList();
+
+        foreach (var tx in expandedTransactions)
+        {
+            if (tx.ActionKind == MisActionKind.Duplicate)
+            {
+                RecordPair(SheetDupModRowKey, tx);
+                continue;
+            }
+
+            string? rslKey = FindFirstKey(tx.ServiceCorpus, flatRsl);
+            if (rslKey != null)
+            {
+                RecordPair(rslKey, tx);
+                continue;
+            }
+
+            if (tx.ActionKind == MisActionKind.Modification)
+            {
+                RecordPair(SheetDupModRowKey, tx);
+                continue;
+            }
+
+            string? opKey = FindFirstKey(tx.ServiceCorpus, allOps);
+            if (opKey != null)
+            {
+                RecordPair(opKey, tx);
+                continue;
+            }
+
+            string? othKey = FindFirstKey(tx.ServiceCorpus, otherPermits);
+            if (othKey != null)
+            {
+                RecordPair(othKey, tx);
+            }
+        }
+
+        (int NewCount, int RenCount) GetPair(string key) => pairCountsByKey.TryGetValue(key, out var p) ? p : (0, 0);
 
         container.Column(col =>
         {
@@ -1096,7 +1156,7 @@ public partial class StatutoryReportDocument
 
                     foreach (var r in grp.Rows)
                     {
-                        var (n, rn) = CountPair(r.Match);
+                        var (n, rn) = GetPair(r.Key);
                         totNew += n; totRen += rn;
                         RenderBodyCell(t, r.Label, alignLeft: true);
                         RenderBodyCell(t, n.ToString("N0"), bold: n > 0);
@@ -1131,7 +1191,7 @@ public partial class StatutoryReportDocument
                 int totNew = 0, totRen = 0;
                 foreach (var r in otherPermits)
                 {
-                    var (n, rn) = CountPair(r.Match);
+                    var (n, rn) = GetPair(r.Key);
                     totNew += n; totRen += rn;
                     RenderBodyCell(t, r.Label, alignLeft: true);
                     RenderBodyCell(t, n.ToString("N0"), bold: n > 0);
@@ -1167,7 +1227,7 @@ public partial class StatutoryReportDocument
                 int cNew = 0, cRen = 0;
                 foreach (var r in commOps)
                 {
-                    var (n, rn) = CountPair(r.Match);
+                    var (n, rn) = GetPair(r.Key);
                     cNew += n; cRen += rn;
                     RenderBodyCell(t, r.Label, alignLeft: true);
                     RenderBodyCell(t, n.ToString("N0"), bold: n > 0);
@@ -1182,7 +1242,7 @@ public partial class StatutoryReportDocument
                 int sNew = 0, sRen = 0;
                 foreach (var r in specOps)
                 {
-                    var (n, rn) = CountPair(r.Match);
+                    var (n, rn) = GetPair(r.Key);
                     sNew += n; sRen += rn;
                     RenderBodyCell(t, r.Label, alignLeft: true);
                     RenderBodyCell(t, n.ToString("N0"), bold: n > 0);
@@ -1197,11 +1257,11 @@ public partial class StatutoryReportDocument
                 RenderTotalCell(t, (cRen + sRen).ToString("N0"));
             });
 
-            int dealers = apps.Count(a => Corpus(a).Contains("dealer") && !Corpus(a).Contains("mobile phone"));
-            int mfrs = apps.Count(a => Corpus(a).Contains("manufacturer") || Corpus(a).Contains("mftr"));
-            int suppliers = apps.Count(a => Corpus(a).Contains("supplier"));
-            int wdnSrd = apps.Count(a => Corpus(a).Contains("wdn") || Corpus(a).Contains("srd") || Corpus(a).Contains("short range"));
-            int mobileEq = apps.Count(a => Corpus(a).Contains("mobile phone") || Corpus(a).Contains("cpe"));
+            int dealers = apps.Count(a => AppServiceCorpus(a).Contains("dealer") && !AppServiceCorpus(a).Contains("mobile phone"));
+            int mfrs = apps.Count(a => AppServiceCorpus(a).Contains("manufacturer") || AppServiceCorpus(a).Contains("mftr"));
+            int suppliers = apps.Count(a => AppServiceCorpus(a).Contains("supplier"));
+            int wdnSrd = apps.Count(a => AppServiceCorpus(a).Contains("wdn") || AppServiceCorpus(a).Contains("srd") || AppServiceCorpus(a).Contains("short range"));
+            int mobileEq = apps.Count(a => AppServiceCorpus(a).Contains("mobile phone") || AppServiceCorpus(a).Contains("cpe"));
 
             col.Item().PaddingTop(8).Table(t =>
             {

@@ -1,7 +1,11 @@
 import {
   STATUTORY_REPORTS_LIST,
+  countExpandedMisTransactions,
+  expandMisTransactions,
+  filterApplicationsForStatutoryReport,
   generateStatutoryCsv,
   generateStatutoryPrintableHtml,
+  resolveApplicationSummaryRow,
   resolveEvaluatorName,
 } from './statutoryReportGenerator';
 import { ApplicationSummaryDto, TenantTransactionDto, FeedbackDto } from '@edge/api';
@@ -393,6 +397,103 @@ describe('statutoryReportGenerator', () => {
       expect(html).toContain('EXAMINATION ROOM NO. 1');
       expect(html).toContain('Room Proctor Signature Over Printed Name');
       expect(html).toContain('Supervising Examination Officer');
+    });
+  });
+
+  describe('Combination Transaction Expansion (MIS, Volume & Summary)', () => {
+    const combinedRslApp: ApplicationSummaryDto = {
+      id: 'app-comb-1',
+      applicationNumber: 'APP-2026-900',
+      referenceNumber: 'REF-900',
+      status: 'Completed',
+      submissionMode: 'Online',
+      office: 'NTC Region X',
+      createdAt: '2026-04-15T08:00:00Z',
+      serviceName: 'Private Portable Radio Station License',
+      serviceCategory: 'Licenses',
+      serviceVariantType: 'Renewal',
+      serviceVariantName: 'Renewal',
+      includeModification: true,
+      includeDuplicate: false,
+      combinationLabel: 'Renewal + Modification',
+      officialReceiptNumber: 'OR-2026-900',
+      amountPaid: 1530,
+      totalAmountDue: 1530,
+      services: [],
+      applicants: [],
+      filingUser: {
+        id: 'u-900',
+        name: 'Acme Radio Corp',
+        email: 'acme@test.ph',
+        accountType: 'Corporate',
+      },
+    };
+
+    const combinedTx: TenantTransactionDto[] = [
+      {
+        id: 'app-comb-1',
+        refNo: 'OR-2026-900',
+        applicantName: 'Acme Radio Corp',
+        serviceType: 'Private Portable Radio Station License',
+        amount: 1530,
+        paymentStatus: 'Paid',
+        date: '2026-04-15T08:00:00Z',
+      },
+    ];
+
+    it('should expand Renewal + Modification into 2 separate transactions and match Modification serviceTypeFilter', () => {
+      const expanded = expandMisTransactions([combinedRslApp]);
+      expect(expanded).toHaveLength(2);
+      expect(expanded.map((t) => t.actionKind)).toEqual(['REN', 'MOD']);
+      expect(countExpandedMisTransactions([combinedRslApp])).toBe(2);
+
+      const modFiltered = filterApplicationsForStatutoryReport('NTC-APP-SUM-SVC', [combinedRslApp], {
+        serviceTypeFilter: 'Modification',
+      });
+      expect(modFiltered).toHaveLength(1);
+    });
+
+    it('should reflect 2 transactions in NTC-MIS-OPS CSV and HTML without doubling revenue', () => {
+      const csv = generateStatutoryCsv('NTC-MIS-OPS', 'NTC Region X', 'April 2026', [combinedRslApp], combinedTx, []);
+      expect(csv.content).toContain('"TOTAL",2,2,0,0,100%');
+
+      const misReport = STATUTORY_REPORTS_LIST.find((r) => r.code === 'NTC-MIS-OPS');
+      if (misReport === undefined) throw new Error('NTC-MIS-OPS not found');
+      const html = generateStatutoryPrintableHtml(
+        misReport,
+        'NTC Region X',
+        'April 2026',
+        [combinedRslApp],
+        combinedTx,
+        []
+      );
+      expect(html).toContain('1 applications (2 transactions)');
+      expect(html).toContain('1,530.00');
+      expect(html).not.toContain('3,060.00');
+    });
+
+    it('should reflect 2 transactions in NTC-APP-VOL-01 and combined label in NTC-APP-SUM-SVC without doubling revenue', () => {
+      const volCsv = generateStatutoryCsv('NTC-APP-VOL-01', 'NTC Region X', 'April 2026', [combinedRslApp], combinedTx, []);
+      expect(volCsv.content).toContain('"Licenses"');
+      expect(volCsv.content).toContain('1530.00');
+      expect(volCsv.content).not.toContain('3060.00');
+
+      const row = resolveApplicationSummaryRow(combinedRslApp, combinedTx, 'NTC Region X');
+      expect(row.filingType).toBe('RENEWAL + MODIFICATION');
+      expect(row.amount).toBe(1530);
+
+      const sumCsv = generateStatutoryCsv(
+        'NTC-APP-SUM-SVC',
+        'NTC Region X',
+        'April 2026',
+        [combinedRslApp],
+        combinedTx,
+        [],
+        { format: 'ntc-sheet' }
+      );
+      expect(sumCsv.content).toContain('"Private Portable Radio Station License (REN)",1');
+      expect(sumCsv.content).toContain('"Private Portable Radio Station License (MOD)",1');
+      expect(sumCsv.content).toContain('TOTAL,2');
     });
   });
 });

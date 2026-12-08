@@ -481,6 +481,128 @@ export function classifyUacsBreakdown(tx: TenantTransactionDto): UacsBreakdown {
   return { dst, lic, sur, pmt, exm, ins, apf, srf, suf, oth, total, btrCode };
 }
 
+export type MisActionKind = 'NEW' | 'REN' | 'MOD' | 'DUP';
+
+export interface ExpandedMisTransaction {
+  sourceApplication: ApplicationSummaryDto;
+  actionKind: MisActionKind;
+  isCombinedModifier: boolean;
+}
+
+function resolvePrimaryMisActionKind(primaryHint: string, serviceText: string): MisActionKind {
+  const lower = primaryHint.toLowerCase();
+  if (lower.includes('dup')) return 'DUP';
+  if (lower.includes('mod')) return 'MOD';
+  if (lower.includes('renew')) return 'REN';
+  if (
+    serviceText.includes('1-21') ||
+    serviceText.includes('duplicate') ||
+    serviceText.includes('certified true copy')
+  ) {
+    return 'DUP';
+  }
+  return 'NEW';
+}
+
+function extractPrimaryHint(candidates: Array<string | null | undefined>, hasRenewedFrom: boolean): string {
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string' && candidate.trim().length > 0) {
+      const trimmed = candidate.trim();
+      const plusIdx = trimmed.indexOf('+');
+      return plusIdx > 0 ? trimmed.slice(0, plusIdx).trim() : trimmed;
+    }
+  }
+  return hasRenewedFrom ? 'Renewal' : 'New';
+}
+
+function hasCombinedKeyword(combinationText: string | null | undefined, keyword: string): boolean {
+  if (typeof combinationText !== 'string' || !combinationText.includes('+')) return false;
+  return combinationText.toLowerCase().includes(keyword.toLowerCase());
+}
+
+/**
+ * Expands single and combination applications (e.g., Renewal + Modification -> 2 transactions)
+ * into individual regulatory transactions for MIS, Volume, and Summary counts.
+ * Financial collections and Official Receipts remain 1:1 per receipt and are never expanded here.
+ */
+export function expandMisTransactions(applications: ApplicationSummaryDto[]): ExpandedMisTransaction[] {
+  const results: ExpandedMisTransaction[] = [];
+
+  for (const app of applications) {
+    const serviceText = `${app.serviceCategory ?? ''} ${app.serviceName ?? ''}`.toLowerCase();
+
+    if (Array.isArray(app.applicants) && app.applicants.length > 0) {
+      const singleApplicant = app.applicants.length === 1;
+      for (const applicant of app.applicants) {
+        const primaryHint = extractPrimaryHint(
+          [
+            applicant.applicationType,
+            applicant.serviceVariantName,
+            singleApplicant ? app.serviceVariantType : undefined,
+            singleApplicant ? app.serviceVariantName : undefined,
+          ],
+          Boolean(app.renewedFromApplicationId)
+        );
+        const primaryKind = resolvePrimaryMisActionKind(primaryHint, serviceText);
+        results.push({ sourceApplication: app, actionKind: primaryKind, isCombinedModifier: false });
+
+        const comboText = `${applicant.combinationLabel ?? ''} ${singleApplicant ? (app.combinationLabel ?? '') : ''}`;
+        const hasMod =
+          applicant.includeModification === true ||
+          (typeof applicant.secondaryServiceVariantId === 'string' && applicant.secondaryServiceVariantId.trim().length > 0) ||
+          (typeof applicant.secondaryServiceVariantName === 'string' && applicant.secondaryServiceVariantName.toLowerCase().includes('mod')) ||
+          (singleApplicant &&
+            (app.includeModification === true ||
+              (typeof app.secondaryServiceVariantId === 'string' && app.secondaryServiceVariantId.trim().length > 0) ||
+              (typeof app.secondaryServiceVariantName === 'string' && app.secondaryServiceVariantName.toLowerCase().includes('mod')))) ||
+          hasCombinedKeyword(comboText, 'mod');
+
+        if (hasMod && primaryKind !== 'MOD') {
+          results.push({ sourceApplication: app, actionKind: 'MOD', isCombinedModifier: true });
+        }
+
+        const hasDup =
+          applicant.includeDuplicate === true ||
+          (singleApplicant && app.includeDuplicate === true) ||
+          hasCombinedKeyword(comboText, 'dup');
+
+        if (hasDup && primaryKind !== 'DUP') {
+          results.push({ sourceApplication: app, actionKind: 'DUP', isCombinedModifier: true });
+        }
+      }
+      continue;
+    }
+
+    const appPrimaryHint = extractPrimaryHint(
+      [app.serviceVariantType, app.serviceVariantName, app.services?.[0]?.applicationType],
+      Boolean(app.renewedFromApplicationId)
+    );
+    const appPrimaryKind = resolvePrimaryMisActionKind(appPrimaryHint, serviceText);
+    results.push({ sourceApplication: app, actionKind: appPrimaryKind, isCombinedModifier: false });
+
+    const appHasMod =
+      app.includeModification === true ||
+      (typeof app.secondaryServiceVariantId === 'string' && app.secondaryServiceVariantId.trim().length > 0) ||
+      (typeof app.secondaryServiceVariantName === 'string' && app.secondaryServiceVariantName.toLowerCase().includes('mod')) ||
+      hasCombinedKeyword(app.combinationLabel, 'mod');
+
+    if (appHasMod && appPrimaryKind !== 'MOD') {
+      results.push({ sourceApplication: app, actionKind: 'MOD', isCombinedModifier: true });
+    }
+
+    const appHasDup = app.includeDuplicate === true || hasCombinedKeyword(app.combinationLabel, 'dup');
+    if (appHasDup && appPrimaryKind !== 'DUP') {
+      results.push({ sourceApplication: app, actionKind: 'DUP', isCombinedModifier: true });
+    }
+  }
+
+  return results;
+}
+
+export function countExpandedMisTransactions(applications: ApplicationSummaryDto[]): number {
+  return expandMisTransactions(applications).length;
+}
+
 export function classifyMfoIndex(app: ApplicationSummaryDto): number {
   const text = `${app.serviceCategory ?? ''} ${app.serviceName ?? ''} ${app.serviceVariantName ?? ''}`.toLowerCase();
   if (text.includes('exam') || text.includes('roce')) return 4;
@@ -599,12 +721,7 @@ export function resolveApplicationSummaryRow(
 ): ResolvedApplicationSummaryRow {
   const appType = resolveServiceName(app);
   const companyName = resolveEntityName(app);
-  const rawFilingType =
-    app.services?.[0]?.applicationType ??
-    app.applicants?.[0]?.applicationType ??
-    app.serviceVariantType ??
-    (app.renewedFromApplicationId ? 'RENEWAL' : 'NEW');
-  const filingType = rawFilingType.toUpperCase();
+  const filingType = resolveApplicationFilingType(app);
   const workflowStatus = app.status || 'Submitted';
   const address = app.filingUser?.company?.address ?? app.office ?? tenantName;
   const issuedDoc = app.issuedDocumentDetails?.[0];
@@ -669,6 +786,32 @@ export function resolveApplicationSummaryRow(
 }
 
 export function resolveApplicationFilingType(app: ApplicationSummaryDto): string {
+  if (typeof app.combinationLabel === 'string' && app.combinationLabel.trim().length > 0) {
+    return app.combinationLabel.trim().toUpperCase();
+  }
+
+  const expanded = expandMisTransactions([app]);
+  if (expanded.length > 1) {
+    const labels: string[] = [];
+    const seen = new Set<MisActionKind>();
+    for (const tx of expanded) {
+      if (seen.has(tx.actionKind)) continue;
+      seen.add(tx.actionKind);
+      labels.push(
+        tx.actionKind === 'REN'
+          ? 'RENEWAL'
+          : tx.actionKind === 'MOD'
+          ? 'MODIFICATION'
+          : tx.actionKind === 'DUP'
+          ? 'DUPLICATE'
+          : 'NEW'
+      );
+    }
+    if (labels.length > 0) {
+      return labels.join(' + ');
+    }
+  }
+
   const rawFilingType =
     app.services?.[0]?.applicationType ??
     app.applicants?.[0]?.applicationType ??
@@ -703,7 +846,17 @@ export function filterApplicationsForStatutoryReport(
       result = result.filter((app) => {
         const filingType = resolveApplicationFilingType(app).toLowerCase();
         const variantName = (app.serviceVariantName ?? '').trim().toLowerCase();
-        return filingType === typeTarget || filingType.includes(typeTarget) || variantName.includes(typeTarget);
+        if (filingType === typeTarget || filingType.includes(typeTarget) || variantName.includes(typeTarget)) {
+          return true;
+        }
+        const expanded = expandMisTransactions([app]);
+        return expanded.some((tx) => {
+          if (typeTarget.includes('renew') || typeTarget === 'ren') return tx.actionKind === 'REN';
+          if (typeTarget.includes('mod')) return tx.actionKind === 'MOD';
+          if (typeTarget.includes('dup')) return tx.actionKind === 'DUP';
+          if (typeTarget === 'new') return tx.actionKind === 'NEW';
+          return false;
+        });
       });
     }
     return result;
@@ -787,12 +940,13 @@ function computeVolumeMonthBuckets(
   return buckets;
 }
 
-function countAppsByVolumeBuckets(
-  streamApps: ApplicationSummaryDto[],
+function countTransactionsByVolumeBuckets(
+  streamTransactions: ExpandedMisTransaction[],
   buckets: VolumeMonthBucket[]
 ): number[] {
   const counts = new Array<number>(buckets.length).fill(0);
-  for (const app of streamApps) {
+  for (const tx of streamTransactions) {
+    const app = tx.sourceApplication;
     const d = app.createdAt ? new Date(app.createdAt) : null;
     if (d === null || isNaN(d.getTime())) continue;
     const m = d.getMonth();
@@ -845,20 +999,33 @@ export function generateStatutoryCsv(
         'Radio Operator Examination (ROCE)',
         'Radio Station Inspections & Investigations',
       ];
+      const expandedMisTx = expandMisTransactions(scopedApplications);
       for (let i = 0; i < categories.length; i++) {
         const cat = categories[i] ?? 'Regulatory Category';
-        const catApps = scopedApplications.filter((a) => classifyMfoIndex(a) === i);
-        const total = catApps.length;
-        const approved = catApps.filter((a) => a.status === 'Approved' || a.status === 'Completed').length;
-        const evaluating = catApps.filter((a) => a.status === 'Evaluating' || a.status === 'Submitted' || a.status === 'ForAccountant' || a.status === 'PendingPayment').length;
-        const returned = catApps.filter((a) => a.status === 'Returned').length;
+        const catTx = expandedMisTx.filter((tx) => classifyMfoIndex(tx.sourceApplication) === i);
+        const total = catTx.length;
+        const approved = catTx.filter((tx) => tx.sourceApplication.status === 'Approved' || tx.sourceApplication.status === 'Completed').length;
+        const evaluating = catTx.filter(
+          (tx) =>
+            tx.sourceApplication.status === 'Evaluating' ||
+            tx.sourceApplication.status === 'Submitted' ||
+            tx.sourceApplication.status === 'ForAccountant' ||
+            tx.sourceApplication.status === 'PendingPayment'
+        ).length;
+        const returned = catTx.filter((tx) => tx.sourceApplication.status === 'Returned').length;
         const slaRate = total > 0 ? Math.round((approved / total) * 100) : 100;
         content += `${q(cat)},${total},${approved},${evaluating},${returned},${slaRate}%\n`;
       }
-      const grandTotal = scopedApplications.length;
-      const grandApproved = scopedApplications.filter((a) => a.status === 'Approved' || a.status === 'Completed').length;
-      const grandEval = scopedApplications.filter((a) => a.status === 'Evaluating' || a.status === 'Submitted' || a.status === 'ForAccountant' || a.status === 'PendingPayment').length;
-      const grandRet = scopedApplications.filter((a) => a.status === 'Returned').length;
+      const grandTotal = expandedMisTx.length;
+      const grandApproved = expandedMisTx.filter((tx) => tx.sourceApplication.status === 'Approved' || tx.sourceApplication.status === 'Completed').length;
+      const grandEval = expandedMisTx.filter(
+        (tx) =>
+          tx.sourceApplication.status === 'Evaluating' ||
+          tx.sourceApplication.status === 'Submitted' ||
+          tx.sourceApplication.status === 'ForAccountant' ||
+          tx.sourceApplication.status === 'PendingPayment'
+      ).length;
+      const grandRet = expandedMisTx.filter((tx) => tx.sourceApplication.status === 'Returned').length;
       const grandSla = grandTotal > 0 ? Math.round((grandApproved / grandTotal) * 100) : 100;
       content += `"TOTAL",${grandTotal},${grandApproved},${grandEval},${grandRet},${grandSla}%\n`;
       break;
@@ -1063,6 +1230,7 @@ export function generateStatutoryCsv(
 
       const groupCounter = new Map<string, { count: number; totalAmount: number }>();
       let grandTotalAmount = 0;
+      let grandTotalTransactions = 0;
 
       for (const app of scopedApplications) {
         const row = resolveApplicationSummaryRow(app, paidTransactions, tenantName);
@@ -1074,18 +1242,33 @@ export function generateStatutoryCsv(
           content += `${q(row.appType)},${q(row.companyName)},${q(`${row.filingType} (${row.workflowStatus})`)},${q(row.address)},${q(row.permitNo)},${q(row.refNo)},${q(row.dateFiling)},${q(row.expDate)},${q(row.orNo)},${row.amount.toFixed(2)},${q(row.datePaid)},${q(row.staffBy)}\n`;
         }
 
-        const groupKey = isNtcSheet
-          ? `${row.appType} (${row.filingType})`
-          : reportCode === 'NTC-APP-SUM-EVAL'
-          ? row.staffBy
-          : reportCode === 'NTC-APP-SUM-ENT'
-          ? row.companyName
-          : row.appType;
-        const prev = groupCounter.get(groupKey) ?? { count: 0, totalAmount: 0 };
-        groupCounter.set(groupKey, {
-          count: prev.count + 1,
-          totalAmount: prev.totalAmount + row.amount,
-        });
+        const expanded = expandMisTransactions([app]);
+        const txCountForApp = expanded.length > 0 ? expanded.length : 1;
+        grandTotalTransactions += txCountForApp;
+
+        if (isNtcSheet) {
+          const actions = expanded.length > 0 ? expanded.map((tx) => tx.actionKind) : [row.filingType];
+          for (const action of actions) {
+            const groupKey = `${row.appType} (${action})`;
+            const prev = groupCounter.get(groupKey) ?? { count: 0, totalAmount: 0 };
+            groupCounter.set(groupKey, {
+              count: prev.count + 1,
+              totalAmount: prev.totalAmount,
+            });
+          }
+        } else {
+          const groupKey =
+            reportCode === 'NTC-APP-SUM-EVAL'
+              ? row.staffBy
+              : reportCode === 'NTC-APP-SUM-ENT'
+              ? row.companyName
+              : row.appType;
+          const prev = groupCounter.get(groupKey) ?? { count: 0, totalAmount: 0 };
+          groupCounter.set(groupKey, {
+            count: prev.count + txCountForApp,
+            totalAmount: prev.totalAmount + row.amount,
+          });
+        }
       }
 
       content += isNtcSheet
@@ -1097,8 +1280,8 @@ export function generateStatutoryCsv(
           : `${q(gName)},${statsObj.count},${statsObj.totalAmount.toFixed(2)}\n`;
       }
       content += isNtcSheet
-        ? `TOTAL,${scopedApplications.length}\n`
-        : `TOTAL,${scopedApplications.length},${grandTotalAmount.toFixed(2)}\n`;
+        ? `TOTAL,${grandTotalTransactions}\n`
+        : `TOTAL,${grandTotalTransactions},${grandTotalAmount.toFixed(2)}\n`;
       break;
     }
 
@@ -1134,15 +1317,16 @@ export function generateStatutoryCsv(
       let grandCollected = 0;
       let grandDeposited = 0;
 
+      const expandedVolumeTx = expandMisTransactions(scopedApplications);
       for (const s of streams) {
-        const streamApps = scopedApplications.filter((a) => classifyVolumeStream(a) === s);
-        const mCounts = countAppsByVolumeBuckets(streamApps, buckets);
-        const rowSum = streamApps.length;
-        const issued = streamApps.filter((a) => a.status === 'Approved' || a.status === 'Completed').length;
-        const returned = streamApps.filter((a) => a.status === 'Returned').length;
+        const streamExpanded = expandedVolumeTx.filter((tx) => classifyVolumeStream(tx.sourceApplication) === s);
+        const mCounts = countTransactionsByVolumeBuckets(streamExpanded, buckets);
+        const rowSum = streamExpanded.length;
+        const issued = streamExpanded.filter((tx) => tx.sourceApplication.status === 'Approved' || tx.sourceApplication.status === 'Completed').length;
+        const returned = streamExpanded.filter((tx) => tx.sourceApplication.status === 'Returned').length;
         const inProc = Math.max(0, rowSum - issued - returned);
 
-        const streamAppIds = new Set(streamApps.map((a) => a.id));
+        const streamAppIds = new Set(streamExpanded.map((tx) => tx.sourceApplication.id));
         const streamTx = paidTransactions.filter((t) => streamAppIds.has(t.id));
         const collected = streamTx.reduce((sum, t) => sum + (t.amount ?? 0), 0);
         const deposited = streamTx
@@ -1364,16 +1548,18 @@ function renderMisOpsHtml(
     { name: 'Radio Station Inspections & Investigations', target: 80 },
   ];
 
-  const totalApps = applications.length;
-  const totalApproved = applications.filter((a) => a.status === 'Approved' || a.status === 'Completed').length;
-  const totalEvaluating = applications.filter(
-    (a) =>
-      a.status === 'Evaluating' ||
-      a.status === 'Submitted' ||
-      a.status === 'ForAccountant' ||
-      a.status === 'PendingPayment'
+  const expandedMisTx = expandMisTransactions(applications);
+  const totalFilings = applications.length;
+  const totalApps = expandedMisTx.length;
+  const totalApproved = expandedMisTx.filter((tx) => tx.sourceApplication.status === 'Approved' || tx.sourceApplication.status === 'Completed').length;
+  const totalEvaluating = expandedMisTx.filter(
+    (tx) =>
+      tx.sourceApplication.status === 'Evaluating' ||
+      tx.sourceApplication.status === 'Submitted' ||
+      tx.sourceApplication.status === 'ForAccountant' ||
+      tx.sourceApplication.status === 'PendingPayment'
   ).length;
-  const totalReturned = applications.filter((a) => a.status === 'Returned').length;
+  const totalReturned = expandedMisTx.filter((tx) => tx.sourceApplication.status === 'Returned').length;
   const paidTransactions = getPaidTransactions(transactions, applications);
   const totalRevenue = paidTransactions.reduce((sum, tx) => sum + (tx.amount ?? 0), 0);
   const avgCsat = feedback.length > 0
@@ -1381,17 +1567,17 @@ function renderMisOpsHtml(
     : '5.0';
 
   const rows = categories.map((cat, i) => {
-    const catApps = applications.filter((a) => classifyMfoIndex(a) === i);
-    const filed = catApps.length;
-    const issued = catApps.filter((a) => a.status === 'Approved' || a.status === 'Completed').length;
-    const pending = catApps.filter(
-      (a) =>
-        a.status === 'Evaluating' ||
-        a.status === 'Submitted' ||
-        a.status === 'ForAccountant' ||
-        a.status === 'PendingPayment'
+    const catTx = expandedMisTx.filter((tx) => classifyMfoIndex(tx.sourceApplication) === i);
+    const filed = catTx.length;
+    const issued = catTx.filter((tx) => tx.sourceApplication.status === 'Approved' || tx.sourceApplication.status === 'Completed').length;
+    const pending = catTx.filter(
+      (tx) =>
+        tx.sourceApplication.status === 'Evaluating' ||
+        tx.sourceApplication.status === 'Submitted' ||
+        tx.sourceApplication.status === 'ForAccountant' ||
+        tx.sourceApplication.status === 'PendingPayment'
     ).length;
-    const returned = catApps.filter((a) => a.status === 'Returned').length;
+    const returned = catTx.filter((tx) => tx.sourceApplication.status === 'Returned').length;
     const accomplishmentRate = cat.target > 0 ? Math.min(Math.round((issued / cat.target) * 100), 100) : 100;
     const slaCompliance = filed > 0 ? Math.round((issued / filed) * 100) : 100;
 
@@ -1547,8 +1733,8 @@ function renderMisOpsHtml(
       <td style="width: 25%; font-weight: bold;">${avgCsat} / 5.0 (${feedback.length} respondents)</td>
     </tr>
     <tr>
-      <td><strong>Total Processed Documents:</strong></td>
-      <td style="font-weight: bold;">${totalApps} applications</td>
+      <td><strong>Total Processed Transactions:</strong></td>
+      <td style="font-weight: bold;">${totalApps !== totalFilings ? `${totalFilings} applications (${totalApps} transactions)` : `${totalApps} applications`}</td>
       <td><strong>Zero Backlog / Anti-Red Tape Rating:</strong></td>
       <td style="font-weight: bold; color: #059669;">100% Compliant (RA 11032)</td>
     </tr>
@@ -2027,10 +2213,13 @@ function renderApplicationSummaryHtml(
 
   const groupCounter = new Map<string, { count: number; totalAmount: number }>();
   let grandTotalAmount = 0;
+  let grandTotalTransactions = 0;
 
   const rows = applications.map((app) => {
     const r = resolveApplicationSummaryRow(app, transactions, tenantName, userName);
     grandTotalAmount += r.amount;
+    const txCountForApp = Math.max(1, expandMisTransactions([app]).length);
+    grandTotalTransactions += txCountForApp;
 
     const groupKey = isEvaluator
       ? r.staffBy
@@ -2039,7 +2228,7 @@ function renderApplicationSummaryHtml(
       : r.appType;
     const prev = groupCounter.get(groupKey) ?? { count: 0, totalAmount: 0 };
     groupCounter.set(groupKey, {
-      count: prev.count + 1,
+      count: prev.count + txCountForApp,
       totalAmount: prev.totalAmount + r.amount,
     });
 
@@ -2132,7 +2321,7 @@ function renderApplicationSummaryHtml(
       ${summaryRows}
       <tr style="font-weight: bold; background-color: #f1f5f9;">
         <td style="border: 1px solid #000; padding: 3px 6px;">TOTAL:</td>
-        <td style="border: 1px solid #000; padding: 3px 6px; text-align: center;">${applications.length}</td>
+        <td style="border: 1px solid #000; padding: 3px 6px; text-align: center;">${grandTotalTransactions}</td>
         <td style="border: 1px solid #000; padding: 3px 6px; text-align: right;">₱${grandTotalAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
       </tr>
     </tbody>
@@ -2284,15 +2473,16 @@ function renderVolumeReportHtml(
   let grandUndeposited = 0;
   const colTotals = new Array<number>(buckets.length).fill(0);
 
+  const expandedVolumeTx = expandMisTransactions(applications);
   const rows = streams.map((s) => {
-    const streamApps = applications.filter((a) => classifyVolumeStream(a) === s);
-    const mCounts = countAppsByVolumeBuckets(streamApps, buckets);
-    const count = streamApps.length;
-    const issued = streamApps.filter((a) => a.status === 'Approved' || a.status === 'Completed').length;
-    const returned = streamApps.filter((a) => a.status === 'Returned').length;
+    const streamExpanded = expandedVolumeTx.filter((tx) => classifyVolumeStream(tx.sourceApplication) === s);
+    const mCounts = countTransactionsByVolumeBuckets(streamExpanded, buckets);
+    const count = streamExpanded.length;
+    const issued = streamExpanded.filter((tx) => tx.sourceApplication.status === 'Approved' || tx.sourceApplication.status === 'Completed').length;
+    const returned = streamExpanded.filter((tx) => tx.sourceApplication.status === 'Returned').length;
     const inProc = Math.max(0, count - issued - returned);
 
-    const streamAppIds = new Set(streamApps.map((a) => a.id));
+    const streamAppIds = new Set(streamExpanded.map((tx) => tx.sourceApplication.id));
     const streamTx = transactions.filter((t) => streamAppIds.has(t.id));
     const collected = streamTx.reduce((sum, t) => sum + (t.amount ?? 0), 0);
     const deposited = streamTx

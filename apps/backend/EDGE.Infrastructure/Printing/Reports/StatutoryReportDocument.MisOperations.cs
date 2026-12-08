@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using EDGE.Application.Applications.Dtos;
+using EDGE.Application.Reports.Helpers;
 using QuestPDF.Fluent;
 using QuestPDF.Helpers;
 using QuestPDF.Infrastructure;
@@ -42,52 +43,168 @@ public partial class StatutoryReportDocument
             string.Equals(a.Status, "Returned", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(a.Status, "Rejected", StringComparison.OrdinalIgnoreCase);
 
-        bool IsNewApp(ApplicationSummaryDto a)
-        {
-            var variant = $"{a.ServiceVariantType ?? ""} {a.ServiceVariantName ?? ""} {a.Intent ?? ""}".ToLowerInvariant();
-            return !variant.Contains("renew") && !variant.Contains("mod") && !variant.Contains("dup");
-        }
-
-        string Corpus(ApplicationSummaryDto a)
+        string AppServiceCorpus(ApplicationSummaryDto a)
         {
             var applicantServices = a.Applicants != null && a.Applicants.Count > 0
-                ? string.Join(" ", a.Applicants.Select(ap => $"{ap.ServiceName ?? ""} {ap.ServiceVariantName ?? ""} {ap.Element ?? ""}"))
+                ? string.Join(" ", a.Applicants.Select(ap => $"{ap.ServiceName ?? ""} {ap.Element ?? ""}"))
                 : string.Empty;
             var issuedTypes = a.IssuedDocumentDetails != null && a.IssuedDocumentDetails.Count > 0
                 ? string.Join(" ", a.IssuedDocumentDetails.Select(d => $"{d.DocumentType} {d.StationClass ?? ""}"))
                 : string.Empty;
-            return $"{a.ServiceCategory ?? ""} {a.ServiceName ?? ""} {a.ServiceVariantName ?? ""} {a.Element ?? ""} {applicantServices} {issuedTypes}".ToLowerInvariant();
+            return $"{a.ServiceCategory ?? ""} {a.ServiceName ?? ""} {a.Element ?? ""} {applicantServices} {issuedTypes}".ToLowerInvariant();
         }
 
-        MisRowMetrics ComputeMisRow(Func<string, bool> matcher)
+        // Expand combination filings (e.g., Renewal + Modification -> 2 separate transactions)
+        var expandedTransactions = MisTransactionExpander.ExpandAll(apps);
+
+        var rslRowDefs = new (string GroupName, (string Key, string Label, Func<string, bool> Match)[] Rows)[]
         {
-            int recNew = 0, recRen = 0, procNew = 0, procRen = 0, onTimeNew = 0, onTimeRen = 0, pendNew = 0, pendRen = 0;
-            foreach (var a in apps)
+            ("Amateur Service", new (string, string, Func<string, bool>)[]
             {
-                if (!matcher(Corpus(a))) continue;
-                int units = a.Applicants != null && a.Applicants.Count > 1 ? a.Applicants.Count : 1;
-                bool isNew = IsNewApp(a);
-                bool issued = IsIssued(a);
-                bool returned = IsReturnedOrDisapproved(a);
+                ("rsl-atr", "Amateur Repeater (ATR) / AT-RSL", c => c.Contains("amateur") && (c.Contains("repeater") || c.Contains("atr") || c.Contains("at-rsl") || c.Contains("station"))),
+                ("rsl-at-club", "AT Repeater Club", c => c.Contains("amateur") && c.Contains("club")),
+                ("rsl-at-temp", "AT Radio Lic. Temp. / Special Permit", c => c.Contains("amateur") && (c.Contains("temp") || c.Contains("special") || c.Contains("vanity")))
+            }),
+            ("Fixed/Land Mobile Service/Private", new (string, string, Func<string, bool>)[]
+            {
+                ("rsl-priv-port", "Private Portable (P-CV) / Land Mobile (ML-CV)", c => (c.Contains("private") || c.Contains("p-cv") || c.Contains("ml-cv")) && (c.Contains("portable") || c.Contains("mobile")) && !c.Contains("gov")),
+                ("rsl-priv-base", "Private Land Base (FB) / Fixed (FX-CV / FX-FB-CV)", c => (c.Contains("private") || c.Contains("fx-cv") || c.Contains("fb")) && (c.Contains("fixed") || c.Contains("base")) && !c.Contains("gov") && !c.Contains("cellular")),
+                ("rsl-priv-rpt", "Private Repeater (RPT-CV) / Trunk Repeater", c => (c.Contains("repeater") || c.Contains("rpt-cv") || c.Contains("trunk")) && !c.Contains("amateur") && !c.Contains("gov") && !c.Contains("cp")),
+                ("rsl-prs", "PRS (Land Base / ML / Portable) & Civic Action", c => c.Contains("prs") || c.Contains("civic") || c.Contains("citizens") || c.Contains("sra")),
+                ("rsl-vsat", "VSAT / Private Earth Station / Telemetry", c => (c.Contains("vsat") || c.Contains("earth station") || c.Contains("telemetry") || c.Contains("satellite")) && !c.Contains("tc-cp")),
+                ("rsl-wdn", "WDN - Base / Portable / Mobile (Wireless Data Network)", c => c.Contains("wdn") || c.Contains("wireless data") || c.Contains("bwa"))
+            }),
+            ("Maritime Service", new (string, string, Func<string, bool>)[]
+            {
+                ("rsl-ship-intl", "Int'l (MS) Ship Stn. License & GMDSS / Inmarsat Certs", c => (c.Contains("ship") || c.Contains("inmarsat") || c.Contains("sesc") || c.Contains("ssas") || c.Contains("lrit") || c.Contains("gmdss")) && !c.Contains("domestic")),
+                ("rsl-coastal", "Coastal / FC (Private & Public Coastal Station)", c => c.Contains("coastal")),
+                ("rsl-ship-dom", "Fishing Boat / Ship MS (Domestic)", c => c.Contains("fishing") || (c.Contains("ship") && c.Contains("domestic")) || c.Contains("vessel"))
+            }),
+            ("Aeronautical Service", new (string, string, Func<string, bool>)[]
+            {
+                ("rsl-aero", "Aircraft / MA & Aeronautical FA Station License", c => (c.Contains("aircraft") || c.Contains("aeronautical") || c.Contains("asl") || c.Contains("fasl")) && !c.Contains("rroc") && !c.Contains("operator"))
+            }),
+            ("Fixed/Land Mobile - Government", new (string, string, Func<string, bool>)[]
+            {
+                ("rsl-gov", "Gov't Radio Stations (P-CO / ML-CO / FX-CO / FB-CO / RPT-CO / Gov't PRS)", c => c.Contains("gov") && (c.Contains("station") || c.Contains("rsl") || c.Contains("co") || c.Contains("prs")))
+            }),
+            ("Public Correspondence (NFD)", new (string, string, Func<string, bool>)[]
+            {
+                ("rsl-nfd-mw", "RPT-CP / Fixed Microwave (FX-CP) / BTS Cellsites (FB/CP)", c => c.Contains("bts") || c.Contains("cellsite") || c.Contains("cellular") || c.Contains("microwave") || c.Contains("fx-cp") || c.Contains("rpt-cp")),
+                ("rsl-nfd-telco", "TC/CP (TELCO) / VSAT (TC-CP) / Broadband WDN-FB / Public Earth Stn.", c => c.Contains("telco") || c.Contains("tc-cp") || c.Contains("public correspondence") || c.Contains("network radio"))
+            }),
+            ("Broadcast", new (string, string, Func<string, bool>)[]
+            {
+                ("rsl-bcast", "TVRO Reg. & License / CATV License / STL License", c => c.Contains("tvro") || c.Contains("catv") || c.Contains("stl") || c.Contains("broadcast") || c.Contains("am/fm"))
+            })
+        };
 
-                if (isNew) recNew += units; else recRen += units;
+        const string OtherDupModRowKey = "oth-dup-mod";
+        var otherPermitDefs = new (string Key, string Label, Func<string, bool> Match)[]
+        {
+            ("oth-transport", "Permit to Transport", c => c.Contains("transport")),
+            ("oth-purchase", "Permit to Purchase", c => c.Contains("purchase") && !c.Contains("possess")),
+            ("oth-possess", "Permit to Possess / Purchase & Possess", c => c.Contains("possess")),
+            ("oth-sell", "Permit to Sell / Transfer", c => c.Contains("sell") || c.Contains("transfer")),
+            ("oth-cp", "Construction Permit (CP)", c => c.Contains("construction") || c.Contains("1-11")),
+            ("oth-dealer", "Dealer / MFTR (Radio Communication Equipment Dealer / Manufacturer)", c => (c.Contains("dealer") || c.Contains("manufacturer") || c.Contains("mftr")) && !c.Contains("mobile phone") && !c.Contains("cpe") && !c.Contains("wdn")),
+            ("oth-mpdp", "MPDP / MPRR / MPSCP (Mobile Phone Dealer / Retailer / Service Center)", c => c.Contains("mobile phone") || c.Contains("mpdp") || c.Contains("mprr") || c.Contains("mpscp")),
+            ("oth-sc", "Service Center (RCE / WDN) & CPE Supplier Accreditation", c => c.Contains("service center") || c.Contains("cpe") || c.Contains("supplier") || c.Contains("accredit")),
+            ("oth-cor", "SRD / WDN / TVRO / RFID / Radio Registration (COR)", c => (c.Contains("srd") || c.Contains("rfid") || c.Contains("registration") || c.Contains("1-19") || c.Contains("cor")) && !c.Contains("tvro station")),
+            ("oth-import", "Permit to Import / Certificate of Exemption / Release Clearance", c => c.Contains("import") || c.Contains("exemption") || c.Contains("release clearance")),
+            (OtherDupModRowKey, "Demo Permit (TP) / Storage / Duplicate / Modification / VAS", c => c.Contains("demo") || c.Contains("storage") || c.Contains("duplicate") || c.Contains("modification") || c.Contains("vas") || c.Contains("1-14"))
+        };
 
-                if (issued)
+        var commercialRocDefs = new (string Key, string Label, Func<string, bool> Match)[]
+        {
+            ("roc-1st", "1st RTG / 1st PHN (Commercial Radio Operator)", c => c.Contains("1rtg") || c.Contains("1st rtg") || c.Contains("1phn") || c.Contains("1st phn")),
+            ("roc-2nd", "2nd RTG / 2nd PHN (Commercial Radio Operator)", c => c.Contains("2rtg") || c.Contains("2nd rtg") || c.Contains("2phn") || c.Contains("2nd phn")),
+            ("roc-3rd", "3rd RTG / 3rd PHN / Other Commercial ROC", c => c.Contains("3rtg") || c.Contains("3rd rtg") || c.Contains("3phn") || c.Contains("3rd phn") || (c.Contains("roc") && !c.Contains("aircraft") && !c.Contains("srop") && !c.Contains("groc") && !c.Contains("amateur")))
+        };
+
+        var specialRocDefs = new (string Key, string Label, Func<string, bool> Match)[]
+        {
+            ("roc-amateur", "Amateur Certificate (Class A / B / C / D / Lifetime)", c => c.Contains("amateur") && !c.Contains("station") && !c.Contains("rsl") && !c.Contains("repeater") && !c.Contains("exam")),
+            ("roc-rlmop", "RLMOP (Restricted Land Mobile Operator Permit)", c => c.Contains("rlm") || c.Contains("rlmop")),
+            ("roc-rroc", "RROC - Aircraft (RMAP) / RROC - Ship", c => (c.Contains("rroc") || c.Contains("rmap")) && (c.Contains("aircraft") || c.Contains("ship") || c.Contains("restricted"))),
+            ("roc-srop", "RSTP / SLOP / RTTY / SROP-FB / SROP-GOV (GROC)", c => c.Contains("srop") || c.Contains("groc") || c.Contains("rstp") || c.Contains("slop") || c.Contains("rtty"))
+        };
+
+        // Exclusive per-transaction row assignment:
+        // - Duplicate actions route exclusively to Section II Duplicate/Modification row.
+        // - Section I RSL Renewal & Modification actions tally under their station row's REN/MOD column (so Renewal + Modification = +2 in REN/MOD).
+        // - Non-RSL Modification actions route exclusively to Section II Duplicate/Modification row (preventing cross-section double-counting).
+        var rowMetricsByKey = new Dictionary<string, MisRowMetrics>(StringComparer.Ordinal);
+
+        void RecordMetric(string rowKey, ExpandedMisTransaction tx)
+        {
+            rowMetricsByKey.TryGetValue(rowKey, out var cur);
+            bool isNew = tx.ActionKind == MisActionKind.New;
+            bool issued = IsIssued(tx.SourceApplication);
+
+            int recNew = cur.RecNew + (isNew ? 1 : 0);
+            int recRen = cur.RecRen + (isNew ? 0 : 1);
+            int procNew = cur.ProcNew + (issued && isNew ? 1 : 0);
+            int procRen = cur.ProcRen + (issued && !isNew ? 1 : 0);
+            int onTimeNew = cur.OnTimeNew + (issued && isNew ? 1 : 0);
+            int onTimeRen = cur.OnTimeRen + (issued && !isNew ? 1 : 0);
+            int pendNew = cur.PendEndNew + (!issued && isNew ? 1 : 0);
+            int pendRen = cur.PendEndRen + (!issued && !isNew ? 1 : 0);
+
+            rowMetricsByKey[rowKey] = new MisRowMetrics(cur.PendingPrev, recNew, recRen, procNew, procRen, onTimeNew, onTimeRen, pendNew, pendRen);
+        }
+
+        string? FindFirstMatchingRowKey(string corpus, IEnumerable<(string Key, string Label, Func<string, bool> Match)> defs)
+        {
+            foreach (var d in defs)
+            {
+                if (d.Match(corpus))
                 {
-                    if (isNew) { procNew += units; onTimeNew += units; }
-                    else { procRen += units; onTimeRen += units; }
-                }
-                else if (returned)
-                {
-                    if (isNew) pendNew += units; else pendRen += units;
-                }
-                else
-                {
-                    if (isNew) pendNew += units; else pendRen += units;
+                    return d.Key;
                 }
             }
-            return new MisRowMetrics(0, recNew, recRen, procNew, procRen, onTimeNew, onTimeRen, pendNew, pendRen);
+            return null;
         }
+
+        var flatRslDefs = rslRowDefs.SelectMany(g => g.Rows).ToList();
+        var allOperatorDefs = commercialRocDefs.Concat(specialRocDefs).ToList();
+
+        foreach (var tx in expandedTransactions)
+        {
+            if (tx.ActionKind == MisActionKind.Duplicate)
+            {
+                RecordMetric(OtherDupModRowKey, tx);
+                continue;
+            }
+
+            string? rslKey = FindFirstMatchingRowKey(tx.ServiceCorpus, flatRslDefs);
+            if (rslKey != null)
+            {
+                RecordMetric(rslKey, tx);
+                continue;
+            }
+
+            if (tx.ActionKind == MisActionKind.Modification)
+            {
+                RecordMetric(OtherDupModRowKey, tx);
+                continue;
+            }
+
+            string? opKey = FindFirstMatchingRowKey(tx.ServiceCorpus, allOperatorDefs);
+            if (opKey != null)
+            {
+                RecordMetric(opKey, tx);
+                continue;
+            }
+
+            string? otherKey = FindFirstMatchingRowKey(tx.ServiceCorpus, otherPermitDefs);
+            if (otherKey != null)
+            {
+                RecordMetric(otherKey, tx);
+            }
+        }
+
+        MisRowMetrics GetRowMetrics(string key) => rowMetricsByKey.TryGetValue(key, out var m) ? m : new MisRowMetrics();
 
         static MisRowMetrics AddMetrics(MisRowMetrics a, MisRowMetrics b) => new(
             a.PendingPrev + b.PendingPrev,
@@ -102,86 +219,28 @@ public partial class StatutoryReportDocument
 
         static string FormatCount(int value) => value > 0 ? value.ToString("N0") : "0";
 
-        // Section I: Radio Station License — exact official NTC MIS groups & rows
-        var rslGroups = new (string GroupName, (string Label, MisRowMetrics M)[] Rows)[]
-        {
-            ("Amateur Service", new[]
-            {
-                ("Amateur Repeater (ATR) / AT-RSL", ComputeMisRow(c => c.Contains("amateur") && (c.Contains("repeater") || c.Contains("atr") || c.Contains("at-rsl") || c.Contains("station")))),
-                ("AT Repeater Club", ComputeMisRow(c => c.Contains("amateur") && c.Contains("club"))),
-                ("AT Radio Lic. Temp. / Special Permit", ComputeMisRow(c => c.Contains("amateur") && (c.Contains("temp") || c.Contains("special") || c.Contains("vanity"))))
-            }),
-            ("Fixed/Land Mobile Service/Private", new[]
-            {
-                ("Private Portable (P-CV) / Land Mobile (ML-CV)", ComputeMisRow(c => (c.Contains("private") || c.Contains("p-cv") || c.Contains("ml-cv")) && (c.Contains("portable") || c.Contains("mobile")) && !c.Contains("gov"))),
-                ("Private Land Base (FB) / Fixed (FX-CV / FX-FB-CV)", ComputeMisRow(c => (c.Contains("private") || c.Contains("fx-cv") || c.Contains("fb")) && (c.Contains("fixed") || c.Contains("base")) && !c.Contains("gov") && !c.Contains("cellular"))),
-                ("Private Repeater (RPT-CV) / Trunk Repeater", ComputeMisRow(c => (c.Contains("repeater") || c.Contains("rpt-cv") || c.Contains("trunk")) && !c.Contains("amateur") && !c.Contains("gov") && !c.Contains("cp"))),
-                ("PRS (Land Base / ML / Portable) & Civic Action", ComputeMisRow(c => c.Contains("prs") || c.Contains("civic") || c.Contains("citizens") || c.Contains("sra"))),
-                ("VSAT / Private Earth Station / Telemetry", ComputeMisRow(c => (c.Contains("vsat") || c.Contains("earth station") || c.Contains("telemetry") || c.Contains("satellite")) && !c.Contains("tc-cp"))),
-                ("WDN - Base / Portable / Mobile (Wireless Data Network)", ComputeMisRow(c => c.Contains("wdn") || c.Contains("wireless data") || c.Contains("bwa")))
-            }),
-            ("Maritime Service", new[]
-            {
-                ("Int'l (MS) Ship Stn. License & GMDSS / Inmarsat Certs", ComputeMisRow(c => (c.Contains("ship") || c.Contains("inmarsat") || c.Contains("sesc") || c.Contains("ssas") || c.Contains("lrit") || c.Contains("gmdss")) && !c.Contains("domestic"))),
-                ("Coastal / FC (Private & Public Coastal Station)", ComputeMisRow(c => c.Contains("coastal"))),
-                ("Fishing Boat / Ship MS (Domestic)", ComputeMisRow(c => c.Contains("fishing") || (c.Contains("ship") && c.Contains("domestic")) || c.Contains("vessel")))
-            }),
-            ("Aeronautical Service", new[]
-            {
-                ("Aircraft / MA & Aeronautical FA Station License", ComputeMisRow(c => (c.Contains("aircraft") || c.Contains("aeronautical") || c.Contains("asl") || c.Contains("fasl")) && !c.Contains("rroc") && !c.Contains("operator")))
-            }),
-            ("Fixed/Land Mobile - Government", new[]
-            {
-                ("Gov't Radio Stations (P-CO / ML-CO / FX-CO / FB-CO / RPT-CO / Gov't PRS)", ComputeMisRow(c => c.Contains("gov") && (c.Contains("station") || c.Contains("rsl") || c.Contains("co") || c.Contains("prs"))))
-            }),
-            ("Public Correspondence (NFD)", new[]
-            {
-                ("RPT-CP / Fixed Microwave (FX-CP) / BTS Cellsites (FB/CP)", ComputeMisRow(c => c.Contains("bts") || c.Contains("cellsite") || c.Contains("cellular") || c.Contains("microwave") || c.Contains("fx-cp") || c.Contains("rpt-cp"))),
-                ("TC/CP (TELCO) / VSAT (TC-CP) / Broadband WDN-FB / Public Earth Stn.", ComputeMisRow(c => c.Contains("telco") || c.Contains("tc-cp") || c.Contains("public correspondence") || c.Contains("network radio")))
-            }),
-            ("Broadcast", new[]
-            {
-                ("TVRO Reg. & License / CATV License / STL License", ComputeMisRow(c => c.Contains("tvro") || c.Contains("catv") || c.Contains("stl") || c.Contains("broadcast") || c.Contains("am/fm")))
-            })
-        };
+        // Materialize grouped rows with computed metrics
+        var rslGroups = rslRowDefs
+            .Select(g => (g.GroupName, Rows: g.Rows.Select(r => (r.Label, M: GetRowMetrics(r.Key))).ToArray()))
+            .ToArray();
 
-        // Section II: Other Certificates / Permits — exact official NTC MIS rows (Page 3)
-        var otherPermitsRows = new (string Label, MisRowMetrics M)[]
-        {
-            ("Permit to Transport", ComputeMisRow(c => c.Contains("transport"))),
-            ("Permit to Purchase", ComputeMisRow(c => c.Contains("purchase") && !c.Contains("possess"))),
-            ("Permit to Possess / Purchase & Possess", ComputeMisRow(c => c.Contains("possess"))),
-            ("Permit to Sell / Transfer", ComputeMisRow(c => c.Contains("sell") || c.Contains("transfer"))),
-            ("Construction Permit (CP)", ComputeMisRow(c => c.Contains("construction") || c.Contains("1-11"))),
-            ("Dealer / MFTR (Radio Communication Equipment Dealer / Manufacturer)", ComputeMisRow(c => (c.Contains("dealer") || c.Contains("manufacturer") || c.Contains("mftr")) && !c.Contains("mobile phone") && !c.Contains("cpe") && !c.Contains("wdn"))),
-            ("MPDP / MPRR / MPSCP (Mobile Phone Dealer / Retailer / Service Center)", ComputeMisRow(c => c.Contains("mobile phone") || c.Contains("mpdp") || c.Contains("mprr") || c.Contains("mpscp"))),
-            ("Service Center (RCE / WDN) & CPE Supplier Accreditation", ComputeMisRow(c => c.Contains("service center") || c.Contains("cpe") || c.Contains("supplier") || c.Contains("accredit"))),
-            ("SRD / WDN / TVRO / RFID / Radio Registration (COR)", ComputeMisRow(c => (c.Contains("srd") || c.Contains("rfid") || c.Contains("registration") || c.Contains("1-19") || c.Contains("cor")) && !c.Contains("tvro station"))),
-            ("Permit to Import / Certificate of Exemption / Release Clearance", ComputeMisRow(c => c.Contains("import") || c.Contains("exemption") || c.Contains("release clearance"))),
-            ("Demo Permit (TP) / Storage / Duplicate / Modification / VAS", ComputeMisRow(c => c.Contains("demo") || c.Contains("storage") || c.Contains("duplicate") || c.Contains("modification") || c.Contains("vas") || c.Contains("1-14")))
-        };
+        var otherPermitsRows = otherPermitDefs
+            .Select(r => (r.Label, M: GetRowMetrics(r.Key)))
+            .ToArray();
 
-        // Section II-B: Operator's Certificates / Permits — exact official NTC MIS rows (Page 4)
-        var commercialRocRows = new (string Label, MisRowMetrics M)[]
-        {
-            ("1st RTG / 1st PHN (Commercial Radio Operator)", ComputeMisRow(c => c.Contains("1rtg") || c.Contains("1st rtg") || c.Contains("1phn") || c.Contains("1st phn"))),
-            ("2nd RTG / 2nd PHN (Commercial Radio Operator)", ComputeMisRow(c => c.Contains("2rtg") || c.Contains("2nd rtg") || c.Contains("2phn") || c.Contains("2nd phn"))),
-            ("3rd RTG / 3rd PHN / Other Commercial ROC", ComputeMisRow(c => c.Contains("3rtg") || c.Contains("3rd rtg") || c.Contains("3phn") || c.Contains("3rd phn") || (c.Contains("roc") && !c.Contains("aircraft") && !c.Contains("srop") && !c.Contains("groc") && !c.Contains("amateur"))))
-        };
+        var commercialRocRows = commercialRocDefs
+            .Select(r => (r.Label, M: GetRowMetrics(r.Key)))
+            .ToArray();
 
-        var specialRocRows = new (string Label, MisRowMetrics M)[]
-        {
-            ("Amateur Certificate (Class A / B / C / D / Lifetime)", ComputeMisRow(c => c.Contains("amateur") && !c.Contains("station") && !c.Contains("rsl") && !c.Contains("repeater") && !c.Contains("exam"))),
-            ("RLMOP (Restricted Land Mobile Operator Permit)", ComputeMisRow(c => c.Contains("rlm") || c.Contains("rlmop"))),
-            ("RROC - Aircraft (RMAP) / RROC - Ship", ComputeMisRow(c => (c.Contains("rroc") || c.Contains("rmap")) && (c.Contains("aircraft") || c.Contains("ship") || c.Contains("restricted")))),
-            ("RSTP / SLOP / RTTY / SROP-FB / SROP-GOV (GROC)", ComputeMisRow(c => c.Contains("srop") || c.Contains("groc") || c.Contains("rstp") || c.Contains("slop") || c.Contains("rtty")))
-        };
+        var specialRocRows = specialRocDefs
+            .Select(r => (r.Label, M: GetRowMetrics(r.Key)))
+            .ToArray();
 
         // Section III: Number of Existing
-        int existingDealers = apps.Count(a => Corpus(a).Contains("dealer") && !Corpus(a).Contains("mobile phone"));
-        int existingManufacturers = apps.Count(a => Corpus(a).Contains("manufacturer") || Corpus(a).Contains("supplier"));
-        int existingWdnSrd = apps.Count(a => Corpus(a).Contains("wdn") || Corpus(a).Contains("srd") || Corpus(a).Contains("rfid"));
-        int existingMobileEquip = apps.Count(a => Corpus(a).Contains("mobile phone") || Corpus(a).Contains("cpe"));
+        int existingDealers = apps.Count(a => AppServiceCorpus(a).Contains("dealer") && !AppServiceCorpus(a).Contains("mobile phone"));
+        int existingManufacturers = apps.Count(a => AppServiceCorpus(a).Contains("manufacturer") || AppServiceCorpus(a).Contains("supplier"));
+        int existingWdnSrd = apps.Count(a => AppServiceCorpus(a).Contains("wdn") || AppServiceCorpus(a).Contains("srd") || AppServiceCorpus(a).Contains("rfid"));
+        int existingMobileEquip = apps.Count(a => AppServiceCorpus(a).Contains("mobile phone") || AppServiceCorpus(a).Contains("cpe"));
         int totalExisting = existingDealers + existingManufacturers + existingWdnSrd + existingMobileEquip;
 
         // Section VIII & IX metrics
@@ -190,14 +249,14 @@ public partial class StatutoryReportDocument
         decimal netNgp = Math.Max(0m, depositMetrics.TotalCollected - uacsTotals.Dst);
 
         int totalApps = apps.Count;
-        int totalUnits = apps.Sum(a => a.Applicants != null && a.Applicants.Count > 1 ? a.Applicants.Count : 1);
-        int issuedCount = apps.Count(IsIssued);
-        int returnedCount = apps.Count(IsReturnedOrDisapproved);
-        int examApps = apps.Count(a => Corpus(a).Contains("exam") || Corpus(a).Contains("roce") || Corpus(a).Contains("1-01") || Corpus(a).Contains("admission"));
+        int totalTransactions = expandedTransactions.Count;
+        int issuedCount = expandedTransactions.Count(tx => IsIssued(tx.SourceApplication));
+        int returnedCount = expandedTransactions.Count(tx => IsReturnedOrDisapproved(tx.SourceApplication));
+        int examApps = apps.Count(a => AppServiceCorpus(a).Contains("exam") || AppServiceCorpus(a).Contains("roce") || AppServiceCorpus(a).Contains("1-01") || AppServiceCorpus(a).Contains("admission"));
         int examExaminees = apps
-            .Where(a => Corpus(a).Contains("exam") || Corpus(a).Contains("roce") || Corpus(a).Contains("1-01") || Corpus(a).Contains("admission"))
+            .Where(a => AppServiceCorpus(a).Contains("exam") || AppServiceCorpus(a).Contains("roce") || AppServiceCorpus(a).Contains("1-01") || AppServiceCorpus(a).Contains("admission"))
             .Sum(a => a.Applicants != null && a.Applicants.Count > 1 ? a.Applicants.Count : 1);
-        int complianceRate = totalApps > 0 ? (int)Math.Round(issuedCount * 100.0 / totalApps) : 100;
+        int complianceRate = totalTransactions > 0 ? (int)Math.Round(issuedCount * 100.0 / totalTransactions) : 100;
 
         static void RenderMisBanner(TableCellDescriptor h, uint colSpan, string title, string bgHex)
         {
@@ -485,8 +544,8 @@ public partial class StatutoryReportDocument
                         RenderMisHeaderCell(h, "ACTUAL THIS\nPERIOD");
                     });
 
-                    RenderBodyCell(t, "Total Applications Logged (Total Units / Applicants)", alignLeft: true);
-                    RenderBodyCell(t, $"{totalApps:N0} ({totalUnits:N0} units)", bold: true);
+                    RenderBodyCell(t, "Total Applications Logged (Total Transactions)", alignLeft: true);
+                    RenderBodyCell(t, $"{totalApps:N0} ({totalTransactions:N0} tx)", bold: true);
 
                     RenderBodyCell(t, "Licenses / Permits / Certificates Issued (Encoded)", alignLeft: true);
                     RenderBodyCell(t, issuedCount.ToString("N0"), bold: true);

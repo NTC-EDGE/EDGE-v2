@@ -9,6 +9,7 @@ using EDGE.Application.Common.Interfaces;
 using EDGE.Application.Common.Models;
 using EDGE.Application.Reports.Constants;
 using EDGE.Application.Reports.DTOs;
+using EDGE.Application.Reports.Helpers;
 using EDGE.Application.Tenants.DTOs;
 using EDGE.Domain.Authorization;
 using EDGE.Domain.Entities;
@@ -588,16 +589,9 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
 
             if (!string.IsNullOrWhiteSpace(trimmedServiceType) && !string.Equals(trimmedServiceType, "all", StringComparison.OrdinalIgnoreCase))
             {
-                filteredApps = filteredApps.Where(a =>
-                {
-                    string filingType = a.ServiceVariantType
-                        ?? a.Services?.FirstOrDefault()?.ApplicationType
-                        ?? a.Applicants?.FirstOrDefault()?.ApplicationType
-                        ?? a.ServiceVariantName
-                        ?? (a.RenewedFromApplicationId.HasValue ? "RENEWAL" : "NEW");
-                    return string.Equals(filingType.Trim(), trimmedServiceType, StringComparison.OrdinalIgnoreCase)
-                        || filingType.Contains(trimmedServiceType, StringComparison.OrdinalIgnoreCase);
-                }).ToList();
+                filteredApps = filteredApps
+                    .Where(a => MisTransactionExpander.MatchesServiceTypeFilter(a, trimmedServiceType))
+                    .ToList();
             }
         }
         else if (normalizedCode == "NTC-APP-SUM-ENT")
