@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using EDGE.Application.Common.Interfaces;
 using EDGE.Infrastructure.Printing.Models;
 using QuestPDF.Fluent;
 using QuestPDF.Helpers;
@@ -17,10 +18,12 @@ namespace EDGE.Infrastructure.Printing.Reports;
 public class IssuedDocumentReport : IDocument
 {
     private readonly IssuedDocumentModel _model;
+    private readonly ReportLogoBundle? _logos;
 
-    public IssuedDocumentReport(IssuedDocumentModel? model = null)
+    public IssuedDocumentReport(IssuedDocumentModel? model = null, ReportLogoBundle? logos = null)
     {
         _model = model ?? new IssuedDocumentModel();
+        _logos = logos;
     }
 
     public DocumentMetadata GetMetadata() => DocumentMetadata.Default;
@@ -67,8 +70,8 @@ public class IssuedDocumentReport : IDocument
     {
         container.Row(row =>
         {
-            // Left: Philippine Republic Seal
-            row.ConstantItem(50).Height(50).Element(e => RenderLogo(e, "ph-seal.png", "PH SEAL"));
+            // Left: Philippine Republic / Government Seal
+            row.ConstantItem(50).Height(50).Element(e => RenderLogo(e, _logos?.LeftSeal.Bytes, "ph-seal.png", "PH SEAL"));
 
             // Center: DICT & NTC Title
             row.RelativeItem().PaddingHorizontal(8).Column(c =>
@@ -94,7 +97,7 @@ public class IssuedDocumentReport : IDocument
             });
 
             // Right: NTC Logo
-            row.ConstantItem(50).Height(50).Element(e => RenderLogo(e, "ntc-Logo.png", "NTC LOGO"));
+            row.ConstantItem(50).Height(50).Element(e => RenderLogo(e, _logos?.AgencySeal.Bytes, "ntc-Logo.png", "NTC LOGO"));
         });
     }
 
@@ -301,33 +304,8 @@ public class IssuedDocumentReport : IDocument
         });
     }
 
-    private static void RenderLogo(IContainer container, string filename, string placeholderLabel)
+    private static void RenderLogo(IContainer container, byte[]? configuredBytes, string filename, string placeholderLabel)
     {
-        string baseDir = AppDomain.CurrentDomain.BaseDirectory;
-        var candidates = new[]
-        {
-            Path.Combine(baseDir, "Printing", "Assets", "Logos", filename),
-            Path.Combine(Directory.GetCurrentDirectory(), "Printing", "Assets", "Logos", filename),
-            Path.Combine(baseDir, "..", "..", "..", "..", "EDGE.Infrastructure", "Printing", "Assets", "Logos", filename),
-            Path.Combine(Directory.GetCurrentDirectory(), "apps", "backend", "EDGE.Infrastructure", "Printing", "Assets", "Logos", filename)
-        };
-
-        string? found = candidates.FirstOrDefault(File.Exists);
-
-        if (!string.IsNullOrEmpty(found))
-        {
-            container.Image(found).FitHeight();
-        }
-        else
-        {
-            container.Border(0.6f).BorderColor(Colors.Grey.Lighten1)
-                .Background(Colors.Grey.Lighten4)
-                .AlignCenter().AlignMiddle()
-                .Padding(2)
-                .Text(placeholderLabel)
-                .FontSize(5.5f)
-                .Bold()
-                .FontColor(Colors.Grey.Darken1);
-        }
+        ReportLogoRenderHelper.RenderLogo(container, configuredBytes, filename, placeholderLabel);
     }
 }

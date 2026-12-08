@@ -508,33 +508,8 @@ public partial class StatutoryReportDocument
         return trimmed.Length <= maxLen ? trimmed : trimmed[..(maxLen - 1)] + "…";
     }
 
-    private static void RenderLogo(IContainer container, string filename, string placeholderLabel)
+    private static void RenderLogo(IContainer container, byte[]? configuredBytes, string filename, string placeholderLabel)
     {
-        string baseDir = AppDomain.CurrentDomain.BaseDirectory;
-        var candidates = new[]
-        {
-            Path.Combine(baseDir, "Printing", "Assets", "Logos", filename),
-            Path.Combine(Directory.GetCurrentDirectory(), "Printing", "Assets", "Logos", filename),
-            Path.Combine(baseDir, "..", "..", "..", "..", "EDGE.Infrastructure", "Printing", "Assets", "Logos", filename),
-            Path.Combine(Directory.GetCurrentDirectory(), "apps", "backend", "EDGE.Infrastructure", "Printing", "Assets", "Logos", filename)
-        };
-
-        string? found = candidates.FirstOrDefault(File.Exists);
-
-        if (!string.IsNullOrEmpty(found))
-        {
-            container.Image(found).FitHeight();
-        }
-        else
-        {
-            container.Border(0.6f).BorderColor(Colors.Grey.Lighten1)
-                .Background(Colors.Grey.Lighten4)
-                .AlignCenter().AlignMiddle()
-                .Padding(2)
-                .Text(placeholderLabel)
-                .FontSize(5.5f)
-                .Bold()
-                .FontColor(Colors.Grey.Darken1);
-        }
+        ReportLogoRenderHelper.RenderLogo(container, configuredBytes, filename, placeholderLabel);
     }
 }

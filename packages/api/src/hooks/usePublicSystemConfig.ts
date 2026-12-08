@@ -1,5 +1,6 @@
 import useSWR from "swr";
 import { apiClient } from "../apiClient";
+import { buildReportLogoConfig, ReportLogoConfig } from "../utils/reportLogos";
 
 export interface PublicSystemConfigItemDto {
   id: string;
@@ -39,6 +40,9 @@ export interface PublicSystemConfigValues {
   renewalDefaultValidityYears: number;
   clientPortalBaseUrl: string;
   internalPortalBaseUrl: string;
+  reportLogoLeftVersion: string;
+  reportLogoAgencyVersion: string;
+  reportLogos: ReportLogoConfig;
 }
 
 export interface UsePublicSystemConfigOptions {
@@ -72,6 +76,9 @@ const DEFAULT_PUBLIC_SYSTEM_CONFIG: PublicSystemConfigValues = {
   renewalDefaultValidityYears: 1,
   clientPortalBaseUrl: "http://localhost:8081",
   internalPortalBaseUrl: "http://localhost:8082",
+  reportLogoLeftVersion: "default",
+  reportLogoAgencyVersion: "default",
+  reportLogos: buildReportLogoConfig(),
 };
 
 export function parsePublicSystemConfig(
@@ -202,6 +209,23 @@ export function parsePublicSystemConfig(
       ? internalPortalUrlRaw
       : DEFAULT_PUBLIC_SYSTEM_CONFIG.internalPortalBaseUrl;
 
+  const reportLogoLeftRaw = map.get("REPORT_LOGO_LEFT_VERSION");
+  const reportLogoLeftVersion =
+    reportLogoLeftRaw !== undefined && reportLogoLeftRaw.length > 0
+      ? reportLogoLeftRaw
+      : DEFAULT_PUBLIC_SYSTEM_CONFIG.reportLogoLeftVersion;
+
+  const reportLogoAgencyRaw = map.get("REPORT_LOGO_AGENCY_VERSION");
+  const reportLogoAgencyVersion =
+    reportLogoAgencyRaw !== undefined && reportLogoAgencyRaw.length > 0
+      ? reportLogoAgencyRaw
+      : DEFAULT_PUBLIC_SYSTEM_CONFIG.reportLogoAgencyVersion;
+
+  const reportLogos = buildReportLogoConfig({
+    leftSealVersion: reportLogoLeftVersion,
+    agencySealVersion: reportLogoAgencyVersion,
+  });
+
   return {
     systemName,
     supportEmail,
@@ -222,6 +246,9 @@ export function parsePublicSystemConfig(
     renewalDefaultValidityYears,
     clientPortalBaseUrl,
     internalPortalBaseUrl,
+    reportLogoLeftVersion,
+    reportLogoAgencyVersion,
+    reportLogos,
   };
 }
 

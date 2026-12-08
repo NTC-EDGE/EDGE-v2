@@ -1,5 +1,6 @@
 using System;
 using Microsoft.Extensions.Logging;
+using EDGE.Application.Common.Interfaces;
 using EDGE.Infrastructure.Printing.Models;
 using EDGE.Infrastructure.Printing.Reports;
 using QuestPDF.Fluent;
@@ -43,15 +44,18 @@ public class FormPrintingService : IFormPrintingService
     private readonly IPdfFormFillerService? _fillerService;
     private readonly ILogger<FormPrintingService>? _logger;
     private readonly ILogger<EDGE.Infrastructure.Printing.Services.Rendering.OverlayPdfRenderer>? _overlayLogger;
+    private readonly IReportLogoProvider? _reportLogoProvider;
 
     public FormPrintingService(
         IPdfFormFillerService? fillerService = null,
         ILogger<FormPrintingService>? logger = null,
-        ILogger<EDGE.Infrastructure.Printing.Services.Rendering.OverlayPdfRenderer>? overlayLogger = null)
+        ILogger<EDGE.Infrastructure.Printing.Services.Rendering.OverlayPdfRenderer>? overlayLogger = null,
+        IReportLogoProvider? reportLogoProvider = null)
     {
         _fillerService = fillerService;
         _logger = logger;
         _overlayLogger = overlayLogger;
+        _reportLogoProvider = reportLogoProvider;
 
         // QuestPDF Community license
         QuestPDF.Settings.License = QuestPDF.Infrastructure.LicenseType.Community;
@@ -386,7 +390,7 @@ public class FormPrintingService : IFormPrintingService
                 }
             }
 
-            return new OfficialReceiptReport(model).GeneratePdf();
+            return new OfficialReceiptReport(model, _reportLogoProvider?.GetLogos()).GeneratePdf();
         }
 
         byte[]? portraitTemplate = null;
@@ -419,12 +423,13 @@ public class FormPrintingService : IFormPrintingService
             }
         }
 
-        return new OfficialReceiptReport(model).GeneratePdf();
+        return new OfficialReceiptReport(model, _reportLogoProvider?.GetLogos()).GeneratePdf();
     }
 
     public byte[] PrintOrderOfPayment(OrderOfPaymentModel? model = null)
     {
         model ??= new OrderOfPaymentModel();
+        var logos = _reportLogoProvider?.GetLogos();
 
         byte[]? templateBytes = null;
         if (_fillerService != null)
@@ -448,7 +453,10 @@ public class FormPrintingService : IFormPrintingService
         {
             try
             {
-                return EDGE.Infrastructure.Printing.Services.AcroForm.OrderOfPaymentAcroFormFiller.Fill(templateBytes, model);
+                return EDGE.Infrastructure.Printing.Services.AcroForm.OrderOfPaymentAcroFormFiller.Fill(
+                    templateBytes,
+                    model,
+                    logos?.AgencySeal.Bytes);
             }
             catch (Exception ex)
             {
@@ -456,12 +464,13 @@ public class FormPrintingService : IFormPrintingService
             }
         }
 
-        return new OrderOfPaymentReport(model).GeneratePdf();
+        return new OrderOfPaymentReport(model, logos).GeneratePdf();
     }
 
     public byte[] PrintStatementOfAccount(StatementOfAccountModel? model = null)
     {
         model ??= new StatementOfAccountModel();
+        var logos = _reportLogoProvider?.GetLogos();
 
         byte[]? templateBytes = null;
         if (_fillerService != null)
@@ -492,7 +501,10 @@ public class FormPrintingService : IFormPrintingService
         {
             try
             {
-                return EDGE.Infrastructure.Printing.Services.AcroForm.StatementOfAccountAcroFormFiller.Fill(templateBytes, model);
+                return EDGE.Infrastructure.Printing.Services.AcroForm.StatementOfAccountAcroFormFiller.Fill(
+                    templateBytes,
+                    model,
+                    logos);
             }
             catch (Exception ex)
             {
@@ -500,7 +512,7 @@ public class FormPrintingService : IFormPrintingService
             }
         }
 
-        return new StatementOfAccountReport(model).GeneratePdf();
+        return new StatementOfAccountReport(model, logos).GeneratePdf();
     }
 
     public byte[] PrintIssuedDocument(IssuedDocumentModel? model = null)
@@ -540,7 +552,7 @@ public class FormPrintingService : IFormPrintingService
             }
         }
 
-        return new IssuedDocumentReport(model).GeneratePdf();
+        return new IssuedDocumentReport(model, _reportLogoProvider?.GetLogos()).GeneratePdf();
     }
 
     public byte[] PrintIssuedDocuments(IReadOnlyList<IssuedDocumentModel> models)
@@ -655,7 +667,7 @@ public class FormPrintingService : IFormPrintingService
 
     public byte[] PrintStatutoryReport(StatutoryReportModel model)
     {
-        return new StatutoryReportDocument(model).GeneratePdf();
+        return new StatutoryReportDocument(model, _reportLogoProvider?.GetLogos()).GeneratePdf();
     }
 }
 

@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using EDGE.Application.Common.Interfaces;
 using EDGE.Infrastructure.Printing.Models;
 using QuestPDF.Fluent;
 using QuestPDF.Helpers;
@@ -18,10 +19,12 @@ namespace EDGE.Infrastructure.Printing.Reports;
 public class OfficialReceiptReport : IDocument
 {
     private readonly OfficialReceiptModel _model;
+    private readonly ReportLogoBundle? _logos;
 
-    public OfficialReceiptReport(OfficialReceiptModel? model = null)
+    public OfficialReceiptReport(OfficialReceiptModel? model = null, ReportLogoBundle? logos = null)
     {
         _model = model ?? new OfficialReceiptModel();
+        _logos = logos;
     }
 
     public DocumentMetadata GetMetadata() => DocumentMetadata.Default;
@@ -80,7 +83,7 @@ public class OfficialReceiptReport : IDocument
             // Left Header Block: Enlarged Logos & Agency Title (~68% width)
             row.RelativeItem(0.68f).Padding(3).Row(hRow =>
             {
-                hRow.ConstantItem(58).Height(58).Element(e => RenderLogo(e, _model.LeftLogoPath, "ph-seal.png", "REPUBLIC SEAL"));
+                hRow.ConstantItem(58).Height(58).Element(e => RenderLogo(e, _logos?.LeftSeal.Bytes, _model.LeftLogoPath, "ph-seal.png", "REPUBLIC SEAL"));
 
                 hRow.RelativeItem().Column(c =>
                 {
@@ -97,7 +100,7 @@ public class OfficialReceiptReport : IDocument
                         .FontSize(10.5f).FontFamily(Fonts.TimesNewRoman).Bold();
                 });
 
-                hRow.ConstantItem(58).Height(58).Element(e => RenderLogo(e, _model.RightLogoPath, "ntc-logo.png", "NTC SEAL"));
+                hRow.ConstantItem(58).Height(58).Element(e => RenderLogo(e, _logos?.AgencySeal.Bytes, _model.RightLogoPath, "ntc-Logo.png", "NTC SEAL"));
             });
 
             // Double Vertical Line Separator (||)
@@ -164,7 +167,7 @@ public class OfficialReceiptReport : IDocument
                 // Background Faint Translucent Watermark (ONLY in Landscape mode)
                 layers.Layer().AlignCenter().AlignMiddle().Element(wm =>
                 {
-                    RenderWatermarkEmblem(wm, _model.RightLogoPath, "ntc-logo.png");
+                    RenderWatermarkEmblem(wm, _logos?.AgencySeal.Bytes, _model.RightLogoPath, "ntc-Logo.png");
                 });
 
                 // Foreground Table Content
@@ -308,7 +311,7 @@ public class OfficialReceiptReport : IDocument
         container.Row(row =>
         {
             // Left Seal / Logo (Enlarged to 58pt)
-            row.ConstantItem(58).Height(58).Element(e => RenderLogo(e, _model.LeftLogoPath, "ph-seal.png", "REPUBLIC SEAL"));
+            row.ConstantItem(58).Height(58).Element(e => RenderLogo(e, _logos?.LeftSeal.Bytes, _model.LeftLogoPath, "ph-seal.png", "REPUBLIC SEAL"));
 
             // Center Header Titles
             row.RelativeItem().Column(c =>
@@ -327,7 +330,7 @@ public class OfficialReceiptReport : IDocument
             });
 
             // Right Seal / Logo (Enlarged to 58pt)
-            row.ConstantItem(58).Height(58).Element(e => RenderLogo(e, _model.RightLogoPath, "ntc-logo.png", "NTC SEAL"));
+            row.ConstantItem(58).Height(58).Element(e => RenderLogo(e, _logos?.AgencySeal.Bytes, _model.RightLogoPath, "ntc-Logo.png", "NTC SEAL"));
         });
     }
 
@@ -570,22 +573,16 @@ public class OfficialReceiptReport : IDocument
         });
     }
 
-    private void RenderWatermarkEmblem(IContainer container, string? customPath, string defaultFilename)
+    private void RenderWatermarkEmblem(IContainer container, byte[]? configuredBytes, string? customPath, string defaultFilename)
     {
-        string baseDir = AppDomain.CurrentDomain.BaseDirectory;
-        string defaultPath = Path.Combine(baseDir, "Printing", "Assets", "Logos", defaultFilename);
-
-        string targetPath = !string.IsNullOrWhiteSpace(customPath) && File.Exists(customPath)
-            ? customPath
-            : (File.Exists(defaultPath) ? defaultPath : string.Empty);
+        var originalBytes = ReportLogoRenderHelper.ResolveLogoBytes(configuredBytes, defaultFilename, customPath);
 
         // Watermark dimension: 185 x 185 pt with 12% alpha transparency
-        if (!string.IsNullOrEmpty(targetPath) && File.Exists(targetPath))
+        if (originalBytes != null && originalBytes.Length > 0)
         {
-            byte[] originalBytes = File.ReadAllBytes(targetPath);
             byte[] transparentBytes = ApplyTransparency(originalBytes, 0.12f); // 12% opacity / 88% transparent!
 
-            container.Width(185).Height(185).Image(transparentBytes).FitHeight();
+            container.Width(185).Height(185).AlignCenter().AlignMiddle().Image(transparentBytes).FitArea();
         }
         else
         {
@@ -632,29 +629,8 @@ public class OfficialReceiptReport : IDocument
         }
     }
 
-    private void RenderLogo(IContainer container, string? customPath, string defaultFilename, string placeholderLabel)
+    private static void RenderLogo(IContainer container, byte[]? configuredBytes, string? customPath, string defaultFilename, string placeholderLabel)
     {
-        string baseDir = AppDomain.CurrentDomain.BaseDirectory;
-        string defaultPath = Path.Combine(baseDir, "Printing", "Assets", "Logos", defaultFilename);
-
-        string targetPath = !string.IsNullOrWhiteSpace(customPath) && File.Exists(customPath)
-            ? customPath
-            : (File.Exists(defaultPath) ? defaultPath : string.Empty);
-
-        if (!string.IsNullOrEmpty(targetPath) && File.Exists(targetPath))
-        {
-            container.Image(targetPath).FitHeight();
-        }
-        else
-        {
-            container.Border(1).BorderColor(Colors.Grey.Medium)
-                .Background(Colors.Grey.Lighten4)
-                .AlignCenter().AlignMiddle()
-                .Padding(2)
-                .Text(placeholderLabel)
-                .FontSize(5.5f)
-                .Bold()
-                .FontColor(Colors.Grey.Darken1);
-        }
+        ReportLogoRenderHelper.RenderLogo(container, configuredBytes, defaultFilename, placeholderLabel, customPath);
     }
 }

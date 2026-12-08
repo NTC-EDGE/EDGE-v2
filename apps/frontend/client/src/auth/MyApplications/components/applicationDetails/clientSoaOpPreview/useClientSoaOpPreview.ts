@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Platform } from 'react-native';
-import { applicationService } from '@edge/api';
+import { applicationService, usePublicSystemConfig } from '@edge/api';
 import { Application } from '../../../data/applicationsData';
 import { ClientReportTab, PreviewViewFormat, OrTemplateOrientation } from './clientSoaOpPreviewTypes';
 import {
@@ -19,6 +19,7 @@ export function useClientSoaOpPreview(
   onRequestFeedback?: () => void
 ) {
   const meta = getPreviewApplicationMetadata(app);
+  const { config: publicSystemConfig } = usePublicSystemConfig();
 
   const resolveValidTab = (requestedTab: ClientReportTab): ClientReportTab => {
     if (meta.availableTabs.includes(requestedTab)) {
@@ -198,7 +199,14 @@ export function useClientSoaOpPreview(
       }
       return;
     }
-    void handlePrintDocument(app, activeTab, effectiveSelectedOr, orTemplate, effectiveSelectedApplicantId);
+    void handlePrintDocument(
+      app,
+      activeTab,
+      effectiveSelectedOr,
+      orTemplate,
+      effectiveSelectedApplicantId,
+      publicSystemConfig.reportLogos
+    );
   };
 
   const handleDownloadDoc = (targetDoc: ClientReportTab, targetOrNumber?: string) => {

@@ -1,5 +1,5 @@
 import { Platform, Linking } from 'react-native';
-import { applicationService, extractOrNumbers } from '@edge/api';
+import { applicationService, extractOrNumbers, ReportLogoConfig } from '@edge/api';
 import { toast } from '@edge/ui';
 import { Application, isApplicationPaymentSubmitted } from '../../../data/applicationsData';
 import {
@@ -240,7 +240,8 @@ export async function handlePrintDocument(
   activeTab: ClientReportTab,
   effectiveSelectedOr: string | null,
   orTemplate: OrTemplateOrientation = 'landscape',
-  applicantId?: string | null
+  applicantId?: string | null,
+  reportLogos?: ReportLogoConfig
 ): Promise<void> {
   if (typeof app.id === 'string' && app.id.trim().length > 0) {
     const cleanAppId = app.id.trim();
@@ -315,7 +316,8 @@ export async function handlePrintDocument(
       app.office,
       app.soa?.preparedByName || app.evaluatingOfficer,
       app.soa?.approvedByName || app.issuingOfficer,
-      effectiveSelectedOr !== null ? effectiveSelectedOr : undefined
+      effectiveSelectedOr !== null ? effectiveSelectedOr : undefined,
+      reportLogos
     );
     openPrintableDocumentWindow(html);
   } else if (activeTab === 'op') {
@@ -323,11 +325,12 @@ export async function handlePrintDocument(
       app,
       app.office,
       undefined,
-      effectiveSelectedOr !== null ? effectiveSelectedOr : undefined
+      effectiveSelectedOr !== null ? effectiveSelectedOr : undefined,
+      reportLogos
     );
     openPrintableDocumentWindow(html);
   } else if (activeTab === 'or') {
-    const html = generateOrPrintableHtml(app);
+    const html = generateOrPrintableHtml(app, reportLogos);
     openPrintableDocumentWindow(html);
   }
 }

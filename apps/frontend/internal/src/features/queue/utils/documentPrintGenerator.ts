@@ -1,5 +1,5 @@
 import { ApplicationData } from '../../../types/application';
-import { extractOrNumbers, formatOrDisplay } from '@edge/api';
+import { buildReportLogoConfig, extractOrNumbers, formatOrDisplay } from '@edge/api';
 import {
   DocumentPrintOptions,
   PAPER_DIMENSIONS,
@@ -183,6 +183,7 @@ export function generateStatutoryDocumentHtml(
   const signatoryName = safeStr(options.signatoryName || app.issuingOfficer || app.evaluatingOfficer, 'REGIONAL DIRECTOR');
   const signatoryTitle = safeStr(options.signatoryTitle, 'Regional Director / Authorized Signatory');
   const officeName = safeStr(app.office || app.assignedTo, 'National Telecommunications Commission - Regional Office');
+  const activeLogos = options.reportLogos ?? buildReportLogoConfig();
 
   const applicants = app.applicantsList && app.applicantsList.length > 0
     ? app.applicantsList
@@ -217,7 +218,14 @@ export function generateStatutoryDocumentHtml(
     return `
   <div class="page-sheet" style="${pageBreakStyle}">
     <div class="page-border">
-      <svg class="watermark" viewBox="0 0 100 100" fill="none" stroke="#1e3a8a" stroke-width="1.5">
+      <img
+        class="watermark"
+        src="${activeLogos.agencySealUrl}"
+        alt="Official NTC Seal Watermark"
+        style="object-fit: contain;"
+        onerror="this.style.display='none'; if (this.nextElementSibling) { this.nextElementSibling.style.display='block'; }"
+      />
+      <svg class="watermark" viewBox="0 0 100 100" fill="none" stroke="#1e3a8a" stroke-width="1.5" style="display: none;">
         <circle cx="50" cy="50" r="46" stroke-width="2" />
         <circle cx="50" cy="50" r="41" stroke-dasharray="2,2" />
         <polygon points="50,15 61,38 85,38 66,54 73,78 50,63 27,78 34,54 15,38 39,38" fill="none" stroke-width="1.2" />

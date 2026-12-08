@@ -1,4 +1,4 @@
-import { OfficialReceiptDto } from '@edge/api';
+import { buildReportLogoConfig, OfficialReceiptDto, ReportLogoConfig } from '@edge/api';
 import {
   PaperSize,
   PrintOutputMode,
@@ -21,6 +21,7 @@ export interface OfficialReceiptPrintOptions {
   collectingOfficerName?: string;
   collectingOfficerTitle?: string;
   agencyOffice?: string;
+  reportLogos?: ReportLogoConfig;
 }
 
 export const OFFICIAL_RECEIPT_PORTRAIT_DIMENSIONS = {
@@ -168,6 +169,7 @@ function generateOfficialReceiptPlainPaperHtml(
     </tr>
   `).join('');
 
+  const activeLogos = options.reportLogos ?? buildReportLogoConfig();
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -327,10 +329,22 @@ function generateOfficialReceiptPlainPaperHtml(
   <div class="sheet-border">
     ${isCancelled ? '<div class="watermark">CANCELLED / VOID</div>' : ''}
     <div>
-      <div class="republic-title">Republic of the Philippines</div>
-      <div class="agency-title">NATIONAL TELECOMMUNICATIONS COMMISSION</div>
-      <div class="form-title">OFFICIAL RECEIPT</div>
-      <div class="form-code">Accountable Form No. 51 (Revised 2006)</div>
+      <table class="header-table">
+        <tr>
+          <td style="width: 44px; text-align: center; vertical-align: middle;">
+            <img src="${activeLogos.leftSealUrl}" alt="Government Seal" style="width: 40px; height: 40px; object-fit: contain;" onerror="this.style.display='none'" />
+          </td>
+          <td style="text-align: center; vertical-align: middle;">
+            <div class="republic-title">Republic of the Philippines</div>
+            <div class="agency-title">NATIONAL TELECOMMUNICATIONS COMMISSION</div>
+            <div class="form-title">OFFICIAL RECEIPT</div>
+            <div class="form-code">Accountable Form No. 51 (Revised 2006)</div>
+          </td>
+          <td style="width: 44px; text-align: center; vertical-align: middle;">
+            <img src="${activeLogos.agencySealUrl}" alt="NTC Official Seal" style="width: 40px; height: 40px; object-fit: contain;" onerror="this.style.display='none'" />
+          </td>
+        </tr>
+      </table>
 
       <div class="meta-bar">
         <div><strong>DATE:</strong> ${dateStr}</div>
@@ -432,6 +446,7 @@ function generateOfficialReceiptOverlayHtml(
     `;
   }).join('\n');
 
+  const activeLogos = options.reportLogos ?? buildReportLogoConfig();
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -554,6 +569,7 @@ function generateOfficialReceiptAlignmentTestHtml(
     </div>
   `).join('\n');
 
+  const activeLogos = options.reportLogos ?? buildReportLogoConfig();
   return `<!DOCTYPE html>
 <html lang="en">
 <head>

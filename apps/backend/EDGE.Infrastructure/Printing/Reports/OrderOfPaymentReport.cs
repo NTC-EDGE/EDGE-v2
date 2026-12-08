@@ -1,4 +1,5 @@
 using System;
+using EDGE.Application.Common.Interfaces;
 using EDGE.Infrastructure.Printing.Models;
 using EDGE.Infrastructure.Printing.Services.AcroForm;
 using QuestPDF.Fluent;
@@ -16,10 +17,12 @@ namespace EDGE.Infrastructure.Printing.Reports;
 public class OrderOfPaymentReport : IDocument
 {
     private readonly OrderOfPaymentModel _model;
+    private readonly ReportLogoBundle? _logos;
 
-    public OrderOfPaymentReport(OrderOfPaymentModel? model = null)
+    public OrderOfPaymentReport(OrderOfPaymentModel? model = null, ReportLogoBundle? logos = null)
     {
         _model = model ?? new OrderOfPaymentModel();
+        _logos = logos;
     }
 
     public DocumentMetadata GetMetadata() => DocumentMetadata.Default;
@@ -55,7 +58,9 @@ public class OrderOfPaymentReport : IDocument
             // 1. Header (NTC Seal, Agency, Serial No, Date)
             col.Item().Row(row =>
             {
-                var sealBytes = OrderOfPaymentAcroFormFiller.LoadNtcSealBytes();
+                var sealBytes = (_logos?.AgencySeal.Bytes is { Length: > 0 } configuredSeal)
+                    ? configuredSeal
+                    : OrderOfPaymentAcroFormFiller.LoadNtcSealBytes();
 
                 row.RelativeItem(0.68f).Column(c =>
                 {

@@ -1,5 +1,10 @@
 import { ApplicationData } from '../../../types/application';
-import { extractOrNumbers, formatOrDisplay } from '@edge/api';
+import {
+  buildReportLogoConfig,
+  extractOrNumbers,
+  formatOrDisplay,
+  ReportLogoConfig,
+} from '@edge/api';
 
 function safeString(val: unknown, fallback = 'N/A'): string {
   if (val === null || val === undefined) return fallback;
@@ -184,13 +189,19 @@ export function getPopulatedSoaRows(app: ApplicationData): { rows: (OfficialSoaF
 
 export function generateSoaPrintableHtml(
   app: ApplicationData,
-  optionsOrTenantName?: { outputMode?: 'plain_paper' | 'accountable_form'; monthOf?: string; tenantName?: string } | string,
+  optionsOrTenantName?: {
+    outputMode?: 'plain_paper' | 'accountable_form';
+    monthOf?: string;
+    tenantName?: string;
+    reportLogos?: ReportLogoConfig;
+  } | string,
   preparerName?: string,
   approverName?: string
 ): string {
   const isOptionsObj = typeof optionsOrTenantName === 'object' && optionsOrTenantName !== null;
   const outputMode = isOptionsObj ? optionsOrTenantName.outputMode ?? 'plain_paper' : 'plain_paper';
   const isOverlay = outputMode === 'accountable_form';
+  const activeLogos = (isOptionsObj && optionsOrTenantName.reportLogos) ? optionsOrTenantName.reportLogos : buildReportLogoConfig();
 
   const dateObj = app.createdAt ? new Date(app.createdAt) : new Date();
   const currentMonthYear = isOptionsObj && optionsOrTenantName.monthOf
@@ -674,14 +685,19 @@ export function generateSoaPrintableHtml(
     <table class="header-table">
       <tr>
         <td class="logo-cell">
-          <!-- Republic of the Philippines Seal Vector -->
-          <svg width="56" height="56" viewBox="0 0 100 100">
+          <img
+            src="${activeLogos.leftSealUrl}"
+            alt="Government Seal"
+            style="width: 56px; height: 56px; object-fit: contain; display: block; margin: 0 auto;"
+            onerror="this.style.display='none'; if (this.nextElementSibling) { this.nextElementSibling.style.display='inline-block'; }"
+          />
+          <!-- Fallback Republic of the Philippines Seal Vector -->
+          <svg width="56" height="56" viewBox="0 0 100 100" style="display: none;">
             <circle cx="50" cy="50" r="48" fill="#FCD116" stroke="#B45309" stroke-width="1.5"/>
             <circle cx="50" cy="50" r="44" fill="#FFFFFF"/>
             <path d="M 50 10 A 40 40 0 0 1 50 90 Z" fill="#CE1126"/>
             <path d="M 50 10 A 40 40 0 0 0 50 90 Z" fill="#0038A8"/>
             <circle cx="50" cy="50" r="24" fill="#FCD116"/>
-            <!-- Sun Rays & Stars -->
             <polygon points="50,28 53,42 67,42 56,50 60,64 50,56 40,64 44,50 33,42 47,42" fill="#FFFFFF"/>
           </svg>
         </td>
@@ -692,17 +708,21 @@ export function generateSoaPrintableHtml(
           <div class="office-title">${officeName}</div>
         </td>
         <td class="logo-cell">
-          <!-- NTC Official Full Color Emblem Vector -->
-          <svg width="56" height="56" viewBox="0 0 100 100">
+          <img
+            src="${activeLogos.agencySealUrl}"
+            alt="NTC Official Seal"
+            style="width: 56px; height: 56px; object-fit: contain; display: block; margin: 0 auto;"
+            onerror="this.style.display='none'; if (this.nextElementSibling) { this.nextElementSibling.style.display='inline-block'; }"
+          />
+          <!-- Fallback NTC Official Full Color Emblem Vector -->
+          <svg width="56" height="56" viewBox="0 0 100 100" style="display: none;">
             <circle cx="50" cy="50" r="48" fill="#0F172A" stroke="#2563EB" stroke-width="1.5"/>
             <circle cx="50" cy="50" r="43" fill="#FFFFFF"/>
-            <!-- Radio Mast radiating waves -->
             <path d="M 30 75 L 50 22 L 70 75 Z" fill="none" stroke="#2563EB" stroke-width="3"/>
             <circle cx="50" cy="22" r="5" fill="#DC2626"/>
             <path d="M 35 45 A 20 20 0 0 1 65 45" fill="none" stroke="#D97706" stroke-width="2.5" stroke-dasharray="3,2"/>
             <path d="M 27 38 A 30 30 0 0 1 73 38" fill="none" stroke="#2563EB" stroke-width="2.5" stroke-dasharray="4,2"/>
             <path d="M 20 30 A 40 40 0 0 1 80 30" fill="none" stroke="#059669" stroke-width="2.5" stroke-dasharray="4,3"/>
-            <!-- Philippine Stars at base -->
             <polygon points="50,68 52,73 57,73 53,76 55,81 50,78 45,81 47,76 43,73 48,73" fill="#FCD116"/>
           </svg>
         </td>
@@ -880,8 +900,10 @@ export function generateSoaPrintableHtml(
 export function generateOpPrintableHtml(
   app: ApplicationData,
   tenantName?: string,
-  cashierName?: string
+  cashierName?: string,
+  reportLogos?: ReportLogoConfig
 ): string {
+  const activeLogos = reportLogos ?? buildReportLogoConfig();
   const currentDate = new Date().toLocaleDateString('en-US', {
     month: 'long',
     day: 'numeric',
@@ -918,10 +940,20 @@ export function generateOpPrintableHtml(
       <table class="voucher-top-table">
         <tr>
           <td style="width: 65%; vertical-align: top;">
-            <div class="rep-title">Republic of the Philippines</div>
-            <div class="ntc-title">NATIONAL TELECOMMUNICATIONS COMMISSION</div>
-            ${officeName && officeName !== 'National Telecommunications Commission' ? `<div class="ro-title">${officeName}</div>` : ''}
-            <div class="fund-title">General Fund</div>
+            <div style="display: flex; align-items: center; gap: 8px;">
+              <img
+                src="${activeLogos.agencySealUrl}"
+                alt="NTC Official Seal"
+                style="width: 34px; height: 34px; object-fit: contain; flex-shrink: 0;"
+                onerror="this.style.display='none'"
+              />
+              <div>
+                <div class="rep-title">Republic of the Philippines</div>
+                <div class="ntc-title">NATIONAL TELECOMMUNICATIONS COMMISSION</div>
+                ${officeName && officeName !== 'National Telecommunications Commission' ? `<div class="ro-title">${officeName}</div>` : ''}
+                <div class="fund-title">General Fund</div>
+              </div>
+            </div>
           </td>
           <td style="width: 35%; vertical-align: top; text-align: right;">
             <div class="serial-row">

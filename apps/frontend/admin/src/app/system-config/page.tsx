@@ -26,10 +26,12 @@ import {
   Server,
   Clock,
   FileCheck,
+  Image as ImageIcon,
 } from "lucide-react";
 import { ToastNotification, ToastMessage, getErrorMessage } from "@/components/ui/toast-notification";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
 import { isForbiddenError, PageForbiddenState } from "@/components/PageForbiddenState";
+import { ReportLogoBrandingSection } from "@/components/system-config/ReportLogoBrandingSection";
 
 const CATEGORY_KEYS: Record<string, string[]> = {
   General: ["SYSTEM_NAME", "SUPPORT_EMAIL"],
@@ -48,6 +50,7 @@ const CATEGORY_KEYS: Record<string, string[]> = {
     "INTERNAL_PORTAL_BASE_URL",
   ],
   Upload: ["MAX_UPLOAD_SIZE_MB", "ALLOWED_FILE_TYPES"],
+  ReportBranding: ["REPORT_LOGO_APPLY_TO_EMAILS"],
   Maintenance: ["MAINTENANCE_MODE", "CLIENT_MAINTENANCE_MODE", "INTERNAL_MAINTENANCE_MODE"],
 };
 
@@ -83,6 +86,7 @@ const DEFAULT_CONFIG_VALUES: Record<string, string> = {
   MAX_FAILED_LOGINS: "5",
   "Renewal:DaysBeforeExpiration": "60,30,15,1,0",
   "Renewal:DefaultValidityYears": "1",
+  REPORT_LOGO_APPLY_TO_EMAILS: "true",
 };
 
 const CONFIG_LABELS: Record<string, string> = {
@@ -107,6 +111,7 @@ const CONFIG_LABELS: Record<string, string> = {
   MAINTENANCE_MODE: "Global Maintenance Mode (All Portals)",
   CLIENT_MAINTENANCE_MODE: "Client Portal Maintenance Mode",
   INTERNAL_MAINTENANCE_MODE: "Internal Officer Portal Maintenance Mode",
+  REPORT_LOGO_APPLY_TO_EMAILS: "Apply NTC Agency Logo to Outbound Emails",
 };
 
 const CONFIG_DESCRIPTIONS: Record<string, string> = {
@@ -131,6 +136,7 @@ const CONFIG_DESCRIPTIONS: Record<string, string> = {
   MAINTENANCE_MODE: "Global Master Switch: When active, both the Client Portal and Internal Officer Portal are locked in Maintenance Mode and all user account interactions are disabled.",
   CLIENT_MAINTENANCE_MODE: "Client Portal Only: When active, locks the Client Portal and disables external applicant account interactions while allowing Internal Officers to continue working.",
   INTERNAL_MAINTENANCE_MODE: "Internal Officer Portal Only: When active, locks the Internal Officer Portal and disables staff evaluations, accounting, and cashier actions while keeping the Client Portal open.",
+  REPORT_LOGO_APPLY_TO_EMAILS: "When enabled, outbound SMTP notification emails embed the configured NTC Official Agency Seal.",
 };
 
 interface ConfigSliderSwitchProps {
@@ -466,6 +472,7 @@ export default function SystemConfigPage() {
 
   const tabs = [
     { id: "General", label: "General Settings", icon: Settings },
+    { id: "ReportBranding", label: "Report Branding", icon: ImageIcon },
     { id: "Renewal", label: "License & Renewal", icon: RefreshCw },
     { id: "Security", label: "Security & Policies", icon: Shield },
     { id: "Email", label: "Email / SMTP", icon: Mail },
@@ -1370,6 +1377,21 @@ export default function SystemConfigPage() {
                 />
               </div>
             </div>
+          )}
+
+          {/* ── REPORT BRANDING & LOGOS TAB ─────────────────────────────────── */}
+          {activeTab === "ReportBranding" && (
+            <ReportLogoBrandingSection
+              applyToEmails={(configsState["REPORT_LOGO_APPLY_TO_EMAILS"] ?? "true") === "true"}
+              isApplyToEmailsDirty={isKeyDirty("REPORT_LOGO_APPLY_TO_EMAILS")}
+              onToggleApplyToEmails={(next) =>
+                handleChange("REPORT_LOGO_APPLY_TO_EMAILS", next ? "true" : "false")
+              }
+              onNotify={(nextToast) => setToast(nextToast)}
+              onLogoMutated={() => {
+                void mutate();
+              }}
+            />
           )}
         </div>
       )}

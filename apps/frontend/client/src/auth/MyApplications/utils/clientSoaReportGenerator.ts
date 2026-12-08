@@ -1,5 +1,10 @@
 import { Application, SoaLineItem } from '../data/applicationsData';
-import { extractOrNumbers, formatOrDisplay } from '@edge/api';
+import {
+  buildReportLogoConfig,
+  extractOrNumbers,
+  formatOrDisplay,
+  ReportLogoConfig,
+} from '@edge/api';
 
 function safeString(val: unknown, fallback = 'N/A'): string {
   if (val === null || val === undefined) return fallback;
@@ -130,8 +135,10 @@ export function generateSoaPrintableHtml(
   tenantName?: string,
   preparerName?: string,
   approverName?: string,
-  orNumber?: string
+  orNumber?: string,
+  reportLogos?: ReportLogoConfig
 ): string {
+  const activeLogos = reportLogos ?? buildReportLogoConfig();
   const currentDate = new Date().toLocaleDateString('en-US', {
     month: 'long',
     day: 'numeric',
@@ -296,10 +303,16 @@ export function generateSoaPrintableHtml(
 
   <table class="header-table">
     <tr>
+      <td style="width: 64px; text-align: center; vertical-align: middle;">
+        <img src="${activeLogos.leftSealUrl}" alt="Government Seal" style="width: 54px; height: 54px; object-fit: contain;" onerror="this.style.display='none'" />
+      </td>
       <td class="header-text">
         <div class="republic-title">Republic of the Philippines</div>
         <div class="agency-title">NATIONAL TELECOMMUNICATIONS COMMISSION</div>
         <div class="office-title">${officeName}</div>
+      </td>
+      <td style="width: 64px; text-align: center; vertical-align: middle;">
+        <img src="${activeLogos.agencySealUrl}" alt="NTC Official Seal" style="width: 54px; height: 54px; object-fit: contain;" onerror="this.style.display='none'" />
       </td>
     </tr>
   </table>
@@ -463,8 +476,10 @@ export function generateOpPrintableHtml(
   app: Application,
   tenantName?: string,
   cashierName?: string,
-  overrideOrNumber?: string
+  overrideOrNumber?: string,
+  reportLogos?: ReportLogoConfig
 ): string {
+  const activeLogos = reportLogos ?? buildReportLogoConfig();
   const currentDate = new Date().toLocaleDateString('en-US', {
     month: 'long',
     day: 'numeric',
@@ -575,10 +590,16 @@ export function generateOpPrintableHtml(
 
   <table class="header-table">
     <tr>
+      <td style="width: 64px; text-align: center; vertical-align: middle;">
+        <img src="${activeLogos.leftSealUrl}" alt="Government Seal" style="width: 54px; height: 54px; object-fit: contain;" onerror="this.style.display='none'" />
+      </td>
       <td class="header-text">
         <div class="republic-title">Republic of the Philippines</div>
         <div class="agency-title">NATIONAL TELECOMMUNICATIONS COMMISSION</div>
         <div class="office-title">${officeName}</div>
+      </td>
+      <td style="width: 64px; text-align: center; vertical-align: middle;">
+        <img src="${activeLogos.agencySealUrl}" alt="NTC Official Seal" style="width: 54px; height: 54px; object-fit: contain;" onerror="this.style.display='none'" />
       </td>
     </tr>
   </table>
@@ -679,7 +700,11 @@ export function generateOpPrintableHtml(
   `;
 }
 
-export function generateOrPrintableHtml(app: Application): string {
+export function generateOrPrintableHtml(
+  app: Application,
+  reportLogos?: ReportLogoConfig
+): string {
+  const activeLogos = reportLogos ?? buildReportLogoConfig();
   const applicantName = getEffectiveApplicantName(app);
   const refNum = safeString(app.referenceNumber, app.id ? app.id.slice(0, 8).toUpperCase() : 'NTC-REF');
   const orNumber = safeString(app.officialReceiptNumber || app.op?.officialReceiptNumber, `OR-${refNum}`);
@@ -874,10 +899,22 @@ export function generateOrPrintableHtml(app: Application): string {
 <body>
   <div class="sheet-border">
     <div>
-      <div class="republic-title">Republic of the Philippines</div>
-      <div class="agency-title">NATIONAL TELECOMMUNICATIONS COMMISSION</div>
-      <div class="form-title">OFFICIAL RECEIPT</div>
-      <div class="form-code">Accountable Form No. 51 (Revised 2006)</div>
+      <table class="header-table">
+        <tr>
+          <td style="width: 44px; text-align: center; vertical-align: middle;">
+            <img src="${activeLogos.leftSealUrl}" alt="Government Seal" style="width: 40px; height: 40px; object-fit: contain;" onerror="this.style.display='none'" />
+          </td>
+          <td style="text-align: center; vertical-align: middle;">
+            <div class="republic-title">Republic of the Philippines</div>
+            <div class="agency-title">NATIONAL TELECOMMUNICATIONS COMMISSION</div>
+            <div class="form-title">OFFICIAL RECEIPT</div>
+            <div class="form-code">Accountable Form No. 51 (Revised 2006)</div>
+          </td>
+          <td style="width: 44px; text-align: center; vertical-align: middle;">
+            <img src="${activeLogos.agencySealUrl}" alt="NTC Official Seal" style="width: 40px; height: 40px; object-fit: contain;" onerror="this.style.display='none'" />
+          </td>
+        </tr>
+      </table>
 
       <div class="meta-bar">
         <div><strong>DATE:</strong> ${formattedDate}</div>

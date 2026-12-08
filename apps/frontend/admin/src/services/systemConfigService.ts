@@ -1,4 +1,9 @@
 import { useApi } from './api';
+import type {
+  ReportLogoMetadataDto,
+  ReportLogosConfigurationDto,
+  ReportLogoSlot,
+} from '@edge/api';
 
 export interface SystemConfig {
   id: string;
@@ -28,7 +33,7 @@ export interface UpdateSystemConfigRequest {
 }
 
 export function useSystemConfigService() {
-  const { useQuery, put } = useApi();
+  const { useQuery, post, put, del } = useApi();
 
   const useSystemConfigs = (pageNumber = 1, pageSize = 50, searchTerm?: string, category?: string) => {
     const params = new URLSearchParams();
@@ -47,8 +52,31 @@ export function useSystemConfigService() {
     return put<SystemConfig, UpdateSystemConfigRequest>('/api/v2/system-config', request);
   };
 
+  const useReportLogosConfiguration = () => {
+    return useQuery<ReportLogosConfigurationDto>('/api/v2/system-config/report-logos');
+  };
+
+  const uploadReportLogo = async (
+    slot: ReportLogoSlot,
+    file: File
+  ): Promise<ReportLogoMetadataDto> => {
+    const formData = new FormData();
+    formData.append('file', file, file.name);
+    return post<ReportLogoMetadataDto, FormData>(
+      `/api/v2/system-config/report-logos/${slot}`,
+      formData
+    );
+  };
+
+  const resetReportLogo = async (slot: ReportLogoSlot): Promise<ReportLogoMetadataDto> => {
+    return del<ReportLogoMetadataDto>(`/api/v2/system-config/report-logos/${slot}`);
+  };
+
   return {
     useSystemConfigs,
     updateSystemConfig,
+    useReportLogosConfiguration,
+    uploadReportLogo,
+    resetReportLogo,
   };
 }

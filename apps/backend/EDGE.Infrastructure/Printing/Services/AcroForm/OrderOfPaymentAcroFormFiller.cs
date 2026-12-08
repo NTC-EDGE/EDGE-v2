@@ -20,7 +20,7 @@ namespace EDGE.Infrastructure.Printing.Services.AcroForm;
 public static class OrderOfPaymentAcroFormFiller
 {
 
-    public static byte[] Fill(byte[] templateBytes, OrderOfPaymentModel model)
+    public static byte[] Fill(byte[] templateBytes, OrderOfPaymentModel model, byte[]? agencySealBytes = null)
     {
         if (templateBytes == null || templateBytes.Length == 0)
         {
@@ -103,7 +103,7 @@ public static class OrderOfPaymentAcroFormFiller
                 form.FlattenFields();
 
                 // Stamp the official NTC Seal onto both Upper and Lower 2-up voucher headers
-                StampNtcSeals(pdfDoc);
+                StampNtcSeals(pdfDoc, agencySealBytes);
 
                 // Stamp Collecting Officer / Accountant e-signature cleanly above the printed name on both copies if available
                 var officerSigBytes = model.CollectingOfficerSignatureBytes
@@ -136,12 +136,14 @@ public static class OrderOfPaymentAcroFormFiller
         return outStream.ToArray();
     }
 
-    private static void StampNtcSeals(PdfDocument pdfDoc)
+    private static void StampNtcSeals(PdfDocument pdfDoc, byte[]? customAgencySealBytes = null)
     {
         try
         {
             if (pdfDoc.GetNumberOfPages() < 1) return;
-            var sealBytes = LoadNtcSealBytes();
+            var sealBytes = (customAgencySealBytes != null && customAgencySealBytes.Length > 0)
+                ? customAgencySealBytes
+                : LoadNtcSealBytes();
             if (sealBytes == null || sealBytes.Length == 0) return;
 
             var page = pdfDoc.GetPage(1);

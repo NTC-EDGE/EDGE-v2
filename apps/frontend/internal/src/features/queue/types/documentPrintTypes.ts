@@ -1,3 +1,5 @@
+import type { ReportLogoConfig } from '@edge/api';
+
 export type PaperSize = 'letter' | 'a4' | 'legal' | 'folio' | 'custom';
 
 export type PrintOutputMode = 'plain_paper' | 'accountable_form' | 'alignment_test';
@@ -99,6 +101,7 @@ export interface DocumentPrintOptions {
   applicantPhotoUrl?: string;
   applicantPhotosById?: Record<string, string>;
   qrCodeValue?: string;
+  reportLogos?: ReportLogoConfig;
 }
 
 export interface AccountableFormFieldCoordinate {

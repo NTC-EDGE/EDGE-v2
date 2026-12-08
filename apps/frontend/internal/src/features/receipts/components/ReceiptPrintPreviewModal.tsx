@@ -10,7 +10,7 @@ import {
   TextInput,
 } from 'react-native';
 import { Icon as Lucide, useTheme } from '@edge/ui';
-import { OfficialReceiptDto, receiptService } from '@edge/api';
+import { OfficialReceiptDto, receiptService, usePublicSystemConfig } from '@edge/api';
 import {
   PrintOutputMode,
   getActivePrinterProfileId,
@@ -37,6 +37,7 @@ export function ReceiptPrintPreviewModal({
   userId = null,
 }: ReceiptPrintPreviewModalProps) {
   const { colors } = useTheme();
+  const { config: publicSystemConfig } = usePublicSystemConfig();
 
   const [viewFormat, setViewFormat] = useState<'pdf' | 'physical'>('pdf');
   const [outputMode, setOutputMode] = useState<PrintOutputMode>('plain_paper');
@@ -204,6 +205,7 @@ export function ReceiptPrintPreviewModal({
       },
       collectingOfficerName: receipt.issuedByUserName ?? undefined,
       agencyOffice: 'National Telecommunications Commission',
+      reportLogos: publicSystemConfig.reportLogos,
     };
 
     const html = generateOfficialReceiptPrintHtml(receipt, printOptions);

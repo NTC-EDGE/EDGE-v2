@@ -3,7 +3,30 @@ import {
   StatutoryReportFormatId,
   StatutoryReportMetadata,
 } from '../types/statutoryReports';
-import { ApplicationSummaryDto, TenantTransactionDto, FeedbackDto } from '@edge/api';
+import {
+  ApplicationSummaryDto,
+  buildReportLogoConfig,
+  FeedbackDto,
+  ReportLogoConfig,
+  TenantTransactionDto,
+} from '@edge/api';
+
+function renderReportSealBannerHtml(logos: ReportLogoConfig, centerContentHtml: string): string {
+  return `
+  <table style="width: 100%; border-collapse: collapse; margin-bottom: 10px;">
+    <tr>
+      <td style="width: 64px; text-align: center; vertical-align: middle;">
+        <img src="${logos.leftSealUrl}" alt="Government Seal" style="width: 54px; height: 54px; object-fit: contain;" onerror="this.style.display='none'" />
+      </td>
+      <td style="text-align: center; vertical-align: middle; padding: 0 10px;">
+        ${centerContentHtml}
+      </td>
+      <td style="width: 64px; text-align: center; vertical-align: middle;">
+        <img src="${logos.agencySealUrl}" alt="NTC Official Seal" style="width: 54px; height: 54px; object-fit: contain;" onerror="this.style.display='none'" />
+      </td>
+    </tr>
+  </table>`;
+}
 
 export const STATUTORY_REPORTS_LIST: StatutoryReportMetadata[] = [
   // Rows 12-22 Drive Reports
@@ -307,6 +330,7 @@ export interface StatutoryReportGeneratorOptions {
   scheduleFilter?: string;
   fieldOfficeFilter?: string;
   format?: StatutoryReportFormatId;
+  reportLogos?: ReportLogoConfig;
 }
 
 export interface UacsBreakdown {
@@ -1321,8 +1345,10 @@ function renderMisOpsHtml(
   applications: ApplicationSummaryDto[],
   transactions: TenantTransactionDto[],
   feedback: FeedbackDto[],
-  userName?: string | null
+  userName?: string | null,
+  reportLogos?: ReportLogoConfig
 ): string {
+  const activeLogos = reportLogos ?? buildReportLogoConfig();
   const currentDateStr = new Date().toLocaleDateString('en-US', {
     month: 'long',
     day: 'numeric',
@@ -1456,11 +1482,14 @@ function renderMisOpsHtml(
 </head>
 <body>
   <div class="header-banner">
-    <div class="rep-title">Republic of the Philippines &bull; Office of the President</div>
+    ${renderReportSealBannerHtml(
+      activeLogos,
+      `<div class="rep-title">Republic of the Philippines &bull; Office of the President</div>
     <div class="agency-title">NATIONAL TELECOMMUNICATIONS COMMISSION</div>
     <div class="region-title">${tenantName}</div>
     <div class="doc-title">MANAGEMENT INFORMATION SYSTEM (MIS) OPERATIONS ACCOMPLISHMENT REPORT</div>
-    <div class="period-title">Reporting Coverage: ${period} &bull; Generated: ${currentDateStr}</div>
+    <div class="period-title">Reporting Coverage: ${period} &bull; Generated: ${currentDateStr}</div>`
+    )}
   </div>
 
   <table class="meta-box">
@@ -1732,8 +1761,10 @@ function renderAppendix26Html(
 function renderDstRemittanceHtml(
   tenantName: string,
   period: string,
-  transactions: TenantTransactionDto[]
+  transactions: TenantTransactionDto[],
+  reportLogos?: ReportLogoConfig
 ): string {
+  const activeLogos = reportLogos ?? buildReportLogoConfig();
   const dateMap = new Map<string, TenantTransactionDto[]>();
   for (const tx of transactions) {
     const d = (tx.date ?? '').slice(0, 10);
@@ -1785,12 +1816,15 @@ function renderDstRemittanceHtml(
 </head>
 <body>
   <div class="header">
-    <div style="font-size: 10px; text-transform: uppercase;">Republic of the Philippines • Office of the President</div>
+    ${renderReportSealBannerHtml(
+      activeLogos,
+      `<div style="font-size: 10px; text-transform: uppercase;">Republic of the Philippines • Office of the President</div>
     <div style="font-size: 14px; font-weight: bold;">NATIONAL TELECOMMUNICATIONS COMMISSION</div>
     <div style="font-size: 12px; font-weight: bold; color: #2563eb;">${tenantName}</div>
     <div style="font-size: 11px; margin-top: 4px;">For the Period: <strong>${period}</strong></div>
     <div class="title">MONTHLY REPORT OF DOCUMENTARY STAMP TAX COLLECTION AND REMITTANCE</div>
-    <div style="font-size: 10px; color: #64748b;">(Pursuant to NIRC Sec. 173-201 & TRAIN Law RA 10963 • BIR Form 2000-OT Attachment)</div>
+    <div style="font-size: 10px; color: #64748b;">(Pursuant to NIRC Sec. 173-201 & TRAIN Law RA 10963 • BIR Form 2000-OT Attachment)</div>`
+    )}
   </div>
 
   <table class="grid">
@@ -1841,8 +1875,10 @@ function renderDstRemittanceHtml(
 function renderBtrIncomeHtml(
   tenantName: string,
   period: string,
-  transactions: TenantTransactionDto[]
+  transactions: TenantTransactionDto[],
+  reportLogos?: ReportLogoConfig
 ): string {
+  const activeLogos = reportLogos ?? buildReportLogoConfig();
   const accounts = [
     { title: 'Permit Fees', code: '4-02-01-010' },
     { title: 'Registration Fees', code: '4-02-01-020' },
@@ -1912,11 +1948,14 @@ function renderBtrIncomeHtml(
 </head>
 <body>
   <div class="header">
-    <div style="font-size: 10px;">Office of the President</div>
+    ${renderReportSealBannerHtml(
+      activeLogos,
+      `<div style="font-size: 10px;">Office of the President</div>
     <div style="font-size: 13px; font-weight: bold;">NATIONAL TELECOMMUNICATIONS COMMISSION</div>
     <div style="font-size: 11px; font-weight: bold; color: #2563eb;">${tenantName}</div>
     <div style="font-size: 12px; font-weight: bold; margin-top: 4px;">MONTHLY REPORT OF INCOME COLLECTED AND INCOME DEPOSITED WITH THE BUREAU OF THE TREASURY</div>
-    <div style="font-size: 11px;">FOR THE MONTH OF <u>${period}</u></div>
+    <div style="font-size: 11px;">FOR THE MONTH OF <u>${period}</u></div>`
+    )}
   </div>
 
   <table class="grid">
@@ -2112,8 +2151,10 @@ function renderApplicationSummaryHtml(
 function renderExamMasterlistHtml(
   tenantName: string,
   period: string,
-  applications: ApplicationSummaryDto[]
+  applications: ApplicationSummaryDto[],
+  reportLogos?: ReportLogoConfig
 ): string {
+  const activeLogos = reportLogos ?? buildReportLogoConfig();
   const examApps = applications.filter((a) => {
     const cat = `${a.serviceCategory ?? ''} ${a.serviceName ?? ''} ${a.serviceVariantName ?? ''}`.toLowerCase();
     return cat.includes('exam') || cat.includes('operator') || cat.includes('roce') || cat.includes('amateur') || cat.includes('rroc');
@@ -2168,11 +2209,14 @@ function renderExamMasterlistHtml(
 </head>
 <body>
   <div class="header">
-    <div style="font-size: 10px;">Republic of the Philippines • Office of the President</div>
+    ${renderReportSealBannerHtml(
+      activeLogos,
+      `<div style="font-size: 10px;">Republic of the Philippines • Office of the President</div>
     <div style="font-size: 13px; font-weight: bold;">NATIONAL TELECOMMUNICATIONS COMMISSION</div>
     <div style="font-size: 11px; font-weight: bold; color: #2563eb;">${tenantName}</div>
     <div style="font-size: 12px; font-weight: bold; margin-top: 6px;">MASTERLIST FOR COMMERCIAL AND NON-COMMERCIAL RADIO OPERATOR EXAMINATION</div>
-    <div style="font-size: 11px;">Examination Schedule: <strong>${period}</strong></div>
+    <div style="font-size: 11px;">Examination Schedule: <strong>${period}</strong></div>`
+    )}
   </div>
 
   <div class="room-header">
@@ -2364,20 +2408,22 @@ export function generateStatutoryPrintableHtml(
   );
   const paidTransactions = getPaidTransactions(transactions, scopedApplications);
 
+  const activeLogos = dateRange?.reportLogos ?? buildReportLogoConfig();
+
   // Route to the exact dedicated government layout corresponding to the report
   switch (reportMetadata.code) {
     case 'NTC-MIS-OPS':
-      return renderMisOpsHtml(reportMetadata, effectiveTenantName, effectivePeriod, scopedApplications, paidTransactions, feedback, userName);
+      return renderMisOpsHtml(reportMetadata, effectiveTenantName, effectivePeriod, scopedApplications, paidTransactions, feedback, userName, activeLogos);
 
     case 'NTC-COA-APP26-M':
     case 'NTC-COA-APP26-D':
       return renderAppendix26Html(reportMetadata, effectiveTenantName, effectivePeriod, paidTransactions, userName);
 
     case 'NTC-BIR-DST-01':
-      return renderDstRemittanceHtml(effectiveTenantName, effectivePeriod, paidTransactions);
+      return renderDstRemittanceHtml(effectiveTenantName, effectivePeriod, paidTransactions, activeLogos);
 
     case 'NTC-BTR-INC-01':
-      return renderBtrIncomeHtml(effectiveTenantName, effectivePeriod, paidTransactions);
+      return renderBtrIncomeHtml(effectiveTenantName, effectivePeriod, paidTransactions, activeLogos);
 
     case 'NTC-APP-SUM-EVAL':
     case 'NTC-APP-SUM-SVC':
@@ -2385,14 +2431,14 @@ export function generateStatutoryPrintableHtml(
       return renderApplicationSummaryHtml(reportMetadata, effectiveTenantName, effectivePeriod, scopedApplications, paidTransactions, userName);
 
     case 'NTC-EXAM-MST-01':
-      return renderExamMasterlistHtml(effectiveTenantName, effectivePeriod, scopedApplications);
+      return renderExamMasterlistHtml(effectiveTenantName, effectivePeriod, scopedApplications, activeLogos);
 
     case 'NTC-APP-VOL-01':
       return renderVolumeReportHtml(effectiveTenantName, effectivePeriod, scopedApplications, paidTransactions, dateRange);
 
     default:
       // General Statutory Reports (NTC-BAR-1, ARTA, SPECTRUM, CSMR, NOV)
-      return renderGenericStatutoryHtml(reportMetadata, effectiveTenantName, effectivePeriod, scopedApplications, paidTransactions, feedback, userName);
+      return renderGenericStatutoryHtml(reportMetadata, effectiveTenantName, effectivePeriod, scopedApplications, paidTransactions, feedback, userName, activeLogos);
   }
 }
 
@@ -2403,8 +2449,10 @@ function renderGenericStatutoryHtml(
   applications: ApplicationSummaryDto[],
   transactions: TenantTransactionDto[],
   feedback: FeedbackDto[],
-  userName?: string | null
+  userName?: string | null,
+  reportLogos?: ReportLogoConfig
 ): string {
+  const activeLogos = reportLogos ?? buildReportLogoConfig();
   const currentDateStr = new Date().toLocaleDateString('en-US', {
     month: 'long',
     day: 'numeric',
@@ -2558,6 +2606,9 @@ function renderGenericStatutoryHtml(
 <body>
   <table class="header-table">
     <tr>
+      <td style="width: 60px; vertical-align: middle; text-align: center; padding-right: 10px;">
+        <img src="${activeLogos.leftSealUrl}" alt="Government Seal" style="width: 52px; height: 52px; object-fit: contain;" onerror="this.style.display='none'" />
+      </td>
       <td>
         <div class="rep-title">Republic of the Philippines • Office of the President</div>
         <div class="gov-agency">NATIONAL TELECOMMUNICATIONS COMMISSION</div>
@@ -2566,6 +2617,9 @@ function renderGenericStatutoryHtml(
       <td style="text-align: right; vertical-align: top;">
         <span class="report-code-badge">${reportMetadata.code}</span>
         <div style="font-size: 10px; color: #64748b; margin-top: 6px;">Generated: ${currentDateStr}</div>
+      </td>
+      <td style="width: 60px; vertical-align: middle; text-align: center; padding-left: 10px;">
+        <img src="${activeLogos.agencySealUrl}" alt="NTC Official Seal" style="width: 52px; height: 52px; object-fit: contain;" onerror="this.style.display='none'" />
       </td>
     </tr>
   </table>

@@ -58,6 +58,8 @@ export * from './services/reportService';
 export * from './services/tenantConfigService';
 export * from './hooks/useTenantConfig';
 export * from './hooks/usePublicSystemConfig';
+export * from './utils/reportLogos';
+export * from './services/reportLogoService';
 export * from './hooks/useOperationalReportStatistics';
 export * from './utils/paymentBreakdown';
 export * from './utils/tenantUtils';

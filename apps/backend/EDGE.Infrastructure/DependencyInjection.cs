@@ -140,6 +140,8 @@ public static class DependencyInjection
         services.AddScoped<IApplicationEmailNotificationService, QueuedApplicationEmailNotificationService>();
 
         // Register Printing & PDF Rendering Services
+        services.AddMemoryCache();
+        services.AddSingleton<IReportLogoProvider, ReportLogoProvider>();
         services.AddSingleton<IPdfTemplateProvider, CloudflareR2PdfTemplateProvider>();
         services.AddSingleton<IImageOverlayRenderer, ImageFieldRenderer>();
         services.AddSingleton<IPdfLibraryInitializer, ITextLibraryInitializer>();
