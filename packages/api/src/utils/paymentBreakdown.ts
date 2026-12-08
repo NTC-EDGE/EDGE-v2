@@ -1,9 +1,17 @@
+import {
+  NgcdsFeeBucketKey,
+  NGCDS_BUCKET_META,
+  isNgcdsFeeBucketKey,
+} from './ngcdsFeeClassification';
+
 export type PaymentItemMode = 'Cash' | 'Check' | 'Online';
 
 export interface PaymentBreakdownItem {
   id: string;
   mode: PaymentItemMode;
   amount: number;
+  ngcdsBucket?: NgcdsFeeBucketKey;
+  bucketLabel?: string;
   checkNumber?: string;
   checkBank?: string;
   checkDate?: string;
@@ -19,6 +27,7 @@ export interface PaymentBreakdownItem {
 
 export interface PaymentBreakdown {
   isCombination: boolean;
+  isNgcdsSeparated?: boolean;
   totalAmount: number;
   items: PaymentBreakdownItem[];
   payorName?: string;
@@ -43,23 +52,30 @@ export function serializePaymentBreakdown(breakdown: PaymentBreakdown): string {
     })}`;
 
     const issuedTag = item.isIssued && item.orNumber ? ` [Issued OR #${item.orNumber}]` : '';
+    const resolvedBucketLabel =
+      item.bucketLabel && item.bucketLabel.trim().length > 0
+        ? item.bucketLabel.trim()
+        : item.ngcdsBucket !== undefined && isNgcdsFeeBucketKey(item.ngcdsBucket)
+        ? NGCDS_BUCKET_META[item.ngcdsBucket].shortLabel
+        : '';
+    const bucketPrefix = resolvedBucketLabel.length > 0 ? `[${resolvedBucketLabel}] ` : '';
 
     if (item.mode === 'Check') {
       const bankInfo = item.checkBank ? ` (${item.checkBank}` : '';
       const numInfo = item.checkNumber ? ` #${item.checkNumber}` : '';
       const dateInfo = item.checkDate ? `, ${item.checkDate}` : '';
       const closeParen = bankInfo || numInfo || dateInfo ? ')' : '';
-      return `Check${bankInfo}${numInfo}${dateInfo}${closeParen}: ${formattedAmount}${issuedTag}`;
+      return `${bucketPrefix}Check${bankInfo}${numInfo}${dateInfo}${closeParen}: ${formattedAmount}${issuedTag}`;
     }
 
     if (item.mode === 'Online') {
       const gatewayMatch = item.remarks ? item.remarks.replace(/^Gateway:\s*/i, '').trim() : '';
       const gatewayInfo = gatewayMatch && gatewayMatch.toLowerCase() !== 'online' ? ` - ${gatewayMatch}` : '';
       const refInfo = item.referenceNumber ? ` (Ref: ${item.referenceNumber})` : '';
-      return `Online${gatewayInfo}${refInfo}: ${formattedAmount}${issuedTag}`;
+      return `${bucketPrefix}Online${gatewayInfo}${refInfo}: ${formattedAmount}${issuedTag}`;
     }
 
-    return `Cash: ${formattedAmount}${issuedTag}`;
+    return `${bucketPrefix}Cash: ${formattedAmount}${issuedTag}`;
   });
 
   const humanReadable = breakdown.isCombination
@@ -199,4 +215,63 @@ function isValidPaymentBreakdown(data: unknown): data is PaymentBreakdown {
     typeof Reflect.get(data, 'totalAmount') === 'number' &&
     Array.isArray(Reflect.get(data, 'items'))
   );
+}
+
+/**
+ * Formats all Check items from a PaymentBreakdown into combined Check Number and Drawee Bank strings
+ * for single-OR issuance (NTC MO 007-07-2026 Sec. 4).
+ */
+export function extractCombinedCheckDetails(items: readonly PaymentBreakdownItem[]): {
+  checkNumber: string;
+  checkBank: string;
+  checkDate: string;
+  checkCount: number;
+} {
+  const checkItems = items.filter((item) => item.mode === 'Check');
+  if (checkItems.length === 0) {
+    return { checkNumber: '', checkBank: '', checkDate: '', checkCount: 0 };
+  }
+
+  if (checkItems.length === 1) {
+    const only = checkItems[0];
+    return {
+      checkNumber: only?.checkNumber?.trim() ?? '',
+      checkBank: only?.checkBank?.trim() ?? '',
+      checkDate: only?.checkDate?.trim() ?? '',
+      checkCount: 1,
+    };
+  }
+
+  const numbers: string[] = [];
+  const banks: string[] = [];
+  let firstDate = '';
+
+  for (const item of checkItems) {
+    const num = item.checkNumber?.trim() ?? '';
+    const bank = item.checkBank?.trim() ?? '';
+    const date = item.checkDate?.trim() ?? '';
+    const tag =
+      item.bucketLabel && item.bucketLabel.trim().length > 0
+        ? item.bucketLabel.trim()
+        : item.ngcdsBucket !== undefined && isNgcdsFeeBucketKey(item.ngcdsBucket)
+        ? NGCDS_BUCKET_META[item.ngcdsBucket].shortLabel
+        : '';
+
+    if (num.length > 0) {
+      numbers.push(tag.length > 0 ? `${num} (${tag})` : num);
+    }
+    if (bank.length > 0 && !banks.includes(bank)) {
+      banks.push(bank);
+    }
+    if (firstDate.length === 0 && date.length > 0) {
+      firstDate = date;
+    }
+  }
+
+  return {
+    checkNumber: numbers.join(', '),
+    checkBank: banks.join(' / '),
+    checkDate: firstDate,
+    checkCount: checkItems.length,
+  };
 }

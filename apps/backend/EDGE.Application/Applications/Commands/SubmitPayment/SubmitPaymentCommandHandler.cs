@@ -8,6 +8,7 @@ using EDGE.Domain.Entities;
 using EDGE.Domain.Enums;
 using EDGE.Application.Common.Models;
 using EDGE.Application.Common.Interfaces;
+using EDGE.Application.Receipts.Helpers;
 
 namespace EDGE.Application.Applications.Commands.SubmitPayment;
 
@@ -136,6 +137,23 @@ public class SubmitPaymentCommandHandler : IRequestHandler<SubmitPaymentCommand,
 
             await _repository.AddOpAsync(op, cancellationToken);
             app.OrdersOfPayment.Add(op);
+        }
+
+        if (request.PaymentMethod == PaymentMethod.Check)
+        {
+            var linkedSoa = app.StatementsOfAccount
+                .FirstOrDefault(s => s.Id == op.StatementOfAccountId)
+                ?? app.StatementsOfAccount
+                    .OrderByDescending(s => s.CreatedAt)
+                    .FirstOrDefault();
+
+            var ngcdsValidationError = NgcdsFeeBucketClassifier.ValidateCheckPaymentSeparation(
+                linkedSoa?.LineItems,
+                request.Remarks);
+            if (ngcdsValidationError != null)
+            {
+                return ApiResponse<bool>.Fail(ngcdsValidationError);
+            }
         }
 
         var prevOpStatus = op.Status;

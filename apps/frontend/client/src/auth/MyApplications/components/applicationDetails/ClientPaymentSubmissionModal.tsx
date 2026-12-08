@@ -36,6 +36,12 @@ export function ClientPaymentSubmissionModal({
 
   const {
     totalAmountDue,
+    hasMultipleNgcdsBuckets,
+    ngcdsBucketRows,
+    handleUpdateNgcdsBucketRow,
+    useSeparateOnlineRefs,
+    setUseSeparateOnlineRefs,
+    applyNgcdsPreset,
     selectedMode,
     setSelectedMode,
     onlineChannel,
@@ -171,6 +177,11 @@ export function ClientPaymentSubmissionModal({
                 checkProofFile={checkProofFile}
                 setCheckProofFile={setCheckProofFile}
                 onPreviewCheckProof={handleOpenPreview}
+                hasMultipleNgcdsBuckets={hasMultipleNgcdsBuckets}
+                ngcdsBucketRows={ngcdsBucketRows}
+                onUpdateNgcdsBucketRow={handleUpdateNgcdsBucketRow}
+                useSeparateOnlineRefs={useSeparateOnlineRefs}
+                setUseSeparateOnlineRefs={setUseSeparateOnlineRefs}
               />
 
               {selectedMode === 'Combination' && (
@@ -183,6 +194,8 @@ export function ClientPaymentSubmissionModal({
                   isExceedingTotal={isExceedingTotal}
                   onApplyPreset={applyPreset}
                   onApplyThreePreset={applyThreePreset}
+                  hasMultipleNgcdsBuckets={hasMultipleNgcdsBuckets}
+                  onApplyNgcdsPreset={applyNgcdsPreset}
                   onAddRow={handleAddCombinationRow}
                   onRemoveRow={handleRemoveCombinationRow}
                   onUpdateRow={handleUpdateCombinationRow}

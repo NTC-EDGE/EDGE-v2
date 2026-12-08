@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   View,
   Text,
@@ -10,7 +10,8 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { Icon as Lucide, useTheme } from '@edge/ui';
-import { NextAvailableOrDto, PendingPaymentDto, OfficialReceiptDto, useReceiptFeeCatalog, applicationService } from '@edge/api';
+import { NextAvailableOrDto, PendingPaymentDto, OfficialReceiptDto, useReceiptFeeCatalog, applicationService, storageService } from '@edge/api';
+import { DocumentPreviewModal, DocumentPreviewFile } from '../../../shared/components/DocumentPreviewModal';
 import { styles } from './issueReceipt/issueReceiptStyles';
 import { PreferredPaymentBanner } from './issueReceipt/PreferredPaymentBanner';
 import { ReceiptHeaderCard } from './issueReceipt/ReceiptHeaderCard';
@@ -40,6 +41,20 @@ export function IssueReceiptModal({
   const isDesktop = width >= 860;
   const isMobile = width < 640;
   const { feeCatalog, isLoading: isLoadingFeeCatalog } = useReceiptFeeCatalog(undefined, visible);
+  const [previewProofDoc, setPreviewProofDoc] = useState<DocumentPreviewFile | null>(null);
+
+  const handleViewProof = (fileId: string, fileName?: string, referenceLabel?: string) => {
+    const resolvedTenantId = pendingPayment?.tenantId || tenantId;
+    const url = storageService.getFileDownloadUrl(fileId, resolvedTenantId);
+    setPreviewProofDoc({
+      uri: url,
+      name: fileName || 'Check Photo Reference',
+      category: 'Check / Payment Proof',
+      type: 'IMAGE',
+      referenceNumber: referenceLabel ?? pendingPayment?.referenceNumber ?? undefined,
+      applicantName: pendingPayment?.payorName ?? undefined,
+    });
+  };
 
   const {
     payorName,
@@ -153,6 +168,7 @@ export function IssueReceiptModal({
   };
 
   return (
+    <>
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <View style={styles.overlay}>
         <View
@@ -366,6 +382,7 @@ export function IssueReceiptModal({
                 selectedSplitIndex={selectedSplitIndex}
                 onSelectStrategy={handleSelectStrategy}
                 onSelectSplitItem={handleSelectSplitItem}
+                onViewProof={handleViewProof}
               />
 
               <ReceiptHeaderCard
@@ -511,5 +528,16 @@ export function IssueReceiptModal({
         </View>
       </View>
     </Modal>
+
+    {previewProofDoc !== null && (
+      <DocumentPreviewModal
+        visible={previewProofDoc !== null}
+        file={previewProofDoc}
+        onClose={() => setPreviewProofDoc(null)}
+        label={previewProofDoc.name}
+        allowEditImage={false}
+      />
+    )}
+    </>
   );
 }

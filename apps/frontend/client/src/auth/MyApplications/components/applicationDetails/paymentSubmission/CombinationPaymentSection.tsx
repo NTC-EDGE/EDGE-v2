@@ -21,6 +21,8 @@ interface CombinationPaymentSectionProps {
   isExceedingTotal: boolean;
   onApplyPreset: (modeA: PaymentItemMode, modeB: PaymentItemMode) => void;
   onApplyThreePreset: () => void;
+  hasMultipleNgcdsBuckets?: boolean;
+  onApplyNgcdsPreset?: () => void;
   onAddRow: () => void;
   onRemoveRow: (id: string) => void;
   onUpdateRow: (id: string, updates: Partial<CombinationRow>) => void;
@@ -36,6 +38,8 @@ export function CombinationPaymentSection({
   isExceedingTotal,
   onApplyPreset,
   onApplyThreePreset,
+  hasMultipleNgcdsBuckets = false,
+  onApplyNgcdsPreset,
   onAddRow,
   onRemoveRow,
   onUpdateRow,
@@ -49,6 +53,16 @@ export function CombinationPaymentSection({
       {/* Presets */}
       <View style={styles.presetRow}>
         <Text style={styles.presetLabel}>Quick Presets:</Text>
+        {hasMultipleNgcdsBuckets && onApplyNgcdsPreset !== undefined && (
+          <TouchableOpacity
+            style={styles.presetChip}
+            onPress={onApplyNgcdsPreset}
+            activeOpacity={0.7}
+          >
+            <Icon name="check-circle" size={11} color="#047857" />
+            <Text style={[styles.presetChipText, { color: '#047857' }]}>Fee Split (MO 007-07-2026)</Text>
+          </TouchableOpacity>
+        )}
         <TouchableOpacity
           style={styles.presetChip}
           onPress={() => onApplyPreset('Cash', 'Check')}
@@ -162,6 +176,11 @@ export function CombinationPaymentSection({
 
         return (
           <View key={row.id} style={styles.combinationItemCard}>
+            {Boolean(row.bucketLabel) && (
+              <Text style={[styles.inputLabel, { color: '#4338CA' }]}>
+                {row.bucketLabel}
+              </Text>
+            )}
             <View style={styles.combinationItemHeader}>
               <View style={styles.modePillSelector}>
                 {COMBINATION_MODES.map((mode) => {
@@ -244,8 +263,10 @@ export function CombinationPaymentSection({
                 />
                 <CheckProofUploadField
                   compact={true}
-                  compactAttachLabel="Attach Check Photo / Proof"
-                  cameraTitle="Capture Check Photo"
+                  required={true}
+                  label={row.bucketLabel ? `${row.bucketLabel} Check Photo` : 'Check Photo'}
+                  compactAttachLabel={row.bucketLabel ? `Upload ${row.bucketLabel} Check Photo` : 'Upload Check Photo'}
+                  cameraTitle={row.bucketLabel ? `Capture ${row.bucketLabel} Check` : 'Capture Check Photo'}
                   cameraInstruction="Position physical check clearly within frame"
                   file={row.checkProofFile ?? null}
                   onFileChange={(proof) => onUpdateRow(row.id, { checkProofFile: proof })}

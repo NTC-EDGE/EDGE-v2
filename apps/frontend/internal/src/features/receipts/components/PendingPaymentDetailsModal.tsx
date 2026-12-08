@@ -665,7 +665,10 @@ export function PendingPaymentDetailsModal({
                       {breakdown.items.map((item, idx) => (
                         <View key={idx} style={[styles.paymentItemBox, { borderColor: colors.border, backgroundColor: colors.neutral[50] }]}>
                           <View style={styles.paymentItemHeader}>
-                            <Text style={[styles.paymentItemMode, { color: colors.brand.primary }]}>{item.mode}</Text>
+                            <Text style={[styles.paymentItemMode, { color: colors.brand.primary }]}>
+                              {item.bucketLabel ? `[${item.bucketLabel}] ` : ''}
+                              {item.mode}
+                            </Text>
                             <Text style={[styles.paymentItemAmount, { color: colors.text }]}>
                               ₱{item.amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                             </Text>
@@ -697,7 +700,8 @@ export function PendingPaymentDetailsModal({
                         </View>
                       ))}
 
-                      {breakdown.proofOfPaymentFileId && (
+                      {breakdown.proofOfPaymentFileId &&
+                        !breakdown.items.some((i) => i.proofFileId === breakdown.proofOfPaymentFileId) && (
                         <TouchableOpacity
                           onPress={() => breakdown.proofOfPaymentFileId && handleOpenProofFile(breakdown.proofOfPaymentFileId, breakdown.proofFileName)}
                           style={[styles.proofBtn, { backgroundColor: '#F0FDF4', borderColor: '#86EFAC' }]}

@@ -295,7 +295,7 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
                     targetOp.CheckDate = NormalizeToUtc(request.CheckDate);
                 }
 
-                UpdateOpRemarksWithIssuedOr(targetOp, orNumber, request.PaymentMethod, targetOp.AmountDue, request.CheckNumber);
+                UpdateOpRemarksWithIssuedOr(targetOp, orNumber, request.PaymentMethod, targetOp.AmountDue, request.CheckNumber, markAllUnissued: !request.AllowPartialPayment);
 
                 await _appRepository.AddOpHistoryAsync(new OpHistory
                 {
@@ -451,7 +451,13 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
         }
 
         // Tag the matching payment breakdown item as issued in op.Remarks
-        UpdateOpRemarksWithIssuedOr(op, orNumber, request.PaymentMethod, request.Amount, request.CheckNumber);
+        UpdateOpRemarksWithIssuedOr(
+            op,
+            orNumber,
+            request.PaymentMethod,
+            request.Amount,
+            request.CheckNumber,
+            markAllUnissued: isFullyPaid && !request.AllowPartialPayment);
 
         if (isFullyPaid)
         {
@@ -758,7 +764,8 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
         string orNumber,
         PaymentMethod paymentMethod,
         decimal amount,
-        string? checkNumber)
+        string? checkNumber,
+        bool markAllUnissued = false)
     {
         if (string.IsNullOrWhiteSpace(op.Remarks)) return;
 
@@ -818,41 +825,10 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
             var items = node["items"]?.AsArray();
             if (items == null || items.Count == 0) return;
 
-            var methodStr = paymentMethod.ToString();
-            JsonObject? matchedItem = null;
-
-            // 1. Try matching by mode + checkNumber/amount and not already issued
-            foreach (var it in items)
+            if (markAllUnissued)
             {
-                if (it is JsonObject obj)
-                {
-                    var isIssued = obj["isIssued"]?.GetValue<bool>() ?? false;
-                    if (isIssued) continue;
-
-                    var mode = obj["mode"]?.GetValue<string>();
-                    if (string.Equals(mode, methodStr, StringComparison.OrdinalIgnoreCase))
-                    {
-                        if (paymentMethod == PaymentMethod.Check && !string.IsNullOrWhiteSpace(checkNumber))
-                        {
-                            var cNum = obj["checkNumber"]?.GetValue<string>();
-                            if (string.Equals(cNum, checkNumber, StringComparison.OrdinalIgnoreCase))
-                            {
-                                matchedItem = obj;
-                                break;
-                            }
-                        }
-                        else
-                        {
-                            matchedItem = obj;
-                            break;
-                        }
-                    }
-                }
-            }
-
-            // Fallback: match any unissued item with matching mode
-            if (matchedItem == null)
-            {
+                // NTC MO No. 007-07-2026 Sec. 4: 1 Official Receipt per OP covers all separate payment instruments
+                var issuedTimestamp = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
                 foreach (var it in items)
                 {
                     if (it is JsonObject obj)
@@ -860,8 +836,41 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
                         var isIssued = obj["isIssued"]?.GetValue<bool>() ?? false;
                         if (!isIssued)
                         {
-                            var mode = obj["mode"]?.GetValue<string>();
-                            if (string.Equals(mode, methodStr, StringComparison.OrdinalIgnoreCase))
+                            obj["isIssued"] = true;
+                            obj["orNumber"] = orNumber;
+                            obj["issuedAt"] = issuedTimestamp;
+                        }
+                    }
+                }
+            }
+            else
+            {
+                var methodStr = paymentMethod.ToString();
+                JsonObject? matchedItem = null;
+
+                // 1. Try matching by mode + checkNumber (or exact amount within 0.01) and not already issued
+                foreach (var it in items)
+                {
+                    if (it is JsonObject obj)
+                    {
+                        var isIssued = obj["isIssued"]?.GetValue<bool>() ?? false;
+                        if (isIssued) continue;
+
+                        var mode = obj["mode"]?.GetValue<string>();
+                        if (string.Equals(mode, methodStr, StringComparison.OrdinalIgnoreCase))
+                        {
+                            if (paymentMethod == PaymentMethod.Check && !string.IsNullOrWhiteSpace(checkNumber))
+                            {
+                                var cNum = obj["checkNumber"]?.GetValue<string>();
+                                if (string.Equals(cNum, checkNumber, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    matchedItem = obj;
+                                    break;
+                                }
+                            }
+
+                            var itemAmt = obj["amount"]?.GetValue<decimal>() ?? 0m;
+                            if (Math.Abs(itemAmt - amount) <= 0.01m)
                             {
                                 matchedItem = obj;
                                 break;
@@ -869,13 +878,34 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
                         }
                     }
                 }
-            }
 
-            if (matchedItem != null)
-            {
-                matchedItem["isIssued"] = true;
-                matchedItem["orNumber"] = orNumber;
-                matchedItem["issuedAt"] = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
+                // 2. Fallback: match any unissued item with matching mode
+                if (matchedItem == null)
+                {
+                    foreach (var it in items)
+                    {
+                        if (it is JsonObject obj)
+                        {
+                            var isIssued = obj["isIssued"]?.GetValue<bool>() ?? false;
+                            if (!isIssued)
+                            {
+                                var mode = obj["mode"]?.GetValue<string>();
+                                if (string.Equals(mode, methodStr, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    matchedItem = obj;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (matchedItem != null)
+                {
+                    matchedItem["isIssued"] = true;
+                    matchedItem["orNumber"] = orNumber;
+                    matchedItem["issuedAt"] = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
+                }
             }
 
             var updatedJson = node.ToJsonString();

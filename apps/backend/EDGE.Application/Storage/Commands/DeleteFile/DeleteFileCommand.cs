@@ -6,5 +6,6 @@ namespace EDGE.Application.Storage.Commands.DeleteFile;
 
 public record DeleteFileCommand(
     Guid FileId,
-    Guid TenantId
+    Guid TenantId,
+    string? RequiredOwnerUserId = null
 ) : IRequest<ApiResponse<bool>>;

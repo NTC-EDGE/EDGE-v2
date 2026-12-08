@@ -48,6 +48,12 @@ public class DeleteFileCommandHandler : IRequestHandler<DeleteFileCommand, ApiRe
             return ApiResponse<bool>.Fail("Access denied: File does not belong to your tenant context.");
         }
 
+        if (!string.IsNullOrWhiteSpace(request.RequiredOwnerUserId)
+            && !string.Equals(storedFile.UploadedByUserId, request.RequiredOwnerUserId, StringComparison.OrdinalIgnoreCase))
+        {
+            return ApiResponse<bool>.Fail("Access denied: You can only delete files that you uploaded.");
+        }
+
         await _storageService.DeleteFileAsync(storedFile.StorageKey, cancellationToken);
         _fileRepository.Delete(storedFile);
         await _unitOfWork.SaveChangesAsync(cancellationToken);

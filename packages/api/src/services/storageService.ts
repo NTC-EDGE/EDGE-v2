@@ -51,6 +51,21 @@ export const storageService = {
     });
   },
 
+  async deleteFile(fileId: string, tenantId: string) {
+    return safeAsync(async () => {
+      if (!fileId || fileId.trim() === '') {
+        throw new Error('File ID is required for storage file deletion.');
+      }
+      if (!tenantId || tenantId.trim() === '' || tenantId === '00000000-0000-0000-0000-000000000000') {
+        throw new Error('Tenant ID is strictly required for storage file deletion.');
+      }
+
+      const url = `/api/v2/tenants/${tenantId}/storage/files/${fileId}`;
+      const response = await apiClient.delete<ApiResponse<boolean>>(url);
+      return response.data;
+    });
+  },
+
   getFileDownloadUrl(fileId: string, tenantId?: string): string {
     if (tenantId && tenantId !== '00000000-0000-0000-0000-000000000000') {
       return `/api/v2/tenants/${tenantId}/storage/files/${fileId}`;

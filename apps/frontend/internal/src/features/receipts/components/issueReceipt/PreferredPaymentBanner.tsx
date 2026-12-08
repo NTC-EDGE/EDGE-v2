@@ -1,7 +1,13 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { View, Text, TouchableOpacity } from 'react-native';
 import { Icon as Lucide, useTheme } from '@edge/ui';
-import { PaymentBreakdown, PendingPaymentDto } from '@edge/api';
+import {
+  computeNgcdsBucketAllocations,
+  NGCDS_BUCKET_META,
+  isNgcdsFeeBucketKey,
+  PaymentBreakdown,
+  PendingPaymentDto,
+} from '@edge/api';
 import { styles } from './issueReceiptStyles';
 
 interface PreferredPaymentBannerProps {
@@ -11,6 +17,7 @@ interface PreferredPaymentBannerProps {
   selectedSplitIndex: number;
   onSelectStrategy: (strat: 'Consolidated' | 'SplitPerMode') => void;
   onSelectSplitItem: (idx: number) => void;
+  onViewProof?: (fileId: string, fileName?: string, referenceLabel?: string) => void;
 }
 
 export function PreferredPaymentBanner({
@@ -20,10 +27,64 @@ export function PreferredPaymentBanner({
   selectedSplitIndex,
   onSelectStrategy,
   onSelectSplitItem,
+  onViewProof,
 }: PreferredPaymentBannerProps) {
   const { colors } = useTheme();
 
-  if (!preferredBreakdown || !preferredBreakdown.isCombination) {
+  const ngcdsRemittanceBuckets = useMemo(
+    () => computeNgcdsBucketAllocations(pendingPayment?.lineItems ?? []),
+    [pendingPayment?.lineItems]
+  );
+
+  const hasCombinationBreakdown = preferredBreakdown !== null && preferredBreakdown.isCombination;
+  const hasAnyAttachedProof =
+    preferredBreakdown !== null &&
+    (preferredBreakdown.items.some((item) => Boolean(item.proofFileId)) ||
+      Boolean(preferredBreakdown.proofOfPaymentFileId));
+  const showRemittanceOnly = !hasCombinationBreakdown && !hasAnyAttachedProof && ngcdsRemittanceBuckets.length >= 2;
+
+  if (!hasCombinationBreakdown && !hasAnyAttachedProof && !showRemittanceOnly) {
+    return null;
+  }
+
+  if (showRemittanceOnly) {
+    return (
+      <View
+        style={[
+          styles.preferredCard,
+          {
+            backgroundColor: '#F8FAFC',
+            borderColor: colors.border,
+            borderLeftColor: '#0284C7',
+          },
+        ]}
+      >
+        <View style={styles.preferredCardHeader}>
+          <View style={styles.preferredTitleRow}>
+            <Lucide name="briefcase" size={15} color="#0284C7" />
+            <Text style={[styles.preferredTitleText, { color: '#0369A1' }]}>
+              BTr CLEARING ACCOUNTS (MO 007-07-2026)
+            </Text>
+          </View>
+        </View>
+        <View style={styles.preferredItemsRow}>
+          {ngcdsRemittanceBuckets.map((b) => (
+            <View
+              key={b.key}
+              style={[styles.preferredItemPill, { backgroundColor: '#FFFFFF', borderColor: colors.border }]}
+            >
+              <Text style={[styles.preferredItemText, { color: colors.text }]}>
+                <Text style={{ fontWeight: '700' }}>{b.shortLabel}</Text> ({b.lbpAccountNumber}): ₱
+                {b.amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              </Text>
+            </View>
+          ))}
+        </View>
+      </View>
+    );
+  }
+
+  if (preferredBreakdown === null) {
     return null;
   }
 
@@ -52,7 +113,11 @@ export function PreferredPaymentBanner({
         </View>
         <View style={[styles.preferredBadge, { backgroundColor: '#F1F5F9', borderWidth: 1, borderColor: '#E2E8F0' }]}>
           <Text style={[styles.preferredBadgeText, { color: '#475569' }]}>
-            {preferredBreakdown.isCombination ? 'Combination / Split Payment' : `${preferredBreakdown.items[0]?.mode ?? 'Single'} Mode`}
+            {preferredBreakdown.isNgcdsSeparated
+              ? 'MO 007-07-2026 Split'
+              : preferredBreakdown.isCombination
+              ? 'Combination / Split Payment'
+              : `${preferredBreakdown.items[0]?.mode ?? 'Single'} Mode`}
           </Text>
         </View>
       </View>
@@ -61,6 +126,18 @@ export function PreferredPaymentBanner({
       <View style={styles.preferredItemsRow}>
         {preferredBreakdown.items.map((item, idx) => {
           const isItemIssued = Boolean(item.isIssued || item.orNumber);
+          const bucketTag =
+            item.bucketLabel && item.bucketLabel.trim().length > 0
+              ? item.bucketLabel.trim()
+              : item.ngcdsBucket !== undefined && isNgcdsFeeBucketKey(item.ngcdsBucket)
+              ? NGCDS_BUCKET_META[item.ngcdsBucket].shortLabel
+              : '';
+          const effectiveProofFileId =
+            item.proofFileId ||
+            (preferredBreakdown.items.length === 1 ? preferredBreakdown.proofOfPaymentFileId : undefined);
+          const effectiveProofFileName =
+            item.proofFileName ||
+            (preferredBreakdown.items.length === 1 ? preferredBreakdown.proofFileName : undefined);
           return (
             <View
               key={idx}
@@ -78,18 +155,41 @@ export function PreferredPaymentBanner({
                 color={isItemIssued ? '#16A34A' : colors.neutral[600]}
               />
               <Text style={[styles.preferredItemText, { color: colors.text }]}>
+                {bucketTag.length > 0 ? <Text style={{ fontWeight: '700', color: '#4338CA' }}>[{bucketTag}] </Text> : null}
                 <Text style={{ fontWeight: '700' }}>{item.mode}:</Text> ₱
                 {item.amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 {item.mode === 'Check' && item.checkNumber ? ` (${item.checkBank || 'Bank'} #${item.checkNumber})` : ''}
                 {item.mode === 'Online' && item.referenceNumber ? ` (Ref: ${item.referenceNumber})` : ''}
               </Text>
-              {Boolean(item.proofFileName || item.proofFileId) && (
-                <View style={{ backgroundColor: '#F1F5F9', borderWidth: 1, borderColor: '#E2E8F0', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4, flexDirection: 'row', alignItems: 'center', gap: 3 }}>
-                  <Lucide name="paperclip" size={11} color="#475569" />
-                  <Text style={{ fontSize: 10.5, fontWeight: '600', color: '#475569' }}>
-                    {item.proofFileName ? `Proof: ${item.proofFileName}` : 'Proof Attached'}
-                  </Text>
-                </View>
+              {Boolean(effectiveProofFileName || effectiveProofFileId) && (
+                effectiveProofFileId && onViewProof !== undefined ? (
+                  <TouchableOpacity
+                    onPress={() => {
+                      const proofId = effectiveProofFileId;
+                      if (proofId !== undefined && proofId.trim().length > 0) {
+                        const refLabel =
+                          item.mode === 'Check' && item.checkNumber
+                            ? `${bucketTag ? `${bucketTag} • ` : ''}Check #${item.checkNumber}`
+                            : bucketTag || item.mode;
+                        onViewProof(proofId, effectiveProofFileName, refLabel);
+                      }
+                    }}
+                    activeOpacity={0.75}
+                    style={{ backgroundColor: '#EFF6FF', borderWidth: 1, borderColor: '#93C5FD', paddingHorizontal: 7, paddingVertical: 3, borderRadius: 4, flexDirection: 'row', alignItems: 'center', gap: 4 }}
+                  >
+                    <Lucide name="image" size={11} color="#1D4ED8" />
+                    <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#1D4ED8' }}>
+                      {item.mode === 'Check' ? 'View Check Photo' : 'View Proof'}
+                    </Text>
+                  </TouchableOpacity>
+                ) : (
+                  <View style={{ backgroundColor: '#F1F5F9', borderWidth: 1, borderColor: '#E2E8F0', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4, flexDirection: 'row', alignItems: 'center', gap: 3 }}>
+                    <Lucide name="paperclip" size={11} color="#475569" />
+                    <Text style={{ fontSize: 10.5, fontWeight: '600', color: '#475569' }}>
+                      {effectiveProofFileName ? `Proof: ${effectiveProofFileName}` : 'Proof Attached'}
+                    </Text>
+                  </View>
+                )
               )}
               {isItemIssued && (
                 <View style={{ backgroundColor: '#F0FDF4', borderWidth: 1, borderColor: '#BBF7D0', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4 }}>
@@ -102,6 +202,29 @@ export function PreferredPaymentBanner({
           );
         })}
       </View>
+
+      {/* BTr Clearing Account Remittance Strip (NTC MO 007-07-2026 Sec. 5) */}
+      {ngcdsRemittanceBuckets.length > 0 && (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+          {ngcdsRemittanceBuckets.map((b) => (
+            <View
+              key={b.key}
+              style={{
+                backgroundColor: '#EEF2FF',
+                borderWidth: 1,
+                borderColor: '#C7D2FE',
+                paddingHorizontal: 8,
+                paddingVertical: 3,
+                borderRadius: 6,
+              }}
+            >
+              <Text style={{ fontSize: 10.5, fontWeight: '600', color: '#3730A3' }}>
+                {b.shortLabel} ({b.lbpAccountNumber}): ₱{b.amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              </Text>
+            </View>
+          ))}
+        </View>
+      )}
 
       {/* Strategy Selector for Combination Mode */}
       {preferredBreakdown.isCombination && (() => {
@@ -142,10 +265,10 @@ export function PreferredPaymentBanner({
                         issuanceStrategy === 'Consolidated' && { color: colors.brand.primary },
                       ]}
                     >
-                      1 Combined Receipt (₱{effectiveTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})
+                      1 Official Receipt per OP (₱{effectiveTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})
                     </Text>
                     <Text style={styles.strategySub}>
-                      Issues one Official Receipt covering all modes in full
+                      Recommended per NTC MO 007-07-2026 (Sec. 4)
                     </Text>
                   </View>
                 </TouchableOpacity>
@@ -225,6 +348,7 @@ export function PreferredPaymentBanner({
                             isItemIssued && { color: colors.neutral[600] },
                           ]}
                         >
+                          {item.bucketLabel ? `${item.bucketLabel} • ` : ''}
                           {item.mode}: ₱{item.amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                           {isItemIssued ? ` (OR #${item.orNumber})` : ''}
                         </Text>
