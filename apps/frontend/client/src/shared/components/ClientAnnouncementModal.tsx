@@ -12,9 +12,6 @@ import { Icon, COLORS, TYPOGRAPHY, SPACING } from "@edge/ui";
 import {
   SystemAnnouncementDto,
   normalizeAnnouncementType,
-  normalizeAnnouncementScope,
-  getAnnouncementAudienceLabel,
-  getAnnouncementScopeLabel,
 } from "@edge/api";
 
 export interface ClientAnnouncementModalProps {
@@ -37,7 +34,7 @@ const TYPE_CONFIG: Record<
 > = {
   Emergency: {
     icon: "alert-circle",
-    label: "EMERGENCY ADVISORY",
+    label: "EMERGENCY",
     bg: "#FEF2F2",
     border: "#FCA5A5",
     text: "#991B1B",
@@ -45,7 +42,7 @@ const TYPE_CONFIG: Record<
   },
   Critical: {
     icon: "alert-circle",
-    label: "URGENT COMPLIANCE NOTICE",
+    label: "URGENT",
     bg: "#FEF2F2",
     border: "#FCA5A5",
     text: "#991B1B",
@@ -53,7 +50,7 @@ const TYPE_CONFIG: Record<
   },
   Warning: {
     icon: "alert-triangle",
-    label: "REGULATORY ADVISORY",
+    label: "ADVISORY",
     bg: "#FFFBEB",
     border: "#FCD34D",
     text: "#92400E",
@@ -61,7 +58,7 @@ const TYPE_CONFIG: Record<
   },
   Maintenance: {
     icon: "tool",
-    label: "SYSTEM MAINTENANCE",
+    label: "MAINTENANCE",
     bg: "#F5F3FF",
     border: "#C4B5FD",
     text: "#5B21B6",
@@ -69,7 +66,7 @@ const TYPE_CONFIG: Record<
   },
   Reminder: {
     icon: "bell",
-    label: "OFFICIAL REMINDER",
+    label: "REMINDER",
     bg: "#F0FDFA",
     border: "#5EEAD4",
     text: "#115E59",
@@ -77,7 +74,7 @@ const TYPE_CONFIG: Record<
   },
   Info: {
     icon: "info",
-    label: "OFFICIAL PUBLIC NOTICE",
+    label: "NOTICE",
     bg: "#EFF6FF",
     border: "#93C5FD",
     text: "#1E40AF",
@@ -110,9 +107,6 @@ export function ClientAnnouncementModal({
 
   const normType = normalizeAnnouncementType(announcement.type);
   const cfg = TYPE_CONFIG[normType] ?? TYPE_CONFIG.Info;
-  const isRegional = normalizeAnnouncementScope(announcement.scope, announcement.tenantId) === "Regional";
-  const scopeLabel = getAnnouncementScopeLabel(announcement);
-  const audienceLabel = getAnnouncementAudienceLabel(announcement.targetAudience, announcement.scope);
 
   const hasDateRange =
     (announcement.startDate !== null && announcement.startDate !== undefined && announcement.startDate.length > 0) ||
@@ -161,14 +155,8 @@ export function ClientAnnouncementModal({
             {/* Title */}
             <Text style={styles.titleText}>{announcement.title}</Text>
 
-            {/* Scope / Metadata Badges */}
-            <View style={styles.metaRow}>
-              <View style={styles.metaChip}>
-                <Icon name={isRegional ? "map-pin" : "globe"} size={13} color="#64748B" />
-                <Text style={styles.metaChipText}>Issued by: {scopeLabel}</Text>
-              </View>
-
-              {hasDateRange && (
+            {hasDateRange && (
+              <View style={styles.metaRow}>
                 <View style={styles.metaChip}>
                   <Icon name="calendar" size={13} color="#64748B" />
                   <Text style={styles.metaChipText}>
@@ -176,27 +164,12 @@ export function ClientAnnouncementModal({
                     {announcement.endDate ? ` – ${formatDate(announcement.endDate)}` : ""}
                   </Text>
                 </View>
-              )}
-
-              <View style={styles.metaChip}>
-                <Icon name="users" size={13} color="#64748B" />
-                <Text style={styles.metaChipText}>Audience: {audienceLabel}</Text>
               </View>
-            </View>
+            )}
 
             {/* Message Body */}
             <View style={styles.messageBox}>
               <Text style={styles.messageText}>{announcement.message}</Text>
-            </View>
-
-            {/* Official Authority Footnote */}
-            <View style={styles.authorityFootnote}>
-              <Icon name="shield" size={14} color="#0284C7" />
-              <Text style={styles.authorityFootnoteText}>
-                {isRegional
-                  ? `${scopeLabel} · Official Regional Client Advisory`
-                  : "National Telecommunications Commission · Official Citizen & Licensee Advisory"}
-              </Text>
             </View>
           </ScrollView>
 
@@ -207,9 +180,9 @@ export function ClientAnnouncementModal({
               onPress={handleAcknowledge}
               activeOpacity={0.8}
               accessibilityRole="button"
-              accessibilityLabel="Acknowledge and close announcement dialog"
+              accessibilityLabel="Close announcement dialog"
             >
-              <Text style={styles.acknowledgeButtonText}>Acknowledge & Close</Text>
+              <Text style={styles.acknowledgeButtonText}>Close</Text>
             </TouchableOpacity>
           </View>
         </View>

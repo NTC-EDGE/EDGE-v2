@@ -186,9 +186,9 @@ export function ClientBillingNoticeCard({
               color: '#065F46',
             }}
           >
-            NTC Client Satisfaction Feedback (CSM) Completed
-            {typeof feedbackRating === 'number' ? ` · Overall Rating: ${feedbackRating}/5` : ''}.
-            {hasIssuedDoc ? ' Your official accountable form is unlocked.' : ' Your accountable form will unlock automatically once released.'}
+            Feedback completed
+            {typeof feedbackRating === 'number' ? ` (${feedbackRating}/5)` : ''}.
+            {hasIssuedDoc ? ' Document unlocked.' : ' Document will unlock once released.'}
           </Text>
         </View>
       );
@@ -236,8 +236,8 @@ export function ClientBillingNoticeCard({
                 }}
               >
                 {hasIssuedDoc
-                  ? 'Action Required: Complete NTC Feedback to Unlock Accountable Form'
-                  : 'Payment Verified — Complete Your NTC Client Satisfaction Feedback'}
+                  ? 'Complete feedback to unlock your document'
+                  : 'Payment verified — complete feedback'}
               </Text>
               <Text
                 style={{
@@ -248,8 +248,8 @@ export function ClientBillingNoticeCard({
                 }}
               >
                 {hasIssuedDoc
-                  ? 'Please accomplish the official RA 11032 / ARTA Client Satisfaction Measurement (CSM) form to unlock viewing and downloading of your issued document.'
-                  : 'Your Official Receipt has been issued. Accomplish the official NTC Client Satisfaction Measurement (CSM) form now so your accountable form unlocks automatically upon agency release.'}
+                  ? 'Submit the short feedback form to view and download your issued document.'
+                  : 'Submit the short feedback form so your document unlocks once released.'}
               </Text>
             </View>
           </View>

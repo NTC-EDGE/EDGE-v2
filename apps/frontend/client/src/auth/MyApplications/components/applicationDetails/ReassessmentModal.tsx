@@ -93,9 +93,9 @@ export function ReassessmentModal({
           {/* Body */}
           <ScrollView style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false}>
             <View style={styles.modalBody}>
-              <Text style={styles.inputLabel}>Reason / Remarks for Re-evaluation *</Text>
+              <Text style={styles.inputLabel}>Reason *</Text>
               <TextInput
-                placeholder="e.g., Updated unit count, requesting rate clarification, or amended documents uploaded..."
+                placeholder="Enter reason for reassessment..."
                 placeholderTextColor="#94A3B8"
                 value={remarks}
                 onChangeText={(txt) => {
@@ -114,13 +114,6 @@ export function ReassessmentModal({
                   <Text style={styles.errorText}>{error}</Text>
                 </View>
               ) : null}
-
-              <View style={styles.noticeBox}>
-                <Icon name="info" size={14} color="#7C3AED" />
-                <Text style={styles.noticeText}>
-                  The evaluating officer will be notified to review your remarks and update your Statement of Account.
-                </Text>
-              </View>
             </View>
           </ScrollView>
 

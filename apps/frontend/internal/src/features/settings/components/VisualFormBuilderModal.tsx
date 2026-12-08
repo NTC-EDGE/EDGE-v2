@@ -224,11 +224,10 @@ export function VisualFormBuilderModal({
                 </View>
               </View>
 
-              {/* Guidance Callout Banner */}
               <View style={styles.guidanceCallout}>
-                <Lucide name="move" size={16} color={COLORS.brand.indigo} />
+                <Lucide name="move" size={14} color={COLORS.brand.indigo} />
                 <Text style={styles.guidanceText}>
-                  Click an item to add it. Drag inside the paper. Select an element then delete if needed.
+                  Click to add, drag to position.
                 </Text>
               </View>
             </ScrollView>

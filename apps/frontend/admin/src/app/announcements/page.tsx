@@ -559,7 +559,7 @@ export default function AnnouncementsPage() {
                   <Globe className="h-4 w-4 mt-0.5 shrink-0" />
                   <div>
                     <div className="text-xs font-semibold">System-Wide</div>
-                    <div className="text-[11px] opacity-80">Across all NTC regional offices</div>
+                    <div className="text-[11px] opacity-80">All regional offices</div>
                   </div>
                 </button>
                 <button
@@ -579,7 +579,7 @@ export default function AnnouncementsPage() {
                   <Building2 className="h-4 w-4 mt-0.5 shrink-0" />
                   <div>
                     <div className="text-xs font-semibold">Specific Regional Office</div>
-                    <div className="text-[11px] opacity-80">Target a single tenant / region</div>
+                    <div className="text-[11px] opacity-80">Single region</div>
                   </div>
                 </button>
               </div>
@@ -589,7 +589,7 @@ export default function AnnouncementsPage() {
             {scope === "Regional" && (
               <div>
                 <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                  Target Regional Office (Tenant)
+                  Regional Office
                 </label>
                 <select
                   value={tenantId}
@@ -609,7 +609,7 @@ export default function AnnouncementsPage() {
 
             <div>
               <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                Announcement Title
+                Title
               </label>
               <input
                 type="text"

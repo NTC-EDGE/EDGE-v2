@@ -11,9 +11,6 @@ import { Icon as Lucide, TYPOGRAPHY, SPACING, useTheme } from '@edge/ui';
 import {
   SystemAnnouncementDto,
   normalizeAnnouncementType,
-  normalizeAnnouncementScope,
-  getAnnouncementAudienceLabel,
-  getAnnouncementScopeLabel,
 } from '@edge/api';
 
 export interface InternalAnnouncementModalProps {
@@ -36,7 +33,7 @@ const TYPE_CONFIG: Record<
 > = {
   Emergency: {
     icon: 'alert-circle',
-    label: 'EMERGENCY ADVISORY',
+    label: 'EMERGENCY',
     bg: '#FEF2F2',
     border: '#FCA5A5',
     text: '#991B1B',
@@ -44,7 +41,7 @@ const TYPE_CONFIG: Record<
   },
   Warning: {
     icon: 'alert-triangle',
-    label: 'OPERATIONAL WARNING',
+    label: 'WARNING',
     bg: '#FFFBEB',
     border: '#FCD34D',
     text: '#92400E',
@@ -52,7 +49,7 @@ const TYPE_CONFIG: Record<
   },
   Maintenance: {
     icon: 'tool',
-    label: 'SYSTEM MAINTENANCE',
+    label: 'MAINTENANCE',
     bg: '#F5F3FF',
     border: '#C4B5FD',
     text: '#5B21B6',
@@ -60,7 +57,7 @@ const TYPE_CONFIG: Record<
   },
   Reminder: {
     icon: 'bell',
-    label: 'OPERATIONAL REMINDER',
+    label: 'REMINDER',
     bg: '#F0FDFA',
     border: '#5EEAD4',
     text: '#115E59',
@@ -68,7 +65,7 @@ const TYPE_CONFIG: Record<
   },
   Info: {
     icon: 'info',
-    label: 'OFFICIAL NOTICE',
+    label: 'NOTICE',
     bg: '#EFF6FF',
     border: '#93C5FD',
     text: '#1E40AF',
@@ -99,9 +96,6 @@ export function InternalAnnouncementModal({
 
   const normType = normalizeAnnouncementType(announcement.type);
   const cfg = TYPE_CONFIG[normType] ?? TYPE_CONFIG.Info;
-  const isRegional = normalizeAnnouncementScope(announcement.scope, announcement.tenantId) === 'Regional';
-  const scopeLabel = getAnnouncementScopeLabel(announcement);
-  const audienceLabel = getAnnouncementAudienceLabel(announcement.targetAudience, announcement.scope);
 
   const hasDateRange =
     (announcement.startDate !== null && announcement.startDate !== undefined && announcement.startDate.length > 0) ||
@@ -136,12 +130,6 @@ export function InternalAnnouncementModal({
                   <View style={[styles.typeBadge, { backgroundColor: cfg.badgeBg, borderColor: cfg.border }]}>
                     <Text style={[styles.typeBadgeText, { color: cfg.text }]}>{cfg.label}</Text>
                   </View>
-                  <View style={styles.scopeBadge}>
-                    <Lucide name={isRegional ? 'map-pin' : 'globe'} size={10} color="#1E293B" />
-                    <Text style={styles.scopeBadgeText} numberOfLines={1}>
-                      {scopeLabel}
-                    </Text>
-                  </View>
                 </View>
                 <Text style={styles.postedDate}>
                   Published: {formatDisplayDate(announcement.createdAt)}
@@ -163,22 +151,8 @@ export function InternalAnnouncementModal({
           <ScrollView contentContainerStyle={styles.contentBody} showsVerticalScrollIndicator={false}>
             <Text style={[styles.titleText, { color: textColor }]}>{announcement.title}</Text>
 
-            <View style={styles.metaRow}>
-              <View style={[styles.metaChip, { backgroundColor: chipBg }]}>
-                <Lucide name={isRegional ? 'map-pin' : 'globe'} size={13} color={mutedColor} />
-                <Text style={[styles.metaChipText, { color: mutedColor }]}>
-                  Scope: {scopeLabel}
-                </Text>
-              </View>
-
-              <View style={[styles.metaChip, { backgroundColor: chipBg }]}>
-                <Lucide name="users" size={13} color={mutedColor} />
-                <Text style={[styles.metaChipText, { color: mutedColor }]}>
-                  Audience: {audienceLabel}
-                </Text>
-              </View>
-
-              {hasDateRange && (
+            {hasDateRange && (
+              <View style={styles.metaRow}>
                 <View style={[styles.metaChip, { backgroundColor: chipBg }]}>
                   <Lucide name="calendar" size={13} color={mutedColor} />
                   <Text style={[styles.metaChipText, { color: mutedColor }]}>
@@ -186,20 +160,11 @@ export function InternalAnnouncementModal({
                     {announcement.endDate ? ` – ${formatDisplayDate(announcement.endDate)}` : ''}
                   </Text>
                 </View>
-              )}
-            </View>
+              </View>
+            )}
 
             <View style={[styles.messageBox, { backgroundColor: msgBg, borderColor: cardBorder }]}>
               <Text style={[styles.messageText, { color: textColor }]}>{announcement.message}</Text>
-            </View>
-
-            <View style={styles.authorityFootnote}>
-              <Lucide name="shield" size={14} color="#0284C7" />
-              <Text style={styles.authorityFootnoteText}>
-                {isRegional
-                  ? `${scopeLabel} · Official Regional Operational Advisory`
-                  : 'National Telecommunications Commission · System-Wide Operational Advisory'}
-              </Text>
             </View>
           </ScrollView>
 
@@ -218,9 +183,9 @@ export function InternalAnnouncementModal({
                 style={styles.acknowledgeButton}
                 onPress={handleAcknowledge}
                 accessibilityRole="button"
-                accessibilityLabel="Acknowledge and dismiss banner"
+                accessibilityLabel="Dismiss banner"
               >
-                <Text style={styles.acknowledgeButtonText}>Acknowledge & Dismiss</Text>
+                <Text style={styles.acknowledgeButtonText}>Dismiss</Text>
               </Pressable>
             )}
           </View>

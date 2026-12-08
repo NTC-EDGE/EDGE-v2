@@ -48,15 +48,15 @@ export function ReleaseApplicationModal({
           <Text style={{ fontWeight: TYPOGRAPHY.weights.semibold, color: isDark ? colors.neutral[200] : COLORS.neutral[700] }}>
             {officerName || 'another officer'}
           </Text>
-          . It will be returned to the queue as unclaimed so another officer can take and process it.
+          {' '}back to the unassigned queue?
         </>
       ) : (
         <>
-          Are you sure you want to release{' '}
+          Release{' '}
           <Text style={{ fontWeight: TYPOGRAPHY.weights.semibold, color: isDark ? colors.neutral[200] : COLORS.neutral[700] }}>
             {applicationNumber || 'this application'}
           </Text>
-          ? It will be returned to the queue as unclaimed for {stageLabel} so other officers can take and continue processing it.
+          {' '}back to the unassigned {stageLabel} queue?
         </>
       )}
     </Text>

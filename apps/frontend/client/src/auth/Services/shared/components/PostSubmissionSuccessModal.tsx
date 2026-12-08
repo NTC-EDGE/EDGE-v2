@@ -83,13 +83,11 @@ export function PostSubmissionSuccessModal({
           >
             {serviceTitle ? (
               <Text>
-                Your application for <Text style={{ fontWeight: "700", color: "#1E293B" }}>{serviceTitle}</Text> has been received and is now queued for evaluation.
+                Your application for <Text style={{ fontWeight: "700", color: "#1E293B" }}>{serviceTitle}</Text> has been submitted.
               </Text>
             ) : (
-              "Your application has been received and is now queued for evaluation by NTC officers."
+              "Your application has been submitted."
             )}
-            {"\n\n"}
-            What would you like to do next?
           </Text>
 
           {/* Two Distinct Actions */}

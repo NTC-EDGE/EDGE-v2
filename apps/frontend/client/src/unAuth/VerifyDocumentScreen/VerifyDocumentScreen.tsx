@@ -181,13 +181,9 @@ export function VerifyDocumentScreen({ route }: VerifyDocumentScreenProps) {
         {/* Main Card */}
         <View style={styles.card}>
           <View style={styles.cardIntro}>
-            <View style={styles.shieldBadge}>
-              <Icon name="shield" size={16} color="#1D4ED8" />
-              <Text style={styles.shieldBadgeText}>NTC EDGE Public Verification</Text>
-            </View>
-            <Text style={styles.cardTitle}>Verify License, Certificate, Permit, or Receipt</Text>
+            <Text style={styles.cardTitle}>Document Verification</Text>
             <Text style={styles.cardSubtitle}>
-              Scan the QR code printed on any official NTC accountable form or enter its verification or control number below to confirm authenticity in real time.
+              Scan a document QR code or enter its verification or control number.
             </Text>
           </View>
 
@@ -296,7 +292,7 @@ export function VerifyDocumentScreen({ route }: VerifyDocumentScreenProps) {
           {/* Privacy Notice & Navigation Footer */}
           <View style={styles.footerRow}>
             <Text style={styles.privacyNote}>
-              In compliance with RA 10173 (Data Privacy Act of 2012), personal contact details and residential addresses are intentionally excluded from public verification results.
+              Personal contact details and addresses are omitted for privacy (RA 10173).
             </Text>
 
             {Platform.OS === "web" && (

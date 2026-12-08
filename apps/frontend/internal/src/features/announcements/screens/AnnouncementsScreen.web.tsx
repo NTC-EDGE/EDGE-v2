@@ -807,7 +807,7 @@ export function AnnouncementsScreen() {
             <View style={[styles.modalContent, { backgroundColor: cardBg, borderColor }]}>
               <View style={[styles.modalHeader, { borderBottomColor: borderColor }]}>
                 <Text style={[styles.modalTitle, { color: textColor }]}>
-                  {editingAnn !== null ? 'Edit Regional Announcement' : 'New Regional Announcement / Reminder'}
+                  {editingAnn !== null ? 'Edit Announcement' : 'New Announcement'}
                 </Text>
                 <Pressable onPress={() => setIsAddModalOpen(false)}>
                   <Lucide name="x" size={18} color={textColor} />
@@ -815,14 +815,6 @@ export function AnnouncementsScreen() {
               </View>
 
               <ScrollView style={{ padding: SPACING[20] }} showsVerticalScrollIndicator={false}>
-                {/* Locked Scope Notice */}
-                <View style={[styles.scopeInfoBox, { backgroundColor: isDark ? colors.neutral[900] : '#EFF6FF', borderColor: isDark ? colors.neutral[700] : '#BFDBFE' }]}>
-                  <Lucide name="map-pin" size={14} color={isDark ? colors.brand[400] : '#1D4ED8'} />
-                  <Text style={[styles.scopeInfoText, { color: isDark ? colors.neutral[200] : '#1E3A8A' }]}>
-                    Scoped strictly to <Text style={{ fontWeight: '700' }}>{activeTenantName}</Text>. Clients only receive regional notices if they have transactions in your region.
-                  </Text>
-                </View>
-
                 {formError !== null && (
                   <View style={[styles.errorBox, { backgroundColor: isDark ? '#7F1D1D' : '#FEE2E2', marginTop: SPACING[12] }]}>
                     <Lucide name="alert-triangle" size={16} color={isDark ? '#FCA5A5' : '#991B1B'} />
@@ -856,7 +848,7 @@ export function AnnouncementsScreen() {
                   onChangeText={setMessage}
                 />
 
-                <Text style={[styles.inputLabel, { color: textColor, marginTop: SPACING[12] }]}>Category / Type</Text>
+                <Text style={[styles.inputLabel, { color: textColor, marginTop: SPACING[12] }]}>Type</Text>
                 <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
                   {ANNOUNCEMENT_TYPES.map((t) => (
                     <Pressable

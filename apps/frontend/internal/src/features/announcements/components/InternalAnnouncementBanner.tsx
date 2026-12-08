@@ -11,8 +11,6 @@ import {
   useStaffAnnouncements,
   SystemAnnouncementDto,
   normalizeAnnouncementType,
-  normalizeAnnouncementScope,
-  getAnnouncementScopeLabel,
 } from '@edge/api';
 import { InternalAnnouncementModal } from './InternalAnnouncementModal';
 
@@ -161,8 +159,6 @@ export function InternalAnnouncementBanner({
 
   const normType = normalizeAnnouncementType(current.type);
   const styleCfg = TYPE_STYLES[normType] ?? TYPE_STYLES.Info;
-  const isRegional = normalizeAnnouncementScope(current.scope, current.tenantId) === 'Regional';
-  const scopeLabel = getAnnouncementScopeLabel(current);
 
   return (
     <>
@@ -187,12 +183,6 @@ export function InternalAnnouncementBanner({
                 <View style={[styles.badge, { backgroundColor: styleCfg.badgeBg, borderColor: styleCfg.border }]}>
                   <Text style={[styles.badgeText, { color: styleCfg.badgeText }]}>
                     {normType.toUpperCase()}
-                  </Text>
-                </View>
-                <View style={styles.scopeChip}>
-                  <Lucide name={isRegional ? 'map-pin' : 'globe'} size={10} color={styleCfg.text} />
-                  <Text style={[styles.scopeChipText, { color: styleCfg.text }]} numberOfLines={1}>
-                    {scopeLabel}
                   </Text>
                 </View>
                 <Text style={[styles.title, { color: styleCfg.text }]} numberOfLines={1}>

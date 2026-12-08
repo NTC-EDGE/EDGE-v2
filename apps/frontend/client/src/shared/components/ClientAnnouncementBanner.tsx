@@ -11,8 +11,6 @@ import {
   useClientAnnouncements,
   SystemAnnouncementDto,
   normalizeAnnouncementType,
-  normalizeAnnouncementScope,
-  getAnnouncementScopeLabel,
 } from "@edge/api";
 import { ClientAnnouncementModal } from "./ClientAnnouncementModal";
 
@@ -200,8 +198,6 @@ export function ClientAnnouncementBanner({
 
   const normType = normalizeAnnouncementType(currentAnnouncement.type);
   const styleCfg = TYPE_STYLES[normType] ?? TYPE_STYLES.Info;
-  const isRegional = normalizeAnnouncementScope(currentAnnouncement.scope, currentAnnouncement.tenantId) === "Regional";
-  const scopeLabel = getAnnouncementScopeLabel(currentAnnouncement);
 
   return (
     <>
@@ -225,12 +221,6 @@ export function ClientAnnouncementBanner({
                 <View style={[styles.badge, { backgroundColor: styleCfg.badgeBg, borderColor: styleCfg.border }]}>
                   <Text style={[styles.badgeText, { color: styleCfg.badgeText }]}>
                     {normType.toUpperCase()}
-                  </Text>
-                </View>
-                <View style={styles.scopeChip}>
-                  <Icon name={isRegional ? "map-pin" : "globe"} size={10} color={styleCfg.text} />
-                  <Text style={[styles.scopeChipText, { color: styleCfg.text }]} numberOfLines={1}>
-                    {scopeLabel}
                   </Text>
                 </View>
                 <Text style={[styles.title, { color: styleCfg.text }]} numberOfLines={1}>

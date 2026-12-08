@@ -79,7 +79,7 @@ export function ConvertToRealModal({
           <ScrollView style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false}>
             <View style={styles.modalBody}>
               <Text style={styles.bodyText}>
-                Confirming will create a new Official Application in My Applications and leave this For Assessment record intact. Your new application will proceed through the full regulatory workflow (Evaluator, Accountant, Client Payment, and Cashier).
+                Create an official application from this assessment. All details and uploaded files will be copied over.
               </Text>
 
               {/* Assessment Details Summary Card */}
@@ -98,13 +98,6 @@ export function ConvertToRealModal({
                   <Text style={styles.summaryLabelHighlight}>Total Assessed Fee:</Text>
                   <Text style={styles.summaryValueHighlight}>{formatCurrency(totalAmount)}</Text>
                 </View>
-              </View>
-
-              <View style={styles.infoBox}>
-                <Icon name="shield" size={15} color="#0369A1" />
-                <Text style={styles.infoBoxText}>
-                  All submitted applicant details, form answers, and uploaded requirements will be automatically copied into the new official application.
-                </Text>
               </View>
             </View>
           </ScrollView>

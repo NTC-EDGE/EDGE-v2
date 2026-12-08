@@ -14,10 +14,8 @@ import {
   Upload,
   RotateCcw,
   CheckCircle2,
-  Sparkles,
   FileText,
   Mail,
-  Info,
   Loader2,
   Check,
   X,
@@ -203,24 +201,20 @@ export function ReportLogoBrandingSection({
   }> = [
     {
       slot: "left_seal",
-      title: "Left Header Seal (Government / Campaign Seal)",
-      subtitle:
-        "Appears on the upper-left header of Statutory Reports, Statements of Account, Official Receipts, and Issued Documents.",
-      recommendedTip:
-        "Replace with the Bagong Pilipinas seal or any updated government emblem. Square transparent PNG (at least 300×300 px) recommended.",
-      defaultName: "ph-seal.png (Republic of the Philippines Seal)",
+      title: "Left Header Seal",
+      subtitle: "PH Seal, Bagong Pilipinas, or government seal on document headers.",
+      recommendedTip: "PNG, JPG, or WebP (max 2 MB). Transparent PNG recommended.",
+      defaultName: "ph-seal.png",
       metadata: leftLogo,
       previewUrl: leftPreviewUrl,
       inputRef: leftFileInputRef,
     },
     {
       slot: "agency_seal",
-      title: "Right Header Seal (NTC Official Agency Logo)",
-      subtitle:
-        "Appears on the upper-right header of all official reports, Order of Payment vouchers, issued document watermarks, and outbound emails.",
-      recommendedTip:
-        "Square transparent PNG (at least 300×300 px) recommended for crisp print and watermark rendering.",
-      defaultName: "ntc-Logo.png (NTC Official Seal)",
+      title: "Right Header Seal (NTC Logo)",
+      subtitle: "NTC seal on document headers, watermarks, and emails.",
+      recommendedTip: "PNG, JPG, or WebP (max 2 MB). Transparent PNG recommended.",
+      defaultName: "ntc-Logo.png",
       metadata: agencyLogo,
       previewUrl: agencyPreviewUrl,
       inputRef: agencyFileInputRef,
@@ -230,33 +224,22 @@ export function ReportLogoBrandingSection({
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-4">
-        <div>
-          <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
-            <ImageIcon className="h-5 w-5 text-indigo-500" />
-            <span>Report &amp; Document Branding Logos</span>
-          </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            Configure the 2 official seals displayed across generated PDF reports, printable HTML views, and system emails. Uploads take effect immediately across all regions.
-          </p>
-        </div>
-        <span className="inline-flex items-center gap-1.5 self-start sm:self-center px-3 py-1 rounded-full text-xs font-bold bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border border-indigo-500/20">
-          <Sparkles className="h-3.5 w-3.5" />
-          <span>System-Wide Instant Sync</span>
-        </span>
+      <div className="border-b border-slate-100 dark:border-slate-800 pb-4">
+        <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+          <ImageIcon className="h-5 w-5 text-indigo-500" />
+          <span>Report &amp; Document Logos</span>
+        </h2>
+        <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+          Changes apply immediately across all reports, issued accountable forms, and emails.
+        </p>
       </div>
 
       {/* Live Document Header Mockup Preview */}
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-4 sm:p-5 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <FileText className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
-            <span className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-              Live Report Header Preview
-            </span>
-          </div>
-          <span className="text-[11px] text-slate-500 dark:text-slate-400">
-            Preview of how both configured seals appear on printed documents
+        <div className="flex items-center gap-2">
+          <FileText className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+          <span className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+            Header Preview
           </span>
         </div>
 
@@ -472,7 +455,7 @@ export function ReportLogoBrandingSection({
               )}
             </div>
             <p className="text-xs text-slate-600 dark:text-slate-400">
-              When enabled, automated SMTP notification emails automatically embed the configured Right Header / NTC Official Agency Logo.
+              Use the configured NTC seal in outbound system emails.
             </p>
           </div>
         </div>
@@ -516,26 +499,6 @@ export function ReportLogoBrandingSection({
               )}
             </span>
           </button>
-        </div>
-      </div>
-
-      {/* Coverage Information Callout */}
-      <div className="rounded-xl border border-blue-200 dark:border-blue-900/60 bg-blue-50/70 dark:bg-blue-950/30 p-4 flex items-start gap-3">
-        <Info className="h-5 w-5 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
-        <div className="text-xs text-blue-900 dark:text-blue-200 space-y-1 leading-relaxed">
-          <p className="font-bold">Where these logos apply automatically across all portals:</p>
-          <p>
-            <strong>Client-Issued Accountable Forms</strong> (all 80 Licenses, Certificates, Permits, Accreditations &amp; Exam Admission Slips),{" "}
-            <strong>Official Receipts (AF-51 Portrait &amp; Landscape)</strong>,{" "}
-            <strong>NTC 1-xx Application Forms</strong>,{" "}
-            <strong>Statements of Account (SOA)</strong>,{" "}
-            <strong>Orders of Payment (OP)</strong>,{" "}
-            <strong>All 22+ Statutory Reports</strong> (PDF &amp; browser print preview), and{" "}
-            <strong>Outbound System Emails</strong>.
-          </p>
-          <p className="text-blue-800/80 dark:text-blue-300/80">
-            When using Built-in Defaults, original official PDF template artwork remains untouched. Uploading a custom seal (e.g., Bagong Pilipinas) automatically masks and replaces the header seal on generated documents—and clicking <strong>Reset to Default</strong> reverts instantly.
-          </p>
         </div>
       </div>
 

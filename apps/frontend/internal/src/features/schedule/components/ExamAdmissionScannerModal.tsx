@@ -533,8 +533,8 @@ export function ExamAdmissionScannerModal({
                           />
                           <Text style={styles.viewfinderHintText}>
                             {isQrDetectedFlash
-                              ? 'QR Code Detected! Verifying...'
-                              : 'Live QR Scanner Active — Show QR code in front of camera'}
+                              ? 'QR detected — verifying...'
+                              : 'Point camera at QR code'}
                           </Text>
                         </View>
                       </View>
