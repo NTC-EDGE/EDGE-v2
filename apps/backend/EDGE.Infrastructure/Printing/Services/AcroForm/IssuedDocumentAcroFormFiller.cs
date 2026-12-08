@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using EDGE.Application.Common.Interfaces;
 using EDGE.Infrastructure.Printing.Models;
 using iText.Barcodes;
 using iText.Forms;
@@ -26,7 +28,8 @@ public static class IssuedDocumentAcroFormFiller
     public static byte[] Fill(
         byte[] templateBytes,
         IssuedDocumentModel model,
-        string? verificationPortalBaseUrl = null)
+        string? verificationPortalBaseUrl = null,
+        ReportLogoBundle? logos = null)
     {
         if (templateBytes == null || templateBytes.Length == 0)
         {
@@ -160,6 +163,20 @@ public static class IssuedDocumentAcroFormFiller
 
                 // Flatten all form fields to bake values into the statutory template
                 form.FlattenFields();
+
+                // 12B. Over-stamp custom header logos (e.g., Bagong Pilipinas replacing PH Seal) when configured
+                if (PdfHeaderLogoOverStamper.HasAnyCustomLogo(logos))
+                {
+                    var exclusions = new List<iText.Kernel.Geom.Rectangle>();
+                    if (qrRect != null) exclusions.Add(qrRect);
+                    if (photoRect != null) exclusions.Add(photoRect);
+                    if (string.Equals(model.DocumentType, "Admission Slip", StringComparison.OrdinalIgnoreCase))
+                    {
+                        exclusions.Add(new iText.Kernel.Geom.Rectangle(697.998f, 471.851f, 107.687f, 102.519f));
+                        exclusions.Add(new iText.Kernel.Geom.Rectangle(43.328f, 473.966f, 104.606f, 100.988f));
+                    }
+                    PdfHeaderLogoOverStamper.ApplyToPdfDocument(pdfDoc, logos, exclusions);
+                }
 
                 // 13. Stamp Vector QR Code on top layer after flattening
                 StampQrCode(pdfDoc, qrPage, qrRect, model, verificationPortalBaseUrl);

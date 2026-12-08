@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using EDGE.Application.Common.Interfaces;
 using EDGE.Infrastructure.Printing.Models;
 using iText.Forms;
 using iText.Kernel.Geom;
@@ -18,7 +19,8 @@ public static class OfficialReceiptAcroFormFiller
     public static byte[] Fill(
         byte[] templateBytes,
         OfficialReceiptModel model,
-        string? verificationPortalBaseUrl = null)
+        string? verificationPortalBaseUrl = null,
+        ReportLogoBundle? logos = null)
     {
         if (templateBytes == null || templateBytes.Length == 0)
         {
@@ -73,6 +75,18 @@ public static class OfficialReceiptAcroFormFiller
                 form.FlattenFields();
             }
 
+            // Over-stamp custom configured header logos (e.g., Bagong Pilipinas / NTC Seal) if uploaded in Admin Settings
+            if (PdfHeaderLogoOverStamper.HasAnyCustomLogo(logos) && pdfDoc.GetNumberOfPages() >= 1)
+            {
+                var pageSize = pdfDoc.GetFirstPage().GetPageSize();
+                // or_portrait-template.pdf uses a full-page raster background; provide calibrated portrait header seal fallbacks
+                var sealSize = Math.Min(54f, pageSize.GetWidth() * 0.145f);
+                var sealY = pageSize.GetHeight() - sealSize - (pageSize.GetHeight() * 0.055f);
+                var fallbackLeft = new Rectangle(pageSize.GetWidth() * 0.06f, sealY, sealSize, sealSize);
+                var fallbackRight = new Rectangle(pageSize.GetWidth() - sealSize - (pageSize.GetWidth() * 0.06f), sealY, sealSize, sealSize);
+                PdfHeaderLogoOverStamper.ApplyToPdfDocument(pdfDoc, logos, fallbackLeftRect: fallbackLeft, fallbackRightRect: fallbackRight);
+            }
+
             // Stamp scannable verification QR code in bottom-left margin when receipt number is available
             StampVerificationQr(pdfDoc, model.ReceiptNo, verificationPortalBaseUrl, isLandscape: false);
         }
@@ -84,9 +98,12 @@ public static class OfficialReceiptAcroFormFiller
         byte[] pdfBytes,
         string? receiptNo,
         string? verificationPortalBaseUrl = null,
-        bool isLandscape = true)
+        bool isLandscape = true,
+        ReportLogoBundle? logos = null)
     {
-        if (pdfBytes == null || pdfBytes.Length == 0 || string.IsNullOrWhiteSpace(receiptNo))
+        bool needsQr = !string.IsNullOrWhiteSpace(receiptNo);
+        bool needsLogos = PdfHeaderLogoOverStamper.HasAnyCustomLogo(logos);
+        if (pdfBytes == null || pdfBytes.Length == 0 || (!needsQr && !needsLogos))
         {
             return pdfBytes ?? Array.Empty<byte>();
         }
@@ -99,7 +116,14 @@ public static class OfficialReceiptAcroFormFiller
             using (var writer = new PdfWriter(outStream))
             using (var pdfDoc = new PdfDocument(reader, writer))
             {
-                StampVerificationQr(pdfDoc, receiptNo, verificationPortalBaseUrl, isLandscape);
+                if (needsLogos)
+                {
+                    PdfHeaderLogoOverStamper.ApplyToPdfDocument(pdfDoc, logos);
+                }
+                if (needsQr)
+                {
+                    StampVerificationQr(pdfDoc, receiptNo, verificationPortalBaseUrl, isLandscape);
+                }
             }
             return outStream.ToArray();
         }

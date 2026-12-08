@@ -523,17 +523,18 @@ export function ReportLogoBrandingSection({
       <div className="rounded-xl border border-blue-200 dark:border-blue-900/60 bg-blue-50/70 dark:bg-blue-950/30 p-4 flex items-start gap-3">
         <Info className="h-5 w-5 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
         <div className="text-xs text-blue-900 dark:text-blue-200 space-y-1 leading-relaxed">
-          <p className="font-bold">Where these logos apply automatically:</p>
+          <p className="font-bold">Where these logos apply automatically across all portals:</p>
           <p>
-            All <strong>22+ Statutory Reports</strong> (PDF &amp; browser print preview),{" "}
-            <strong>Statements of Account</strong> (AcroForm PDF &amp; Internal/Client HTML),{" "}
-            <strong>Orders of Payment</strong> (AcroForm PDF &amp; HTML),{" "}
-            <strong>Official Receipts</strong> (PDF &amp; standalone HTML; physical pad overlay stays clean),{" "}
-            <strong>Issued Documents</strong> (QuestPDF &amp; HTML watermark), and{" "}
+            <strong>Client-Issued Accountable Forms</strong> (all 80 Licenses, Certificates, Permits, Accreditations &amp; Exam Admission Slips),{" "}
+            <strong>Official Receipts (AF-51 Portrait &amp; Landscape)</strong>,{" "}
+            <strong>NTC 1-xx Application Forms</strong>,{" "}
+            <strong>Statements of Account (SOA)</strong>,{" "}
+            <strong>Orders of Payment (OP)</strong>,{" "}
+            <strong>All 22+ Statutory Reports</strong> (PDF &amp; browser print preview), and{" "}
             <strong>Outbound System Emails</strong>.
           </p>
           <p className="text-blue-800/80 dark:text-blue-300/80">
-            Note: Pre-printed official NTC statutory application form PDFs (e.g., NTC 1-01 to NTC 1-25) preserve their baked-in government form artwork until the PDF template itself is replaced.
+            When using Built-in Defaults, original official PDF template artwork remains untouched. Uploading a custom seal (e.g., Bagong Pilipinas) automatically masks and replaces the header seal on generated documents—and clicking <strong>Reset to Default</strong> reverts instantly.
           </p>
         </div>
       </div>

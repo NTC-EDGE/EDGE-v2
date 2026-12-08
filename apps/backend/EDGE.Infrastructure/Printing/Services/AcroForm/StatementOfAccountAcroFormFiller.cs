@@ -193,9 +193,16 @@ public static class StatementOfAccountAcroFormFiller
             }
 
             // 10. Over-stamp custom header logos if configured in Admin Report Branding settings
-            if (logos != null && (logos.LeftSeal.IsCustom || logos.AgencySeal.IsCustom))
+            if (PdfHeaderLogoOverStamper.HasAnyCustomLogo(logos) && pdfDoc.GetNumberOfPages() >= 1)
             {
-                OverStampCustomHeaderLogos(pdfDoc, logos);
+                var pageSize = pdfDoc.GetFirstPage().GetPageSize();
+                var fallbackLeft = new Rectangle(58f, pageSize.GetHeight() - 102f, 54f, 54f);
+                var fallbackRight = new Rectangle(pageSize.GetWidth() - 112f, pageSize.GetHeight() - 102f, 54f, 54f);
+                PdfHeaderLogoOverStamper.ApplyToPdfDocument(
+                    pdfDoc,
+                    logos,
+                    fallbackLeftRect: fallbackLeft,
+                    fallbackRightRect: fallbackRight);
             }
 
             // 11. Stamp scannable verification QR code in clear bottom-right margin
@@ -211,123 +218,6 @@ public static class StatementOfAccountAcroFormFiller
         }
 
         return outStream.ToArray();
-    }
-
-    internal static IReadOnlyList<Rectangle> DetectHeaderImageRects(PdfPage page)
-    {
-        var pageSize = page.GetPageSize();
-        var minHeaderY = pageSize.GetHeight() * 0.78f;
-        var listener = new HeaderImageRectListener(minHeaderY, pageSize.GetWidth());
-        var processor = new PdfCanvasProcessor(listener);
-        processor.ProcessPageContent(page);
-        return listener.Rects;
-    }
-
-    private static void OverStampCustomHeaderLogos(PdfDocument pdfDoc, ReportLogoBundle logos)
-    {
-        try
-        {
-            if (pdfDoc.GetNumberOfPages() < 1) return;
-
-            var page = pdfDoc.GetFirstPage();
-            var pageSize = page.GetPageSize();
-            var detected = DetectHeaderImageRects(page);
-
-            // Identify left and right header seal bounding boxes dynamically, falling back to A4 SOA header defaults
-            var leftRect = detected
-                .Where(r => r.GetX() + (r.GetWidth() / 2f) < pageSize.GetWidth() * 0.42f)
-                .OrderBy(r => r.GetX())
-                .FirstOrDefault()
-                ?? new Rectangle(58f, pageSize.GetHeight() - 102f, 54f, 54f);
-
-            var rightRect = detected
-                .Where(r => r.GetX() + (r.GetWidth() / 2f) > pageSize.GetWidth() * 0.58f)
-                .OrderByDescending(r => r.GetX())
-                .FirstOrDefault()
-                ?? new Rectangle(pageSize.GetWidth() - 112f, pageSize.GetHeight() - 102f, 54f, 54f);
-
-            var canvas = new PdfCanvas(page.NewContentStreamAfter(), page.GetResources(), pdfDoc);
-
-            if (logos.LeftSeal.IsCustom && logos.LeftSeal.Bytes.Length > 0)
-            {
-                MaskAndStampLogo(canvas, leftRect, logos.LeftSeal.Bytes);
-            }
-
-            if (logos.AgencySeal.IsCustom && logos.AgencySeal.Bytes.Length > 0)
-            {
-                MaskAndStampLogo(canvas, rightRect, logos.AgencySeal.Bytes);
-            }
-        }
-        catch
-        {
-            // Never fail SOA PDF generation if header logo over-stamping fails
-        }
-    }
-
-    private static void MaskAndStampLogo(PdfCanvas canvas, Rectangle targetRect, byte[] logoBytes)
-    {
-        var imageData = ImageDataFactory.Create(logoBytes);
-        var imgWidth = imageData.GetWidth();
-        var imgHeight = imageData.GetHeight();
-        if (imgWidth <= 0 || imgHeight <= 0) return;
-
-        // Paint crisp white rectangle over baked-in template logo (slight 1.5pt bleed to cleanly cover edges)
-        const float pad = 1.5f;
-        canvas.SaveState();
-        canvas.SetFillColor(ColorConstants.WHITE);
-        canvas.Rectangle(
-            targetRect.GetX() - pad,
-            targetRect.GetY() - pad,
-            targetRect.GetWidth() + (pad * 2f),
-            targetRect.GetHeight() + (pad * 2f));
-        canvas.Fill();
-
-        // Aspect-fit custom seal centered within targetRect
-        var scale = Math.Min(targetRect.GetWidth() / imgWidth, targetRect.GetHeight() / imgHeight);
-        var drawW = imgWidth * scale;
-        var drawH = imgHeight * scale;
-        var drawX = targetRect.GetX() + ((targetRect.GetWidth() - drawW) / 2f);
-        var drawY = targetRect.GetY() + ((targetRect.GetHeight() - drawH) / 2f);
-
-        canvas.AddImageFittedIntoRectangle(imageData, new Rectangle(drawX, drawY, drawW, drawH), false);
-        canvas.RestoreState();
-    }
-
-    private sealed class HeaderImageRectListener : IEventListener
-    {
-        private readonly float _minHeaderY;
-        private readonly float _pageWidth;
-        public List<Rectangle> Rects { get; } = new();
-
-        public HeaderImageRectListener(float minHeaderY, float pageWidth)
-        {
-            _minHeaderY = minHeaderY;
-            _pageWidth = pageWidth;
-        }
-
-        public void EventOccurred(IEventData data, EventType type)
-        {
-            if (type != EventType.RENDER_IMAGE || data is not ImageRenderInfo renderInfo)
-            {
-                return;
-            }
-
-            var ctm = renderInfo.GetImageCtm();
-            if (ctm == null) return;
-
-            var x = ctm.Get(Matrix.I31);
-            var y = ctm.Get(Matrix.I32);
-            var w = Math.Abs(ctm.Get(Matrix.I11));
-            var h = Math.Abs(ctm.Get(Matrix.I22));
-
-            // Keep only header-sized seal graphics (ignore tiny 1px lines or full-page background scans)
-            if (y >= _minHeaderY && w >= 18f && h >= 18f && w <= _pageWidth * 0.35f)
-            {
-                Rects.Add(new Rectangle(x, y, w, h));
-            }
-        }
-
-        public ICollection<EventType> GetSupportedEvents() => new[] { EventType.RENDER_IMAGE };
     }
 
     private static void FillLineItems(PdfAcroForm form, StatementOfAccountModel model)

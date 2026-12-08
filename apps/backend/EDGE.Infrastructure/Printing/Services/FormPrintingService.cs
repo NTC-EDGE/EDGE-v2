@@ -277,7 +277,12 @@ public class FormPrintingService : IFormPrintingService
                 if (cloudTemplate == null || cloudTemplate.Length == 0) continue;
 
                 var renderedCloud = TryOverlayWithFallbackRenderer(cloudTemplate, overlays, _fillerService, formLabel, candidate);
-                if (renderedCloud != null) return renderedCloud;
+                if (renderedCloud != null)
+                {
+                    return EDGE.Infrastructure.Printing.Services.AcroForm.PdfHeaderLogoOverStamper.ApplyToPdfBytes(
+                        renderedCloud,
+                        _reportLogoProvider?.GetLogos());
+                }
             }
         }
 
@@ -301,13 +306,20 @@ public class FormPrintingService : IFormPrintingService
 
             // Use direct OverlayPdfRenderer directly so a failing/mocked _fillerService never breaks bundled official templates
             var renderedBundled = TryOverlayWithFallbackRenderer(bundledTemplate, overlays, fillerService: null, formLabel, candidate);
-            if (renderedBundled != null) return renderedBundled;
+            if (renderedBundled != null)
+            {
+                return EDGE.Infrastructure.Printing.Services.AcroForm.PdfHeaderLogoOverStamper.ApplyToPdfBytes(
+                    renderedBundled,
+                    _reportLogoProvider?.GetLogos());
+            }
 
             // Only return the raw template when no overlays were requested; otherwise return null so the caller
             // falls back to the populated 1:1 QuestPDF report instead of silently serving a blank form.
             if (overlays.Count == 0)
             {
-                return bundledTemplate;
+                return EDGE.Infrastructure.Printing.Services.AcroForm.PdfHeaderLogoOverStamper.ApplyToPdfBytes(
+                    bundledTemplate,
+                    _reportLogoProvider?.GetLogos());
             }
 
             _logger?.LogError(
@@ -391,7 +403,8 @@ public class FormPrintingService : IFormPrintingService
                         overlaidBytes,
                         model.ReceiptNo,
                         verifyBaseUrl,
-                        isLandscape: true);
+                        isLandscape: true,
+                        logos: _reportLogoProvider?.GetLogos());
                 }
                 catch (Exception ex)
                 {
@@ -427,7 +440,8 @@ public class FormPrintingService : IFormPrintingService
                 return EDGE.Infrastructure.Printing.Services.AcroForm.OfficialReceiptAcroFormFiller.Fill(
                     portraitTemplate,
                     model,
-                    verifyBaseUrl);
+                    verifyBaseUrl,
+                    _reportLogoProvider?.GetLogos());
             }
             catch (Exception ex)
             {
@@ -563,7 +577,8 @@ public class FormPrintingService : IFormPrintingService
                     return EDGE.Infrastructure.Printing.Services.AcroForm.IssuedDocumentAcroFormFiller.Fill(
                         templateBytes,
                         model,
-                        verifyBaseUrl);
+                        verifyBaseUrl,
+                        _reportLogoProvider?.GetLogos());
                 }
                 catch (Exception ex)
                 {
