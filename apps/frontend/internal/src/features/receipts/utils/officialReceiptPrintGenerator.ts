@@ -1,4 +1,9 @@
-import { buildReportLogoConfig, OfficialReceiptDto, ReportLogoConfig } from '@edge/api';
+import {
+  buildDocumentVerificationUrl,
+  buildReportLogoConfig,
+  OfficialReceiptDto,
+  ReportLogoConfig,
+} from '@edge/api';
 import {
   PaperSize,
   PrintOutputMode,
@@ -6,6 +11,7 @@ import {
   PAPER_DIMENSIONS,
 } from '../../queue/types/documentPrintTypes';
 import { openDocumentPrintWindow } from '../../queue/utils/documentPrintGenerator';
+import { generateScannableQrSvg } from '../../queue/utils/qrSvgGenerator';
 
 export interface OfficialReceiptPrintOptions {
   outputMode: PrintOutputMode;
@@ -22,6 +28,7 @@ export interface OfficialReceiptPrintOptions {
   collectingOfficerTitle?: string;
   agencyOffice?: string;
   reportLogos?: ReportLogoConfig;
+  verificationPortalBaseUrl?: string;
 }
 
 export const OFFICIAL_RECEIPT_PORTRAIT_DIMENSIONS = {
@@ -170,6 +177,9 @@ function generateOfficialReceiptPlainPaperHtml(
   `).join('');
 
   const activeLogos = options.reportLogos ?? buildReportLogoConfig();
+  const orQrCode = `NTC-OR-${safeStr(receipt.officialReceiptNumber, 'OFFICIAL')}`;
+  const orQrPayload = buildDocumentVerificationUrl(orQrCode, options.verificationPortalBaseUrl);
+  const orQrSvg = generateScannableQrSvg(orQrPayload);
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -389,7 +399,16 @@ function generateOfficialReceiptPlainPaperHtml(
     </div>
 
     <div>
-      <div class="signature-section">
+      <div style="display: flex; align-items: flex-end; justify-content: space-between; margin-top: 8px; gap: 10px;">
+        <div style="display: flex; align-items: center; gap: 6px;">
+          <div style="width: 44px; height: 44px; border: 0.6pt solid #cbd5e1; padding: 2px; background: #ffffff;">
+            ${orQrSvg}
+          </div>
+          <div style="font-size: 6.2pt; color: #475569; line-height: 1.25;">
+            <div style="font-weight: bold; color: #0f172a;">VERIFY RECEIPT</div>
+            <div style="font-family: monospace;">${orQrCode}</div>
+          </div>
+        </div>
         <div class="signature-box">
           <div style="font-size: 7pt; color: #475569; margin-bottom: 8px;">RECEIVED THE AMOUNT STATED ABOVE</div>
           <div class="sign-line"></div>
@@ -447,6 +466,9 @@ function generateOfficialReceiptOverlayHtml(
   }).join('\n');
 
   const activeLogos = options.reportLogos ?? buildReportLogoConfig();
+  const orQrCode = `NTC-OR-${safeStr(receipt.officialReceiptNumber, 'OFFICIAL')}`;
+  const orQrPayload = buildDocumentVerificationUrl(orQrCode, options.verificationPortalBaseUrl);
+  const orQrSvg = generateScannableQrSvg(orQrPayload);
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -570,6 +592,9 @@ function generateOfficialReceiptAlignmentTestHtml(
   `).join('\n');
 
   const activeLogos = options.reportLogos ?? buildReportLogoConfig();
+  const orQrCode = `NTC-OR-${safeStr(receipt.officialReceiptNumber, 'OFFICIAL')}`;
+  const orQrPayload = buildDocumentVerificationUrl(orQrCode, options.verificationPortalBaseUrl);
+  const orQrSvg = generateScannableQrSvg(orQrPayload);
   return `<!DOCTYPE html>
 <html lang="en">
 <head>

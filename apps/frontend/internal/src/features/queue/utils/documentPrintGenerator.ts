@@ -1,5 +1,10 @@
 import { ApplicationData } from '../../../types/application';
-import { buildReportLogoConfig, extractOrNumbers, formatOrDisplay } from '@edge/api';
+import {
+  buildDocumentVerificationUrl,
+  buildReportLogoConfig,
+  extractOrNumbers,
+  formatOrDisplay,
+} from '@edge/api';
 import {
   DocumentPrintOptions,
   PAPER_DIMENSIONS,
@@ -209,9 +214,13 @@ export function generateStatutoryDocumentHtml(
            <div style="font-family: Arial, sans-serif; font-size: 6pt; color: #94a3b8; margin-top: 1mm;">PHOTO</div>
          </div>`;
 
+    const itemQrPayload = buildDocumentVerificationUrl(
+      itemQrCodeVal,
+      options.verificationPortalBaseUrl
+    );
     const headerQrHtml = `
       <div class="qr-box">
-        ${generateScannableQrSvg(itemQrCodeVal)}
+        ${generateScannableQrSvg(itemQrPayload)}
       </div>
       <div class="qr-sub-text">${itemQrCodeVal}</div>`;
 
@@ -824,9 +833,13 @@ export function generateAccountableFormOverlayHtml(
 
       if (f.id === 'qrCode') {
         const qrCodeVal = itemQrCodeVal;
+        const qrPayload = buildDocumentVerificationUrl(
+          qrCodeVal,
+          options.verificationPortalBaseUrl
+        );
         return `
           <div class="overlay-field" style="top: ${topPos}mm; left: ${leftPos}mm; ${widthStyle} ${heightStyle} display: flex; flex-direction: column; align-items: center; justify-content: center; box-sizing: border-box;">
-            ${generateScannableQrSvg(qrCodeVal)}
+            ${generateScannableQrSvg(qrPayload)}
             <div style="font-family: 'Courier New', monospace; font-size: 5pt; font-weight: bold; color: #000000; text-align: center; margin-top: 0.5mm; letter-spacing: 0.2px;">
               ${qrCodeVal}
             </div>

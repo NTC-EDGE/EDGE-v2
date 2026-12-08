@@ -107,6 +107,7 @@ public static class DependencyInjection
         services.AddScoped<ISystemAnnouncementRepository, SystemAnnouncementRepository>();
         services.AddScoped<IAuditLogRepository, AuditLogRepository>();
         services.AddScoped<ISystemConfigRepository, SystemConfigRepository>();
+        services.AddScoped<IDocumentVerificationRepository, DocumentVerificationRepository>();
         services.AddScoped<INotificationTemplateRepository, NotificationTemplateRepository>();
         services.AddScoped<ISystemErrorLogRepository, SystemErrorLogRepository>();
         services.AddScoped<IOrBookletRepository, OrBookletRepository>();
@@ -142,6 +143,7 @@ public static class DependencyInjection
         // Register Printing & PDF Rendering Services
         services.AddMemoryCache();
         services.AddSingleton<IReportLogoProvider, ReportLogoProvider>();
+        services.AddSingleton<IVerificationUrlResolver, VerificationUrlResolver>();
         services.AddSingleton<IPdfTemplateProvider, CloudflareR2PdfTemplateProvider>();
         services.AddSingleton<IImageOverlayRenderer, ImageFieldRenderer>();
         services.AddSingleton<IPdfLibraryInitializer, ITextLibraryInitializer>();

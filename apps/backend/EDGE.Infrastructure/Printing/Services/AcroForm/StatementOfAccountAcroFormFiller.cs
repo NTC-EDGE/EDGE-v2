@@ -27,7 +27,11 @@ namespace EDGE.Infrastructure.Printing.Services.AcroForm;
 /// </summary>
 public static class StatementOfAccountAcroFormFiller
 {
-    public static byte[] Fill(byte[] templateBytes, StatementOfAccountModel model, ReportLogoBundle? logos = null)
+    public static byte[] Fill(
+        byte[] templateBytes,
+        StatementOfAccountModel model,
+        ReportLogoBundle? logos = null,
+        string? verificationPortalBaseUrl = null)
     {
         if (templateBytes == null || templateBytes.Length == 0)
         {
@@ -192,6 +196,17 @@ public static class StatementOfAccountAcroFormFiller
             if (logos != null && (logos.LeftSeal.IsCustom || logos.AgencySeal.IsCustom))
             {
                 OverStampCustomHeaderLogos(pdfDoc, logos);
+            }
+
+            // 11. Stamp scannable verification QR code in clear bottom-right margin
+            if (!model.IsAccountableFormOverlay && !string.IsNullOrWhiteSpace(model.AccountNo) && pdfDoc.GetNumberOfPages() >= 1)
+            {
+                var page = pdfDoc.GetFirstPage();
+                var pageSize = page.GetPageSize();
+                var rawCode = $"NTC-SOA-{model.AccountNo.Trim()}";
+                var payload = QrCodeRenderHelper.BuildPayload(rawCode, verificationPortalBaseUrl);
+                var qrRect = new Rectangle(Math.Max(24f, pageSize.GetWidth() - 92f), 28f, 52f, 52f);
+                QrCodeRenderHelper.StampQrOnPdfPage(pdfDoc, page, qrRect, payload);
             }
         }
 

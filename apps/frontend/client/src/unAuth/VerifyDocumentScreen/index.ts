@@ -1,0 +1,1 @@
+export { VerifyDocumentScreen } from "./VerifyDocumentScreen";

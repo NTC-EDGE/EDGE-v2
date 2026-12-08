@@ -20,7 +20,11 @@ namespace EDGE.Infrastructure.Printing.Services.AcroForm;
 public static class OrderOfPaymentAcroFormFiller
 {
 
-    public static byte[] Fill(byte[] templateBytes, OrderOfPaymentModel model, byte[]? agencySealBytes = null)
+    public static byte[] Fill(
+        byte[] templateBytes,
+        OrderOfPaymentModel model,
+        byte[]? agencySealBytes = null,
+        string? verificationPortalBaseUrl = null)
     {
         if (templateBytes == null || templateBytes.Length == 0)
         {
@@ -105,6 +109,9 @@ public static class OrderOfPaymentAcroFormFiller
                 // Stamp the official NTC Seal onto both Upper and Lower 2-up voucher headers
                 StampNtcSeals(pdfDoc, agencySealBytes);
 
+                // Stamp scannable verification QR code onto both Upper and Lower 2-up voucher copies
+                StampVerificationQrs(pdfDoc, model.SerialNo, verificationPortalBaseUrl);
+
                 // Stamp Collecting Officer / Accountant e-signature cleanly above the printed name on both copies if available
                 var officerSigBytes = model.CollectingOfficerSignatureBytes
                     ?? SignatoryImageHelper.TryDecodeInlineSignatureBytes(model.CollectingOfficerSignature);
@@ -134,6 +141,24 @@ public static class OrderOfPaymentAcroFormFiller
         }
 
         return outStream.ToArray();
+    }
+
+    private static void StampVerificationQrs(
+        PdfDocument pdfDoc,
+        string? serialNo,
+        string? verificationPortalBaseUrl)
+    {
+        if (string.IsNullOrWhiteSpace(serialNo) || pdfDoc.GetNumberOfPages() < 1) return;
+
+        var page = pdfDoc.GetPage(1);
+        var rawCode = $"NTC-OP-{serialNo.Trim()}";
+        var payload = QrCodeRenderHelper.BuildPayload(rawCode, verificationPortalBaseUrl);
+
+        // Clean bottom-right margin on both Upper and Lower 2-up A5 copies (clear of centered AccountantSignature)
+        var upperQrRect = new Rectangle(368f, 342f, 36f, 36f);
+        var lowerQrRect = new Rectangle(368f, 86f, 36f, 36f);
+        QrCodeRenderHelper.StampQrOnPdfPage(pdfDoc, page, upperQrRect, payload);
+        QrCodeRenderHelper.StampQrOnPdfPage(pdfDoc, page, lowerQrRect, payload);
     }
 
     private static void StampNtcSeals(PdfDocument pdfDoc, byte[]? customAgencySealBytes = null)

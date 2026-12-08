@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using EDGE.Application.Common.Interfaces;
 using EDGE.Infrastructure.Printing.Models;
+using EDGE.Infrastructure.Printing.Services;
 using QuestPDF.Fluent;
 using QuestPDF.Helpers;
 using QuestPDF.Infrastructure;
@@ -19,11 +20,16 @@ public class StatementOfAccountReport : IDocument
 {
     private readonly StatementOfAccountModel _model;
     private readonly ReportLogoBundle? _logos;
+    private readonly string? _verificationPortalBaseUrl;
 
-    public StatementOfAccountReport(StatementOfAccountModel? model = null, ReportLogoBundle? logos = null)
+    public StatementOfAccountReport(
+        StatementOfAccountModel? model = null,
+        ReportLogoBundle? logos = null,
+        string? verificationPortalBaseUrl = null)
     {
         _model = model ?? new StatementOfAccountModel();
         _logos = logos;
+        _verificationPortalBaseUrl = verificationPortalBaseUrl;
     }
 
     public DocumentMetadata GetMetadata() => DocumentMetadata.Default;
@@ -383,6 +389,29 @@ public class StatementOfAccountReport : IDocument
                     }
                 });
             });
+
+            if (!isOverlay && !string.IsNullOrWhiteSpace(_model.AccountNo))
+            {
+                var qrPayload = QrCodeRenderHelper.BuildPayload($"NTC-SOA-{_model.AccountNo.Trim()}", _verificationPortalBaseUrl);
+                byte[]? qrBytes = null;
+                try
+                {
+                    qrBytes = QrCodeRenderHelper.GenerateQrPngBytes(qrPayload, 180);
+                }
+                catch
+                {
+                    qrBytes = null;
+                }
+
+                if (qrBytes != null && qrBytes.Length > 0)
+                {
+                    row.ConstantItem(54).PaddingLeft(6).AlignBottom().Column(qrCol =>
+                    {
+                        qrCol.Item().Border(0.6f).BorderColor(Colors.Grey.Medium).Padding(2).Height(44).Width(44).AlignCenter().AlignMiddle().Image(qrBytes).FitArea();
+                        qrCol.Item().PaddingTop(1).AlignCenter().Text("VERIFY SOA").FontSize(5f).Bold().FontColor(Colors.Grey.Darken2);
+                    });
+                }
+            }
         });
     }
 

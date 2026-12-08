@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using EDGE.Application.Common.Interfaces;
 using EDGE.Infrastructure.Printing.Models;
+using EDGE.Infrastructure.Printing.Services;
 using QuestPDF.Fluent;
 using QuestPDF.Helpers;
 using QuestPDF.Infrastructure;
@@ -19,11 +20,16 @@ public class IssuedDocumentReport : IDocument
 {
     private readonly IssuedDocumentModel _model;
     private readonly ReportLogoBundle? _logos;
+    private readonly string? _verificationPortalBaseUrl;
 
-    public IssuedDocumentReport(IssuedDocumentModel? model = null, ReportLogoBundle? logos = null)
+    public IssuedDocumentReport(
+        IssuedDocumentModel? model = null,
+        ReportLogoBundle? logos = null,
+        string? verificationPortalBaseUrl = null)
     {
         _model = model ?? new IssuedDocumentModel();
         _logos = logos;
+        _verificationPortalBaseUrl = verificationPortalBaseUrl;
     }
 
     public DocumentMetadata GetMetadata() => DocumentMetadata.Default;
@@ -260,16 +266,38 @@ public class IssuedDocumentReport : IDocument
 
     private void ComposeSignatoryAndQrSection(IContainer container)
     {
+        var verificationCode = !string.IsNullOrWhiteSpace(_model.QrVerificationCode)
+            ? _model.QrVerificationCode.Trim()
+            : $"NTC-VERIFY-{_model.FormNumber ?? _model.LicenseNumber ?? _model.ReferenceNumber ?? "OFFICIAL"}";
+        var qrPayload = QrCodeRenderHelper.BuildPayload(verificationCode, _verificationPortalBaseUrl);
+        byte[]? qrPngBytes = null;
+        try
+        {
+            qrPngBytes = QrCodeRenderHelper.GenerateQrPngBytes(qrPayload, 220);
+        }
+        catch
+        {
+            qrPngBytes = null;
+        }
+
         container.Row(row =>
         {
-            // Left: QR Authenticator Box
-            row.ConstantItem(140).Column(c =>
+            // Left: Scannable QR Authenticator Box
+            row.ConstantItem(150).Column(c =>
             {
-                c.Item().Border(0.8f).BorderColor(Colors.Blue.Darken4).Padding(4).Column(qrCol =>
+                c.Item().Border(0.8f).BorderColor(Colors.Blue.Darken4).Padding(5).Row(qrRow =>
                 {
-                    qrCol.Item().AlignCenter().Text("SECURITY VERIFICATION").FontSize(6.5f).Bold().FontColor(Colors.Blue.Darken4);
-                    qrCol.Item().PaddingVertical(2).AlignCenter().Text(_model.QrVerificationCode ?? "NTC-VERIFY-SECURE").FontSize(7f).Bold();
-                    qrCol.Item().AlignCenter().Text("Scan or verify at edge.ntc.gov.ph").FontSize(5.5f).FontColor(Colors.Grey.Darken1);
+                    if (qrPngBytes != null && qrPngBytes.Length > 0)
+                    {
+                        qrRow.ConstantItem(52).Height(52).AlignMiddle().AlignCenter().Image(qrPngBytes).FitArea();
+                    }
+
+                    qrRow.RelativeItem().PaddingLeft(5).AlignMiddle().Column(qrCol =>
+                    {
+                        qrCol.Item().Text("SECURITY VERIFICATION").FontSize(6f).Bold().FontColor(Colors.Blue.Darken4);
+                        qrCol.Item().PaddingVertical(2).Text(verificationCode).FontSize(6.2f).Bold();
+                        qrCol.Item().Text("Scan QR to verify authenticity").FontSize(5.3f).FontColor(Colors.Grey.Darken1);
+                    });
                 });
             });
 

@@ -23,7 +23,10 @@ namespace EDGE.Infrastructure.Printing.Services.AcroForm;
 /// </summary>
 public static class IssuedDocumentAcroFormFiller
 {
-    public static byte[] Fill(byte[] templateBytes, IssuedDocumentModel model)
+    public static byte[] Fill(
+        byte[] templateBytes,
+        IssuedDocumentModel model,
+        string? verificationPortalBaseUrl = null)
     {
         if (templateBytes == null || templateBytes.Length == 0)
         {
@@ -159,7 +162,7 @@ public static class IssuedDocumentAcroFormFiller
                 form.FlattenFields();
 
                 // 13. Stamp Vector QR Code on top layer after flattening
-                StampQrCode(pdfDoc, qrPage, qrRect, model);
+                StampQrCode(pdfDoc, qrPage, qrRect, model, verificationPortalBaseUrl);
 
                 // 14. Stamp Applicant 1" x 1" Photo (or clean 1x1 frame) on top layer after flattening
                 StampApplicantPhoto(pdfDoc, photoPage, photoRect, model);
@@ -240,7 +243,8 @@ public static class IssuedDocumentAcroFormFiller
         PdfDocument pdfDoc,
         PdfPage page,
         iText.Kernel.Geom.Rectangle? rect,
-        IssuedDocumentModel model)
+        IssuedDocumentModel model,
+        string? verificationPortalBaseUrl = null)
     {
         if (rect == null && string.Equals(model.DocumentType, "Admission Slip", StringComparison.OrdinalIgnoreCase))
         {
@@ -248,46 +252,22 @@ public static class IssuedDocumentAcroFormFiller
             rect = new iText.Kernel.Geom.Rectangle(697.998f, 471.851f, 107.687f, 102.519f);
         }
 
-        if (rect == null || rect.GetWidth() <= 5 || rect.GetHeight() <= 5) return;
+        if (rect == null)
+        {
+            // Fallback QR placement for templates lacking a QRCode AcroForm widget (e.g., Service-19-TVRO-Certificate-of-Registration.pdf)
+            var pageSize = page.GetPageSize();
+            const float fallbackSize = 72f;
+            var fallbackX = Math.Max(24f, pageSize.GetWidth() - fallbackSize - 36f);
+            const float fallbackY = 44f;
+            rect = new iText.Kernel.Geom.Rectangle(fallbackX, fallbackY, fallbackSize, fallbackSize);
+        }
 
-        var qrValue = !string.IsNullOrWhiteSpace(model.QrVerificationCode)
+        var rawCode = !string.IsNullOrWhiteSpace(model.QrVerificationCode)
             ? model.QrVerificationCode.Trim()
             : $"NTC-VERIFY-{model.FormNumber ?? model.LicenseNumber ?? model.ReferenceNumber ?? "OFFICIAL"}";
 
-        try
-        {
-            var canvas = new PdfCanvas(page.NewContentStreamAfter(), page.GetResources(), pdfDoc);
-            canvas.SaveState();
-
-            // Clean white background + subtle frame border so underlying placeholder never bleeds through
-            canvas.SetFillColor(ColorConstants.WHITE);
-            canvas.SetStrokeColor(new DeviceRgb(148, 163, 184));
-            canvas.SetLineWidth(0.75f);
-            canvas.Rectangle(rect);
-            canvas.FillStroke();
-
-            var qr = new BarcodeQRCode(qrValue);
-            var formXObject = qr.CreateFormXObject(ColorConstants.BLACK, pdfDoc);
-
-            const float pad = 5.0f;
-            var availableW = Math.Max(10f, rect.GetWidth() - (pad * 2f));
-            var availableH = Math.Max(10f, rect.GetHeight() - (pad * 2f));
-            var squareSide = Math.Min(availableW, availableH);
-            var squareX = rect.GetX() + ((rect.GetWidth() - squareSide) / 2f);
-            var squareY = rect.GetY() + ((rect.GetHeight() - squareSide) / 2f);
-            var innerRect = new iText.Kernel.Geom.Rectangle(
-                squareX,
-                squareY,
-                squareSide,
-                squareSide);
-
-            canvas.AddXObjectFittedIntoRectangle(formXObject, innerRect);
-            canvas.RestoreState();
-        }
-        catch
-        {
-            // Fail gracefully if QR rendering fails
-        }
+        var qrPayload = QrCodeRenderHelper.BuildPayload(rawCode, verificationPortalBaseUrl);
+        QrCodeRenderHelper.StampQrOnPdfPage(pdfDoc, page, rect, qrPayload);
     }
 
     private static void StampApplicantPhoto(

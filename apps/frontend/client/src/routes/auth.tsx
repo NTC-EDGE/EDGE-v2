@@ -3,6 +3,7 @@ import { type StaticParamList } from "@react-navigation/native";
 import { Services } from "../auth/Services";
 import { MyApplications } from "../auth/MyApplications";
 import { Settings } from "../auth/Settings";
+import { VerifyDocumentScreen } from "../unAuth/VerifyDocumentScreen";
 
 export const AuthenticatedStack = createNativeStackNavigator({
   initialRouteName: "Services",
@@ -21,6 +22,10 @@ export const AuthenticatedStack = createNativeStackNavigator({
     Settings: {
       screen: Settings,
       path: "settings",
+    },
+    VerifyDocument: {
+      screen: VerifyDocumentScreen,
+      path: "verify",
     },
   },
 });

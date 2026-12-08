@@ -206,6 +206,7 @@ export function ReceiptPrintPreviewModal({
       collectingOfficerName: receipt.issuedByUserName ?? undefined,
       agencyOffice: 'National Telecommunications Commission',
       reportLogos: publicSystemConfig.reportLogos,
+      verificationPortalBaseUrl: publicSystemConfig.clientPortalBaseUrl,
     };
 
     const html = generateOfficialReceiptPrintHtml(receipt, printOptions);

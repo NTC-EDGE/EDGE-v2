@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using EDGE.Application.Common.Interfaces;
 using EDGE.Infrastructure.Printing.Models;
+using EDGE.Infrastructure.Printing.Services;
 using QuestPDF.Fluent;
 using QuestPDF.Helpers;
 using QuestPDF.Infrastructure;
@@ -20,11 +21,16 @@ public class OfficialReceiptReport : IDocument
 {
     private readonly OfficialReceiptModel _model;
     private readonly ReportLogoBundle? _logos;
+    private readonly string? _verificationPortalBaseUrl;
 
-    public OfficialReceiptReport(OfficialReceiptModel? model = null, ReportLogoBundle? logos = null)
+    public OfficialReceiptReport(
+        OfficialReceiptModel? model = null,
+        ReportLogoBundle? logos = null,
+        string? verificationPortalBaseUrl = null)
     {
         _model = model ?? new OfficialReceiptModel();
         _logos = logos;
+        _verificationPortalBaseUrl = verificationPortalBaseUrl;
     }
 
     public DocumentMetadata GetMetadata() => DocumentMetadata.Default;
@@ -270,6 +276,12 @@ public class OfficialReceiptReport : IDocument
                         col2.Item().Text("Date:").FontSize(7.5f);
                         col2.Item().PaddingLeft(2).Text(_model.DateOfTreasuryWarrantCheckMoneyOrder ?? _model.Date ?? string.Empty).FontSize(8.5f).Bold();
                     });
+
+                    var landscapeQrBytes = TryBuildReceiptQrBytes();
+                    if (landscapeQrBytes != null)
+                    {
+                        dRow.ConstantItem(38).BorderLeft(0.8f).BorderColor(Colors.Black).Padding(2).AlignCenter().AlignMiddle().Height(32).Width(32).Image(landscapeQrBytes).FitArea();
+                    }
                 });
             });
 
@@ -552,8 +564,34 @@ public class OfficialReceiptReport : IDocument
 
     private void ComposeFootnote(IContainer container)
     {
+        var qrBytes = TryBuildReceiptQrBytes();
+        if (qrBytes != null)
+        {
+            container.Row(row =>
+            {
+                row.ConstantItem(32).Height(32).AlignMiddle().AlignCenter().Border(0.5f).BorderColor(Colors.Grey.Medium).Padding(1.5f).Image(qrBytes).FitArea();
+                row.RelativeItem().PaddingLeft(6).AlignMiddle().Text("NOTE: Write the number and date of this receipt on the back of treasury warrant,\ncheck, or money order received. Scan QR to verify official receipt authenticity.")
+                    .FontSize(7f).Italic();
+            });
+            return;
+        }
+
         container.AlignCenter().Text("NOTE: Write the number and date of this receipt on the back of treasury warrant,\ncheck, or money order received.")
             .FontSize(7.5f).Italic();
+    }
+
+    private byte[]? TryBuildReceiptQrBytes()
+    {
+        if (string.IsNullOrWhiteSpace(_model.ReceiptNo)) return null;
+        try
+        {
+            var payload = QrCodeRenderHelper.BuildPayload($"NTC-OR-{_model.ReceiptNo.Trim()}", _verificationPortalBaseUrl);
+            return QrCodeRenderHelper.GenerateQrPngBytes(payload, 180);
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     // =========================================================================

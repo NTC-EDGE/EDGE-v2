@@ -86,6 +86,22 @@ export function normalizeScannedAdmissionCode(rawValue: string): string {
           return candidate.trim();
         }
       }
+
+      // Also support path-based verification URLs: /verify/{code}
+      const pathSegments = parsedUrl.pathname.split('/').filter((s) => s.length > 0);
+      if (
+        pathSegments.length >= 2 &&
+        pathSegments[pathSegments.length - 2].toLowerCase() === 'verify'
+      ) {
+        const pathCode = decodeURIComponent(pathSegments[pathSegments.length - 1]).trim();
+        if (pathCode.length > 0) {
+          const innerMatch = pathCode.match(NTC_VERIFY_PATTERN);
+          if (innerMatch !== null && innerMatch[1] !== undefined) {
+            return innerMatch[1].toUpperCase();
+          }
+          return pathCode;
+        }
+      }
     } catch {
       // Fall through to pattern matching
     }

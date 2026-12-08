@@ -1,10 +1,12 @@
 import { ApplicationData } from '../../../types/application';
 import {
+  buildDocumentVerificationUrl,
   buildReportLogoConfig,
   extractOrNumbers,
   formatOrDisplay,
   ReportLogoConfig,
 } from '@edge/api';
+import { generateScannableQrSvg } from './qrSvgGenerator';
 
 function safeString(val: unknown, fallback = 'N/A'): string {
   if (val === null || val === undefined) return fallback;
@@ -194,6 +196,7 @@ export function generateSoaPrintableHtml(
     monthOf?: string;
     tenantName?: string;
     reportLogos?: ReportLogoConfig;
+    verificationPortalBaseUrl?: string;
   } | string,
   preparerName?: string,
   approverName?: string
@@ -888,8 +891,17 @@ export function generateSoaPrintableHtml(
       </tr>
     </table>
 
-    <div class="footnote">
-      NTC-EDGE Official Digital System • Generated on ${formattedDate} • RA 11032 Ease of Doing Business Act Certified
+    <div class="footnote" style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px;">
+      <span>NTC-EDGE Official Digital System • Generated on ${formattedDate} • RA 11032 Ease of Doing Business Act Certified</span>
+      ${!isOverlay ? (() => {
+        const soaQrCode = `NTC-SOA-${safeString(app.soaNumber || app.soasList?.[0]?.soaNumber || app.referenceNumber, 'OFFICIAL')}`;
+        const portalBase = isOptionsObj ? optionsOrTenantName.verificationPortalBaseUrl : undefined;
+        const soaQrPayload = buildDocumentVerificationUrl(soaQrCode, portalBase);
+        return `<span style="display: inline-flex; align-items: center; gap: 5px; border: 0.5px solid #cbd5e1; padding: 2px 5px; border-radius: 3px; background: #ffffff;">
+          <span style="width: 34px; height: 34px; display: inline-block;">${generateScannableQrSvg(soaQrPayload)}</span>
+          <span style="font-size: 6.5px; text-align: left; line-height: 1.2; color: #334155;"><strong>VERIFY SOA</strong><br/><span style="font-family: monospace;">${soaQrCode}</span></span>
+        </span>`;
+      })() : ''}
     </div>
   </div>
 </body>
@@ -901,7 +913,8 @@ export function generateOpPrintableHtml(
   app: ApplicationData,
   tenantName?: string,
   cashierName?: string,
-  reportLogos?: ReportLogoConfig
+  reportLogos?: ReportLogoConfig,
+  verificationPortalBaseUrl?: string
 ): string {
   const activeLogos = reportLogos ?? buildReportLogoConfig();
   const currentDate = new Date().toLocaleDateString('en-US', {
@@ -1049,7 +1062,15 @@ export function generateOpPrintableHtml(
               </tr>
             </table>
           </td>
-          <td style="width: 52%; vertical-align: bottom; text-align: center; padding-left: 20px;">
+          <td style="width: 14%; vertical-align: bottom; text-align: center; padding: 0 6px;">
+            ${(() => {
+              const opQrCode = `NTC-OP-${opNumber}`;
+              const opQrPayload = buildDocumentVerificationUrl(opQrCode, verificationPortalBaseUrl);
+              return `<div style="width: 40px; height: 40px; margin: 0 auto; border: 0.5px solid #cbd5e1; padding: 2px; background: #ffffff;">${generateScannableQrSvg(opQrPayload)}</div>
+              <div style="font-size: 6px; font-weight: bold; color: #334155; margin-top: 2px;">VERIFY OP</div>`;
+            })()}
+          </td>
+          <td style="width: 38%; vertical-align: bottom; text-align: center; padding-left: 10px;">
             <div class="officer-sig-line"></div>
             <div class="officer-name">${safeString(cashierName, app.office ? `Special Collecting Officer, ${app.office}` : 'Special Collecting Officer')}</div>
             <div class="officer-title">${app.office ? `Special Collecting Officer / Cashier, ${app.office}` : 'Special Collecting Officer / Cashier'}</div>

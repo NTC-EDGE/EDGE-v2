@@ -1,7 +1,9 @@
 using System;
 using System.IO;
+using System.Linq;
 using EDGE.Infrastructure.Printing.Models;
 using iText.Forms;
+using iText.Kernel.Geom;
 using iText.Kernel.Pdf;
 
 namespace EDGE.Infrastructure.Printing.Services.AcroForm;
@@ -13,7 +15,10 @@ namespace EDGE.Infrastructure.Printing.Services.AcroForm;
 /// </summary>
 public static class OfficialReceiptAcroFormFiller
 {
-    public static byte[] Fill(byte[] templateBytes, OfficialReceiptModel model)
+    public static byte[] Fill(
+        byte[] templateBytes,
+        OfficialReceiptModel model,
+        string? verificationPortalBaseUrl = null)
     {
         if (templateBytes == null || templateBytes.Length == 0)
         {
@@ -67,9 +72,58 @@ public static class OfficialReceiptAcroFormFiller
                 // Flatten all fields to bake into the official government document
                 form.FlattenFields();
             }
+
+            // Stamp scannable verification QR code in bottom-left margin when receipt number is available
+            StampVerificationQr(pdfDoc, model.ReceiptNo, verificationPortalBaseUrl, isLandscape: false);
         }
 
         return outStream.ToArray();
+    }
+
+    public static byte[] StampVerificationQrOnPdf(
+        byte[] pdfBytes,
+        string? receiptNo,
+        string? verificationPortalBaseUrl = null,
+        bool isLandscape = true)
+    {
+        if (pdfBytes == null || pdfBytes.Length == 0 || string.IsNullOrWhiteSpace(receiptNo))
+        {
+            return pdfBytes ?? Array.Empty<byte>();
+        }
+
+        try
+        {
+            using var inStream = new MemoryStream(pdfBytes);
+            using var outStream = new MemoryStream();
+            using (var reader = new PdfReader(inStream))
+            using (var writer = new PdfWriter(outStream))
+            using (var pdfDoc = new PdfDocument(reader, writer))
+            {
+                StampVerificationQr(pdfDoc, receiptNo, verificationPortalBaseUrl, isLandscape);
+            }
+            return outStream.ToArray();
+        }
+        catch
+        {
+            return pdfBytes;
+        }
+    }
+
+    private static void StampVerificationQr(
+        PdfDocument pdfDoc,
+        string? receiptNo,
+        string? verificationPortalBaseUrl,
+        bool isLandscape)
+    {
+        if (string.IsNullOrWhiteSpace(receiptNo) || pdfDoc.GetNumberOfPages() < 1) return;
+
+        var page = pdfDoc.GetFirstPage();
+        var rawCode = $"NTC-OR-{receiptNo.Trim()}";
+        var payload = QrCodeRenderHelper.BuildPayload(rawCode, verificationPortalBaseUrl);
+        var rect = isLandscape
+            ? new Rectangle(22f, 18f, 46f, 46f)
+            : new Rectangle(18f, 18f, 44f, 44f);
+        QrCodeRenderHelper.StampQrOnPdfPage(pdfDoc, page, rect, payload);
     }
 
     private static void SetField(PdfAcroForm form, string fieldName, string? value)

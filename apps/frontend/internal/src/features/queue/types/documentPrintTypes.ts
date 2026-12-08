@@ -102,6 +102,7 @@ export interface DocumentPrintOptions {
   applicantPhotosById?: Record<string, string>;
   qrCodeValue?: string;
   reportLogos?: ReportLogoConfig;
+  verificationPortalBaseUrl?: string;
 }
 
 export interface AccountableFormFieldCoordinate {

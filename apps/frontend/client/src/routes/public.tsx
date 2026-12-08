@@ -4,6 +4,7 @@ import { LandingScreen } from "../unAuth/LandingScreen";
 import { LoginScreen } from "../unAuth/LoginScreen";
 import { SignUpScreen } from "../unAuth/SignUpScreen";
 import { ForgotPasswordScreen } from "../unAuth/ForgotPasswordScreen";
+import { VerifyDocumentScreen } from "../unAuth/VerifyDocumentScreen";
 
 export const UnauthenticatedStack = createNativeStackNavigator({
   initialRouteName: "Landing",
@@ -27,6 +28,10 @@ export const UnauthenticatedStack = createNativeStackNavigator({
     ForgotPassword: {
       screen: ForgotPasswordScreen,
       path: "forgot-password",
+    },
+    VerifyDocument: {
+      screen: VerifyDocumentScreen,
+      path: "verify",
     },
   },
 });
