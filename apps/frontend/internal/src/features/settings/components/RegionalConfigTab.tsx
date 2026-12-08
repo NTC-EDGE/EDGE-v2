@@ -18,7 +18,15 @@ import {
 import { RegionalConfigCard, BranchOffice, BranchOfficeStats } from '../types/adminSettingsTypes';
 import { ConfirmConfigSaveModal } from './ConfirmConfigSaveModal';
 import { ReportSignatoriesCard } from './ReportSignatoriesCard';
+import { CollapsibleConfigSection } from './CollapsibleConfigSection';
 import { normalizeRoleToken } from '../../queue/utils/evaluationTakePolicy';
+
+type RegionalConfigGroupKey =
+  | 'profile'
+  | 'workflow'
+  | 'access'
+  | 'notifications'
+  | 'signatories';
 
 interface PendingConfigConfirmation {
   title: string;
@@ -579,190 +587,397 @@ export function RegionalConfigTab({
   const showDetails = mode === 'all' || mode === 'details';
   const showBranches = mode === 'all' || mode === 'branches';
 
+  const [expandedSections, setExpandedSections] = useState<Record<RegionalConfigGroupKey, boolean>>({
+    profile: false,
+    workflow: false,
+    access: false,
+    notifications: false,
+    signatories: false,
+  });
+
+  const availableSectionKeys = useMemo<RegionalConfigGroupKey[]>(() => {
+    const keys: RegionalConfigGroupKey[] = ['profile', 'workflow', 'access', 'notifications'];
+    if (onSaveReportSignatories !== undefined) {
+      keys.push('signatories');
+    }
+    return keys;
+  }, [onSaveReportSignatories]);
+
+  const allSectionsExpanded = availableSectionKeys.every((key) => expandedSections[key]);
+  const anySectionExpanded = availableSectionKeys.some((key) => expandedSections[key]);
+
+  const toggleSection = (key: RegionalConfigGroupKey) => {
+    setExpandedSections((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const setAllSectionsExpanded = (expanded: boolean) => {
+    setExpandedSections({
+      profile: expanded,
+      workflow: expanded,
+      access: expanded,
+      notifications: expanded,
+      signatories: expanded,
+    });
+  };
+
+  const primaryConfigSummary = useMemo(() => {
+    const primary = configs[0];
+    if (primary === undefined) return 'Not Configured';
+    if (typeof primary.rcCode === 'string' && primary.rcCode.trim().length > 0) {
+      return `RC ${primary.rcCode.trim()}`;
+    }
+    if (typeof primary.tenantCode === 'string' && primary.tenantCode.trim().length > 0) {
+      return primary.tenantCode.trim();
+    }
+    return `${configs.length} Configured`;
+  }, [configs]);
+
+  const configuredSignatoriesSummary = useMemo(() => {
+    if (reportSignatories === undefined) return { label: 'Default', configured: 0 };
+    const names = [
+      reportSignatories.regionalDirectorName,
+      reportSignatories.chiefEodName,
+      reportSignatories.examProctorName,
+      reportSignatories.regionalAccountantName,
+      reportSignatories.collectingOfficerName,
+    ];
+    const configured = names.filter((n) => typeof n === 'string' && n.trim().length > 0).length;
+    return {
+      label: configured > 0 ? `${configured}/5 Set` : 'Default',
+      configured,
+    };
+  }, [reportSignatories]);
+
   return (
     <View style={[styles.container, { backgroundColor: colors.bg }]}>
       <View style={[mode === 'all' ? styles.twoColumnContainer : styles.fullWidthContainer, isMobile && styles.twoColumnContainerMobile]}>
         {/* LEFT / FULL COLUMN: REGIONAL OFFICE DETAILS & SUPPORT CONTACTS */}
         {showDetails && (
           <View style={[mode === 'all' ? styles.leftDetailColumn : styles.fullWidthColumn, isMobile && styles.leftDetailColumnMobile]}>
-          {/* 1. Regional Email Notification System Banner */}
-          <View
-            style={[
-              styles.notificationBanner,
-              {
-                backgroundColor: isDark ? colors.neutral[900] : colors.brand.light,
-                borderColor: isDark ? colors.neutral[800] : colors.border,
-              },
-            ]}
-          >
-            <View style={styles.bannerLeft}>
-              <View
-                style={[
-                  styles.bannerIconWrapper,
-                  { backgroundColor: isDark ? colors.neutral[800] : colors.cardBg },
-                ]}
-              >
-                <Lucide name="mail" size={20} color={isDark ? colors.brand[500] : colors.brand.primary} />
-              </View>
-              <View style={styles.bannerTextWrapper}>
-                <Text style={[styles.bannerTitle, { color: colors.text }]}>
-                  Internal Officers Email Alerts System
-                </Text>
-                <Text style={[styles.bannerDescription, { color: colors.textMuted }]}>
-                  Automated email notifications for regional internal officers (Evaluators, Legal, Accountants, Cashiers). Client notifications are always sent.
-                </Text>
-              </View>
-            </View>
-
+          {/* Expand All / Collapse All Controls */}
+          <View style={styles.accordionControlsBar}>
             <Pressable
-              onPress={() => requestToggleEmailNotifications(!isEmailNotificationActive)}
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 10,
-                paddingHorizontal: 10,
-                paddingVertical: 6,
-                borderRadius: 12,
-                backgroundColor: isEmailNotificationActive
-                  ? (isDark ? 'rgba(79, 70, 229, 0.18)' : '#EEF2FF')
-                  : (isDark ? colors.neutral[800] : COLORS.neutral[100]),
-                borderWidth: 1,
-                borderColor: isEmailNotificationActive
-                  ? (isDark ? colors.brand[500] : colors.brand.primary)
-                  : colors.border,
-              }}
+              onPress={() => setAllSectionsExpanded(true)}
+              disabled={allSectionsExpanded}
+              style={({ pressed }) => [
+                styles.accordionControlBtn,
+                {
+                  backgroundColor: isDark ? colors.neutral[900] : colors.cardBg,
+                  borderColor: colors.border,
+                  opacity: allSectionsExpanded ? 0.45 : pressed ? 0.8 : 1,
+                },
+                !allSectionsExpanded && Platform.select({ web: { cursor: 'pointer' } }),
+              ]}
             >
-              <Text
-                style={[
-                  styles.statusText,
-                  {
-                    color: isEmailNotificationActive
-                      ? (isDark ? colors.brand[400] : colors.brand.primary)
-                      : COLORS.semantic.error,
-                  },
-                ]}
-              >
-                {isEmailNotificationActive ? 'ACTIVE' : 'INACTIVE'}
-              </Text>
-              <View
-                style={{
-                  width: 52,
-                  height: 28,
-                  borderRadius: 14,
-                  padding: 3,
-                  backgroundColor: isEmailNotificationActive ? COLORS.brand.indigo : '#CBD5E1',
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  justifyContent: isEmailNotificationActive ? 'flex-end' : 'flex-start',
-                }}
-              >
-                <View
-                  style={{
-                    width: 22,
-                    height: 22,
-                    borderRadius: 11,
-                    backgroundColor: COLORS.neutral.white,
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                  }}
-                >
-                  <Lucide
-                    name={isEmailNotificationActive ? 'check' : 'x'}
-                    size={11}
-                    color={isEmailNotificationActive ? COLORS.brand.indigo : COLORS.neutral[400]}
-                  />
-                </View>
-              </View>
+              <Lucide name="chevron-down" size={14} color={colors.text} />
+              <Text style={[styles.accordionControlText, { color: colors.text }]}>Expand All</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => setAllSectionsExpanded(false)}
+              disabled={!anySectionExpanded}
+              style={({ pressed }) => [
+                styles.accordionControlBtn,
+                {
+                  backgroundColor: isDark ? colors.neutral[900] : colors.cardBg,
+                  borderColor: colors.border,
+                  opacity: !anySectionExpanded ? 0.45 : pressed ? 0.8 : 1,
+                },
+                anySectionExpanded && Platform.select({ web: { cursor: 'pointer' } }),
+              ]}
+            >
+              <Lucide name="chevron-up" size={14} color={colors.text} />
+              <Text style={[styles.accordionControlText, { color: colors.text }]}>Collapse All</Text>
             </Pressable>
           </View>
 
-          {/* 1b. Cross-Field Office Cashier & Accountant Access Card */}
-          <View
-            style={[
-              styles.notificationBanner,
-              {
-                flexDirection: 'column',
-                alignItems: 'stretch',
-                gap: SPACING[12],
-                backgroundColor: isDark ? colors.neutral[900] : colors.cardBg,
-                borderColor: colors.border,
-              },
-            ]}
+          {/* GROUP 1: REGIONAL OFFICE PROFILE & NUMBERING */}
+          <CollapsibleConfigSection
+            title="Regional Office Profile & Numbering"
+            icon="home"
+            summaryText={primaryConfigSummary}
+            summaryTone={configs.length > 0 ? 'primary' : 'neutral'}
+            isExpanded={expandedSections.profile}
+            onToggle={() => toggleSection('profile')}
           >
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACING[12] }}>
-              <View
-                style={[
-                  styles.bannerIconWrapper,
-                  { backgroundColor: isDark ? colors.neutral[800] : '#EEF2FF' },
-                ]}
-              >
-                <Lucide name="briefcase" size={20} color={isDark ? colors.brand[400] : colors.brand.primary} />
-              </View>
-              <View style={styles.bannerTextWrapper}>
-                <Text style={[styles.bannerTitle, { color: colors.text }]}>
-                  Cross-Field Office Billing &amp; Collection Access
-                </Text>
-                <Text style={[styles.bannerDescription, { color: colors.textMuted }]}>
-                  Configure whether Cashiers and Accountants assigned to one Field Office (e.g., Field Office 1) can view, receive endorsements for, and process transactions across all Field Offices in this regional tenant.
-                </Text>
-              </View>
-            </View>
+            <View style={styles.gridContainer}>
+              {configs.map((card) => {
+                const iconName: IconName = isIconName(card.icon) ? card.icon : 'help-circle';
+                return (
+                  <View
+                    key={card.id}
+                    style={[
+                      styles.card,
+                      { backgroundColor: colors.cardBg, borderColor: colors.border },
+                      SHADOWS.card,
+                    ]}
+                  >
+                    <View style={styles.cardHeader}>
+                      <View style={styles.cardTitleRow}>
+                        <View
+                          style={[
+                            styles.cardIconBox,
+                            { backgroundColor: isDark ? colors.neutral[800] : card.iconBg },
+                          ]}
+                        >
+                          <Lucide
+                            name={iconName}
+                            size={18}
+                            color={isDark ? colors.brand[500] : card.iconColor}
+                          />
+                        </View>
+                        <View style={styles.cardHeaderTitles}>
+                          <Text style={[styles.cardCategoryText, { color: colors.text }]}>{card.category}</Text>
+                          <Text style={[styles.cardSubtitleText, { color: colors.textMuted }]}>{card.subtitle}</Text>
+                        </View>
+                      </View>
 
-            {/* Cashier Toggle Row */}
+                      {/* Edit & Delete Action Buttons */}
+                      <View style={styles.actionButtonsRow}>
+                        <Pressable
+                          style={({ pressed }) => [
+                            styles.iconActionBtn,
+                            { backgroundColor: isDark ? colors.neutral[800] : colors.neutral[100] },
+                            pressed && { opacity: 0.7 },
+                            Platform.select({ web: { cursor: 'pointer' } }),
+                          ]}
+                          onPress={() => onEditConfig(card)}
+                          accessibilityLabel={`Edit ${card.category}`}
+                        >
+                          <Lucide name="edit-2" size={14} color={colors.textMuted} />
+                        </Pressable>
+                        <Pressable
+                          style={({ pressed }) => [
+                            styles.iconActionBtn,
+                            styles.iconDeleteBtn,
+                            pressed && { opacity: 0.7 },
+                            Platform.select({ web: { cursor: 'pointer' } }),
+                          ]}
+                          onPress={() => onDeleteConfig(card.id, card.category)}
+                          accessibilityLabel={`Delete ${card.category}`}
+                        >
+                          <Lucide name="trash-2" size={14} color={COLORS.semantic.error} />
+                        </Pressable>
+                      </View>
+                    </View>
+
+                    {/* Card Main Info: Region Details + Description + Support Contact */}
+                    <View style={styles.cardBody}>
+                      <Text style={[styles.cardNameText, { color: colors.text }]}>{card.name}</Text>
+
+                      {typeof card.description === 'string' && card.description.trim().length > 0 && (
+                        <Text style={[styles.cardSubtitleText, { color: colors.textMuted }]}>
+                          {card.description.trim()}
+                        </Text>
+                      )}
+
+                      {/* Region Details Badges: Tenant Code, Region, & RC Code */}
+                      <View style={[styles.codesRow, { flexWrap: 'wrap' }]}>
+                        <View style={[styles.codeBadgePill, { backgroundColor: isDark ? colors.neutral[800] : colors.neutral[100] }]}>
+                          <Lucide name="shield" size={10} color={isDark ? colors.brand[500] : colors.brand.primary} />
+                          <Text style={[styles.codeBadgeText, { color: isDark ? colors.brand[500] : colors.brand.primary }]}>
+                            TENANT CODE: {card.tenantCode || card.officeCode || '—'}
+                          </Text>
+                        </View>
+
+                        {typeof card.regionName === 'string' && card.regionName.trim().length > 0 && (
+                          <View style={[styles.codeBadgePill, { backgroundColor: isDark ? colors.neutral[800] : colors.neutral[100] }]}>
+                            <Lucide name="map-pin" size={10} color={colors.textMuted} />
+                            <Text style={[styles.codeBadgeText, { color: colors.textMuted }]}>
+                              REGION: {card.regionName}
+                            </Text>
+                          </View>
+                        )}
+
+                        <View style={[styles.codeBadgePill, { backgroundColor: isDark ? colors.neutral[800] : colors.neutral[100] }]}>
+                          <Lucide name="layers" size={10} color={colors.textMuted} />
+                          <Text style={[styles.codeBadgeText, { color: colors.textMuted }]}>
+                            RC CODE: {card.rcCode || '—'}
+                          </Text>
+                        </View>
+                      </View>
+
+                      {/* Series & Regional Numbering Badges: RC SOA, RC OP, Fund Cluster, MFO/PAP */}
+                      <View style={styles.codesRow}>
+                        <View style={[styles.codeBadgePill, { backgroundColor: isDark ? colors.neutral[800] : colors.neutral[100] }]}>
+                          <Lucide name="file-text" size={10} color={isDark ? colors.brand[500] : colors.brand.primary} />
+                          <Text style={[styles.codeBadgeText, { color: isDark ? colors.brand[500] : colors.brand.primary }]}>
+                            RC SOA: {card.rcCodeSoa || '—'}
+                          </Text>
+                        </View>
+
+                        <View style={[styles.codeBadgePill, { backgroundColor: isDark ? colors.neutral[800] : colors.neutral[100] }]}>
+                          <Lucide name="credit-card" size={10} color={isDark ? colors.brand[500] : colors.brand.primary} />
+                          <Text style={[styles.codeBadgeText, { color: isDark ? colors.brand[500] : colors.brand.primary }]}>
+                            RC OP: {card.rcCodeOp || '—'}
+                          </Text>
+                        </View>
+
+                        <View style={[styles.codeBadgePill, { backgroundColor: isDark ? colors.neutral[800] : colors.neutral[100] }]}>
+                          <Lucide name="database" size={10} color={colors.textMuted} />
+                          <Text style={[styles.codeBadgeText, { color: colors.textMuted }]}>
+                            FUND: {card.fundCluster || '—'}
+                          </Text>
+                        </View>
+
+                        <View style={[styles.codeBadgePill, { backgroundColor: isDark ? colors.neutral[800] : colors.neutral[100] }]}>
+                          <Lucide name="hash" size={10} color={colors.textMuted} />
+                          <Text style={[styles.codeBadgeText, { color: colors.textMuted }]}>
+                            MFO/PAP: {card.mfoPapCode || '—'}
+                          </Text>
+                        </View>
+
+                        <View style={[styles.codeBadgePill, { backgroundColor: isDark ? colors.neutral[800] : colors.neutral[100] }]}>
+                          <Lucide name="edit-3" size={10} color={card.allowManualSoaNumber ? COLORS.semantic.success : colors.textMuted} />
+                          <Text style={[styles.codeBadgeText, { color: card.allowManualSoaNumber ? COLORS.semantic.success : colors.textMuted }]}>
+                            SOA #: {card.allowManualSoaNumber ? 'MANUAL + EDIT' : 'AUTO'}
+                          </Text>
+                        </View>
+
+                        <View style={[styles.codeBadgePill, { backgroundColor: isDark ? colors.neutral[800] : colors.neutral[100] }]}>
+                          <Lucide name="edit-3" size={10} color={card.allowManualOpNumber ? COLORS.semantic.success : colors.textMuted} />
+                          <Text style={[styles.codeBadgeText, { color: card.allowManualOpNumber ? COLORS.semantic.success : colors.textMuted }]}>
+                            OP #: {card.allowManualOpNumber ? 'MANUAL + EDIT' : 'AUTO'}
+                          </Text>
+                        </View>
+                      </View>
+
+                      {/* Routing Preference Badge */}
+                      <View style={[styles.routingRow, { backgroundColor: isDark ? colors.neutral[800] : colors.brand.light, borderColor: colors.border }]}>
+                        <Lucide name="arrow-right-circle" size={12} color={isDark ? colors.brand[400] : colors.brand.primary} />
+                        <Text style={[styles.routingText, { color: colors.text }]}>
+                          Requests &amp; Complaints Routing:{' '}
+                          <Text style={{ fontWeight: '700', color: isDark ? colors.brand[400] : colors.brand.primary }}>
+                            {card.requestAndComplaintRouting === 'DirectToEvaluator' ? 'Direct to Evaluators' : 'Direct to Legal'}
+                          </Text>
+                        </Text>
+                      </View>
+
+                      {/* Commissioner Name */}
+                      <View style={styles.commissionerRow}>
+                        <Lucide name="user-check" size={13} color={colors.textMuted} />
+                        <Text style={[styles.commissionerText, { color: colors.text }]}>
+                          {card.commissionerName || 'Comm. Ella Blanca B. Lopez'}{' '}
+                          <Text style={{ color: colors.textMuted, fontSize: 11 }}>(NTC Commissioner)</Text>
+                        </Text>
+                      </View>
+
+                      {/* Support Contact Fields */}
+                      <View style={[styles.supportContactBox, { backgroundColor: isDark ? colors.neutral[900] : colors.neutral[50], borderColor: colors.border }]}>
+                        <Text style={[styles.supportTitle, { color: colors.textMuted }]}>SUPPORT CONTACT DETAILS</Text>
+                        <View style={styles.supportLine}>
+                          <Lucide name="mail" size={12} color={isDark ? colors.brand[500] : colors.brand.primary} />
+                          <Text style={[styles.supportValue, { color: colors.text }]}>{card.supportEmail || 'Not configured'}</Text>
+                        </View>
+                        <View style={styles.supportLine}>
+                          <Lucide name="phone" size={12} color={isDark ? colors.brand[500] : colors.brand.primary} />
+                          <Text style={[styles.supportValue, { color: colors.text }]}>{card.supportPhone || 'Not configured'}</Text>
+                        </View>
+                      </View>
+                    </View>
+
+                    {/* Optional Status Badge at bottom left */}
+                    {card.badge !== undefined && card.badge !== null && (
+                      <View style={styles.cardFooter}>
+                        <View
+                          style={[
+                            styles.badge,
+                            { backgroundColor: isDark ? colors.neutral[800] : colors.brand.light },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.badgeText,
+                              { color: isDark ? colors.brand[500] : colors.brand.primary },
+                            ]}
+                          >
+                            {card.badge.text}
+                          </Text>
+                        </View>
+                      </View>
+                    )}
+                  </View>
+                );
+              })}
+            </View>
+          </CollapsibleConfigSection>
+
+          {/* GROUP 2: APPLICATION & WORKFLOW POLICIES */}
+          <CollapsibleConfigSection
+            title="Application & Workflow Policies"
+            icon="sliders"
+            summaryText={`Feedback: ${isFeedbackGateEnabled ? 'Required' : 'Optional'}`}
+            summaryTone={isFeedbackGateEnabled ? 'success' : 'neutral'}
+            badgeText={isEndorsementRolesDirty ? 'Unsaved' : undefined}
+            isExpanded={expandedSections.workflow}
+            onToggle={() => toggleSection('workflow')}
+          >
+            {/* 1f. Allow Combination Applications (Region-Level Policy — Disabled by Default) */}
             <View
-              style={{
-                flexDirection: isMobile ? 'column' : 'row',
-                alignItems: isMobile ? 'flex-start' : 'center',
-                justifyContent: 'space-between',
-                gap: SPACING[10],
-                padding: SPACING[12],
-                borderRadius: RADIUS.button,
-                backgroundColor: isDark ? colors.neutral[800] : colors.neutral[50],
-                borderWidth: 1,
-                borderColor: colors.border,
-              }}
+              style={[
+                styles.notificationBanner,
+                {
+                  backgroundColor: isDark ? colors.neutral[900] : colors.cardBg,
+                  borderColor: colors.border,
+                },
+                SHADOWS.card,
+              ]}
             >
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 13, fontWeight: TYPOGRAPHY.weights.bold, color: colors.text }}>
-                  Allow Cashiers Across All Field Offices
-                </Text>
-                <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, color: colors.textMuted, marginTop: 2 }}>
-                  Cashiers stationed in any Field Office can view and collect pending payments across all Field Offices in this region.
-                </Text>
+              <View style={styles.bannerLeft}>
+                <View
+                  style={[
+                    styles.bannerIconWrapper,
+                    {
+                      backgroundColor: isAllowCombinationApplicationsEnabled
+                        ? (isDark ? 'rgba(16, 185, 129, 0.14)' : '#ECFDF5')
+                        : (isDark ? 'rgba(100, 116, 139, 0.18)' : '#F1F5F9'),
+                    },
+                  ]}
+                >
+                  <Lucide
+                    name="layers"
+                    size={20}
+                    color={isAllowCombinationApplicationsEnabled ? '#059669' : colors.textMuted}
+                  />
+                </View>
+                <View style={styles.bannerTextWrapper}>
+                  <Text style={[styles.bannerTitle, { color: colors.text }]}>
+                    Allow Combination Applications (Single Unified Form)
+                  </Text>
+                  <Text style={[styles.bannerDescription, { color: colors.textMuted }]}>
+                    Allow clients to combine eligible actions (e.g., Renewal + Modification or Duplicate) in one application form.
+                  </Text>
+                </View>
               </View>
+
               <Pressable
                 onPress={() => {
-                  requestToggleCrossAccess('cashier', !isCrossCashierEnabled);
+                  requestToggleAllowCombinationApplications(!isAllowCombinationApplicationsEnabled);
                 }}
-                disabled={savingCrossAccessRole !== null}
+                disabled={isSavingCombinationPolicy}
                 style={{
                   flexDirection: 'row',
                   alignItems: 'center',
                   gap: 10,
-                  paddingHorizontal: 10,
-                  paddingVertical: 6,
+                  paddingHorizontal: 12,
+                  paddingVertical: 7,
                   borderRadius: 12,
-                  backgroundColor: isCrossCashierEnabled
-                    ? (isDark ? 'rgba(79, 70, 229, 0.18)' : '#EEF2FF')
-                    : (isDark ? colors.neutral[900] : COLORS.neutral[100]),
+                  backgroundColor: isAllowCombinationApplicationsEnabled
+                    ? (isDark ? 'rgba(16, 185, 129, 0.18)' : '#ECFDF5')
+                    : (isDark ? 'rgba(100, 116, 139, 0.18)' : '#F1F5F9'),
                   borderWidth: 1,
-                  borderColor: isCrossCashierEnabled
-                    ? (isDark ? colors.brand[500] : colors.brand.primary)
-                    : colors.border,
-                  opacity: savingCrossAccessRole === 'cashier' ? 0.6 : 1,
+                  borderColor: isAllowCombinationApplicationsEnabled ? '#10B981' : colors.border,
+                  opacity: isSavingCombinationPolicy ? 0.6 : 1,
                 }}
               >
                 <Text
                   style={[
                     styles.statusText,
                     {
-                      color: isCrossCashierEnabled
-                        ? (isDark ? colors.brand[400] : colors.brand.primary)
-                        : colors.textMuted,
+                      color: isAllowCombinationApplicationsEnabled ? '#047857' : colors.textMuted,
                     },
                   ]}
                 >
-                  {isCrossCashierEnabled ? 'ALL OFFICES' : 'OWN OFFICE'}
+                  {isAllowCombinationApplicationsEnabled ? 'ENABLED' : 'SEPARATE FORMS'}
                 </Text>
                 <View
                   style={{
@@ -770,10 +985,10 @@ export function RegionalConfigTab({
                     height: 26,
                     borderRadius: 13,
                     padding: 3,
-                    backgroundColor: isCrossCashierEnabled ? COLORS.brand.indigo : '#CBD5E1',
+                    backgroundColor: isAllowCombinationApplicationsEnabled ? '#10B981' : colors.neutral[400],
                     flexDirection: 'row',
                     alignItems: 'center',
-                    justifyContent: isCrossCashierEnabled ? 'flex-end' : 'flex-start',
+                    justifyContent: isAllowCombinationApplicationsEnabled ? 'flex-end' : 'flex-start',
                   }}
                 >
                   <View
@@ -787,392 +1002,264 @@ export function RegionalConfigTab({
                     }}
                   >
                     <Lucide
-                      name={isCrossCashierEnabled ? 'check' : 'x'}
+                      name={isAllowCombinationApplicationsEnabled ? 'check' : 'x'}
                       size={11}
-                      color={isCrossCashierEnabled ? COLORS.brand.indigo : COLORS.neutral[400]}
+                      color={isAllowCombinationApplicationsEnabled ? '#059669' : colors.neutral[500]}
                     />
                   </View>
                 </View>
               </Pressable>
             </View>
 
-            {/* Accountant Toggle Row */}
-            <View
-              style={{
-                flexDirection: isMobile ? 'column' : 'row',
-                alignItems: isMobile ? 'flex-start' : 'center',
-                justifyContent: 'space-between',
-                gap: SPACING[10],
-                padding: SPACING[12],
-                borderRadius: RADIUS.button,
-                backgroundColor: isDark ? colors.neutral[800] : colors.neutral[50],
-                borderWidth: 1,
-                borderColor: colors.border,
-              }}
-            >
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 13, fontWeight: TYPOGRAPHY.weights.bold, color: colors.text }}>
-                  Allow Accountants Across All Field Offices
-                </Text>
-                <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, color: colors.textMuted, marginTop: 2 }}>
-                  Accountants stationed in any Field Office can review SOA/OP billing and process applications across all Field Offices in this region.
-                </Text>
-              </View>
-              <Pressable
-                onPress={() => {
-                  requestToggleCrossAccess('accountant', !isCrossAccountantEnabled);
-                }}
-                disabled={savingCrossAccessRole !== null}
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  gap: 10,
-                  paddingHorizontal: 10,
-                  paddingVertical: 6,
-                  borderRadius: 12,
-                  backgroundColor: isCrossAccountantEnabled
-                    ? (isDark ? 'rgba(79, 70, 229, 0.18)' : '#EEF2FF')
-                    : (isDark ? colors.neutral[900] : COLORS.neutral[100]),
-                  borderWidth: 1,
-                  borderColor: isCrossAccountantEnabled
-                    ? (isDark ? colors.brand[500] : colors.brand.primary)
-                    : colors.border,
-                  opacity: savingCrossAccessRole === 'accountant' ? 0.6 : 1,
-                }}
+            {/* 1g. Combined Renewal + Duplicate Fee Assessment Policy (only shown when Combination Applications are enabled) */}
+            {isAllowCombinationApplicationsEnabled && (
+              <View
+                style={[
+                  styles.notificationBanner,
+                  {
+                    backgroundColor: isDark ? colors.neutral[900] : colors.cardBg,
+                    borderColor: colors.border,
+                  },
+                  SHADOWS.card,
+                ]}
               >
-                <Text
-                  style={[
-                    styles.statusText,
-                    {
-                      color: isCrossAccountantEnabled
-                        ? (isDark ? colors.brand[400] : colors.brand.primary)
-                        : colors.textMuted,
-                    },
-                  ]}
-                >
-                  {isCrossAccountantEnabled ? 'ALL OFFICES' : 'OWN OFFICE'}
-                </Text>
-                <View
-                  style={{
-                    width: 48,
-                    height: 26,
-                    borderRadius: 13,
-                    padding: 3,
-                    backgroundColor: isCrossAccountantEnabled ? COLORS.brand.indigo : '#CBD5E1',
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    justifyContent: isCrossAccountantEnabled ? 'flex-end' : 'flex-start',
-                  }}
-                >
+                <View style={styles.bannerLeft}>
                   <View
-                    style={{
-                      width: 20,
-                      height: 20,
-                      borderRadius: 10,
-                      backgroundColor: COLORS.neutral.white,
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                    }}
+                    style={[
+                      styles.bannerIconWrapper,
+                      {
+                        backgroundColor: isChargeDuplicateOnRenewalEnabled
+                          ? (isDark ? 'rgba(79, 70, 229, 0.14)' : '#EEF2FF')
+                          : (isDark ? 'rgba(16, 185, 129, 0.14)' : '#ECFDF5'),
+                      },
+                    ]}
                   >
                     <Lucide
-                      name={isCrossAccountantEnabled ? 'check' : 'x'}
-                      size={11}
-                      color={isCrossAccountantEnabled ? COLORS.brand.indigo : COLORS.neutral[400]}
+                      name="layers"
+                      size={20}
+                      color={isChargeDuplicateOnRenewalEnabled ? (isDark ? colors.brand[400] : colors.brand.primary) : '#059669'}
                     />
                   </View>
+                  <View style={styles.bannerTextWrapper}>
+                    <Text style={[styles.bannerTitle, { color: colors.text }]}>
+                      Charge Duplicate Fee on Combined Renewal + Duplicate
+                    </Text>
+                    <Text style={[styles.bannerDescription, { color: colors.textMuted }]}>
+                      Include the ₱120.00 Duplicate Copy Fee on combined Renewal + Duplicate filings.
+                    </Text>
+                  </View>
                 </View>
-              </Pressable>
-            </View>
-          </View>
 
-          {/* 1c. Pre-Release NTC Client Satisfaction Measurement (CSM) Feedback Gate */}
-          <View
-            style={[
-              styles.notificationBanner,
-              {
-                backgroundColor: isDark ? colors.neutral[900] : colors.cardBg,
-                borderColor: colors.border,
-                flexDirection: isMobile ? 'column' : 'row',
-                alignItems: isMobile ? 'flex-start' : 'center',
-                justifyContent: 'space-between',
-                gap: SPACING[12],
-              },
-              SHADOWS.card,
-            ]}
-          >
-            <View style={[styles.bannerLeft, { flex: 1 }]}>
-              <View
-                style={[
-                  styles.bannerIconWrapper,
-                  {
-                    backgroundColor: isDark ? 'rgba(16, 185, 129, 0.14)' : '#ECFDF5',
-                  },
-                ]}
-              >
-                <Lucide name="clipboard" size={20} color="#059669" />
-              </View>
-              <View style={styles.bannerTextWrapper}>
-                <Text style={[styles.bannerTitle, { color: colors.text }]}>
-                  Pre-Release NTC Client Satisfaction Feedback (RA 11032 CSM)
-                </Text>
-                <Text style={[styles.bannerDescription, { color: colors.textMuted }]}>
-                  Require applicants to complete the official ARTA Harmonized Client Satisfaction Measurement (CSM) form after OR/payment before unlocking or releasing accountable forms (permits, licenses, certificates, and admission slips).
-                </Text>
-              </View>
-            </View>
-
-            <Pressable
-              onPress={() => {
-                requestToggleFeedbackGate(!isFeedbackGateEnabled);
-              }}
-              disabled={isSavingFeedbackGate}
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 10,
-                paddingHorizontal: 12,
-                paddingVertical: 7,
-                borderRadius: 12,
-                backgroundColor: isFeedbackGateEnabled
-                  ? (isDark ? 'rgba(16, 185, 129, 0.18)' : '#ECFDF5')
-                  : (isDark ? colors.neutral[900] : COLORS.neutral[100]),
-                borderWidth: 1,
-                borderColor: isFeedbackGateEnabled ? '#10B981' : colors.border,
-                opacity: isSavingFeedbackGate ? 0.6 : 1,
-              }}
-            >
-              <Text
-                style={[
-                  styles.statusText,
-                  {
-                    color: isFeedbackGateEnabled ? '#059669' : colors.textMuted,
-                  },
-                ]}
-              >
-                {isFeedbackGateEnabled ? 'REQUIRED' : 'OPTIONAL'}
-              </Text>
-              <View
-                style={{
-                  width: 48,
-                  height: 26,
-                  borderRadius: 13,
-                  padding: 3,
-                  backgroundColor: isFeedbackGateEnabled ? '#10B981' : '#CBD5E1',
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  justifyContent: isFeedbackGateEnabled ? 'flex-end' : 'flex-start',
-                }}
-              >
-                <View
+                <Pressable
+                  onPress={() => {
+                    requestToggleChargeDuplicateFee(!isChargeDuplicateOnRenewalEnabled);
+                  }}
+                  disabled={isSavingDuplicateFeePolicy}
                   style={{
-                    width: 20,
-                    height: 20,
-                    borderRadius: 10,
-                    backgroundColor: COLORS.neutral.white,
+                    flexDirection: 'row',
                     alignItems: 'center',
-                    justifyContent: 'center',
+                    gap: 10,
+                    paddingHorizontal: 12,
+                    paddingVertical: 7,
+                    borderRadius: 12,
+                    backgroundColor: isChargeDuplicateOnRenewalEnabled
+                      ? (isDark ? 'rgba(79, 70, 229, 0.18)' : '#EEF2FF')
+                      : (isDark ? 'rgba(16, 185, 129, 0.18)' : '#ECFDF5'),
+                    borderWidth: 1,
+                    borderColor: isChargeDuplicateOnRenewalEnabled
+                      ? (isDark ? colors.brand[500] : colors.brand.primary)
+                      : '#10B981',
+                    opacity: isSavingDuplicateFeePolicy ? 0.6 : 1,
                   }}
                 >
-                  <Lucide
-                    name={isFeedbackGateEnabled ? 'check' : 'x'}
-                    size={11}
-                    color={isFeedbackGateEnabled ? '#10B981' : COLORS.neutral[400]}
-                  />
-                </View>
+                  <Text
+                    style={[
+                      styles.statusText,
+                      {
+                        color: isChargeDuplicateOnRenewalEnabled
+                          ? (isDark ? colors.brand[400] : colors.brand.primary)
+                          : '#047857',
+                      },
+                    ]}
+                  >
+                    {isChargeDuplicateOnRenewalEnabled ? 'CHARGE ₱120' : 'WAIVED'}
+                  </Text>
+                  <View
+                    style={{
+                      width: 48,
+                      height: 26,
+                      borderRadius: 13,
+                      padding: 3,
+                      backgroundColor: isChargeDuplicateOnRenewalEnabled ? COLORS.brand.indigo : '#10B981',
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: isChargeDuplicateOnRenewalEnabled ? 'flex-end' : 'flex-start',
+                    }}
+                  >
+                    <View
+                      style={{
+                        width: 20,
+                        height: 20,
+                        borderRadius: 10,
+                        backgroundColor: COLORS.neutral.white,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      <Lucide
+                        name={isChargeDuplicateOnRenewalEnabled ? 'check' : 'minus'}
+                        size={11}
+                        color={isChargeDuplicateOnRenewalEnabled ? COLORS.brand.indigo : '#059669'}
+                      />
+                    </View>
+                  </View>
+                </Pressable>
               </View>
-            </Pressable>
-          </View>
+            )}
 
-          {/* 1d. System Admin Data Visibility (Regional Data Privacy) */}
-          <View
-            style={[
-              styles.notificationBanner,
-              {
-                backgroundColor: isDark ? colors.neutral[900] : colors.cardBg,
-                borderColor: isSystemAdminDataVisible
-                  ? colors.border
-                  : (isDark ? 'rgba(245, 158, 11, 0.5)' : '#FCD34D'),
-                flexDirection: isMobile ? 'column' : 'row',
-                alignItems: isMobile ? 'flex-start' : 'center',
-                justifyContent: 'space-between',
-                gap: SPACING[12],
-              },
-              SHADOWS.card,
-            ]}
-          >
-            <View style={[styles.bannerLeft, { flex: 1 }]}>
-              <View
-                style={[
-                  styles.bannerIconWrapper,
-                  {
-                    backgroundColor: isSystemAdminDataVisible
-                      ? (isDark ? 'rgba(79, 70, 229, 0.14)' : '#EEF2FF')
-                      : (isDark ? 'rgba(245, 158, 11, 0.16)' : '#FEF3C7'),
-                  },
-                ]}
-              >
-                <Lucide
-                  name={isSystemAdminDataVisible ? 'shield' : 'lock'}
-                  size={20}
-                  color={isSystemAdminDataVisible ? (isDark ? colors.brand[400] : colors.brand.primary) : '#D97706'}
-                />
-              </View>
-              <View style={styles.bannerTextWrapper}>
-                <Text style={[styles.bannerTitle, { color: colors.text }]}>
-                  System Admin Data Visibility (Regional Data Privacy)
-                </Text>
-                <Text style={[styles.bannerDescription, { color: colors.textMuted }]}>
-                  Control whether central System Admins (non-members of this regional office) can view this region&apos;s transactions, client records, applications, official receipts, operational reports, feedback, and audit logs. Turning this off restricts external System Admin visibility while keeping regional employees&apos; access intact.
-                </Text>
-              </View>
-            </View>
-
-            <Pressable
-              onPress={() => {
-                requestToggleSystemAdminDataVisibility(!isSystemAdminDataVisible);
-              }}
-              disabled={isSavingSystemAdminVisibility}
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 10,
-                paddingHorizontal: 12,
-                paddingVertical: 7,
-                borderRadius: 12,
-                backgroundColor: isSystemAdminDataVisible
-                  ? (isDark ? 'rgba(79, 70, 229, 0.18)' : '#EEF2FF')
-                  : (isDark ? 'rgba(245, 158, 11, 0.18)' : '#FEF3C7'),
-                borderWidth: 1,
-                borderColor: isSystemAdminDataVisible
-                  ? (isDark ? colors.brand[500] : colors.brand.primary)
-                  : '#F59E0B',
-                opacity: isSavingSystemAdminVisibility ? 0.6 : 1,
-              }}
-            >
-              <Text
-                style={[
-                  styles.statusText,
-                  {
-                    color: isSystemAdminDataVisible
-                      ? (isDark ? colors.brand[400] : colors.brand.primary)
-                      : '#B45309',
-                  },
-                ]}
-              >
-                {isSystemAdminDataVisible ? 'ALLOWED' : 'RESTRICTED'}
-              </Text>
-              <View
-                style={{
-                  width: 48,
-                  height: 26,
-                  borderRadius: 13,
-                  padding: 3,
-                  backgroundColor: isSystemAdminDataVisible ? COLORS.brand.indigo : '#F59E0B',
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  justifyContent: isSystemAdminDataVisible ? 'flex-end' : 'flex-start',
-                }}
-              >
-                <View
-                  style={{
-                    width: 20,
-                    height: 20,
-                    borderRadius: 10,
-                    backgroundColor: COLORS.neutral.white,
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                  }}
-                >
-                  <Lucide
-                    name={isSystemAdminDataVisible ? 'check' : 'lock'}
-                    size={11}
-                    color={isSystemAdminDataVisible ? COLORS.brand.indigo : '#D97706'}
-                  />
-                </View>
-              </View>
-            </Pressable>
-          </View>
-
-          {/* 1e. Endorsement-Only Evaluation Roles */}
-          <View
-            style={[
-              styles.notificationBanner,
-              {
-                flexDirection: 'column',
-                alignItems: 'stretch',
-                gap: SPACING[12],
-                backgroundColor: isDark ? colors.neutral[900] : colors.cardBg,
-                borderColor: colors.border,
-              },
-              SHADOWS.card,
-            ]}
-          >
+            {/* 1c. Pre-Release NTC Client Satisfaction Measurement (CSM) Feedback Gate */}
             <View
-              style={{
-                flexDirection: isMobile ? 'column' : 'row',
-                alignItems: isMobile ? 'flex-start' : 'center',
-                justifyContent: 'space-between',
-                gap: SPACING[12],
-              }}
+              style={[
+                styles.notificationBanner,
+                {
+                  backgroundColor: isDark ? colors.neutral[900] : colors.cardBg,
+                  borderColor: colors.border,
+                  flexDirection: isMobile ? 'column' : 'row',
+                  alignItems: isMobile ? 'flex-start' : 'center',
+                  justifyContent: 'space-between',
+                  gap: SPACING[12],
+                },
+                SHADOWS.card,
+              ]}
             >
               <View style={[styles.bannerLeft, { flex: 1 }]}>
                 <View
                   style={[
                     styles.bannerIconWrapper,
-                    { backgroundColor: isDark ? 'rgba(79, 70, 229, 0.14)' : '#EEF2FF' },
+                    {
+                      backgroundColor: isDark ? 'rgba(16, 185, 129, 0.14)' : '#ECFDF5',
+                    },
                   ]}
                 >
-                  <Lucide name="user-check" size={20} color={isDark ? colors.brand[400] : colors.brand.primary} />
+                  <Lucide name="clipboard" size={20} color="#059669" />
                 </View>
                 <View style={styles.bannerTextWrapper}>
                   <Text style={[styles.bannerTitle, { color: colors.text }]}>
-                    Endorsement-Only Evaluation Roles
+                    Pre-Release NTC Client Satisfaction Feedback (RA 11032 CSM)
                   </Text>
                   <Text style={[styles.bannerDescription, { color: colors.textMuted }]}>
-                    Selected roles cannot self-take unclaimed applications for evaluation and will only evaluate applications endorsed to them. When Complaints &amp; Requests routing is set to Direct to Legal, Legal can still take Complaints &amp; Requests directly.
+                    Require applicants to submit the ARTA CSM feedback form before releasing accountable forms.
                   </Text>
                 </View>
               </View>
 
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACING[8], flexWrap: 'wrap' }}>
-                {!isDefaultEndorsementSelection && (
-                  <Pressable
-                    onPress={requestResetEndorsementOnlyRoles}
-                    disabled={isSavingEndorsementRoles}
-                    style={({ pressed }) => [
-                      {
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        gap: 6,
-                        paddingHorizontal: 10,
-                        paddingVertical: 7,
-                        borderRadius: RADIUS.sm,
-                        borderWidth: 1,
-                        borderColor: colors.border,
-                        backgroundColor: isDark ? colors.neutral[800] : colors.neutral[50],
-                        opacity: isSavingEndorsementRoles ? 0.6 : pressed ? 0.8 : 1,
-                      },
-                      Platform.select({ web: { cursor: 'pointer' } }),
+              <Pressable
+                onPress={() => {
+                  requestToggleFeedbackGate(!isFeedbackGateEnabled);
+                }}
+                disabled={isSavingFeedbackGate}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 10,
+                  paddingHorizontal: 12,
+                  paddingVertical: 7,
+                  borderRadius: 12,
+                  backgroundColor: isFeedbackGateEnabled
+                    ? (isDark ? 'rgba(16, 185, 129, 0.18)' : '#ECFDF5')
+                    : (isDark ? colors.neutral[900] : COLORS.neutral[100]),
+                  borderWidth: 1,
+                  borderColor: isFeedbackGateEnabled ? '#10B981' : colors.border,
+                  opacity: isSavingFeedbackGate ? 0.6 : 1,
+                }}
+              >
+                <Text
+                  style={[
+                    styles.statusText,
+                    {
+                      color: isFeedbackGateEnabled ? '#059669' : colors.textMuted,
+                    },
+                  ]}
+                >
+                  {isFeedbackGateEnabled ? 'REQUIRED' : 'OPTIONAL'}
+                </Text>
+                <View
+                  style={{
+                    width: 48,
+                    height: 26,
+                    borderRadius: 13,
+                    padding: 3,
+                    backgroundColor: isFeedbackGateEnabled ? '#10B981' : '#CBD5E1',
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: isFeedbackGateEnabled ? 'flex-end' : 'flex-start',
+                  }}
+                >
+                  <View
+                    style={{
+                      width: 20,
+                      height: 20,
+                      borderRadius: 10,
+                      backgroundColor: COLORS.neutral.white,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <Lucide
+                      name={isFeedbackGateEnabled ? 'check' : 'x'}
+                      size={11}
+                      color={isFeedbackGateEnabled ? '#10B981' : COLORS.neutral[400]}
+                    />
+                  </View>
+                </View>
+              </Pressable>
+            </View>
+
+            {/* 1e. Endorsement-Only Evaluation Roles */}
+            <View
+              style={[
+                styles.notificationBanner,
+                {
+                  flexDirection: 'column',
+                  alignItems: 'stretch',
+                  gap: SPACING[12],
+                  backgroundColor: isDark ? colors.neutral[900] : colors.cardBg,
+                  borderColor: colors.border,
+                },
+                SHADOWS.card,
+              ]}
+            >
+              <View
+                style={{
+                  flexDirection: isMobile ? 'column' : 'row',
+                  alignItems: isMobile ? 'flex-start' : 'center',
+                  justifyContent: 'space-between',
+                  gap: SPACING[12],
+                }}
+              >
+                <View style={[styles.bannerLeft, { flex: 1 }]}>
+                  <View
+                    style={[
+                      styles.bannerIconWrapper,
+                      { backgroundColor: isDark ? 'rgba(79, 70, 229, 0.14)' : '#EEF2FF' },
                     ]}
                   >
-                    <Lucide name="rotate-ccw" size={12} color={colors.textMuted} />
-                    <Text
-                      style={{
-                        fontFamily: TYPOGRAPHY.fonts.primary,
-                        fontSize: 11,
-                        fontWeight: TYPOGRAPHY.weights.semibold,
-                        color: colors.textMuted,
-                      }}
-                    >
-                      Reset Default
+                    <Lucide name="user-check" size={20} color={isDark ? colors.brand[400] : colors.brand.primary} />
+                  </View>
+                  <View style={styles.bannerTextWrapper}>
+                    <Text style={[styles.bannerTitle, { color: colors.text }]}>
+                      Endorsement-Only Evaluation Roles
                     </Text>
-                  </Pressable>
-                )}
+                    <Text style={[styles.bannerDescription, { color: colors.textMuted }]}>
+                      Selected roles can only evaluate applications endorsed to them instead of self-taking.
+                    </Text>
+                  </View>
+                </View>
 
-                {isEndorsementRolesDirty && (
-                  <>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACING[8], flexWrap: 'wrap' }}>
+                  {!isDefaultEndorsementSelection && (
                     <Pressable
-                      onPress={() => setSelectedEndorsementOnlyRoles([...baselineEndorsementOnlyRoles])}
+                      onPress={requestResetEndorsementOnlyRoles}
                       disabled={isSavingEndorsementRoles}
                       style={({ pressed }) => [
                         {
@@ -1184,539 +1271,606 @@ export function RegionalConfigTab({
                           borderRadius: RADIUS.sm,
                           borderWidth: 1,
                           borderColor: colors.border,
-                          backgroundColor: isDark ? colors.neutral[800] : colors.neutral[100],
+                          backgroundColor: isDark ? colors.neutral[800] : colors.neutral[50],
                           opacity: isSavingEndorsementRoles ? 0.6 : pressed ? 0.8 : 1,
                         },
                         Platform.select({ web: { cursor: 'pointer' } }),
                       ]}
                     >
+                      <Lucide name="rotate-ccw" size={12} color={colors.textMuted} />
                       <Text
                         style={{
                           fontFamily: TYPOGRAPHY.fonts.primary,
                           fontSize: 11,
                           fontWeight: TYPOGRAPHY.weights.semibold,
-                          color: colors.text,
+                          color: colors.textMuted,
                         }}
                       >
-                        Cancel
+                        Reset Default
                       </Text>
                     </Pressable>
+                  )}
 
+                  {isEndorsementRolesDirty && (
+                    <>
+                      <Pressable
+                        onPress={() => setSelectedEndorsementOnlyRoles([...baselineEndorsementOnlyRoles])}
+                        disabled={isSavingEndorsementRoles}
+                        style={({ pressed }) => [
+                          {
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 6,
+                            paddingHorizontal: 10,
+                            paddingVertical: 7,
+                            borderRadius: RADIUS.sm,
+                            borderWidth: 1,
+                            borderColor: colors.border,
+                            backgroundColor: isDark ? colors.neutral[800] : colors.neutral[100],
+                            opacity: isSavingEndorsementRoles ? 0.6 : pressed ? 0.8 : 1,
+                          },
+                          Platform.select({ web: { cursor: 'pointer' } }),
+                        ]}
+                      >
+                        <Text
+                          style={{
+                            fontFamily: TYPOGRAPHY.fonts.primary,
+                            fontSize: 11,
+                            fontWeight: TYPOGRAPHY.weights.semibold,
+                            color: colors.text,
+                          }}
+                        >
+                          Cancel
+                        </Text>
+                      </Pressable>
+
+                      <Pressable
+                        onPress={requestSaveEndorsementOnlyRoles}
+                        disabled={isSavingEndorsementRoles}
+                        style={({ pressed }) => [
+                          {
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 6,
+                            paddingHorizontal: 12,
+                            paddingVertical: 7,
+                            borderRadius: RADIUS.sm,
+                            backgroundColor: isDark ? colors.brand[600] : colors.brand.primary,
+                            opacity: isSavingEndorsementRoles ? 0.6 : pressed ? 0.85 : 1,
+                          },
+                          Platform.select({ web: { cursor: 'pointer' } }),
+                        ]}
+                      >
+                        <Lucide name="save" size={12} color={COLORS.neutral.white} />
+                        <Text
+                          style={{
+                            fontFamily: TYPOGRAPHY.fonts.primary,
+                            fontSize: 11,
+                            fontWeight: TYPOGRAPHY.weights.bold,
+                            color: COLORS.neutral.white,
+                          }}
+                        >
+                          {isSavingEndorsementRoles ? 'Saving...' : 'Save Changes'}
+                        </Text>
+                      </Pressable>
+                    </>
+                  )}
+                </View>
+              </View>
+
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: SPACING[8] }}>
+                {endorsementRoleOptions.map((option) => {
+                  const isSelected = normalizedSelectedEndorsementRoles.has(option.token);
+                  return (
                     <Pressable
-                      onPress={requestSaveEndorsementOnlyRoles}
+                      key={option.token}
+                      onPress={() => {
+                        handleToggleEndorsementOnlyRoleDraft(option.token);
+                      }}
                       disabled={isSavingEndorsementRoles}
                       style={({ pressed }) => [
                         {
                           flexDirection: 'row',
                           alignItems: 'center',
-                          gap: 6,
+                          gap: 8,
                           paddingHorizontal: 12,
-                          paddingVertical: 7,
-                          borderRadius: RADIUS.sm,
-                          backgroundColor: isDark ? colors.brand[600] : colors.brand.primary,
+                          paddingVertical: 8,
+                          borderRadius: RADIUS.button,
+                          borderWidth: 1,
+                          borderColor: isSelected
+                            ? (isDark ? colors.brand[500] : colors.brand.primary)
+                            : colors.border,
+                          backgroundColor: isSelected
+                            ? (isDark ? 'rgba(79, 70, 229, 0.18)' : '#EEF2FF')
+                            : (isDark ? colors.neutral[800] : colors.neutral[50]),
                           opacity: isSavingEndorsementRoles ? 0.6 : pressed ? 0.85 : 1,
                         },
                         Platform.select({ web: { cursor: 'pointer' } }),
                       ]}
                     >
-                      <Lucide name="save" size={12} color={COLORS.neutral.white} />
+                      <View
+                        style={{
+                          width: 16,
+                          height: 16,
+                          borderRadius: 4,
+                          borderWidth: 1.5,
+                          borderColor: isSelected
+                            ? (isDark ? colors.brand[400] : colors.brand.primary)
+                            : colors.border,
+                          backgroundColor: isSelected
+                            ? (isDark ? colors.brand[500] : colors.brand.primary)
+                            : 'transparent',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        {isSelected && <Lucide name="check" size={10} color={COLORS.neutral.white} />}
+                      </View>
                       <Text
                         style={{
                           fontFamily: TYPOGRAPHY.fonts.primary,
-                          fontSize: 11,
-                          fontWeight: TYPOGRAPHY.weights.bold,
-                          color: COLORS.neutral.white,
+                          fontSize: 12,
+                          fontWeight: isSelected ? TYPOGRAPHY.weights.semibold : TYPOGRAPHY.weights.medium,
+                          color: isSelected
+                            ? (isDark ? colors.brand[300] : colors.brand.primary)
+                            : colors.text,
                         }}
                       >
-                        {isSavingEndorsementRoles ? 'Saving...' : 'Save Changes'}
+                        {option.label}
                       </Text>
                     </Pressable>
-                  </>
-                )}
+                  );
+                })}
               </View>
             </View>
+          </CollapsibleConfigSection>
 
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: SPACING[8] }}>
-              {endorsementRoleOptions.map((option) => {
-                const isSelected = normalizedSelectedEndorsementRoles.has(option.token);
-                return (
-                  <Pressable
-                    key={option.token}
-                    onPress={() => {
-                      handleToggleEndorsementOnlyRoleDraft(option.token);
-                    }}
-                    disabled={isSavingEndorsementRoles}
-                    style={({ pressed }) => [
+          {/* GROUP 3: ACCESS & PRIVACY CONTROLS */}
+          <CollapsibleConfigSection
+            title="Access & Privacy Controls"
+            icon="shield"
+            summaryText={`Admin Access: ${isSystemAdminDataVisible ? 'Allowed' : 'Restricted'}`}
+            summaryTone={isSystemAdminDataVisible ? 'primary' : 'warning'}
+            isExpanded={expandedSections.access}
+            onToggle={() => toggleSection('access')}
+          >
+            {/* 1b. Cross-Field Office Cashier & Accountant Access Card */}
+            <View
+              style={[
+                styles.notificationBanner,
+                {
+                  flexDirection: 'column',
+                  alignItems: 'stretch',
+                  gap: SPACING[12],
+                  backgroundColor: isDark ? colors.neutral[900] : colors.cardBg,
+                  borderColor: colors.border,
+                },
+              ]}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACING[12] }}>
+                <View
+                  style={[
+                    styles.bannerIconWrapper,
+                    { backgroundColor: isDark ? colors.neutral[800] : '#EEF2FF' },
+                  ]}
+                >
+                  <Lucide name="briefcase" size={20} color={isDark ? colors.brand[400] : colors.brand.primary} />
+                </View>
+                <View style={styles.bannerTextWrapper}>
+                  <Text style={[styles.bannerTitle, { color: colors.text }]}>
+                    Cross-Field Office Billing &amp; Collection Access
+                  </Text>
+                  <Text style={[styles.bannerDescription, { color: colors.textMuted }]}>
+                    Control whether Cashiers and Accountants can process transactions across all Field Offices in this region.
+                  </Text>
+                </View>
+              </View>
+
+              {/* Cashier Toggle Row */}
+              <View
+                style={{
+                  flexDirection: isMobile ? 'column' : 'row',
+                  alignItems: isMobile ? 'flex-start' : 'center',
+                  justifyContent: 'space-between',
+                  gap: SPACING[10],
+                  padding: SPACING[12],
+                  borderRadius: RADIUS.button,
+                  backgroundColor: isDark ? colors.neutral[800] : colors.neutral[50],
+                  borderWidth: 1,
+                  borderColor: colors.border,
+                }}
+              >
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 13, fontWeight: TYPOGRAPHY.weights.bold, color: colors.text }}>
+                    Allow Cashiers Across All Field Offices
+                  </Text>
+                  <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, color: colors.textMuted, marginTop: 2 }}>
+                    Cashiers can view and collect payments across all Field Offices in this region.
+                  </Text>
+                </View>
+                <Pressable
+                  onPress={() => {
+                    requestToggleCrossAccess('cashier', !isCrossCashierEnabled);
+                  }}
+                  disabled={savingCrossAccessRole !== null}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 10,
+                    paddingHorizontal: 10,
+                    paddingVertical: 6,
+                    borderRadius: 12,
+                    backgroundColor: isCrossCashierEnabled
+                      ? (isDark ? 'rgba(79, 70, 229, 0.18)' : '#EEF2FF')
+                      : (isDark ? colors.neutral[900] : COLORS.neutral[100]),
+                    borderWidth: 1,
+                    borderColor: isCrossCashierEnabled
+                      ? (isDark ? colors.brand[500] : colors.brand.primary)
+                      : colors.border,
+                    opacity: savingCrossAccessRole === 'cashier' ? 0.6 : 1,
+                  }}
+                >
+                  <Text
+                    style={[
+                      styles.statusText,
                       {
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        gap: 8,
-                        paddingHorizontal: 12,
-                        paddingVertical: 8,
-                        borderRadius: RADIUS.button,
-                        borderWidth: 1,
-                        borderColor: isSelected
-                          ? (isDark ? colors.brand[500] : colors.brand.primary)
-                          : colors.border,
-                        backgroundColor: isSelected
-                          ? (isDark ? 'rgba(79, 70, 229, 0.18)' : '#EEF2FF')
-                          : (isDark ? colors.neutral[800] : colors.neutral[50]),
-                        opacity: isSavingEndorsementRoles ? 0.6 : pressed ? 0.85 : 1,
+                        color: isCrossCashierEnabled
+                          ? (isDark ? colors.brand[400] : colors.brand.primary)
+                          : colors.textMuted,
                       },
-                      Platform.select({ web: { cursor: 'pointer' } }),
                     ]}
+                  >
+                    {isCrossCashierEnabled ? 'ALL OFFICES' : 'OWN OFFICE'}
+                  </Text>
+                  <View
+                    style={{
+                      width: 48,
+                      height: 26,
+                      borderRadius: 13,
+                      padding: 3,
+                      backgroundColor: isCrossCashierEnabled ? COLORS.brand.indigo : '#CBD5E1',
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: isCrossCashierEnabled ? 'flex-end' : 'flex-start',
+                    }}
                   >
                     <View
                       style={{
-                        width: 16,
-                        height: 16,
-                        borderRadius: 4,
-                        borderWidth: 1.5,
-                        borderColor: isSelected
-                          ? (isDark ? colors.brand[400] : colors.brand.primary)
-                          : colors.border,
-                        backgroundColor: isSelected
-                          ? (isDark ? colors.brand[500] : colors.brand.primary)
-                          : 'transparent',
+                        width: 20,
+                        height: 20,
+                        borderRadius: 10,
+                        backgroundColor: COLORS.neutral.white,
                         alignItems: 'center',
                         justifyContent: 'center',
                       }}
                     >
-                      {isSelected && <Lucide name="check" size={10} color={COLORS.neutral.white} />}
+                      <Lucide
+                        name={isCrossCashierEnabled ? 'check' : 'x'}
+                        size={11}
+                        color={isCrossCashierEnabled ? COLORS.brand.indigo : COLORS.neutral[400]}
+                      />
                     </View>
-                    <Text
+                  </View>
+                </Pressable>
+              </View>
+
+              {/* Accountant Toggle Row */}
+              <View
+                style={{
+                  flexDirection: isMobile ? 'column' : 'row',
+                  alignItems: isMobile ? 'flex-start' : 'center',
+                  justifyContent: 'space-between',
+                  gap: SPACING[10],
+                  padding: SPACING[12],
+                  borderRadius: RADIUS.button,
+                  backgroundColor: isDark ? colors.neutral[800] : colors.neutral[50],
+                  borderWidth: 1,
+                  borderColor: colors.border,
+                }}
+              >
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 13, fontWeight: TYPOGRAPHY.weights.bold, color: colors.text }}>
+                    Allow Accountants Across All Field Offices
+                  </Text>
+                  <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, color: colors.textMuted, marginTop: 2 }}>
+                    Accountants can review SOA/OP billing across all Field Offices in this region.
+                  </Text>
+                </View>
+                <Pressable
+                  onPress={() => {
+                    requestToggleCrossAccess('accountant', !isCrossAccountantEnabled);
+                  }}
+                  disabled={savingCrossAccessRole !== null}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 10,
+                    paddingHorizontal: 10,
+                    paddingVertical: 6,
+                    borderRadius: 12,
+                    backgroundColor: isCrossAccountantEnabled
+                      ? (isDark ? 'rgba(79, 70, 229, 0.18)' : '#EEF2FF')
+                      : (isDark ? colors.neutral[900] : COLORS.neutral[100]),
+                    borderWidth: 1,
+                    borderColor: isCrossAccountantEnabled
+                      ? (isDark ? colors.brand[500] : colors.brand.primary)
+                      : colors.border,
+                    opacity: savingCrossAccessRole === 'accountant' ? 0.6 : 1,
+                  }}
+                >
+                  <Text
+                    style={[
+                      styles.statusText,
+                      {
+                        color: isCrossAccountantEnabled
+                          ? (isDark ? colors.brand[400] : colors.brand.primary)
+                          : colors.textMuted,
+                      },
+                    ]}
+                  >
+                    {isCrossAccountantEnabled ? 'ALL OFFICES' : 'OWN OFFICE'}
+                  </Text>
+                  <View
+                    style={{
+                      width: 48,
+                      height: 26,
+                      borderRadius: 13,
+                      padding: 3,
+                      backgroundColor: isCrossAccountantEnabled ? COLORS.brand.indigo : '#CBD5E1',
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: isCrossAccountantEnabled ? 'flex-end' : 'flex-start',
+                    }}
+                  >
+                    <View
                       style={{
-                        fontFamily: TYPOGRAPHY.fonts.primary,
-                        fontSize: 12,
-                        fontWeight: isSelected ? TYPOGRAPHY.weights.semibold : TYPOGRAPHY.weights.medium,
-                        color: isSelected
-                          ? (isDark ? colors.brand[300] : colors.brand.primary)
-                          : colors.text,
+                        width: 20,
+                        height: 20,
+                        borderRadius: 10,
+                        backgroundColor: COLORS.neutral.white,
+                        alignItems: 'center',
+                        justifyContent: 'center',
                       }}
                     >
-                      {option.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-          </View>
-
-          {/* 1f. Allow Combination Applications (Region-Level Policy — Disabled by Default) */}
-          <View
-            style={[
-              styles.notificationBanner,
-              {
-                backgroundColor: isDark ? colors.neutral[900] : colors.cardBg,
-                borderColor: colors.border,
-              },
-              SHADOWS.card,
-            ]}
-          >
-            <View style={styles.bannerLeft}>
-              <View
-                style={[
-                  styles.bannerIconWrapper,
-                  {
-                    backgroundColor: isAllowCombinationApplicationsEnabled
-                      ? (isDark ? 'rgba(16, 185, 129, 0.14)' : '#ECFDF5')
-                      : (isDark ? 'rgba(100, 116, 139, 0.18)' : '#F1F5F9'),
-                  },
-                ]}
-              >
-                <Lucide
-                  name="layers"
-                  size={20}
-                  color={isAllowCombinationApplicationsEnabled ? '#059669' : colors.textMuted}
-                />
-              </View>
-              <View style={styles.bannerTextWrapper}>
-                <Text style={[styles.bannerTitle, { color: colors.text }]}>
-                  Allow Combination Applications (Single Unified Form)
-                </Text>
-                <Text style={[styles.bannerDescription, { color: colors.textMuted }]}>
-                  When enabled, clients may combine eligible actions (Renewal + Modification, Renewal + Duplicate, etc.) in one application form with stacked fees and a single ₱30.00 DST. When disabled (default), each action is filed separately on its own application form.
-                </Text>
+                      <Lucide
+                        name={isCrossAccountantEnabled ? 'check' : 'x'}
+                        size={11}
+                        color={isCrossAccountantEnabled ? COLORS.brand.indigo : COLORS.neutral[400]}
+                      />
+                    </View>
+                  </View>
+                </Pressable>
               </View>
             </View>
 
-            <Pressable
-              onPress={() => {
-                requestToggleAllowCombinationApplications(!isAllowCombinationApplicationsEnabled);
-              }}
-              disabled={isSavingCombinationPolicy}
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 10,
-                paddingHorizontal: 12,
-                paddingVertical: 7,
-                borderRadius: 12,
-                backgroundColor: isAllowCombinationApplicationsEnabled
-                  ? (isDark ? 'rgba(16, 185, 129, 0.18)' : '#ECFDF5')
-                  : (isDark ? 'rgba(100, 116, 139, 0.18)' : '#F1F5F9'),
-                borderWidth: 1,
-                borderColor: isAllowCombinationApplicationsEnabled ? '#10B981' : colors.border,
-                opacity: isSavingCombinationPolicy ? 0.6 : 1,
-              }}
+            {/* 1d. System Admin Data Visibility (Regional Data Privacy) */}
+            <View
+              style={[
+                styles.notificationBanner,
+                {
+                  backgroundColor: isDark ? colors.neutral[900] : colors.cardBg,
+                  borderColor: isSystemAdminDataVisible
+                    ? colors.border
+                    : (isDark ? 'rgba(245, 158, 11, 0.5)' : '#FCD34D'),
+                  flexDirection: isMobile ? 'column' : 'row',
+                  alignItems: isMobile ? 'flex-start' : 'center',
+                  justifyContent: 'space-between',
+                  gap: SPACING[12],
+                },
+                SHADOWS.card,
+              ]}
             >
-              <Text
-                style={[
-                  styles.statusText,
-                  {
-                    color: isAllowCombinationApplicationsEnabled ? '#047857' : colors.textMuted,
-                  },
-                ]}
-              >
-                {isAllowCombinationApplicationsEnabled ? 'ENABLED' : 'SEPARATE FORMS'}
-              </Text>
-              <View
-                style={{
-                  width: 48,
-                  height: 26,
-                  borderRadius: 13,
-                  padding: 3,
-                  backgroundColor: isAllowCombinationApplicationsEnabled ? '#10B981' : colors.neutral[400],
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  justifyContent: isAllowCombinationApplicationsEnabled ? 'flex-end' : 'flex-start',
-                }}
-              >
+              <View style={[styles.bannerLeft, { flex: 1 }]}>
                 <View
-                  style={{
-                    width: 20,
-                    height: 20,
-                    borderRadius: 10,
-                    backgroundColor: COLORS.neutral.white,
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                  }}
-                >
-                  <Lucide
-                    name={isAllowCombinationApplicationsEnabled ? 'check' : 'x'}
-                    size={11}
-                    color={isAllowCombinationApplicationsEnabled ? '#059669' : colors.neutral[500]}
-                  />
-                </View>
-              </View>
-            </Pressable>
-          </View>
-
-          {/* 1g. Combined Renewal + Duplicate Fee Assessment Policy (only shown when Combination Applications are enabled) */}
-          {isAllowCombinationApplicationsEnabled && (
-          <View
-            style={[
-              styles.notificationBanner,
-              {
-                backgroundColor: isDark ? colors.neutral[900] : colors.cardBg,
-                borderColor: colors.border,
-              },
-              SHADOWS.card,
-            ]}
-          >
-            <View style={styles.bannerLeft}>
-              <View
-                style={[
-                  styles.bannerIconWrapper,
-                  {
-                    backgroundColor: isChargeDuplicateOnRenewalEnabled
-                      ? (isDark ? 'rgba(79, 70, 229, 0.14)' : '#EEF2FF')
-                      : (isDark ? 'rgba(16, 185, 129, 0.14)' : '#ECFDF5'),
-                  },
-                ]}
-              >
-                <Lucide
-                  name="layers"
-                  size={20}
-                  color={isChargeDuplicateOnRenewalEnabled ? (isDark ? colors.brand[400] : colors.brand.primary) : '#059669'}
-                />
-              </View>
-              <View style={styles.bannerTextWrapper}>
-                <Text style={[styles.bannerTitle, { color: colors.text }]}>
-                  Charge Duplicate Fee on Combined Renewal + Duplicate
-                </Text>
-                <Text style={[styles.bannerDescription, { color: colors.textMuted }]}>
-                  Controls whether combined Renewal + Duplicate filings automatically include the statutory Duplicate Copy Fee (₱120.00) alongside Renewal fees. A single consolidated ₱30.00 DST and Notarized Affidavit of Loss always apply.
-                </Text>
-              </View>
-            </View>
-
-            <Pressable
-              onPress={() => {
-                requestToggleChargeDuplicateFee(!isChargeDuplicateOnRenewalEnabled);
-              }}
-              disabled={isSavingDuplicateFeePolicy}
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 10,
-                paddingHorizontal: 12,
-                paddingVertical: 7,
-                borderRadius: 12,
-                backgroundColor: isChargeDuplicateOnRenewalEnabled
-                  ? (isDark ? 'rgba(79, 70, 229, 0.18)' : '#EEF2FF')
-                  : (isDark ? 'rgba(16, 185, 129, 0.18)' : '#ECFDF5'),
-                borderWidth: 1,
-                borderColor: isChargeDuplicateOnRenewalEnabled
-                  ? (isDark ? colors.brand[500] : colors.brand.primary)
-                  : '#10B981',
-                opacity: isSavingDuplicateFeePolicy ? 0.6 : 1,
-              }}
-            >
-              <Text
-                style={[
-                  styles.statusText,
-                  {
-                    color: isChargeDuplicateOnRenewalEnabled
-                      ? (isDark ? colors.brand[400] : colors.brand.primary)
-                      : '#047857',
-                  },
-                ]}
-              >
-                {isChargeDuplicateOnRenewalEnabled ? 'CHARGE ₱120' : 'WAIVED'}
-              </Text>
-              <View
-                style={{
-                  width: 48,
-                  height: 26,
-                  borderRadius: 13,
-                  padding: 3,
-                  backgroundColor: isChargeDuplicateOnRenewalEnabled ? COLORS.brand.indigo : '#10B981',
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  justifyContent: isChargeDuplicateOnRenewalEnabled ? 'flex-end' : 'flex-start',
-                }}
-              >
-                <View
-                  style={{
-                    width: 20,
-                    height: 20,
-                    borderRadius: 10,
-                    backgroundColor: COLORS.neutral.white,
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                  }}
-                >
-                  <Lucide
-                    name={isChargeDuplicateOnRenewalEnabled ? 'check' : 'minus'}
-                    size={11}
-                    color={isChargeDuplicateOnRenewalEnabled ? COLORS.brand.indigo : '#059669'}
-                  />
-                </View>
-              </View>
-            </Pressable>
-          </View>
-          )}
-
-          {/* 2. Grid of Regional Configuration Cards */}
-          <View style={styles.gridContainer}>
-            {configs.map((card) => {
-              const iconName: IconName = isIconName(card.icon) ? card.icon : 'help-circle';
-              return (
-                <View
-                  key={card.id}
                   style={[
-                    styles.card,
-                    { backgroundColor: colors.cardBg, borderColor: colors.border },
-                    SHADOWS.card,
+                    styles.bannerIconWrapper,
+                    {
+                      backgroundColor: isSystemAdminDataVisible
+                        ? (isDark ? 'rgba(79, 70, 229, 0.14)' : '#EEF2FF')
+                        : (isDark ? 'rgba(245, 158, 11, 0.16)' : '#FEF3C7'),
+                    },
                   ]}
                 >
-                  <View style={styles.cardHeader}>
-                    <View style={styles.cardTitleRow}>
-                      <View
-                        style={[
-                          styles.cardIconBox,
-                          { backgroundColor: isDark ? colors.neutral[800] : card.iconBg },
-                        ]}
-                      >
-                        <Lucide
-                          name={iconName}
-                          size={18}
-                          color={isDark ? colors.brand[500] : card.iconColor}
-                        />
-                      </View>
-                      <View style={styles.cardHeaderTitles}>
-                        <Text style={[styles.cardCategoryText, { color: colors.text }]}>{card.category}</Text>
-                        <Text style={[styles.cardSubtitleText, { color: colors.textMuted }]}>{card.subtitle}</Text>
-                      </View>
-                    </View>
-
-                    {/* Edit & Delete Action Buttons */}
-                    <View style={styles.actionButtonsRow}>
-                      <Pressable
-                        style={({ pressed }) => [
-                          styles.iconActionBtn,
-                          { backgroundColor: isDark ? colors.neutral[800] : colors.neutral[100] },
-                          pressed && { opacity: 0.7 },
-                          Platform.select({ web: { cursor: 'pointer' } }),
-                        ]}
-                        onPress={() => onEditConfig(card)}
-                        accessibilityLabel={`Edit ${card.category}`}
-                      >
-                        <Lucide name="edit-2" size={14} color={colors.textMuted} />
-                      </Pressable>
-                      <Pressable
-                        style={({ pressed }) => [
-                          styles.iconActionBtn,
-                          styles.iconDeleteBtn,
-                          pressed && { opacity: 0.7 },
-                          Platform.select({ web: { cursor: 'pointer' } }),
-                        ]}
-                        onPress={() => onDeleteConfig(card.id, card.category)}
-                        accessibilityLabel={`Delete ${card.category}`}
-                      >
-                        <Lucide name="trash-2" size={14} color={COLORS.semantic.error} />
-                      </Pressable>
-                    </View>
-                  </View>
-
-                  {/* Card Main Info: Region Details + Description + Support Contact */}
-                  <View style={styles.cardBody}>
-                    <Text style={[styles.cardNameText, { color: colors.text }]}>{card.name}</Text>
-
-                    {typeof card.description === 'string' && card.description.trim().length > 0 && (
-                      <Text style={[styles.cardSubtitleText, { color: colors.textMuted }]}>
-                        {card.description.trim()}
-                      </Text>
-                    )}
-
-                    {/* Region Details Badges: Tenant Code, Region, & RC Code */}
-                    <View style={[styles.codesRow, { flexWrap: 'wrap' }]}>
-                      <View style={[styles.codeBadgePill, { backgroundColor: isDark ? colors.neutral[800] : colors.neutral[100] }]}>
-                        <Lucide name="shield" size={10} color={isDark ? colors.brand[500] : colors.brand.primary} />
-                        <Text style={[styles.codeBadgeText, { color: isDark ? colors.brand[500] : colors.brand.primary }]}>
-                          TENANT CODE: {card.tenantCode || card.officeCode || '—'}
-                        </Text>
-                      </View>
-
-                      {typeof card.regionName === 'string' && card.regionName.trim().length > 0 && (
-                        <View style={[styles.codeBadgePill, { backgroundColor: isDark ? colors.neutral[800] : colors.neutral[100] }]}>
-                          <Lucide name="map-pin" size={10} color={colors.textMuted} />
-                          <Text style={[styles.codeBadgeText, { color: colors.textMuted }]}>
-                            REGION: {card.regionName}
-                          </Text>
-                        </View>
-                      )}
-
-                      <View style={[styles.codeBadgePill, { backgroundColor: isDark ? colors.neutral[800] : colors.neutral[100] }]}>
-                        <Lucide name="layers" size={10} color={colors.textMuted} />
-                        <Text style={[styles.codeBadgeText, { color: colors.textMuted }]}>
-                          RC CODE: {card.rcCode || '—'}
-                        </Text>
-                      </View>
-                    </View>
-
-                    {/* Series & Regional Numbering Badges: RC SOA, RC OP, Fund Cluster, MFO/PAP */}
-                    <View style={styles.codesRow}>
-                      <View style={[styles.codeBadgePill, { backgroundColor: isDark ? colors.neutral[800] : colors.neutral[100] }]}>
-                        <Lucide name="file-text" size={10} color={isDark ? colors.brand[500] : colors.brand.primary} />
-                        <Text style={[styles.codeBadgeText, { color: isDark ? colors.brand[500] : colors.brand.primary }]}>
-                          RC SOA: {card.rcCodeSoa || '—'}
-                        </Text>
-                      </View>
-
-                      <View style={[styles.codeBadgePill, { backgroundColor: isDark ? colors.neutral[800] : colors.neutral[100] }]}>
-                        <Lucide name="credit-card" size={10} color={isDark ? colors.brand[500] : colors.brand.primary} />
-                        <Text style={[styles.codeBadgeText, { color: isDark ? colors.brand[500] : colors.brand.primary }]}>
-                          RC OP: {card.rcCodeOp || '—'}
-                        </Text>
-                      </View>
-
-                      <View style={[styles.codeBadgePill, { backgroundColor: isDark ? colors.neutral[800] : colors.neutral[100] }]}>
-                        <Lucide name="database" size={10} color={colors.textMuted} />
-                        <Text style={[styles.codeBadgeText, { color: colors.textMuted }]}>
-                          FUND: {card.fundCluster || '—'}
-                        </Text>
-                      </View>
-
-                      <View style={[styles.codeBadgePill, { backgroundColor: isDark ? colors.neutral[800] : colors.neutral[100] }]}>
-                        <Lucide name="hash" size={10} color={colors.textMuted} />
-                        <Text style={[styles.codeBadgeText, { color: colors.textMuted }]}>
-                          MFO/PAP: {card.mfoPapCode || '—'}
-                        </Text>
-                      </View>
-
-                      <View style={[styles.codeBadgePill, { backgroundColor: isDark ? colors.neutral[800] : colors.neutral[100] }]}>
-                        <Lucide name="edit-3" size={10} color={card.allowManualSoaNumber ? COLORS.semantic.success : colors.textMuted} />
-                        <Text style={[styles.codeBadgeText, { color: card.allowManualSoaNumber ? COLORS.semantic.success : colors.textMuted }]}>
-                          SOA #: {card.allowManualSoaNumber ? 'MANUAL + EDIT' : 'AUTO'}
-                        </Text>
-                      </View>
-
-                      <View style={[styles.codeBadgePill, { backgroundColor: isDark ? colors.neutral[800] : colors.neutral[100] }]}>
-                        <Lucide name="edit-3" size={10} color={card.allowManualOpNumber ? COLORS.semantic.success : colors.textMuted} />
-                        <Text style={[styles.codeBadgeText, { color: card.allowManualOpNumber ? COLORS.semantic.success : colors.textMuted }]}>
-                          OP #: {card.allowManualOpNumber ? 'MANUAL + EDIT' : 'AUTO'}
-                        </Text>
-                      </View>
-                    </View>
-
-                    {/* Routing Preference Badge */}
-                    <View style={[styles.routingRow, { backgroundColor: isDark ? colors.neutral[800] : colors.brand.light, borderColor: colors.border }]}>
-                      <Lucide name="arrow-right-circle" size={12} color={isDark ? colors.brand[400] : colors.brand.primary} />
-                      <Text style={[styles.routingText, { color: colors.text }]}>
-                        Requests & Complaints Routing:{' '}
-                        <Text style={{ fontWeight: '700', color: isDark ? colors.brand[400] : colors.brand.primary }}>
-                          {card.requestAndComplaintRouting === 'DirectToEvaluator' ? 'Direct to Evaluators' : 'Direct to Legal'}
-                        </Text>
-                      </Text>
-                    </View>
-
-                    {/* Commissioner Name */}
-                    <View style={styles.commissionerRow}>
-                      <Lucide name="user-check" size={13} color={colors.textMuted} />
-                      <Text style={[styles.commissionerText, { color: colors.text }]}>
-                        {card.commissionerName || 'Comm. Ella Blanca B. Lopez'}{' '}
-                        <Text style={{ color: colors.textMuted, fontSize: 11 }}>(NTC Commissioner)</Text>
-                      </Text>
-                    </View>
-
-                    {/* Support Contact Fields */}
-                    <View style={[styles.supportContactBox, { backgroundColor: isDark ? colors.neutral[900] : colors.neutral[50], borderColor: colors.border }]}>
-                      <Text style={[styles.supportTitle, { color: colors.textMuted }]}>SUPPORT CONTACT DETAILS</Text>
-                      <View style={styles.supportLine}>
-                        <Lucide name="mail" size={12} color={isDark ? colors.brand[500] : colors.brand.primary} />
-                        <Text style={[styles.supportValue, { color: colors.text }]}>{card.supportEmail || 'Not configured'}</Text>
-                      </View>
-                      <View style={styles.supportLine}>
-                        <Lucide name="phone" size={12} color={isDark ? colors.brand[500] : colors.brand.primary} />
-                        <Text style={[styles.supportValue, { color: colors.text }]}>{card.supportPhone || 'Not configured'}</Text>
-                      </View>
-                    </View>
-                  </View>
-
-                  {/* Optional Status Badge at bottom left */}
-                  {card.badge !== undefined && card.badge !== null && (
-                    <View style={styles.cardFooter}>
-                      <View
-                        style={[
-                          styles.badge,
-                          { backgroundColor: isDark ? colors.neutral[800] : colors.brand.light },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.badgeText,
-                            { color: isDark ? colors.brand[500] : colors.brand.primary },
-                          ]}
-                        >
-                          {card.badge.text}
-                        </Text>
-                      </View>
-                    </View>
-                  )}
+                  <Lucide
+                    name={isSystemAdminDataVisible ? 'shield' : 'lock'}
+                    size={20}
+                    color={isSystemAdminDataVisible ? (isDark ? colors.brand[400] : colors.brand.primary) : '#D97706'}
+                  />
                 </View>
-              );
-            })}
-          </View>
+                <View style={styles.bannerTextWrapper}>
+                  <Text style={[styles.bannerTitle, { color: colors.text }]}>
+                    System Admin Data Visibility (Regional Data Privacy)
+                  </Text>
+                  <Text style={[styles.bannerDescription, { color: colors.textMuted }]}>
+                    Control whether central System Admins can view this region&apos;s records, transactions, and reports.
+                  </Text>
+                </View>
+              </View>
 
-          {/* 3. Statutory Report Signatories Editor */}
+              <Pressable
+                onPress={() => {
+                  requestToggleSystemAdminDataVisibility(!isSystemAdminDataVisible);
+                }}
+                disabled={isSavingSystemAdminVisibility}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 10,
+                  paddingHorizontal: 12,
+                  paddingVertical: 7,
+                  borderRadius: 12,
+                  backgroundColor: isSystemAdminDataVisible
+                    ? (isDark ? 'rgba(79, 70, 229, 0.18)' : '#EEF2FF')
+                    : (isDark ? 'rgba(245, 158, 11, 0.18)' : '#FEF3C7'),
+                  borderWidth: 1,
+                  borderColor: isSystemAdminDataVisible
+                    ? (isDark ? colors.brand[500] : colors.brand.primary)
+                    : '#F59E0B',
+                  opacity: isSavingSystemAdminVisibility ? 0.6 : 1,
+                }}
+              >
+                <Text
+                  style={[
+                    styles.statusText,
+                    {
+                      color: isSystemAdminDataVisible
+                        ? (isDark ? colors.brand[400] : colors.brand.primary)
+                        : '#B45309',
+                    },
+                  ]}
+                >
+                  {isSystemAdminDataVisible ? 'ALLOWED' : 'RESTRICTED'}
+                </Text>
+                <View
+                  style={{
+                    width: 48,
+                    height: 26,
+                    borderRadius: 13,
+                    padding: 3,
+                    backgroundColor: isSystemAdminDataVisible ? COLORS.brand.indigo : '#F59E0B',
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: isSystemAdminDataVisible ? 'flex-end' : 'flex-start',
+                  }}
+                >
+                  <View
+                    style={{
+                      width: 20,
+                      height: 20,
+                      borderRadius: 10,
+                      backgroundColor: COLORS.neutral.white,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <Lucide
+                      name={isSystemAdminDataVisible ? 'check' : 'lock'}
+                      size={11}
+                      color={isSystemAdminDataVisible ? COLORS.brand.indigo : '#D97706'}
+                    />
+                  </View>
+                </View>
+              </Pressable>
+            </View>
+          </CollapsibleConfigSection>
+
+          {/* GROUP 4: EMAIL & NOTIFICATIONS */}
+          <CollapsibleConfigSection
+            title="Email & Notifications"
+            icon="mail"
+            summaryText={isEmailNotificationActive ? 'Active' : 'Inactive'}
+            summaryTone={isEmailNotificationActive ? 'success' : 'warning'}
+            isExpanded={expandedSections.notifications}
+            onToggle={() => toggleSection('notifications')}
+          >
+            {/* 1. Regional Email Notification System Banner */}
+            <View
+              style={[
+                styles.notificationBanner,
+                {
+                  backgroundColor: isDark ? colors.neutral[900] : colors.brand.light,
+                  borderColor: isDark ? colors.neutral[800] : colors.border,
+                },
+              ]}
+            >
+              <View style={styles.bannerLeft}>
+                <View
+                  style={[
+                    styles.bannerIconWrapper,
+                    { backgroundColor: isDark ? colors.neutral[800] : colors.cardBg },
+                  ]}
+                >
+                  <Lucide name="mail" size={20} color={isDark ? colors.brand[500] : colors.brand.primary} />
+                </View>
+                <View style={styles.bannerTextWrapper}>
+                  <Text style={[styles.bannerTitle, { color: colors.text }]}>
+                    Internal Officers Email Alerts System
+                  </Text>
+                  <Text style={[styles.bannerDescription, { color: colors.textMuted }]}>
+                    Automated email alerts for regional internal officers. Client notifications are always sent.
+                  </Text>
+                </View>
+              </View>
+
+              <Pressable
+                onPress={() => requestToggleEmailNotifications(!isEmailNotificationActive)}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 10,
+                  paddingHorizontal: 10,
+                  paddingVertical: 6,
+                  borderRadius: 12,
+                  backgroundColor: isEmailNotificationActive
+                    ? (isDark ? 'rgba(79, 70, 229, 0.18)' : '#EEF2FF')
+                    : (isDark ? colors.neutral[800] : COLORS.neutral[100]),
+                  borderWidth: 1,
+                  borderColor: isEmailNotificationActive
+                    ? (isDark ? colors.brand[500] : colors.brand.primary)
+                    : colors.border,
+                }}
+              >
+                <Text
+                  style={[
+                    styles.statusText,
+                    {
+                      color: isEmailNotificationActive
+                        ? (isDark ? colors.brand[400] : colors.brand.primary)
+                        : COLORS.semantic.error,
+                    },
+                  ]}
+                >
+                  {isEmailNotificationActive ? 'ACTIVE' : 'INACTIVE'}
+                </Text>
+                <View
+                  style={{
+                    width: 52,
+                    height: 28,
+                    borderRadius: 14,
+                    padding: 3,
+                    backgroundColor: isEmailNotificationActive ? COLORS.brand.indigo : '#CBD5E1',
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: isEmailNotificationActive ? 'flex-end' : 'flex-start',
+                  }}
+                >
+                  <View
+                    style={{
+                      width: 22,
+                      height: 22,
+                      borderRadius: 11,
+                      backgroundColor: COLORS.neutral.white,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <Lucide
+                      name={isEmailNotificationActive ? 'check' : 'x'}
+                      size={11}
+                      color={isEmailNotificationActive ? COLORS.brand.indigo : COLORS.neutral[400]}
+                    />
+                  </View>
+                </View>
+              </Pressable>
+            </View>
+          </CollapsibleConfigSection>
+
+          {/* GROUP 5: REPORT SIGNATORIES */}
           {onSaveReportSignatories !== undefined && (
-            <ReportSignatoriesCard
-              tenantId={tenantId}
-              signatories={reportSignatories}
-              onSave={onSaveReportSignatories}
-            />
+            <CollapsibleConfigSection
+              title="Report Signatories"
+              icon="pen-tool"
+              summaryText={configuredSignatoriesSummary.label}
+              summaryTone={configuredSignatoriesSummary.configured > 0 ? 'primary' : 'neutral'}
+              isExpanded={expandedSections.signatories}
+              onToggle={() => toggleSection('signatories')}
+            >
+              <ReportSignatoriesCard
+                tenantId={tenantId}
+                signatories={reportSignatories}
+                onSave={onSaveReportSignatories}
+              />
+            </CollapsibleConfigSection>
           )}
         </View>
       )}
@@ -2458,5 +2612,26 @@ const styles = StyleSheet.create({
   branchAddressText: {
     fontSize: TYPOGRAPHY.sizes.caption,
     fontFamily: TYPOGRAPHY.fonts.primary,
+  },
+  accordionControlsBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: SPACING[8],
+    flexWrap: 'wrap',
+  },
+  accordionControlBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING[6],
+    paddingHorizontal: SPACING[12],
+    paddingVertical: SPACING[6],
+    borderRadius: RADIUS.button,
+    borderWidth: 1,
+  },
+  accordionControlText: {
+    fontSize: TYPOGRAPHY.sizes.caption,
+    fontFamily: TYPOGRAPHY.fonts.primary,
+    fontWeight: TYPOGRAPHY.weights.semibold,
   },
 });

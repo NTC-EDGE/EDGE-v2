@@ -12,7 +12,6 @@ import {
   Power,
   Save,
   CheckCircle,
-  Globe,
   Settings,
   Search,
   RefreshCw,
@@ -22,16 +21,47 @@ import {
   Unlock,
   Check,
   X,
-  Sparkles,
   Server,
   Clock,
   FileCheck,
   Image as ImageIcon,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
 import { ToastNotification, ToastMessage, getErrorMessage } from "@/components/ui/toast-notification";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
 import { isForbiddenError, PageForbiddenState } from "@/components/PageForbiddenState";
 import { ReportLogoBrandingSection } from "@/components/system-config/ReportLogoBrandingSection";
+import { CollapsibleConfigGroup } from "@/components/system-config/CollapsibleConfigGroup";
+
+type ConfigGroupId =
+  | "General"
+  | "ReportBranding"
+  | "Renewal"
+  | "Security"
+  | "Email"
+  | "Upload"
+  | "Maintenance";
+
+const CONFIG_GROUP_ORDER: readonly ConfigGroupId[] = [
+  "General",
+  "ReportBranding",
+  "Renewal",
+  "Security",
+  "Email",
+  "Upload",
+  "Maintenance",
+];
+
+const GROUP_SEARCH_TERMS: Record<ConfigGroupId, string> = {
+  General: "general settings portal name identity helpdesk support email",
+  ReportBranding: "report document branding logo logos seal seals header bagong pilipinas ntc email",
+  Renewal: "license renewal expiration reminder milestones validity years",
+  Security: "security policies idle session timeout lockout failed logins",
+  Email: "email smtp outbound mail server port ssl tls starttls sender portal url",
+  Upload: "file upload limits storage attachment size mb extensions",
+  Maintenance: "maintenance mode lockout global client internal portal switch",
+};
 
 const CATEGORY_KEYS: Record<string, string[]> = {
   General: ["SYSTEM_NAME", "SUPPORT_EMAIL"],
@@ -239,16 +269,14 @@ function ConfigSliderSwitch({
   );
 }
 
-type PendingNavigationTarget =
-  | { type: "tab"; tabId: string }
-  | { type: "route"; href: string }
-  | null;
+type PendingNavigationTarget = { type: "route"; href: string } | null;
 
 export default function SystemConfigPage() {
   const router = useRouter();
   const { useSystemConfigs, updateSystemConfig } = useSystemConfigService();
   const [toast, setToast] = useState<ToastMessage | null>(null);
-  const [activeTab, setActiveTab] = useState<string>("General");
+  const [expandedGroups, setExpandedGroups] = useState<Set<ConfigGroupId>>(() => new Set<ConfigGroupId>());
+  const [searchCollapsedGroups, setSearchCollapsedGroups] = useState<Set<ConfigGroupId>>(() => new Set<ConfigGroupId>());
   const [searchTerm, setSearchTerm] = useState<string>("");
 
   // Baseline saved state vs currently edited state
@@ -301,8 +329,9 @@ export default function SystemConfigPage() {
   const hasUnsavedChanges = dirtyKeys.length > 0;
 
   const dirtyCountByCategory = useMemo(() => {
-    const counts: Record<string, number> = {
+    const counts: Record<ConfigGroupId, number> = {
       General: 0,
+      ReportBranding: 0,
       Renewal: 0,
       Security: 0,
       Email: 0,
@@ -310,8 +339,13 @@ export default function SystemConfigPage() {
       Maintenance: 0,
     };
     for (const key of dirtyKeys) {
-      const cat = KEY_TO_CATEGORY[key] ?? "General";
-      counts[cat] = (counts[cat] ?? 0) + 1;
+      const cat = KEY_TO_CATEGORY[key];
+      if (cat !== undefined && cat in counts) {
+        const groupId = CONFIG_GROUP_ORDER.find((id) => id === cat);
+        if (groupId !== undefined) {
+          counts[groupId] += 1;
+        }
+      }
     }
     return counts;
   }, [dirtyKeys]);
@@ -368,35 +402,126 @@ export default function SystemConfigPage() {
     });
   };
 
-  const handleTabSelect = (targetTabId: string) => {
-    if (targetTabId === activeTab) return;
-    const currentTabDirtyCount = dirtyCountByCategory[activeTab] ?? 0;
-    if (currentTabDirtyCount > 0) {
-      setPendingNavigation({ type: "tab", tabId: targetTabId });
-      return;
-    }
-    setActiveTab(targetTabId);
-  };
+  const isSearching = searchTerm.trim().length > 0;
 
-  // Search filter auto-switches tab if searching for a specific key in another category
-  const matchingCategoriesForSearch = useMemo(() => {
+  useEffect(() => {
+    setSearchCollapsedGroups(new Set<ConfigGroupId>());
+  }, [searchTerm]);
+
+  const matchingGroupsForSearch = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     if (!q) return null;
-    const matched = new Set<string>();
-    for (const [cat, keys] of Object.entries(CATEGORY_KEYS)) {
+    const matched = new Set<ConfigGroupId>();
+    for (const groupId of CONFIG_GROUP_ORDER) {
+      if (GROUP_SEARCH_TERMS[groupId].includes(q)) {
+        matched.add(groupId);
+        continue;
+      }
+      const keys = CATEGORY_KEYS[groupId] ?? [];
       for (const k of keys) {
         const label = (CONFIG_LABELS[k] ?? k).toLowerCase();
         const desc = (CONFIG_DESCRIPTIONS[k] ?? "").toLowerCase();
         if (k.toLowerCase().includes(q) || label.includes(q) || desc.includes(q)) {
-          matched.add(cat);
+          matched.add(groupId);
+          break;
         }
       }
     }
     return matched;
   }, [searchTerm]);
 
+  const visibleGroupIds = useMemo<ConfigGroupId[]>(() => {
+    if (matchingGroupsForSearch === null) {
+      return [...CONFIG_GROUP_ORDER];
+    }
+    return CONFIG_GROUP_ORDER.filter((id) => matchingGroupsForSearch.has(id));
+  }, [matchingGroupsForSearch]);
+
+  const isGroupExpanded = useCallback(
+    (groupId: ConfigGroupId): boolean => {
+      if (isSearching) {
+        return !searchCollapsedGroups.has(groupId);
+      }
+      return expandedGroups.has(groupId);
+    },
+    [isSearching, searchCollapsedGroups, expandedGroups]
+  );
+
+  const toggleGroup = useCallback(
+    (groupId: ConfigGroupId) => {
+      if (isSearching) {
+        setSearchCollapsedGroups((prev) => {
+          const next = new Set(prev);
+          if (next.has(groupId)) {
+            next.delete(groupId);
+          } else {
+            next.add(groupId);
+          }
+          return next;
+        });
+        return;
+      }
+      setExpandedGroups((prev) => {
+        const next = new Set(prev);
+        if (next.has(groupId)) {
+          next.delete(groupId);
+        } else {
+          next.add(groupId);
+        }
+        return next;
+      });
+    },
+    [isSearching]
+  );
+
+  const expandAllGroups = useCallback(() => {
+    if (isSearching) {
+      setSearchCollapsedGroups(new Set<ConfigGroupId>());
+      return;
+    }
+    setExpandedGroups(new Set<ConfigGroupId>(CONFIG_GROUP_ORDER));
+  }, [isSearching]);
+
+  const collapseAllGroups = useCallback(() => {
+    if (isSearching) {
+      setSearchCollapsedGroups(new Set<ConfigGroupId>(visibleGroupIds));
+      return;
+    }
+    setExpandedGroups(new Set<ConfigGroupId>());
+  }, [isSearching, visibleGroupIds]);
+
+  const allVisibleExpanded =
+    visibleGroupIds.length > 0 && visibleGroupIds.every((id) => isGroupExpanded(id));
+  const anyVisibleExpanded = visibleGroupIds.some((id) => isGroupExpanded(id));
+
+  const jumpToGroup = useCallback(
+    (groupId: ConfigGroupId) => {
+      if (matchingGroupsForSearch !== null && !matchingGroupsForSearch.has(groupId)) {
+        setSearchTerm("");
+      }
+      setExpandedGroups((prev) => {
+        const next = new Set(prev);
+        next.add(groupId);
+        return next;
+      });
+      setSearchCollapsedGroups((prev) => {
+        if (!prev.has(groupId)) return prev;
+        const next = new Set(prev);
+        next.delete(groupId);
+        return next;
+      });
+      window.requestAnimationFrame(() => {
+        const el = document.getElementById(`config-group-${groupId}`);
+        if (el !== null) {
+          el.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      });
+    },
+    [matchingGroupsForSearch]
+  );
+
   const executeSaveDirtyConfigs = async (afterSaveNavigation?: PendingNavigationTarget) => {
-    const keysToPersist = dirtyKeys.length > 0 ? dirtyKeys : (CATEGORY_KEYS[activeTab] ?? []);
+    const keysToPersist = dirtyKeys;
     if (keysToPersist.length === 0) {
       setIsConfirmSaveOpen(false);
       return;
@@ -410,7 +535,7 @@ export default function SystemConfigPage() {
 
     for (const key of keysToPersist) {
       const valueToSave = configsState[key] ?? DEFAULT_CONFIG_VALUES[key];
-      const categoryForKey = KEY_TO_CATEGORY[key] ?? activeTab;
+      const categoryForKey = KEY_TO_CATEGORY[key] ?? "General";
       if (valueToSave !== undefined) {
         const existingItem = configs.find((c) => c.key === key);
         const [, err] = await safeAsync(
@@ -450,11 +575,7 @@ export default function SystemConfigPage() {
 
     if (afterSaveNavigation) {
       setPendingNavigation(null);
-      if (afterSaveNavigation.type === "tab") {
-        setActiveTab(afterSaveNavigation.tabId);
-      } else if (afterSaveNavigation.type === "route") {
-        router.push(afterSaveNavigation.href);
-      }
+      router.push(afterSaveNavigation.href);
     }
   };
 
@@ -463,22 +584,8 @@ export default function SystemConfigPage() {
     setConfigsState({ ...savedConfigsState });
     setPendingNavigation(null);
     if (!target) return;
-    if (target.type === "tab") {
-      setActiveTab(target.tabId);
-    } else if (target.type === "route") {
-      router.push(target.href);
-    }
+    router.push(target.href);
   };
-
-  const tabs = [
-    { id: "General", label: "General Settings", icon: Settings },
-    { id: "ReportBranding", label: "Report Branding", icon: ImageIcon },
-    { id: "Renewal", label: "License & Renewal", icon: RefreshCw },
-    { id: "Security", label: "Security & Policies", icon: Shield },
-    { id: "Email", label: "Email / SMTP", icon: Mail },
-    { id: "Upload", label: "File Upload Limits", icon: UploadCloud },
-    { id: "Maintenance", label: "Maintenance Mode", icon: Power },
-  ];
 
   const isGlobalMaint = configsState["MAINTENANCE_MODE"] === "true";
   const isClientMaint = isGlobalMaint || configsState["CLIENT_MAINTENANCE_MODE"] === "true";
@@ -486,10 +593,16 @@ export default function SystemConfigPage() {
   const isEmailEnabled = (configsState["EMAIL_ENABLED"] ?? "true") === "true";
   const isSmtpSslEnabled = (configsState["SMTP_USE_SSL"] ?? "true") === "true";
 
+  const renewalMilestonesCount = (configsState["Renewal:DaysBeforeExpiration"] ?? "60,30,15,1,0")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean).length;
+  const renewalValidityYears = configsState["Renewal:DefaultValidityYears"] || "1";
+
   // Build human-readable confirmation summary of modified fields
   const confirmationSummaryDescription = useMemo(() => {
     if (dirtyKeys.length === 0) {
-      return `Are you sure you want to save the ${activeTab} system configuration settings?`;
+      return "Are you sure you want to save these system configuration settings?";
     }
     const previewLines = dirtyKeys.slice(0, 5).map((key) => {
       const label = CONFIG_LABELS[key] ?? key;
@@ -499,7 +612,7 @@ export default function SystemConfigPage() {
     });
     const moreSuffix = dirtyKeys.length > 5 ? ` (+${dirtyKeys.length - 5} more)` : "";
     return `Please confirm applying ${dirtyKeys.length} configuration change(s): ${previewLines.join(" | ")}${moreSuffix}. These updates will take effect immediately across the NTC EDGE portals.`;
-  }, [dirtyKeys, activeTab, savedConfigsState, configsState]);
+  }, [dirtyKeys, savedConfigsState, configsState]);
 
   const renderModifiedBadge = (key: string) => {
     if (!isKeyDirty(key)) return null;
@@ -571,7 +684,7 @@ export default function SystemConfigPage() {
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         {/* Card 1: Client Portal Status */}
         <div
-          onClick={() => handleTabSelect("Maintenance")}
+          onClick={() => jumpToGroup("Maintenance")}
           className={`cursor-pointer p-4 rounded-2xl border transition-all duration-200 flex items-center justify-between ${
             isClientMaint
               ? "bg-rose-500/10 border-rose-500/30 hover:border-rose-500/50"
@@ -612,7 +725,7 @@ export default function SystemConfigPage() {
 
         {/* Card 2: Internal Officer Portal Status */}
         <div
-          onClick={() => handleTabSelect("Maintenance")}
+          onClick={() => jumpToGroup("Maintenance")}
           className={`cursor-pointer p-4 rounded-2xl border transition-all duration-200 flex items-center justify-between ${
             isInternalMaint
               ? "bg-rose-500/10 border-rose-500/30 hover:border-rose-500/50"
@@ -653,7 +766,7 @@ export default function SystemConfigPage() {
 
         {/* Card 3: Outbound Email / SMTP Status */}
         <div
-          onClick={() => handleTabSelect("Email")}
+          onClick={() => jumpToGroup("Email")}
           className={`cursor-pointer p-4 rounded-2xl border transition-all duration-200 flex items-center justify-between ${
             !isEmailEnabled
               ? "bg-amber-500/10 border-amber-500/30 hover:border-amber-500/50"
@@ -696,7 +809,7 @@ export default function SystemConfigPage() {
 
         {/* Card 4: Security & Upload Policy Summary */}
         <div
-          onClick={() => handleTabSelect("Security")}
+          onClick={() => jumpToGroup("Security")}
           className="cursor-pointer p-4 rounded-2xl border bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-indigo-500/40 transition-all duration-200 flex items-center justify-between"
         >
           <div className="space-y-1">
@@ -720,62 +833,9 @@ export default function SystemConfigPage() {
         </div>
       )}
 
-      {/* ── 3. Search Bar & Category Navigation Tabs ───────────────────────── */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="flex items-center gap-1.5 border-b border-slate-200 dark:border-slate-800 overflow-x-auto pb-0.5">
-          {tabs.map((t) => {
-            const Icon = t.icon;
-            const isActive = activeTab === t.id;
-            const tabDirtyCount = dirtyCountByCategory[t.id] ?? 0;
-            const matchesSearch =
-              matchingCategoriesForSearch === null || matchingCategoriesForSearch.has(t.id);
-
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => handleTabSelect(t.id)}
-                className={`relative flex items-center gap-2 px-4 py-3 border-b-2 text-sm font-semibold transition-all whitespace-nowrap rounded-t-xl ${
-                  isActive
-                    ? "border-indigo-600 text-indigo-600 dark:text-white bg-indigo-50/70 dark:bg-slate-900/70"
-                    : "border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-900/30"
-                } ${!matchesSearch ? "opacity-45" : ""}`}
-              >
-                <Icon
-                  className={`h-4 w-4 ${
-                    isActive ? "text-indigo-600 dark:text-indigo-400" : "text-slate-400 dark:text-slate-500"
-                  }`}
-                />
-                <span>{t.label}</span>
-
-                {/* Live status dot on Maintenance & Email tabs */}
-                {t.id === "Maintenance" && (isClientMaint || isInternalMaint) && (
-                  <span
-                    className="h-2 w-2 rounded-full bg-rose-500 animate-pulse"
-                    title="Maintenance Mode Active"
-                  />
-                )}
-                {t.id === "Email" && (
-                  <span
-                    className={`h-2 w-2 rounded-full ${
-                      isEmailEnabled ? "bg-emerald-500" : "bg-amber-500"
-                    }`}
-                    title={isEmailEnabled ? "Email Enabled" : "Email Disabled"}
-                  />
-                )}
-
-                {/* Unsaved changes badge per tab */}
-                {tabDirtyCount > 0 && (
-                  <span className="ml-1 px-1.5 py-0.5 text-[10px] font-extrabold rounded-full bg-amber-500 text-white shadow-sm">
-                    {tabDirtyCount}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="relative w-full md:w-72 shrink-0">
+      {/* ── 3. Search Bar & Expand/Collapse Controls ───────────────────────── */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="relative w-full sm:max-w-sm">
           <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
           <input
             type="text"
@@ -789,10 +849,32 @@ export default function SystemConfigPage() {
               type="button"
               onClick={() => setSearchTerm("")}
               className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600"
+              aria-label="Clear filter"
             >
               <X className="h-4 w-4" />
             </button>
           )}
+        </div>
+
+        <div className="flex items-center gap-2 self-end sm:self-center">
+          <button
+            type="button"
+            onClick={expandAllGroups}
+            disabled={allVisibleExpanded || visibleGroupIds.length === 0}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
+          >
+            <ChevronDown className="h-3.5 w-3.5" />
+            <span>Expand All</span>
+          </button>
+          <button
+            type="button"
+            onClick={collapseAllGroups}
+            disabled={!anyVisibleExpanded}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
+          >
+            <ChevronUp className="h-3.5 w-3.5" />
+            <span>Collapse All</span>
+          </button>
         </div>
       </div>
 
@@ -812,19 +894,33 @@ export default function SystemConfigPage() {
       )}
 
       {!error && (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-6 md:p-8 space-y-6 shadow-sm">
-          {/* ── TAB 1: GENERAL ─────────────────────────────────────────────── */}
-          {activeTab === "General" && (
-            <div className="space-y-6 w-full">
-              <div className="pb-4 border-b border-slate-200 dark:border-slate-800">
-                <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                  <Globe className="h-5 w-5 text-indigo-500 dark:text-indigo-400" /> General Portal Identity &amp; Helpdesk
-                </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                  Configure the official agency system title and helpdesk contact displayed across headers, footers, maintenance notices, and outbound email templates.
-                </p>
-              </div>
+        <div className="space-y-3">
+          {visibleGroupIds.length === 0 && (
+            <div className="p-10 text-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl">
+              <p className="text-sm font-medium text-slate-600 dark:text-slate-400">
+                No configuration groups match &ldquo;{searchTerm}&rdquo;.
+              </p>
+              <button
+                type="button"
+                onClick={() => setSearchTerm("")}
+                className="mt-3 px-4 py-1.5 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 transition-colors"
+              >
+                Clear Filter
+              </button>
+            </div>
+          )}
 
+          {/* ── GROUP 1: GENERAL SETTINGS ───────────────────────────────────── */}
+          {visibleGroupIds.includes("General") && (
+            <CollapsibleConfigGroup
+              id="General"
+              title="General Settings"
+              icon={Settings}
+              summaryLabel={configsState["SYSTEM_NAME"] || "NTC EDGE Portal"}
+              dirtyCount={dirtyCountByCategory.General}
+              isExpanded={isGroupExpanded("General")}
+              onToggle={() => toggleGroup("General")}
+            >
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                 <div
                   className={`p-5 rounded-2xl border transition-all ${
@@ -874,21 +970,45 @@ export default function SystemConfigPage() {
                   />
                 </div>
               </div>
-            </div>
+            </CollapsibleConfigGroup>
           )}
 
-          {/* ── TAB 2: RENEWAL ─────────────────────────────────────────────── */}
-          {activeTab === "Renewal" && (
-            <div className="space-y-6 w-full">
-              <div className="pb-4 border-b border-slate-200 dark:border-slate-800">
-                <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                  <RefreshCw className="h-5 w-5 text-indigo-500 dark:text-indigo-400" /> Statutory Renewal &amp; Expiration Reminders
-                </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                  Control when permits and licenses become eligible for renewal in the Client Portal and when automated expiration reminders are dispatched.
-                </p>
-              </div>
+          {/* ── GROUP 2: REPORT & DOCUMENT BRANDING ────────────────────────── */}
+          {visibleGroupIds.includes("ReportBranding") && (
+            <CollapsibleConfigGroup
+              id="ReportBranding"
+              title="Report & Document Branding"
+              icon={ImageIcon}
+              summaryLabel="2 Seals"
+              dirtyCount={dirtyCountByCategory.ReportBranding}
+              isExpanded={isGroupExpanded("ReportBranding")}
+              onToggle={() => toggleGroup("ReportBranding")}
+            >
+              <ReportLogoBrandingSection
+                applyToEmails={(configsState["REPORT_LOGO_APPLY_TO_EMAILS"] ?? "true") === "true"}
+                isApplyToEmailsDirty={isKeyDirty("REPORT_LOGO_APPLY_TO_EMAILS")}
+                onToggleApplyToEmails={(next) =>
+                  handleChange("REPORT_LOGO_APPLY_TO_EMAILS", next ? "true" : "false")
+                }
+                onNotify={(nextToast) => setToast(nextToast)}
+                onLogoMutated={() => {
+                  void mutate();
+                }}
+              />
+            </CollapsibleConfigGroup>
+          )}
 
+          {/* ── GROUP 3: LICENSE & RENEWAL ─────────────────────────────────── */}
+          {visibleGroupIds.includes("Renewal") && (
+            <CollapsibleConfigGroup
+              id="Renewal"
+              title="License & Renewal"
+              icon={RefreshCw}
+              summaryLabel={`${renewalValidityYears} yr • ${renewalMilestonesCount} reminders`}
+              dirtyCount={dirtyCountByCategory.Renewal}
+              isExpanded={isGroupExpanded("Renewal")}
+              onToggle={() => toggleGroup("Renewal")}
+            >
               <div className="space-y-4">
                 <div
                   className={`p-5 rounded-2xl border space-y-3 transition-all ${
@@ -904,7 +1024,7 @@ export default function SystemConfigPage() {
                     {renderModifiedBadge("Renewal:DaysBeforeExpiration")}
                   </div>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Comma-separated milestones before expiration when reminder notifications will be triggered and the &quot;Renew Application&quot; button becomes active for clients.
+                    Comma-separated days before expiration to send renewal reminders and enable renewal.
                   </p>
                   <div className="flex flex-wrap gap-2 pt-1 pb-1">
                     {(configsState["Renewal:DaysBeforeExpiration"] ?? "60,30,15,1,0")
@@ -944,7 +1064,7 @@ export default function SystemConfigPage() {
                     {renderModifiedBadge("Renewal:DefaultValidityYears")}
                   </div>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Default number of years added to the previous expiration date upon renewal issuance when an explicit expiry date is not overridden.
+                    Default years added to the previous expiration date on renewal.
                   </p>
                   <input
                     type="number"
@@ -956,21 +1076,20 @@ export default function SystemConfigPage() {
                   />
                 </div>
               </div>
-            </div>
+            </CollapsibleConfigGroup>
           )}
 
-          {/* ── TAB 3: SECURITY ────────────────────────────────────────────── */}
-          {activeTab === "Security" && (
-            <div className="space-y-6 w-full">
-              <div className="pb-4 border-b border-slate-200 dark:border-slate-800">
-                <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                  <Shield className="h-5 w-5 text-indigo-500 dark:text-indigo-400" /> Security &amp; Account Lockout Policies
-                </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                  Enforce automatic idle session sign-out and brute-force login lockout thresholds across Client and Internal Officer sessions.
-                </p>
-              </div>
-
+          {/* ── GROUP 4: SECURITY & POLICIES ───────────────────────────────── */}
+          {visibleGroupIds.includes("Security") && (
+            <CollapsibleConfigGroup
+              id="Security"
+              title="Security & Policies"
+              icon={Shield}
+              summaryLabel={`${configsState["SESSION_TIMEOUT_MINS"] || "30"}m • ${configsState["MAX_FAILED_LOGINS"] || "5"} attempts`}
+              dirtyCount={dirtyCountByCategory.Security}
+              isExpanded={isGroupExpanded("Security")}
+              onToggle={() => toggleGroup("Security")}
+            >
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                 <div
                   className={`p-5 rounded-2xl border transition-all ${
@@ -1022,169 +1141,179 @@ export default function SystemConfigPage() {
                   />
                 </div>
               </div>
-            </div>
+            </CollapsibleConfigGroup>
           )}
 
-          {/* ── TAB 4: EMAIL / SMTP ────────────────────────────────────────── */}
-          {activeTab === "Email" && (
-            <div className="space-y-6 w-full">
-              {/* Master Email Delivery Slider Card */}
-              <div
-                className={`p-5 rounded-2xl border transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
-                  isKeyDirty("EMAIL_ENABLED")
-                    ? "bg-amber-50/40 dark:bg-amber-950/20 border-amber-400/60"
-                    : isEmailEnabled
-                    ? "bg-emerald-500/5 border-emerald-500/25"
-                    : "bg-amber-500/10 border-amber-500/30"
-                }`}
-              >
-                <div className="space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Mail
-                      className={`h-5 w-5 ${
-                        isEmailEnabled ? "text-emerald-600 dark:text-emerald-400" : "text-amber-600 dark:text-amber-400"
-                      }`}
-                    />
-                    <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                      Outbound Email Notification Delivery
-                    </h2>
-                    {renderModifiedBadge("EMAIL_ENABLED")}
-                  </div>
-                  <p className="text-xs text-slate-600 dark:text-slate-400">
-                    Master switch controlling whether automated SMTP emails are dispatched to clients and internal regional officers.
-                  </p>
-                </div>
-
-                <ConfigSliderSwitch
-                  enabled={isEmailEnabled}
-                  variant="feature"
-                  enabledLabel="ENABLED"
-                  disabledLabel="DISABLED"
-                  onChange={(next) => handleChange("EMAIL_ENABLED", next ? "true" : "false")}
-                />
-              </div>
-
-              {/* SMTP Connection Grid */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {[
-                  {
-                    key: "SMTP_SERVER",
-                    label: "SMTP Server Host",
-                    placeholder: "e.g. smtp.ntc.gov.ph or smtp.gmail.com",
-                    type: "text",
-                  },
-                  {
-                    key: "SMTP_PORT",
-                    label: "SMTP Port",
-                    placeholder: "587",
-                    type: "text",
-                  },
-                  {
-                    key: "SMTP_USERNAME",
-                    label: "SMTP Username / Account Email",
-                    placeholder: "e.g. notifications@ntc.gov.ph",
-                    type: "text",
-                  },
-                  {
-                    key: "SMTP_PASSWORD",
-                    label: "SMTP Password / App Password",
-                    placeholder: "Enter SMTP password or app password",
-                    type: "password",
-                  },
-                  {
-                    key: "SMTP_FROM_EMAIL",
-                    label: "Sender From Email Address",
-                    placeholder: "no-reply@ntc.gov.ph",
-                    type: "email",
-                  },
-                  {
-                    key: "SMTP_FROM_NAME",
-                    label: "Sender Display Name",
-                    placeholder: "NTC EDGE Portal",
-                    type: "text",
-                  },
-                  {
-                    key: "CLIENT_PORTAL_BASE_URL",
-                    label: "Client Portal Base URL (Email Action Links)",
-                    placeholder: "https://client.edge.ntc.gov.ph",
-                    type: "text",
-                  },
-                  {
-                    key: "INTERNAL_PORTAL_BASE_URL",
-                    label: "Internal Officer Portal Base URL",
-                    placeholder: "https://internal.edge.ntc.gov.ph",
-                    type: "text",
-                  },
-                ].map((field) => (
-                  <div
-                    key={field.key}
-                    className={`p-4 rounded-xl border transition-all ${
-                      isKeyDirty(field.key)
-                        ? "bg-amber-50/40 dark:bg-amber-950/20 border-amber-400/60"
-                        : "bg-slate-50/70 dark:bg-slate-950/60 border-slate-200 dark:border-slate-800"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2 mb-1.5">
-                      <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
-                        {field.label}
-                      </label>
-                      {renderModifiedBadge(field.key)}
+          {/* ── GROUP 5: EMAIL / SMTP ──────────────────────────────────────── */}
+          {visibleGroupIds.includes("Email") && (
+            <CollapsibleConfigGroup
+              id="Email"
+              title="Email / SMTP"
+              icon={Mail}
+              summaryLabel={isEmailEnabled ? "Enabled" : "Disabled"}
+              summaryTone={isEmailEnabled ? "success" : "warning"}
+              dirtyCount={dirtyCountByCategory.Email}
+              isExpanded={isGroupExpanded("Email")}
+              onToggle={() => toggleGroup("Email")}
+            >
+              <div className="space-y-6 w-full">
+                {/* Master Email Delivery Slider Card */}
+                <div
+                  className={`p-5 rounded-2xl border transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+                    isKeyDirty("EMAIL_ENABLED")
+                      ? "bg-amber-50/40 dark:bg-amber-950/20 border-amber-400/60"
+                      : isEmailEnabled
+                      ? "bg-emerald-500/5 border-emerald-500/25"
+                      : "bg-amber-500/10 border-amber-500/30"
+                  }`}
+                >
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Mail
+                        className={`h-5 w-5 ${
+                          isEmailEnabled ? "text-emerald-600 dark:text-emerald-400" : "text-amber-600 dark:text-amber-400"
+                        }`}
+                      />
+                      <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                        Outbound Email Notification Delivery
+                      </h2>
+                      {renderModifiedBadge("EMAIL_ENABLED")}
                     </div>
-                    <input
-                      type={field.type}
-                      placeholder={field.placeholder}
-                      value={configsState[field.key] ?? DEFAULT_CONFIG_VALUES[field.key] ?? ""}
-                      onChange={(e) => handleChange(field.key, e.target.value)}
-                      className="w-full px-3.5 py-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-800 rounded-xl text-sm text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
-                    />
-                  </div>
-                ))}
-              </div>
-
-              {/* SSL / STARTTLS Slider Switch Card */}
-              <div
-                className={`flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-5 rounded-2xl border transition-all ${
-                  isKeyDirty("SMTP_USE_SSL")
-                    ? "bg-amber-50/40 dark:bg-amber-950/20 border-amber-400/60"
-                    : "bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800"
-                }`}
-              >
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <Server className="h-4 w-4 text-indigo-500" />
-                    <p className="text-sm font-bold text-slate-900 dark:text-white">
-                      Use SSL / STARTTLS Transport Encryption
+                    <p className="text-xs text-slate-600 dark:text-slate-400">
+                      Master switch for automated SMTP emails across portals.
                     </p>
-                    {renderModifiedBadge("SMTP_USE_SSL")}
                   </div>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Encrypts outbound SMTP traffic using TLS (Recommended for port 587 STARTTLS and port 465 SSL).
-                  </p>
+
+                  <ConfigSliderSwitch
+                    enabled={isEmailEnabled}
+                    variant="feature"
+                    enabledLabel="ENABLED"
+                    disabledLabel="DISABLED"
+                    onChange={(next) => handleChange("EMAIL_ENABLED", next ? "true" : "false")}
+                  />
                 </div>
 
-                <ConfigSliderSwitch
-                  enabled={isSmtpSslEnabled}
-                  variant="feature"
-                  enabledLabel="ENABLED"
-                  disabledLabel="DISABLED"
-                  onChange={(next) => handleChange("SMTP_USE_SSL", next ? "true" : "false")}
-                />
+                {/* SMTP Connection Grid */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {[
+                    {
+                      key: "SMTP_SERVER",
+                      label: "SMTP Server Host",
+                      placeholder: "e.g. smtp.ntc.gov.ph or smtp.gmail.com",
+                      type: "text",
+                    },
+                    {
+                      key: "SMTP_PORT",
+                      label: "SMTP Port",
+                      placeholder: "587",
+                      type: "text",
+                    },
+                    {
+                      key: "SMTP_USERNAME",
+                      label: "SMTP Username / Account Email",
+                      placeholder: "e.g. notifications@ntc.gov.ph",
+                      type: "text",
+                    },
+                    {
+                      key: "SMTP_PASSWORD",
+                      label: "SMTP Password / App Password",
+                      placeholder: "Enter SMTP password or app password",
+                      type: "password",
+                    },
+                    {
+                      key: "SMTP_FROM_EMAIL",
+                      label: "Sender From Email Address",
+                      placeholder: "no-reply@ntc.gov.ph",
+                      type: "email",
+                    },
+                    {
+                      key: "SMTP_FROM_NAME",
+                      label: "Sender Display Name",
+                      placeholder: "NTC EDGE Portal",
+                      type: "text",
+                    },
+                    {
+                      key: "CLIENT_PORTAL_BASE_URL",
+                      label: "Client Portal Base URL (Email Action Links)",
+                      placeholder: "https://client.edge.ntc.gov.ph",
+                      type: "text",
+                    },
+                    {
+                      key: "INTERNAL_PORTAL_BASE_URL",
+                      label: "Internal Officer Portal Base URL",
+                      placeholder: "https://internal.edge.ntc.gov.ph",
+                      type: "text",
+                    },
+                  ].map((field) => (
+                    <div
+                      key={field.key}
+                      className={`p-4 rounded-xl border transition-all ${
+                        isKeyDirty(field.key)
+                          ? "bg-amber-50/40 dark:bg-amber-950/20 border-amber-400/60"
+                          : "bg-slate-50/70 dark:bg-slate-950/60 border-slate-200 dark:border-slate-800"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                        <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                          {field.label}
+                        </label>
+                        {renderModifiedBadge(field.key)}
+                      </div>
+                      <input
+                        type={field.type}
+                        placeholder={field.placeholder}
+                        value={configsState[field.key] ?? DEFAULT_CONFIG_VALUES[field.key] ?? ""}
+                        onChange={(e) => handleChange(field.key, e.target.value)}
+                        className="w-full px-3.5 py-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-800 rounded-xl text-sm text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
+                      />
+                    </div>
+                  ))}
+                </div>
+
+                {/* SSL / STARTTLS Slider Switch Card */}
+                <div
+                  className={`flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-5 rounded-2xl border transition-all ${
+                    isKeyDirty("SMTP_USE_SSL")
+                      ? "bg-amber-50/40 dark:bg-amber-950/20 border-amber-400/60"
+                      : "bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800"
+                  }`}
+                >
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <Server className="h-4 w-4 text-indigo-500" />
+                      <p className="text-sm font-bold text-slate-900 dark:text-white">
+                        Use SSL / STARTTLS Transport Encryption
+                      </p>
+                      {renderModifiedBadge("SMTP_USE_SSL")}
+                    </div>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Encrypts outbound SMTP traffic using TLS (port 587 STARTTLS or 465 SSL).
+                    </p>
+                  </div>
+
+                  <ConfigSliderSwitch
+                    enabled={isSmtpSslEnabled}
+                    variant="feature"
+                    enabledLabel="ENABLED"
+                    disabledLabel="DISABLED"
+                    onChange={(next) => handleChange("SMTP_USE_SSL", next ? "true" : "false")}
+                  />
+                </div>
               </div>
-            </div>
+            </CollapsibleConfigGroup>
           )}
 
-          {/* ── TAB 5: UPLOAD ──────────────────────────────────────────────── */}
-          {activeTab === "Upload" && (
-            <div className="space-y-6 w-full">
-              <div className="pb-4 border-b border-slate-200 dark:border-slate-800">
-                <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                  <UploadCloud className="h-5 w-5 text-indigo-500 dark:text-indigo-400" /> File Storage &amp; Attachment Constraints
-                </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                  Enforce server-side and client-side file size limits and permitted extensions for all document uploads.
-                </p>
-              </div>
-
+          {/* ── GROUP 6: FILE UPLOAD LIMITS ────────────────────────────────── */}
+          {visibleGroupIds.includes("Upload") && (
+            <CollapsibleConfigGroup
+              id="Upload"
+              title="File Upload Limits"
+              icon={UploadCloud}
+              summaryLabel={`${configsState["MAX_UPLOAD_SIZE_MB"] || "25"} MB max`}
+              dirtyCount={dirtyCountByCategory.Upload}
+              isExpanded={isGroupExpanded("Upload")}
+              onToggle={() => toggleGroup("Upload")}
+            >
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                 <div
                   className={`p-5 rounded-2xl border transition-all ${
@@ -1251,140 +1380,127 @@ export default function SystemConfigPage() {
                   />
                 </div>
               </div>
-            </div>
+            </CollapsibleConfigGroup>
           )}
 
-          {/* ── TAB 6: MAINTENANCE MODE ────────────────────────────────────── */}
-          {activeTab === "Maintenance" && (
-            <div className="space-y-6 w-full">
-              <div className="pb-4 border-b border-slate-200 dark:border-slate-800">
-                <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                  <Power className="h-5 w-5 text-indigo-500 dark:text-indigo-400" /> Portal Maintenance Mode &amp; Account Lockout Controls
-                </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                  Use the sliders below to enable or disable Maintenance Mode globally or separately for the Client Portal and Internal Officer Portal. Green indicates the portal is open and operational; Red/Orange indicates Maintenance Mode is enabled and user account interactions are locked.
-                </p>
-              </div>
-
-              {/* 1. Global Master Maintenance Switch */}
-              <div
-                className={`p-5 rounded-2xl border transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
-                  isKeyDirty("MAINTENANCE_MODE")
-                    ? "bg-amber-50/50 dark:bg-amber-950/25 border-amber-400/70"
-                    : isGlobalMaint
-                    ? "bg-rose-500/10 border-rose-500/35"
-                    : "bg-emerald-500/5 border-emerald-500/25"
-                }`}
-              >
-                <div className="space-y-1.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="text-sm font-bold text-slate-900 dark:text-white">
-                      Global Maintenance Mode (Client &amp; Internal Portals)
+          {/* ── GROUP 7: MAINTENANCE MODE ──────────────────────────────────── */}
+          {visibleGroupIds.includes("Maintenance") && (
+            <CollapsibleConfigGroup
+              id="Maintenance"
+              title="Maintenance Mode"
+              icon={Power}
+              summaryLabel={isClientMaint || isInternalMaint ? "Active" : "Open"}
+              summaryTone={isClientMaint || isInternalMaint ? "danger" : "success"}
+              dirtyCount={dirtyCountByCategory.Maintenance}
+              isExpanded={isGroupExpanded("Maintenance")}
+              onToggle={() => toggleGroup("Maintenance")}
+            >
+              <div className="space-y-4 w-full">
+                {/* 1. Global Master Maintenance Switch */}
+                <div
+                  className={`p-5 rounded-2xl border transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+                    isKeyDirty("MAINTENANCE_MODE")
+                      ? "bg-amber-50/50 dark:bg-amber-950/25 border-amber-400/70"
+                      : isGlobalMaint
+                      ? "bg-rose-500/10 border-rose-500/35"
+                      : "bg-emerald-500/5 border-emerald-500/25"
+                  }`}
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-sm font-bold text-slate-900 dark:text-white">
+                        Global Maintenance Mode (Client &amp; Internal Portals)
+                      </p>
+                      <span className="px-2.5 py-0.5 text-[10px] font-extrabold uppercase rounded-full bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+                        Master Switch
+                      </span>
+                      {renderModifiedBadge("MAINTENANCE_MODE")}
+                    </div>
+                    <p className="text-xs text-slate-600 dark:text-slate-400">
+                      Locks both Client and Internal portals and blocks all user actions.
                     </p>
-                    <span className="px-2.5 py-0.5 text-[10px] font-extrabold uppercase rounded-full bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30">
-                      Master Switch
-                    </span>
-                    {renderModifiedBadge("MAINTENANCE_MODE")}
                   </div>
-                  <p className="text-xs text-slate-600 dark:text-slate-400">
-                    When enabled, locks <strong>both</strong> the Client Portal and Internal Officer Portal simultaneously and blocks all user account interactions.
-                  </p>
+
+                  <ConfigSliderSwitch
+                    enabled={isGlobalMaint}
+                    variant="maintenance"
+                    enabledLabel="ENABLED (ALL LOCKED)"
+                    disabledLabel="DISABLED (OPEN)"
+                    onChange={(next) => handleChange("MAINTENANCE_MODE", next ? "true" : "false")}
+                  />
                 </div>
 
-                <ConfigSliderSwitch
-                  enabled={isGlobalMaint}
-                  variant="maintenance"
-                  enabledLabel="ENABLED (ALL LOCKED)"
-                  disabledLabel="DISABLED (OPEN)"
-                  onChange={(next) => handleChange("MAINTENANCE_MODE", next ? "true" : "false")}
-                />
-              </div>
-
-              {/* 2. Client Portal Only Maintenance Switch */}
-              <div
-                className={`p-5 rounded-2xl border transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
-                  isKeyDirty("CLIENT_MAINTENANCE_MODE")
-                    ? "bg-amber-50/50 dark:bg-amber-950/25 border-amber-400/70"
-                    : isClientMaint
-                    ? "bg-rose-500/10 border-rose-500/35"
-                    : "bg-slate-50 dark:bg-slate-950/60 border-slate-200 dark:border-slate-800"
-                }`}
-              >
-                <div className="space-y-1.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="text-sm font-bold text-slate-900 dark:text-white">
-                      Client Portal Maintenance Mode
+                {/* 2. Client Portal Only Maintenance Switch */}
+                <div
+                  className={`p-5 rounded-2xl border transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+                    isKeyDirty("CLIENT_MAINTENANCE_MODE")
+                      ? "bg-amber-50/50 dark:bg-amber-950/25 border-amber-400/70"
+                      : isClientMaint
+                      ? "bg-rose-500/10 border-rose-500/35"
+                      : "bg-slate-50 dark:bg-slate-950/60 border-slate-200 dark:border-slate-800"
+                  }`}
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-sm font-bold text-slate-900 dark:text-white">
+                        Client Portal Maintenance Mode
+                      </p>
+                      <span className="px-2.5 py-0.5 text-[10px] font-extrabold uppercase rounded-full bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-500/25">
+                        Applicants Only
+                      </span>
+                      {renderModifiedBadge("CLIENT_MAINTENANCE_MODE")}
+                    </div>
+                    <p className="text-xs text-slate-600 dark:text-slate-400">
+                      Locks only the Client Portal while Internal Officers keep working.
                     </p>
-                    <span className="px-2.5 py-0.5 text-[10px] font-extrabold uppercase rounded-full bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-500/25">
-                      Applicants Only
-                    </span>
-                    {renderModifiedBadge("CLIENT_MAINTENANCE_MODE")}
                   </div>
-                  <p className="text-xs text-slate-600 dark:text-slate-400">
-                    When enabled, locks <strong>only the Client Portal</strong> (disabling applicant account interactions, new filings, and payments) while allowing Internal Officers to continue working.
-                  </p>
+
+                  <ConfigSliderSwitch
+                    enabled={configsState["CLIENT_MAINTENANCE_MODE"] === "true"}
+                    lockedByGlobal={isGlobalMaint}
+                    variant="maintenance"
+                    enabledLabel="ENABLED (CLIENT LOCKED)"
+                    disabledLabel="DISABLED (CLIENT OPEN)"
+                    onChange={(next) => handleChange("CLIENT_MAINTENANCE_MODE", next ? "true" : "false")}
+                  />
                 </div>
 
-                <ConfigSliderSwitch
-                  enabled={configsState["CLIENT_MAINTENANCE_MODE"] === "true"}
-                  lockedByGlobal={isGlobalMaint}
-                  variant="maintenance"
-                  enabledLabel="ENABLED (CLIENT LOCKED)"
-                  disabledLabel="DISABLED (CLIENT OPEN)"
-                  onChange={(next) => handleChange("CLIENT_MAINTENANCE_MODE", next ? "true" : "false")}
-                />
-              </div>
-
-              {/* 3. Internal Officer Portal Only Maintenance Switch */}
-              <div
-                className={`p-5 rounded-2xl border transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
-                  isKeyDirty("INTERNAL_MAINTENANCE_MODE")
-                    ? "bg-amber-50/50 dark:bg-amber-950/25 border-amber-400/70"
-                    : isInternalMaint
-                    ? "bg-rose-500/10 border-rose-500/35"
-                    : "bg-slate-50 dark:bg-slate-950/60 border-slate-200 dark:border-slate-800"
-                }`}
-              >
-                <div className="space-y-1.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="text-sm font-bold text-slate-900 dark:text-white">
-                      Internal Officer Portal Maintenance Mode
+                {/* 3. Internal Officer Portal Only Maintenance Switch */}
+                <div
+                  className={`p-5 rounded-2xl border transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+                    isKeyDirty("INTERNAL_MAINTENANCE_MODE")
+                      ? "bg-amber-50/50 dark:bg-amber-950/25 border-amber-400/70"
+                      : isInternalMaint
+                      ? "bg-rose-500/10 border-rose-500/35"
+                      : "bg-slate-50 dark:bg-slate-950/60 border-slate-200 dark:border-slate-800"
+                  }`}
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-sm font-bold text-slate-900 dark:text-white">
+                        Internal Officer Portal Maintenance Mode
+                      </p>
+                      <span className="px-2.5 py-0.5 text-[10px] font-extrabold uppercase rounded-full bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-500/25">
+                        Internal Staff Only
+                      </span>
+                      {renderModifiedBadge("INTERNAL_MAINTENANCE_MODE")}
+                    </div>
+                    <p className="text-xs text-slate-600 dark:text-slate-400">
+                      Locks only the Internal Portal while keeping the Client Portal open.
                     </p>
-                    <span className="px-2.5 py-0.5 text-[10px] font-extrabold uppercase rounded-full bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-500/25">
-                      Internal Staff Only
-                    </span>
-                    {renderModifiedBadge("INTERNAL_MAINTENANCE_MODE")}
                   </div>
-                  <p className="text-xs text-slate-600 dark:text-slate-400">
-                    When enabled, locks <strong>only the Internal Officer Portal</strong> (disabling staff evaluations, SOA/OP approvals, cashiering, and issuance) while keeping the Client Portal open.
-                  </p>
+
+                  <ConfigSliderSwitch
+                    enabled={configsState["INTERNAL_MAINTENANCE_MODE"] === "true"}
+                    lockedByGlobal={isGlobalMaint}
+                    variant="maintenance"
+                    enabledLabel="ENABLED (INTERNAL LOCKED)"
+                    disabledLabel="DISABLED (INTERNAL OPEN)"
+                    onChange={(next) => handleChange("INTERNAL_MAINTENANCE_MODE", next ? "true" : "false")}
+                  />
                 </div>
-
-                <ConfigSliderSwitch
-                  enabled={configsState["INTERNAL_MAINTENANCE_MODE"] === "true"}
-                  lockedByGlobal={isGlobalMaint}
-                  variant="maintenance"
-                  enabledLabel="ENABLED (INTERNAL LOCKED)"
-                  disabledLabel="DISABLED (INTERNAL OPEN)"
-                  onChange={(next) => handleChange("INTERNAL_MAINTENANCE_MODE", next ? "true" : "false")}
-                />
               </div>
-            </div>
-          )}
-
-          {/* ── REPORT BRANDING & LOGOS TAB ─────────────────────────────────── */}
-          {activeTab === "ReportBranding" && (
-            <ReportLogoBrandingSection
-              applyToEmails={(configsState["REPORT_LOGO_APPLY_TO_EMAILS"] ?? "true") === "true"}
-              isApplyToEmailsDirty={isKeyDirty("REPORT_LOGO_APPLY_TO_EMAILS")}
-              onToggleApplyToEmails={(next) =>
-                handleChange("REPORT_LOGO_APPLY_TO_EMAILS", next ? "true" : "false")
-              }
-              onNotify={(nextToast) => setToast(nextToast)}
-              onLogoMutated={() => {
-                void mutate();
-              }}
-            />
+            </CollapsibleConfigGroup>
           )}
         </div>
       )}
