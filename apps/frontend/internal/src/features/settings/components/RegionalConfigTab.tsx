@@ -640,10 +640,11 @@ export function RegionalConfigTab({
       reportSignatories.examProctorName,
       reportSignatories.regionalAccountantName,
       reportSignatories.collectingOfficerName,
+      reportSignatories.misOfficerName,
     ];
     const configured = names.filter((n) => typeof n === 'string' && n.trim().length > 0).length;
     return {
-      label: configured > 0 ? `${configured}/5 Set` : 'Default',
+      label: configured > 0 ? `${configured}/6 Set` : 'Default',
       configured,
     };
   }, [reportSignatories]);

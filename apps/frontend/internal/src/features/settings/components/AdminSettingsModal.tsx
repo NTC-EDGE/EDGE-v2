@@ -13,6 +13,9 @@ import {
 } from 'react-native';
 import { COLORS, SPACING, RADIUS, SHADOWS, TYPOGRAPHY, Icon as Lucide, useTheme } from '@edge/ui';
 import {
+  filterEligibleTenantEmployees,
+  getTenantId,
+  isGuid,
   TenantMemberDto,
   useGeographicLocations,
   useTenantMembers,
@@ -188,8 +191,17 @@ export function AdminSettingsModal({
   const { width } = useWindowDimensions();
   const isCompact = width < 600;
   const effectiveRegionId = regionId ?? initialData?.regionId;
+  const resolvedTenantId = isGuid(tenantId)
+    ? tenantId.trim()
+    : (() => {
+        const sessionTenantId = getTenantId();
+        return isGuid(sessionTenantId) ? sessionTenantId.trim() : null;
+      })();
   const { provinces } = useGeographicLocations({ regionId: effectiveRegionId });
-  const { members: tenantMembers } = useTenantMembers(tenantId);
+  const { members: tenantMembers } = useTenantMembers(resolvedTenantId ?? undefined, {
+    staffOnly: true,
+    strictTenantScope: true,
+  });
 
   const [titleInput, setTitleInput] = useState('');
   const [nameInput, setNameInput] = useState('');
@@ -222,8 +234,8 @@ export function AdminSettingsModal({
   const [allowManualOpNumberToggle, setAllowManualOpNumberToggle] = useState(false);
 
   const activeStaffMembers = useMemo(
-    () => tenantMembers.filter((m) => !m.isDeleted),
-    [tenantMembers]
+    () => filterEligibleTenantEmployees(tenantMembers, resolvedTenantId),
+    [tenantMembers, resolvedTenantId]
   );
 
   const filteredStaffMembers = useMemo(() => {

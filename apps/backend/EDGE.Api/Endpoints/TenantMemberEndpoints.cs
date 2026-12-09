@@ -133,11 +133,15 @@ public static class TenantMemberEndpoints
     }
 
     [HasPermission(Permissions.ReadTenants)]
-    public static async Task<IResult> GetTenantMembers(Guid tenantId, IMediator mediator, bool includeVacant = false)
+    public static async Task<IResult> GetTenantMembers(
+        Guid tenantId,
+        IMediator mediator,
+        bool includeVacant = false,
+        bool staffOnly = false)
     {
         try
         {
-            var result = await mediator.Send(new GetMembersByTenantQuery(tenantId, includeVacant));
+            var result = await mediator.Send(new GetMembersByTenantQuery(tenantId, includeVacant, staffOnly));
             return Results.Ok(result);
         }
         catch (KeyNotFoundException ex)

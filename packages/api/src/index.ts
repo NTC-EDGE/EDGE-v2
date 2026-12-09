@@ -65,6 +65,7 @@ export * from './hooks/useOperationalReportStatistics';
 export * from './utils/ngcdsFeeClassification';
 export * from './utils/paymentBreakdown';
 export * from './utils/tenantUtils';
+export * from './utils/tenantMemberFilters';
 export * from './services/soaNoteService';
 export * from './services/supportTicketService';
 export * from './services/feedbackService';

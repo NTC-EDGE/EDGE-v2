@@ -1,3 +1,8 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using MediatR;
 using EDGE.Application.Common.Interfaces;
 using EDGE.Application.TenantMembers.DTOs;
@@ -6,6 +11,18 @@ namespace EDGE.Application.TenantMembers.Queries;
 
 public class GetMembersByTenantQueryHandler : IRequestHandler<GetMembersByTenantQuery, List<TenantMemberDto>>
 {
+    private static readonly HashSet<string> ExcludedNonEmployeeRoleTokens = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "client",
+        "applicant",
+        "standard_user",
+        "standarduser",
+        "customer",
+        "public",
+        "guest",
+        "external",
+    };
+
     private readonly ITenantRepository _tenantRepository;
     private readonly ITenantMemberRepository _memberRepository;
 
@@ -13,6 +30,33 @@ public class GetMembersByTenantQueryHandler : IRequestHandler<GetMembersByTenant
     {
         _tenantRepository = tenantRepository;
         _memberRepository = memberRepository;
+    }
+
+    public static bool IsExcludedNonEmployeeRole(string? roleKey, string? roleName)
+    {
+        var keyNorm = NormalizeRoleToken(roleKey);
+        var nameNorm = NormalizeRoleToken(roleName);
+
+        if (string.IsNullOrEmpty(keyNorm) && string.IsNullOrEmpty(nameNorm))
+        {
+            return true;
+        }
+
+        if (ExcludedNonEmployeeRoleTokens.Contains(keyNorm) || ExcludedNonEmployeeRoleTokens.Contains(nameNorm))
+        {
+            return true;
+        }
+
+        return keyNorm.Contains("client", StringComparison.OrdinalIgnoreCase)
+            || keyNorm.Contains("applicant", StringComparison.OrdinalIgnoreCase)
+            || nameNorm.Contains("client", StringComparison.OrdinalIgnoreCase)
+            || nameNorm.Contains("applicant", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string NormalizeRoleToken(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+        return raw.Trim().ToLowerInvariant().Replace("-", "_").Replace(" ", "_");
     }
 
     public async Task<List<TenantMemberDto>> Handle(GetMembersByTenantQuery request, CancellationToken cancellationToken)
@@ -23,9 +67,28 @@ public class GetMembersByTenantQueryHandler : IRequestHandler<GetMembersByTenant
             throw new KeyNotFoundException($"Tenant with ID '{request.TenantId}' was not found.");
         }
 
-        var members = await _memberRepository.GetMembersByTenantAsync(request.TenantId, request.IncludeVacant, cancellationToken);
+        var members = await _memberRepository.GetMembersByTenantAsync(
+            request.TenantId,
+            includeVacant: request.StaffOnly ? false : request.IncludeVacant,
+            cancellationToken);
 
-        return members.Select(m => new TenantMemberDto
+        IEnumerable<EDGE.Domain.Entities.TenantMember> filteredMembers = members;
+        if (request.StaffOnly)
+        {
+            var seenUserIds = new HashSet<Guid>();
+            filteredMembers = members.Where(m =>
+            {
+                if (m.TenantId != request.TenantId) return false;
+                if (m.IsDeleted || m.IsVacant) return false;
+                if (!m.UserId.HasValue || m.UserId.Value == Guid.Empty) return false;
+                if (m.User == null || m.User.IsDeleted) return false;
+                if (m.Role == null || m.Role.IsDeleted) return false;
+                if (IsExcludedNonEmployeeRole(m.Role.Key, m.Role.Name)) return false;
+                return seenUserIds.Add(m.UserId.Value);
+            });
+        }
+
+        return filteredMembers.Select(m => new TenantMemberDto
         {
             Id = m.Id,
             TenantId = m.TenantId,

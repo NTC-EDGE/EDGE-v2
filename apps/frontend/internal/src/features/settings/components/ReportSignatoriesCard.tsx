@@ -13,6 +13,9 @@ import {
 } from 'react-native';
 import {
   DEFAULT_REPORT_SIGNATORIES,
+  filterEligibleTenantEmployees,
+  getTenantId,
+  isGuid,
   ReportSignatoriesDto,
   TenantMemberDto,
   useTenantMembers,
@@ -190,15 +193,25 @@ export function ReportSignatoriesCard({
   const [pickerSlot, setPickerSlot] = useState<SignatorySlotConfig | null>(null);
   const [staffSearch, setStaffSearch] = useState('');
 
-  const { members, isLoading: isLoadingMembers } = useTenantMembers(tenantId);
+  const resolvedTenantId = isGuid(tenantId)
+    ? tenantId.trim()
+    : (() => {
+        const sessionTenantId = getTenantId();
+        return isGuid(sessionTenantId) ? sessionTenantId.trim() : null;
+      })();
+
+  const { members, isLoading: isLoadingMembers } = useTenantMembers(resolvedTenantId ?? undefined, {
+    staffOnly: true,
+    strictTenantScope: true,
+  });
 
   useEffect(() => {
     setFormState(baseline);
   }, [baseline]);
 
   const activeStaff = useMemo(() => {
-    return members.filter((m) => !m.isDeleted);
-  }, [members]);
+    return filterEligibleTenantEmployees(members, resolvedTenantId);
+  }, [members, resolvedTenantId]);
 
   const filteredStaff = useMemo(() => {
     const query = staffSearch.trim().toLowerCase();
@@ -636,7 +649,7 @@ export function ReportSignatoriesCard({
                 </Text>
                 {pickerSlot !== null && (
                   <Text style={[styles.modalSubtitle, { color: colors.textMuted }]}>
-                    Assigning signatory for {pickerSlot.label}
+                    Assigning signatory for {pickerSlot.label} · Active regional employees only
                   </Text>
                 )}
               </View>

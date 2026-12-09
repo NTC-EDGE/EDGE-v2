@@ -640,6 +640,7 @@ export function AdminSettingsScreen(): React.ReactElement {
           <AnimatedCard delay={0} padding={0} style={styles.tabContentCard}>
             <RegionalConfigTab
               mode="branches"
+              tenantId={effectiveTenantId}
               configs={regionalConfigs}
               branchOffices={branchOffices}
               stats={stats}
