@@ -738,6 +738,87 @@ export interface Fee {
   name: string;
   description?: string | null;
   isActive?: boolean;
+  uacsAccountId?: string | null;
+  uacsAccountCode?: string | null;
+  uacsAccountTitle?: string | null;
+}
+
+export type UacsAccountCategory =
+  | 'ServiceIncome'
+  | 'BusinessIncome'
+  | 'NonOperatingIncome'
+  | 'TaxTrustLiability';
+
+export type UacsNgcdsBucket = 'OtherFees' | 'Suf' | 'Dst' | 'Uplrf';
+
+export type UacsDailyReportColumn =
+  | 'Dst'
+  | 'RslLf'
+  | 'RocCf'
+  | 'Reg'
+  | 'SurFines'
+  | 'PermitPp'
+  | 'ConstCp'
+  | 'InspIf'
+  | 'AppAf'
+  | 'Srf'
+  | 'Suf'
+  | 'MiscDup';
+
+export interface UacsAccountDto {
+  id: string;
+  code: string;
+  title: string;
+  description?: string | null;
+  legalBasis?: string | null;
+  fundClusterLabel: string;
+  accountCategory: string;
+  ngcdsBucket: string;
+  dailyReportColumn: string;
+  soaDisplayCode?: string | null;
+  legacyAliasCodes?: string | null;
+  mappedToUacsAccountId?: string | null;
+  mappedToUacsAccountCode?: string | null;
+  mappedToUacsAccountTitle?: string | null;
+  effectiveTargetCode: string;
+  displayOrder: number;
+  isTax: boolean;
+  isSystemSeeded: boolean;
+  isActive: boolean;
+  linkedFeeCount: number;
+  supersededAccountCount: number;
+  createdAt?: string;
+  lastModifiedAt?: string | null;
+}
+
+export interface CreateUacsAccountPayload {
+  code: string;
+  title: string;
+  description?: string | null;
+  legalBasis?: string | null;
+  fundClusterLabel?: string | null;
+  accountCategory?: string | null;
+  ngcdsBucket?: string | null;
+  dailyReportColumn?: string | null;
+  soaDisplayCode?: string | null;
+  legacyAliasCodes?: string | null;
+  mappedToUacsAccountId?: string | null;
+  displayOrder?: number;
+  isTax?: boolean;
+  isActive?: boolean;
+}
+
+export interface UpdateUacsAccountPayload extends CreateUacsAccountPayload {}
+
+export interface RemapUacsAccountPayload {
+  targetAccountId: string | null;
+  migrateLinkedFees: boolean;
+  deactivateSource: boolean;
+}
+
+export interface RemapUacsAccountResult {
+  account: UacsAccountDto;
+  migratedFeeCount: number;
 }
 
 export interface ServiceFee {

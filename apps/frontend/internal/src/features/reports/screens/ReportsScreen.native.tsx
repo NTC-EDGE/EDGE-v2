@@ -451,6 +451,8 @@ export function ReportsScreen() {
         fieldOfficesParam={state.fieldOfficesQueryParam}
         applications={state.filteredApplications}
         transactions={state.filteredTransactions}
+        officialReceipts={state.officialReceipts}
+        uacsAccounts={state.uacsAccounts}
         feedback={state.filteredFeedback}
         userName={state.currentUserDisplayName}
         onClose={state.handleCloseStatutoryModal}

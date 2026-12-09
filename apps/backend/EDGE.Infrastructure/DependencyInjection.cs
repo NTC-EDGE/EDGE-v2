@@ -99,6 +99,7 @@ public static class DependencyInjection
         services.AddScoped<IStoredFileRepository, StoredFileRepository>();
         services.AddScoped<IRequirementRepository, RequirementRepository>();
         services.AddScoped<IFeeRepository, FeeRepository>();
+        services.AddScoped<IUacsAccountRepository, UacsAccountRepository>();
         services.AddScoped<IServiceFeeRepository, ServiceFeeRepository>();
         services.AddScoped<IServiceVariantRequirementRepository, ServiceVariantRequirementRepository>();
         services.AddScoped<IServiceVariantElementRepository, ServiceVariantElementRepository>();

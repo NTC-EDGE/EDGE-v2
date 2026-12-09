@@ -47,7 +47,8 @@ public sealed class StatutoryReportPdfGenerator : IStatutoryReportPdfGenerator
             BankDeposits = data.BankDeposits,
             FeedbackCount = data.FeedbackCount,
             AverageCsat = data.AverageCsat,
-            ArtaCsmData = data.ArtaCsmData
+            ArtaCsmData = data.ArtaCsmData,
+            UacsCatalog = data.UacsCatalog
         };
 
         return _printingService.PrintStatutoryReport(model);

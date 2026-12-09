@@ -6,5 +6,8 @@ public record FeeDto(
     string Name,
     string? Description,
     bool IsActive,
-    DateTime CreatedAt
+    DateTime CreatedAt,
+    Guid? UacsAccountId = null,
+    string? UacsAccountCode = null,
+    string? UacsAccountTitle = null
 );

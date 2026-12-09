@@ -65,6 +65,30 @@ export function FeesTable({
       },
     },
     {
+      key: "uacs",
+      header: "UACS Account",
+      cell: (item) =>
+        item.uacsAccountCode !== null &&
+        item.uacsAccountCode !== undefined &&
+        item.uacsAccountCode.trim().length > 0 ? (
+          <div className="flex flex-col max-w-xs">
+            <span className="font-mono text-xs font-bold text-indigo-600 dark:text-indigo-400">
+              {item.uacsAccountCode}
+            </span>
+            {item.uacsAccountTitle !== null &&
+              item.uacsAccountTitle !== undefined && (
+                <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                  {item.uacsAccountTitle}
+                </span>
+              )}
+          </div>
+        ) : (
+          <span className="text-xs text-slate-400 dark:text-slate-500 italic">
+            Auto-mapped
+          </span>
+        ),
+    },
+    {
       key: "description",
       header: "Description",
       cell: (item) => (

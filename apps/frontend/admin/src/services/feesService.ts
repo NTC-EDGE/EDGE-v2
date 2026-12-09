@@ -12,6 +12,11 @@ import {
   ServiceFeeGroup,
   ServiceVariantFeeGroup,
   ServiceVariantElementFeeGroup,
+  UacsAccountDto,
+  CreateUacsAccountPayload,
+  UpdateUacsAccountPayload,
+  RemapUacsAccountPayload,
+  RemapUacsAccountResult,
 } from '@edge/api';
 
 export interface ServiceCatalogItem {
@@ -71,8 +76,14 @@ export function useFeesService() {
     return await post<Fee, Omit<Fee, 'id'>>('/api/v2/fees', data);
   };
 
-  const updateFee = async (id: string, data: Omit<Fee, 'id'>): Promise<Fee> => {
-    return await put<Fee, Omit<Fee, 'id'>>(`/api/v2/fees/${id}`, data);
+  const updateFee = async (
+    id: string,
+    data: Omit<Fee, 'id'> & { updateUacsAccount?: boolean }
+  ): Promise<Fee> => {
+    return await put<Fee, Omit<Fee, 'id'> & { updateUacsAccount?: boolean }>(
+      `/api/v2/fees/${id}`,
+      data
+    );
   };
 
   const deleteFee = async (id: string): Promise<void> => {
@@ -81,6 +92,67 @@ export function useFeesService() {
 
   const toggleFeeStatus = async (id: string, isActive: boolean): Promise<Fee> => {
     return await patch<Fee, { isActive: boolean }>(`/api/v2/fees/${id}/status`, { isActive });
+  };
+
+  // --- UACS ACCOUNTS CRUD ---
+  const useUacsAccounts = (
+    pageNumber?: number,
+    pageSize?: number,
+    searchTerm?: string,
+    activeOnly?: boolean,
+    enabled = true
+  ) => {
+    let url: string | null = null;
+    if (enabled) {
+      const params = new URLSearchParams();
+      if (pageNumber !== undefined) params.append('pageNumber', pageNumber.toString());
+      if (pageSize !== undefined) params.append('pageSize', pageSize.toString());
+      if (searchTerm) params.append('searchTerm', searchTerm);
+      if (activeOnly !== undefined) params.append('activeOnly', String(activeOnly));
+      url = `/api/v2/uacs-accounts?${params.toString()}`;
+    }
+    const query = useQuery<PaginatedApiResponse<UacsAccountDto>>(url);
+    return {
+      ...query,
+      data: query.data?.data !== undefined && query.data?.data !== null ? query.data.data : [],
+      totalCount: query.data?.totalCount ?? 0,
+      totalPages: query.data?.totalPages ?? 0,
+    };
+  };
+
+  const createUacsAccount = async (data: CreateUacsAccountPayload): Promise<UacsAccountDto> => {
+    return await post<UacsAccountDto, CreateUacsAccountPayload>('/api/v2/uacs-accounts', data);
+  };
+
+  const updateUacsAccount = async (
+    id: string,
+    data: UpdateUacsAccountPayload
+  ): Promise<UacsAccountDto> => {
+    return await put<UacsAccountDto, UpdateUacsAccountPayload>(`/api/v2/uacs-accounts/${id}`, data);
+  };
+
+  const remapUacsAccount = async (
+    id: string,
+    data: RemapUacsAccountPayload
+  ): Promise<RemapUacsAccountResult> => {
+    return await post<RemapUacsAccountResult, RemapUacsAccountPayload>(
+      `/api/v2/uacs-accounts/${id}/remap`,
+      data
+    );
+  };
+
+  const toggleUacsAccountStatus = async (
+    id: string,
+    isActive: boolean
+  ): Promise<UacsAccountDto> => {
+    return await patch<UacsAccountDto, { isActive: boolean }>(
+      `/api/v2/uacs-accounts/${id}/status`,
+      { isActive }
+    );
+  };
+
+  const deleteUacsAccount = async (id: string): Promise<void> => {
+    await del<void>(`/api/v2/uacs-accounts/${id}`);
   };
 
   // --- SERVICE FEES CRUD ---
@@ -397,6 +469,12 @@ export function useFeesService() {
     updateFee,
     deleteFee,
     toggleFeeStatus,
+    useUacsAccounts,
+    createUacsAccount,
+    updateUacsAccount,
+    remapUacsAccount,
+    toggleUacsAccountStatus,
+    deleteUacsAccount,
     useServiceFees,
     createServiceFee,
     updateServiceFee,

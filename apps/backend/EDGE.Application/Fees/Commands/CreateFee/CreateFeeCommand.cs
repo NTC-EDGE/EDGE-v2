@@ -6,5 +6,6 @@ namespace EDGE.Application.Fees.Commands.CreateFee;
 public record CreateFeeCommand(
     string Code,
     string Name,
-    string? Description
+    string? Description,
+    Guid? UacsAccountId = null
 ) : IRequest<FeeDto>;

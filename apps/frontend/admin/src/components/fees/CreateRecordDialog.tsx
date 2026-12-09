@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef } from "react";
 import { AlertCircle, Plus, Trash2 } from "lucide-react";
-import { Fee, Element, FeeCalculationMode } from "@edge/api";
+import { Fee, Element, FeeCalculationMode, UacsAccountDto } from "@edge/api";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -21,6 +21,7 @@ export interface CreateRecordDialogProps {
   onOpenChange: (open: boolean) => void;
   activeTab: TabType;
   fees: Fee[];
+  uacsAccounts?: UacsAccountDto[];
   elements: Element[];
   services: ServiceCatalogItem[];
   initialServiceId?: string | null;
@@ -32,6 +33,7 @@ export interface CreateRecordDialogProps {
       code: string;
       name: string;
       description: string;
+      uacsAccountId?: string | null;
       serviceId: string;
       serviceVariantId: string;
       elementId: string;
@@ -58,6 +60,7 @@ export function CreateRecordDialog({
   onOpenChange,
   activeTab,
   fees,
+  uacsAccounts = [],
   elements,
   services,
   initialServiceId,
@@ -73,6 +76,7 @@ export function CreateRecordDialog({
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
+  const [uacsAccountId, setUacsAccountId] = useState("");
 
   const [serviceId, setServiceId] = useState("");
   const [serviceVariantId, setServiceVariantId] = useState("");
@@ -100,6 +104,7 @@ export function CreateRecordDialog({
         setCode("");
         setName("");
         setDescription("");
+        setUacsAccountId("");
         
         const defaultServiceId = (initialServiceId !== null && initialServiceId !== undefined && initialServiceId !== "")
           ? initialServiceId
@@ -194,6 +199,7 @@ export function CreateRecordDialog({
         code,
         name,
         description,
+        uacsAccountId: uacsAccountId.trim().length > 0 ? uacsAccountId : null,
         serviceId,
         serviceVariantId,
         elementId,
@@ -266,6 +272,23 @@ export function CreateRecordDialog({
                   onChange={(e) => setName(e.target.value)}
                   className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-lg text-sm text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 />
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">UACS Account</label>
+                <select
+                  value={uacsAccountId}
+                  onChange={(e) => setUacsAccountId(e.target.value)}
+                  className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-lg text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                >
+                  <option value="">Auto-mapped by fee code</option>
+                  {uacsAccounts
+                    .filter((u) => u.isActive)
+                    .map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.code} — {u.title}
+                      </option>
+                    ))}
+                </select>
               </div>
               <div className="space-y-1.5">
                 <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Description (Optional)</label>

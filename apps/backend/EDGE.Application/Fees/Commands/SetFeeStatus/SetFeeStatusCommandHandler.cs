@@ -26,6 +26,15 @@ public class SetFeeStatusCommandHandler : IRequestHandler<SetFeeStatusCommand, F
         fee.IsActive = request.IsActive;
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
-        return new FeeDto(fee.Id, fee.Code, fee.Name, fee.Description, fee.IsActive, fee.CreatedAt);
+        return new FeeDto(
+            fee.Id,
+            fee.Code,
+            fee.Name,
+            fee.Description,
+            fee.IsActive,
+            fee.CreatedAt,
+            fee.UacsAccountId,
+            fee.UacsAccount?.Code,
+            fee.UacsAccount?.Title);
     }
 }

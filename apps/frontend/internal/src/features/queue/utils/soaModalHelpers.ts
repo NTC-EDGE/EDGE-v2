@@ -742,6 +742,31 @@ export const buildLinkedParticularCatalog = (options: {
   const result: SoaStandardParticular[] = [];
   const seenKeys = new Set<string>();
 
+  // Build DB-backed Fee -> UACS account lookup so admin-configured Fee mappings override static defaults
+  const feeCodeToUacs = new Map<string, string>();
+  const feeNameToUacs = new Map<string, string>();
+  if (options.backendFees && options.backendFees.length > 0) {
+    for (const f of options.backendFees) {
+      if (f.uacsAccountCode && f.uacsAccountCode.trim().length > 0) {
+        const mappedUacs = f.uacsAccountCode.trim();
+        if (f.code) feeCodeToUacs.set(f.code.trim().toUpperCase(), mappedUacs);
+        if (f.name) feeNameToUacs.set(f.name.trim().toLowerCase(), mappedUacs);
+      }
+    }
+  }
+
+  const resolveAccountCodeWithCatalog = (rawCode?: string | null, rawName?: string | null): string => {
+    if (rawCode) {
+      const byCode = feeCodeToUacs.get(rawCode.trim().toUpperCase());
+      if (byCode !== undefined) return byCode;
+    }
+    if (rawName) {
+      const byName = feeNameToUacs.get(rawName.trim().toLowerCase());
+      if (byName !== undefined) return byName;
+    }
+    return resolveOfficialSoaAccountCode(rawCode, rawName);
+  };
+
   const pushParticular = (item: SoaStandardParticular) => {
     const key = `${item.category}::${normalizeParticularKey(item.particular)}`;
     if (seenKeys.has(key)) return;
@@ -759,7 +784,7 @@ export const buildLinkedParticularCatalog = (options: {
         particular: li.particular,
         category,
         defaultCode: canonical !== 'FEE' ? canonical : (li.itemCode || 'FEE'),
-        accountCode: resolveOfficialSoaAccountCode(li.itemCode, li.particular),
+        accountCode: resolveAccountCodeWithCatalog(li.itemCode, li.particular),
         feeRate: typeof li.feeRate === 'number' && li.feeRate >= 0 ? li.feeRate : undefined,
         displayName: `${li.particular} (${canonical !== 'FEE' ? canonical : li.itemCode})`,
       });
@@ -777,7 +802,7 @@ export const buildLinkedParticularCatalog = (options: {
         particular: name,
         category,
         defaultCode: canonical !== 'FEE' ? canonical : (sf.feeCode || 'FEE'),
-        accountCode: resolveOfficialSoaAccountCode(sf.feeCode, name),
+        accountCode: resolveAccountCodeWithCatalog(sf.feeCode, name),
         feeRate: typeof sf.amount === 'number' && sf.amount >= 0 ? sf.amount : undefined,
         displayName: `${name} (${canonical !== 'FEE' ? canonical : (sf.feeCode || 'FEE')})`,
       });
@@ -794,7 +819,10 @@ export const buildLinkedParticularCatalog = (options: {
         particular: f.name,
         category,
         defaultCode: canonical !== 'FEE' ? canonical : f.code,
-        accountCode: resolveOfficialSoaAccountCode(f.code, f.name),
+        accountCode:
+          f.uacsAccountCode && f.uacsAccountCode.trim().length > 0
+            ? f.uacsAccountCode.trim()
+            : resolveAccountCodeWithCatalog(f.code, f.name),
         displayName: `${f.name} (${canonical !== 'FEE' ? canonical : f.code})`,
       });
     }

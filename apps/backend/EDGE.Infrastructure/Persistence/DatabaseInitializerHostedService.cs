@@ -124,6 +124,18 @@ public class DatabaseInitializerHostedService : IHostedService
             _logger.LogError(ex, "Fast-Track seed data encountered an issue. Continuing startup so API remains available.");
         }
 
+        // 4b. Seed UACS Chart of Accounts and backfill Master Fee UACS links
+        try
+        {
+            _logger.LogInformation("Seeding UACS Chart of Accounts...");
+            await UacsAccountDataSeeder.SeedAsync(context, _logger, cancellationToken);
+            _logger.LogInformation("UACS Chart of Accounts seeded successfully.");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "UACS Chart of Accounts seed data encountered an issue. Continuing startup so API remains available.");
+        }
+
         // 5. Seed Notification Templates (External & Internal)
         try
         {

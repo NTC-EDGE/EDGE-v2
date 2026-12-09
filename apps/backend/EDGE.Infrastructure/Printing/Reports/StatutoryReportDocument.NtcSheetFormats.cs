@@ -36,23 +36,6 @@ public partial class StatutoryReportDocument
             cell.AlignCenter().Text(text).FontSize(6.4f).Bold();
     }
 
-    private static string ResolveSheetAccountCode(TenantTransactionDto tx)
-    {
-        string s = (tx.ServiceType ?? string.Empty).Trim().ToLowerInvariant();
-        if (s.Contains("surcharg") || s.Contains("penalt") || s.Contains("fine")) return "4-02-01-140";
-        if (s.Contains("inspection")) return "4-02-02-100";
-        if (s.Contains("supervis") || s.Contains("srf") || s.Contains("regulation")) return "4-02-01-070";
-        if (s.Contains("spectrum") || s.Contains("suf")) return "4-02-01-080";
-        if (s.Contains("clear") || s.Contains("certif") || s.Contains("exam") || s.Contains("roce") || s.Contains("duplicate")) return "4-02-01-040";
-        if (s.Contains("regist") || s.Contains("cor") || s.Contains("1-19")) return "4-02-01-020";
-        if (s.Contains("processing") || s.Contains("filing") || s.Contains("application fee")) return "4-02-01-130";
-        if (s.Contains("license") || s.Contains("rsl") || s.Contains("station") || s.Contains("operator") || s.Contains("amateur")) return "4-02-01-060";
-        if (s.Contains("permit") || s.Contains("purchase") || s.Contains("possess") || s.Contains("construct") || s.Contains("dealer") || s.Contains("accredit")) return "4-02-01-010";
-        if (s.Contains("non-operating")) return "4-06-01-010";
-        if (s.Contains("misc")) return "4-06-09-990";
-        return "4-02-01-990";
-    }
-
     private static string ResolveApplicationFullAddress(ApplicationSummaryDto app, string fallbackTenant)
     {
         var company = app.FilingUser?.Company ?? app.Applicants?.FirstOrDefault()?.Company;
@@ -122,58 +105,76 @@ public partial class StatutoryReportDocument
         var monthTx = _model.PaidTransactions;
         var ytdTx = _model.YtdPaidTransactions.Count > 0 ? _model.YtdPaidTransactions : _model.PaidTransactions;
 
-        var ngAccounts = new (string Title, string Code)[]
-        {
-            ("Permit Fees", "4-02-01-010"),
-            ("Registration Fees", "4-02-01-020"),
-            ("Clearance and Certification Fees", "4-02-01-040"),
-            ("Licensing Fees", "4-02-01-060"),
-            ("Supervision & Regulation Enforcement Fees", "4-02-01-070"),
-            ("Spectrum Usage Fees", "4-02-01-080"),
-            ("Inspection Fees", "4-02-02-100"),
-            ("Processing Fees", "4-02-01-130"),
-            ("Fines and Penalties - Service Income", "4-02-01-140"),
-            ("Other Service Income", "4-02-01-990"),
-            ("Other Non-Operating Income", "4-06-01-010"),
-            ("Miscellaneous Income", "4-06-09-990")
-        };
+        var ngAccounts = _model.UacsCatalog?.ActiveNgAccounts ?? SoaUacsAccountMapper.OfficialNgAccounts;
+        string fallbackNgCode = ngAccounts.Any(a => string.Equals(a.Code, SoaUacsAccountMapper.CodeOtherServiceIncome, StringComparison.OrdinalIgnoreCase))
+            ? SoaUacsAccountMapper.CodeOtherServiceIncome
+            : (ngAccounts.LastOrDefault()?.Code ?? SoaUacsAccountMapper.CodeOtherServiceIncome);
 
-        (decimal IncomeCollected, decimal DstCollected, decimal RemittedDst, decimal DepositedBtr, decimal Undeposited) ComputeAccountMetrics(
-            IReadOnlyList<TenantTransactionDto> txList,
-            string accountCode)
+        Dictionary<string, (decimal IncomeCollected, decimal DstCollected, decimal RemittedDst, decimal DepositedBtr, decimal Undeposited)> ComputeAllAccountMetrics(
+            IReadOnlyList<TenantTransactionDto> txList)
         {
-            decimal incomeCollected = 0m;
-            decimal dstCollected = 0m;
-            decimal remittedDst = 0m;
-            decimal depositedBtr = 0m;
-            decimal undeposited = 0m;
+            var map = new Dictionary<string, (decimal IncomeCollected, decimal DstCollected, decimal RemittedDst, decimal DepositedBtr, decimal Undeposited)>(StringComparer.OrdinalIgnoreCase);
+            foreach (var acc in ngAccounts)
+            {
+                map[acc.Code] = (0m, 0m, 0m, 0m, 0m);
+            }
 
             foreach (var tx in txList)
             {
-                if (!string.Equals(ResolveSheetAccountCode(tx), accountCode, StringComparison.OrdinalIgnoreCase))
-                    continue;
-
                 var receipt = FindMatchingReceipt(tx);
-                var breakdown = ClassifyTransactionUacs(tx, receipt);
-                decimal dst = breakdown.Dst;
-                decimal netIncome = Math.Max(0m, tx.Amount - dst);
+                var detail = ClassifyTransactionDetailed(tx, receipt);
                 bool isUndeposited = receipt != null && receipt.Status == ReceiptStatus.Issued && receipt.DepositId == null;
 
-                incomeCollected += netIncome;
-                dstCollected += dst;
-                if (isUndeposited)
+                // 1. Allocate every non-DST line item directly to its exact UACS NG Account row
+                foreach (var kvp in detail.AmountByUacsCode)
                 {
-                    undeposited += tx.Amount;
+                    if (string.Equals(kvp.Key, SoaUacsAccountMapper.CodeDstDueToBir, StringComparison.OrdinalIgnoreCase) ||
+                        (_model.UacsCatalog?.IsTaxAccountCode(kvp.Key) ?? false))
+                        continue;
+
+                    string targetCode = map.ContainsKey(kvp.Key) ? kvp.Key : fallbackNgCode;
+                    if (!map.ContainsKey(targetCode))
+                    {
+                        map[targetCode] = (0m, 0m, 0m, 0m, 0m);
+                    }
+                    var cur = map[targetCode];
+                    decimal amt = kvp.Value;
+                    map[targetCode] = (
+                        IncomeCollected: cur.IncomeCollected + amt,
+                        DstCollected: cur.DstCollected,
+                        RemittedDst: cur.RemittedDst,
+                        DepositedBtr: cur.DepositedBtr + (isUndeposited ? 0m : amt),
+                        Undeposited: cur.Undeposited + (isUndeposited ? amt : 0m)
+                    );
                 }
-                else
+
+                // 2. Attribute this receipt's DST to its primary (highest-amount) non-DST NG account
+                //    so vertical DST totals reconcile 100% with zero double-counting
+                if (detail.Dst > 0m)
                 {
-                    remittedDst += dst;
-                    depositedBtr += netIncome;
+                    string dstTargetCode = map.ContainsKey(detail.PrimaryNonDstNgCode)
+                        ? detail.PrimaryNonDstNgCode
+                        : fallbackNgCode;
+                    if (!map.ContainsKey(dstTargetCode))
+                    {
+                        map[dstTargetCode] = (0m, 0m, 0m, 0m, 0m);
+                    }
+                    var cur = map[dstTargetCode];
+                    map[dstTargetCode] = (
+                        IncomeCollected: cur.IncomeCollected,
+                        DstCollected: cur.DstCollected + detail.Dst,
+                        RemittedDst: cur.RemittedDst + (isUndeposited ? 0m : detail.Dst),
+                        DepositedBtr: cur.DepositedBtr,
+                        Undeposited: cur.Undeposited + (isUndeposited ? detail.Dst : 0m)
+                    );
                 }
             }
 
-            return (incomeCollected, dstCollected, remittedDst, depositedBtr, undeposited);
+            return map;
         }
+
+        var monthMetrics = ComputeAllAccountMetrics(monthTx);
+        var ytdMetrics = ComputeAllAccountMetrics(ytdTx);
 
         container.Column(col =>
         {
@@ -229,8 +230,8 @@ public partial class StatutoryReportDocument
 
                 foreach (var acc in ngAccounts)
                 {
-                    var m = ComputeAccountMetrics(monthTx, acc.Code);
-                    var y = ComputeAccountMetrics(ytdTx, acc.Code);
+                    var m = monthMetrics[acc.Code];
+                    var y = ytdMetrics[acc.Code];
 
                     totMIncome += m.IncomeCollected;
                     totMDst += m.DstCollected;
@@ -696,7 +697,7 @@ public partial class StatutoryReportDocument
                 {
                     var matchedOr = FindMatchingReceipt(tx);
                     var b = ClassifyTransactionUacs(tx, matchedOr);
-                    return b.Dst > 0m ? b.Dst : (tx.Amount >= 30m ? 30m : 0m);
+                    return b.HasExplicitLineItems ? b.Dst : (b.Dst > 0m ? b.Dst : (tx.Amount >= 30m ? 30m : 0m));
                 });
                 bool allDeposited = g.All(tx =>
                 {
@@ -1495,37 +1496,22 @@ public partial class StatutoryReportDocument
         var rows = paidTx.Select(tx =>
         {
             var matchedOr = FindMatchingReceipt(tx);
-            var b = ClassifyTransactionUacs(tx, matchedOr);
-            string s = (tx.ServiceType ?? string.Empty).ToLowerInvariant();
-            bool isRoc = s.Contains("roc") || s.Contains("operator") || s.Contains("amateur");
-            bool isCp = s.Contains("construction") || s.Contains("1-11");
-            bool isInspection = s.Contains("inspection");
-            bool isAppFee = s.Contains("application") || s.Contains("filing") || s.Contains("processing");
-
-            decimal rslLf = isRoc ? 0m : b.LicenseFees;
-            decimal rocCf = isRoc ? b.LicenseFees : 0m;
-            decimal reg = b.RegistrationFees;
-            decimal surFines = b.FinesPenalties;
-            decimal permitPp = isCp ? 0m : b.PermitFees;
-            decimal constCp = isCp ? b.PermitFees : 0m;
-            decimal inspIf = isInspection ? b.OtherIncome : 0m;
-            decimal appAf = isAppFee && !isInspection ? b.OtherIncome : 0m;
-            decimal miscDup = Math.Max(0m, b.OtherIncome - inspIf - appAf) + b.ClearanceFees + b.ExamFees;
+            var d = ClassifyTransactionDetailed(tx, matchedOr).Daily;
 
             return (
                 Tx: tx,
-                Dst: b.Dst,
-                RslLf: rslLf,
-                RocCf: rocCf,
-                Reg: reg,
-                SurFines: surFines,
-                PermitPp: permitPp,
-                ConstCp: constCp,
-                InspIf: inspIf,
-                AppAf: appAf,
-                Srf: b.SupervisionFees,
-                Suf: b.SpectrumSuf,
-                MiscDup: miscDup
+                Dst: d.Dst,
+                RslLf: d.RslLf,
+                RocCf: d.RocCf,
+                Reg: d.Reg,
+                SurFines: d.SurFines,
+                PermitPp: d.PermitPp,
+                ConstCp: d.ConstCp,
+                InspIf: d.InspIf,
+                AppAf: d.AppAf,
+                Srf: d.Srf,
+                Suf: d.Suf,
+                MiscDup: d.MiscDup
             );
         }).ToList();
 

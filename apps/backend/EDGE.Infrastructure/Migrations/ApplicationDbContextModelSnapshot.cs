@@ -1215,10 +1215,15 @@ namespace EDGE.Infrastructure.Migrations
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)");
 
+                    b.Property<Guid?>("UacsAccountId")
+                        .HasColumnType("uuid");
+
                     b.HasKey("Id");
 
                     b.HasIndex("Code")
                         .IsUnique();
+
+                    b.HasIndex("UacsAccountId");
 
                     b.ToTable("Fees", "public");
                 });
@@ -4277,6 +4282,105 @@ namespace EDGE.Infrastructure.Migrations
                     b.ToTable("TenantMembers", "public");
                 });
 
+            modelBuilder.Entity("EDGE.Domain.Entities.UacsAccount", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("AccountCategory")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("CreatedBy")
+                        .HasColumnType("text");
+
+                    b.Property<string>("DailyReportColumn")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<int>("DisplayOrder")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(100);
+
+                    b.Property<string>("FundClusterLabel")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
+
+                    b.Property<bool>("IsActive")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true);
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("IsDeletedBy")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<bool>("IsSystemSeeded")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("IsTax")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime?>("LastModifiedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("LastModifiedBy")
+                        .HasColumnType("text");
+
+                    b.Property<string>("LegacyAliasCodes")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<string>("LegalBasis")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<Guid?>("MappedToUacsAccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("NgcdsBucket")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<string>("SoaDisplayCode")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Code")
+                        .IsUnique();
+
+                    b.HasIndex("MappedToUacsAccountId");
+
+                    b.ToTable("UacsAccounts", "public");
+                });
+
             modelBuilder.Entity("EDGE.Domain.Entities.User", b =>
                 {
                     b.Property<Guid>("Id")
@@ -4828,6 +4932,16 @@ namespace EDGE.Infrastructure.Migrations
                         .IsRequired();
 
                     b.Navigation("Service");
+                });
+
+            modelBuilder.Entity("EDGE.Domain.Entities.Fee", b =>
+                {
+                    b.HasOne("EDGE.Domain.Entities.UacsAccount", "UacsAccount")
+                        .WithMany("Fees")
+                        .HasForeignKey("UacsAccountId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("UacsAccount");
                 });
 
             modelBuilder.Entity("EDGE.Domain.Entities.Feedback", b =>
@@ -5673,6 +5787,16 @@ namespace EDGE.Infrastructure.Migrations
                     b.Navigation("User");
                 });
 
+            modelBuilder.Entity("EDGE.Domain.Entities.UacsAccount", b =>
+                {
+                    b.HasOne("EDGE.Domain.Entities.UacsAccount", "MappedToUacsAccount")
+                        .WithMany("SupersededAccounts")
+                        .HasForeignKey("MappedToUacsAccountId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("MappedToUacsAccount");
+                });
+
             modelBuilder.Entity("EDGE.Domain.Entities.User", b =>
                 {
                     b.HasOne("EDGE.Domain.Entities.CompanyDetail", "CompanyDetail")
@@ -5871,6 +5995,13 @@ namespace EDGE.Infrastructure.Migrations
             modelBuilder.Entity("EDGE.Domain.Entities.Tenant", b =>
                 {
                     b.Navigation("Members");
+                });
+
+            modelBuilder.Entity("EDGE.Domain.Entities.UacsAccount", b =>
+                {
+                    b.Navigation("Fees");
+
+                    b.Navigation("SupersededAccounts");
                 });
 
             modelBuilder.Entity("EDGE.Domain.Entities.User", b =>

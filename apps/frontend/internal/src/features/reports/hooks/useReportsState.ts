@@ -9,6 +9,7 @@ import {
   useBankDeposits,
   useTenants,
   useAdminFieldOffices,
+  useUacsAccounts,
   reportService,
   ApplicationSummaryDto,
   TenantTransactionDto,
@@ -199,6 +200,12 @@ export function useReportsState() {
     mutate: refetchDeposits,
   } = useBankDeposits({
     tenantId: user?.tenantId,
+  });
+
+  // Live UACS Chart of Accounts (dynamic revenue codes & remappings)
+  const { uacsAccounts } = useUacsAccounts({
+    activeOnly: false,
+    pageSize: 200,
   });
 
   // Live Tenants list to resolve display name accurately
@@ -1015,6 +1022,8 @@ export function useReportsState() {
         serviceFilter: selectedServiceId,
         entityFilter: selectedApplicantId,
         scheduleFilter: selectedScheduleId,
+        officialReceipts,
+        uacsAccounts,
       }
     );
     downloadCsvFile(content, filename);
@@ -1031,6 +1040,8 @@ export function useReportsState() {
     filteredApplications,
     filteredTransactions,
     filteredFeedback,
+    officialReceipts,
+    uacsAccounts,
   ]);
 
   const handlePrintStatutoryReport = useCallback(async (reportMeta: StatutoryReportMetadata) => {
@@ -1312,6 +1323,8 @@ export function useReportsState() {
     paginatedApplications,
     filteredTransactions,
     paginatedTransactions,
+    officialReceipts,
+    uacsAccounts,
     filteredFeedback,
     paginatedFeedback,
     categoryBreakdown,

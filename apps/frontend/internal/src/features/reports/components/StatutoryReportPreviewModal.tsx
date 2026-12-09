@@ -31,7 +31,9 @@ import { FieldOfficeFilterOption } from '../hooks/useReportsState';
 import {
   ApplicationSummaryDto,
   TenantTransactionDto,
+  OfficialReceiptDto,
   FeedbackDto,
+  UacsAccountDto,
   reportService,
   PrintStatutoryReportParams,
 } from '@edge/api';
@@ -122,6 +124,8 @@ export interface StatutoryReportPreviewModalProps {
   fieldOfficesParam?: string;
   applications: ApplicationSummaryDto[];
   transactions: TenantTransactionDto[];
+  officialReceipts?: OfficialReceiptDto[];
+  uacsAccounts?: UacsAccountDto[];
   feedback: FeedbackDto[];
   userName?: string | null;
   onClose: () => void;
@@ -144,6 +148,8 @@ export function StatutoryReportPreviewModal({
   fieldOfficesParam,
   applications,
   transactions,
+  officialReceipts,
+  uacsAccounts,
   feedback,
   userName,
   onClose,
@@ -401,6 +407,8 @@ export function StatutoryReportPreviewModal({
       scheduleFilter: report?.code === 'NTC-EXAM-MST-01' ? selectedSecondaryFilter : undefined,
       fieldOfficeFilter: selectedFieldOffices.length > 0 ? selectedFieldOffices.join(', ') : undefined,
       format: selectedFormat,
+      officialReceipts,
+      uacsAccounts,
     };
   }, [
     activeDateRange,
@@ -409,6 +417,8 @@ export function StatutoryReportPreviewModal({
     selectedServiceTypeFilter,
     selectedFieldOffices,
     selectedFormat,
+    officialReceipts,
+    uacsAccounts,
   ]);
 
   const filteredApps = useMemo(() => {

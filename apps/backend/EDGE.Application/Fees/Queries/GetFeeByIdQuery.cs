@@ -23,6 +23,15 @@ public class GetFeeByIdQueryHandler : IRequestHandler<GetFeeByIdQuery, FeeDto?>
             return null;
         }
 
-        return new FeeDto(fee.Id, fee.Code, fee.Name, fee.Description, fee.IsActive, fee.CreatedAt);
+        return new FeeDto(
+            fee.Id,
+            fee.Code,
+            fee.Name,
+            fee.Description,
+            fee.IsActive,
+            fee.CreatedAt,
+            fee.UacsAccountId,
+            fee.UacsAccount?.Code,
+            fee.UacsAccount?.Title);
     }
 }

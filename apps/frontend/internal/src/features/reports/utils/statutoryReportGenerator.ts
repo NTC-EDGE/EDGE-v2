@@ -6,10 +6,13 @@ import {
 import {
   ApplicationSummaryDto,
   buildReportLogoConfig,
+  Fee,
   FeedbackDto,
+  OfficialReceiptDto,
   parseNtcCsmSurveyRatings,
   ReportLogoConfig,
   TenantTransactionDto,
+  UacsAccountDto,
 } from '@edge/api';
 
 function renderReportSealBannerHtml(logos: ReportLogoConfig, centerContentHtml: string): string {
@@ -346,11 +349,16 @@ export interface StatutoryReportGeneratorOptions {
   fieldOfficeFilter?: string;
   format?: StatutoryReportFormatId;
   reportLogos?: ReportLogoConfig;
+  officialReceipts?: OfficialReceiptDto[];
+  uacsAccounts?: UacsAccountDto[];
+  fees?: Fee[];
 }
 
 export interface UacsBreakdown {
   dst: number;
   lic: number;
+  reg: number;
+  clr: number;
   sur: number;
   pmt: number;
   exm: number;
@@ -358,9 +366,14 @@ export interface UacsBreakdown {
   apf: number;
   srf: number;
   suf: number;
+  sem: number;
+  nonOp: number;
+  misc: number;
   oth: number;
   total: number;
   btrCode: string;
+  hasExplicitLineItems?: boolean;
+  amountByUacsCode?: Record<string, number>;
 }
 
 export function getPaidTransactions(
@@ -424,12 +437,314 @@ export function getPaidTransactions(
   return paidList.sort((a, b) => (a.date ?? '').localeCompare(b.date ?? ''));
 }
 
-export function classifyUacsBreakdown(tx: TenantTransactionDto): UacsBreakdown {
+export const OFFICIAL_UACS_NG_ACCOUNTS: ReadonlyArray<{ title: string; code: string }> = [
+  { title: 'Permit Fees', code: '4-02-01-010' },
+  { title: 'Registration Fees', code: '4-02-01-020' },
+  { title: 'Examination Fees', code: '4-02-01-030' },
+  { title: 'Clearance and Certification Fees', code: '4-02-01-040' },
+  { title: 'Licensing Fees', code: '4-02-01-060' },
+  { title: 'Supervision & Regulation Enforcement Fees', code: '4-02-01-070' },
+  { title: 'Spectrum Usage Fees (SUF)', code: '4-02-01-080' },
+  { title: 'Inspection Fees', code: '4-02-01-100' },
+  { title: 'Processing / Filing Fees', code: '4-02-01-130' },
+  { title: 'Fines and Penalties - Service Income', code: '4-02-01-140' },
+  { title: 'Seminar / Training Fees', code: '4-02-02-040' },
+  { title: 'Other Service Income', code: '4-02-01-990' },
+  { title: 'Other Non-Operating Income', code: '4-06-01-010' },
+  { title: 'Miscellaneous Income', code: '4-06-09-990' },
+];
+
+export function resolveSoaUacsAccountCode(feeCode?: string | null, description?: string | null): string {
+  const raw = (feeCode ?? '').trim().toUpperCase();
+  const digits = raw.replace(/\D/g, '');
+
+  if (digits.length === 8) {
+    switch (digits) {
+      case '40104010':
+      case '20201050':
+      case '40101010':
+        return '2-02-01-050';
+      case '40201010':
+        return '4-02-01-010';
+      case '40201020':
+        return '4-02-01-020';
+      case '40201030':
+        return '4-02-01-030';
+      case '40201040':
+        return '4-02-01-040';
+      case '40201060':
+        return '4-02-01-060';
+      case '40201070':
+        return '4-02-01-070';
+      case '40201080':
+        return '4-02-01-080';
+      case '40201100':
+      case '40202100':
+        return '4-02-01-100';
+      case '40201130':
+        return '4-02-01-130';
+      case '40201140':
+        return '4-02-01-140';
+      case '40202040':
+        return '4-02-02-040';
+      case '40201990':
+        return '4-02-01-990';
+      case '40601010':
+        return '4-06-01-010';
+      case '40609990':
+        return '4-06-09-990';
+    }
+  }
+
+  switch (raw) {
+    case 'DST':
+    case 'DOC_STAMP':
+    case 'DOCSTAMP':
+    case 'DOC_STAMP_TAX':
+    case 'DST_FEE':
+      return '2-02-01-050';
+    case 'PUR':
+    case 'PURCHASE_PERMIT':
+    case 'POS':
+    case 'POSS_PERMIT':
+    case 'CPF':
+    case 'CP':
+    case 'PF':
+    case 'PERMIT':
+    case 'PERMIT_FEE':
+    case 'STF':
+    case 'PTR':
+    case 'DEMO':
+    case 'SP':
+    case 'IMP':
+      return '4-02-01-010';
+    case 'REG':
+    case 'REG_FEE':
+    case 'ARF1':
+    case 'ARF2':
+      return '4-02-01-020';
+    case 'EXAM':
+    case 'EXF':
+    case 'EXAM_FEE':
+    case 'EXAM_REG_FEE':
+      return '4-02-01-030';
+    case 'FC':
+    case 'SC':
+    case 'DUP':
+    case 'CERT':
+    case 'EXEMPT':
+    case 'STATUS':
+    case 'ACCRED':
+    case 'REQ_FEE':
+      return '4-02-01-040';
+    case 'LF':
+    case 'LIC':
+    case 'LICENSE_FEE':
+    case 'ROC':
+    case 'MOD':
+      return '4-02-01-060';
+    case 'SRF':
+      return '4-02-01-070';
+    case 'SUF':
+    case 'SUF_FEE':
+    case 'SPECTRUM_FEE':
+      return '4-02-01-080';
+    case 'IF':
+    case 'INSP':
+    case 'INSP_FEE':
+    case 'INSPECTION_FEE':
+      return '4-02-01-100';
+    case 'FF':
+    case 'AF':
+    case 'APF':
+    case 'FILING_FEE':
+    case 'APPLICATION_FEE':
+      return '4-02-01-130';
+    case 'SUR':
+    case 'SUR_SUF':
+    case 'SUR_RSL':
+    case 'SURCHARGE':
+      return '4-02-01-140';
+    case 'SEM':
+    case 'SEMINAR_FEE':
+      return '4-02-02-040';
+  }
+
+  const desc = (description ?? '').trim().toLowerCase();
+  if (desc.includes('documentary stamp') || /\bdst\b/.test(desc)) return '2-02-01-050';
+  if (desc.includes('supervis') || desc.includes('regulation enforcement') || /\bsrf\b/.test(desc)) return '4-02-01-070';
+  if (desc.includes('surcharg') || desc.includes('penalt') || desc.includes('fine')) return '4-02-01-140';
+  if (desc.includes('spectrum user') || desc.includes('spectrum usage') || /\bsuf\b/.test(desc)) return '4-02-01-080';
+  if (desc.includes('inspection')) return '4-02-01-100';
+  if (desc.includes('filing') || desc.includes('filling') || desc.includes('application fee') || desc.includes('processing fee')) return '4-02-01-130';
+  if (desc.includes('exam') || desc.includes('roce')) return '4-02-01-030';
+  if (desc.includes('seminar')) return '4-02-02-040';
+  if (desc.includes('clear') || desc.includes('certif') || desc.includes('verif') || desc.includes('authent') || desc.includes('duplicate')) return '4-02-01-040';
+  if (desc.includes('regist') || /\bcor\b/.test(desc)) return '4-02-01-020';
+  if (desc.includes('permit') || desc.includes('purchase') || desc.includes('possess') || desc.includes('storage') || desc.includes('construct') || desc.includes('dealer') || desc.includes('import') || desc.includes('transport') || desc.includes('transfer')) return '4-02-01-010';
+  if (desc.includes('license') || desc.includes('radio station') || /\brsl\b/.test(desc) || desc.includes('operator') || desc.includes('amateur') || desc.includes('modification')) return '4-02-01-060';
+  if (desc.includes('non-operating') || desc.includes('non operating')) return '4-06-01-010';
+  if (desc.includes('miscellaneous income')) return '4-06-09-990';
+  return '4-02-01-990';
+}
+
+function findMatchingReceiptForTx(
+  tx: TenantTransactionDto,
+  officialReceipts?: OfficialReceiptDto[]
+): OfficialReceiptDto | undefined {
+  if (!officialReceipts || officialReceipts.length === 0) return undefined;
+  const ref = (tx.refNo ?? '').trim().toUpperCase();
+  return officialReceipts.find((r) => {
+    if (r.id === tx.id) return true;
+    if (ref.length > 0 && (r.officialReceiptNumber ?? '').trim().toUpperCase() === ref) return true;
+    return false;
+  });
+}
+
+interface DynamicUacsLookup {
+  activeNgAccounts: ReadonlyArray<{ title: string; code: string }>;
+  resolveCode: (feeCode?: string | null, description?: string | null) => string;
+  isTaxCode: (code: string) => boolean;
+}
+
+function buildDynamicUacsLookup(
+  uacsAccounts?: UacsAccountDto[],
+  fees?: Fee[]
+): DynamicUacsLookup {
+  if (!uacsAccounts || uacsAccounts.length === 0) {
+    return {
+      activeNgAccounts: OFFICIAL_UACS_NG_ACCOUNTS,
+      resolveCode: (feeCode, description) => resolveSoaUacsAccountCode(feeCode, description),
+      isTaxCode: (code) => code === '2-02-01-050',
+    };
+  }
+
+  const byId = new Map<string, UacsAccountDto>();
+  const byCodeOrAlias = new Map<string, UacsAccountDto>();
+  const byDigits = new Map<string, UacsAccountDto>();
+
+  for (const acc of uacsAccounts) {
+    if (!acc || !acc.code) continue;
+    byId.set(acc.id, acc);
+  }
+
+  const registerKey = (rawKey: string | null | undefined, acc: UacsAccountDto, overwrite: boolean) => {
+    if (!rawKey) return;
+    const key = rawKey.trim().toUpperCase();
+    if (key.length === 0) return;
+    if (overwrite || !byCodeOrAlias.has(key)) {
+      byCodeOrAlias.set(key, acc);
+    }
+    const digits = key.replace(/\D/g, '');
+    if (digits.length === 8 && (overwrite || !byDigits.has(digits))) {
+      byDigits.set(digits, acc);
+    }
+  };
+
+  for (const acc of uacsAccounts) {
+    if (!acc || !acc.code) continue;
+    registerKey(acc.code, acc, true);
+    registerKey(acc.soaDisplayCode, acc, false);
+    if (acc.legacyAliasCodes) {
+      for (const alias of acc.legacyAliasCodes.split(',')) {
+        registerKey(alias, acc, false);
+      }
+    }
+  }
+
+  const resolveEffective = (account: UacsAccountDto): UacsAccountDto => {
+    let current = account;
+    const visited = new Set<string>([current.id]);
+    while (current.mappedToUacsAccountId) {
+      const nextId = current.mappedToUacsAccountId;
+      if (visited.has(nextId)) break;
+      visited.add(nextId);
+      const next = byId.get(nextId);
+      if (next === undefined) break;
+      current = next;
+    }
+    return current;
+  };
+
+  const findByCode = (rawCode?: string | null): UacsAccountDto | undefined => {
+    if (!rawCode) return undefined;
+    const key = rawCode.trim().toUpperCase();
+    if (key.length === 0) return undefined;
+    const exact = byCodeOrAlias.get(key);
+    if (exact !== undefined) return resolveEffective(exact);
+    const digits = key.replace(/\D/g, '');
+    if (digits.length === 8) {
+      const matched = byDigits.get(digits);
+      if (matched !== undefined) return resolveEffective(matched);
+    }
+    return undefined;
+  };
+
+  const byFeeCode = new Map<string, UacsAccountDto>();
+  const byFeeName = new Map<string, UacsAccountDto>();
+  if (fees && fees.length > 0) {
+    for (const f of fees) {
+      let linked: UacsAccountDto | undefined;
+      if (f.uacsAccountId) {
+        linked = byId.get(f.uacsAccountId);
+      }
+      if (linked === undefined && f.uacsAccountCode) {
+        linked = findByCode(f.uacsAccountCode);
+      }
+      if (linked === undefined) continue;
+      const effective = resolveEffective(linked);
+      if (f.code) byFeeCode.set(f.code.trim().toUpperCase(), effective);
+      if (f.name) byFeeName.set(f.name.trim().toLowerCase(), effective);
+    }
+  }
+
+  const activeNg = uacsAccounts
+    .filter((a) => a.isActive && !a.isTax && !a.mappedToUacsAccountId)
+    .slice()
+    .sort((a, b) => (a.displayOrder - b.displayOrder) || a.code.localeCompare(b.code))
+    .map((a) => ({ title: a.title, code: a.code }));
+
+  return {
+    activeNgAccounts: activeNg.length > 0 ? activeNg : OFFICIAL_UACS_NG_ACCOUNTS,
+    resolveCode: (feeCode, description) => {
+      const byCode = findByCode(feeCode);
+      if (byCode !== undefined) return byCode.code;
+
+      if (feeCode) {
+        const feeMatch = byFeeCode.get(feeCode.trim().toUpperCase());
+        if (feeMatch !== undefined) return feeMatch.code;
+      }
+      if (description) {
+        const nameMatch = byFeeName.get(description.trim().toLowerCase());
+        if (nameMatch !== undefined) return nameMatch.code;
+      }
+
+      const fallbackCode = resolveSoaUacsAccountCode(feeCode, description);
+      const remappedFallback = findByCode(fallbackCode);
+      return remappedFallback !== undefined ? remappedFallback.code : fallbackCode;
+    },
+    isTaxCode: (code) => {
+      if (code === '2-02-01-050') return true;
+      const matched = findByCode(code);
+      return matched !== undefined && matched.isTax;
+    },
+  };
+}
+
+export function classifyUacsBreakdown(
+  tx: TenantTransactionDto,
+  matchedReceipt?: OfficialReceiptDto,
+  uacsAccounts?: UacsAccountDto[],
+  fees?: Fee[]
+): UacsBreakdown {
+  const lookup = buildDynamicUacsLookup(uacsAccounts, fees);
   const total = tx.amount ?? 0;
-  const sType = (tx.serviceType ?? '').toLowerCase();
+  const amountByUacsCode: Record<string, number> = {};
 
   let dst = 0;
   let lic = 0;
+  let reg = 0;
+  let clr = 0;
   let sur = 0;
   let pmt = 0;
   let exm = 0;
@@ -437,63 +752,128 @@ export function classifyUacsBreakdown(tx: TenantTransactionDto): UacsBreakdown {
   let apf = 0;
   let srf = 0;
   let suf = 0;
+  let sem = 0;
+  let nonOp = 0;
+  let misc = 0;
   let oth = 0;
-  let btrCode = '4-02-01-990';
 
-  if (sType.includes('stamp') || sType.includes('dst')) {
-    if (total <= 60) {
-      dst = total;
-      btrCode = '4-02-01-060';
-    } else {
-      dst = 30;
-      const rem = total - 30;
-      if (sType.includes('license') || sType.includes('rsl')) {
-        lic = rem;
-        btrCode = '4-02-01-060';
-      } else if (sType.includes('permit') || sType.includes('cp')) {
-        pmt = rem;
-        btrCode = '4-02-01-010';
-      } else if (sType.includes('cert') || sType.includes('exam') || sType.includes('clearance')) {
-        exm = rem;
-        btrCode = '4-02-01-040';
-      } else {
-        pmt = rem;
-        btrCode = '4-02-01-010';
-      }
+  const receiptItems = (matchedReceipt?.lineItems ?? []).filter((li) => li.amount > 0);
+  const isGenericOnly =
+    receiptItems.length === 1 &&
+    (receiptItems[0]?.feeCode ?? '').trim().toUpperCase() === 'PAYMENT' &&
+    (receiptItems[0]?.description ?? '').trim().toLowerCase().startsWith('payment for op');
+
+  const recordAmount = (code: string, amt: number) => {
+    if (amt <= 0) return;
+    amountByUacsCode[code] = (amountByUacsCode[code] ?? 0) + amt;
+    if (lookup.isTaxCode(code)) {
+      dst += amt;
+      return;
     }
-  } else if (sType.includes('surcharge') || sType.includes('penalty') || sType.includes('fine')) {
-    sur = total;
-    btrCode = '4-02-01-140';
-  } else if (sType.includes('inspection')) {
-    ins = total;
-    btrCode = '4-02-02-100';
-  } else if (sType.includes('supervision') || sType.includes('srf') || sType.includes('regulation')) {
-    srf = total;
-    btrCode = '4-02-01-070';
-  } else if (sType.includes('spectrum') || sType.includes('suf')) {
-    suf = total;
-    btrCode = '4-02-01-080';
-  } else if (sType.includes('exam') || sType.includes('roce') || sType.includes('clearance') || sType.includes('cert')) {
-    exm = total;
-    btrCode = '4-02-01-040';
-  } else if (sType.includes('registration') || sType.includes('cor')) {
-    lic = total;
-    btrCode = '4-02-01-020';
-  } else if (sType.includes('license') || sType.includes('rsl') || sType.includes('station')) {
-    lic = total;
-    btrCode = '4-02-01-060';
-  } else if (sType.includes('application') || sType.includes('filing') || sType.includes('processing')) {
-    apf = total;
-    btrCode = '4-02-01-130';
-  } else if (sType.includes('permit') || sType.includes('possess') || sType.includes('purchase') || sType.includes('dealer') || sType.includes('accredit')) {
-    pmt = total;
-    btrCode = '4-02-01-010';
-  } else {
-    oth = total;
-    btrCode = '4-02-01-990';
+    switch (code) {
+      case '2-02-01-050':
+        dst += amt;
+        break;
+      case '4-02-01-010':
+        pmt += amt;
+        break;
+      case '4-02-01-020':
+        reg += amt;
+        break;
+      case '4-02-01-030':
+        exm += amt;
+        break;
+      case '4-02-01-040':
+        clr += amt;
+        break;
+      case '4-02-01-060':
+        lic += amt;
+        break;
+      case '4-02-01-070':
+        srf += amt;
+        break;
+      case '4-02-01-080':
+        suf += amt;
+        break;
+      case '4-02-01-100':
+        ins += amt;
+        break;
+      case '4-02-01-130':
+        apf += amt;
+        break;
+      case '4-02-01-140':
+        sur += amt;
+        break;
+      case '4-02-02-040':
+        sem += amt;
+        break;
+      case '4-06-01-010':
+        nonOp += amt;
+        break;
+      case '4-06-09-990':
+        misc += amt;
+        break;
+      default:
+        oth += amt;
+        break;
+    }
+  };
+
+  let hasExplicitLineItems = false;
+
+  if (receiptItems.length > 0 && !isGenericOnly) {
+    hasExplicitLineItems = true;
+    for (const li of receiptItems) {
+      const code = lookup.resolveCode(li.feeCode, li.description);
+      recordAmount(code, li.amount);
+    }
+  } else if (total > 0) {
+    const sType = (tx.serviceType ?? '').toLowerCase();
+    const isExam = sType.includes('exam') || sType.includes('roce') || sType.includes('1-01');
+    const estDst = !isExam && total >= 60 ? 30 : (sType.includes('stamp') || sType.includes('dst') ? Math.min(total, 30) : 0);
+    const net = Math.max(0, total - estDst);
+    if (estDst > 0) recordAmount(lookup.resolveCode('DST', 'Documentary Stamp Tax'), estDst);
+    if (net > 0) {
+      const code = lookup.resolveCode(null, tx.serviceType);
+      recordAmount(code, net);
+    }
   }
 
-  return { dst, lic, sur, pmt, exm, ins, apf, srf, suf, oth, total, btrCode };
+  let primaryCode = '4-02-01-990';
+  let maxNonDst = -1;
+  for (const [code, amt] of Object.entries(amountByUacsCode)) {
+    if (lookup.isTaxCode(code)) continue;
+    if (amt > maxNonDst) {
+      maxNonDst = amt;
+      primaryCode = code;
+    }
+  }
+
+  const effectiveTotal = hasExplicitLineItems
+    ? Object.values(amountByUacsCode).reduce((sum, v) => sum + v, 0)
+    : total;
+
+  return {
+    dst,
+    lic,
+    reg,
+    clr,
+    sur,
+    pmt,
+    exm,
+    ins,
+    apf,
+    srf,
+    suf,
+    sem,
+    nonOp,
+    misc,
+    oth,
+    total: effectiveTotal,
+    btrCode: primaryCode,
+    hasExplicitLineItems,
+    amountByUacsCode,
+  };
 }
 
 export type MisActionKind = 'NEW' | 'REN' | 'MOD' | 'DUP';
@@ -1068,7 +1448,8 @@ export function generateStatutoryCsv(
         let sumTaxes = 0;
         let sumFees = 0;
         for (const tx of paidTransactions) {
-          const b = classifyUacsBreakdown(tx);
+          const matchedOr = findMatchingReceiptForTx(tx, dateRange?.officialReceipts);
+          const b = classifyUacsBreakdown(tx, matchedOr, dateRange?.uacsAccounts, dateRange?.fees);
           const taxes = b.dst;
           const fees = Math.max(0, b.total - taxes);
           sumOr += b.total;
@@ -1080,13 +1461,15 @@ export function generateStatutoryCsv(
         break;
       }
 
-      content += 'Date,Official Receipt No,Payor Name,4-02-01-060 Doc Stamps,4-02-01-020 Licensing Fees,4-02-01-140 Surcharges,4-02-01-010 Permit Fees,4-02-01-040 Exam Fees,4-02-02-030 Inspection Fees,4-02-01-100 Application Fees,4-02-01-130 Supervision Fees,4-02-01-990 Spectrum Users Fees,Other Service Income,Total Amount\n';
+      content += 'Date,Official Receipt No,Payor Name,2-02-01-050 Doc Stamps (SOA 4-01-04-010),4-02-01-060 Licensing Fees,4-02-01-020 Registration Fees,4-02-01-140 Surcharges,4-02-01-010 Permit Fees,4-02-01-030 Exam Fees,4-02-01-040 Clearance/Cert Fees,4-02-01-100 Inspection Fees,4-02-01-130 Filing/Application Fees,4-02-01-070 Supervision Fees,4-02-01-080 Spectrum Users Fees,4-02-01-990 Other Service Income,Total Amount\n';
 
       let sumDst = 0;
       let sumLic = 0;
+      let sumReg = 0;
       let sumSur = 0;
       let sumPmt = 0;
       let sumExm = 0;
+      let sumClr = 0;
       let sumIns = 0;
       let sumApf = 0;
       let sumSrf = 0;
@@ -1098,24 +1481,28 @@ export function generateStatutoryCsv(
         const d = q((tx.date ?? '').slice(0, 10));
         const orNo = q(tx.refNo ?? '');
         const payor = q(tx.applicantName ?? '');
-        const b = classifyUacsBreakdown(tx);
+        const matchedOr = findMatchingReceiptForTx(tx, dateRange?.officialReceipts);
+        const b = classifyUacsBreakdown(tx, matchedOr, dateRange?.uacsAccounts, dateRange?.fees);
+        const otherTotal = b.oth + b.sem + b.nonOp + b.misc;
 
         sumDst += b.dst;
         sumLic += b.lic;
+        sumReg += b.reg;
         sumSur += b.sur;
         sumPmt += b.pmt;
         sumExm += b.exm;
+        sumClr += b.clr;
         sumIns += b.ins;
         sumApf += b.apf;
         sumSrf += b.srf;
         sumSuf += b.suf;
-        sumOth += b.oth;
+        sumOth += otherTotal;
         sumTotal += b.total;
 
-        content += `${d},${orNo},${payor},${b.dst},${b.lic},${b.sur},${b.pmt},${b.exm},${b.ins},${b.apf},${b.srf},${b.suf},${b.oth},${b.total}\n`;
+        content += `${d},${orNo},${payor},${b.dst.toFixed(2)},${b.lic.toFixed(2)},${b.reg.toFixed(2)},${b.sur.toFixed(2)},${b.pmt.toFixed(2)},${b.exm.toFixed(2)},${b.clr.toFixed(2)},${b.ins.toFixed(2)},${b.apf.toFixed(2)},${b.srf.toFixed(2)},${b.suf.toFixed(2)},${otherTotal.toFixed(2)},${b.total.toFixed(2)}\n`;
       }
 
-      content += `"TOTAL","","",${sumDst},${sumLic},${sumSur},${sumPmt},${sumExm},${sumIns},${sumApf},${sumSrf},${sumSuf},${sumOth},${sumTotal}\n`;
+      content += `"TOTAL","","",${sumDst.toFixed(2)},${sumLic.toFixed(2)},${sumReg.toFixed(2)},${sumSur.toFixed(2)},${sumPmt.toFixed(2)},${sumExm.toFixed(2)},${sumClr.toFixed(2)},${sumIns.toFixed(2)},${sumApf.toFixed(2)},${sumSrf.toFixed(2)},${sumSuf.toFixed(2)},${sumOth.toFixed(2)},${sumTotal.toFixed(2)}\n`;
       break;
     }
 
@@ -1146,7 +1533,11 @@ export function generateStatutoryCsv(
         const fromRef = refs.length > 0 ? refs[0] : 'N/A';
         const toRef = refs.length > 0 ? refs[refs.length - 1] : 'N/A';
         const certCount = dayTx.length;
-        const dstAmount = certCount * 30.0;
+        const dstAmount = dayTx.reduce((sum, t) => {
+          const matchedOr = findMatchingReceiptForTx(t, dateRange?.officialReceipts);
+          const b = classifyUacsBreakdown(t, matchedOr, dateRange?.uacsAccounts, dateRange?.fees);
+          return sum + (b.hasExplicitLineItems ? b.dst : (b.dst > 0 ? b.dst : ((t.amount ?? 0) >= 30 ? 30 : 0)));
+        }, 0);
         grandTotalCerts += certCount;
         grandTotalDst += dstAmount;
 
@@ -1172,52 +1563,71 @@ export function generateStatutoryCsv(
       content += `For the Month of: ${q(period)}\n\n`;
       content += 'ACCOUNT TITLE / DESCRIPTION,ACCOUNT CODE,THIS MONTH INCOME COLLECTED,THIS MONTH DST COLLECTED,REMITTED DST TO BIR,INCOME DEPOSITED WITH BTR,YTD INCOME COLLECTED,YTD DEPOSITED WITH BTR,UNDEPOSITED COLLECTION\n';
 
-      const accounts = [
-        { title: 'Permit Fees', code: '4-02-01-010' },
-        { title: 'Registration Fees', code: '4-02-01-020' },
-        { title: 'Clearance and Certification Fees', code: '4-02-01-040' },
-        { title: 'Licensing Fees', code: '4-02-01-060' },
-        { title: 'Supervision & Regulation Enforcement Fees', code: '4-02-01-070' },
-        { title: 'Spectrum Usage Fees', code: '4-02-01-080' },
-        { title: 'Inspection Fees', code: '4-02-02-100' },
-        { title: 'Processing Fees', code: '4-02-01-130' },
-        { title: 'Fines and Penalties - Service Income', code: '4-02-01-140' },
-        { title: 'Other Service Income', code: '4-02-01-990' },
-        ...(isNtcSheet
-          ? [
-              { title: 'Other Non-Operating Income', code: '4-06-01-010' },
-              { title: 'Miscellaneous Income', code: '4-06-09-990' },
-            ]
-          : []),
-      ];
+      const uacsLookup = buildDynamicUacsLookup(dateRange?.uacsAccounts, dateRange?.fees);
+      const accounts = uacsLookup.activeNgAccounts;
+      const fallbackCode = accounts.some((a) => a.code === '4-02-01-990')
+        ? '4-02-01-990'
+        : (accounts[accounts.length - 1]?.code ?? '4-02-01-990');
+      const metricsByCode = new Map<
+        string,
+        { income: number; dst: number; remittedDst: number; deposited: number; undeposited: number }
+      >();
+      for (const acc of accounts) {
+        metricsByCode.set(acc.code, { income: 0, dst: 0, remittedDst: 0, deposited: 0, undeposited: 0 });
+      }
+
+      for (const tx of paidTransactions) {
+        const matchedOr = findMatchingReceiptForTx(tx, dateRange?.officialReceipts);
+        const b = classifyUacsBreakdown(tx, matchedOr, dateRange?.uacsAccounts, dateRange?.fees);
+        const isUndeposited =
+          matchedOr !== undefined &&
+          matchedOr.status === 'Issued' &&
+          (matchedOr.depositId === null || matchedOr.depositId === undefined);
+
+        const byCode = b.amountByUacsCode ?? {};
+        for (const [code, amt] of Object.entries(byCode)) {
+          if (uacsLookup.isTaxCode(code) || amt <= 0) continue;
+          const bucket = metricsByCode.get(code) ?? metricsByCode.get(fallbackCode);
+          if (bucket === undefined) continue;
+          bucket.income += amt;
+          if (isUndeposited) {
+            bucket.undeposited += amt;
+          } else {
+            bucket.deposited += amt;
+          }
+        }
+
+        if (b.dst > 0) {
+          const dstBucket = metricsByCode.get(b.btrCode) ?? metricsByCode.get(fallbackCode);
+          if (dstBucket !== undefined) {
+            dstBucket.dst += b.dst;
+            if (isUndeposited) {
+              dstBucket.undeposited += b.dst;
+            } else {
+              dstBucket.remittedDst += b.dst;
+            }
+          }
+        }
+      }
 
       let sumMonthCollected = 0;
       let sumDst = 0;
+      let sumRemittedDst = 0;
       let sumDeposited = 0;
       let sumUndeposited = 0;
 
       for (const acc of accounts) {
-        const matchingTx = paidTransactions.filter((tx) => classifyUacsBreakdown(tx).btrCode === acc.code);
-        const thisMonthCollected = matchingTx.reduce((sum, t) => sum + (t.amount ?? 0), 0);
-        const dstCollected = matchingTx.reduce((sum, t) => {
-          const amt = t.amount ?? 0;
-          return sum + (amt >= 30 ? 30 : 0);
-        }, 0);
-        const remittedDst = dstCollected;
-        const depositedBtr = Math.max(0, thisMonthCollected - remittedDst);
-        const ytdCollected = thisMonthCollected;
-        const ytdDeposited = depositedBtr;
-        const undeposited = Math.max(0, thisMonthCollected - remittedDst - depositedBtr);
+        const m = metricsByCode.get(acc.code) ?? { income: 0, dst: 0, remittedDst: 0, deposited: 0, undeposited: 0 };
+        sumMonthCollected += m.income;
+        sumDst += m.dst;
+        sumRemittedDst += m.remittedDst;
+        sumDeposited += m.deposited;
+        sumUndeposited += m.undeposited;
 
-        sumMonthCollected += thisMonthCollected;
-        sumDst += dstCollected;
-        sumDeposited += depositedBtr;
-        sumUndeposited += undeposited;
-
-        content += `${q(acc.title)},${q(acc.code)},${thisMonthCollected.toFixed(2)},${dstCollected.toFixed(2)},${remittedDst.toFixed(2)},${depositedBtr.toFixed(2)},${ytdCollected.toFixed(2)},${ytdDeposited.toFixed(2)},${undeposited.toFixed(2)}\n`;
+        content += `${q(acc.title)},${q(acc.code)},${m.income.toFixed(2)},${m.dst.toFixed(2)},${m.remittedDst.toFixed(2)},${m.deposited.toFixed(2)},${m.income.toFixed(2)},${m.deposited.toFixed(2)},${m.undeposited.toFixed(2)}\n`;
       }
 
-      content += `"TOTAL","",${sumMonthCollected.toFixed(2)},${sumDst.toFixed(2)},${sumDst.toFixed(2)},${sumDeposited.toFixed(2)},${sumMonthCollected.toFixed(2)},${sumDeposited.toFixed(2)},${sumUndeposited.toFixed(2)}\n`;
+      content += `"TOTAL","",${sumMonthCollected.toFixed(2)},${sumDst.toFixed(2)},${sumRemittedDst.toFixed(2)},${sumDeposited.toFixed(2)},${sumMonthCollected.toFixed(2)},${sumDeposited.toFixed(2)},${sumUndeposited.toFixed(2)}\n`;
       break;
     }
 

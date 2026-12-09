@@ -56,6 +56,7 @@ public class ApplicationDbContext : DbContext, IUnitOfWork
     public DbSet<SystemAnnouncement> SystemAnnouncements => Set<SystemAnnouncement>();
 
     public DbSet<Fee> Fees => Set<Fee>();
+    public DbSet<UacsAccount> UacsAccounts => Set<UacsAccount>();
     public DbSet<SystemConfig> SystemConfigs => Set<SystemConfig>();
     public DbSet<NotificationTemplate> NotificationTemplates => Set<NotificationTemplate>();
     public DbSet<SystemErrorLog> SystemErrorLogs => Set<SystemErrorLog>();
@@ -594,6 +595,28 @@ public class ApplicationDbContext : DbContext, IUnitOfWork
                   .OnDelete(DeleteBehavior.Cascade);
         });
 
+        // UacsAccount entity configuration
+        modelBuilder.Entity<UacsAccount>(entity =>
+        {
+            entity.HasIndex(e => e.Code).IsUnique();
+            entity.Property(e => e.Code).IsRequired().HasMaxLength(30);
+            entity.Property(e => e.Title).IsRequired().HasMaxLength(200);
+            entity.Property(e => e.Description).HasMaxLength(500);
+            entity.Property(e => e.LegalBasis).HasMaxLength(200);
+            entity.Property(e => e.FundClusterLabel).IsRequired().HasMaxLength(150);
+            entity.Property(e => e.NgcdsBucket).IsRequired().HasMaxLength(30);
+            entity.Property(e => e.DailyReportColumn).IsRequired().HasMaxLength(30);
+            entity.Property(e => e.SoaDisplayCode).HasMaxLength(30);
+            entity.Property(e => e.LegacyAliasCodes).HasMaxLength(500);
+            entity.Property(e => e.DisplayOrder).HasDefaultValue(100);
+            entity.Property(e => e.IsActive).HasDefaultValue(true);
+
+            entity.HasOne(e => e.MappedToUacsAccount)
+                .WithMany(e => e.SupersededAccounts)
+                .HasForeignKey(e => e.MappedToUacsAccountId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
         // Fee entity configuration
         modelBuilder.Entity<Fee>(entity =>
         {
@@ -601,6 +624,11 @@ public class ApplicationDbContext : DbContext, IUnitOfWork
             entity.Property(e => e.Code).IsRequired().HasMaxLength(50);
             entity.Property(e => e.Name).IsRequired().HasMaxLength(500);
             entity.Property(e => e.Description).HasMaxLength(500);
+
+            entity.HasOne(e => e.UacsAccount)
+                .WithMany(u => u.Fees)
+                .HasForeignKey(e => e.UacsAccountId)
+                .OnDelete(DeleteBehavior.SetNull);
         });
 
         // ServiceFee entity configuration

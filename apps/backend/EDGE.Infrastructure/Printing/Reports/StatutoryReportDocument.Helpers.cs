@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using EDGE.Application.Applications.Dtos;
+using EDGE.Application.Reports.Helpers;
 using EDGE.Application.Tenants.DTOs;
 using EDGE.Domain.Entities;
 using EDGE.Domain.Enums;
@@ -151,100 +152,72 @@ public partial class StatutoryReportDocument
         decimal SupervisionFees,
         decimal SpectrumSuf,
         decimal ExamFees,
+        decimal InspectionFees,
+        decimal ProcessingFilingFees,
         decimal FinesPenalties,
+        decimal SeminarFees,
+        decimal NonOperatingIncome,
+        decimal MiscellaneousIncome,
         decimal Dst,
-        decimal OtherIncome);
+        decimal OtherIncome,
+        bool HasExplicitLineItems = false);
 
-    private static UacsBreakdown ClassifyLineItemUacs(string? feeCode, string? description, decimal amount)
+    private UacsClassificationResult ClassifyTransactionDetailed(TenantTransactionDto tx, OfficialReceipt? matchedOr = null)
     {
-        if (amount <= 0m) return new UacsBreakdown(0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
-        string code = (feeCode ?? string.Empty).Trim().ToUpperInvariant();
-        string desc = (description ?? string.Empty).Trim().ToLowerInvariant();
+        matchedOr ??= FindMatchingReceipt(tx);
+        return SoaUacsAccountMapper.ClassifyReceiptOrFallback(matchedOr, tx.Amount, tx.ServiceType, _model.UacsCatalog);
+    }
 
-        if (code == "DST" || desc.Contains("documentary stamp") || desc.Contains("dst"))
-            return new UacsBreakdown(0, 0, 0, 0, 0, 0, 0, 0, amount, 0);
-        if (code.Contains("SUR") || code.Contains("PEN") || desc.Contains("surcharg") || desc.Contains("fine") || desc.Contains("penalt"))
-            return new UacsBreakdown(0, 0, 0, 0, 0, 0, 0, amount, 0, 0);
-        if (code == "SUF" || desc.Contains("spectrum") || desc.Contains("suf"))
-            return new UacsBreakdown(0, 0, 0, 0, 0, amount, 0, 0, 0, 0);
-        if (code == "SRF" || desc.Contains("supervis") || desc.Contains("srf") || desc.Contains("regulation"))
-            return new UacsBreakdown(0, 0, 0, 0, amount, 0, 0, 0, 0, 0);
-        if (code.Contains("EXM") || code.Contains("EXAM") || desc.Contains("exam") || desc.Contains("roce"))
-            return new UacsBreakdown(0, 0, 0, 0, 0, 0, amount, 0, 0, 0);
-        if (code.Contains("CLR") || code.Contains("CERT") || code == "DUP" || desc.Contains("clear") || desc.Contains("certif") || desc.Contains("duplicate"))
-            return new UacsBreakdown(0, 0, 0, amount, 0, 0, 0, 0, 0, 0);
-        if (code.Contains("REG") || desc.Contains("regist"))
-            return new UacsBreakdown(0, 0, amount, 0, 0, 0, 0, 0, 0, 0);
-        if (code.Contains("PER") || code == "CP" || desc.Contains("permit") || desc.Contains("purchase") || desc.Contains("possess") || desc.Contains("construct"))
-            return new UacsBreakdown(amount, 0, 0, 0, 0, 0, 0, 0, 0, 0);
-        if (code.Contains("LIC") || code.Contains("RSL") || code.Contains("ROC") || desc.Contains("license") || desc.Contains("station") || desc.Contains("operator"))
-            return new UacsBreakdown(0, amount, 0, 0, 0, 0, 0, 0, 0, 0);
+    private Dictionary<string, (decimal Collected, decimal Deposited)> ComputeCollectedAndDepositedByUacsCode(
+        IReadOnlyList<TenantTransactionDto> paidTx)
+    {
+        var totals = new Dictionary<string, (decimal Collected, decimal Deposited)>(StringComparer.OrdinalIgnoreCase);
 
-        return new UacsBreakdown(0, 0, 0, 0, 0, 0, 0, 0, 0, amount);
+        foreach (var tx in paidTx)
+        {
+            var matchedOr = FindMatchingReceipt(tx);
+            bool isUndeposited = matchedOr != null && matchedOr.Status == ReceiptStatus.Issued && matchedOr.DepositId == null;
+            var detail = ClassifyTransactionDetailed(tx, matchedOr);
+
+            foreach (var kvp in detail.AmountByUacsCode)
+            {
+                if (kvp.Value <= 0m) continue;
+                totals.TryGetValue(kvp.Key, out var existing);
+                totals[kvp.Key] = (
+                    Collected: existing.Collected + kvp.Value,
+                    Deposited: existing.Deposited + (isUndeposited ? 0m : kvp.Value));
+            }
+        }
+
+        return totals;
     }
 
     private UacsBreakdown ClassifyTransactionUacs(TenantTransactionDto tx, OfficialReceipt? matchedOr = null)
     {
-        matchedOr ??= FindMatchingReceipt(tx);
-        if (matchedOr != null && matchedOr.LineItems != null && matchedOr.LineItems.Count > 0)
-        {
-            decimal permit = 0, license = 0, reg = 0, clear = 0, sup = 0, suf = 0, exam = 0, fines = 0, dst = 0, other = 0;
-            foreach (var li in matchedOr.LineItems)
-            {
-                var b = ClassifyLineItemUacs(li.FeeCode, li.Description, li.Amount);
-                permit += b.PermitFees;
-                license += b.LicenseFees;
-                reg += b.RegistrationFees;
-                clear += b.ClearanceFees;
-                sup += b.SupervisionFees;
-                suf += b.SpectrumSuf;
-                exam += b.ExamFees;
-                fines += b.FinesPenalties;
-                dst += b.Dst;
-                other += b.OtherIncome;
-            }
-            return new UacsBreakdown(permit, license, reg, clear, sup, suf, exam, fines, dst, other);
-        }
-
-        decimal amt = tx.Amount;
-        if (amt <= 0m)
-        {
-            return new UacsBreakdown(0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
-        }
-
-        string s = (tx.ServiceType ?? string.Empty).ToLowerInvariant();
-        bool isExam = s.Contains("exam") || s.Contains("roce") || s.Contains("1-01");
-        decimal estDst = !isExam && amt >= 60m ? 30m : 0m;
-        decimal net = Math.Max(0m, amt - estDst);
-
-        if (isExam)
-            return new UacsBreakdown(0, 0, 0, 0, 0, 0, net, 0, estDst, 0);
-        if (s.Contains("fine") || s.Contains("penalt") || s.Contains("surcharg"))
-            return new UacsBreakdown(0, 0, 0, 0, 0, 0, 0, net, estDst, 0);
-        if (s.Contains("suf") || s.Contains("spectrum"))
-            return new UacsBreakdown(0, 0, 0, 0, 0, net, 0, 0, estDst, 0);
-        if (s.Contains("supervis") || s.Contains("srf") || s.Contains("authoriz"))
-            return new UacsBreakdown(0, 0, 0, 0, net, 0, 0, 0, estDst, 0);
-        if (s.Contains("clear") || s.Contains("certif") || s.Contains("duplicate") || s.Contains("authent"))
-            return new UacsBreakdown(0, 0, 0, net, 0, 0, 0, 0, estDst, 0);
-        if (s.Contains("regist") || s.Contains("1-19") || s.Contains("cor") || s.Contains("vas") || s.Contains("cpe") || s.Contains("dealer") || s.Contains("accredit"))
-            return new UacsBreakdown(0, 0, net, 0, 0, 0, 0, 0, estDst, 0);
-        if (s.Contains("purchase") || s.Contains("possess") || s.Contains("construct") || s.Contains("1-09") || s.Contains("1-11") || s.Contains("permit") || s.Contains("temp"))
-            return new UacsBreakdown(net, 0, 0, 0, 0, 0, 0, 0, estDst, 0);
-        if (s.Contains("rsl") || s.Contains("station") || s.Contains("roc") || s.Contains("operator") || s.Contains("amateur") || s.Contains("coastal") || s.Contains("ship") || s.Contains("aircraft") || s.Contains("license"))
-        {
-            decimal sufPortion = (s.Contains("station") || s.Contains("rsl") || s.Contains("coastal") || s.Contains("fixed") || s.Contains("mobile"))
-                ? Math.Round(net * 0.25m, 2)
-                : 0m;
-            return new UacsBreakdown(0, net - sufPortion, 0, 0, 0, sufPortion, 0, 0, estDst, 0);
-        }
-
-        return new UacsBreakdown(0, net, 0, 0, 0, 0, 0, 0, estDst, 0);
+        var r = ClassifyTransactionDetailed(tx, matchedOr);
+        return new UacsBreakdown(
+            PermitFees: r.PermitFees,
+            LicenseFees: r.LicenseFees,
+            RegistrationFees: r.RegistrationFees,
+            ClearanceFees: r.ClearanceFees,
+            SupervisionFees: r.SupervisionFees,
+            SpectrumSuf: r.SpectrumSuf,
+            ExamFees: r.ExamFees,
+            InspectionFees: r.InspectionFees,
+            ProcessingFilingFees: r.ProcessingFilingFees,
+            FinesPenalties: r.FinesPenalties,
+            SeminarFees: r.SeminarFees,
+            NonOperatingIncome: r.NonOperatingIncome,
+            MiscellaneousIncome: r.MiscellaneousIncome,
+            Dst: r.Dst,
+            OtherIncome: r.OtherIncome,
+            HasExplicitLineItems: r.HasExplicitLineItems);
     }
 
     private UacsBreakdown ComputeUacsTotals(IReadOnlyList<TenantTransactionDto> paidTx)
     {
-        decimal permit = 0, license = 0, reg = 0, clear = 0, sup = 0, suf = 0, exam = 0, fines = 0, dst = 0, other = 0;
+        decimal permit = 0, license = 0, reg = 0, clear = 0, sup = 0, suf = 0, exam = 0;
+        decimal insp = 0, proc = 0, fines = 0, sem = 0, nonOp = 0, misc = 0, dst = 0, other = 0;
         foreach (var tx in paidTx)
         {
             var b = ClassifyTransactionUacs(tx);
@@ -255,16 +228,22 @@ public partial class StatutoryReportDocument
             sup += b.SupervisionFees;
             suf += b.SpectrumSuf;
             exam += b.ExamFees;
+            insp += b.InspectionFees;
+            proc += b.ProcessingFilingFees;
             fines += b.FinesPenalties;
+            sem += b.SeminarFees;
+            nonOp += b.NonOperatingIncome;
+            misc += b.MiscellaneousIncome;
             dst += b.Dst;
             other += b.OtherIncome;
         }
-        return new UacsBreakdown(permit, license, reg, clear, sup, suf, exam, fines, dst, other);
+        return new UacsBreakdown(permit, license, reg, clear, sup, suf, exam, insp, proc, fines, sem, nonOp, misc, dst, other);
     }
 
     private UacsBreakdown ComputeDepositedUacsTotals(IReadOnlyList<TenantTransactionDto> paidTx)
     {
-        decimal permit = 0, license = 0, reg = 0, clear = 0, sup = 0, suf = 0, exam = 0, fines = 0, dst = 0, other = 0;
+        decimal permit = 0, license = 0, reg = 0, clear = 0, sup = 0, suf = 0, exam = 0;
+        decimal insp = 0, proc = 0, fines = 0, sem = 0, nonOp = 0, misc = 0, dst = 0, other = 0;
         foreach (var tx in paidTx)
         {
             var r = FindMatchingReceipt(tx);
@@ -280,11 +259,16 @@ public partial class StatutoryReportDocument
             sup += b.SupervisionFees;
             suf += b.SpectrumSuf;
             exam += b.ExamFees;
+            insp += b.InspectionFees;
+            proc += b.ProcessingFilingFees;
             fines += b.FinesPenalties;
+            sem += b.SeminarFees;
+            nonOp += b.NonOperatingIncome;
+            misc += b.MiscellaneousIncome;
             dst += b.Dst;
             other += b.OtherIncome;
         }
-        return new UacsBreakdown(permit, license, reg, clear, sup, suf, exam, fines, dst, other);
+        return new UacsBreakdown(permit, license, reg, clear, sup, suf, exam, insp, proc, fines, sem, nonOp, misc, dst, other);
     }
 
     private static void RenderSectionTitleRow(TableDescriptor table, uint colSpan, string title)

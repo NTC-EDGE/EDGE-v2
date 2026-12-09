@@ -13,6 +13,7 @@ using EDGE.Domain.Enums;
 using EDGE.Application.Common.Interfaces;
 using EDGE.Application.Common.Models;
 using EDGE.Application.Receipts.Dtos;
+using EDGE.Application.Reports.Helpers;
 
 namespace EDGE.Application.Receipts.Commands.Receipts.IssueOfficialReceipt;
 
@@ -691,9 +692,10 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
             Remarks = combinedRemarks
         };
 
-        if (request.LineItems != null && request.LineItems.Count > 0)
+        var hasExplicitRequestItems = request.LineItems != null && request.LineItems.Any(i => i != null && i.Amount > 0m);
+        if (hasExplicitRequestItems)
         {
-            foreach (var item in request.LineItems.Where(i => i != null))
+            foreach (var item in request.LineItems!.Where(i => i != null))
             {
                 receipt.LineItems.Add(new OfficialReceiptLineItem
                 {
@@ -701,6 +703,25 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
                     OfficialReceiptId = receipt.Id,
                     FeeCode = string.IsNullOrWhiteSpace(item.FeeCode) ? "FEE" : item.FeeCode.Trim(),
                     Description = string.IsNullOrWhiteSpace(item.Description) ? "Assessment Fee" : item.Description.Trim(),
+                    Amount = item.Amount
+                });
+            }
+        }
+        else if (op?.StatementOfAccount?.LineItems != null && op.StatementOfAccount.LineItems.Any(li => li.Amount > 0m))
+        {
+            // Auto-hydrate Official Receipt line items from the linked SOA so account codes & fee particulars are preserved
+            var hydratedItems = SoaUacsAccountMapper.ScaleSoaLineItemsToAmount(
+                op.StatementOfAccount.LineItems.ToList(),
+                request.Amount);
+
+            foreach (var item in hydratedItems)
+            {
+                receipt.LineItems.Add(new OfficialReceiptLineItem
+                {
+                    Id = Guid.NewGuid(),
+                    OfficialReceiptId = receipt.Id,
+                    FeeCode = item.FeeCode,
+                    Description = item.Description,
                     Amount = item.Amount
                 });
             }

@@ -8,5 +8,7 @@ public record UpdateFeeCommand(
     string Code,
     string Name,
     string? Description,
-    bool? IsActive = null
+    bool? IsActive = null,
+    Guid? UacsAccountId = null,
+    bool UpdateUacsAccount = false
 ) : IRequest<FeeDto?>;

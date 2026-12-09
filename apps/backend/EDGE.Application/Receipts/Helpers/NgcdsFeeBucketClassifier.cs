@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text.Json.Nodes;
+using EDGE.Application.Reports.Helpers;
 using EDGE.Domain.Entities;
 
 namespace EDGE.Application.Receipts.Helpers;
@@ -64,12 +65,22 @@ public static class NgcdsFeeBucketClassifier
                 "3402-2870-11"),
         };
 
-    public static NgcdsFeeBucket Classify(string? feeCode, string? description)
+    public static NgcdsFeeBucket Classify(
+        string? feeCode,
+        string? description,
+        UacsCatalogSnapshot? catalog = null)
     {
+        if (catalog != null && catalog.TryResolveAccount(feeCode, description, out var account) && account != null)
+        {
+            return ParseNgcdsBucket(account.NgcdsBucket, account.IsTax);
+        }
+
         var code = (feeCode ?? string.Empty).Trim().ToUpperInvariant();
+        var digits = new string(code.Where(char.IsDigit).ToArray());
         var desc = (description ?? string.Empty).Trim().ToLowerInvariant();
 
-        if (code is "DST" or "DOC_STAMP" or "DOCSTAMP"
+        if (code is "DST" or "DOC_STAMP" or "DOCSTAMP" or "DOC_STAMP_TAX"
+            || digits is "40104010" or "20201050" or "40101010"
             || desc.Contains("documentary stamp", StringComparison.Ordinal)
             || ContainsWholeWord(desc, "dst"))
         {
@@ -79,6 +90,7 @@ public static class NgcdsFeeBucketClassifier
         if (code == "SUF"
             || code.StartsWith("SUF-", StringComparison.Ordinal)
             || code.StartsWith("SUF_", StringComparison.Ordinal)
+            || digits == "40201080"
             || desc.Contains("spectrum user", StringComparison.Ordinal)
             || desc.Contains("spectrum usage", StringComparison.Ordinal)
             || ContainsWholeWord(desc, "suf"))
@@ -97,7 +109,21 @@ public static class NgcdsFeeBucketClassifier
         return NgcdsFeeBucket.OtherFees;
     }
 
-    public static Dictionary<NgcdsFeeBucket, decimal> ComputeSoaBucketTotals(IEnumerable<SoaLineItem>? lineItems)
+    private static NgcdsFeeBucket ParseNgcdsBucket(string? bucket, bool isTax)
+    {
+        if (isTax) return NgcdsFeeBucket.Dst;
+        return (bucket ?? string.Empty).Trim() switch
+        {
+            var b when b.Equals("Suf", StringComparison.OrdinalIgnoreCase) => NgcdsFeeBucket.Suf,
+            var b when b.Equals("Dst", StringComparison.OrdinalIgnoreCase) => NgcdsFeeBucket.Dst,
+            var b when b.Equals("Uplrf", StringComparison.OrdinalIgnoreCase) => NgcdsFeeBucket.Uplrf,
+            _ => NgcdsFeeBucket.OtherFees
+        };
+    }
+
+    public static Dictionary<NgcdsFeeBucket, decimal> ComputeSoaBucketTotals(
+        IEnumerable<SoaLineItem>? lineItems,
+        UacsCatalogSnapshot? catalog = null)
     {
         var totals = new Dictionary<NgcdsFeeBucket, decimal>();
         if (lineItems == null)
@@ -108,7 +134,7 @@ public static class NgcdsFeeBucketClassifier
         foreach (var item in lineItems)
         {
             if (item == null || item.Amount <= 0m) continue;
-            var bucket = Classify(item.ItemCode, item.Particular);
+            var bucket = Classify(item.ItemCode, item.Particular, catalog);
             totals.TryGetValue(bucket, out var existing);
             totals[bucket] = Math.Round(existing + item.Amount, 2, MidpointRounding.AwayFromZero);
         }
@@ -123,9 +149,10 @@ public static class NgcdsFeeBucketClassifier
     /// </summary>
     public static string? ValidateCheckPaymentSeparation(
         IEnumerable<SoaLineItem>? soaLineItems,
-        string? paymentRemarks)
+        string? paymentRemarks,
+        UacsCatalogSnapshot? catalog = null)
     {
-        var bucketTotals = ComputeSoaBucketTotals(soaLineItems);
+        var bucketTotals = ComputeSoaBucketTotals(soaLineItems, catalog);
         if (bucketTotals.Count < 2)
         {
             return null;

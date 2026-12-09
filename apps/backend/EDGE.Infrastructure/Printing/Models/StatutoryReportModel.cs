@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using EDGE.Application.Applications.Dtos;
 using EDGE.Application.Common.Interfaces;
 using EDGE.Application.Reports.DTOs;
+using EDGE.Application.Reports.Helpers;
 using EDGE.Application.Tenants.DTOs;
 using EDGE.Domain.Entities;
 
@@ -41,4 +42,5 @@ public class StatutoryReportModel
     public int FeedbackCount { get; set; }
     public double AverageCsat { get; set; } = 5.0;
     public ArtaCsmReportData? ArtaCsmData { get; set; }
+    public UacsCatalogSnapshot? UacsCatalog { get; set; }
 }

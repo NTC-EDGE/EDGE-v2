@@ -5,6 +5,8 @@ export * from './types/auth';
 export * from './services/regionService';
 export * from './services/authService';
 export * from './services/feeMasterService';
+export * from './services/uacsAccountService';
+export * from './hooks/useUacsAccounts';
 export * from './services/roleService';
 export * from './services/announcementService';
 export * from './utils/announcementHelpers';

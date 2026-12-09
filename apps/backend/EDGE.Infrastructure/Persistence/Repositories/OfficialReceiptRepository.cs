@@ -71,6 +71,8 @@ public class OfficialReceiptRepository : IOfficialReceiptRepository
             .Include(r => r.CancelledByUser)
             .Include(r => r.Deposit)
             .Include(r => r.OrderOfPayment)
+                .ThenInclude(op => op!.StatementOfAccount)
+                    .ThenInclude(s => s!.LineItems)
             .Include(r => r.Application)
             .Where(r => tenantId == Guid.Empty || r.TenantId == tenantId);
 

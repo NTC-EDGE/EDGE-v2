@@ -34,6 +34,7 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
     private readonly IStatutoryReportPdfGenerator _pdfGenerator;
     private readonly IClerkUserService? _clerkUserService;
     private readonly ITenantDataVisibilityService? _tenantDataVisibilityService;
+    private readonly IUacsAccountRepository? _uacsAccountRepository;
 
     public GenerateStatutoryReportPdfQueryHandler(
         IApplicationFullRepository applicationRepository,
@@ -49,7 +50,8 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
         IRegionalConfigurationService regionalConfigurationService,
         IStatutoryReportPdfGenerator pdfGenerator,
         IClerkUserService? clerkUserService = null,
-        ITenantDataVisibilityService? tenantDataVisibilityService = null)
+        ITenantDataVisibilityService? tenantDataVisibilityService = null,
+        IUacsAccountRepository? uacsAccountRepository = null)
     {
         _applicationRepository = applicationRepository;
         _tenantRepository = tenantRepository;
@@ -65,6 +67,7 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
         _pdfGenerator = pdfGenerator;
         _clerkUserService = clerkUserService;
         _tenantDataVisibilityService = tenantDataVisibilityService;
+        _uacsAccountRepository = uacsAccountRepository;
     }
 
     public async Task<ApiResponse<StatutoryReportPdfResult>> Handle(
@@ -843,6 +846,23 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
             }
         }
 
+        UacsCatalogSnapshot? uacsCatalog = null;
+        bool needsUacsCatalog =
+            normalizedCode == "NTC-COA-APP26-M" ||
+            normalizedCode == "NTC-COA-APP26-D" ||
+            normalizedCode == "NTC-BTR-INC-01" ||
+            normalizedCode == "NTC-BTR-COA-01" ||
+            normalizedCode == "NTC-BIR-DST-01" ||
+            normalizedCode == "NTC-MIS-OPS";
+        if (needsUacsCatalog && _uacsAccountRepository != null)
+        {
+            var (uacsAccounts, catalogFees) = await _uacsAccountRepository.GetCatalogDataAsync(cancellationToken);
+            if (uacsAccounts.Count > 0)
+            {
+                uacsCatalog = UacsCatalogSnapshot.FromEntities(uacsAccounts, catalogFees);
+            }
+        }
+
         var documentData = new StatutoryReportDocumentData
         {
             Code = matchedTemplate.Code,
@@ -875,7 +895,8 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
             BankDeposits = bankDeposits,
             FeedbackCount = artaCsmData?.TotalRespondents ?? filteredFeedback.Count,
             AverageCsat = avgCsat,
-            ArtaCsmData = artaCsmData
+            ArtaCsmData = artaCsmData,
+            UacsCatalog = uacsCatalog
         };
 
         byte[] pdfBytes = _pdfGenerator.GeneratePdf(documentData);
