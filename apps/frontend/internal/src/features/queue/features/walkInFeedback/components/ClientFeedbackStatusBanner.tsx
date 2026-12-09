@@ -20,6 +20,8 @@ export interface ClientFeedbackStatusBannerProps {
   applicantName?: string;
   applicantEmail?: string;
   defaultClientType?: NtcCsmClientType;
+  onStatusChange?: (status: ApplicationFeedbackStatusDto | null) => void;
+  openModalTrigger?: number;
 }
 
 export function ClientFeedbackStatusBanner({
@@ -31,6 +33,8 @@ export function ClientFeedbackStatusBanner({
   applicantName,
   applicantEmail,
   defaultClientType = 'Citizen',
+  onStatusChange,
+  openModalTrigger,
 }: ClientFeedbackStatusBannerProps) {
   const { isDark } = useTheme();
   const { width } = useWindowDimensions();
@@ -49,12 +53,21 @@ export function ClientFeedbackStatusBanner({
     setIsLoading(false);
     if (err === null && data !== null) {
       setStatus(data);
+      if (onStatusChange !== undefined) {
+        onStatusChange(data);
+      }
     }
-  }, [visible, applicationId]);
+  }, [visible, applicationId, onStatusChange]);
 
   useEffect(() => {
     void loadStatus();
   }, [loadStatus]);
+
+  useEffect(() => {
+    if (typeof openModalTrigger === 'number' && openModalTrigger > 0) {
+      setShowWalkInModal(true);
+    }
+  }, [openModalTrigger]);
 
   if (!visible || typeof applicationId !== 'string' || applicationId.trim().length === 0) {
     return null;
@@ -187,17 +200,21 @@ export function ClientFeedbackStatusBanner({
         onClose={() => setShowWalkInModal(false)}
         onSubmitted={(feedback) => {
           setShowWalkInModal(false);
-          setStatus((prev) => ({
+          const nextStatus: ApplicationFeedbackStatusDto = {
             applicationId,
-            tenantId: prev?.tenantId ?? tenantId ?? null,
-            referenceNumber: prev?.referenceNumber ?? referenceNumber ?? null,
-            serviceName: prev?.serviceName ?? serviceName ?? null,
-            requireFeedbackBeforeRelease: prev?.requireFeedbackBeforeRelease ?? true,
+            tenantId: status.tenantId ?? tenantId ?? null,
+            referenceNumber: status.referenceNumber ?? referenceNumber ?? null,
+            serviceName: status.serviceName ?? serviceName ?? null,
+            requireFeedbackBeforeRelease: status.requireFeedbackBeforeRelease,
             hasSubmittedFeedback: true,
             feedbackId: feedback.id,
             rating: feedback.rating,
             submittedAt: feedback.createdAt,
-          }));
+          };
+          setStatus(nextStatus);
+          if (onStatusChange !== undefined) {
+            onStatusChange(nextStatus);
+          }
           toast.success(
             'Walk-In CSM Feedback Recorded — Client satisfaction feedback has been saved and linked to this application.'
           );

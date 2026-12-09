@@ -28,6 +28,7 @@ public class ApplicationEmailNotificationService : IApplicationEmailNotification
     private readonly IEmailService _emailService;
     private readonly EmailOptions _emailOptions;
     private readonly ISystemConfigRepository? _systemConfigRepository;
+    private readonly IFeedbackRepository? _feedbackRepository;
     private readonly IHubContext<NotificationHub>? _hubContext;
     private readonly ILogger<ApplicationEmailNotificationService> _logger;
 
@@ -42,7 +43,8 @@ public class ApplicationEmailNotificationService : IApplicationEmailNotification
         IOptions<EmailOptions> emailOptions,
         ILogger<ApplicationEmailNotificationService> logger,
         IHubContext<NotificationHub>? hubContext = null,
-        ISystemConfigRepository? systemConfigRepository = null)
+        ISystemConfigRepository? systemConfigRepository = null,
+        IFeedbackRepository? feedbackRepository = null)
     {
         _applicationRepository = applicationRepository;
         _templateRepository = templateRepository;
@@ -55,6 +57,7 @@ public class ApplicationEmailNotificationService : IApplicationEmailNotification
         _logger = logger;
         _hubContext = hubContext;
         _systemConfigRepository = systemConfigRepository;
+        _feedbackRepository = feedbackRepository;
     }
 
     public async Task SendApplicationSubmittedAsync(Guid applicationId, CancellationToken cancellationToken = default)
@@ -341,6 +344,14 @@ public class ApplicationEmailNotificationService : IApplicationEmailNotification
                 ? amountPaid.ToString("N2", CultureInfo.InvariantCulture)
                 : context.TotalAmountFormatted;
 
+            var isFeedbackPending = await IsPreReleaseFeedbackPendingAsync(app, cancellationToken);
+            var csmPostPaymentHtml = isFeedbackPending
+                ? "<p>Complete the short ARTA Client Satisfaction survey in your portal so your document unlocks immediately upon release.</p>"
+                : string.Empty;
+            var csmPostPaymentInApp = isFeedbackPending
+                ? " Complete the short ARTA Client Satisfaction survey in your portal so your document unlocks once released."
+                : string.Empty;
+
             if (!string.IsNullOrWhiteSpace(context.ClientEmail))
             {
                 var placeholders = BuildBasePlaceholders(app, context);
@@ -355,7 +366,7 @@ public class ApplicationEmailNotificationService : IApplicationEmailNotification
                     context.ApplicantName,
                     placeholders,
                     fallbackSubject: $"Payment Confirmed (OR #{orNumber}) – Processing Official Document ({context.ReferenceNumber})",
-                    fallbackHtml: $"<p>Hello {Enc(context.ApplicantName)},</p><p>Your payment of <strong>₱{Enc(amountFormatted)}</strong> for application <strong>{Enc(context.ReferenceNumber)}</strong> ({Enc(context.ServiceName)}) has been verified under Official Receipt <strong>#{Enc(orNumber)}</strong>. No further payment is required. Your official document is now being finalized for release.</p>",
+                    fallbackHtml: $"<p>Hello {Enc(context.ApplicantName)},</p><p>Your payment of <strong>₱{Enc(amountFormatted)}</strong> for application <strong>{Enc(context.ReferenceNumber)}</strong> ({Enc(context.ServiceName)}) has been verified under Official Receipt <strong>#{Enc(orNumber)}</strong>. No further payment is required. Your official document is now being finalized for release.</p>{csmPostPaymentHtml}",
                     cancellationToken);
             }
 
@@ -363,7 +374,7 @@ public class ApplicationEmailNotificationService : IApplicationEmailNotification
                 app.UserId,
                 app.TenantId,
                 $"Payment Verified – OR #{orNumber} ({context.ReferenceNumber})",
-                $"Your payment of ₱{amountFormatted} has been verified. Your application is now in the Document & License Issuance stage.",
+                $"Your payment of ₱{amountFormatted} has been verified. Your application is now in the Document & License Issuance stage.{csmPostPaymentInApp}",
                 $"/my-applications?applicationId={app.Id}",
                 $"APP_PAYMENT_CONFIRMED:{app.Id}:{orNumber}",
                 cancellationToken);
@@ -389,6 +400,14 @@ public class ApplicationEmailNotificationService : IApplicationEmailNotification
                     ? $"{latestDoc.DocumentType} #{latestDoc.LicenseNumber ?? latestDoc.FormNumber}"
                     : $"{context.ServiceName} Official Document");
 
+            var isFeedbackPending = await IsPreReleaseFeedbackPendingAsync(app, cancellationToken);
+            var csmUnlockHtml = isFeedbackPending
+                ? "<p>Complete the short ARTA Client Satisfaction survey in your portal to unlock and download your official document.</p>"
+                : string.Empty;
+            var csmUnlockInApp = isFeedbackPending
+                ? " Complete the short ARTA Client Satisfaction survey in your portal to unlock and download your document."
+                : " It is now ready for download.";
+
             if (!string.IsNullOrWhiteSpace(context.ClientEmail))
             {
                 var placeholders = BuildBasePlaceholders(app, context);
@@ -401,7 +420,7 @@ public class ApplicationEmailNotificationService : IApplicationEmailNotification
                     context.ApplicantName,
                     placeholders,
                     fallbackSubject: $"Application Completed – Official Documents Ready ({context.ReferenceNumber})",
-                    fallbackHtml: $"<p>Congratulations {Enc(context.ApplicantName)}!</p><p>Your application <strong>{Enc(context.ReferenceNumber)}</strong> for <strong>{Enc(context.ServiceName)}</strong> is complete. Your official document (<strong>{Enc(docLabel)}</strong>) and Official Receipt are now ready for download in the NTC EDGE Portal.</p>",
+                    fallbackHtml: $"<p>Congratulations {Enc(context.ApplicantName)}!</p><p>Your application <strong>{Enc(context.ReferenceNumber)}</strong> for <strong>{Enc(context.ServiceName)}</strong> is complete. Your official document (<strong>{Enc(docLabel)}</strong>) and Official Receipt are now ready in the NTC EDGE Portal.</p>{csmUnlockHtml}",
                     cancellationToken);
             }
 
@@ -409,7 +428,7 @@ public class ApplicationEmailNotificationService : IApplicationEmailNotification
                 app.UserId,
                 app.TenantId,
                 $"Application Completed – Documents Ready ({context.ReferenceNumber})",
-                $"Your official {docLabel} for {context.ServiceName} has been issued and is ready for download.",
+                $"Your official {docLabel} for {context.ServiceName} has been issued.{csmUnlockInApp}",
                 $"/my-applications?applicationId={app.Id}",
                 $"APP_COMPLETED:{app.Id}",
                 cancellationToken);
@@ -418,6 +437,33 @@ public class ApplicationEmailNotificationService : IApplicationEmailNotification
         {
             _logger.LogWarning(ex, "Non-fatal error sending ApplicationCompleted email notification for ApplicationId '{ApplicationId}'.", applicationId);
         }
+    }
+
+    private async Task<bool> IsPreReleaseFeedbackPendingAsync(
+        EDGE.Domain.Entities.Application app,
+        CancellationToken cancellationToken)
+    {
+        if (app.TenantId == Guid.Empty)
+        {
+            return false;
+        }
+
+        var regionalConfig = await _regionalConfigService.GetConfigurationAsync(app.TenantId, cancellationToken);
+        if (!regionalConfig.RequireFeedbackBeforeRelease)
+        {
+            return false;
+        }
+
+        if (_feedbackRepository == null)
+        {
+            return true;
+        }
+
+        var existingFeedback =
+            await _feedbackRepository.GetByApplicationIdAsync(app.Id, "PreRelease", cancellationToken)
+            ?? await _feedbackRepository.GetByApplicationIdAsync(app.Id, null, cancellationToken);
+
+        return existingFeedback == null;
     }
 
     private async Task DispatchTemplateEmailAsync(

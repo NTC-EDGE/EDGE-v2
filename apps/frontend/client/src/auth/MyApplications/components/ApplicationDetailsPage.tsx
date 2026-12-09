@@ -186,6 +186,26 @@ export function ApplicationDetailsPage({
     setSoaOpModalVisible(true);
   };
 
+  const isIssuedDocumentRecord = (doc: ApplicationDocument): boolean => {
+    const lowerId = doc.id.toLowerCase();
+    return (
+      doc.category === 'ISSUED_PERMIT' ||
+      doc.category === 'ADMISSION_SLIP' ||
+      lowerId.startsWith('official-issued-license-')
+    );
+  };
+
+  const handleGuardedDownloadDoc = (doc: ApplicationDocument) => {
+    if (isIssuedDocumentRecord(doc) && isFeedbackPending) {
+      setPendingIssuedUnlock({ applicantId: doc.applicantId });
+      setIsFeedbackModalOpen(true);
+      return;
+    }
+    if (onDownloadDoc !== undefined) {
+      onDownloadDoc(doc);
+    }
+  };
+
   const handlePreviewDoc = (doc: ApplicationDocument | null) => {
     if (doc) {
       const lowerId = doc.id.toLowerCase();
@@ -735,6 +755,8 @@ export function ApplicationDetailsPage({
             status={app.rawStatus || app.status}
             remarks={app.remarks}
             isAssessmentOnly={isAssessmentOnly}
+            isFeedbackPending={isFeedbackPending}
+            hasSubmittedFeedback={hasSubmittedFeedback}
           />
 
           <ClientBillingNoticeCard
@@ -784,7 +806,7 @@ export function ApplicationDetailsPage({
               onPreviewFile={(uri, name) => handleSetPreviewCustomDoc({ uri, name })}
               onPreviewDoc={handlePreviewDoc}
               onPreviewCustomDoc={handleSetPreviewCustomDoc}
-              onDownloadDoc={onDownloadDoc}
+              onDownloadDoc={handleGuardedDownloadDoc}
               previewLoadingId={previewLoadingId}
               setPreviewLoadingId={setPreviewLoadingId}
               canEditRequirements={isReturnedForCorrection}
@@ -807,7 +829,7 @@ export function ApplicationDetailsPage({
               onPreviewFile={(uri, name) => handleSetPreviewCustomDoc({ uri, name })}
               onPreviewDoc={handlePreviewDoc}
               onPreviewCustomDoc={handleSetPreviewCustomDoc}
-              onDownloadDoc={onDownloadDoc}
+              onDownloadDoc={handleGuardedDownloadDoc}
               previewLoadingId={previewLoadingId}
               setPreviewLoadingId={setPreviewLoadingId}
               canEditRequirements={isReturnedForCorrection}
@@ -823,7 +845,7 @@ export function ApplicationDetailsPage({
         primaryName={primaryName}
         previewDoc={previewDoc}
         onClose={() => setPreviewDoc(null)}
-        onDownloadDoc={onDownloadDoc}
+        onDownloadDoc={handleGuardedDownloadDoc}
       />
       <CustomDocPreviewModal
         previewCustomDoc={previewCustomDoc}
@@ -844,9 +866,7 @@ export function ApplicationDetailsPage({
               uploadedAt: (typeof file?.uploadedAt === 'string' ? file.uploadedAt : null) || app.submittedAt || new Date().toISOString(),
               url: typeof file?.uri === 'string' ? file.uri : '',
             };
-            if (onDownloadDoc !== undefined) {
-              onDownloadDoc(docToDownload);
-            }
+            handleGuardedDownloadDoc(docToDownload);
           }
         }}
       />

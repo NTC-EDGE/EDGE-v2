@@ -18,6 +18,7 @@ interface DocumentsSectionProps {
   onDownloadDoc?: (doc: ApplicationDocument) => void;
   previewLoadingId: string | null;
   setPreviewLoadingId: (id: string | null) => void;
+  isFeedbackPending?: boolean;
 }
 
 export function DocumentsSection({
@@ -28,6 +29,7 @@ export function DocumentsSection({
   onDownloadDoc,
   previewLoadingId,
   setPreviewLoadingId,
+  isFeedbackPending = false,
 }: DocumentsSectionProps) {
   const { width } = useWindowDimensions();
   const isMobile = width < 640;
@@ -52,8 +54,19 @@ export function DocumentsSection({
       {docs.map((doc) => {
         const isLoading = previewLoadingId === doc.id;
 
+        const isIssuedPermit =
+          doc.category === 'ISSUED_PERMIT' ||
+          doc.category === 'ADMISSION_SLIP' ||
+          doc.id.toLowerCase().startsWith('official-issued-license-');
+        const isLockedByFeedback = isIssuedPermit && isFeedbackPending;
+
         const handlePreview = async () => {
-          const rawReq = (app.requirements ?? app.Requirements ?? []) as RawRequirement[];
+          if (isIssuedPermit) {
+            onPreviewDoc(doc);
+            return;
+          }
+
+          const rawReq = app.requirements ?? app.Requirements ?? [];
           const matched = rawReq.find(
             (r) => r.id === doc.id || (r.url !== undefined && r.url.includes(doc.id))
           );
@@ -88,9 +101,11 @@ export function DocumentsSection({
           }
         };
 
-        const isIssuedPermit = doc.category === 'ISSUED_PERMIT';
-
         const handleDownload = async () => {
+          if (isLockedByFeedback) {
+            onPreviewDoc(doc);
+            return;
+          }
           if (onDownloadDoc !== undefined) {
             onDownloadDoc(doc);
           } else {
@@ -98,7 +113,7 @@ export function DocumentsSection({
               window.open(applicationService.getIssuedDocumentPrintUrl(app.id), '_blank');
               return;
             }
-            const rawReq = (app.requirements ?? app.Requirements ?? []) as RawRequirement[];
+            const rawReq = app.requirements ?? app.Requirements ?? [];
             const matched = rawReq.find(
               (r) => r.id === doc.id || (r.url !== undefined && r.url.includes(doc.id))
             );
@@ -112,24 +127,36 @@ export function DocumentsSection({
             style={[
               styles.docRowCard,
               isMobile && { flexDirection: 'column', alignItems: 'stretch', gap: 12, padding: 14 },
-              isIssuedPermit && {
-                borderColor: '#059669',
-                backgroundColor: '#F0FDF4',
-                borderWidth: 1.5,
-              },
+              isLockedByFeedback
+                ? {
+                    borderColor: '#F59E0B',
+                    backgroundColor: '#FFFBEB',
+                    borderWidth: 1.5,
+                  }
+                : isIssuedPermit
+                  ? {
+                      borderColor: '#059669',
+                      backgroundColor: '#F0FDF4',
+                      borderWidth: 1.5,
+                    }
+                  : undefined,
             ]}
           >
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: isMobile ? undefined : 1, minWidth: 0 }}>
               <View
                 style={[
                   styles.docIconBox,
-                  isIssuedPermit && { backgroundColor: '#DCFCE7' },
+                  isLockedByFeedback
+                    ? { backgroundColor: '#FEF3C7' }
+                    : isIssuedPermit
+                      ? { backgroundColor: '#DCFCE7' }
+                      : undefined,
                 ]}
               >
                 <Icon
-                  name={isIssuedPermit ? 'award' : 'file-text'}
+                  name={isLockedByFeedback ? 'lock' : isIssuedPermit ? 'award' : 'file-text'}
                   size={20}
-                  color={isIssuedPermit ? '#059669' : '#1D4ED8'}
+                  color={isLockedByFeedback ? '#B45309' : isIssuedPermit ? '#059669' : '#1D4ED8'}
                 />
               </View>
 
@@ -141,7 +168,7 @@ export function DocumentsSection({
                   {isIssuedPermit && (
                     <View
                       style={{
-                        backgroundColor: '#059669',
+                        backgroundColor: isLockedByFeedback ? '#D97706' : '#059669',
                         paddingHorizontal: 6,
                         paddingVertical: 1,
                         borderRadius: 4,
@@ -155,7 +182,7 @@ export function DocumentsSection({
                           letterSpacing: 0.5,
                         }}
                       >
-                        OFFICIAL
+                        {isLockedByFeedback ? 'FEEDBACK REQUIRED' : 'OFFICIAL'}
                       </Text>
                     </View>
                   )}
@@ -163,12 +190,18 @@ export function DocumentsSection({
                 <Text
                   style={[
                     styles.docSubtext,
-                    isIssuedPermit && { color: '#059669' },
+                    isLockedByFeedback
+                      ? { color: '#92400E' }
+                      : isIssuedPermit
+                        ? { color: '#059669' }
+                        : undefined,
                   ]}
                 >
-                  {isIssuedPermit
-                    ? 'OFFICIALLY ISSUED STATUTORY PERMIT · 1.4 MB · PDF'
-                    : `${doc.category.replace('_', ' ')} · ${doc.size} · ${doc.type}`}
+                  {isLockedByFeedback
+                    ? 'Complete ARTA feedback to unlock and download'
+                    : isIssuedPermit
+                      ? 'OFFICIALLY ISSUED STATUTORY PERMIT · PDF'
+                      : `${doc.category.replace('_', ' ')} · ${doc.size} · ${doc.type}`}
                 </Text>
               </View>
             </View>
@@ -179,24 +212,40 @@ export function DocumentsSection({
                 style={[
                   styles.docPreviewPillBtn,
                   isMobile && { flex: 1, justifyContent: 'center' },
-                  isIssuedPermit && { borderColor: '#A7F3D0', backgroundColor: '#ECFDF5' },
+                  isLockedByFeedback
+                    ? { borderColor: '#FCD34D', backgroundColor: '#FEF3C7' }
+                    : isIssuedPermit
+                      ? { borderColor: '#A7F3D0', backgroundColor: '#ECFDF5' }
+                      : undefined,
                 ]}
                 activeOpacity={0.8}
                 disabled={isLoading}
               >
                 <Icon
-                  name={isLoading ? 'loader' : 'eye'}
+                  name={isLoading ? 'loader' : isLockedByFeedback ? 'lock' : 'eye'}
                   size={14}
-                  color={isLoading ? '#94A3B8' : isIssuedPermit ? '#059669' : '#1D4ED8'}
+                  color={
+                    isLoading
+                      ? '#94A3B8'
+                      : isLockedByFeedback
+                        ? '#B45309'
+                        : isIssuedPermit
+                          ? '#059669'
+                          : '#1D4ED8'
+                  }
                 />
                 <Text
                   style={[
                     styles.docPreviewPillBtnText,
                     isLoading && { color: '#94A3B8' },
-                    isIssuedPermit && { color: '#059669' },
+                    isLockedByFeedback
+                      ? { color: '#92400E' }
+                      : isIssuedPermit
+                        ? { color: '#059669' }
+                        : undefined,
                   ]}
                 >
-                  {isLoading ? 'Loading...' : 'Preview'}
+                  {isLoading ? 'Loading...' : isLockedByFeedback ? 'Unlock' : 'Preview'}
                 </Text>
               </TouchableOpacity>
 
@@ -205,12 +254,16 @@ export function DocumentsSection({
                 style={[
                   styles.docDownloadBtn,
                   isMobile && { flex: 1, justifyContent: 'center' },
-                  isIssuedPermit && { backgroundColor: '#059669', borderColor: '#059669' },
+                  isLockedByFeedback
+                    ? { backgroundColor: '#0F2C59', borderColor: '#0F2C59' }
+                    : isIssuedPermit
+                      ? { backgroundColor: '#059669', borderColor: '#059669' }
+                      : undefined,
                 ]}
                 activeOpacity={0.8}
               >
                 <Icon
-                  name="download"
+                  name={isLockedByFeedback ? 'clipboard' : 'download'}
                   size={14}
                   color={isIssuedPermit ? '#FFFFFF' : '#475569'}
                 />
@@ -220,7 +273,7 @@ export function DocumentsSection({
                     isIssuedPermit && { color: '#FFFFFF', fontWeight: 'bold' },
                   ]}
                 >
-                  Download
+                  {isLockedByFeedback ? 'Complete Feedback' : 'Download'}
                 </Text>
               </TouchableOpacity>
             </View>

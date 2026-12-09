@@ -418,7 +418,7 @@ export function MyApplications() {
       const res = await downloadApplicationDocument(doc, selectedApp, null);
       setToastMessage(res.message);
     } catch {
-      setToastMessage(`Downloaded "${doc.name}" successfully.`);
+      setToastMessage(`Unable to download "${doc.name}". Please try again.`);
     } finally {
       setTimeout(() => {
         setToastMessage(null);

@@ -27,6 +27,7 @@ import {
   applicationService,
   storageService,
   ApplicantRequirementItemDto,
+  ApplicationFeedbackStatusDto,
   resolveEffectiveTenantId,
 } from '@edge/api';
 import { useAuthContext } from '../../../auth/context/AuthContext';
@@ -550,7 +551,11 @@ export function IssuedDocumentPrintModal({
     }
   }, [effectiveApp, currentPrintOptions, activeTemplate]);
 
-  const handlePrint = async () => {
+  const [feedbackStatus, setFeedbackStatus] = useState<ApplicationFeedbackStatusDto | null>(null);
+  const [walkInModalTrigger, setWalkInModalTrigger] = useState(0);
+  const [showFeedbackPrintPrompt, setShowFeedbackPrintPrompt] = useState(false);
+
+  const executePrint = async () => {
     if (activeTarget === 'pdf') {
       try {
         const [pdfBlob, err] = await applicationService.previewIssuedDocumentPdf(app.id, {
@@ -589,6 +594,20 @@ export function IssuedDocumentPrintModal({
       const html = generateAlignmentTestSheetHtml(currentPrintOptions, activeTemplate);
       openDocumentPrintWindow(html);
     }
+  };
+
+  const handlePrint = () => {
+    const isFeedbackPending =
+      feedbackStatus !== null &&
+      feedbackStatus.requireFeedbackBeforeRelease &&
+      !feedbackStatus.hasSubmittedFeedback;
+
+    if (activeTarget !== 'calibration' && isFeedbackPending) {
+      setShowFeedbackPrintPrompt(true);
+      return;
+    }
+
+    void executePrint();
   };
 
   const handleDownload = async () => {
@@ -798,6 +817,8 @@ export function IssuedDocumentPrintModal({
             applicantName={app.applicant}
             applicantEmail={selectedApplicant?.email ?? app.applicantsList?.[0]?.email ?? app.companyDetails?.email}
             defaultClientType={isBulkApp ? 'Business' : 'Citizen'}
+            onStatusChange={setFeedbackStatus}
+            openModalTrigger={walkInModalTrigger}
           />
 
           {/* Sub-Header Toolbar: Dedicated Mode & Target Options Bar */}
@@ -1502,6 +1523,151 @@ export function IssuedDocumentPrintModal({
           </View>
         </View>
       </View>
+
+      {showFeedbackPrintPrompt && (
+        <View
+          style={{
+            position: 'absolute',
+            top: 0,
+            right: 0,
+            bottom: 0,
+            left: 0,
+            backgroundColor: 'rgba(15, 23, 42, 0.55)',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+            zIndex: 50,
+          }}
+        >
+          <View
+            style={{
+              width: '100%',
+              maxWidth: 440,
+              alignSelf: 'center',
+              borderRadius: 14,
+              backgroundColor: isDark ? colors.neutral[900] : COLORS.neutral.white,
+              borderWidth: 1,
+              borderColor: isDark ? colors.neutral[700] : colors.neutral[200],
+              padding: 20,
+              gap: 14,
+            }}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <View
+                style={{
+                  width: 34,
+                  height: 34,
+                  borderRadius: 8,
+                  backgroundColor: '#FEF3C7',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <Lucide name="alert-circle" size={18} color="#B45309" />
+              </View>
+              <Text
+                style={{
+                  fontFamily: TYPOGRAPHY.fonts.primary,
+                  fontSize: 15,
+                  fontWeight: '700',
+                  color: isDark ? colors.neutral[100] : colors.neutral[900],
+                  flex: 1,
+                }}
+              >
+                ARTA Feedback Pending
+              </Text>
+            </View>
+
+            <Text
+              style={{
+                fontFamily: TYPOGRAPHY.fonts.primary,
+                fontSize: 13,
+                lineHeight: 19,
+                color: isDark ? colors.neutral[300] : colors.neutral[600],
+              }}
+            >
+              Client has not submitted the ARTA CSM survey yet. Record walk-in feedback before physical release, or continue printing.
+            </Text>
+
+            <View style={{ flexDirection: 'row', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 8 }}>
+              <TouchableOpacity
+                onPress={() => setShowFeedbackPrintPrompt(false)}
+                activeOpacity={0.75}
+                style={{
+                  paddingHorizontal: 12,
+                  paddingVertical: 9,
+                  borderRadius: 8,
+                  borderWidth: 1,
+                  borderColor: isDark ? colors.neutral[700] : colors.neutral[300],
+                }}
+              >
+                <Text
+                  style={{
+                    fontFamily: TYPOGRAPHY.fonts.primary,
+                    fontSize: 12.5,
+                    fontWeight: '600',
+                    color: isDark ? colors.neutral[200] : colors.neutral[700],
+                  }}
+                >
+                  Cancel
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() => {
+                  setShowFeedbackPrintPrompt(false);
+                  void executePrint();
+                }}
+                activeOpacity={0.75}
+                style={{
+                  paddingHorizontal: 12,
+                  paddingVertical: 9,
+                  borderRadius: 8,
+                  borderWidth: 1,
+                  borderColor: isDark ? colors.neutral[600] : colors.neutral[300],
+                  backgroundColor: isDark ? colors.neutral[800] : colors.neutral[100],
+                }}
+              >
+                <Text
+                  style={{
+                    fontFamily: TYPOGRAPHY.fonts.primary,
+                    fontSize: 12.5,
+                    fontWeight: '600',
+                    color: isDark ? colors.neutral[100] : colors.neutral[800],
+                  }}
+                >
+                  Print Anyway
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() => {
+                  setShowFeedbackPrintPrompt(false);
+                  setWalkInModalTrigger((n) => n + 1);
+                }}
+                activeOpacity={0.85}
+                style={{
+                  paddingHorizontal: 14,
+                  paddingVertical: 9,
+                  borderRadius: 8,
+                  backgroundColor: '#0F2C59',
+                }}
+              >
+                <Text
+                  style={{
+                    fontFamily: TYPOGRAPHY.fonts.primary,
+                    fontSize: 12.5,
+                    fontWeight: '700',
+                    color: '#FFFFFF',
+                  }}
+                >
+                  Capture Walk-In CSM
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      )}
     </Modal>
   );
 }

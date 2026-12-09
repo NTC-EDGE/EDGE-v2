@@ -1008,28 +1008,6 @@ public static class ApplicationEndpoints
             || (app.TenantId != Guid.Empty
                 && await tenantContextService.IsUserActiveMemberAsync(app.TenantId, cancellationToken));
 
-        if (!isInternalStaff && app.TenantId != Guid.Empty)
-        {
-            var regionalConfig = await regionalConfigurationService.GetConfigurationAsync(app.TenantId, cancellationToken);
-            if (regionalConfig.RequireFeedbackBeforeRelease)
-            {
-                var submittedFeedback =
-                    await feedbackRepository.GetByApplicationIdAsync(app.Id, "PreRelease", cancellationToken)
-                    ?? await feedbackRepository.GetByApplicationIdAsync(app.Id, null, cancellationToken);
-
-                if (submittedFeedback == null)
-                {
-                    return Results.Json(
-                        new
-                        {
-                            code = "FEEDBACK_REQUIRED",
-                            message = "Please complete the NTC Client Satisfaction Measurement (CSM) feedback form before viewing or downloading your accountable form."
-                        },
-                        statusCode: StatusCodes.Status428PreconditionRequired);
-                }
-            }
-        }
-
         var orderedAppApplicants = (app.ApplicationApplicants ?? Enumerable.Empty<ApplicationApplicant>())
             .OrderBy(aa => aa.SequenceOrder)
             .ToList();
@@ -1041,10 +1019,53 @@ public static class ApplicationEndpoints
             existingIssuedDocs.Add(primaryIssuedDoc);
         }
 
-        if (existingIssuedDocs.Count == 0 &&
-            app.Status != ApplicationStatus.Completed &&
-            app.Status != ApplicationStatus.Approved &&
-            app.Status != ApplicationStatus.ForIssuance)
+        bool requireFeedbackBeforeRelease = false;
+        bool hasSubmittedFeedback = false;
+
+        if (!isInternalStaff && app.TenantId != Guid.Empty)
+        {
+            var regionalConfig = await regionalConfigurationService.GetConfigurationAsync(app.TenantId, cancellationToken);
+            requireFeedbackBeforeRelease = regionalConfig.RequireFeedbackBeforeRelease;
+
+            if (requireFeedbackBeforeRelease)
+            {
+                var submittedFeedback =
+                    await feedbackRepository.GetByApplicationIdAsync(app.Id, "PreRelease", cancellationToken)
+                    ?? await feedbackRepository.GetByApplicationIdAsync(app.Id, null, cancellationToken);
+                hasSubmittedFeedback = submittedFeedback != null;
+            }
+        }
+
+        var gateResult = EDGE.Application.Applications.Helpers.IssuedDocumentReleaseGateHelper.EvaluateAccess(
+            app.Status,
+            existingIssuedDocs.Count > 0,
+            isInternalStaff,
+            requireFeedbackBeforeRelease,
+            hasSubmittedFeedback);
+
+        if (gateResult.Decision == EDGE.Application.Applications.Helpers.IssuedDocumentReleaseDecision.DocumentNotYetIssuedForClient)
+        {
+            return Results.Json(
+                new
+                {
+                    code = gateResult.ErrorCode,
+                    message = gateResult.ErrorMessage
+                },
+                statusCode: StatusCodes.Status409Conflict);
+        }
+
+        if (gateResult.Decision == EDGE.Application.Applications.Helpers.IssuedDocumentReleaseDecision.FeedbackRequired)
+        {
+            return Results.Json(
+                new
+                {
+                    code = gateResult.ErrorCode,
+                    message = gateResult.ErrorMessage
+                },
+                statusCode: StatusCodes.Status428PreconditionRequired);
+        }
+
+        if (gateResult.Decision == EDGE.Application.Applications.Helpers.IssuedDocumentReleaseDecision.NotFoundUnissued)
         {
             return Results.NotFound(new { message = $"No issued document found for Application '{id}'. The application has not been issued yet." });
         }

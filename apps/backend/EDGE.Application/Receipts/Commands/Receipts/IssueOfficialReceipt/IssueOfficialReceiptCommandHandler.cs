@@ -68,6 +68,7 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
     private readonly ICurrentUserService _currentUserService;
     private readonly IUnitOfWork _unitOfWork;
     private readonly ILogger<IssueOfficialReceiptCommandHandler> _logger;
+    private readonly IApplicationEmailNotificationService? _emailNotificationService;
 
     public IssueOfficialReceiptCommandHandler(
         IOfficialReceiptRepository receiptRepository,
@@ -76,7 +77,8 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
         IUserRepository userRepository,
         ICurrentUserService currentUserService,
         IUnitOfWork unitOfWork,
-        ILogger<IssueOfficialReceiptCommandHandler> logger)
+        ILogger<IssueOfficialReceiptCommandHandler> logger,
+        IApplicationEmailNotificationService? emailNotificationService = null)
     {
         _receiptRepository = receiptRepository;
         _bookletRepository = bookletRepository;
@@ -85,6 +87,7 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
         _currentUserService = currentUserService;
         _unitOfWork = unitOfWork;
         _logger = logger;
+        _emailNotificationService = emailNotificationService;
     }
 
     public async Task<ApiResponse<OfficialReceiptDto>> Handle(IssueOfficialReceiptCommand request, CancellationToken cancellationToken)
@@ -110,7 +113,7 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
             return ApiResponse<OfficialReceiptDto>.Fail($"Official Receipt number '{orNumber}' already exists.");
         }
 
-        var (op, applicationId, appNumber, opError) = await ResolveOrderOfPaymentAsync(request, orNumber, cashierContext, validUserId, cancellationToken);
+        var (op, applicationId, appNumber, transitionedToForIssuance, opError) = await ResolveOrderOfPaymentAsync(request, orNumber, cashierContext, validUserId, cancellationToken);
         if (opError != null)
         {
             return ApiResponse<OfficialReceiptDto>.Fail(opError);
@@ -120,6 +123,15 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
 
         await _receiptRepository.AddAsync(receipt, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+        if (transitionedToForIssuance && _emailNotificationService != null && applicationId.HasValue && applicationId.Value != Guid.Empty)
+        {
+            await _emailNotificationService.SendPaymentConfirmedForIssuanceAsync(
+                applicationId.Value,
+                orNumber,
+                request.Amount,
+                cancellationToken);
+        }
 
         var dto = CreateReceiptDto(receipt, booklet, op, appNumber, cashierContext);
 
@@ -175,7 +187,7 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
         return (orNumber, booklet, null);
     }
 
-    private async Task<(OrderOfPayment? Op, Guid? ApplicationId, string? AppNumber, string? Error)> ResolveOrderOfPaymentAsync(
+    private async Task<(OrderOfPayment? Op, Guid? ApplicationId, string? AppNumber, bool TransitionedToForIssuance, string? Error)> ResolveOrderOfPaymentAsync(
         IssueOfficialReceiptCommand request,
         string orNumber,
         StaffUserContext cashierContext,
@@ -187,12 +199,13 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
 
         if (!primaryOpId.HasValue)
         {
-            return (null, null, null, null);
+            return (null, null, null, false, null);
         }
 
         var op = await _appRepository.GetOpByIdAsync(primaryOpId.Value, cancellationToken);
         Guid? applicationId = null;
         string? appNumber = null;
+        bool transitionedToForIssuance = false;
 
         if (op == null)
         {
@@ -200,7 +213,7 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
             if (appWithDetails == null)
             {
                 _logger.LogWarning("Failed to issue official receipt. Order of Payment / Application '{OrderOfPaymentId}' not found for Tenant '{TenantId}'. Performed by Cashier: '{CashierId}' ({CashierName}).", primaryOpId, request.TenantId, cashierContext.UserId, cashierContext.StaffName);
-                return (null, null, null, $"Order of Payment / Application '{primaryOpId}' not found.");
+                return (null, null, null, false, $"Order of Payment / Application '{primaryOpId}' not found.");
             }
 
             op = appWithDetails.OrdersOfPayment
@@ -212,10 +225,10 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
                 var existingPaidOp = appWithDetails.OrdersOfPayment.FirstOrDefault(o => o.Status == OpStatus.Paid);
                 if (existingPaidOp != null)
                 {
-                    return (null, null, null, $"Cannot issue Official Receipt: This application is already paid under Official Receipt #{existingPaidOp.OfficialReceiptNumber}.");
+                    return (null, null, null, false, $"Cannot issue Official Receipt: This application is already paid under Official Receipt #{existingPaidOp.OfficialReceiptNumber}.");
                 }
 
-                return (null, null, null, "Cannot issue Official Receipt: No active Order of Payment found for this application. The Statement of Account must first be approved by the Accountant and billed for payment before the client can proceed to payment.");
+                return (null, null, null, false, "Cannot issue Official Receipt: No active Order of Payment found for this application. The Statement of Account must first be approved by the Accountant and billed for payment before the client can proceed to payment.");
             }
         }
 
@@ -228,7 +241,7 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
         if (app != null && app.Status != ApplicationStatus.PendingPayment &&
             !(app.Status == ApplicationStatus.ForIssuance && hasUnpaidAppOps))
         {
-            return (null, null, null, $"Cannot issue Official Receipt: The application is currently in '{app.Status}' status. Payment can only be accepted when the application is in 'PendingPayment' status.");
+            return (null, null, null, false, $"Cannot issue Official Receipt: The application is currently in '{app.Status}' status. Payment can only be accepted when the application is in 'PendingPayment' status.");
         }
 
         var requestedOpIds = request.OrderOfPaymentIds != null && request.OrderOfPaymentIds.Count > 1
@@ -245,7 +258,7 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
 
             if (targetOps.Count == 0)
             {
-                return (null, null, null, "Cannot issue Official Receipt: All selected Orders of Payment are already paid or returned.");
+                return (null, null, null, false, "Cannot issue Official Receipt: All selected Orders of Payment are already paid or returned.");
             }
 
             // Compute remaining balance strictly from non-cancelled OfficialReceipts (same rule as single-OP issuance)
@@ -263,7 +276,7 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
             var normalizedRequestAmount = Math.Round(request.Amount, 2, MidpointRounding.AwayFromZero);
             if (!request.AllowPartialPayment && normalizedRequestAmount < totalRemainingDue)
             {
-                return (null, null, null, FormattableString.Invariant($"Cannot issue Official Receipt: Received amount ({normalizedRequestAmount:N2}) is less than the total required amount due ({totalRemainingDue:N2}) for the selected Orders of Payment."));
+                return (null, null, null, false, FormattableString.Invariant($"Cannot issue Official Receipt: Received amount ({normalizedRequestAmount:N2}) is less than the total required amount due ({totalRemainingDue:N2}) for the selected Orders of Payment."));
             }
 
             foreach (var targetOp in targetOps)
@@ -342,6 +355,7 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
 
                 var prevAppStatus = app.Status;
                 app.Status = ApplicationStatus.ForIssuance;
+                transitionedToForIssuance = true;
                 app.Remarks = $"Bulk payment verified via Official Receipt #{combinedOrStr} covering {targetOps.Count} Orders of Payment. Forwarded for Document & License Issuance.";
                 await _appRepository.UpdateAsync(app, cancellationToken);
 
@@ -392,17 +406,17 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
                 }, cancellationToken);
             }
 
-            return (op, applicationId, appNumber, null);
+            return (op, applicationId, appNumber, transitionedToForIssuance, null);
         }
 
         if (op.Status == OpStatus.Paid)
         {
-            return (null, null, null, $"Cannot issue Official Receipt: Order of Payment '{op.OpNumber}' is already paid under Official Receipt #{op.OfficialReceiptNumber}.");
+            return (null, null, null, false, $"Cannot issue Official Receipt: Order of Payment '{op.OpNumber}' is already paid under Official Receipt #{op.OfficialReceiptNumber}.");
         }
 
         if (op.Status == OpStatus.Returned)
         {
-            return (null, null, null, $"Cannot issue Official Receipt: Order of Payment '{op.OpNumber}' was returned and cannot accept payment.");
+            return (null, null, null, false, $"Cannot issue Official Receipt: Order of Payment '{op.OpNumber}' was returned and cannot accept payment.");
         }
 
         var existingReceipts = await _receiptRepository.GetByOrderOfPaymentIdAsync(op.Id, cancellationToken);
@@ -415,7 +429,7 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
 
         if (!request.AllowPartialPayment && totalAmountCovered < normalizedOpAmountDue)
         {
-            return (null, null, null, FormattableString.Invariant($"Cannot issue Official Receipt: Received amount ({request.Amount:N2}) is less than the required amount due ({normalizedOpAmountDue:N2})."));
+            return (null, null, null, false, FormattableString.Invariant($"Cannot issue Official Receipt: Received amount ({request.Amount:N2}) is less than the required amount due ({normalizedOpAmountDue:N2})."));
         }
 
         bool isFullyPaid = totalAmountCovered >= normalizedOpAmountDue;
@@ -510,6 +524,7 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
 
                     var prevAppStatus = app.Status;
                     app.Status = ApplicationStatus.ForIssuance;
+                    transitionedToForIssuance = true;
                     app.Remarks = $"Payment verified via Official Receipt #{combinedOrDisplay}. Forwarded for Document & License Issuance.";
                     await _appRepository.UpdateAsync(app, cancellationToken);
 
@@ -642,7 +657,7 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
             }, cancellationToken);
         }
 
-        return (op, applicationId, appNumber, null);
+        return (op, applicationId, appNumber, transitionedToForIssuance, null);
     }
 
     private static OfficialReceipt CreateReceiptEntity(

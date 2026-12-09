@@ -139,6 +139,18 @@ export function useClientSoaOpPreview(
 
           if (!active) return;
           if (err !== null || blob === null) {
+            const errLower = typeof err === 'string' ? err.toLowerCase() : '';
+            if (
+              activeTab === 'issued' &&
+              onRequestFeedback !== undefined &&
+              (errLower.includes('feedback_required') ||
+                errLower.includes('428') ||
+                errLower.includes('client satisfaction'))
+            ) {
+              setIsLoadingPdf(false);
+              onRequestFeedback();
+              return;
+            }
             const fallbackLabel =
               activeTab === 'form'
                 ? 'Application Form'
