@@ -154,6 +154,7 @@ public static class DependencyInjection
         services.AddSingleton<IPdfRendererFactory, PdfRendererFactory>();
         services.AddSingleton<IFormPrintingService, FormPrintingService>();
         services.AddSingleton<IStatutoryReportPdfGenerator, StatutoryReportPdfGenerator>();
+        services.AddSingleton<IArtaCsmExcelGenerator, ArtaCsmExcelGenerator>();
         services.AddSingleton<IPdfFormFillerService, PdfFormFillerService>();
 
         // Register Clerk Client

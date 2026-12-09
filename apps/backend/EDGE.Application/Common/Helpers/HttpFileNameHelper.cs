@@ -28,6 +28,24 @@ public static class HttpFileNameHelper
             : $"{folded}.pdf";
     }
 
+    public static string SanitizeAsciiExcelFileName(string? rawName, string fallback = "Report.xlsx")
+    {
+        if (string.IsNullOrWhiteSpace(rawName))
+        {
+            return fallback;
+        }
+
+        var folded = TextNormalizationHelper.FoldToAsciiFileToken(rawName, allowDot: true);
+        if (string.IsNullOrWhiteSpace(folded) || folded.All(c => c == '.'))
+        {
+            return fallback;
+        }
+
+        return folded.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase)
+            ? folded
+            : $"{folded}.xlsx";
+    }
+
     /// <summary>
     /// Builds an inline Content-Disposition header value that is 100% ASCII-safe for Kestrel
     /// while preserving full UTF-8 filenames via RFC 5987 filename* when non-ASCII characters exist.

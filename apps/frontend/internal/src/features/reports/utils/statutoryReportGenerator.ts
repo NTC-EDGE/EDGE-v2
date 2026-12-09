@@ -7,6 +7,7 @@ import {
   ApplicationSummaryDto,
   buildReportLogoConfig,
   FeedbackDto,
+  parseNtcCsmSurveyRatings,
   ReportLogoConfig,
   TenantTransactionDto,
 } from '@edge/api';
@@ -309,6 +310,20 @@ export const STATUTORY_REPORTS_LIST: StatutoryReportMetadata[] = [
         description: 'Official NTC Excel Exam Masterlist: grouped by Exam Type with Room #, No./Name/Sex/Signature, and bottom Summary.',
       },
     ],
+  },
+  {
+    code: 'ARTA-CSM-EXT',
+    title: 'Client Satisfaction Measurement (CSM) Report — External Services',
+    subTitle: 'Official ARTA Harmonized Client Satisfaction Survey Summary',
+    agency: 'Anti-Red Tape Authority (ARTA)',
+    frequency: 'Monthly',
+    legalBasis: 'RA 11032 & ARTA MC No. 2022-05 (Harmonized CSM Guidelines)',
+    description:
+      'Official ARTA CSM summary covering Demographic Profile, 22 NTC External Services Availed, Citizen\'s Charter (CC1–CC3) awareness, Service Quality Dimensions (SQD0–SQD8), Overall Score per Service, and client suggestions.',
+    category: 'CSAT',
+    badgeColor: '#0D9488',
+    requiresDateRange: true,
+    filterType: 'csmScope',
   },
 
 ];
@@ -1453,6 +1468,136 @@ export function generateStatutoryCsv(
         const status = q(app.status ?? 'Authorized');
         const date = q(app.createdAt ?? '');
         content += `${cat},${ref},${licensee},${freq},${stnClass},${loc},${status},${date}\n`;
+      }
+      break;
+    }
+
+    case 'ARTA-CSM-EXT': {
+      filename = `ARTA_CSM_External_${cleanTenant}_${dateStamp}.csv`;
+      const scope = (dateRange?.evaluatorFilter ?? 'all').trim().toLowerCase();
+      const scopedFb = feedback.filter((fb) => {
+        const parsed = parseNtcCsmSurveyRatings(fb.surveyRatingsJson);
+        if (scope === 'csm-only') return parsed !== null || fb.feedbackContext === 'PreRelease';
+        if (scope === 'online') return parsed?.channel === 'Online';
+        if (scope === 'walk-in') return parsed?.channel === 'WalkIn';
+        return true;
+      });
+
+      const ageCounts = [0, 0, 0, 0, 0, 0];
+      const sexCounts = [0, 0, 0];
+      const typeCounts = [0, 0, 0, 0];
+      const sqdKeys: ReadonlyArray<{
+        code: string;
+        label: string;
+        key: 'sqd0' | 'sqd1' | 'sqd2' | 'sqd3' | 'sqd4' | 'sqd5' | 'sqd6' | 'sqd7' | 'sqd8';
+      }> = [
+        { code: 'SQD0', label: 'SQD0 (Overall Satisfaction)', key: 'sqd0' },
+        { code: 'SQD1', label: '1. Responsiveness', key: 'sqd1' },
+        { code: 'SQD2', label: '2. Reliability', key: 'sqd2' },
+        { code: 'SQD3', label: '3. Access and Facilities', key: 'sqd3' },
+        { code: 'SQD4', label: '4. Communication', key: 'sqd4' },
+        { code: 'SQD5', label: '5. Costs', key: 'sqd5' },
+        { code: 'SQD6', label: '6. Integrity', key: 'sqd6' },
+        { code: 'SQD7', label: '7. Assurance', key: 'sqd7' },
+        { code: 'SQD8', label: '8. Outcome', key: 'sqd8' },
+      ];
+      const sqdTallies = sqdKeys.map(() => ({ sa: 0, a: 0, n: 0, d: 0, sd: 0, na: 0 }));
+
+      for (const fb of scopedFb) {
+        const parsed = parseNtcCsmSurveyRatings(fb.surveyRatingsJson);
+        const ageNum = parsed?.age !== undefined && /^\d+$/.test(parsed.age) ? Number(parsed.age) : null;
+        if (ageNum !== null && ageNum >= 1 && ageNum <= 120) {
+          if (ageNum <= 19) ageCounts[0]++;
+          else if (ageNum <= 34) ageCounts[1]++;
+          else if (ageNum <= 49) ageCounts[2]++;
+          else if (ageNum <= 64) ageCounts[3]++;
+          else ageCounts[4]++;
+        } else {
+          ageCounts[5]++;
+        }
+
+        if (parsed?.sex === 'Male') sexCounts[0]++;
+        else if (parsed?.sex === 'Female') sexCounts[1]++;
+        else sexCounts[2]++;
+
+        if (parsed?.clientType === 'Citizen') typeCounts[0]++;
+        else if (parsed?.clientType === 'Business') typeCounts[1]++;
+        else if (parsed?.clientType === 'Government') typeCounts[2]++;
+        else typeCounts[3]++;
+
+        sqdKeys.forEach((def, idx) => {
+          const tally = sqdTallies[idx];
+          if (tally === undefined) return;
+          const val =
+            def.key === 'sqd0'
+              ? (parsed?.sqd0 ?? Math.min(5, Math.max(1, Math.round(fb.rating))))
+              : (parsed !== null ? parsed[def.key] : 'NA');
+          if (val === 5) tally.sa++;
+          else if (val === 4) tally.a++;
+          else if (val === 3) tally.n++;
+          else if (val === 2) tally.d++;
+          else if (val === 1) tally.sd++;
+          else tally.na++;
+        });
+      }
+
+      content = `CLIENT SATISFACTION SURVEY (ARTA CSM — EXTERNAL SERVICES)\n`;
+      content += `Branch / Regional Office,${q(tenantName)}\n`;
+      content += `Period Covered,${q(period)}\n`;
+      content += `Total Respondents,${scopedFb.length}\n\n`;
+
+      content += 'DEMOGRAPHIC PROFILE\nCategory,Group,Total\n';
+      const ageLabels = ['1. 19 or lower', '2. 20-34', '3. 35-49', '4. 50-64', '5. 65 or higher', '6. Did not specify'];
+      ageLabels.forEach((lbl, i) => {
+        content += `Age,${q(lbl)},${ageCounts[i] ?? 0}\n`;
+      });
+      const sexLabels = ['1. Male', '2. Female', '3. Did not specify'];
+      sexLabels.forEach((lbl, i) => {
+        content += `Sex,${q(lbl)},${sexCounts[i] ?? 0}\n`;
+      });
+      const typeLabels = ['Citizen', 'Business', 'Government', 'Did not specify'];
+      typeLabels.forEach((lbl, i) => {
+        content += `Customer Type,${q(lbl)},${typeCounts[i] ?? 0}\n`;
+      });
+
+      content += '\nSERVICE QUALITY DIMENSIONS (SQD0 & SQD1-SQD8)\n';
+      content += 'Dimension,Strongly Agree,Agree,Neither Agree nor Disagree,Disagree,Strongly Disagree,N/A,Total Responses,Overall (%)\n';
+      let sumSa = 0;
+      let sumA = 0;
+      let sumN = 0;
+      let sumD = 0;
+      let sumSd = 0;
+      let sumNa = 0;
+
+      sqdKeys.forEach((def, idx) => {
+        const t = sqdTallies[idx];
+        if (t === undefined) return;
+        const total = t.sa + t.a + t.n + t.d + t.sd + t.na;
+        const valid = total - t.na;
+        const pct = valid > 0 ? `${(((t.sa + t.a) / valid) * 100).toFixed(2)}%` : 'N/A';
+        content += `${q(def.label)},${t.sa},${t.a},${t.n},${t.d},${t.sd},${t.na},${total},${q(pct)}\n`;
+        if (idx > 0) {
+          sumSa += t.sa;
+          sumA += t.a;
+          sumN += t.n;
+          sumD += t.d;
+          sumSd += t.sd;
+          sumNa += t.na;
+        }
+      });
+
+      const overallTotal = sumSa + sumA + sumN + sumD + sumSd + sumNa;
+      const overallValid = overallTotal - sumNa;
+      const overallPct = overallValid > 0 ? `${(((sumSa + sumA) / overallValid) * 100).toFixed(2)}%` : 'N/A';
+      content += `"Overall",${sumSa},${sumA},${sumN},${sumD},${sumSd},${sumNa},${overallTotal},${q(overallPct)}\n\n`;
+
+      content += 'CLIENT RESPONSES & COMMENTS\n';
+      content += 'Submission Date,Client,Service Availed,Channel,Client Type,Sex,Age,CC1,CC2,CC3,SQD0 Rating,Comment / Suggestion\n';
+      for (const fb of scopedFb) {
+        const parsed = parseNtcCsmSurveyRatings(fb.surveyRatingsJson);
+        const clientName = fb.isAnonymous ? 'Anonymous' : (fb.senderName || 'Client');
+        const channel = parsed?.channel ?? fb.feedbackContext;
+        content += `${q(fb.createdAt ?? '')},${q(clientName)},${q(fb.serviceName ?? '')},${q(channel)},${q(parsed?.clientType ?? 'Did not specify')},${q(parsed?.sex || 'Did not specify')},${q(parsed?.age ?? 'Did not specify')},${q(parsed?.cc1 ?? 'No response')},${q(parsed?.cc2 ?? 'N/A')},${q(parsed?.cc3 ?? 'N/A')},${parsed?.sqd0 ?? fb.rating},${q(fb.message ?? '')}\n`;
       }
       break;
     }

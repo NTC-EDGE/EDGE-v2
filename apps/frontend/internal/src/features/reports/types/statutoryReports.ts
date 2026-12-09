@@ -4,6 +4,7 @@ export type StatutoryReportCode =
   | 'ARTA-RA-11032'
   | 'NTC-SPECTRUM-INV'
   | 'NTC-CSMR-8888'
+  | 'ARTA-CSM-EXT'
   | 'NTC-NOV-ENF'
   | 'NTC-MIS-OPS'
   | 'NTC-COA-APP26-M'
@@ -49,7 +50,7 @@ export interface StatutoryReportMetadata {
   category: 'Operations' | 'Finance' | 'Compliance' | 'Spectrum' | 'CSAT' | 'Enforcement';
   badgeColor: string;
   requiresDateRange?: boolean;
-  filterType?: 'evaluator' | 'service' | 'entity' | 'schedule' | 'dateRange' | 'none';
+  filterType?: 'evaluator' | 'service' | 'entity' | 'schedule' | 'dateRange' | 'csmScope' | 'none';
   formatOptions?: StatutoryReportFormatOption[];
 }
 

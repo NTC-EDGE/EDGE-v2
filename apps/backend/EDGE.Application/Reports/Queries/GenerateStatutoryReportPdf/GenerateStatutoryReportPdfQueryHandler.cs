@@ -384,6 +384,7 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
         bool needsFeedback =
             normalizedCode == "NTC-MIS-OPS" ||
             normalizedCode == "NTC-CSMR-8888" ||
+            normalizedCode == "ARTA-CSM-EXT" ||
             normalizedCode == "ARTA-RA-11032";
 
         var allReceipts = skipAllGlobalOperationalData
@@ -703,6 +704,7 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
             ReportConstants.ArtaRa11032,
             ReportConstants.SpectrumInventory,
             ReportConstants.Csmr8888,
+            ReportConstants.ArtaCsmExt,
             ReportConstants.NovEnforcement
         };
 
@@ -712,6 +714,26 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
         var filteredFeedback = (allFeedback ?? new List<EDGE.Domain.Entities.Feedback>())
             .Where(f => f.CreatedAt >= filterStart && f.CreatedAt <= filterEnd)
             .ToList();
+
+        if (!string.IsNullOrWhiteSpace(fieldOfficeFilterLabel) && filteredFeedback.Count > 0)
+        {
+            var matchedAppIdSet = new HashSet<Guid>(filteredApps.Select(a => a.Id));
+            var allTenantAppIdSet = new HashSet<Guid>(tenantApps.Select(a => a.Id));
+            filteredFeedback = filteredFeedback
+                .Where(f => !f.ApplicationId.HasValue || matchedAppIdSet.Contains(f.ApplicationId.Value) || !allTenantAppIdSet.Contains(f.ApplicationId.Value))
+                .ToList();
+        }
+
+        ArtaCsmReportData? artaCsmData = null;
+        if (normalizedCode == "ARTA-CSM-EXT" || normalizedCode == "NTC-CSMR-8888")
+        {
+            var appsById = new Dictionary<Guid, ApplicationSummaryDto>();
+            foreach (var app in tenantApps)
+            {
+                appsById[app.Id] = app;
+            }
+            artaCsmData = ArtaCsmReportAggregator.Aggregate(filteredFeedback, appsById, trimmedSecondary);
+        }
 
         double avgCsat = filteredFeedback.Count > 0
             ? filteredFeedback.Average(f => f.Rating)
@@ -851,8 +873,9 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
             YtdPaidTransactions = ytdPaidTx.OrderByDescending(t => t.Date).ToList(),
             YtdOfficialReceipts = ytdValidReceipts,
             BankDeposits = bankDeposits,
-            FeedbackCount = filteredFeedback.Count,
-            AverageCsat = avgCsat
+            FeedbackCount = artaCsmData?.TotalRespondents ?? filteredFeedback.Count,
+            AverageCsat = avgCsat,
+            ArtaCsmData = artaCsmData
         };
 
         byte[] pdfBytes = _pdfGenerator.GeneratePdf(documentData);

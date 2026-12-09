@@ -48,7 +48,7 @@ const SIGNATORY_SLOTS: readonly SignatorySlotConfig[] = [
     titleKey: 'regionalDirectorTitle',
     namePlaceholder: 'e.g., ENGR. JUAN DELA CRUZ',
     titlePlaceholder: 'Regional Director',
-    usedIn: 'MIS Operations, Application Summaries, Volume Analytics, Examination Masterlist',
+    usedIn: 'MIS Operations, Application Summaries, Volume Analytics, Examination Masterlist, ARTA CSM Report',
   },
   {
     id: 'chief-eod',
@@ -59,7 +59,7 @@ const SIGNATORY_SLOTS: readonly SignatorySlotConfig[] = [
     titleKey: 'chiefEodTitle',
     namePlaceholder: 'e.g., ENGR. MARIA SANTOS',
     titlePlaceholder: 'Chief, Enforcement & Operations Division',
-    usedIn: 'Application Summaries (Evaluator, Service, Entity), Application Volume Analytics',
+    usedIn: 'Application Summaries (Evaluator, Service, Entity), Application Volume Analytics, ARTA CSM Report',
   },
   {
     id: 'exam-proctor',
@@ -104,7 +104,7 @@ const SIGNATORY_SLOTS: readonly SignatorySlotConfig[] = [
     titleKey: 'misOfficerTitle',
     namePlaceholder: 'Leave blank to use logged-in officer',
     titlePlaceholder: 'MIS / Planning Officer',
-    usedIn: 'Monthly Regional MIS & Operations Accomplishment Report (NTC-MIS-OPS-01)',
+    usedIn: 'Monthly Regional MIS & Operations Accomplishment Report (NTC-MIS-OPS), ARTA CSM Report (ARTA-CSM-EXT)',
     supportsAutoFallback: true,
   },
 ];

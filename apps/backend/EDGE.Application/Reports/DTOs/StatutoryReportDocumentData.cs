@@ -43,8 +43,13 @@ public sealed class StatutoryReportDocumentData
     public IReadOnlyList<BankDeposit> BankDeposits { get; init; } = Array.Empty<BankDeposit>();
     public int FeedbackCount { get; init; }
     public double AverageCsat { get; init; } = 5.0;
+    public ArtaCsmReportData? ArtaCsmData { get; init; }
 }
 
 public sealed record StatutoryReportPdfResult(
     byte[] PdfBytes,
+    string FileName);
+
+public sealed record StatutoryReportExcelResult(
+    byte[] ExcelBytes,
     string FileName);

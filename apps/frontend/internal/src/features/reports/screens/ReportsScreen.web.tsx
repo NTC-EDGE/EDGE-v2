@@ -32,7 +32,7 @@ import { StatutoryReportPreviewModal } from '../components/StatutoryReportPrevie
 import { StatutoryReportSummary, StatutoryReportCode, StatutoryReportMetadata } from '../types/statutoryReports';
 
 type FeatherIconName = React.ComponentProps<typeof Lucide>['name'];
-type TenantReportCategory = 'all' | 'finance' | 'applications' | 'operations';
+type TenantReportCategory = 'all' | 'finance' | 'applications' | 'operations' | 'csm';
 
 interface CategoryOption {
   id: TenantReportCategory;
@@ -42,10 +42,11 @@ interface CategoryOption {
 }
 
 const TENANT_CATEGORIES: CategoryOption[] = [
-  { id: 'all', label: 'All Official Reports', count: 10, icon: 'book' },
+  { id: 'all', label: 'All Official Reports', count: 11, icon: 'book' },
   { id: 'finance', label: 'Finance & Treasury (COA / BIR / BTr)', count: 4, icon: 'dollar-sign' },
   { id: 'applications', label: 'Application Ledgers (ARTA / NTC)', count: 4, icon: 'file-text' },
   { id: 'operations', label: 'Operations & Exams (MIS)', count: 2, icon: 'activity' },
+  { id: 'csm', label: 'Client Feedback & CSM (ARTA)', count: 1, icon: 'smile' },
 ];
 
 const STATUTORY_PERIODS: Array<{ id: StatutoryPeriod; label: string }> = [
@@ -89,6 +90,10 @@ export function ReportsScreen() {
         matchesCategory =
           code === 'NTC-MIS-OPS' ||
           code === 'NTC-EXAM-MST-01';
+      } else if (tenantCategory === 'csm') {
+        matchesCategory =
+          code === 'ARTA-CSM-EXT' ||
+          code === 'NTC-CSMR-8888';
       }
 
       if (!matchesCategory) return false;

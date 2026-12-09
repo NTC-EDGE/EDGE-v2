@@ -246,6 +246,10 @@ public partial class StatutoryReportDocument : IDocument
             case "NTC-EXAM-MST-01":
                 ComposeExamMasterlistReport(container);
                 break;
+            case "ARTA-CSM-EXT":
+            case "NTC-CSMR-8888":
+                ComposeArtaCsmReport(container);
+                break;
             default:
                 ComposeMisOperationsReport(container);
                 break;

@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
 using EDGE.Application.Common.Models;
 using EDGE.Application.Reports.DTOs;
+using EDGE.Application.Reports.Queries.GenerateStatutoryReportExcel;
 using EDGE.Application.Reports.Queries.GenerateStatutoryReportPdf;
 using EDGE.Application.Reports.Queries.GetOperationalReportStatistics;
 
@@ -72,6 +73,15 @@ public static class ReportEndpoints
             .WithName("DownloadStatutoryReport")
             .WithSummary("Download an official QuestPDF vector statutory report document.")
             .Produces(StatusCodes.Status200OK, contentType: "application/pdf")
+            .ProducesValidationProblem(StatusCodes.Status400BadRequest)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces(StatusCodes.Status403Forbidden);
+
+        group.MapGet("/statutory/excel", DownloadStatutoryReportExcel)
+            .RequireRateLimiting(EDGE.Api.Services.RateLimitPolicies.HeavyCompute)
+            .WithName("DownloadStatutoryReportExcel")
+            .WithSummary("Download an official ARTA CSM Excel (.xlsx) workbook matching the official ARTA template.")
+            .Produces(StatusCodes.Status200OK, contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
             .ProducesValidationProblem(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status401Unauthorized)
             .Produces(StatusCodes.Status403Forbidden);
@@ -182,5 +192,54 @@ public static class ReportEndpoints
 
         httpContext.Response.Headers.ContentDisposition = EDGE.Application.Common.Helpers.HttpFileNameHelper.BuildInlineContentDisposition(pdfResult.FileName, "Report.pdf");
         return Results.File(pdfResult.PdfBytes, "application/pdf", enableRangeProcessing: true);
+    }
+
+    public static async Task<IResult> DownloadStatutoryReportExcel(
+        [FromQuery] string? code,
+        [FromQuery] Guid? tenantId,
+        [FromQuery] string? period,
+        [FromQuery] DateTime? startDate,
+        [FromQuery] DateTime? endDate,
+        [FromQuery] string? secondaryFilter,
+        [FromQuery] string? fieldOffices,
+        IMediator mediator,
+        IValidator<GenerateStatutoryReportExcelQuery> validator,
+        CancellationToken cancellationToken)
+    {
+        var query = new GenerateStatutoryReportExcelQuery(
+            Code: code,
+            TenantId: tenantId,
+            Period: period,
+            StartDate: startDate,
+            EndDate: endDate,
+            SecondaryFilter: secondaryFilter,
+            FieldOffices: fieldOffices);
+
+        var validationResult = await validator.ValidateAsync(query, cancellationToken);
+        if (!validationResult.IsValid)
+        {
+            return Results.ValidationProblem(validationResult.ToDictionary());
+        }
+
+        var result = await mediator.Send(query, cancellationToken);
+        if (!result.Succeeded || result.Data == null)
+        {
+            if (result.Message != null && result.Message.StartsWith("403", StringComparison.OrdinalIgnoreCase))
+            {
+                return Results.Forbid();
+            }
+            if (result.Message != null && result.Message.StartsWith("401", StringComparison.OrdinalIgnoreCase))
+            {
+                return Results.Unauthorized();
+            }
+            return Results.BadRequest(result);
+        }
+
+        var excelResult = result.Data;
+        var safeFileName = EDGE.Application.Common.Helpers.HttpFileNameHelper.SanitizeAsciiExcelFileName(excelResult.FileName, "ARTA_CSM_Report.xlsx");
+        return Results.File(
+            excelResult.ExcelBytes,
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            safeFileName);
     }
 }

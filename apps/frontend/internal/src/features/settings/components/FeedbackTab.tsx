@@ -9,8 +9,10 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { COLORS, SPACING, RADIUS, SHADOWS, TYPOGRAPHY, Icon as Lucide, SkeletonLoader } from '@edge/ui';
-import { useAdminFeedback, FeedbackDto, parseNtcCsmSurveyRatings } from '@edge/api';
+import { useAdminFeedback, parseNtcCsmSurveyRatings } from '@edge/api';
 import { useAuthContext } from '../../auth/context/AuthContext';
+import { StatutoryReportPreviewModal } from '../../reports/components/StatutoryReportPreviewModal';
+import { STATUTORY_REPORTS_LIST } from '../../reports/utils/statutoryReportGenerator';
 import { FeedbackItem } from '../types/adminSettingsTypes';
 
 interface FeedbackTabProps {
@@ -27,6 +29,26 @@ export function FeedbackTab({ onDeleteFeedback }: FeedbackTabProps) {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [showArtaCsmModal, setShowArtaCsmModal] = useState(false);
+
+  const artaCsmReportMeta = useMemo(
+    () => STATUTORY_REPORTS_LIST.find((r) => r.code === 'ARTA-CSM-EXT') ?? null,
+    []
+  );
+
+  const defaultMonthRange = useMemo(() => {
+    const now = new Date();
+    const start = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10);
+    const end = now.toISOString().slice(0, 10);
+    return { start, end, period: `${start} to ${end}` };
+  }, []);
+
+  const tenantDisplayName = useMemo(() => {
+    const fromFb = apiFeedback.find((f) => typeof f.tenantName === 'string' && f.tenantName.trim().length > 0)?.tenantName;
+    if (typeof fromFb === 'string' && fromFb.trim().length > 0) return fromFb.trim();
+    if (typeof user?.tenantName === 'string' && user.tenantName.trim().length > 0) return user.tenantName.trim();
+    return 'NTC Regional Office';
+  }, [apiFeedback, user?.tenantName]);
 
   const filteredFeedback = useMemo(() => {
     if (searchQuery.trim() === '') return apiFeedback;
@@ -87,6 +109,15 @@ export function FeedbackTab({ onDeleteFeedback }: FeedbackTabProps) {
 
         {/* Refresh & Filter Controls */}
         <View style={styles.filterControlsRow}>
+          {artaCsmReportMeta !== null && (
+            <Pressable
+              style={[styles.filterBtn, styles.csmReportBtn]}
+              onPress={() => setShowArtaCsmModal(true)}
+            >
+              <Lucide name="file-text" size={15} color="#0F766E" />
+              <Text style={[styles.filterBtnText, styles.csmReportBtnText]}>ARTA CSM Report</Text>
+            </Pressable>
+          )}
           <Pressable style={styles.filterBtn} onPress={() => refetch()}>
             <Lucide name="refresh-cw" size={15} color={COLORS.brand[700]} />
             <Text style={styles.filterBtnText}>Refresh</Text>
@@ -328,6 +359,24 @@ export function FeedbackTab({ onDeleteFeedback }: FeedbackTabProps) {
             Showing {filteredFeedback.length} of {apiFeedback.length} entries
           </Text>
         </View>
+      )}
+
+      {/* Official ARTA CSM Report Preview & Export Modal */}
+      {artaCsmReportMeta !== null && (
+        <StatutoryReportPreviewModal
+          visible={showArtaCsmModal}
+          report={artaCsmReportMeta}
+          tenantName={tenantDisplayName}
+          tenantId={user?.tenantId ?? null}
+          period={defaultMonthRange.period}
+          startDate={defaultMonthRange.start}
+          endDate={defaultMonthRange.end}
+          applications={[]}
+          transactions={[]}
+          feedback={apiFeedback}
+          userName={user?.name ?? null}
+          onClose={() => setShowArtaCsmModal(false)}
+        />
       )}
     </View>
   );
@@ -601,5 +650,12 @@ const styles = StyleSheet.create({
     fontFamily: TYPOGRAPHY.fonts.primary,
     color: COLORS.neutral[500],
     fontWeight: '500',
+  },
+  csmReportBtn: {
+    backgroundColor: '#F0FDFA',
+    borderColor: '#99F6E4',
+  },
+  csmReportBtnText: {
+    color: '#0F766E',
   },
 });

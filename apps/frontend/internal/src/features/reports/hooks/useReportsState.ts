@@ -950,9 +950,9 @@ export function useReportsState() {
         });
         recordCount = examScoped.length;
         complianceRate = 100;
-      } else if (meta.code === 'NTC-CSMR-8888') {
+      } else if (meta.code === 'NTC-CSMR-8888' || meta.code === 'ARTA-CSM-EXT') {
         recordCount = filteredFeedback.length;
-        complianceRate = Math.round((Number(stats.avgCsat) / 5) * 100);
+        complianceRate = filteredFeedback.length > 0 ? Math.round((Number(stats.avgCsat) / 5) * 100) : 0;
       } else if (meta.code === 'ARTA-RA-11032') {
         complianceRate = stats.approvalRate;
       } else if (meta.code === 'NTC-NOV-ENF') {

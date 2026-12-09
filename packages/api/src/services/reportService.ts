@@ -166,4 +166,22 @@ export const reportService = {
       return response.data;
     });
   },
+
+  getStatutoryReportExcelUrl: (params: PrintStatutoryReportParams): string => {
+    const base = typeof apiClient.defaults.baseURL === 'string' ? apiClient.defaults.baseURL.trim().replace(/\/+$/, '') : '';
+    const qs = new URLSearchParams(buildStatutoryPrintQueryParams(params, true)).toString();
+    return `${base}/api/v2/reports/statutory/excel?${qs}`;
+  },
+
+  downloadStatutoryReportExcel: async (params: PrintStatutoryReportParams) => {
+    return safeAsync(async () => {
+      const queryParams = buildStatutoryPrintQueryParams(params, true);
+      const response = await apiClient.get<Blob>('/api/v2/reports/statutory/excel', {
+        params: queryParams,
+        responseType: 'blob',
+        timeout: HEAVY_API_TIMEOUT_MS,
+      });
+      return response.data;
+    });
+  },
 };

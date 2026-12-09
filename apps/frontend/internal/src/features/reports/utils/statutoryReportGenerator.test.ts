@@ -80,8 +80,8 @@ describe('statutoryReportGenerator', () => {
     },
   ];
 
-  it('should have 16 statutory reports metadata', () => {
-    expect(STATUTORY_REPORTS_LIST).toHaveLength(10);
+  it('should have 11 official tenant statutory reports metadata including ARTA-CSM-EXT', () => {
+    expect(STATUTORY_REPORTS_LIST).toHaveLength(11);
     const codes = STATUTORY_REPORTS_LIST.map((r) => r.code);
     expect(codes).toContain('NTC-MIS-OPS');
     expect(codes).toContain('NTC-COA-APP26-M');
@@ -93,6 +93,7 @@ describe('statutoryReportGenerator', () => {
     expect(codes).toContain('NTC-APP-SUM-ENT');
     expect(codes).toContain('NTC-APP-VOL-01');
     expect(codes).toContain('NTC-EXAM-MST-01');
+    expect(codes).toContain('ARTA-CSM-EXT');
   });
 
   describe('generateStatutoryCsv', () => {
@@ -263,8 +264,10 @@ describe('statutoryReportGenerator', () => {
       expect(result.content).not.toContain('APP-2026-002');
     });
 
-    it('should expose both standard and ntc-sheet format options on all 10 statutory reports', () => {
-      for (const report of STATUTORY_REPORTS_LIST) {
+    it('should expose both standard and ntc-sheet format options on all 10 NTC sheet statutory reports', () => {
+      const sheetReports = STATUTORY_REPORTS_LIST.filter((r) => r.code !== 'ARTA-CSM-EXT');
+      expect(sheetReports).toHaveLength(10);
+      for (const report of sheetReports) {
         expect(report.formatOptions?.map((o) => o.id)).toEqual(['standard', 'ntc-sheet']);
       }
     });
@@ -494,6 +497,66 @@ describe('statutoryReportGenerator', () => {
       expect(sumCsv.content).toContain('"Private Portable Radio Station License (REN)",1');
       expect(sumCsv.content).toContain('"Private Portable Radio Station License (MOD)",1');
       expect(sumCsv.content).toContain('TOTAL,2');
+    });
+  });
+
+  describe('ARTA Client Satisfaction Measurement (ARTA-CSM-EXT)', () => {
+    it('should register ARTA-CSM-EXT in STATUTORY_REPORTS_LIST and export structured CSM CSV with ARTA percentages', () => {
+      const csmReport = STATUTORY_REPORTS_LIST.find((r) => r.code === 'ARTA-CSM-EXT');
+      expect(csmReport).toBeDefined();
+      expect(csmReport?.category).toBe('CSAT');
+
+      const csmFeedback: FeedbackDto[] = [
+        {
+          id: 'fb-csm-1',
+          senderName: 'Elena Cruz',
+          senderEmail: 'elena@example.ph',
+          subject: 'NTC CSM Pre-Release Feedback',
+          message: 'Very accommodating staff!',
+          rating: 5,
+          feedbackContext: 'PreRelease',
+          serviceName: 'Amateur Radio Station License',
+          status: 'Reviewed',
+          isAnonymous: false,
+          createdAt: '2026-01-18T09:00:00Z',
+          surveyRatingsJson: JSON.stringify({
+            clientType: 'Citizen',
+            sex: 'Female',
+            age: '29',
+            cc1: 1,
+            cc2: 1,
+            cc3: 1,
+            sqd0: 5,
+            sqd1: 5,
+            sqd2: 4,
+            sqd3: 5,
+            sqd4: 4,
+            sqd5: 'NA',
+            sqd6: 5,
+            sqd7: 5,
+            sqd8: 3,
+            channel: 'Online',
+          }),
+        },
+      ];
+
+      const csv = generateStatutoryCsv(
+        'ARTA-CSM-EXT',
+        'NTC Region I',
+        'January 2026',
+        [],
+        [],
+        csmFeedback
+      );
+
+      expect(csv.filename).toContain('ARTA_CSM_External_');
+      expect(csv.content).toContain('CLIENT SATISFACTION SURVEY (ARTA CSM — EXTERNAL SERVICES)');
+      expect(csv.content).toContain('Age,"2. 20-34",1');
+      expect(csv.content).toContain('Sex,"2. Female",1');
+      expect(csv.content).toContain('Customer Type,"Citizen",1');
+      expect(csv.content).toContain('"5. Costs",0,0,0,0,0,1,1,"N/A"');
+      expect(csv.content).toContain('"Overall",4,2,1,0,0,1,8,"85.71%"');
+      expect(csv.content).toContain('Very accommodating staff!');
     });
   });
 });
