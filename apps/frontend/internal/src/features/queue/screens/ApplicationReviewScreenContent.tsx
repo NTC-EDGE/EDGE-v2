@@ -176,7 +176,6 @@ export function ApplicationReviewScreenContent({
 
         if (Object.keys(payload).length === 0) {
           await mutateApplications(id);
-          await refetch();
           return;
         }
 
@@ -1620,10 +1619,8 @@ export function ApplicationReviewScreenContent({
         visible={showGenerateSoa}
         app={app}
         onClose={() => setShowGenerateSoa(false)}
-        onSuccess={async () => {
+        onSuccess={() => {
           setInnerTab("soa");
-          await mutateApplications(app.id);
-          await refetch();
         }}
       />
       <SoaReportPreviewModal

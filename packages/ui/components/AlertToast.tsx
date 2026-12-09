@@ -1,13 +1,22 @@
-import React from "react";
+import React, { useEffect, useState, useCallback } from "react";
 import { StyleSheet, Text, View, TouchableOpacity, ViewStyle, TextStyle } from "react-native";
 import { Feather as Icon } from "@expo/vector-icons";
 import { TYPOGRAPHY } from "../theme/tokens";
 import { useTheme } from "../theme/useTheme";
+import {
+  AlertToastVariant,
+  GlobalToastEvent,
+  subscribeToasts,
+  toast,
+} from "./toastBus";
+
+export { subscribeToasts, toast };
+export type { AlertToastVariant, GlobalToastEvent };
 
 export interface AlertToastProps {
   message: string | null;
   onDismiss?: () => void;
-  variant?: "error" | "success" | "warning" | "info";
+  variant?: AlertToastVariant;
   style?: ViewStyle;
 }
 
@@ -77,7 +86,71 @@ export function AlertToast({
   );
 }
 
+export function GlobalToastHost() {
+  const [items, setItems] = useState<GlobalToastEvent[]>([]);
+
+  const dismiss = useCallback((id: string) => {
+    setItems((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  useEffect(() => {
+    const timers = new Map<string, ReturnType<typeof setTimeout>>();
+
+    const unsubscribe = subscribeToasts((event) => {
+      setItems((prev) => [...prev.slice(-3), event]);
+      const timer = setTimeout(() => {
+        timers.delete(event.id);
+        setItems((prev) => prev.filter((item) => item.id !== event.id));
+      }, event.durationMs);
+      timers.set(event.id, timer);
+    });
+
+    return () => {
+      unsubscribe();
+      timers.forEach((timer) => clearTimeout(timer));
+      timers.clear();
+    };
+  }, []);
+
+  if (items.length === 0) {
+    return null;
+  }
+
+  return (
+    <View style={styles.hostContainer} pointerEvents="box-none">
+      {items.map((item) => (
+        <AlertToast
+          key={item.id}
+          message={item.message}
+          variant={item.variant}
+          onDismiss={() => dismiss(item.id)}
+          style={styles.hostToastItem}
+        />
+      ))}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  hostContainer: {
+    position: "absolute",
+    top: 16,
+    right: 16,
+    left: 16,
+    alignItems: "flex-end",
+    gap: 8,
+    zIndex: 99999,
+    elevation: 24,
+  },
+  hostToastItem: {
+    width: "100%",
+    maxWidth: 420,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.14,
+    shadowRadius: 12,
+    elevation: 10,
+  },
   baseContainer: {
     padding: 14,
     borderRadius: 12,
@@ -97,28 +170,4 @@ const styles = StyleSheet.create({
     padding: 4,
   },
 });
-
-export const toast = {
-  success: (msg: string) => {
-    // Graceful no-op on platforms without DOM, usable by components
-    if (typeof console !== "undefined") {
-      console.log(`[Toast Success]: ${msg}`);
-    }
-  },
-  error: (msg: string) => {
-    if (typeof console !== "undefined") {
-      console.warn(`[Toast Error]: ${msg}`);
-    }
-  },
-  warning: (msg: string) => {
-    if (typeof console !== "undefined") {
-      console.warn(`[Toast Warning]: ${msg}`);
-    }
-  },
-  info: (msg: string) => {
-    if (typeof console !== "undefined") {
-      console.info(`[Toast Info]: ${msg}`);
-    }
-  },
-};
 

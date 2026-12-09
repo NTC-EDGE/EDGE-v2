@@ -60,7 +60,26 @@ interface GenerateSoaModalProps {
   visible: boolean;
   app: ApplicationData;
   onClose: () => void;
-  onSuccess?: () => void;
+  onSuccess?: () => void | Promise<void>;
+}
+
+function getApiFailureMessage(res: unknown, err: unknown, fallback: string): string | null {
+  if (err !== null && err !== undefined) {
+    if (typeof err === 'string' && err.trim().length > 0) return err.trim();
+    if (typeof err === 'object' && Reflect.has(err, 'message')) {
+      const msg = Reflect.get(err, 'message');
+      if (typeof msg === 'string' && msg.trim().length > 0) return msg.trim();
+    }
+    return fallback;
+  }
+  if (typeof res === 'object' && res !== null && Reflect.has(res, 'succeeded')) {
+    const succeeded = Reflect.get(res, 'succeeded');
+    if (succeeded === false) {
+      const msg = Reflect.has(res, 'message') ? Reflect.get(res, 'message') : undefined;
+      return typeof msg === 'string' && msg.trim().length > 0 ? msg.trim() : fallback;
+    }
+  }
+  return null;
 }
 
 function resolveApplicantAddress(applicant: ApplicantItem, fallbackAddress: string): string {
@@ -717,7 +736,7 @@ export function GenerateSoaModal({
             : resolveIndividualApplicantAddress(targetApp, fallbackAddress);
         const indivType: IssuedToTypeDto = 'Individual';
 
-        const [, err] = await applicationService.createSoa(app.id, {
+        const [res, err] = await applicationService.createSoa(app.id, {
           applicantId: targetApp.id,
           noOfUnits: undefined,
           issuedToType: indivType,
@@ -738,24 +757,29 @@ export function GenerateSoaModal({
           paymentStage: validPaymentStage,
         });
 
-        if (err !== null) {
+        const indivErr = getApiFailureMessage(
+          res,
+          err,
+          `Failed to ${existingApplicantSoa ? 'update' : 'generate'} Individual SOA for ${indivName}.`
+        );
+        if (indivErr !== null) {
           setSubmitting(false);
-          toast.error(`Failed to generate Individual SOA for ${indivName}.`);
+          toast.error(indivErr);
           return;
         }
       }
 
-      setSubmitting(false);
       const msg =
         targetApplicants.length > 1
-          ? `Generated ${targetApplicants.length} Individual Statement(s) of Account.`
-          : `Individual Statement of Account ${existingApplicantSoa ? 'updated' : 'generated'} for ${targetApplicants[0]?.name || 'applicant'}.`;
-      toast.success(msg);
+          ? `Updated ${targetApplicants.length} Individual Statement(s) of Account successfully.`
+          : `Individual Statement of Account ${existingApplicantSoa ? 'updated' : 'generated'} successfully for ${targetApplicants[0]?.name || 'applicant'}.`;
       await mutateApplications(app.id);
       if (onSuccess) {
-        onSuccess();
+        await onSuccess();
       }
+      setSubmitting(false);
       onClose();
+      toast.success(msg);
       return;
     }
 
@@ -767,7 +791,7 @@ export function GenerateSoaModal({
       ? (issuedToAddress.trim() || resolveInitialAddress(app, 'BULK'))
       : issuedToAddress.trim();
 
-    const [, err] = await applicationService.createSoa(app.id, {
+    const [res, err] = await applicationService.createSoa(app.id, {
       applicantId: undefined,
       noOfUnits: isBulkApp ? Math.max(eligibleApplicants.length, 1) : undefined,
       issuedToType: bulkOrSingleType,
@@ -789,20 +813,27 @@ export function GenerateSoaModal({
       chargeDstPerDocument: isBulkApp ? chargeDstPerDocument : undefined,
     });
 
-    setSubmitting(false);
-
-    if (err !== null) {
-      toast.error('Failed to generate Statement of Account.');
+    const saveErr = getApiFailureMessage(
+      res,
+      err,
+      isExistingSoa ? 'Failed to update Statement of Account.' : 'Failed to generate Statement of Account.'
+    );
+    if (saveErr !== null) {
+      setSubmitting(false);
+      toast.error(saveErr);
       return;
     }
 
-    const successMsg = isExistingSoa ? 'Statement of Account updated.' : 'Statement of Account generated.';
-    toast.success(successMsg);
+    const successMsg = isExistingSoa
+      ? 'Statement of Account updated successfully.'
+      : 'Statement of Account generated successfully.';
     await mutateApplications(app.id);
     if (onSuccess) {
-      onSuccess();
+      await onSuccess();
     }
+    setSubmitting(false);
     onClose();
+    toast.success(successMsg);
   };
 
   return (

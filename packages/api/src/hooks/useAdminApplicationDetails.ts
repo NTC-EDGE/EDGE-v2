@@ -17,13 +17,18 @@ export function useAdminApplicationDetails(
   const { data, error, isLoading, mutate } = useSWR<ApiResponse<ApplicationDto>>(
     key,
     async (url: string) => {
-      const res = await apiClient.get<ApiResponse<ApplicationDto>>(url);
+      const res = await apiClient.get<ApiResponse<ApplicationDto>>(url, {
+        headers: {
+          'Cache-Control': 'no-cache',
+          Pragma: 'no-cache',
+        },
+      });
       return res.data;
     },
     {
       revalidateOnFocus: options?.revalidateOnFocus ?? true,
       refreshInterval: options?.refreshInterval,
-      dedupingInterval: options?.dedupingInterval ?? 5000,
+      dedupingInterval: options?.dedupingInterval ?? 1500,
       keepPreviousData: true,
     }
   );

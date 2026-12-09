@@ -378,6 +378,11 @@ public class CreateSoaCommandHandler : IRequestHandler<CreateSoaCommand, ApiResp
             soa.SoaNumber = requestedManualSoaNumber;
         }
 
+        if (isExistingSoa && soa.Status == SoaStatus.Returned)
+        {
+            soa.Status = SoaStatus.Pending;
+        }
+
         soa.ApplicantId = resolvedApplicantId;
         soa.IssuedToType = issuedToType;
         soa.IssuedToName = resolvedIssuedToName;

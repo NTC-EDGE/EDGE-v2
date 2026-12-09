@@ -7,7 +7,7 @@ import { tokenCache } from "./tokenCache";
 if (Platform.OS !== "web") {
   WebBrowser.maybeCompleteAuthSession();
 }
-import { COLORS, RADIUS, SPACING, TYPOGRAPHY, ThemeProvider } from "@edge/ui";
+import { COLORS, GlobalToastHost, RADIUS, SPACING, TYPOGRAPHY, ThemeProvider } from "@edge/ui";
 import { AuthProvider } from "./src/features/auth/context/AuthContext";
 import { RoleProvider } from "./src/features/shell/context/RoleContext";
 import { PermissionProvider } from "./src/features/shell/context/PermissionContext";
@@ -61,6 +61,7 @@ export default function App() {
           </AuthProvider>
         </ClerkProvider>
       </ForbiddenToastProvider>
+      <GlobalToastHost />
     </ThemeProvider>
   );
 }

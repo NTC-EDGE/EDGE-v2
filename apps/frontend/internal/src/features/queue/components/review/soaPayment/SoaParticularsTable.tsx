@@ -31,7 +31,15 @@ interface SoaParticularsTableProps {
   isSoaReturned: boolean;
   onOpenGenerateSoa: () => void;
   onPreviewReport: (reportType: 'soa' | 'op' | 'or') => void;
-  updateApplication: (id: string, patch: Partial<ApplicationData>) => void;
+  updateApplication: (id: string, patch: Partial<ApplicationData>) => void | Promise<void>;
+}
+
+function isApiCallFailed(res: unknown, err: unknown): boolean {
+  if (err !== null && err !== undefined) return true;
+  if (typeof res === 'object' && res !== null && Reflect.has(res, 'succeeded')) {
+    return Reflect.get(res, 'succeeded') === false;
+  }
+  return false;
 }
 
 export function SoaParticularsTable({
@@ -63,6 +71,7 @@ export function SoaParticularsTable({
   const allowManualSoaNumber = tenantConfig.allowManualSoaNumber === true;
   const [editingSoaNumber, setEditingSoaNumber] = useState(false);
   const [soaNumberDraft, setSoaNumberDraft] = useState("");
+  const [optimisticSoaNumber, setOptimisticSoaNumber] = useState<string | null>(null);
   const [isSavingSoaNumber, setIsSavingSoaNumber] = useState(false);
 
   const isIndividualSoaMode =
@@ -73,6 +82,10 @@ export function SoaParticularsTable({
   const [selectedSoaId, setSelectedSoaId] = useState<string | null>(
     app.soasList && app.soasList.length > 0 ? (app.soasList[0]?.id ?? null) : null
   );
+
+  const activeSoaRecord = isIndividualSoaMode && app.soasList
+    ? (app.soasList.find((s) => s.id === selectedSoaId) ?? app.soasList[0])
+    : undefined;
 
   useEffect(() => {
     if (app.soasList && app.soasList.length > 0) {
@@ -86,11 +99,22 @@ export function SoaParticularsTable({
   }, [app.soasList, selectedSoaId]);
 
   useEffect(() => {
+    setOptimisticSoaNumber(null);
     setOptimisticDueDate(null);
     setOptimisticRemarks(null);
+    setEditingSoaNumber(false);
     setEditingDueDate(false);
     setEditingRemarks(false);
   }, [app.id, selectedSoaId]);
+
+  useEffect(() => {
+    if (optimisticSoaNumber !== null) {
+      const serverSoaNo = (activeSoaRecord?.soaNumber ?? app.soaNumber ?? "").trim();
+      if (serverSoaNo === optimisticSoaNumber) {
+        setOptimisticSoaNumber(null);
+      }
+    }
+  }, [activeSoaRecord?.soaNumber, app.soaNumber, optimisticSoaNumber]);
 
   useEffect(() => {
     if (optimisticDueDate !== null) {
@@ -99,7 +123,7 @@ export function SoaParticularsTable({
         setOptimisticDueDate(null);
       }
     }
-  }, [app.dueDate, app.soaDueDate, optimisticDueDate]);
+  }, [activeSoaRecord?.dueDate, app.dueDate, app.soaDueDate, optimisticDueDate]);
 
   useEffect(() => {
     if (optimisticRemarks !== null) {
@@ -108,13 +132,9 @@ export function SoaParticularsTable({
         setOptimisticRemarks(null);
       }
     }
-  }, [app.soaRemarks, app.soaNoteText, app.remarks, optimisticRemarks]);
+  }, [activeSoaRecord?.remarks, activeSoaRecord?.soaNoteText, app.soaRemarks, app.soaNoteText, app.remarks, optimisticRemarks]);
 
-  const activeSoaRecord = isIndividualSoaMode && app.soasList
-    ? (app.soasList.find((s) => s.id === selectedSoaId) ?? app.soasList[0])
-    : undefined;
-
-  const displayedSoaNumber = activeSoaRecord?.soaNumber ?? app.soaNumber;
+  const displayedSoaNumber = optimisticSoaNumber ?? activeSoaRecord?.soaNumber ?? app.soaNumber;
   const displayedSoaItems = activeSoaRecord?.items && activeSoaRecord.items.length > 0
     ? activeSoaRecord.items
     : app.soaItems;
@@ -190,7 +210,7 @@ export function SoaParticularsTable({
           rec.issuedToAddress && rec.issuedToAddress.trim().length > 0
             ? rec.issuedToAddress.trim()
             : (matchedApp ? resolveIndividualApplicantAddress(matchedApp, resolveInitialAddress(app, "INDIVIDUAL")) : resolveInitialAddress(app, "INDIVIDUAL"));
-        const [, err] = await applicationService.createSoa(app.id, {
+        const [res, err] = await applicationService.createSoa(app.id, {
           applicantId: rec.applicantId,
           noOfUnits: 1,
           issuedToType: "Individual",
@@ -201,7 +221,7 @@ export function SoaParticularsTable({
           remarks: resolvedRemarks.trim() || undefined,
           soaNoteId: resolvedNoteId || undefined,
         });
-        if (err !== null) {
+        if (isApiCallFailed(res, err)) {
           return false;
         }
       }
@@ -232,7 +252,7 @@ export function SoaParticularsTable({
           )
         : 1;
 
-    const [, err] = await applicationService.createSoa(app.id, {
+    const [res, err] = await applicationService.createSoa(app.id, {
       applicantId: undefined,
       noOfUnits: app.applicationType === "BULK" ? eligibleCount : 1,
       issuedToType,
@@ -247,7 +267,7 @@ export function SoaParticularsTable({
       soaNoteId: resolvedNoteId || undefined,
     });
 
-    return err === null;
+    return !isApiCallFailed(res, err);
   };
 
   const amountWords = amountToWords(displayedSoaTotal);
@@ -293,16 +313,19 @@ export function SoaParticularsTable({
                         return;
                       }
                       setIsSavingSoaNumber(true);
+                      setOptimisticSoaNumber(cleanNumber);
                       const [res, err] = await applicationService.updateSoaNumber(targetSoaId, cleanNumber);
-                      setIsSavingSoaNumber(false);
                       if (err !== null || !res?.succeeded) {
+                        setOptimisticSoaNumber(null);
+                        setIsSavingSoaNumber(false);
                         toast.error(err || res?.message || "Failed to update SOA number.");
                         return;
                       }
                       setEditingSoaNumber(false);
-                      updateApplication(app.id, { soaNumber: cleanNumber });
-                      toast.success("SOA number updated.");
-                      void mutateApplications(app.id);
+                      await mutateApplications(app.id);
+                      await updateApplication(app.id, {});
+                      setIsSavingSoaNumber(false);
+                      toast.success("SOA number updated successfully.");
                     }}
                   >
                     <Text style={[styles.inlineEditSave, { color: isDark ? colors.brand[400] : colors.brand[700] }]}>
@@ -823,15 +846,16 @@ export function SoaParticularsTable({
                       setOptimisticDueDate(cleanDue);
                       setEditingDueDate(false);
                       const ok = await persistSoaUpdate({ dueDate: cleanDue });
-                      setIsSavingDueDate(false);
                       if (!ok) {
                         setOptimisticDueDate(null);
+                        setIsSavingDueDate(false);
                         toast.error("Failed to update SOA payment due date.");
                         return;
                       }
-                      toast.success("SOA payment due date updated.");
                       await mutateApplications(app.id);
-                      updateApplication(app.id, {});
+                      await updateApplication(app.id, {});
+                      setIsSavingDueDate(false);
+                      toast.success("SOA payment due date updated successfully.");
                     }}
                   >
                     <Text style={styles.inlineSaveBtnText}>
@@ -999,15 +1023,16 @@ export function SoaParticularsTable({
                         remarks: cleanRemarks,
                         soaNoteId: selectedNoteIdDraft,
                       });
-                      setIsSavingRemarks(false);
                       if (!ok) {
                         setOptimisticRemarks(null);
+                        setIsSavingRemarks(false);
                         toast.error("Failed to update SOA remarks.");
                         return;
                       }
-                      toast.success("SOA remarks and instructions updated.");
                       await mutateApplications(app.id);
-                      updateApplication(app.id, {});
+                      await updateApplication(app.id, {});
+                      setIsSavingRemarks(false);
+                      toast.success("SOA remarks updated successfully.");
                     }}
                   >
                     <Text style={styles.inlineSaveBtnText}>

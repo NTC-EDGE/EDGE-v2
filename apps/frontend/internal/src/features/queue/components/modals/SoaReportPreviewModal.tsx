@@ -100,7 +100,7 @@ interface SoaReportPreviewModalProps {
   onClose: () => void;
   onOpenGenerateSoa?: () => void;
   onApproveOp?: () => void;
-  updateApplication?: (id: string, patch: Partial<ApplicationData>) => void;
+  updateApplication?: (id: string, patch: Partial<ApplicationData>) => void | Promise<void>;
 }
 
 export function SoaReportPreviewModal({
@@ -220,11 +220,44 @@ export function SoaReportPreviewModal({
     }
   }, [showActionMenu]);
 
+  const soaContentVersion = useMemo(() => {
+    const itemsSig = (app.soaItems ?? [])
+      .map((i) => `${i.code}:${i.particular}:${i.validityYears}:${i.noOfUnits}:${i.fees}:${i.amount}`)
+      .join('|');
+    const listSig = (app.soasList ?? [])
+      .map((s) => `${s.id}:${s.soaNumber}:${s.totalAmount}:${s.dueDate}:${s.remarks ?? ''}:${s.items.length}`)
+      .join('|');
+    return [
+      app.soaId ?? '',
+      app.soaNumber ?? '',
+      String(app.totalAmountDue ?? 0),
+      app.soaDueDate ?? app.dueDate ?? '',
+      app.soaRemarks ?? '',
+      app.soaIssuedToName ?? '',
+      app.soaIssuedToAddress ?? '',
+      app.payment?.opNumber ?? '',
+      itemsSig,
+      listSig,
+    ].join('::');
+  }, [
+    app.soaId,
+    app.soaNumber,
+    app.totalAmountDue,
+    app.soaDueDate,
+    app.dueDate,
+    app.soaRemarks,
+    app.soaIssuedToName,
+    app.soaIssuedToAddress,
+    app.payment?.opNumber,
+    app.soaItems,
+    app.soasList,
+  ]);
+
   useEffect(() => {
     let active = true;
     let createdUrl: string | null = null;
 
-    if (Platform.OS === 'web' && viewFormat === 'pdf' && (docType === 'soa' || docType === 'op' || docType === 'or')) {
+    if (visible && Platform.OS === 'web' && viewFormat === 'pdf' && (docType === 'soa' || docType === 'op' || docType === 'or')) {
       setIsLoadingPdf(true);
       setPdfError(null);
       setPdfBlobUrl(null);
@@ -277,7 +310,7 @@ export function SoaReportPreviewModal({
         window.URL.revokeObjectURL(createdUrl);
       }
     };
-  }, [app.id, docType, viewFormat, reloadKey, effectiveSelectedOr, orTemplate, soaPrintOptions, opPrintOptions]);
+  }, [visible, app.id, docType, viewFormat, reloadKey, effectiveSelectedOr, orTemplate, soaPrintOptions, opPrintOptions, soaContentVersion]);
 
   const handleRetryPdf = () => {
     setReloadKey((prev) => prev + 1);
@@ -459,14 +492,12 @@ export function SoaReportPreviewModal({
       return;
     }
     setEditingOpNumber(false);
-    if (updateApplication) {
-      updateApplication(app.id, {
-        payment: { ...app.payment, opNumber: cleanNumber },
-      });
-    }
-    toast.success('Order of Payment number updated.');
     await mutateApplications(app.id);
+    if (updateApplication) {
+      await updateApplication(app.id, {});
+    }
     setReloadKey((prev) => prev + 1);
+    toast.success('Order of Payment number updated successfully.');
   };
   const effectivePayorName =
     activePreviewSoa?.issuedToName || app.soaIssuedToName || app.applicant;
