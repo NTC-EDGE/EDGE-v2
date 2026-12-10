@@ -52,7 +52,8 @@ public class DuplicateFormCommandHandler : IRequestHandler<DuplicateFormCommand,
                 FormId = clonedForm.Id,
                 Key = sourceSection.Key,
                 Title = sourceSection.Title,
-                OrderIndex = sourceSection.OrderIndex
+                OrderIndex = sourceSection.OrderIndex,
+                MetadataJson = sourceSection.MetadataJson
             };
 
             foreach (var sourceField in sourceSection.SectionFields)

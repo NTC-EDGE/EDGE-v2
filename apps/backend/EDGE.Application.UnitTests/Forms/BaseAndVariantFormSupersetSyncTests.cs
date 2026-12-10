@@ -651,4 +651,115 @@ public class BaseAndVariantFormSupersetSyncTests
         afterResetRes.Data.Sections[0].Fields.First(f => f.FieldId == fieldCallSign).Label.Should().Be("Call Sign");
         afterResetRes.Data.Sections[1].Fields.Should().ContainSingle(f => f.FieldId == fieldDealer);
     }
+
+    [Fact]
+    public async Task SaveVariantForm_MultipleAddedRepeatersWithSameDefaultLabel_AllSyncToBaseFormAndSurviveSubsequentBaseSave()
+    {
+        using var context = CreateDbContext();
+        var formRepo = new FormRepository(context);
+        var variantRepo = new ServiceVariantRepository(context);
+        var contractValidator = new ContractFormValidator();
+
+        var category = new ServiceCategory { Id = Guid.NewGuid(), Name = "Licensing", Code = "LIC", Type = ServiceCategoryType.License };
+        var serviceId = Guid.NewGuid();
+        var service = new Service { Id = serviceId, ServiceCategoryId = category.Id, ServiceCategory = category, Name = "Radio Station License", Code = "NTC_1_11", Contract = "{}" };
+        var varNew = new ServiceVariant { Id = Guid.NewGuid(), ServiceId = serviceId, Type = ServiceVariantType.New, Description = "Radio Station License" };
+        context.ServiceCategories.Add(category);
+        context.Services.Add(service);
+        context.ServiceVariants.Add(varNew);
+        await context.SaveChangesAsync();
+
+        var baseFormId = Guid.NewGuid();
+        var parentDropdownId = Guid.NewGuid();
+
+        await formRepo.SaveFormStructureAsync(
+            baseFormId, serviceId, "1.0", false,
+            new List<FormSectionDto>
+            {
+                new()
+                {
+                    Key = "equipment",
+                    Title = "Equipment",
+                    OrderIndex = 0,
+                    Fields = new List<FormFieldDto>
+                    {
+                        new()
+                        {
+                            FieldId = parentDropdownId,
+                            Label = "Equipment Mode",
+                            Type = "select",
+                            OrderIndex = 0,
+                            ValidationRules = "{\"options\":[{\"id\":\"o1\",\"label\":\"Radio\",\"value\":\"Radio\"},{\"id\":\"o2\",\"label\":\"Antenna\",\"value\":\"Antenna\"}]}"
+                        }
+                    }
+                }
+            },
+            "NTC 1-11", true, "NTC_1_11");
+
+        // In Service Variant, admin adds TWO Repeater Tables with the same default label, linked to Option 1 and Option 2
+        var rep1Id = Guid.NewGuid();
+        var rep2Id = Guid.NewGuid();
+        var vis1 = $"{{\"fieldDependencies\":[{{\"fieldId\":\"{parentDropdownId}\",\"operator\":\"equals\",\"value\":\"Radio\"}}]}}";
+        var vis2 = $"{{\"fieldDependencies\":[{{\"fieldId\":\"{parentDropdownId}\",\"operator\":\"equals\",\"value\":\"Antenna\"}}]}}";
+
+        var saveVariantHandler = new SaveVariantFormCommandHandler(variantRepo, formRepo);
+        var saveVarRes = await saveVariantHandler.Handle(new SaveVariantFormCommand(
+            varNew.Id,
+            new List<FormSectionDto>
+            {
+                new()
+                {
+                    Key = "equipment",
+                    Title = "Equipment",
+                    OrderIndex = 0,
+                    Fields = new List<FormFieldDto>
+                    {
+                        new() { FieldId = parentDropdownId, Label = "Equipment Mode", Type = "select", OrderIndex = 0 },
+                        new()
+                        {
+                            FieldId = rep1Id,
+                            Label = "Equipment Inventory / Specifications",
+                            Type = "repeater",
+                            OrderIndex = 1,
+                            VisibilityCondition = vis1,
+                            ValidationRules = $"{{\"repeaterColumns\":[{{\"key\":\"make\",\"label\":\"Make\",\"type\":\"text\"}}],\"condition\":{vis1}}}"
+                        },
+                        new()
+                        {
+                            FieldId = rep2Id,
+                            Label = "Equipment Inventory / Specifications",
+                            Type = "repeater",
+                            OrderIndex = 2,
+                            VisibilityCondition = vis2,
+                            ValidationRules = $"{{\"repeaterColumns\":[{{\"key\":\"gain\",\"label\":\"Gain\",\"type\":\"text\"}}],\"condition\":{vis2}}}"
+                        }
+                    }
+                }
+            },
+            "Radio Station License (New) Form",
+            "1.0",
+            true), CancellationToken.None);
+
+        saveVarRes.Succeeded.Should().BeTrue();
+
+        // Both repeaters MUST have synced to Base Form ("All Sections & Fields")
+        var getByIdHandler = new GetFormByIdQueryHandler(formRepo, contractValidator);
+        var baseRes = await getByIdHandler.Handle(new GetFormByIdQuery(baseFormId), CancellationToken.None);
+        var baseFields = baseRes.Data!.Sections.SelectMany(s => s.Fields).ToList();
+        baseFields.Select(f => f.FieldId).Should().Contain(new[] { parentDropdownId, rep1Id, rep2Id });
+
+        // Subsequent Base Form save must preserve BOTH repeaters in Base Form AND Variant Form
+        var updateHandler = new UpdateFormCommandHandler(formRepo, contractValidator);
+        var baseUpdateRes = await updateHandler.Handle(new UpdateFormCommand(
+            baseFormId, serviceId, "1.0", false, baseRes.Data.Sections,
+            "NTC 1-11", true, "NTC_1_11", null, null, PropagateToCustomizedVariants: false), CancellationToken.None);
+
+        baseUpdateRes.Succeeded.Should().BeTrue();
+        baseUpdateRes.Data!.Sections.SelectMany(s => s.Fields).Select(f => f.FieldId)
+            .Should().Contain(new[] { parentDropdownId, rep1Id, rep2Id });
+
+        var reloadedVariant = await formRepo.GetActiveVariantFormAsync(varNew.Id, CancellationToken.None);
+        reloadedVariant!.Sections.SelectMany(s => s.SectionFields).Select(sf => sf.FieldId)
+            .Should().Contain(new[] { parentDropdownId, rep1Id, rep2Id });
+    }
 }

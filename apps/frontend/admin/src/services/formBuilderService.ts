@@ -17,6 +17,7 @@ export interface FormSectionApiDto {
   required: boolean;
   orderIndex: number;
   visibilityCondition?: string;
+  metadataJson?: string;
   fields: FormFieldApiDto[];
 }
 

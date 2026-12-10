@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
+using Moq;
 using Xunit;
 using EDGE.Application.Forms.Commands.SaveVariantForm;
 using EDGE.Application.Forms.Commands.UpdateForm;
@@ -327,5 +328,206 @@ public class FormBuilderEnhancementsTests
         sanitizedMeta.Should().Contain("fieldDependencies");
         sanitizedMeta.Should().Contain("client_readonly");
         sanitizedMeta.Should().NotContain("\\\"variants\\\"");
+    }
+
+    [Fact]
+    public async Task UpdateForm_PreservesAddedRepeaterLinkedToParentDropdown_AlongsideCanonicalSeededRepeater_AndSyncsToVariant()
+    {
+        await using var ctx = CreateInMemoryContext();
+        var repo = new FormRepository(ctx);
+        var variantRepo = new ServiceVariantRepository(ctx);
+        var contractValidator = new EDGE.Application.Forms.Services.ContractFormValidator();
+
+        var serviceId = await SeedServiceAsync(ctx);
+        var variant = new ServiceVariant
+        {
+            Id = Guid.NewGuid(),
+            ServiceId = serviceId,
+            Description = "Radio License",
+            Type = ServiceVariantType.New
+        };
+        ctx.ServiceVariants.Add(variant);
+        await ctx.SaveChangesAsync();
+
+        var baseFormId = Guid.NewGuid();
+        var parentDropdownId = Guid.Parse("fd000000-0000-0000-0000-000000000101");
+        var canonicalRepeaterId = Guid.Parse("fd000000-0000-0000-0000-000000000030");
+        var addedRepeaterId = Guid.NewGuid();
+
+        var initialSections = new List<FormSectionDto>
+        {
+            new()
+            {
+                Key = "equipment",
+                Title = "Particulars of Equipment",
+                Required = true,
+                OrderIndex = 0,
+                Fields = new List<FormFieldDto>
+                {
+                    new()
+                    {
+                        FieldId = parentDropdownId,
+                        Label = "Station Class",
+                        Type = "select",
+                        OrderIndex = 0,
+                        ValidationRules = "{\"options\":[{\"id\":\"o1\",\"label\":\"RT\",\"value\":\"RT\"},{\"id\":\"o2\",\"label\":\"FX\",\"value\":\"FX\"}]}"
+                    },
+                    new()
+                    {
+                        FieldId = canonicalRepeaterId,
+                        Label = "Particulars of Equipment",
+                        Type = "repeater",
+                        OrderIndex = 1,
+                        ValidationRules = "{\"repeaterColumns\":[{\"key\":\"make\",\"label\":\"Make\",\"type\":\"text\"}]}"
+                    }
+                }
+            }
+        };
+
+        await repo.SaveFormStructureAsync(
+            baseFormId, serviceId, "1.0", false, initialSections,
+            "NTC Base Form", true, "ntc_base_rep", null, null, CancellationToken.None);
+
+        // Customize the variant so SyncBaseFormToVariantFormsAsync runs and calls SaveChangesAsync on UpdateForm
+        var saveVariantHandler = new SaveVariantFormCommandHandler(variantRepo, repo);
+        await saveVariantHandler.Handle(new SaveVariantFormCommand(
+            variant.Id, initialSections, "Variant Form", "1.0", true), CancellationToken.None);
+
+        // Admin adds a brand-new Repeater Table in the same section with the SAME label, linked to parent dropdown option "RT"
+        var linkedVis = $"{{\"fieldDependencies\":[{{\"fieldId\":\"{parentDropdownId}\",\"operator\":\"equals\",\"value\":\"RT\"}}]}}";
+        var updatedSections = new List<FormSectionDto>
+        {
+            new()
+            {
+                Key = "equipment",
+                Title = "Particulars of Equipment",
+                Required = true,
+                OrderIndex = 0,
+                Fields = new List<FormFieldDto>
+                {
+                    initialSections[0].Fields[0],
+                    initialSections[0].Fields[1],
+                    new()
+                    {
+                        FieldId = addedRepeaterId,
+                        Label = "Particulars of Equipment",
+                        Type = "repeater",
+                        OrderIndex = 2,
+                        VisibilityCondition = linkedVis,
+                        ValidationRules = $"{{\"repeaterColumns\":[{{\"key\":\"freq\",\"label\":\"Frequency\",\"type\":\"text\"}}],\"condition\":{linkedVis}}}"
+                    }
+                }
+            }
+        };
+
+        var updateHandler = new UpdateFormCommandHandler(repo, contractValidator);
+        var updateRes = await updateHandler.Handle(new UpdateFormCommand(
+            baseFormId, serviceId, "1.0", false, updatedSections,
+            "NTC Base Form", true, "ntc_base_rep", null, null, PropagateToCustomizedVariants: false), CancellationToken.None);
+
+        updateRes.Succeeded.Should().BeTrue();
+        var returnedFieldIds = updateRes.Data!.Sections.SelectMany(s => s.Fields).Select(f => f.FieldId).ToList();
+        returnedFieldIds.Should().Contain(canonicalRepeaterId);
+        returnedFieldIds.Should().Contain(addedRepeaterId, "newly added repeater linked to parent dropdown must not be dropped on save");
+
+        // Reload from DB to verify EF Core change tracker did NOT physically delete the added repeater
+        var reloadedBase = await repo.GetByIdAsync(baseFormId, CancellationToken.None);
+        var persistedBaseIds = reloadedBase!.Sections.SelectMany(s => s.SectionFields).Select(sf => sf.FieldId).ToList();
+        persistedBaseIds.Should().Contain(addedRepeaterId);
+
+        // Synced variant form must also contain the newly added repeater
+        var reloadedVariant = await repo.GetActiveVariantFormAsync(variant.Id, CancellationToken.None);
+        var persistedVariantIds = reloadedVariant!.Sections.SelectMany(s => s.SectionFields).Select(sf => sf.FieldId).ToList();
+        persistedVariantIds.Should().Contain(addedRepeaterId);
+    }
+
+    [Fact]
+    public async Task SaveFormStructure_AndDuplicateForm_PreserveDistinctConditionalBranchSectionsSharingSameTitle()
+    {
+        await using var ctx = CreateInMemoryContext();
+        var repo = new FormRepository(ctx);
+        var mockUow = new Moq.Mock<EDGE.Application.Common.Interfaces.IUnitOfWork>();
+        mockUow.Setup(u => u.SaveChangesAsync(Moq.It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => ctx.SaveChanges());
+
+        var serviceId = await SeedServiceAsync(ctx);
+        var formId = Guid.NewGuid();
+        var dropdownId = Guid.NewGuid();
+        var repeater1Id = Guid.NewGuid();
+        var repeater2Id = Guid.NewGuid();
+
+        var vis1 = $"{{\"fieldDependencies\":[{{\"fieldId\":\"{dropdownId}\",\"operator\":\"equals\",\"value\":\"Option A\"}}]}}";
+        var vis2 = $"{{\"fieldDependencies\":[{{\"fieldId\":\"{dropdownId}\",\"operator\":\"equals\",\"value\":\"Option B\"}}]}}";
+        var meta1 = System.Text.Json.JsonSerializer.Serialize(new { visibilityCondition = vis1 });
+        var meta2 = System.Text.Json.JsonSerializer.Serialize(new { visibilityCondition = vis2 });
+
+        var saved = await repo.SaveFormStructureAsync(
+            formId,
+            serviceId,
+            "1.0",
+            false,
+            new List<FormSectionDto>
+            {
+                new()
+                {
+                    Key = "main",
+                    Title = "Main",
+                    Required = true,
+                    OrderIndex = 0,
+                    Fields = new List<FormFieldDto>
+                    {
+                        new() { FieldId = dropdownId, Label = "Category", Type = "select", OrderIndex = 0 }
+                    }
+                },
+                new()
+                {
+                    Key = "equipment-details",
+                    Title = "Equipment Details",
+                    Required = false,
+                    OrderIndex = 1,
+                    VisibilityCondition = vis1,
+                    MetadataJson = meta1,
+                    Fields = new List<FormFieldDto>
+                    {
+                        new() { FieldId = repeater1Id, Label = "Equipment Inventory / Specifications", Type = "repeater", OrderIndex = 0 }
+                    }
+                },
+                new()
+                {
+                    Key = "equipment-details-2",
+                    Title = "Equipment Details",
+                    Required = false,
+                    OrderIndex = 2,
+                    VisibilityCondition = vis2,
+                    MetadataJson = meta2,
+                    Fields = new List<FormFieldDto>
+                    {
+                        new() { FieldId = repeater2Id, Label = "Equipment Inventory / Specifications", Type = "repeater", OrderIndex = 0 }
+                    }
+                }
+            },
+            "Branch Sections Form",
+            true,
+            "branch_sec_form",
+            null,
+            null,
+            CancellationToken.None);
+
+        saved.Sections.Should().HaveCount(3, "distinct conditional branch sections sharing a title must not be merged");
+        var sec1 = saved.Sections.First(s => s.Key == "equipment-details");
+        var sec2 = saved.Sections.First(s => s.Key == "equipment-details-2");
+        FormSectionDto.ExtractSectionVisibilityCondition(sec1).Should().Contain("Option A");
+        FormSectionDto.ExtractSectionVisibilityCondition(sec2).Should().Contain("Option B");
+
+        // Duplicating the form version must preserve section MetadataJson & branch conditions
+        var dupHandler = new EDGE.Application.Forms.Commands.DuplicateForm.DuplicateFormCommandHandler(repo, mockUow.Object);
+        var dupRes = await dupHandler.Handle(
+            new EDGE.Application.Forms.Commands.DuplicateForm.DuplicateFormCommand(formId, "2.0"),
+            CancellationToken.None);
+
+        dupRes.Succeeded.Should().BeTrue();
+        dupRes.Data!.Sections.Should().HaveCount(3);
+        dupRes.Data.Sections.First(s => s.Key == "equipment-details").VisibilityCondition.Should().Contain("Option A");
+        dupRes.Data.Sections.First(s => s.Key == "equipment-details-2").VisibilityCondition.Should().Contain("Option B");
     }
 }

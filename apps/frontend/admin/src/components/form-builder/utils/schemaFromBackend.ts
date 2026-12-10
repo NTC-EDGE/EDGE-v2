@@ -71,8 +71,61 @@ export function convertBackendFormToSchema(dto: BackendFormDtoLike): FormSchema 
   const normalizeAlphaNum = (val?: string) =>
     (val ?? "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
 
+  const hasDistinctSectionMetaOrCond = (
+    sec: NonNullable<BackendFormDtoLike["sections"]>[number]
+  ): boolean => {
+    if (typeof sec.visibilityCondition === "string" && sec.visibilityCondition.trim().length > 0) {
+      return true;
+    }
+    if (typeof sec.metadataJson === "string" && sec.metadataJson.trim().startsWith("{")) {
+      try {
+        const parsedMeta: unknown = JSON.parse(sec.metadataJson.trim());
+        if (isRecord(parsedMeta)) {
+          const vis = parsedMeta["visibilityCondition"] ?? parsedMeta["sectionVisibilityCondition"];
+          if (
+            (typeof vis === "string" && vis.trim().length > 0) ||
+            isRecord(vis) ||
+            isRecord(parsedMeta["repeatConfig"]) ||
+            isRecord(parsedMeta["accessPolicy"])
+          ) {
+            return true;
+          }
+        }
+      } catch {
+        // ignore malformed metadataJson
+      }
+    }
+    return false;
+  };
+
+  const extractStaticVariantConditionSubset = (visJson: string | undefined): string | undefined => {
+    if (!visJson || !visJson.trim().startsWith("{")) return undefined;
+    try {
+      const parsed: unknown = JSON.parse(visJson.trim());
+      if (!isRecord(parsed)) return undefined;
+      const staticOnly: Record<string, unknown> = {};
+      for (const key of [
+        "services",
+        "serviceCodes",
+        "variants",
+        "variantType",
+        "excludedVariants",
+        "applicationTypes",
+        "variantDescription",
+        "elements",
+      ]) {
+        if (parsed[key] !== undefined) {
+          staticOnly[key] = parsed[key];
+        }
+      }
+      return Object.keys(staticOnly).length > 0 ? JSON.stringify(staticOnly) : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+
   if (Array.isArray(dto.sections)) {
-    // Deduplicate sections sharing the same normalized key or normalized title (merging fields if needed)
+    // Deduplicate sections sharing the same normalized key (or normalized title ONLY when neither section has distinct metadata/conditions)
     const deduplicatedSections: NonNullable<BackendFormDtoLike["sections"]> = [];
     const secByKey = new Map<string, NonNullable<BackendFormDtoLike["sections"]>[number]>();
     const secByTitle = new Map<string, NonNullable<BackendFormDtoLike["sections"]>[number]>();
@@ -80,9 +133,14 @@ export function convertBackendFormToSchema(dto: BackendFormDtoLike): FormSchema 
     for (const rawSec of dto.sections) {
       const k = (rawSec.key ?? "").trim().toLowerCase();
       const normTitle = normalizeAlphaNum(rawSec.title);
-      const existing =
-        (k.length > 0 ? secByKey.get(k) : undefined) ??
-        (normTitle.length > 0 ? secByTitle.get(normTitle) : undefined);
+      const rawHasMeta = hasDistinctSectionMetaOrCond(rawSec);
+      const byKey = k.length > 0 ? secByKey.get(k) : undefined;
+      const byTitleCandidate = !rawHasMeta && normTitle.length > 0 ? secByTitle.get(normTitle) : undefined;
+      const byTitle =
+        byTitleCandidate && !hasDistinctSectionMetaOrCond(byTitleCandidate)
+          ? byTitleCandidate
+          : undefined;
+      const existing = byKey ?? byTitle;
 
       if (existing) {
         if (Array.isArray(rawSec.fields) && rawSec.fields.length > 0) {
@@ -97,7 +155,9 @@ export function convertBackendFormToSchema(dto: BackendFormDtoLike): FormSchema 
       };
       deduplicatedSections.push(clonedSec);
       if (k.length > 0) secByKey.set(k, clonedSec);
-      if (normTitle.length > 0) secByTitle.set(normTitle, clonedSec);
+      if (!rawHasMeta && normTitle.length > 0 && !secByTitle.has(normTitle)) {
+        secByTitle.set(normTitle, clonedSec);
+      }
     }
 
     for (const section of deduplicatedSections) {
@@ -212,7 +272,7 @@ export function convertBackendFormToSchema(dto: BackendFormDtoLike): FormSchema 
           const fidLower = (f.fieldId ?? "").trim().toLowerCase();
           const fType = normalizeFieldType(f.type ?? "text");
           const normLbl = normalizeAlphaNum(f.label);
-          if (fType !== "divider" && normLbl.length > 0 && fidLower.startsWith("fd000000-")) {
+          if (fType !== "divider" && fType !== "repeater" && normLbl.length > 0 && fidLower.startsWith("fd000000-")) {
             canonicalLabelTypes.add(`${normLbl}::${fType}`);
           }
         }
@@ -225,9 +285,18 @@ export function convertBackendFormToSchema(dto: BackendFormDtoLike): FormSchema 
             seenSectionFieldIds.add(rawFieldIdLower);
           }
 
-          // Deduplicate legacy non-canonical copies of a canonical fd000000-... seeded field,
-          // while preserving distinct admin-created fields even if they share a label & type.
-          if (normType !== "divider" && !rawFieldIdLower.startsWith("fd000000-")) {
+          // Deduplicate ONLY bare, unconditioned legacy non-canonical copies of a canonical fd000000-... seeded scalar field;
+          // always preserve admin-added repeaters, conditional branch fields, and fields with custom rules!
+          const hasExplicitVis = typeof f.visibilityCondition === "string" && f.visibilityCondition.trim().length > 0;
+          const trimmedRules = typeof f.validationRules === "string" ? f.validationRules.trim() : "";
+          const hasCustomRules = trimmedRules.length > 0 && trimmedRules !== "{}" && trimmedRules !== "[]";
+          if (
+            normType !== "divider" &&
+            normType !== "repeater" &&
+            !rawFieldIdLower.startsWith("fd000000-") &&
+            !hasExplicitVis &&
+            !hasCustomRules
+          ) {
             const normLbl = normalizeAlphaNum(f.label);
             if (normLbl.length > 0 && canonicalLabelTypes.has(`${normLbl}::${normType}`)) {
               continue;
@@ -275,10 +344,12 @@ export function convertBackendFormToSchema(dto: BackendFormDtoLike): FormSchema 
             typeof parsedRules["sectionVisibilityCondition"] === "string"
               ? parsedRules["sectionVisibilityCondition"]
               : undefined;
+          const inheritedStaticSecVis = extractStaticVariantConditionSubset(inheritedSecVis);
           const isInheritedOnly =
             !isRecord(parsedRules["condition"]) &&
             inheritedSecVis !== undefined &&
-            f.visibilityCondition === inheritedSecVis;
+            (f.visibilityCondition === inheritedSecVis ||
+              (inheritedStaticSecVis !== undefined && f.visibilityCondition === inheritedStaticSecVis));
 
           const parsedCond = parsedRules["condition"];
           const explicitVisCond = !isInheritedOnly && f.visibilityCondition

@@ -217,4 +217,90 @@ describe("Admin Form Builder - Dropdown Option Conditional Branching", () => {
     expect(opt2Branch.fields).toHaveLength(1);
     expect(opt2Branch.sections).toHaveLength(0);
   });
+
+  it("links a common section and repeater to multiple options of the same parent dropdown using OR combinator and survives save/reload", () => {
+    const commonSecId = "sec-common-equip";
+    const repeaterId = "33333333-3333-3333-3333-333333333333";
+    const fieldsWithRepeater: FormField[] = [
+      ...baseFields,
+      {
+        id: commonSecId,
+        type: "section-header",
+        label: "Common Equipment Section",
+        sectionTitle: "Common Equipment Section",
+        sectionKey: "common-equipment",
+        required: false,
+      },
+      {
+        id: repeaterId,
+        type: "repeater",
+        label: "Equipment Inventory / Specifications",
+        required: false,
+        repeaterColumns: [{ id: "c1", key: "make", label: "Make / Model", type: "text" }],
+      },
+    ];
+
+    // Link BOTH Option 1 and Option 2 to the common section AND to the repeater
+    const s1 = linkExistingItemToOption(fieldsWithRepeater, dropdownId, "Option 1", commonSecId);
+    const s2 = linkExistingItemToOption(s1.fields, dropdownId, "Option 2", commonSecId);
+    const s3 = linkExistingItemToOption(s2.fields, dropdownId, "Option 1", repeaterId);
+    const s4 = linkExistingItemToOption(s3.fields, dropdownId, "Option 2", repeaterId);
+
+    const linkedSec = s4.fields.find((f) => f.id === commonSecId);
+    const linkedRep = s4.fields.find((f) => f.id === repeaterId);
+    expect(linkedSec?.condition?.combinator).toBe("OR");
+    expect(linkedSec?.condition?.fieldDependencies).toHaveLength(2);
+    expect(linkedRep?.condition?.combinator).toBe("OR");
+    expect(linkedRep?.condition?.fieldDependencies).toHaveLength(2);
+
+    // Round-trip through backend serialization & deserialization
+    const backendSections = convertSchemaToBackendSections(s4.fields);
+    const reloaded = convertBackendFormToSchema({ formId: "f-multi-opt", sections: backendSections });
+
+    const reloadedSec = reloaded.fields.find((f) => f.type === "section-header" && f.sectionKey === "common-equipment");
+    const reloadedRep = reloaded.fields.find((f) => f.id === repeaterId);
+    expect(reloadedSec?.condition?.combinator).toBe("OR");
+    expect(reloadedSec?.condition?.fieldDependencies).toHaveLength(2);
+    expect(reloadedRep?.condition?.combinator).toBe("OR");
+    expect(reloadedRep?.condition?.fieldDependencies).toHaveLength(2);
+
+    expect(getOptionBranchItems(reloaded.fields, dropdownId, "Option 1").sections).toHaveLength(1);
+    expect(getOptionBranchItems(reloaded.fields, dropdownId, "Option 2").sections).toHaveLength(1);
+  });
+
+  it("remaps fieldDependencies when a parent dropdown has a non-UUID id reminted during save", () => {
+    const legacyParentId = "legacy-parent-dropdown";
+    const repeaterId = "44444444-4444-4444-4444-444444444444";
+    const fields: FormField[] = [
+      { id: "sec-main", type: "section-header", label: "Main", sectionTitle: "Main", required: false },
+      {
+        id: legacyParentId,
+        type: "select",
+        label: "Parent Mode",
+        required: true,
+        options: [{ id: "o1", label: "Alpha", value: "Alpha" }],
+      },
+      {
+        id: repeaterId,
+        type: "repeater",
+        label: "Alpha Equipment",
+        required: false,
+        condition: {
+          fieldDependencies: [{ fieldId: legacyParentId, operator: "equals", value: "Alpha" }],
+        },
+        visibilityCondition: JSON.stringify({
+          fieldDependencies: [{ fieldId: legacyParentId, operator: "equals", value: "Alpha" }],
+        }),
+      },
+    ];
+
+    const backendSections = convertSchemaToBackendSections(fields);
+    const reloaded = convertBackendFormToSchema({ formId: "f-remap", sections: backendSections });
+    const persistedParent = reloaded.fields.find((f) => f.label === "Parent Mode");
+    const persistedRepeater = reloaded.fields.find((f) => f.id === repeaterId);
+
+    expect(persistedParent).toBeDefined();
+    expect(persistedParent?.id).not.toBe(legacyParentId);
+    expect(persistedRepeater?.condition?.fieldDependencies?.[0]?.fieldId).toBe(persistedParent?.id);
+  });
 });

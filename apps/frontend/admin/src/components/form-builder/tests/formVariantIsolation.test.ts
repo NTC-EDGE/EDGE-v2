@@ -183,4 +183,60 @@ describe("Form Builder - Master Superset, Variant Overrides, Propagation & Delet
     expect(regularFields.length).toBe(2);
     expect(regularFields.map((f) => f.label)).toEqual(["Call Sign", "Frequency(ies)"]);
   });
+
+  it("convertBackendFormToSchema preserves admin-added repeaters and conditional branch sections even when labels or titles match", async () => {
+    const { convertBackendFormToSchema } = await import("../utils/schemaFromBackend");
+    const parentDropdownId = "11111111-1111-1111-1111-111111111111";
+    const canonicalRepeaterId = "fd000000-0000-0000-0000-000000000030";
+    const addedRepeaterId = "22222222-2222-2222-2222-222222222222";
+    const visOpt1 = JSON.stringify({
+      fieldDependencies: [{ fieldId: parentDropdownId, operator: "equals", value: "Option 1" }],
+    });
+    const visOpt2 = JSON.stringify({
+      fieldDependencies: [{ fieldId: parentDropdownId, operator: "equals", value: "Option 2" }],
+    });
+
+    const schema = convertBackendFormToSchema({
+      formId: "f-preserve-repeaters",
+      name: "NTC 1-11",
+      sections: [
+        {
+          key: "equipment",
+          title: "Equipment Details",
+          orderIndex: 0,
+          metadataJson: JSON.stringify({ visibilityCondition: visOpt1 }),
+          visibilityCondition: visOpt1,
+          fields: [
+            { fieldId: parentDropdownId, label: "Mode", type: "select", isRequired: true, orderIndex: 0 },
+            { fieldId: canonicalRepeaterId, label: "Particulars of Equipment", type: "repeater", isRequired: false, orderIndex: 1 },
+            {
+              fieldId: addedRepeaterId,
+              label: "Particulars of Equipment",
+              type: "repeater",
+              isRequired: false,
+              orderIndex: 2,
+              visibilityCondition: visOpt1,
+            },
+          ],
+        },
+        {
+          key: "equipment-2",
+          title: "Equipment Details",
+          orderIndex: 1,
+          metadataJson: JSON.stringify({ visibilityCondition: visOpt2 }),
+          visibilityCondition: visOpt2,
+          fields: [],
+        },
+      ],
+    });
+
+    const headers = schema.fields.filter((f) => f.type === "section-header");
+    expect(headers).toHaveLength(2);
+    expect(headers[0]?.condition?.fieldDependencies?.[0]?.value).toBe("Option 1");
+    expect(headers[1]?.condition?.fieldDependencies?.[0]?.value).toBe("Option 2");
+
+    const repeaters = schema.fields.filter((f) => f.type === "repeater");
+    expect(repeaters).toHaveLength(2);
+    expect(repeaters.map((r) => r.id)).toEqual([canonicalRepeaterId, addedRepeaterId]);
+  });
 });
