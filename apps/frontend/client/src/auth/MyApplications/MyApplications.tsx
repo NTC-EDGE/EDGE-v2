@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useCallback } from "react";
+import { useState, useMemo, useEffect, useCallback, useRef } from "react";
 import {
   Text,
   View,
@@ -129,6 +129,18 @@ export function MyApplications() {
   // Debounce search query
   const [debouncedSearch, setDebouncedSearch] = useState(filterText);
 
+  // Mount tracking, in-flight deduplication, and stale-response guard
+  const isMountedRef = useRef(true);
+  const isFetchingRef = useRef(false);
+  const requestSeqRef = useRef(0);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
   // Handler to load application by ID directly if navigated from notification
   const openAppById = useCallback(
     async (appId: string) => {
@@ -179,7 +191,13 @@ export function MyApplications() {
 
   // Fetch applications from /api/v2/applications/me with pagination, search, and mode/status filters
   const fetchApplications = useCallback(async (isSilent = false) => {
-    let isMounted = true;
+    // Prevent background focus events from stacking concurrent duplicate requests while one is in flight
+    if (isSilent && isFetchingRef.current) {
+      return;
+    }
+
+    const reqSeq = ++requestSeqRef.current;
+    isFetchingRef.current = true;
     try {
       if (!isSilent) {
         setIsLoading(true);
@@ -206,7 +224,7 @@ export function MyApplications() {
       }
 
       const res = await api.get<unknown>(`/api/v2/applications/me?${params.toString()}`);
-      if (!isMounted) return;
+      if (!isMountedRef.current || reqSeq !== requestSeqRef.current) return;
 
       if (res !== null && typeof res === "object") {
         const resObj = res as {
@@ -271,15 +289,18 @@ export function MyApplications() {
       }
     } catch (err) {
       console.error("Failed to load user applications:", err);
-      if (isMounted && !isSilent) {
+      if (isMountedRef.current && reqSeq === requestSeqRef.current && !isSilent) {
         setErrorMessage("Unable to load applications. Please check your connection.");
       }
     } finally {
-      if (isMounted && !isSilent) {
+      if (reqSeq === requestSeqRef.current) {
+        isFetchingRef.current = false;
+      }
+      if (isMountedRef.current && reqSeq === requestSeqRef.current && !isSilent) {
         setIsLoading(false);
       }
     }
-  }, [currentPage, debouncedSearch, selectedMode, selectedStatus]);
+  }, [currentPage, debouncedSearch, selectedMode, selectedStatus, api]);
 
   const handleManualRefresh = useCallback(() => {
     fetchApplications(false);

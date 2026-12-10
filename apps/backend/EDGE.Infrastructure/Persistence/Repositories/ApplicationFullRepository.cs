@@ -555,13 +555,70 @@ public class ApplicationFullRepository : IApplicationFullRepository
             baseQuery = baseQuery.Where(a => tenantIds.Contains(a.TenantId));
         }
 
+        HashSet<Guid>? ownedAppIds = null;
         if (userId.HasValue || !string.IsNullOrEmpty(userEmail))
         {
+            ownedAppIds = new HashSet<Guid>();
             var normalizedEmail = userEmail?.Trim().ToLowerInvariant();
-            baseQuery = baseQuery.Where(a =>
-                (userId.HasValue && a.UserId == userId.Value) ||
-                (normalizedEmail != null && a.User != null && a.User.Email.ToLower() == normalizedEmail) ||
-                (normalizedEmail != null && a.ApplicationApplicants.Any(aa => aa.Applicant != null && aa.Applicant.ApplicantDetail != null && aa.Applicant.ApplicantDetail.EmailAddress != null && aa.Applicant.ApplicantDetail.EmailAddress.ToLower() == normalizedEmail)));
+
+            if (userId.HasValue)
+            {
+                var byUserId = await _context.Applications
+                    .AsNoTracking()
+                    .Where(a => a.UserId == userId.Value && a.Status != ApplicationStatus.Draft && !a.IsArchived)
+                    .Select(a => a.Id)
+                    .ToListAsync(cancellationToken);
+                foreach (var id in byUserId) ownedAppIds.Add(id);
+            }
+
+            if (!string.IsNullOrEmpty(normalizedEmail))
+            {
+                var emailUserIds = await _context.Users
+                    .AsNoTracking()
+                    .Where(u => u.Email != null && u.Email.ToLower() == normalizedEmail)
+                    .Select(u => u.Id)
+                    .ToListAsync(cancellationToken);
+
+                if (emailUserIds.Count > 0)
+                {
+                    var byEmailUser = await _context.Applications
+                        .AsNoTracking()
+                        .Where(a => a.UserId.HasValue && emailUserIds.Contains(a.UserId.Value) && a.Status != ApplicationStatus.Draft && !a.IsArchived)
+                        .Select(a => a.Id)
+                        .ToListAsync(cancellationToken);
+                    foreach (var id in byEmailUser) ownedAppIds.Add(id);
+                }
+
+                var byApplicantEmail = await _context.ApplicationApplicants
+                    .AsNoTracking()
+                    .Where(aa =>
+                        aa.Applicant != null &&
+                        aa.Applicant.ApplicantDetail != null &&
+                        aa.Applicant.ApplicantDetail.EmailAddress != null &&
+                        aa.Applicant.ApplicantDetail.EmailAddress.ToLower() == normalizedEmail &&
+                        aa.Application != null &&
+                        aa.Application.Status != ApplicationStatus.Draft &&
+                        !aa.Application.IsArchived)
+                    .Select(aa => aa.ApplicationId)
+                    .Distinct()
+                    .ToListAsync(cancellationToken);
+                foreach (var id in byApplicantEmail) ownedAppIds.Add(id);
+            }
+
+            if (ownedAppIds.Count == 0)
+            {
+                return new EDGE.Application.Applications.Dtos.PagedApplicationListDto
+                {
+                    Items = new List<EDGE.Application.Applications.Dtos.ApplicationSummaryDto>(),
+                    PageNumber = pageNumber < 1 ? 1 : pageNumber,
+                    PageSize = pageSize <= 0 ? 10 : pageSize,
+                    TotalCount = 0,
+                    Statistics = new EDGE.Application.Applications.Dtos.ApplicationStatisticsDto()
+                };
+            }
+
+            var ownedIdsList = ownedAppIds.ToList();
+            baseQuery = baseQuery.Where(a => ownedIdsList.Contains(a.Id));
         }
 
         if (!string.IsNullOrWhiteSpace(fieldOffice))
@@ -570,20 +627,90 @@ public class ApplicationFullRepository : IApplicationFullRepository
             baseQuery = baseQuery.Where(a => a.Office != null && (a.Office.ToLower().Contains(fo) || fo.Contains(a.Office.ToLower())));
         }
 
-        // Global statistics for the user/scope dashboard metrics
-        var totalCount = await baseQuery.CountAsync(cancellationToken);
-        var singleCount = await baseQuery.CountAsync(a => a.SubmissionMode == SubmissionMode.Single, cancellationToken);
-        var bulkCount = await baseQuery.CountAsync(a => a.SubmissionMode == SubmissionMode.Bulk, cancellationToken);
-        var evaluatingCount = await baseQuery.CountAsync(a => a.Status == ApplicationStatus.Evaluating || a.Status == ApplicationStatus.Submitted || a.Status == ApplicationStatus.ForAccountant || a.Status == ApplicationStatus.PendingPayment, cancellationToken);
-        var approvedCount = await baseQuery.CountAsync(a => a.Status == ApplicationStatus.Approved, cancellationToken);
-        var paymentRequiredCount = await _context.StatementsOfAccount
-            .Where(s => baseQuery.Select(a => a.Id).Contains(s.ApplicationId) && s.Status == SoaStatus.Approved)
-            .CountAsync(cancellationToken);
-        var completedCount = await baseQuery.CountAsync(a => a.Status == ApplicationStatus.Completed, cancellationToken);
-        var returnedCount = await baseQuery.CountAsync(a => a.Status == ApplicationStatus.Returned, cancellationToken);
-        var readyDocsCount = await _context.ApplicationRequirements
-            .Where(r => baseQuery.Select(a => a.Id).Contains(r.ApplicationId) && r.IsApproved)
-            .CountAsync(cancellationToken);
+        // Single-pass grouped statistics instead of 7 separate sequential COUNT(*) round-trips
+        var statusModeGroups = await baseQuery
+            .GroupBy(a => new { a.Status, a.SubmissionMode })
+            .Select(g => new { g.Key.Status, g.Key.SubmissionMode, Count = g.Count() })
+            .ToListAsync(cancellationToken);
+
+        int totalCount = 0;
+        int singleCount = 0;
+        int bulkCount = 0;
+        int evaluatingCount = 0;
+        int approvedCount = 0;
+        int completedCount = 0;
+        int returnedCount = 0;
+
+        foreach (var grp in statusModeGroups)
+        {
+            totalCount += grp.Count;
+            if (grp.SubmissionMode == SubmissionMode.Single) singleCount += grp.Count;
+            else if (grp.SubmissionMode == SubmissionMode.Bulk) bulkCount += grp.Count;
+
+            if (grp.Status == ApplicationStatus.Evaluating ||
+                grp.Status == ApplicationStatus.Submitted ||
+                grp.Status == ApplicationStatus.ForAccountant ||
+                grp.Status == ApplicationStatus.PendingPayment)
+            {
+                evaluatingCount += grp.Count;
+            }
+            else if (grp.Status == ApplicationStatus.Approved)
+            {
+                approvedCount += grp.Count;
+            }
+            else if (grp.Status == ApplicationStatus.Completed)
+            {
+                completedCount += grp.Count;
+            }
+            else if (grp.Status == ApplicationStatus.Returned)
+            {
+                returnedCount += grp.Count;
+            }
+        }
+
+        if (totalCount == 0)
+        {
+            return new EDGE.Application.Applications.Dtos.PagedApplicationListDto
+            {
+                Items = new List<EDGE.Application.Applications.Dtos.ApplicationSummaryDto>(),
+                PageNumber = pageNumber < 1 ? 1 : pageNumber,
+                PageSize = pageSize <= 0 ? 10 : pageSize,
+                TotalCount = 0,
+                Statistics = new EDGE.Application.Applications.Dtos.ApplicationStatisticsDto()
+            };
+        }
+
+        bool canUseDirectOwnedIdsForStats =
+            ownedAppIds != null &&
+            (!tenantId.HasValue || tenantId.Value == Guid.Empty) &&
+            (tenantIds == null || tenantIds.Count == 0) &&
+            string.IsNullOrWhiteSpace(fieldOffice);
+
+        int paymentRequiredCount;
+        int readyDocsCount;
+        if (canUseDirectOwnedIdsForStats)
+        {
+            var directIds = ownedAppIds!.ToList();
+            paymentRequiredCount = await _context.StatementsOfAccount
+                .AsNoTracking()
+                .Where(s => directIds.Contains(s.ApplicationId) && s.Status == SoaStatus.Approved)
+                .CountAsync(cancellationToken);
+            readyDocsCount = await _context.ApplicationRequirements
+                .AsNoTracking()
+                .Where(r => directIds.Contains(r.ApplicationId) && r.IsApproved)
+                .CountAsync(cancellationToken);
+        }
+        else
+        {
+            paymentRequiredCount = await _context.StatementsOfAccount
+                .AsNoTracking()
+                .Where(s => baseQuery.Select(a => a.Id).Contains(s.ApplicationId) && s.Status == SoaStatus.Approved)
+                .CountAsync(cancellationToken);
+            readyDocsCount = await _context.ApplicationRequirements
+                .AsNoTracking()
+                .Where(r => baseQuery.Select(a => a.Id).Contains(r.ApplicationId) && r.IsApproved)
+                .CountAsync(cancellationToken);
+        }
 
         var filteredQuery = baseQuery;
 
@@ -777,277 +904,479 @@ public class ApplicationFullRepository : IApplicationFullRepository
                 a.Remarks.ToLower().Contains(at));
         }
 
-        var filteredTotal = await filteredQuery.CountAsync(cancellationToken);
+        bool hasAdditionalFilters =
+            status.HasValue ||
+            (!string.IsNullOrWhiteSpace(mode) && Enum.TryParse<SubmissionMode>(mode.Trim(), true, out _)) ||
+            !string.IsNullOrWhiteSpace(searchTerm) ||
+            !string.IsNullOrWhiteSpace(queueTab) ||
+            (!string.IsNullOrWhiteSpace(scope) &&
+                (string.Equals(scope.Trim(), "queue", StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(scope.Trim(), "office", StringComparison.OrdinalIgnoreCase))) ||
+            !string.IsNullOrWhiteSpace(assignedTo);
+
+        var filteredTotal = hasAdditionalFilters
+            ? await filteredQuery.CountAsync(cancellationToken)
+            : totalCount;
 
         var page = pageNumber < 1 ? 1 : pageNumber;
         var size = pageSize <= 0 ? 10 : pageSize;
 
-        var elementFieldGuid = FormFieldConstants.ExamElements;
-        var stationClassGuid1 = FormFieldConstants.ClassOfStation;
-        var stationClassGuid2 = FormFieldConstants.StationClass;
+        var statisticsDto = new EDGE.Application.Applications.Dtos.ApplicationStatisticsDto
+        {
+            TotalCount = totalCount,
+            SingleCount = singleCount,
+            BulkCount = bulkCount,
+            EvaluatingCount = evaluatingCount,
+            ApprovedCount = approvedCount,
+            PaymentRequiredCount = paymentRequiredCount,
+            CompletedCount = completedCount,
+            ReturnedCount = returnedCount,
+            ReadyDocumentsCount = readyDocsCount
+        };
 
-        var rawList = await filteredQuery
+        if (filteredTotal == 0)
+        {
+            return new EDGE.Application.Applications.Dtos.PagedApplicationListDto
+            {
+                Items = new List<EDGE.Application.Applications.Dtos.ApplicationSummaryDto>(),
+                PageNumber = page,
+                PageSize = size,
+                TotalCount = 0,
+                Statistics = statisticsDto
+            };
+        }
+
+        // Step 1: Fetch ONLY the paged core Application rows (1-to-1 joins only, zero collections / correlated subqueries)
+        var pageApps = await filteredQuery
             .OrderByDescending(a => a.IsPinned)
             .ThenByDescending(a => a.CreatedAt)
             .Skip((page - 1) * size)
             .Take(size)
             .Select(app => new
             {
-                Dto = new EDGE.Application.Applications.Dtos.ApplicationSummaryDto
+                app.Id,
+                app.TenantId,
+                app.ApplicationNumber,
+                app.ReferenceNumber,
+                app.Status,
+                app.Intent,
+                app.SubmissionMode,
+                Office = app.Office ?? (app.Tenant != null ? app.Tenant.Name : null),
+                app.Remarks,
+                app.IsGuest,
+                app.IsPinned,
+                app.IsArchived,
+                app.AssessedAt,
+                app.ConvertedToRegularAt,
+                app.AssessmentVersion,
+                app.AssessmentRemarks,
+                app.CreatedAt,
+                app.LastModifiedAt,
+                app.RenewedFromApplicationId,
+                FilingUser = app.User != null ? new EDGE.Application.Applications.Dtos.FilingUserSummaryDto
                 {
-                    Id = app.Id,
-                    TenantId = app.TenantId,
-                    ApplicationNumber = app.ApplicationNumber,
-                    ReferenceNumber = app.ReferenceNumber,
-                    Status = app.Status.ToString(),
-                    Intent = app.Intent.ToString(),
-                    SubmissionMode = app.SubmissionMode.ToString(),
-                    Office = app.Office ?? (app.Tenant != null ? app.Tenant.Name : null),
-                    Remarks = app.Remarks,
-                    IsGuest = app.IsGuest,
-                    IsPinned = app.IsPinned,
-                    IsArchived = app.IsArchived,
-                    AssessedAt = app.AssessedAt,
-                    ConvertedToRegularAt = app.ConvertedToRegularAt,
-                    AssessmentVersion = app.AssessmentVersion,
-                    AssessmentRemarks = app.AssessmentRemarks,
-                    CreatedAt = app.CreatedAt,
-                    LastModifiedAt = app.LastModifiedAt,
-                    UpdatedAt = app.LastModifiedAt ?? app.CreatedAt,
-                    ServiceId = app.ApplicationApplicants.Select(aa => aa.Applicant != null ? aa.Applicant.ServiceId : null).FirstOrDefault(),
-                    ServiceName = app.ApplicationApplicants.Select(aa => aa.Applicant != null && aa.Applicant.Service != null ? aa.Applicant.Service.Name : null).FirstOrDefault(),
-                    ServiceCategory = app.ApplicationApplicants.Select(aa => aa.Applicant != null && aa.Applicant.Service != null && aa.Applicant.Service.ServiceCategory != null ? aa.Applicant.Service.ServiceCategory.Name : null).FirstOrDefault(),
-                    ServiceVariantId = app.ApplicationApplicants.Select(aa => aa.Applicant != null ? aa.Applicant.ServiceVariantId : null).FirstOrDefault(),
-                    ServiceVariantName = app.ApplicationApplicants.Select(aa => aa.Applicant != null && aa.Applicant.ServiceVariant != null ? (aa.Applicant.ServiceVariant.Description ?? aa.Applicant.ServiceVariant.Type.ToString()) : null).FirstOrDefault(),
-                    ServiceVariantType = app.ApplicationApplicants.Select(aa => aa.Applicant != null && aa.Applicant.ServiceVariant != null && aa.Applicant.ServiceVariant.Type != ServiceVariantType.NA ? (aa.Applicant.ServiceVariant.Type == ServiceVariantType.FirstTaker ? "First Taker" : aa.Applicant.ServiceVariant.Type.ToString()) : null).FirstOrDefault(),
-                    SecondaryServiceVariantId = app.ApplicationApplicants.Select(aa => aa.Applicant != null ? aa.Applicant.SecondaryServiceVariantId : null).FirstOrDefault(),
-                    SecondaryServiceVariantName = app.ApplicationApplicants.Select(aa => aa.Applicant != null && aa.Applicant.SecondaryServiceVariant != null ? (aa.Applicant.SecondaryServiceVariant.Description ?? aa.Applicant.SecondaryServiceVariant.Type.ToString()) : null).FirstOrDefault(),
-                    IncludeModification = app.ApplicationApplicants.Select(aa => aa.Applicant != null && aa.Applicant.IncludeModification).FirstOrDefault(),
-                    IncludeDuplicate = app.ApplicationApplicants.Select(aa => aa.Applicant != null && aa.Applicant.IncludeDuplicate).FirstOrDefault(),
-                    Element = app.FormSubmissions
-                        .SelectMany(fs => fs.FieldValues)
-                        .Where(fv => fv.FieldId == elementFieldGuid || fv.FieldId == stationClassGuid1 || fv.FieldId == stationClassGuid2)
-                        .Select(fv => fv.Value)
-                        .FirstOrDefault(),
-                    RenewedFromApplicationId = app.RenewedFromApplicationId,
-                    HasActiveRenewal = app.Renewals.Any(r => r.Status != ApplicationStatus.Draft && r.Status != ApplicationStatus.Returned),
-                    ActiveRenewalApplicationId = app.Renewals.Where(r => r.Status != ApplicationStatus.Draft && r.Status != ApplicationStatus.Returned).Select(r => (Guid?)r.Id).FirstOrDefault(),
-                    ActiveRenewalReferenceNumber = app.Renewals.Where(r => r.Status != ApplicationStatus.Draft && r.Status != ApplicationStatus.Returned).Select(r => r.ReferenceNumber).FirstOrDefault(),
-                    IssuedDocumentDetails = app.IssuedDocumentDetails.Select(d => new EDGE.Application.Applications.Dtos.IssuedDocumentDetailSummaryDto
+                    Id = app.User.Id,
+                    Name = (app.User.FirstName + " " + app.User.LastName).Trim(),
+                    Email = app.User.Email,
+                    AccountType = app.User.AccountType.ToString(),
+                    Company = app.User.CompanyDetail != null ? new EDGE.Application.Applicants.Dtos.CompanyDetailDto
                     {
-                        Id = d.Id,
-                        ApplicationId = d.ApplicationId,
-                        ApplicantId = d.ApplicantId,
-                        DocumentType = d.DocumentType,
-                        FormNumber = d.FormNumber,
-                        LicenseNumber = d.LicenseNumber,
-                        CallSign = d.CallSign,
-                        StationClass = d.StationClass,
-                        FrequencyBand = d.FrequencyBand,
-                        IssueDate = d.IssueDate,
-                        ExpiryDate = d.ExpiryDate,
-                        OriginalEvaluatorUserId = d.OriginalEvaluatorUserId,
-                        OriginalEvaluatorName = d.OriginalEvaluatorName,
-                        IssuedByUserId = d.IssuedByUserId,
-                        IssuedByStaffName = d.IssuedByStaffName,
-                        IsAlternateIssuer = d.IsAlternateIssuer,
-                        OfficialReceiptNumber = d.OfficialReceiptNumber,
-                        Remarks = d.Remarks
-                    }).ToList(),
-                    OfficialReceiptNumber = app.OrdersOfPayment.Any(o => o.Status == Domain.Enums.OpStatus.Billed || o.Status == Domain.Enums.OpStatus.Processing)
-                        ? null
-                        : app.OrdersOfPayment
-                            .OrderByDescending(o => o.PaidAt ?? o.CreatedAt)
-                            .Select(o => o.OfficialReceiptNumber)
-                            .FirstOrDefault(n => !string.IsNullOrEmpty(n)),
-                    SoaNumber = app.StatementsOfAccount
-                        .OrderByDescending(s => s.CreatedAt)
-                        .Select(s => s.SoaNumber)
-                        .FirstOrDefault(n => !string.IsNullOrEmpty(n)),
-                    AmountPaid = app.OrdersOfPayment
-                        .Where(o => o.Status == Domain.Enums.OpStatus.Paid || !string.IsNullOrEmpty(o.OfficialReceiptNumber))
-                        .Sum(o => (decimal?)(o.AmountReceived > 0 ? o.AmountReceived : o.AmountDue)),
-                    PaidAt = app.OrdersOfPayment
-                        .Where(o => o.Status == Domain.Enums.OpStatus.Paid || !string.IsNullOrEmpty(o.OfficialReceiptNumber))
-                        .OrderByDescending(o => o.PaidAt ?? o.CreatedAt)
-                        .Select(o => o.PaidAt)
-                        .FirstOrDefault(),
-                    TotalAmountDue = app.StatementsOfAccount
-                        .Where(s => !s.IsDeleted)
-                        .Sum(s => (decimal?)s.TotalAmount) ?? app.StatementsOfAccount
-                        .OrderByDescending(s => s.CreatedAt)
-                        .Select(s => (decimal?)s.TotalAmount)
-                        .FirstOrDefault(),
-                    PaymentMethod = app.OrdersOfPayment
-                        .OrderBy(o => o.Status == Domain.Enums.OpStatus.Processing ? 0 : (o.Status == Domain.Enums.OpStatus.Billed ? 1 : 2))
-                        .ThenByDescending(o => o.PaidAt ?? o.CreatedAt)
-                        .Select(o => o.PaymentMethod != null ? o.PaymentMethod.ToString() : null)
-                        .FirstOrDefault(),
-                    CheckNumber = app.OrdersOfPayment
-                        .OrderBy(o => o.Status == Domain.Enums.OpStatus.Processing ? 0 : (o.Status == Domain.Enums.OpStatus.Billed ? 1 : 2))
-                        .ThenByDescending(o => o.PaidAt ?? o.CreatedAt)
-                        .Select(o => o.CheckNumber)
-                        .FirstOrDefault(n => !string.IsNullOrEmpty(n)),
-                    CheckName = app.OrdersOfPayment
-                        .OrderBy(o => o.Status == Domain.Enums.OpStatus.Processing ? 0 : (o.Status == Domain.Enums.OpStatus.Billed ? 1 : 2))
-                        .ThenByDescending(o => o.PaidAt ?? o.CreatedAt)
-                        .Select(o => o.CheckName)
-                        .FirstOrDefault(n => !string.IsNullOrEmpty(n)),
-                    CheckBank = app.OrdersOfPayment
-                        .OrderBy(o => o.Status == Domain.Enums.OpStatus.Processing ? 0 : (o.Status == Domain.Enums.OpStatus.Billed ? 1 : 2))
-                        .ThenByDescending(o => o.PaidAt ?? o.CreatedAt)
-                        .Select(o => o.CheckBank)
-                        .FirstOrDefault(n => !string.IsNullOrEmpty(n)),
-                    CheckDate = app.OrdersOfPayment
-                        .OrderBy(o => o.Status == Domain.Enums.OpStatus.Processing ? 0 : (o.Status == Domain.Enums.OpStatus.Billed ? 1 : 2))
-                        .ThenByDescending(o => o.PaidAt ?? o.CreatedAt)
-                        .Select(o => o.CheckDate)
-                        .FirstOrDefault(d => d != null),
-                    PayorName = app.OrdersOfPayment
-                        .OrderBy(o => o.Status == Domain.Enums.OpStatus.Processing ? 0 : (o.Status == Domain.Enums.OpStatus.Billed ? 1 : 2))
-                        .ThenByDescending(o => o.PaidAt ?? o.CreatedAt)
-                        .Select(o => o.CheckName)
-                        .FirstOrDefault(n => !string.IsNullOrEmpty(n)),
-                    PaymentRemarks = app.OrdersOfPayment
-                        .OrderBy(o => o.Status == Domain.Enums.OpStatus.Processing ? 0 : (o.Status == Domain.Enums.OpStatus.Billed ? 1 : 2))
-                        .ThenByDescending(o => o.PaidAt ?? o.CreatedAt)
-                        .Select(o => o.Remarks)
-                        .FirstOrDefault(r => !string.IsNullOrEmpty(r)),
-                    OrderOfPaymentId = app.OrdersOfPayment
-                        .OrderBy(o => o.Status == Domain.Enums.OpStatus.Processing ? 0 : (o.Status == Domain.Enums.OpStatus.Billed ? 1 : 2))
-                        .ThenBy(o => o.CreatedAt)
-                        .Select(o => (Guid?)o.Id)
-                        .FirstOrDefault(),
-                    OpNumber = app.OrdersOfPayment
-                        .OrderBy(o => o.Status == Domain.Enums.OpStatus.Processing ? 0 : (o.Status == Domain.Enums.OpStatus.Billed ? 1 : 2))
-                        .ThenBy(o => o.CreatedAt)
-                        .Select(o => o.OpNumber)
-                        .FirstOrDefault(n => !string.IsNullOrEmpty(n)),
-                    OpStatus = app.OrdersOfPayment
-                        .OrderBy(o => o.Status == Domain.Enums.OpStatus.Processing ? 0 : (o.Status == Domain.Enums.OpStatus.Billed ? 1 : 2))
-                        .ThenBy(o => o.CreatedAt)
-                        .Select(o => o.Status.ToString())
-                        .FirstOrDefault(),
-                    Histories = app.Histories.Select(h => new EDGE.Application.Applications.Dtos.ApplicationHistoryDto
-                    {
-                        Id = h.Id,
-                        Action = h.Action,
-                        FromStatus = h.FromStatus != null ? h.FromStatus.Value.ToString() : null,
-                        ToStatus = h.ToStatus.ToString(),
-                        PerformedByUserId = h.PerformedByUserId,
-                        StaffName = h.StaffName,
-                        StaffRole = h.StaffRole,
-                        Remarks = h.Remarks,
-                        Timestamp = h.Timestamp
-                    }).ToList(),
-                    FilingUser = app.User != null ? new EDGE.Application.Applications.Dtos.FilingUserSummaryDto
-                    {
-                        Id = app.User.Id,
-                        Name = (app.User.FirstName + " " + app.User.LastName).Trim(),
-                        Email = app.User.Email,
-                        AccountType = app.User.AccountType.ToString(),
-                        Company = app.User.CompanyDetail != null ? new EDGE.Application.Applicants.Dtos.CompanyDetailDto
-                        {
-                            Id = app.User.CompanyDetail.Id,
-                            BarangayId = app.User.CompanyDetail.BarangayId,
-                            Address = app.User.CompanyDetail.Address,
-                            Name = app.User.CompanyDetail.Name,
-                            RegistrationNumber = app.User.CompanyDetail.RegistrationNumber,
-                            ContactNumber = app.User.CompanyDetail.ContactNumber,
-                            Email = app.User.CompanyDetail.Email,
-                            EntityType = app.User.CompanyDetail.EntityType != null ? app.User.CompanyDetail.EntityType.Value.ToString() : null
-                        } : null
-                    } : null,
-                    Applicants = app.ApplicationApplicants.Select(aa => new EDGE.Application.Applications.Dtos.ApplicantSummaryDto
-                    {
-                        Id = aa.Applicant != null ? aa.Applicant.Id : Guid.Empty,
-                        ServiceId = aa.Applicant != null ? aa.Applicant.ServiceId : null,
-                        ServiceName = aa.Applicant != null && aa.Applicant.Service != null ? aa.Applicant.Service.Name : null,
-                        ServiceVariantId = aa.Applicant != null ? aa.Applicant.ServiceVariantId : null,
-                        ServiceVariantName = aa.Applicant != null && aa.Applicant.ServiceVariant != null ? (aa.Applicant.ServiceVariant.Description ?? aa.Applicant.ServiceVariant.Type.ToString()) : null,
-                        SecondaryServiceVariantId = aa.Applicant != null ? aa.Applicant.SecondaryServiceVariantId : null,
-                        SecondaryServiceVariantName = aa.Applicant != null && aa.Applicant.SecondaryServiceVariant != null ? (aa.Applicant.SecondaryServiceVariant.Description ?? aa.Applicant.SecondaryServiceVariant.Type.ToString()) : null,
-                        IncludeModification = aa.Applicant != null && aa.Applicant.IncludeModification,
-                        IncludeDuplicate = aa.Applicant != null && aa.Applicant.IncludeDuplicate,
-                        ApplicationType = aa.Applicant != null && aa.Applicant.ServiceVariant != null && aa.Applicant.ServiceVariant.Type != ServiceVariantType.NA ? (aa.Applicant.ServiceVariant.Type == ServiceVariantType.FirstTaker ? "First Taker" : aa.Applicant.ServiceVariant.Type.ToString()) : null,
-                        Element = (aa.Applicant != null && aa.Applicant.FormSubmission != null && aa.Applicant.FormSubmission.FieldValues != null)
-                            ? aa.Applicant.FormSubmission.FieldValues
-                                .Where(fv => fv != null && (fv.FieldId == elementFieldGuid || fv.FieldId == stationClassGuid1 || fv.FieldId == stationClassGuid2))
-                                .Select(fv => fv.Value)
-                                .FirstOrDefault()
-                            : null,
-                        SubmissionId = aa.Applicant != null && aa.Applicant.FormSubmission != null
-                            ? (Guid?)aa.Applicant.FormSubmission.Id
-                            : null,
-                        ApplicantType = aa.Applicant != null ? aa.Applicant.ApplicantType.ToString() : "Individual",
-                        Status = aa.Applicant != null
-                            ? (app.Status != ApplicationStatus.Draft && aa.Applicant.Status == ApplicantStatus.Incomplete && string.IsNullOrWhiteSpace(aa.Applicant.EvaluationRemarks)
-                                ? ApplicantStatus.Complete.ToString()
-                                : aa.Applicant.Status.ToString())
-                            : "Incomplete",
-                        Name = aa.Applicant != null && aa.Applicant.ApplicantDetail != null
-                            ? (aa.Applicant.ApplicantDetail.FirstName + " " + aa.Applicant.ApplicantDetail.LastName).Trim()
-                            : (aa.Applicant != null && aa.Applicant.CompanyDetail != null ? aa.Applicant.CompanyDetail.Name : "Applicant"),
-                        Company = (aa.Applicant != null && aa.Applicant.CompanyDetail != null)
-                            ? new EDGE.Application.Applicants.Dtos.CompanyDetailDto
-                            {
-                                Id = aa.Applicant.CompanyDetail.Id,
-                                BarangayId = aa.Applicant.CompanyDetail.BarangayId,
-                                Address = aa.Applicant.CompanyDetail.Address,
-                                Name = aa.Applicant.CompanyDetail.Name,
-                                RegistrationNumber = aa.Applicant.CompanyDetail.RegistrationNumber,
-                                ContactNumber = aa.Applicant.CompanyDetail.ContactNumber,
-                                Email = aa.Applicant.CompanyDetail.Email,
-                                EntityType = aa.Applicant.CompanyDetail.EntityType != null ? aa.Applicant.CompanyDetail.EntityType.Value.ToString() : null
-                            }
-                            : (aa.Applicant != null && aa.Applicant.ApplicantDetail != null && aa.Applicant.ApplicantDetail.CompanyDetail != null)
-                            ? new EDGE.Application.Applicants.Dtos.CompanyDetailDto
-                            {
-                                Id = aa.Applicant.ApplicantDetail.CompanyDetail.Id,
-                                BarangayId = aa.Applicant.ApplicantDetail.CompanyDetail.BarangayId,
-                                Address = aa.Applicant.ApplicantDetail.CompanyDetail.Address,
-                                Name = aa.Applicant.ApplicantDetail.CompanyDetail.Name,
-                                RegistrationNumber = aa.Applicant.ApplicantDetail.CompanyDetail.RegistrationNumber,
-                                ContactNumber = aa.Applicant.ApplicantDetail.CompanyDetail.ContactNumber,
-                                Email = aa.Applicant.ApplicantDetail.CompanyDetail.Email,
-                                EntityType = aa.Applicant.ApplicantDetail.CompanyDetail.EntityType != null ? aa.Applicant.ApplicantDetail.CompanyDetail.EntityType.Value.ToString() : null
-                            }
-                            : null
-                    }).ToList()
-                },
-                HasSoa = app.StatementsOfAccount.Any(),
-                HasOp = app.OrdersOfPayment.Any(),
-                HasAccountantHistory = app.Histories.Any(h =>
-                    h.StaffRole == "Accountant" ||
-                    (h.Action != null && h.Action.Contains("Accountant") &&
-                     !h.Action.Contains("Forwarded") &&
-                     !h.Action.Contains("Forward") &&
-                     !h.Action.Contains("Status updated to ForAccountant")) ||
-                    (h.Remarks != null && h.Remarks.Contains("Accountant") &&
-                     !h.Remarks.Contains("Forwarded") &&
-                     !h.Remarks.Contains("Forward"))),
-                HasCashierHistory = app.Histories.Any(h => h.StaffRole == "Cashier" || (h.Action != null && h.Action.Contains("Cashier")) || (h.Remarks != null && h.Remarks.Contains("Cashier")))
+                        Id = app.User.CompanyDetail.Id,
+                        BarangayId = app.User.CompanyDetail.BarangayId,
+                        Address = app.User.CompanyDetail.Address,
+                        Name = app.User.CompanyDetail.Name,
+                        RegistrationNumber = app.User.CompanyDetail.RegistrationNumber,
+                        ContactNumber = app.User.CompanyDetail.ContactNumber,
+                        Email = app.User.CompanyDetail.Email,
+                        EntityType = app.User.CompanyDetail.EntityType != null ? app.User.CompanyDetail.EntityType.Value.ToString() : null
+                    } : null
+                } : null
             })
             .ToListAsync(cancellationToken);
 
-        var items = rawList.Select(x =>
+        var pageAppIds = pageApps.Select(a => a.Id).ToList();
+        if (pageAppIds.Count == 0)
         {
-            var item = x.Dto;
-            item.Element ??= item.Applicants.FirstOrDefault(a => !string.IsNullOrWhiteSpace(a.Element))?.Element;
-            PopulateSummaryOfficers(item);
-            if (Enum.TryParse<ApplicationStatus>(item.Status, out var parsedStatus))
+            return new EDGE.Application.Applications.Dtos.PagedApplicationListDto
             {
-                item.QueueTab = ApplicationStatusHelper.DetermineQueueTab(
-                    parsedStatus,
-                    role,
-                    hasSoa: x.HasSoa,
-                    hasOp: x.HasOp,
-                    remarks: item.Remarks,
-                    hasAccountantHistory: x.HasAccountantHistory,
-                    hasCashierHistory: x.HasCashierHistory);
-            }
-            return item;
-        }).ToList();
+                Items = new List<EDGE.Application.Applications.Dtos.ApplicationSummaryDto>(),
+                PageNumber = page,
+                PageSize = size,
+                TotalCount = filteredTotal,
+                Statistics = statisticsDto
+            };
+        }
+
+        // Step 2: Batch-load related child records ONLY for the paged Application IDs (eliminates Cartesian explosion & ~35 correlated subqueries)
+        var elementFieldGuid = FormFieldConstants.ExamElements;
+        var stationClassGuid1 = FormFieldConstants.ClassOfStation;
+        var stationClassGuid2 = FormFieldConstants.StationClass;
+
+        var pageApplicants = await _context.ApplicationApplicants
+            .AsNoTracking()
+            .Where(aa => pageAppIds.Contains(aa.ApplicationId))
+            .Select(aa => new
+            {
+                aa.ApplicationId,
+                ApplicantId = aa.Applicant != null ? aa.Applicant.Id : Guid.Empty,
+                ServiceId = aa.Applicant != null ? aa.Applicant.ServiceId : null,
+                ServiceName = aa.Applicant != null && aa.Applicant.Service != null ? aa.Applicant.Service.Name : null,
+                ServiceCategory = aa.Applicant != null && aa.Applicant.Service != null && aa.Applicant.Service.ServiceCategory != null ? aa.Applicant.Service.ServiceCategory.Name : null,
+                ServiceVariantId = aa.Applicant != null ? aa.Applicant.ServiceVariantId : null,
+                ServiceVariantName = aa.Applicant != null && aa.Applicant.ServiceVariant != null ? (aa.Applicant.ServiceVariant.Description ?? aa.Applicant.ServiceVariant.Type.ToString()) : null,
+                ServiceVariantType = aa.Applicant != null && aa.Applicant.ServiceVariant != null && aa.Applicant.ServiceVariant.Type != ServiceVariantType.NA ? (aa.Applicant.ServiceVariant.Type == ServiceVariantType.FirstTaker ? "First Taker" : aa.Applicant.ServiceVariant.Type.ToString()) : null,
+                SecondaryServiceVariantId = aa.Applicant != null ? aa.Applicant.SecondaryServiceVariantId : null,
+                SecondaryServiceVariantName = aa.Applicant != null && aa.Applicant.SecondaryServiceVariant != null ? (aa.Applicant.SecondaryServiceVariant.Description ?? aa.Applicant.SecondaryServiceVariant.Type.ToString()) : null,
+                IncludeModification = aa.Applicant != null && aa.Applicant.IncludeModification,
+                IncludeDuplicate = aa.Applicant != null && aa.Applicant.IncludeDuplicate,
+                SubmissionId = aa.Applicant != null && aa.Applicant.FormSubmission != null ? (Guid?)aa.Applicant.FormSubmission.Id : null,
+                ApplicantType = aa.Applicant != null ? aa.Applicant.ApplicantType.ToString() : "Individual",
+                ApplicantStatus = aa.Applicant != null ? (ApplicantStatus?)aa.Applicant.Status : null,
+                EvaluationRemarks = aa.Applicant != null ? aa.Applicant.EvaluationRemarks : null,
+                Name = aa.Applicant != null && aa.Applicant.ApplicantDetail != null
+                    ? (aa.Applicant.ApplicantDetail.FirstName + " " + aa.Applicant.ApplicantDetail.LastName).Trim()
+                    : (aa.Applicant != null && aa.Applicant.CompanyDetail != null ? aa.Applicant.CompanyDetail.Name : "Applicant"),
+                Company = (aa.Applicant != null && aa.Applicant.CompanyDetail != null)
+                    ? new EDGE.Application.Applicants.Dtos.CompanyDetailDto
+                    {
+                        Id = aa.Applicant.CompanyDetail.Id,
+                        BarangayId = aa.Applicant.CompanyDetail.BarangayId,
+                        Address = aa.Applicant.CompanyDetail.Address,
+                        Name = aa.Applicant.CompanyDetail.Name,
+                        RegistrationNumber = aa.Applicant.CompanyDetail.RegistrationNumber,
+                        ContactNumber = aa.Applicant.CompanyDetail.ContactNumber,
+                        Email = aa.Applicant.CompanyDetail.Email,
+                        EntityType = aa.Applicant.CompanyDetail.EntityType != null ? aa.Applicant.CompanyDetail.EntityType.Value.ToString() : null
+                    }
+                    : (aa.Applicant != null && aa.Applicant.ApplicantDetail != null && aa.Applicant.ApplicantDetail.CompanyDetail != null)
+                    ? new EDGE.Application.Applicants.Dtos.CompanyDetailDto
+                    {
+                        Id = aa.Applicant.ApplicantDetail.CompanyDetail.Id,
+                        BarangayId = aa.Applicant.ApplicantDetail.CompanyDetail.BarangayId,
+                        Address = aa.Applicant.ApplicantDetail.CompanyDetail.Address,
+                        Name = aa.Applicant.ApplicantDetail.CompanyDetail.Name,
+                        RegistrationNumber = aa.Applicant.ApplicantDetail.CompanyDetail.RegistrationNumber,
+                        ContactNumber = aa.Applicant.ApplicantDetail.CompanyDetail.ContactNumber,
+                        Email = aa.Applicant.ApplicantDetail.CompanyDetail.Email,
+                        EntityType = aa.Applicant.ApplicantDetail.CompanyDetail.EntityType != null ? aa.Applicant.ApplicantDetail.CompanyDetail.EntityType.Value.ToString() : null
+                    }
+                    : null
+            })
+            .ToListAsync(cancellationToken);
+
+        var pageOrdersOfPayment = await _context.OrdersOfPayment
+            .AsNoTracking()
+            .Where(o => pageAppIds.Contains(o.ApplicationId))
+            .Select(o => new
+            {
+                o.Id,
+                o.ApplicationId,
+                o.Status,
+                o.PaidAt,
+                o.CreatedAt,
+                o.OfficialReceiptNumber,
+                o.AmountReceived,
+                o.AmountDue,
+                o.PaymentMethod,
+                o.CheckNumber,
+                o.CheckName,
+                o.CheckBank,
+                o.CheckDate,
+                o.Remarks,
+                o.OpNumber
+            })
+            .ToListAsync(cancellationToken);
+
+        var pageSoas = await _context.StatementsOfAccount
+            .AsNoTracking()
+            .Where(s => pageAppIds.Contains(s.ApplicationId))
+            .Select(s => new
+            {
+                s.ApplicationId,
+                s.SoaNumber,
+                s.TotalAmount,
+                s.IsDeleted,
+                s.CreatedAt
+            })
+            .ToListAsync(cancellationToken);
+
+        var pageHistories = await _context.ApplicationHistories
+            .AsNoTracking()
+            .Where(h => pageAppIds.Contains(h.ApplicationId))
+            .Select(h => new
+            {
+                h.ApplicationId,
+                Dto = new EDGE.Application.Applications.Dtos.ApplicationHistoryDto
+                {
+                    Id = h.Id,
+                    Action = h.Action,
+                    FromStatus = h.FromStatus != null ? h.FromStatus.Value.ToString() : null,
+                    ToStatus = h.ToStatus.ToString(),
+                    PerformedByUserId = h.PerformedByUserId,
+                    StaffName = h.StaffName,
+                    StaffRole = h.StaffRole,
+                    Remarks = h.Remarks,
+                    Timestamp = h.Timestamp
+                }
+            })
+            .ToListAsync(cancellationToken);
+
+        var pageIssuedDocs = await _context.IssuedDocumentDetails
+            .AsNoTracking()
+            .Where(d => pageAppIds.Contains(d.ApplicationId))
+            .Select(d => new EDGE.Application.Applications.Dtos.IssuedDocumentDetailSummaryDto
+            {
+                Id = d.Id,
+                ApplicationId = d.ApplicationId,
+                ApplicantId = d.ApplicantId,
+                DocumentType = d.DocumentType,
+                FormNumber = d.FormNumber,
+                LicenseNumber = d.LicenseNumber,
+                CallSign = d.CallSign,
+                StationClass = d.StationClass,
+                FrequencyBand = d.FrequencyBand,
+                IssueDate = d.IssueDate,
+                ExpiryDate = d.ExpiryDate,
+                OriginalEvaluatorUserId = d.OriginalEvaluatorUserId,
+                OriginalEvaluatorName = d.OriginalEvaluatorName,
+                IssuedByUserId = d.IssuedByUserId,
+                IssuedByStaffName = d.IssuedByStaffName,
+                IsAlternateIssuer = d.IsAlternateIssuer,
+                OfficialReceiptNumber = d.OfficialReceiptNumber,
+                Remarks = d.Remarks
+            })
+            .ToListAsync(cancellationToken);
+
+        var pageRenewals = await _context.Applications
+            .AsNoTracking()
+            .Where(r => r.RenewedFromApplicationId.HasValue &&
+                        pageAppIds.Contains(r.RenewedFromApplicationId.Value) &&
+                        r.Status != ApplicationStatus.Draft &&
+                        r.Status != ApplicationStatus.Returned)
+            .Select(r => new
+            {
+                r.Id,
+                RenewedFromApplicationId = r.RenewedFromApplicationId!.Value,
+                r.ReferenceNumber
+            })
+            .ToListAsync(cancellationToken);
+
+        var pageElementValues = await _context.FormFieldValues
+            .AsNoTracking()
+            .Where(fv => fv.FormSubmission != null &&
+                         pageAppIds.Contains(fv.FormSubmission.ApplicationId) &&
+                         (fv.FieldId == elementFieldGuid || fv.FieldId == stationClassGuid1 || fv.FieldId == stationClassGuid2))
+            .Select(fv => new
+            {
+                fv.FormSubmission!.ApplicationId,
+                fv.FormSubmissionId,
+                fv.Value
+            })
+            .ToListAsync(cancellationToken);
+
+        // Index batched results by ApplicationId / FormSubmissionId for O(1) in-memory assembly
+        var applicantsByAppId = pageApplicants.ToLookup(x => x.ApplicationId);
+        var opsByAppId = pageOrdersOfPayment.ToLookup(x => x.ApplicationId);
+        var soasByAppId = pageSoas.ToLookup(x => x.ApplicationId);
+        var historiesByAppId = pageHistories.ToLookup(x => x.ApplicationId, x => x.Dto);
+        var issuedDocsByAppId = pageIssuedDocs.ToLookup(x => x.ApplicationId);
+        var renewalsByOriginAppId = pageRenewals.ToLookup(x => x.RenewedFromApplicationId);
+        var elementByAppId = pageElementValues
+            .GroupBy(x => x.ApplicationId)
+            .ToDictionary(g => g.Key, g => g.Select(x => x.Value).FirstOrDefault());
+        var elementBySubmissionId = pageElementValues
+            .GroupBy(x => x.FormSubmissionId)
+            .ToDictionary(g => g.Key, g => g.Select(x => x.Value).FirstOrDefault());
+
+        static int GetOpPriority(Domain.Enums.OpStatus s) =>
+            s == Domain.Enums.OpStatus.Processing ? 0 : (s == Domain.Enums.OpStatus.Billed ? 1 : 2);
+
+        var items = new List<EDGE.Application.Applications.Dtos.ApplicationSummaryDto>(pageApps.Count);
+        foreach (var app in pageApps)
+        {
+            var appApplicants = applicantsByAppId[app.Id].ToList();
+            var primaryAppApplicant = appApplicants.FirstOrDefault();
+            var appOps = opsByAppId[app.Id].ToList();
+            var appSoas = soasByAppId[app.Id].ToList();
+            var appHistories = historiesByAppId[app.Id].ToList();
+            var appIssuedDocs = issuedDocsByAppId[app.Id].ToList();
+            var appRenewals = renewalsByOriginAppId[app.Id].ToList();
+            var firstRenewal = appRenewals.FirstOrDefault();
+
+            var paidOps = appOps
+                .Where(o => o.Status == Domain.Enums.OpStatus.Paid || !string.IsNullOrEmpty(o.OfficialReceiptNumber))
+                .ToList();
+            var opsByPaidDesc = appOps
+                .OrderBy(o => GetOpPriority(o.Status))
+                .ThenByDescending(o => o.PaidAt ?? o.CreatedAt)
+                .ToList();
+            var opsByCreatedAsc = appOps
+                .OrderBy(o => GetOpPriority(o.Status))
+                .ThenBy(o => o.CreatedAt)
+                .ToList();
+
+            var activeSoas = appSoas.Where(s => !s.IsDeleted).ToList();
+            decimal? totalAmountDue = activeSoas.Count > 0
+                ? (decimal?)activeSoas.Sum(s => s.TotalAmount)
+                : appSoas.OrderByDescending(s => s.CreatedAt).Select(s => (decimal?)s.TotalAmount).FirstOrDefault();
+
+            var mappedApplicants = appApplicants.Select(aa =>
+            {
+                string? appElem = null;
+                if (aa.SubmissionId.HasValue && elementBySubmissionId.TryGetValue(aa.SubmissionId.Value, out var subElem))
+                {
+                    appElem = subElem;
+                }
+
+                string applicantStatus = aa.ApplicantStatus.HasValue
+                    ? (app.Status != ApplicationStatus.Draft &&
+                       aa.ApplicantStatus.Value == ApplicantStatus.Incomplete &&
+                       string.IsNullOrWhiteSpace(aa.EvaluationRemarks)
+                        ? ApplicantStatus.Complete.ToString()
+                        : aa.ApplicantStatus.Value.ToString())
+                    : "Incomplete";
+
+                return new EDGE.Application.Applications.Dtos.ApplicantSummaryDto
+                {
+                    Id = aa.ApplicantId,
+                    ServiceId = aa.ServiceId,
+                    ServiceName = aa.ServiceName,
+                    ServiceVariantId = aa.ServiceVariantId,
+                    ServiceVariantName = aa.ServiceVariantName,
+                    SecondaryServiceVariantId = aa.SecondaryServiceVariantId,
+                    SecondaryServiceVariantName = aa.SecondaryServiceVariantName,
+                    IncludeModification = aa.IncludeModification,
+                    IncludeDuplicate = aa.IncludeDuplicate,
+                    ApplicationType = aa.ServiceVariantType,
+                    Element = appElem,
+                    SubmissionId = aa.SubmissionId,
+                    ApplicantType = aa.ApplicantType,
+                    Status = applicantStatus,
+                    Name = aa.Name,
+                    Company = aa.Company
+                };
+            }).ToList();
+
+            elementByAppId.TryGetValue(app.Id, out var resolvedAppElement);
+            resolvedAppElement ??= mappedApplicants.FirstOrDefault(a => !string.IsNullOrWhiteSpace(a.Element))?.Element;
+
+            var dto = new EDGE.Application.Applications.Dtos.ApplicationSummaryDto
+            {
+                Id = app.Id,
+                TenantId = app.TenantId,
+                ApplicationNumber = app.ApplicationNumber,
+                ReferenceNumber = app.ReferenceNumber,
+                Status = app.Status.ToString(),
+                Intent = app.Intent.ToString(),
+                SubmissionMode = app.SubmissionMode.ToString(),
+                Office = app.Office,
+                Remarks = app.Remarks,
+                IsGuest = app.IsGuest,
+                IsPinned = app.IsPinned,
+                IsArchived = app.IsArchived,
+                AssessedAt = app.AssessedAt,
+                ConvertedToRegularAt = app.ConvertedToRegularAt,
+                AssessmentVersion = app.AssessmentVersion,
+                AssessmentRemarks = app.AssessmentRemarks,
+                CreatedAt = app.CreatedAt,
+                LastModifiedAt = app.LastModifiedAt,
+                UpdatedAt = app.LastModifiedAt ?? app.CreatedAt,
+                ServiceId = primaryAppApplicant?.ServiceId,
+                ServiceName = primaryAppApplicant?.ServiceName,
+                ServiceCategory = primaryAppApplicant?.ServiceCategory,
+                ServiceVariantId = primaryAppApplicant?.ServiceVariantId,
+                ServiceVariantName = primaryAppApplicant?.ServiceVariantName,
+                ServiceVariantType = primaryAppApplicant?.ServiceVariantType,
+                SecondaryServiceVariantId = primaryAppApplicant?.SecondaryServiceVariantId,
+                SecondaryServiceVariantName = primaryAppApplicant?.SecondaryServiceVariantName,
+                IncludeModification = primaryAppApplicant?.IncludeModification ?? false,
+                IncludeDuplicate = primaryAppApplicant?.IncludeDuplicate ?? false,
+                Element = resolvedAppElement,
+                RenewedFromApplicationId = app.RenewedFromApplicationId,
+                HasActiveRenewal = appRenewals.Count > 0,
+                ActiveRenewalApplicationId = firstRenewal?.Id,
+                ActiveRenewalReferenceNumber = firstRenewal?.ReferenceNumber,
+                IssuedDocumentDetails = appIssuedDocs,
+                OfficialReceiptNumber = appOps.Any(o => o.Status == Domain.Enums.OpStatus.Billed || o.Status == Domain.Enums.OpStatus.Processing)
+                    ? null
+                    : appOps
+                        .OrderByDescending(o => o.PaidAt ?? o.CreatedAt)
+                        .Select(o => o.OfficialReceiptNumber)
+                        .FirstOrDefault(n => !string.IsNullOrEmpty(n)),
+                SoaNumber = appSoas
+                    .OrderByDescending(s => s.CreatedAt)
+                    .Select(s => s.SoaNumber)
+                    .FirstOrDefault(n => !string.IsNullOrEmpty(n)),
+                AmountPaid = paidOps.Count > 0
+                    ? paidOps.Sum(o => o.AmountReceived > 0 ? o.AmountReceived : o.AmountDue)
+                    : (decimal?)null,
+                PaidAt = paidOps
+                    .OrderByDescending(o => o.PaidAt ?? o.CreatedAt)
+                    .Select(o => o.PaidAt)
+                    .FirstOrDefault(),
+                TotalAmountDue = totalAmountDue,
+                PaymentMethod = opsByPaidDesc
+                    .Select(o => o.PaymentMethod != null ? o.PaymentMethod.ToString() : null)
+                    .FirstOrDefault(),
+                CheckNumber = opsByPaidDesc
+                    .Select(o => o.CheckNumber)
+                    .FirstOrDefault(n => !string.IsNullOrEmpty(n)),
+                CheckName = opsByPaidDesc
+                    .Select(o => o.CheckName)
+                    .FirstOrDefault(n => !string.IsNullOrEmpty(n)),
+                CheckBank = opsByPaidDesc
+                    .Select(o => o.CheckBank)
+                    .FirstOrDefault(n => !string.IsNullOrEmpty(n)),
+                CheckDate = opsByPaidDesc
+                    .Select(o => o.CheckDate)
+                    .FirstOrDefault(d => d != null),
+                PayorName = opsByPaidDesc
+                    .Select(o => o.CheckName)
+                    .FirstOrDefault(n => !string.IsNullOrEmpty(n)),
+                PaymentRemarks = opsByPaidDesc
+                    .Select(o => o.Remarks)
+                    .FirstOrDefault(r => !string.IsNullOrEmpty(r)),
+                OrderOfPaymentId = opsByCreatedAsc
+                    .Select(o => (Guid?)o.Id)
+                    .FirstOrDefault(),
+                OpNumber = opsByCreatedAsc
+                    .Select(o => o.OpNumber)
+                    .FirstOrDefault(n => !string.IsNullOrEmpty(n)),
+                OpStatus = opsByCreatedAsc
+                    .Select(o => o.Status.ToString())
+                    .FirstOrDefault(),
+                Histories = appHistories,
+                FilingUser = app.FilingUser,
+                Applicants = mappedApplicants
+            };
+
+            PopulateSummaryOfficers(dto);
+
+            bool hasAccountantHistory = appHistories.Any(h =>
+                h.StaffRole == "Accountant" ||
+                (h.Action != null && h.Action.Contains("Accountant") &&
+                 !h.Action.Contains("Forwarded") &&
+                 !h.Action.Contains("Forward") &&
+                 !h.Action.Contains("Status updated to ForAccountant")) ||
+                (h.Remarks != null && h.Remarks.Contains("Accountant") &&
+                 !h.Remarks.Contains("Forwarded") &&
+                 !h.Remarks.Contains("Forward")));
+            bool hasCashierHistory = appHistories.Any(h =>
+                h.StaffRole == "Cashier" ||
+                (h.Action != null && h.Action.Contains("Cashier")) ||
+                (h.Remarks != null && h.Remarks.Contains("Cashier")));
+
+            dto.QueueTab = ApplicationStatusHelper.DetermineQueueTab(
+                app.Status,
+                role,
+                hasSoa: appSoas.Count > 0,
+                hasOp: appOps.Count > 0,
+                remarks: dto.Remarks,
+                hasAccountantHistory: hasAccountantHistory,
+                hasCashierHistory: hasCashierHistory);
+
+            items.Add(dto);
+        }
 
         return new EDGE.Application.Applications.Dtos.PagedApplicationListDto
         {
@@ -1055,18 +1384,7 @@ public class ApplicationFullRepository : IApplicationFullRepository
             PageNumber = page,
             PageSize = size,
             TotalCount = filteredTotal,
-            Statistics = new EDGE.Application.Applications.Dtos.ApplicationStatisticsDto
-            {
-                TotalCount = totalCount,
-                SingleCount = singleCount,
-                BulkCount = bulkCount,
-                EvaluatingCount = evaluatingCount,
-                ApprovedCount = approvedCount,
-                PaymentRequiredCount = paymentRequiredCount,
-                CompletedCount = completedCount,
-                ReturnedCount = returnedCount,
-                ReadyDocumentsCount = readyDocsCount
-            }
+            Statistics = statisticsDto
         };
     }
 
