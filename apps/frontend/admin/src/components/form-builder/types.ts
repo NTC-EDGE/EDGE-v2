@@ -59,6 +59,7 @@ export interface RepeaterColumn {
   label: string;
   type: RepeaterColumnType;
   placeholder?: string;
+  defaultValue?: string;
   required?: boolean;
   options?: FieldOption[];
   accessPolicy?: FieldAccessPolicy;
@@ -110,6 +111,7 @@ export interface FieldVariantOverride {
   type?: FieldType;
   required?: boolean;
   placeholder?: string;
+  defaultValue?: string;
   helpText?: string;
   options?: FieldOption[];
   accessPolicy?: FieldAccessPolicy;
@@ -131,6 +133,7 @@ export interface FormField {
   type: FieldType;
   label: string;
   placeholder?: string;
+  defaultValue?: string;
   helpText?: string;
   required: boolean;
   options?: FieldOption[];

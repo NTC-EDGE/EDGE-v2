@@ -17,6 +17,7 @@ import {
   resolveFieldForContext,
   FormEvaluationContext,
   parseOptions,
+  parseValidationRulesMetadata,
 } from "../../../../shared/components/dynamic-form/dynamicFormUtils";
 import { synthesizeAllApplicantFieldValues } from "../helpers/applicantFieldSynthesizer";
 import { initialCopyOfPermitData } from "../../permits";
@@ -311,12 +312,11 @@ export function GeneralFilingDetailsStep({
         return;
       }
 
-      if (!isSectionVisibleForRole(sec, evaluationContext, "client")) {
-        return;
-      }
       if (!evaluateVisibilityCondition(sec.visibilityCondition, evaluationContext)) {
         return;
       }
+
+      const isSectionVisibleToClient = isSectionVisibleForRole(sec, evaluationContext, "client");
 
       (sec.fields || []).forEach((rawField) => {
         if (!rawField) return;
@@ -336,25 +336,38 @@ export function GeneralFilingDetailsStep({
         }
 
         const effectivePolicy = resolveEffectiveFieldPolicy(field, sec, evaluationContext, "client");
-        if (!effectivePolicy.visible) {
-          return;
-        }
+        const fieldMeta = parseValidationRulesMetadata(field);
+        const schemaDefaultVal = fieldMeta.defaultValue?.trim() || "";
 
-        if (rawTargetId && field.label && !effectivePolicy.disabled) {
+        if (rawTargetId && field.label) {
           const idLower = rawTargetId.toLowerCase().trim();
           const lblLower = field.label.toLowerCase().trim();
-          const prefilledVal =
+          const existingVal =
             dynamicValuesRecord[rawTargetId] ||
             dynamicValuesRecord[idLower] ||
             dynamicValuesRecord[field.label] ||
             dynamicValuesRecord[lblLower];
-          if (prefilledVal && prefilledVal.trim().length > 0) {
+
+          if (existingVal && existingVal.trim().length > 0 && isSectionVisibleToClient && effectivePolicy.visible && !effectivePolicy.disabled) {
             autoSyncedEntries.push({
               fieldId: rawTargetId,
               fieldLabel: field.label,
-              value: prefilledVal.trim(),
+              value: existingVal.trim(),
             });
+          } else if ((!existingVal || existingVal.trim().length === 0) && schemaDefaultVal.length > 0) {
+            // Seed configured Standard Value (for client_editable, client_readonly, and evaluator_only fields)
+            if (evaluateVisibilityCondition(field.visibilityCondition, evaluationContext)) {
+              autoSyncedEntries.push({
+                fieldId: rawTargetId,
+                fieldLabel: field.label,
+                value: schemaDefaultVal,
+              });
+            }
           }
+        }
+
+        if (!isSectionVisibleToClient || !effectivePolicy.visible) {
+          return;
         }
 
         if (!effectivePolicy.required) return;

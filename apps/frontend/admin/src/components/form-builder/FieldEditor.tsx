@@ -516,6 +516,48 @@ export function FieldEditor({
           </LabeledSection>
         )}
 
+        {field.type !== "section-header" &&
+          field.type !== "divider" &&
+          field.type !== "repeater" &&
+          field.type !== "file" && (
+            <LabeledSection
+              title="Standard Value (Default)"
+              description="Pre-filled value shown on client and evaluator forms (editable by evaluator when set to Evaluator Edit Only)."
+            >
+              {(field.type === "select" || field.type === "radio") &&
+              (field.options?.length ?? 0) > 0 ? (
+                <select
+                  value={field.defaultValue ?? ""}
+                  onChange={(e) =>
+                    onUpdateField({
+                      defaultValue: e.target.value.length > 0 ? e.target.value : undefined,
+                    })
+                  }
+                  className={inputClass}
+                >
+                  <option value="">None</option>
+                  {(field.options ?? []).map((opt) => (
+                    <option key={opt.id} value={opt.value || opt.label}>
+                      {opt.label || opt.value}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  type="text"
+                  value={field.defaultValue ?? ""}
+                  onChange={(e) =>
+                    onUpdateField({
+                      defaultValue: e.target.value.length > 0 ? e.target.value : undefined,
+                    })
+                  }
+                  className={inputClass}
+                  placeholder="Optional pre-filled standard value..."
+                />
+              )}
+            </LabeledSection>
+          )}
+
         {field.type !== "section-header" && field.type !== "divider" && (
           <LabeledSection
             title="Help / Guidance Text"

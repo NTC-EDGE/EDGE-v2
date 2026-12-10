@@ -15,7 +15,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { FieldAccessPolicy, FieldCondition, FieldDependencyRule, FormSchema, FormField } from "./types";
+import { FieldAccessPolicy, FieldCondition, FieldDependencyRule, FormSchema, FormField, RepeaterColumn } from "./types";
 
 interface FormPreviewModalProps {
   open: boolean;
@@ -446,9 +446,22 @@ function PreviewField({ field, value = "", onChange, effectiveState, role }: Pre
   );
 }
 
+function buildDefaultRepeaterRowValues(
+  columns: ReadonlyArray<RepeaterColumn>
+): Record<string, string> {
+  const vals: Record<string, string> = {};
+  for (const col of columns) {
+    if (typeof col.defaultValue === "string" && col.defaultValue.length > 0) {
+      vals[col.key] = col.defaultValue;
+    }
+  }
+  return vals;
+}
+
 function parsePreviewRepeaterRows(
   rawValue: string | undefined,
-  minRows: number
+  minRows: number,
+  columns: ReadonlyArray<RepeaterColumn> = []
 ): Array<{ id: string; values: Record<string, string> }> {
   const safeMin = Math.max(1, minRows);
   if (rawValue && rawValue.trim().startsWith("[")) {
@@ -480,7 +493,7 @@ function parsePreviewRepeaterRows(
   }
   return Array.from({ length: safeMin }, (_, i) => ({
     id: `row-${i + 1}`,
-    values: {},
+    values: buildDefaultRepeaterRowValues(columns),
   }));
 }
 
@@ -522,11 +535,11 @@ function RepeaterFieldPreview({
   const maxRows = field.maxRows ?? 50;
 
   const [uncontrolledRows, setUncontrolledRows] = useState<Array<{ id: string; values: Record<string, string> }>>(() =>
-    parsePreviewRepeaterRows(value, minRows)
+    parsePreviewRepeaterRows(value, minRows, columns)
   );
 
   const isControlled = Boolean(onChange);
-  const rows = isControlled ? parsePreviewRepeaterRows(value, minRows) : uncontrolledRows;
+  const rows = isControlled ? parsePreviewRepeaterRows(value, minRows, columns) : uncontrolledRows;
 
   const commitRows = (nextRows: Array<{ id: string; values: Record<string, string> }>) => {
     if (isControlled && onChange) {
@@ -542,7 +555,7 @@ function RepeaterFieldPreview({
       ...rows,
       {
         id: `row-${Date.now()}-${rows.length + 1}`,
-        values: {},
+        values: buildDefaultRepeaterRowValues(columns),
       },
     ]);
   };
@@ -1396,7 +1409,7 @@ export function FormPreviewModal({ open, onOpenChange, form }: FormPreviewModalP
                       <PreviewField
                         key={field.id}
                         field={field}
-                        value={formValues[field.id]}
+                        value={formValues[field.id] ?? field.defaultValue}
                         onChange={(val) => handleFieldValueChange(field.id, val)}
                         effectiveState={state}
                         role={previewRole}

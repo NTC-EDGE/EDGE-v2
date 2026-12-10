@@ -13,6 +13,10 @@ import { useTheme, COLORS, SPACING, RADIUS, TYPOGRAPHY, Icon, toast, DatePickerI
 import { applicationService, useGeographicLocations } from "@edge/api";
 import { LocationSuggestionInput } from "./LocationSuggestionInput";
 import { EvaluatorRepeaterEditor } from "./EvaluatorRepeaterEditor";
+import {
+  extractFieldDefaultValueFromRules,
+  hydrateRepeaterRowDefaults,
+} from "./evaluatorRepeaterUtils";
 import { evaluateConditionForPreview } from "../../../../shared/formPreview/core/buildDynamicSections";
 import { BuildDynamicSectionsOptions } from "../../../../shared/formPreview/core/formPreviewTypes";
 
@@ -262,8 +266,22 @@ export function EditFormValuesModal({
       for (const sec of formSections) {
         for (const f of sec.fields) {
           const fid = f.fieldId || f.id;
-          if (fid && initialMap[fid] === undefined) {
-            initialMap[fid] = f.value ?? "";
+          if (!fid) continue;
+          const existing = initialMap[fid] !== undefined ? initialMap[fid] : (f.value ?? "");
+          const isRepeater = isRepeaterFormField({
+            fieldId: fid,
+            fieldLabel: f.label || "",
+            fieldType: f.type,
+            validationRules: f.validationRules,
+            value: existing,
+          });
+          if (isRepeater) {
+            initialMap[fid] = hydrateRepeaterRowDefaults(existing, f.validationRules);
+          } else if (existing.trim().length === 0) {
+            const stdVal = extractFieldDefaultValueFromRules(f.validationRules);
+            initialMap[fid] = stdVal !== undefined ? stdVal : existing;
+          } else if (initialMap[fid] === undefined) {
+            initialMap[fid] = existing;
           }
         }
       }

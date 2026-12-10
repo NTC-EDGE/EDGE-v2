@@ -26,6 +26,7 @@ export interface FormRepeaterColumn {
   label: string;
   type?: FormRepeaterColumnType;
   placeholder?: string;
+  defaultValue?: string;
   required?: boolean;
   options?: Array<{ label: string; value: string }>;
   accessPolicy?: FieldAccessPolicy;

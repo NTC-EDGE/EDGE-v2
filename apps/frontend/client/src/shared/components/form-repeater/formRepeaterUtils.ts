@@ -161,18 +161,19 @@ export function parseEquipmentEntries(val: unknown): EquipmentUnitEntry[] {
 export function createEmptyRow(cols: FormRepeaterColumn[]): Record<string, string> {
   const row: Record<string, string> = { _id: String(Date.now() + Math.random()) };
   cols.forEach((col) => {
+    const stdVal = typeof col.defaultValue === "string" ? col.defaultValue : "";
     if (col.type === "serials" || col.key === "equipmentSerials") {
-      row[col.key] = JSON.stringify([{ id: `serial-${Date.now()}`, serialNumber: "" }]);
+      row[col.key] = JSON.stringify([{ id: `serial-${Date.now()}`, serialNumber: stdVal }]);
       row["typeOfEquipmentDevice"] = "Wireless Data Network (WDN) - Indoor";
       row["nameTypeModel"] = "";
-      row["serialNumber"] = "";
+      row["serialNumber"] = stdVal;
     } else if (col.type === "equipments" || col.key === "equipments") {
       row[col.key] = JSON.stringify([{ id: `eq-1`, serialNumber: "", frequency: "" }]);
       row["makeTypeModel"] = "";
       row["serialNumber"] = "";
       row["frequency"] = "";
     } else {
-      row[col.key] = "";
+      row[col.key] = stdVal;
     }
   });
   return row;

@@ -103,6 +103,15 @@ export function parseFieldVariantOverrides(
     if (typeof entry["placeholder"] === "string") {
       ov.placeholder = entry["placeholder"];
     }
+    const rawOvDefault =
+      typeof entry["defaultValue"] === "string"
+        ? entry["defaultValue"]
+        : typeof entry["standardValue"] === "string"
+        ? entry["standardValue"]
+        : undefined;
+    if (rawOvDefault !== undefined && rawOvDefault.length > 0) {
+      ov.defaultValue = rawOvDefault;
+    }
     if (typeof entry["helpText"] === "string") {
       ov.helpText = entry["helpText"];
     }
@@ -132,6 +141,7 @@ export function parseFieldVariantOverrides(
       ov.type !== undefined ||
       ov.required !== undefined ||
       ov.placeholder !== undefined ||
+      ov.defaultValue !== undefined ||
       ov.helpText !== undefined ||
       ov.options !== undefined ||
       ov.accessPolicy !== undefined ||
@@ -229,6 +239,13 @@ export function parseRepeaterColumns(rawColumns: unknown): RepeaterColumn[] | un
       const label = typeof col["label"] === "string" ? col["label"] : key;
       const type = parseRepeaterColumnType(col["type"]);
       const placeholder = typeof col["placeholder"] === "string" ? col["placeholder"] : undefined;
+      const rawDefaultVal =
+        typeof col["defaultValue"] === "string"
+          ? col["defaultValue"]
+          : typeof col["standardValue"] === "string"
+          ? col["standardValue"]
+          : undefined;
+      const defaultValue = rawDefaultVal !== undefined && rawDefaultVal.length > 0 ? rawDefaultVal : undefined;
       const required = typeof col["required"] === "boolean" ? col["required"] : false;
       const options = parseFieldOptions(col["options"]);
       const accessPolicy = parseFieldAccessPolicy(col["accessPolicy"]);
@@ -245,6 +262,7 @@ export function parseRepeaterColumns(rawColumns: unknown): RepeaterColumn[] | un
         label,
         type,
         placeholder,
+        defaultValue,
         required,
         options,
         accessPolicy,

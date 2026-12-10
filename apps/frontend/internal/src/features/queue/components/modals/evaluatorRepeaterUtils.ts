@@ -14,6 +14,7 @@ export interface EvaluatorRepeaterColumn {
   label: string;
   type: string;
   placeholder?: string;
+  defaultValue?: string;
   required?: boolean;
   options?: EvaluatorRepeaterOption[];
   accessMode?: string;
@@ -153,6 +154,13 @@ export function extractRepeaterColumnsFromRules(validationRules?: string | null)
           : humanizeColumnKey(key);
       const type = typeof col["type"] === "string" ? col["type"].toLowerCase().trim() : "text";
       const placeholder = typeof col["placeholder"] === "string" ? col["placeholder"] : undefined;
+      const rawDefaultVal =
+        typeof col["defaultValue"] === "string"
+          ? col["defaultValue"]
+          : typeof col["standardValue"] === "string"
+          ? col["standardValue"]
+          : undefined;
+      const defaultValue = rawDefaultVal !== undefined && rawDefaultVal.length > 0 ? rawDefaultVal : undefined;
       const required = typeof col["required"] === "boolean" ? col["required"] : false;
 
       let options: EvaluatorRepeaterOption[] | undefined;
@@ -199,12 +207,65 @@ export function extractRepeaterColumnsFromRules(validationRules?: string | null)
         };
       }
 
-      result.push({ key, label, type, placeholder, required, options, accessMode, condition });
+      result.push({ key, label, type, placeholder, defaultValue, required, options, accessMode, condition });
     }
     return result;
   } catch {
     return [];
   }
+}
+
+export function extractFieldDefaultValueFromRules(
+  validationRules?: string | null
+): string | undefined {
+  if (!validationRules || !validationRules.trim().startsWith("{")) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(validationRules.trim());
+    if (!isRecord(parsed)) return undefined;
+    const raw =
+      typeof parsed["defaultValue"] === "string"
+        ? parsed["defaultValue"]
+        : typeof parsed["standardValue"] === "string"
+        ? parsed["standardValue"]
+        : undefined;
+    return raw !== undefined && raw.length > 0 ? raw : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function hydrateRepeaterRowDefaults(
+  rawValue: string,
+  validationRules?: string | null
+): string {
+  const cols = extractRepeaterColumnsFromRules(validationRules);
+  const colsWithDefaults = cols.filter(
+    (c) => typeof c.defaultValue === "string" && c.defaultValue.length > 0
+  );
+  if (colsWithDefaults.length === 0) return rawValue;
+
+  const parsed = parseRepeaterRowsSafe(rawValue);
+  if (parsed.isMalformed || parsed.rows.length === 0) return rawValue;
+
+  let changed = false;
+  const hydratedRows = parsed.rows.map((row) => {
+    let nextRow = row;
+    for (const col of colsWithDefaults) {
+      const existing = row[col.key];
+      const isEmpty =
+        existing === undefined ||
+        existing === null ||
+        (typeof existing === "string" && existing.trim().length === 0);
+      if (isEmpty && col.defaultValue !== undefined) {
+        if (nextRow === row) nextRow = { ...row };
+        nextRow[col.key] = col.defaultValue;
+        changed = true;
+      }
+    }
+    return nextRow;
+  });
+
+  return changed ? serializeRepeaterRows(hydratedRows) : rawValue;
 }
 
 export function serializeRepeaterRows(rows: Array<Record<string, unknown>>): string {

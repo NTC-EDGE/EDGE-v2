@@ -63,6 +63,13 @@ function normalizeRepeaterColumn(value: unknown, index: number): FormRepeaterCol
 
   const type = normalizeColumnType(value.type);
   const placeholder = typeof value.placeholder === "string" ? value.placeholder : undefined;
+  const rawDefaultVal =
+    typeof value.defaultValue === "string"
+      ? value.defaultValue
+      : typeof value.standardValue === "string"
+      ? value.standardValue
+      : undefined;
+  const defaultValue = rawDefaultVal !== undefined && rawDefaultVal.length > 0 ? rawDefaultVal : undefined;
   const required = typeof value.required === "boolean" ? value.required : undefined;
 
   let options: Array<{ label: string; value: string }> | undefined;
@@ -116,6 +123,7 @@ function normalizeRepeaterColumn(value: unknown, index: number): FormRepeaterCol
     label: rawLabel,
     type,
     placeholder,
+    defaultValue,
     required,
     options,
     accessPolicy,

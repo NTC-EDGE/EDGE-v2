@@ -7,6 +7,7 @@ import { generateId } from "../utils";
 import { LabeledSection, inputClass } from "./FieldEditorPrimitives";
 import { RepeaterPresetsBar } from "./RepeaterPresetsBar";
 import { RepeaterColumnItem } from "./RepeaterColumnItem";
+import { applyRepeaterOptionRename } from "../utils/repeaterColumnHelpers";
 
 export function RepeaterColumnsEditor({
   field,
@@ -36,23 +37,22 @@ export function RepeaterColumnsEditor({
     });
   };
 
-  const handleRenameOptionCascade = (colKey: string, oldValue: string, newValue: string) => {
-    const normOld = oldValue.trim().toLowerCase();
-    if (!normOld || normOld === newValue.trim().toLowerCase()) return;
+  const handleRenameOption = (
+    colId: string,
+    colKey: string,
+    optId: string,
+    prevVal: string,
+    nextText: string
+  ) => {
     onUpdateField({
-      repeaterColumns: columns.map((c) => {
-        if (
-          c.condition &&
-          c.condition.columnKey === colKey &&
-          (c.condition.value ?? "").trim().toLowerCase() === normOld
-        ) {
-          return {
-            ...c,
-            condition: { ...c.condition, value: newValue },
-          };
-        }
-        return c;
-      }),
+      repeaterColumns: applyRepeaterOptionRename(
+        columns,
+        colId,
+        colKey,
+        optId,
+        prevVal,
+        nextText
+      ),
     });
   };
 
@@ -132,7 +132,7 @@ export function RepeaterColumnsEditor({
             allColumns={columns}
             onMoveColumn={handleMoveColumn}
             onUpdateColumn={handleUpdateColumn}
-            onRenameOptionCascade={handleRenameOptionCascade}
+            onRenameOption={handleRenameOption}
             onAddBranchColumn={handleAddBranchColumn}
             onRemoveColumn={handleRemoveColumn}
           />

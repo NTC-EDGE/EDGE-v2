@@ -302,6 +302,12 @@ export function convertBackendFormToSchema(dto: BackendFormDtoLike): FormSchema 
             required: Boolean(f.isRequired),
             cols: parsedRules["cols"] === 1 ? 1 : 2,
             placeholder: typeof parsedRules["placeholder"] === "string" ? parsedRules["placeholder"] : undefined,
+            defaultValue:
+              typeof parsedRules["defaultValue"] === "string" && parsedRules["defaultValue"].length > 0
+                ? parsedRules["defaultValue"]
+                : typeof parsedRules["standardValue"] === "string" && parsedRules["standardValue"].length > 0
+                ? parsedRules["standardValue"]
+                : undefined,
             helpText: typeof parsedRules["helpText"] === "string" ? parsedRules["helpText"] : undefined,
             minLength: typeof parsedRules["minLength"] === "number" ? parsedRules["minLength"] : undefined,
             maxLength: typeof parsedRules["maxLength"] === "number" ? parsedRules["maxLength"] : undefined,

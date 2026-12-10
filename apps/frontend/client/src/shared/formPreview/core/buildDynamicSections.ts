@@ -110,6 +110,18 @@ function extractFieldAccessMode(
   return sectionAccessMode;
 }
 
+function extractFieldDefaultValue(validationRules?: string | null): string | undefined {
+  const rulesObj = parseJsonObjectSafe(validationRules);
+  if (!rulesObj) return undefined;
+  const raw =
+    typeof rulesObj['defaultValue'] === 'string'
+      ? rulesObj['defaultValue']
+      : typeof rulesObj['standardValue'] === 'string'
+      ? rulesObj['standardValue']
+      : undefined;
+  return raw !== undefined && raw.trim().length > 0 ? raw.trim() : undefined;
+}
+
 function parseRepeaterColumnCondition(raw: unknown): PreviewRepeaterColumnCondition | undefined {
   if (!isRecord(raw)) return undefined;
   const columnKey =
@@ -862,12 +874,25 @@ export function buildDynamicSections(
           });
           markFieldRendered(mf);
         } else if (mf.isNtcAssignedField && (mf.resolvedLabel || mf.fieldLabel)) {
+          const stdVal = extractFieldDefaultValue(mf.field.validationRules);
           sectionFields.push({
             fieldId: mf.fieldId,
             label: mf.resolvedLabel || mf.fieldLabel,
-            value: actorRole === 'evaluator' ? 'Pending Evaluator Input' : 'To be assigned by NTC',
+            value:
+              stdVal ??
+              (actorRole === 'evaluator' ? 'Pending Evaluator Input' : 'To be assigned by NTC'),
           });
           markFieldRendered(mf);
+        } else {
+          const stdVal = extractFieldDefaultValue(mf.field.validationRules);
+          if (stdVal !== undefined && (mf.resolvedLabel || mf.fieldLabel)) {
+            sectionFields.push({
+              fieldId: mf.fieldId,
+              label: mf.resolvedLabel || mf.fieldLabel,
+              value: stdVal,
+            });
+            markFieldRendered(mf);
+          }
         }
       }
 

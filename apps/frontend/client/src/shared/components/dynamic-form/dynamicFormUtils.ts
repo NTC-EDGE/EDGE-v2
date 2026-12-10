@@ -185,6 +185,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 export interface ValidationRulesMetadata {
   cols?: 1 | 2;
   placeholder?: string;
+  defaultValue?: string;
   helpText?: string;
   minLength?: number;
   maxLength?: number;
@@ -215,6 +216,15 @@ export function parseValidationRulesMetadata(field: FieldDto): ValidationRulesMe
     }
     if (typeof parsed.placeholder === "string" && parsed.placeholder.trim().length > 0) {
       meta.placeholder = parsed.placeholder.trim();
+    }
+    const rawDefault =
+      typeof parsed.defaultValue === "string"
+        ? parsed.defaultValue
+        : typeof parsed.standardValue === "string"
+        ? parsed.standardValue
+        : undefined;
+    if (rawDefault !== undefined && rawDefault.length > 0) {
+      meta.defaultValue = rawDefault;
     }
     if (typeof parsed.helpText === "string" && parsed.helpText.trim().length > 0) {
       meta.helpText = parsed.helpText.trim();

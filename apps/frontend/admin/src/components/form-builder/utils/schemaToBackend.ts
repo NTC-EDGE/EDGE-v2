@@ -287,6 +287,7 @@ export function convertSchemaToBackendSections(
       visibilityCondition: resolvedFieldVisibility,
       validationRules: JSON.stringify({
         placeholder: field.placeholder,
+        defaultValue: field.defaultValue,
         helpText: field.helpText,
         minLength: field.minLength,
         maxLength: field.maxLength,

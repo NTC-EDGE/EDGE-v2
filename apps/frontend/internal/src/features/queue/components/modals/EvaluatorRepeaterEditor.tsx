@@ -89,7 +89,7 @@ export function EvaluatorRepeaterEditor({
   const handleAddRow = () => {
     const blankRow: Record<string, unknown> = { _id: `row-${Date.now()}-${parsed.rows.length + 1}` };
     for (const col of effectiveColumns) {
-      blankRow[col.key] = "";
+      blankRow[col.key] = col.defaultValue ?? "";
     }
     onChange(serializeRepeaterRows([...parsed.rows, blankRow]));
   };

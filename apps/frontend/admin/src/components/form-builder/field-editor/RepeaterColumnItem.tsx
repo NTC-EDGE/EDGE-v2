@@ -34,7 +34,7 @@ export function RepeaterColumnItem({
   allColumns = [],
   onMoveColumn,
   onUpdateColumn,
-  onRenameOptionCascade,
+  onRenameOption,
   onAddBranchColumn,
   onRemoveColumn,
 }: {
@@ -44,7 +44,13 @@ export function RepeaterColumnItem({
   allColumns?: RepeaterColumn[];
   onMoveColumn: (colId: string, direction: "up" | "down") => void;
   onUpdateColumn: (colId: string, updates: Partial<RepeaterColumn>) => void;
-  onRenameOptionCascade?: (colKey: string, oldValue: string, newValue: string) => void;
+  onRenameOption?: (
+    colId: string,
+    colKey: string,
+    optId: string,
+    prevVal: string,
+    nextText: string
+  ) => void;
   onAddBranchColumn?: (parentColKey: string, optionValue: string) => void;
   onRemoveColumn: (colId: string) => void;
 }) {
@@ -202,6 +208,44 @@ export function RepeaterColumnItem({
         </div>
       </div>
 
+      {col.type !== "file" && col.type !== "equipments" && (
+        <div>
+          <label className="text-[9px] font-semibold text-slate-400 block mb-0.5">
+            Standard Value (Default)
+          </label>
+          {(col.type === "select" || col.type === "radio") && (col.options?.length ?? 0) > 0 ? (
+            <select
+              value={col.defaultValue ?? ""}
+              onChange={(e) =>
+                onUpdateColumn(col.id, {
+                  defaultValue: e.target.value.length > 0 ? e.target.value : undefined,
+                })
+              }
+              className={inputClass}
+            >
+              <option value="">None</option>
+              {(col.options ?? []).map((opt) => (
+                <option key={opt.id} value={opt.value || opt.label}>
+                  {opt.label || opt.value}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <input
+              type="text"
+              value={col.defaultValue ?? ""}
+              onChange={(e) =>
+                onUpdateColumn(col.id, {
+                  defaultValue: e.target.value.length > 0 ? e.target.value : undefined,
+                })
+              }
+              className={inputClass}
+              placeholder="Pre-filled value for new rows (optional)"
+            />
+          )}
+        </div>
+      )}
+
       {(col.type === "select" || col.type === "radio" || col.type === "checkbox") && (
         <div className="pt-1.5 border-t border-slate-100 dark:border-slate-800 space-y-1.5">
           <div className="flex items-center justify-between">
@@ -237,12 +281,13 @@ export function RepeaterColumnItem({
                     onChange={(e) => {
                       const nextText = e.target.value;
                       const prevVal = opt.value || opt.label;
-                      const updated = (col.options ?? []).map((o) =>
-                        o.id === opt.id ? { ...o, label: nextText, value: nextText } : o
-                      );
-                      onUpdateColumn(col.id, { options: updated });
-                      if (onRenameOptionCascade && prevVal.trim().length > 0 && nextText.trim().length > 0) {
-                        onRenameOptionCascade(col.key, prevVal, nextText);
+                      if (onRenameOption) {
+                        onRenameOption(col.id, col.key, opt.id, prevVal, nextText);
+                      } else {
+                        const updated = (col.options ?? []).map((o) =>
+                          o.id === opt.id ? { ...o, label: nextText, value: nextText } : o
+                        );
+                        onUpdateColumn(col.id, { options: updated });
                       }
                     }}
                     className={inputClass}
