@@ -369,6 +369,133 @@ function extractComparableValues(rawVal: string): string[] {
   return [trimmed.toLowerCase()];
 }
 
+export function extractEffectiveSectionConditions(section: PreviewRawSection): string[] {
+  const result: string[] = [];
+  const pushCond = (raw: unknown) => {
+    if (typeof raw === 'string' && raw.trim().length > 0) {
+      const trimmed = raw.trim();
+      if (!result.includes(trimmed)) result.push(trimmed);
+    } else if (isRecord(raw) && Object.keys(raw).length > 0) {
+      const serialized = JSON.stringify(raw);
+      if (!result.includes(serialized)) result.push(serialized);
+    }
+  };
+
+  pushCond(section.visibilityCondition);
+  const metaObj = parseJsonObjectSafe(section.metadataJson);
+  if (metaObj) {
+    pushCond(metaObj['visibilityCondition']);
+    pushCond(metaObj['sectionVisibilityCondition']);
+  }
+  const firstRules = parseJsonObjectSafe(section.fields?.[0]?.validationRules);
+  if (firstRules) {
+    pushCond(firstRules['sectionVisibilityCondition']);
+  }
+  return result;
+}
+
+export function extractEffectiveFieldConditions(field: PreviewRawField): string[] {
+  const result: string[] = [];
+  const pushCond = (raw: unknown) => {
+    if (typeof raw === 'string' && raw.trim().length > 0) {
+      const trimmed = raw.trim();
+      if (!result.includes(trimmed)) result.push(trimmed);
+    } else if (isRecord(raw) && Object.keys(raw).length > 0) {
+      const serialized = JSON.stringify(raw);
+      if (!result.includes(serialized)) result.push(serialized);
+    }
+  };
+
+  pushCond(field.visibilityCondition);
+  const rulesObj = parseJsonObjectSafe(field.validationRules);
+  if (rulesObj) {
+    pushCond(rulesObj['condition']);
+    pushCond(rulesObj['visibilityCondition']);
+  }
+  return result;
+}
+
+export function isSectionConditionVisibleForPreview(
+  section: PreviewRawSection,
+  options: BuildDynamicSectionsOptions
+): boolean {
+  const conditions = extractEffectiveSectionConditions(section);
+  return conditions.every((cond) => evaluateConditionForPreview(cond, options));
+}
+
+export function isFieldConditionVisibleForPreview(
+  field: PreviewRawField,
+  options: BuildDynamicSectionsOptions
+): boolean {
+  const conditions = extractEffectiveFieldConditions(field);
+  return conditions.every((cond) => evaluateConditionForPreview(cond, options));
+}
+
+function evaluateSinglePreviewDependency(
+  item: Record<string, unknown>,
+  formMap: Record<string, string>
+): boolean | null {
+  const targetField =
+    typeof item['fieldId'] === 'string'
+      ? item['fieldId'].trim()
+      : typeof item['fieldKey'] === 'string'
+      ? item['fieldKey'].trim()
+      : typeof item['field'] === 'string'
+      ? item['field'].trim()
+      : '';
+  if (!targetField) return null;
+
+  const expectedVal =
+    typeof item['value'] === 'string' ? item['value'].toLowerCase().trim() : undefined;
+  const expectedValues = toStringArray(item['values']).map((v) => v.toLowerCase().trim());
+  const op =
+    typeof item['operator'] === 'string' ? item['operator'].toLowerCase().trim() : 'equals';
+
+  const rawActual = formMap[targetField] || formMap[targetField.toLowerCase()] || '';
+  const actualLower = rawActual.toLowerCase().trim();
+  const actualParts = extractComparableValues(rawActual);
+
+  if (op === 'equals') {
+    if (expectedVal === undefined) return true;
+    return actualLower === expectedVal || actualParts.includes(expectedVal);
+  }
+  if (op === 'notequals' || op === 'not_equals') {
+    if (expectedVal === undefined) return true;
+    return !(actualLower === expectedVal || actualParts.includes(expectedVal));
+  }
+  if (op === 'contains') {
+    if (expectedVal === undefined) return true;
+    return actualLower.includes(expectedVal) || actualParts.some((p) => p.includes(expectedVal));
+  }
+  if (op === 'in') {
+    const allowed =
+      expectedValues.length > 0
+        ? expectedValues
+        : expectedVal
+        ? expectedVal.split(',').map((s) => s.trim()).filter(Boolean)
+        : [];
+    if (allowed.length === 0) return true;
+    return allowed.some((a) => actualLower === a || actualParts.includes(a));
+  }
+  if (op === 'not_in' || op === 'notin') {
+    const disallowed =
+      expectedValues.length > 0
+        ? expectedValues
+        : expectedVal
+        ? expectedVal.split(',').map((s) => s.trim()).filter(Boolean)
+        : [];
+    if (disallowed.length === 0) return true;
+    return !disallowed.some((a) => actualLower === a || actualParts.includes(a));
+  }
+  if (op === 'is_not_empty' || op === 'isnotempty') {
+    return actualLower.length > 0 && actualParts.length > 0;
+  }
+  if (op === 'is_empty' || op === 'isempty') {
+    return actualLower.length === 0 || actualParts.length === 0;
+  }
+  return true;
+}
+
 /**
  * Evaluates whether a section or field with a visibilityCondition JSON rule
  * is applicable to the currently viewed service variant and application context.
@@ -507,78 +634,66 @@ export function evaluateConditionForPreview(
   }
 
   // 7. Field Dependencies (fieldDependencies and dependsOn)
-  const formMap = options.formValuesMap;
-  if (formMap) {
-    const rawDeps = parsed['fieldDependencies'] || parsed['dependsOn'];
-    const depList: unknown[] = Array.isArray(rawDeps)
-      ? rawDeps
-      : rawDeps && isRecord(rawDeps)
-      ? [rawDeps]
-      : [];
+  const rawDeps = parsed['fieldDependencies'] || parsed['dependsOn'];
+  const depList: Record<string, unknown>[] = Array.isArray(rawDeps)
+    ? rawDeps.filter(isRecord)
+    : rawDeps && isRecord(rawDeps)
+    ? [rawDeps]
+    : [];
 
-    for (const item of depList) {
-      if (!isRecord(item)) continue;
-      const targetField =
-        typeof item['fieldId'] === 'string'
-          ? item['fieldId']
-          : typeof item['fieldKey'] === 'string'
-          ? item['fieldKey']
-          : typeof item['field'] === 'string'
-          ? item['field']
-          : undefined;
-      const expectedVal =
-        typeof item['value'] === 'string' ? item['value'].toLowerCase().trim() : undefined;
-      const expectedValues = toStringArray(item['values']).map((v) => v.toLowerCase().trim());
-      const op =
-        typeof item['operator'] === 'string' ? item['operator'].toLowerCase().trim() : 'equals';
+  if (depList.length > 0) {
+    const formMap = options.formValuesMap ?? {};
+    const rawCombinator =
+      typeof parsed['combinator'] === 'string' ? parsed['combinator'].trim().toUpperCase() : '';
 
-      if (targetField) {
-        const rawActual = formMap[targetField] || formMap[targetField.toLowerCase().trim()] || '';
-        const actualLower = rawActual.toLowerCase().trim();
-        const actualParts = extractComparableValues(rawActual);
-
-        if (op === 'equals') {
-          if (expectedVal !== undefined) {
-            const matched = actualLower === expectedVal || actualParts.includes(expectedVal);
-            if (!matched) return false;
-          }
-        } else if (op === 'notequals' || op === 'not_equals') {
-          if (expectedVal !== undefined) {
-            const matched = actualLower === expectedVal || actualParts.includes(expectedVal);
-            if (matched) return false;
-          }
-        } else if (op === 'contains') {
-          if (expectedVal !== undefined) {
-            const matched =
-              actualLower.includes(expectedVal) ||
-              actualParts.some((p) => p.includes(expectedVal));
-            if (!matched) return false;
-          }
-        } else if (op === 'in') {
-          const allowed = expectedValues.length > 0
-            ? expectedValues
-            : expectedVal
-            ? expectedVal.split(',').map((s) => s.trim()).filter(Boolean)
-            : [];
-          if (allowed.length > 0) {
-            const matched = allowed.some((a) => actualLower === a || actualParts.includes(a));
-            if (!matched) return false;
-          }
-        } else if (op === 'not_in' || op === 'notin') {
-          const disallowed = expectedValues.length > 0
-            ? expectedValues
-            : expectedVal
-            ? expectedVal.split(',').map((s) => s.trim()).filter(Boolean)
-            : [];
-          if (disallowed.length > 0) {
-            const matched = disallowed.some((a) => actualLower === a || actualParts.includes(a));
-            if (matched) return false;
-          }
-        } else if (op === 'is_not_empty' || op === 'isnotempty') {
-          if (actualLower.length === 0 || actualParts.length === 0) return false;
-        } else if (op === 'is_empty' || op === 'isempty') {
-          if (actualLower.length > 0 && actualParts.length > 0) return false;
+    if (rawCombinator === 'OR') {
+      const evalResults = depList
+        .map((item) => evaluateSinglePreviewDependency(item, formMap))
+        .filter((r): r is boolean => r !== null);
+      if (evalResults.length > 0 && !evalResults.some(Boolean)) {
+        return false;
+      }
+    } else if (rawCombinator === 'AND') {
+      for (const item of depList) {
+        const res = evaluateSinglePreviewDependency(item, formMap);
+        if (res === false) return false;
+      }
+    } else {
+      // Unspecified combinator: group multiple `equals` rules targeting the SAME parent field with OR
+      // (so multi-option links on one dropdown work even on legacy saved forms), while AND-ing across distinct rules.
+      const sameFieldEqualsGroups = new Map<string, Record<string, unknown>[]>();
+      const standaloneRules: Record<string, unknown>[] = [];
+      for (const item of depList) {
+        const targetField =
+          typeof item['fieldId'] === 'string'
+            ? item['fieldId'].trim().toLowerCase()
+            : typeof item['fieldKey'] === 'string'
+            ? item['fieldKey'].trim().toLowerCase()
+            : typeof item['field'] === 'string'
+            ? item['field'].trim().toLowerCase()
+            : '';
+        const op =
+          typeof item['operator'] === 'string' ? item['operator'].toLowerCase().trim() : 'equals';
+        if (targetField && op === 'equals') {
+          const existing = sameFieldEqualsGroups.get(targetField) ?? [];
+          existing.push(item);
+          sameFieldEqualsGroups.set(targetField, existing);
+        } else {
+          standaloneRules.push(item);
         }
+      }
+
+      for (const groupItems of sameFieldEqualsGroups.values()) {
+        const groupResults = groupItems
+          .map((item) => evaluateSinglePreviewDependency(item, formMap))
+          .filter((r): r is boolean => r !== null);
+        if (groupResults.length > 0 && !groupResults.some(Boolean)) {
+          return false;
+        }
+      }
+      for (const item of standaloneRules) {
+        const res = evaluateSinglePreviewDependency(item, formMap);
+        if (res === false) return false;
       }
     }
   }
@@ -680,8 +795,8 @@ export function buildDynamicSections(
         return;
       }
 
-      // Check section-level conditional visibility for the selected variant
-      if (!evaluateConditionForPreview(section.visibilityCondition, effectiveOptions)) {
+      // Check section-level conditional visibility (section.visibilityCondition + metadataJson + legacy first field)
+      if (!isSectionConditionVisibleForPreview(section, effectiveOptions)) {
         markSectionRendered();
         return;
       }
@@ -811,7 +926,7 @@ export function buildDynamicSections(
           const instFields: DynamicSectionGroup['fields'] = [];
           for (const mf of matchedFields) {
             if (isFieldStaticallyExcluded(mf)) continue;
-            if (!evaluateConditionForPreview(mf.field.visibilityCondition, instOptions)) continue;
+            if (!isFieldConditionVisibleForPreview(mf.field, instOptions)) continue;
             const instVal =
               mf.parsedInstances !== null
                 ? mf.parsedInstances[instIdx] ?? ''
@@ -859,7 +974,7 @@ export function buildDynamicSections(
           markFieldRendered(mf);
           continue;
         }
-        if (!evaluateConditionForPreview(mf.field.visibilityCondition, effectiveOptions)) {
+        if (!isFieldConditionVisibleForPreview(mf.field, effectiveOptions)) {
           markFieldRendered(mf);
           continue;
         }

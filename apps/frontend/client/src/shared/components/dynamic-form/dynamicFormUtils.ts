@@ -963,19 +963,46 @@ export function evaluateVisibilityCondition(
           }
         }
         if (validDeps.length > 0) {
-          if (!context.formValues) return false;
-          const combinator =
-            typeof rule.combinator === "string" && rule.combinator.trim().toUpperCase() === "OR"
-              ? "OR"
-              : "AND";
-          if (combinator === "OR") {
-            const anyMatch = validDeps.some((singleDep) =>
-              checkSingleDependency(singleDep, context.formValues ?? {})
-            );
+          const vals = context.formValues ?? {};
+          const rawCombinator =
+            typeof rule.combinator === "string" ? rule.combinator.trim().toUpperCase() : "";
+          if (rawCombinator === "OR") {
+            const anyMatch = validDeps.some((singleDep) => checkSingleDependency(singleDep, vals));
             if (!anyMatch) return false;
-          } else {
+          } else if (rawCombinator === "AND") {
             for (const singleDep of validDeps) {
-              if (!checkSingleDependency(singleDep, context.formValues)) return false;
+              if (!checkSingleDependency(singleDep, vals)) return false;
+            }
+          } else {
+            // Unspecified combinator: group multiple `equals` rules targeting the SAME parent field with OR
+            // while AND-ing across distinct fields/operators.
+            const sameFieldEqualsGroups = new Map<string, SingleDependencyRule[]>();
+            const standaloneDeps: SingleDependencyRule[] = [];
+            for (const singleDep of validDeps) {
+              const targetKey = (
+                singleDep.fieldId ||
+                singleDep.fieldKey ||
+                singleDep.fieldLabel ||
+                ""
+              )
+                .trim()
+                .toLowerCase();
+              const opLower = (singleDep.operator || "equals").trim().toLowerCase();
+              if (targetKey && opLower === "equals") {
+                const group = sameFieldEqualsGroups.get(targetKey) ?? [];
+                group.push(singleDep);
+                sameFieldEqualsGroups.set(targetKey, group);
+              } else {
+                standaloneDeps.push(singleDep);
+              }
+            }
+            for (const group of sameFieldEqualsGroups.values()) {
+              if (!group.some((singleDep) => checkSingleDependency(singleDep, vals))) {
+                return false;
+              }
+            }
+            for (const singleDep of standaloneDeps) {
+              if (!checkSingleDependency(singleDep, vals)) return false;
             }
           }
         }

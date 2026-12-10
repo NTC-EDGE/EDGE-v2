@@ -17,7 +17,10 @@ import {
   extractFieldDefaultValueFromRules,
   hydrateRepeaterRowDefaults,
 } from "./evaluatorRepeaterUtils";
-import { evaluateConditionForPreview } from "../../../../shared/formPreview/core/buildDynamicSections";
+import {
+  isSectionConditionVisibleForPreview,
+  isFieldConditionVisibleForPreview,
+} from "../../../../shared/formPreview/core/buildDynamicSections";
 import { BuildDynamicSectionsOptions } from "../../../../shared/formPreview/core/formPreviewTypes";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -349,7 +352,7 @@ export function EditFormValuesModal({
 
       const filtered: EditFormSectionItem[] = [];
       formSections.forEach((sec, idx) => {
-        if (!evaluateConditionForPreview(sec.visibilityCondition, evalOptions)) {
+        if (!isSectionConditionVisibleForPreview(sec, evalOptions)) {
           return;
         }
         const secMeta = parseJsonObj(sec.metadataJson);
@@ -360,7 +363,7 @@ export function EditFormValuesModal({
 
         const visibleFields: EditFormFieldItem[] = [];
         sec.fields.forEach((f, fIdx) => {
-          if (!evaluateConditionForPreview(f.visibilityCondition, evalOptions)) {
+          if (!isFieldConditionVisibleForPreview(f, evalOptions)) {
             return;
           }
           const fid = f.fieldId || f.id || `field-${idx}-${fIdx}`;

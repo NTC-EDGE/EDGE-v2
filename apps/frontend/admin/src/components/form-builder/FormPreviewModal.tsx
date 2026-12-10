@@ -68,7 +68,26 @@ function evaluateDependencies(
   if (combinator === "OR") {
     return deps.some((d) => evaluateDepRule(d, formValues));
   }
-  return deps.every((d) => evaluateDepRule(d, formValues));
+  if (combinator === "AND") {
+    return deps.every((d) => evaluateDepRule(d, formValues));
+  }
+  // Unspecified combinator: group multiple `equals` rules targeting the SAME parent field with OR
+  const sameFieldEquals = new Map<string, FieldDependencyRule[]>();
+  const standalone: FieldDependencyRule[] = [];
+  for (const d of deps) {
+    if (d.operator === "equals" && d.fieldId.trim().length > 0) {
+      const k = d.fieldId.trim().toLowerCase();
+      const grp = sameFieldEquals.get(k) ?? [];
+      grp.push(d);
+      sameFieldEquals.set(k, grp);
+    } else {
+      standalone.push(d);
+    }
+  }
+  for (const grp of sameFieldEquals.values()) {
+    if (!grp.some((d) => evaluateDepRule(d, formValues))) return false;
+  }
+  return standalone.every((d) => evaluateDepRule(d, formValues));
 }
 
 function evaluatePreviewFieldState(
@@ -1374,11 +1393,8 @@ export function FormPreviewModal({ open, onOpenChange, form }: FormPreviewModalP
                   .filter((item) => item.state.visible);
 
                 const hadChildrenOriginally = group.fields.length > 0;
-                const hideEmptyNonEvaluator =
-                  !(selectedVariant === "ALL" && previewRole === "evaluator") &&
-                  hadChildrenOriginally &&
-                  visibleChildren.length === 0;
-                if (hideEmptyNonEvaluator) {
+                const hideEmptyFilteredSection = hadChildrenOriginally && visibleChildren.length === 0;
+                if (hideEmptyFilteredSection) {
                   return null;
                 }
 
