@@ -129,10 +129,13 @@ export function MyApplications() {
   // Debounce search query
   const [debouncedSearch, setDebouncedSearch] = useState(filterText);
 
-  // Mount tracking, in-flight deduplication, and stale-response guard
+  // Mount tracking, stable api ref, in-flight deduplication, and stale-response guard
+  const apiRef = useRef(api);
+  apiRef.current = api;
   const isMountedRef = useRef(true);
   const isFetchingRef = useRef(false);
   const requestSeqRef = useRef(0);
+  const lastFocusFetchAtRef = useRef(0);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -152,7 +155,7 @@ export function MyApplications() {
 
       try {
         setIsLoading(true);
-        const res = await api.get<SingleApplicationResponse>(`/api/v2/applications/${appId}`);
+        const res = await apiRef.current.get<SingleApplicationResponse>(`/api/v2/applications/${appId}`);
         if (res !== null && res.succeeded === true && res.data !== null && res.data !== undefined) {
           const mapped = mapApiApplicationToApplication(res.data);
           setSelectedApp(mapped);
@@ -163,7 +166,7 @@ export function MyApplications() {
         setIsLoading(false);
       }
     },
-    [applications, api]
+    [applications]
   );
 
   // Subscribe to cross-screen notification clicks
@@ -223,7 +226,7 @@ export function MyApplications() {
         }
       }
 
-      const res = await api.get<unknown>(`/api/v2/applications/me?${params.toString()}`);
+      const res = await apiRef.current.get<unknown>(`/api/v2/applications/me?${params.toString()}`);
       if (!isMountedRef.current || reqSeq !== requestSeqRef.current) return;
 
       if (res !== null && typeof res === "object") {
@@ -300,7 +303,7 @@ export function MyApplications() {
         setIsLoading(false);
       }
     }
-  }, [currentPage, debouncedSearch, selectedMode, selectedStatus, api]);
+  }, [currentPage, debouncedSearch, selectedMode, selectedStatus]);
 
   const handleManualRefresh = useCallback(() => {
     fetchApplications(false);
@@ -381,7 +384,9 @@ export function MyApplications() {
     fetchApplications(false);
 
     const handleFocus = () => {
-      if (isMounted) {
+      const now = Date.now();
+      if (isMounted && now - lastFocusFetchAtRef.current >= 3000) {
+        lastFocusFetchAtRef.current = now;
         fetchApplications(true);
       }
     };
