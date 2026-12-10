@@ -15,7 +15,10 @@ public record CalculatedFeeLineItemDto(
     decimal Amount,
     bool IsSurcharge = false,
     bool IsTax = false,
-    string? CalculationNote = null
+    string? CalculationNote = null,
+    int ParticularColumnIndex = 1,
+    string? ParticularGroupHeader = null,
+    decimal? Percentage = null
 );
 
 public record FeeCalculationResultDto(

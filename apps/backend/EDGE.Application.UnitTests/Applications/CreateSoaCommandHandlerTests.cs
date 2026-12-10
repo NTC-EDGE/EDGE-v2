@@ -566,4 +566,88 @@ public class CreateSoaCommandHandlerTests
         precreatedOp!.OpNumber.Should().Be("61-2026-11-0001");
         precreatedOp.AmountDue.Should().Be(250m);
     }
+
+    [Fact]
+    public async Task Handle_AndValidator_ShouldSupportSixParticularColumns_WithSixFilingFeesAndSixLicenseFees()
+    {
+        var app = new Domain.Entities.Application { Id = Guid.NewGuid(), Status = ApplicationStatus.Evaluating };
+        var items = new List<CreateSoaLineItemRequest>();
+        for (int col = 1; col <= 6; col++)
+        {
+            items.Add(new CreateSoaLineItemRequest(
+                Particular: "Filing Fee",
+                ItemCode: "FF",
+                Description: null,
+                PeriodOfCoverageStart: null,
+                PeriodOfCoverageEnd: null,
+                ValidityYears: 0,
+                NoOfUnits: 1,
+                FeeRate: 180m,
+                Amount: 180m,
+                ParticularColumnIndex: col,
+                ParticularGroupHeader: $"Station {col}"));
+
+            items.Add(new CreateSoaLineItemRequest(
+                Particular: "Radio Station License",
+                ItemCode: "LF",
+                Description: null,
+                PeriodOfCoverageStart: null,
+                PeriodOfCoverageEnd: null,
+                ValidityYears: 1,
+                NoOfUnits: 1,
+                FeeRate: 600m + (col * 100m),
+                Amount: 600m + (col * 100m),
+                ParticularColumnIndex: col,
+                ParticularGroupHeader: $"Station {col}"));
+        }
+
+        var command = new CreateSoaCommand(
+            ApplicationId: app.Id,
+            ApplicantId: null,
+            IssuedToType: "Company",
+            IssuedToName: "Multi Station Radio Corp.",
+            IssuedToAddress: "Quezon City",
+            DueDate: DateTime.UtcNow.AddDays(30),
+            LineItems: items);
+
+        // Validator must allow 6 Filing Fees + 6 License Fees across Columns 1..6
+        var validator = new CreateSoaCommandValidator();
+        var validResult = await validator.ValidateAsync(command);
+        validResult.IsValid.Should().BeTrue();
+
+        // Validator must still reject duplicate Filing Fees within the SAME column
+        var duplicateSameColCmd = command with
+        {
+            LineItems = new List<CreateSoaLineItemRequest>
+            {
+                new("Filing Fee", "FF", null, null, null, 0, 1, 180m, 180m, ParticularColumnIndex: 2),
+                new("Filing Fee", "FF", null, null, null, 0, 1, 180m, 180m, ParticularColumnIndex: 2)
+            }
+        };
+        var invalidResult = await validator.ValidateAsync(duplicateSameColCmd);
+        invalidResult.IsValid.Should().BeFalse();
+
+        _repositoryMock
+            .Setup(r => r.GetByIdWithDetailsAsync(app.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(app);
+
+        StatementOfAccount? savedSoa = null;
+        _repositoryMock
+            .Setup(r => r.AddSoaAsync(It.IsAny<StatementOfAccount>(), It.IsAny<CancellationToken>()))
+            .Callback<StatementOfAccount, CancellationToken>((s, _) => savedSoa = s)
+            .Returns(Task.CompletedTask);
+
+        // Act
+        var result = await _handler.Handle(command, CancellationToken.None);
+
+        // Assert
+        result.Succeeded.Should().BeTrue();
+        savedSoa.Should().NotBeNull();
+        savedSoa!.LineItems.Should().HaveCount(12);
+        savedSoa.LineItems.Select(li => li.ParticularColumnIndex).Distinct().OrderBy(x => x).Should().Equal(1, 2, 3, 4, 5, 6);
+        savedSoa.LineItems.Count(li => li.ItemCode == "FF").Should().Be(6);
+        savedSoa.LineItems.Count(li => li.ItemCode == "LF").Should().Be(6);
+        // 6 * 180 (1080) + (700+800+900+1000+1100+1200 = 5700) = 6780
+        savedSoa.TotalAmount.Should().Be(6780m);
+    }
 }

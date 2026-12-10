@@ -455,15 +455,18 @@ public class CreateSoaCommandHandler : IRequestHandler<CreateSoaCommand, ApiResp
             var seenParticularKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var item in request.LineItems!)
             {
+                var colIdx = item.ParticularColumnIndex > 0 ? item.ParticularColumnIndex : 1;
+                var groupHeader = !string.IsNullOrWhiteSpace(item.ParticularGroupHeader) ? item.ParticularGroupHeader.Trim() : null;
                 var resolvedParticular = !string.IsNullOrWhiteSpace(item.Particular) ? item.Particular.Trim() : "Statutory Fee";
                 var rawCode = !string.IsNullOrWhiteSpace(item.ItemCode) ? item.ItemCode.Trim() : "FEE";
                 var canonicalCode = EDGE.Domain.Constants.FeeConstants.Codes.NormalizeCanonicalCode(rawCode, resolvedParticular);
                 var isOthers = resolvedParticular.StartsWith("Others", StringComparison.OrdinalIgnoreCase);
                 var isSurcharge = canonicalCode.Equals(EDGE.Domain.Constants.FeeConstants.Codes.Surcharge, StringComparison.OrdinalIgnoreCase) ||
                                   canonicalCode.Equals(EDGE.Domain.Constants.FeeConstants.Codes.SurchargeSuf, StringComparison.OrdinalIgnoreCase);
-                var dedupKey = !isOthers && canonicalCode != "FEE" && !isSurcharge
+                var baseDedupKey = !isOthers && canonicalCode != "FEE" && !isSurcharge
                     ? canonicalCode
                     : $"{canonicalCode}::{resolvedParticular}";
+                var dedupKey = $"col:{colIdx}::{baseDedupKey}";
 
                 if (!seenParticularKeys.Add(dedupKey))
                 {
@@ -496,7 +499,10 @@ public class CreateSoaCommandHandler : IRequestHandler<CreateSoaCommand, ApiResp
                     ValidityYears = valYears,
                     NoOfUnits = units,
                     FeeRate = rate,
-                    Amount = calculatedAmount
+                    Amount = calculatedAmount,
+                    ParticularColumnIndex = colIdx,
+                    ParticularGroupHeader = groupHeader,
+                    Percentage = item.Percentage
                 });
             }
         }
@@ -561,7 +567,10 @@ public class CreateSoaCommandHandler : IRequestHandler<CreateSoaCommand, ApiResp
                     ValidityYears = valYears,
                     NoOfUnits = lineUnits,
                     FeeRate = lineRate,
-                    Amount = lineAmount
+                    Amount = lineAmount,
+                    ParticularColumnIndex = calculatedItem.ParticularColumnIndex > 0 ? calculatedItem.ParticularColumnIndex : 1,
+                    ParticularGroupHeader = calculatedItem.ParticularGroupHeader,
+                    Percentage = calculatedItem.Percentage
                 });
             }
         }
@@ -583,6 +592,9 @@ public class CreateSoaCommandHandler : IRequestHandler<CreateSoaCommand, ApiResp
                     existingItem.NoOfUnits = desired.NoOfUnits;
                     existingItem.FeeRate = desired.FeeRate;
                     existingItem.Amount = desired.Amount;
+                    existingItem.ParticularColumnIndex = desired.ParticularColumnIndex;
+                    existingItem.ParticularGroupHeader = desired.ParticularGroupHeader;
+                    existingItem.Percentage = desired.Percentage;
                 }
                 else
                 {

@@ -20,7 +20,9 @@ import {
   resolveInitialType,
   resolveIndividualApplicantName,
   resolveIndividualApplicantAddress,
+  computeSoaSheetCount,
 } from "../../../utils/soaModalHelpers";
+import { SoaMultiParticularMatrixCard } from "./SoaMultiParticularMatrixCard";
 import { reviewStyles as styles } from "../reviewStyles";
 
 interface SoaParticularsTableProps {
@@ -189,6 +191,14 @@ export function SoaParticularsTable({
         noOfUnits: item.noOfUnits || 1,
         feeRate: typeof item.fees === "number" ? item.fees : Number(item.fees) || 0,
         amount: item.amount || 0,
+        particularColumnIndex:
+          typeof item.particularColumnIndex === "number" && item.particularColumnIndex > 0
+            ? item.particularColumnIndex
+            : 1,
+        particularGroupHeader: item.particularGroupHeader,
+        percentage: typeof item.percentage === "number" && item.percentage > 0 ? item.percentage : undefined,
+        periodOfCoverageStart: item.periodOfCoverageStart,
+        periodOfCoverageEnd: item.periodOfCoverageEnd,
       }));
 
     if (isIndividualSoaMode && app.soasList && app.soasList.length > 0) {
@@ -271,6 +281,17 @@ export function SoaParticularsTable({
   };
 
   const amountWords = amountToWords(displayedSoaTotal);
+  const distinctParticularCols = Array.from(
+    new Set(
+      displayedSoaItems.map((it) =>
+        typeof it.particularColumnIndex === "number" && it.particularColumnIndex > 0
+          ? it.particularColumnIndex
+          : 1
+      )
+    )
+  ).sort((a, b) => a - b);
+  const isMultiParticularSoa = distinctParticularCols.length > 1;
+  const multiParticularSheetCount = computeSoaSheetCount(distinctParticularCols.length);
 
   return (
     <View
@@ -429,6 +450,22 @@ export function SoaParticularsTable({
                     {isIndividualSoaMode
                       ? `Individual SOA (${app.soasList?.length ?? 1} of ${app.applicantsList?.length ?? 1} Applicant(s))`
                       : 'Bulk Consolidated SOA'}
+                  </Text>
+                </View>
+              )}
+              {isMultiParticularSoa && (
+                <View
+                  style={{
+                    paddingHorizontal: 8,
+                    paddingVertical: 2,
+                    borderRadius: 12,
+                    backgroundColor: isDark ? '#1e3a8a' : '#eff6ff',
+                    borderWidth: 1,
+                    borderColor: isDark ? '#3b82f6' : '#bfdbfe',
+                  }}
+                >
+                  <Text style={{ fontSize: 10, fontWeight: '700', color: isDark ? '#93c5fd' : '#1d4ed8' }}>
+                    {distinctParticularCols.length} Particulars · {multiParticularSheetCount} SOA Sheet{multiParticularSheetCount > 1 ? 's' : ''}
                   </Text>
                 </View>
               )}
@@ -646,7 +683,22 @@ export function SoaParticularsTable({
         </View>
       )}
 
-      {isCompactTable ? (
+      {isMultiParticularSoa ? (
+        <SoaMultiParticularMatrixCard
+          soaNumber={displayedSoaNumber}
+          items={displayedSoaItems.map((item) => ({
+            particular: item.particular,
+            code: item.code,
+            validityYears: item.validityYears,
+            percentage: item.percentage,
+            noOfUnits: item.noOfUnits,
+            feeRate: typeof item.fees === 'number' ? item.fees : Number(item.fees) || 0,
+            amount: item.amount,
+            particularColumnIndex: item.particularColumnIndex,
+            particularGroupHeader: item.particularGroupHeader,
+          }))}
+        />
+      ) : isCompactTable ? (
         <View style={styles.feeMobileList}>
           {displayedSoaItems.map((item: SoaItem, idx: number) => (
             <View

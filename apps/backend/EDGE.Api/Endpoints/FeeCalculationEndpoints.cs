@@ -66,6 +66,7 @@ public static class FeeCalculationEndpoints
         decimal? overrideAnnualSufRate,
         bool? includeAmateurRocCoCollection,
         string? paymentStage,
+        string? element,
         IValidator<CalculateApplicationFeesQuery> validator,
         IMediator mediator)
     {
@@ -83,7 +84,8 @@ public static class FeeCalculationEndpoints
             FrequencyBand: frequencyBand,
             OverrideAnnualSufRate: overrideAnnualSufRate,
             IncludeAmateurRocCoCollection: includeAmateurRocCoCollection,
-            PaymentStage: paymentStage
+            PaymentStage: paymentStage,
+            Element: element
         );
 
         var validationResult = await validator.ValidateAsync(query);

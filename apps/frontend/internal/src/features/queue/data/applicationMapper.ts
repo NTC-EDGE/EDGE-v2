@@ -793,6 +793,9 @@ export function mapApplicationDtoToUI(
     if (!rawItems || rawItems.length === 0) return [];
     const seen = new Set<string>();
     return rawItems.filter((item) => {
+      const colIdx = typeof item.particularColumnIndex === 'number' && item.particularColumnIndex > 0
+        ? item.particularColumnIndex
+        : 1;
       const code = (item.itemCode || '').trim().toUpperCase();
       const part = (item.particular || '').trim().toLowerCase();
       let canonical = code;
@@ -809,25 +812,32 @@ export function mapApplicationDtoToUI(
       else if (code === 'DST' || code === 'DOC_STAMP_TAX' || part.includes('documentary stamp tax')) canonical = 'DST';
       else if (code === 'MOD' || code === 'MOD_FEE' || part === 'modification fee') canonical = 'MOD';
 
-      const key = !part.startsWith('others') && canonical.length > 0 && !canonical.includes('-')
+      const baseKey = !part.startsWith('others') && canonical.length > 0 && !canonical.includes('-')
         ? canonical
         : `${canonical}::${part}`;
+      const key = `col:${colIdx}::${baseKey}`;
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
     });
   };
 
+  const mapRawLineItemToSoaItem = (item: NonNullable<(typeof sortedSoas)[number]['lineItems']>[number]) => ({
+    particular: item.particular,
+    validityYears: typeof item.validityYears === 'number' && item.validityYears > 0 ? item.validityYears : 0,
+    percentage: typeof item.percentage === 'number' && item.percentage > 0 ? item.percentage : 0,
+    noOfUnits: item.noOfUnits || 1,
+    fees: item.feeRate,
+    amount: item.amount,
+    code: item.itemCode,
+    particularColumnIndex: typeof item.particularColumnIndex === 'number' && item.particularColumnIndex > 0 ? item.particularColumnIndex : 1,
+    particularGroupHeader: typeof item.particularGroupHeader === 'string' && item.particularGroupHeader.trim().length > 0 ? item.particularGroupHeader.trim() : undefined,
+    periodOfCoverageStart: typeof item.periodOfCoverageStart === 'string' ? item.periodOfCoverageStart : undefined,
+    periodOfCoverageEnd: typeof item.periodOfCoverageEnd === 'string' ? item.periodOfCoverageEnd : undefined,
+  });
+
   const soasList: SoaRecordSummary[] = Array.from(deduplicatedSoasMap.values()).map((s) => {
-    const dedupedItems = deduplicateSoaLineItems(s.lineItems).map((item) => ({
-      particular: item.particular,
-      validityYears: typeof item.validityYears === 'number' && item.validityYears > 0 ? item.validityYears : 0,
-      percentage: 0,
-      noOfUnits: item.noOfUnits || 1,
-      fees: item.feeRate,
-      amount: item.amount,
-      code: item.itemCode,
-    }));
+    const dedupedItems = deduplicateSoaLineItems(s.lineItems).map(mapRawLineItemToSoaItem);
     const computedTotal = dedupedItems.length > 0
       ? dedupedItems.reduce((sum, li) => sum + (li.amount || 0), 0)
       : s.totalAmount;
@@ -1215,15 +1225,7 @@ export function mapApplicationDtoToUI(
     },
     requirements: mappedRequirements,
     forms: [],
-    soaItems: deduplicateSoaLineItems(activeSoa?.lineItems).map((item) => ({
-      particular: item.particular,
-      validityYears: typeof item.validityYears === 'number' && item.validityYears > 0 ? item.validityYears : 0,
-      percentage: 0,
-      noOfUnits: item.noOfUnits || 1,
-      fees: item.feeRate,
-      amount: item.amount,
-      code: item.itemCode,
-    })),
+    soaItems: deduplicateSoaLineItems(activeSoa?.lineItems).map(mapRawLineItemToSoaItem),
     totalAmountDue: soaBillingMode === 'INDIVIDUAL' && soasList.length > 0
       ? soasList.reduce((sum, s) => sum + (s.totalAmount || 0), 0)
       : (soasList[0]?.totalAmount ?? activeSoa?.totalAmount ?? (('totalAmountDue' in dto && typeof dto.totalAmountDue === 'number') ? dto.totalAmountDue : 0)),

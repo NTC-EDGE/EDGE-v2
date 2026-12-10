@@ -34,6 +34,7 @@ public interface IFormPrintingService
     byte[] PrintOfficialReceipt(OfficialReceiptModel? model = null);
     byte[] PrintOrderOfPayment(OrderOfPaymentModel? model = null);
     byte[] PrintStatementOfAccount(StatementOfAccountModel? model = null);
+    byte[] PrintStatementsOfAccount(IReadOnlyList<StatementOfAccountModel> sheets);
     byte[] PrintIssuedDocument(IssuedDocumentModel? model = null);
     byte[] PrintIssuedDocuments(IReadOnlyList<IssuedDocumentModel> models);
     byte[] PrintStatutoryReport(StatutoryReportModel model);
@@ -497,7 +498,19 @@ public class FormPrintingService : IFormPrintingService
 
     public byte[] PrintStatementOfAccount(StatementOfAccountModel? model = null)
     {
-        model ??= new StatementOfAccountModel();
+        return PrintStatementsOfAccount(new[] { model ?? new StatementOfAccountModel() });
+    }
+
+    public byte[] PrintStatementsOfAccount(IReadOnlyList<StatementOfAccountModel> sheets)
+    {
+        var validSheets = (sheets ?? Array.Empty<StatementOfAccountModel>())
+            .Where(s => s != null)
+            .ToList();
+        if (validSheets.Count == 0)
+        {
+            validSheets.Add(new StatementOfAccountModel());
+        }
+
         var logos = _reportLogoProvider?.GetLogos();
         var verifyBaseUrl = _verificationUrlResolver?.GetClientPortalBaseUrl();
 
@@ -530,9 +543,9 @@ public class FormPrintingService : IFormPrintingService
         {
             try
             {
-                return EDGE.Infrastructure.Printing.Services.AcroForm.StatementOfAccountAcroFormFiller.Fill(
+                return EDGE.Infrastructure.Printing.Services.AcroForm.StatementOfAccountAcroFormFiller.FillMultiSheet(
                     templateBytes,
-                    model,
+                    validSheets,
                     logos,
                     verifyBaseUrl);
             }
@@ -542,7 +555,7 @@ public class FormPrintingService : IFormPrintingService
             }
         }
 
-        return new StatementOfAccountReport(model, logos, verifyBaseUrl).GeneratePdf();
+        return new StatementOfAccountReport(validSheets, logos, verifyBaseUrl).GeneratePdf();
     }
 
     public byte[] PrintIssuedDocument(IssuedDocumentModel? model = null)

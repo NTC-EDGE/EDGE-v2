@@ -205,4 +205,53 @@ describe('soaModalHelpers - SOA Item 9 & Item 10', () => {
       expect(resolveInitialAddress(undefined)).toBe('');
     });
   });
+
+  describe('Multi-Particular SOA Column Scoping (4-6+ Particulars)', () => {
+    it('allows the same fee particular in different particular columns while blocking duplicates in the same column', () => {
+      const sixColItems = [1, 2, 3, 4, 5, 6].map((col) => ({
+        id: `ff-${col}`,
+        particular: 'Filling Fee',
+        particularColumnIndex: col,
+      }));
+
+      // Duplicate in Column 2 is blocked
+      expect(isDuplicateParticular('Filling Fee', sixColItems, undefined, 2)).toBe(true);
+      // Same item ignored when editing itself
+      expect(isDuplicateParticular('Filling Fee', sixColItems, 'ff-2', 2)).toBe(false);
+      // Allowed in a new Column 7
+      expect(isDuplicateParticular('Filling Fee', sixColItems, undefined, 7)).toBe(false);
+    });
+
+    it('preserves 6 Filing Fees and 6 License Fees when mapping existing SOA items across 6 columns', () => {
+      const sixColSoaItems = [1, 2, 3, 4, 5, 6].flatMap((col) => [
+        {
+          particular: 'Filing Fee',
+          code: 'FF',
+          fees: 180,
+          amount: 180,
+          noOfUnits: 1,
+          validityYears: 0,
+          percentage: 0,
+          particularColumnIndex: col,
+          particularGroupHeader: `Station ${col}`,
+        },
+        {
+          particular: 'Radio Station License',
+          code: 'LF',
+          fees: 600 + col * 100,
+          amount: 600 + col * 100,
+          noOfUnits: 1,
+          validityYears: 1,
+          percentage: 0,
+          particularColumnIndex: col,
+          particularGroupHeader: `Station ${col}`,
+        },
+      ]);
+
+      const mapped = mapExistingSoaItemsToEditableItems(sixColSoaItems);
+      expect(mapped.length).toBe(12);
+      expect(mapped.filter((m) => m.itemCode === 'FF').length).toBe(6);
+      expect(mapped.filter((m) => m.itemCode === 'LF').length).toBe(6);
+    });
+  });
 });

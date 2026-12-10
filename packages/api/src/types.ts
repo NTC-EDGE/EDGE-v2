@@ -1227,6 +1227,9 @@ export interface SoaLineItemDto {
   noOfUnits: number;
   feeRate: number;
   amount: number;
+  particularColumnIndex?: number;
+  particularGroupHeader?: string;
+  percentage?: number;
 }
 
 export interface SoaHistoryDto {
@@ -1778,6 +1781,9 @@ export interface CreateSoaLineItemRequest {
   noOfUnits: number;
   feeRate: number;
   amount: number;
+  particularColumnIndex?: number;
+  particularGroupHeader?: string;
+  percentage?: number;
 }
 
 export interface CalculatedFeeLineItemDto {
@@ -1791,6 +1797,9 @@ export interface CalculatedFeeLineItemDto {
   isSurcharge?: boolean;
   isTax?: boolean;
   calculationNote?: string | null;
+  particularColumnIndex?: number;
+  particularGroupHeader?: string | null;
+  percentage?: number | null;
 }
 
 export interface FeeCalculationResultDto {

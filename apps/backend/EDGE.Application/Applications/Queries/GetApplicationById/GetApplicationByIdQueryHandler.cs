@@ -564,19 +564,25 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
                 PreparedByTitle = resolvedEvaluatorTitle,
                 ApprovedByName = resolvedApproverName,
                 ApprovedByTitle = resolvedApproverTitle,
-                LineItems = (s.LineItems ?? Enumerable.Empty<Domain.Entities.SoaLineItem>()).Select(li => new SoaLineItemDto
-                {
-                    Id = li.Id,
-                    Particular = li.Particular,
-                    ItemCode = li.ItemCode,
-                    Description = li.Description,
-                    PeriodOfCoverageStart = li.PeriodOfCoverageStart,
-                    PeriodOfCoverageEnd = li.PeriodOfCoverageEnd,
-                    ValidityYears = li.ValidityYears,
-                    NoOfUnits = li.NoOfUnits,
-                    FeeRate = li.FeeRate,
-                    Amount = li.Amount
-                }).ToList(),
+                LineItems = (s.LineItems ?? Enumerable.Empty<Domain.Entities.SoaLineItem>())
+                    .OrderBy(li => li.ParticularColumnIndex)
+                    .ThenBy(li => li.Id)
+                    .Select(li => new SoaLineItemDto
+                    {
+                        Id = li.Id,
+                        Particular = li.Particular,
+                        ItemCode = li.ItemCode,
+                        Description = li.Description,
+                        PeriodOfCoverageStart = li.PeriodOfCoverageStart,
+                        PeriodOfCoverageEnd = li.PeriodOfCoverageEnd,
+                        ValidityYears = li.ValidityYears,
+                        NoOfUnits = li.NoOfUnits,
+                        FeeRate = li.FeeRate,
+                        Amount = li.Amount,
+                        ParticularColumnIndex = li.ParticularColumnIndex > 0 ? li.ParticularColumnIndex : 1,
+                        ParticularGroupHeader = li.ParticularGroupHeader,
+                        Percentage = li.Percentage
+                    }).ToList(),
                 Histories = (s.Histories ?? Enumerable.Empty<Domain.Entities.SoaHistory>()).Select(sh => new SoaHistoryDto
                 {
                     Id = sh.Id,

@@ -35,6 +35,7 @@ import {
 import { ApplicationData, ApplicantItem, SoaItem, SoaRecordSummary } from '../../../../types/application';
 import {
   EditableLineItem,
+  ParticularColumnMeta,
   normalizeYmd,
   resolveInitialAddress,
   resolveInitialName,
@@ -54,7 +55,10 @@ import {
   resolveDedupFeeKey,
   isDuplicateParticular,
   getAvailableStandardParticular,
+  computeSoaSheetCount,
+  deriveParticularColumnsFromItems,
 } from '../../utils/soaModalHelpers';
+import { SoaMultiParticularMatrixCard } from '../review/soaPayment/SoaMultiParticularMatrixCard';
 
 interface GenerateSoaModalProps {
   visible: boolean;
@@ -187,9 +191,20 @@ export function GenerateSoaModal({
   // Mode: automated statutory calculation vs manual customization
   const [isManualMode, setIsManualMode] = useState(false);
   const [customLineItems, setCustomLineItems] = useState<EditableLineItem[]>([]);
+  const [particularColumns, setParticularColumns] = useState<ParticularColumnMeta[]>([
+    { columnIndex: 1, header: 'Particular 1', periodStart: '', periodEnd: '', elementHint: '', validityYears: 1, noOfUnits: 1 },
+  ]);
+  const [activeParticularCol, setActiveParticularCol] = useState<number>(1);
+  const [computingColumnIndex, setComputingColumnIndex] = useState<number | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [openParticularDropdownId, setOpenParticularDropdownId] = useState<string | null>(null);
   const [particularSearch, setParticularSearch] = useState('');
+
+  const syncColumnsFromItems = useCallback((items: EditableLineItem[]) => {
+    const derived = deriveParticularColumnsFromItems(items);
+    setParticularColumns(derived);
+    setActiveParticularCol(derived[0]?.columnIndex ?? 1);
+  }, []);
 
   const scopedServiceFees = useMemo(() => {
     const targetSvcId = calculatedFees?.serviceId || app.serviceId || app.services?.[0]?.serviceId;
@@ -283,7 +298,8 @@ export function GenerateSoaModal({
       const rawCalcData = res.data;
       const seenCalcKeys = new Set<string>();
       const dedupedLineItems = (rawCalcData.lineItems ?? []).filter((li) => {
-        const key = resolveDedupFeeKey(li.itemCode || '', li.particular || '');
+        const colIdx = typeof li.particularColumnIndex === 'number' && li.particularColumnIndex > 0 ? li.particularColumnIndex : 1;
+        const key = resolveDedupFeeKey(li.itemCode || '', li.particular || '', colIdx);
         if (seenCalcKeys.has(key)) return false;
         seenCalcKeys.add(key);
         return true;
@@ -316,7 +332,9 @@ export function GenerateSoaModal({
           : (isExistingSoa && app.soaBillingMode !== 'INDIVIDUAL');
 
       if (!hasTargetExistingItems) {
-        setCustomLineItems(mapCalculatedFeesToEditableItems(calcData.lineItems, 'calc'));
+        const mapped = mapCalculatedFeesToEditableItems(calcData.lineItems, 'calc');
+        setCustomLineItems(mapped);
+        syncColumnsFromItems(mapped);
       }
     },
     [
@@ -375,7 +393,9 @@ export function GenerateSoaModal({
         setIssuedToType('Individual');
         setIssuedToAddress(matchedSoa.issuedToAddress || (matchedApplicant ? resolveIndividualApplicantAddress(matchedApplicant, fallbackAddress) : fallbackAddress));
         if (matchedSoa.items.length > 0) {
-          setCustomLineItems(mapExistingSoaItemsToEditableItems(matchedSoa.items));
+          const mapped = mapExistingSoaItemsToEditableItems(matchedSoa.items);
+          setCustomLineItems(mapped);
+          syncColumnsFromItems(mapped);
           setIsManualMode(true);
         } else {
           setIsManualMode(false);
@@ -424,7 +444,9 @@ export function GenerateSoaModal({
       setIssuedToType('Individual');
       setIssuedToAddress(matchedSoa.issuedToAddress || (matchedApplicant ? resolveIndividualApplicantAddress(matchedApplicant, fallbackAddress) : fallbackAddress));
       if (matchedSoa.items.length > 0) {
-        setCustomLineItems(mapExistingSoaItemsToEditableItems(matchedSoa.items));
+        const mapped = mapExistingSoaItemsToEditableItems(matchedSoa.items);
+        setCustomLineItems(mapped);
+        syncColumnsFromItems(mapped);
         setIsManualMode(true);
       } else {
         setIsManualMode(false);
@@ -473,7 +495,9 @@ export function GenerateSoaModal({
 
       if (isExistingSoa && initialScope === 'BULK' && app.soaItems && app.soaItems.length > 0) {
         // Pre-populate existing SOA line items so custom edits & payments are preserved
-        setCustomLineItems(mapExistingSoaItemsToEditableItems(app.soaItems));
+        const mapped = mapExistingSoaItemsToEditableItems(app.soaItems);
+        setCustomLineItems(mapped);
+        syncColumnsFromItems(mapped);
         setIsManualMode(true);
       } else {
         setIsManualMode(false);
@@ -509,9 +533,241 @@ export function GenerateSoaModal({
       fetchBackendCalculatedFees();
       return;
     }
-    setCustomLineItems(mapCalculatedFeesToEditableItems(calculatedFees.lineItems, 'calc-applied'));
+    const mapped = mapCalculatedFeesToEditableItems(calculatedFees.lineItems, 'calc-applied');
+    setCustomLineItems(mapped);
+    syncColumnsFromItems(mapped);
     setIsManualMode(true);
     toast.success('Statutory fee calculation applied to SOA items.');
+  };
+
+  // Multi-particular column management (supports 1..N columns; 3 per SOA sheet under the same SOA Number)
+  const activeColumnMeta = useMemo<ParticularColumnMeta>(() => {
+    return (
+      particularColumns.find((c) => c.columnIndex === activeParticularCol) ??
+      particularColumns[0] ?? {
+        columnIndex: 1,
+        header: 'Particular 1',
+        periodStart: '',
+        periodEnd: '',
+        elementHint: '',
+        validityYears: 1,
+        noOfUnits: 1,
+      }
+    );
+  }, [particularColumns, activeParticularCol]);
+
+  const activeColumnItems = useMemo(
+    () =>
+      customLineItems.filter(
+        (it) =>
+          (typeof it.particularColumnIndex === 'number' && it.particularColumnIndex > 0
+            ? it.particularColumnIndex
+            : 1) === activeParticularCol
+      ),
+    [customLineItems, activeParticularCol]
+  );
+
+  const handleAddParticularColumn = () => {
+    let baseItems = customLineItems;
+    let baseCols = particularColumns;
+
+    if (!isManualMode) {
+      const seeded =
+        customLineItems.length > 0
+          ? customLineItems
+          : mapCalculatedFeesToEditableItems(calculatedFees?.lineItems ?? [], 'calc-mp');
+      baseItems = seeded;
+      baseCols = deriveParticularColumnsFromItems(seeded);
+      setIsManualMode(true);
+    }
+
+    const nextColIdx =
+      baseCols.reduce((max, c) => Math.max(max, c.columnIndex), 0) + 1;
+    const nextHeader = `Particular ${nextColIdx}`;
+    const nextColMeta: ParticularColumnMeta = {
+      columnIndex: nextColIdx,
+      header: nextHeader,
+      periodStart: '',
+      periodEnd: '',
+      elementHint: '',
+      validityYears: 1,
+      noOfUnits: 1,
+    };
+
+    const col1Items = baseItems.filter(
+      (it) =>
+        (typeof it.particularColumnIndex === 'number' && it.particularColumnIndex > 0
+          ? it.particularColumnIndex
+          : 1) === 1 && !it.isTax
+    );
+
+    const clonedItems: EditableLineItem[] =
+      col1Items.length > 0
+        ? col1Items.map((src, i) => ({
+            ...src,
+            id: `item-p${nextColIdx}-${i}-${Date.now()}`,
+            particularColumnIndex: nextColIdx,
+            particularGroupHeader: nextHeader,
+          }))
+        : [
+            {
+              id: `item-p${nextColIdx}-0-${Date.now()}`,
+              particular: 'Filling Fee',
+              itemCode: 'FF',
+              validityYears: 0,
+              noOfUnits: 1,
+              feeRate: 180,
+              amount: 180,
+              particularColumnIndex: nextColIdx,
+              particularGroupHeader: nextHeader,
+            },
+          ];
+
+    setParticularColumns([...baseCols, nextColMeta]);
+    setCustomLineItems([...baseItems, ...clonedItems]);
+    setActiveParticularCol(nextColIdx);
+    const nextSheets = computeSoaSheetCount(baseCols.length + 1);
+    toast.success(
+      `Added ${nextHeader} (${baseCols.length + 1} particulars · ${nextSheets} SOA sheet${nextSheets > 1 ? 's' : ''}).`
+    );
+  };
+
+  const handleRemoveParticularColumn = (colIdx: number) => {
+    if (particularColumns.length <= 1) {
+      toast.error('Statement of Account must have at least one particular column.');
+      return;
+    }
+
+    const remainingCols = particularColumns.filter((c) => c.columnIndex !== colIdx);
+    const reindexMap = new Map<number, number>();
+    const reindexedCols = remainingCols.map((c, idx) => {
+      const nextIdx = idx + 1;
+      reindexMap.set(c.columnIndex, nextIdx);
+      const isDefaultLabel = /^Particular \d+$/i.test(c.header.trim());
+      return {
+        ...c,
+        columnIndex: nextIdx,
+        header: isDefaultLabel ? `Particular ${nextIdx}` : c.header,
+      };
+    });
+
+    const nextItems = customLineItems
+      .filter(
+        (it) =>
+          (typeof it.particularColumnIndex === 'number' && it.particularColumnIndex > 0
+            ? it.particularColumnIndex
+            : 1) !== colIdx
+      )
+      .map((it) => {
+        const oldCol =
+          typeof it.particularColumnIndex === 'number' && it.particularColumnIndex > 0
+            ? it.particularColumnIndex
+            : 1;
+        const mappedCol = reindexMap.get(oldCol) ?? 1;
+        const colMeta = reindexedCols.find((c) => c.columnIndex === mappedCol);
+        return {
+          ...it,
+          particularColumnIndex: mappedCol,
+          particularGroupHeader: colMeta?.header ?? it.particularGroupHeader,
+        };
+      });
+
+    setParticularColumns(reindexedCols);
+    setCustomLineItems(nextItems);
+    setActiveParticularCol(Math.min(activeParticularCol, reindexedCols.length));
+  };
+
+  const handleUpdateColumnMeta = (
+    colIdx: number,
+    patch: Partial<ParticularColumnMeta>
+  ) => {
+    setParticularColumns((prev) =>
+      prev.map((c) => (c.columnIndex === colIdx ? { ...c, ...patch } : c))
+    );
+    if (
+      patch.header !== undefined ||
+      patch.periodStart !== undefined ||
+      patch.periodEnd !== undefined
+    ) {
+      setCustomLineItems((prev) =>
+        prev.map((it) => {
+          const itemCol =
+            typeof it.particularColumnIndex === 'number' && it.particularColumnIndex > 0
+              ? it.particularColumnIndex
+              : 1;
+          if (itemCol !== colIdx) return it;
+          return {
+            ...it,
+            particularGroupHeader:
+              patch.header !== undefined ? patch.header : it.particularGroupHeader,
+            periodOfCoverageStart:
+              patch.periodStart !== undefined
+                ? (patch.periodStart || undefined)
+                : it.periodOfCoverageStart,
+            periodOfCoverageEnd:
+              patch.periodEnd !== undefined
+                ? (patch.periodEnd || undefined)
+                : it.periodOfCoverageEnd,
+          };
+        })
+      );
+    }
+  };
+
+  const handleComputeColumnStatutoryFees = async (colIdx: number) => {
+    if (!app.id) return;
+    const colMeta = particularColumns.find((c) => c.columnIndex === colIdx);
+    if (!colMeta) return;
+
+    setComputingColumnIndex(colIdx);
+    const parsedBw = bandwidthKHzInput.trim().length > 0 ? Number(bandwidthKHzInput.trim()) : undefined;
+    const parsedSufOverride = overrideAnnualSufInput.trim().length > 0 ? Number(overrideAnnualSufInput.trim()) : undefined;
+
+    const [res, err] = await applicationService.calculateApplicationFees(app.id, {
+      element: colMeta.elementHint.trim().length > 0 ? colMeta.elementHint.trim() : undefined,
+      validityYears: colMeta.validityYears > 0 ? colMeta.validityYears : undefined,
+      noOfUnits: colMeta.noOfUnits > 0 ? colMeta.noOfUnits : undefined,
+      bandwidthKHz: parsedBw !== undefined && !isNaN(parsedBw) && parsedBw > 0 ? parsedBw : undefined,
+      spectrumAreaTier: spectrumAreaTier.trim().length > 0 ? spectrumAreaTier.trim() : undefined,
+      overrideAnnualSufRate:
+        parsedSufOverride !== undefined && !isNaN(parsedSufOverride) && parsedSufOverride > 0
+          ? parsedSufOverride
+          : undefined,
+      includeAmateurRocCoCollection: includeAmateurRocCoCollection ? true : undefined,
+      paymentStage: paymentStage !== 'Full' ? paymentStage : undefined,
+    });
+    setComputingColumnIndex(null);
+
+    if (err !== null || !res?.data) {
+      toast.error('Failed to auto-compute statutory fees for this particular.');
+      return;
+    }
+
+    const mapped = mapCalculatedFeesToEditableItems(res.data.lineItems, `col${colIdx}`)
+      .filter((li) => !(colIdx > 1 && li.isTax && !chargeDstPerDocument))
+      .map((li) => ({
+        ...li,
+        particularColumnIndex: colIdx,
+        particularGroupHeader: colMeta.header,
+        periodOfCoverageStart: colMeta.periodStart || undefined,
+        periodOfCoverageEnd: colMeta.periodEnd || undefined,
+      }));
+
+    if (mapped.length === 0) {
+      toast.warning('No statutory fee items were returned for this particular.');
+      return;
+    }
+
+    setCustomLineItems((prev) => [
+      ...prev.filter(
+        (it) =>
+          (typeof it.particularColumnIndex === 'number' && it.particularColumnIndex > 0
+            ? it.particularColumnIndex
+            : 1) !== colIdx
+      ),
+      ...mapped,
+    ]);
+    toast.success(`Computed ${mapped.length} NTC fee item(s) for ${colMeta.header}.`);
   };
 
   // Handle custom line item updates (manual mode)
@@ -546,8 +802,13 @@ export function GenerateSoaModal({
   };
 
   const handleSelectParticular = (itemId: string, selected: SoaStandardParticular) => {
-    if (isDuplicateParticular(selected.particular, customLineItems, itemId)) {
-      toast.error('Particular already exist.');
+    const targetItem = customLineItems.find((i) => i.id === itemId);
+    const targetCol =
+      typeof targetItem?.particularColumnIndex === 'number' && targetItem.particularColumnIndex > 0
+        ? targetItem.particularColumnIndex
+        : activeParticularCol;
+    if (isDuplicateParticular(selected.particular, customLineItems, itemId, targetCol)) {
+      toast.error('Particular already exist in this column.');
       return;
     }
 
@@ -584,9 +845,14 @@ export function GenerateSoaModal({
   };
 
   const handleUpdateOthersDescription = (itemId: string, text: string) => {
+    const targetItem = customLineItems.find((i) => i.id === itemId);
+    const targetCol =
+      typeof targetItem?.particularColumnIndex === 'number' && targetItem.particularColumnIndex > 0
+        ? targetItem.particularColumnIndex
+        : activeParticularCol;
     const formattedParticular = text.trim().length > 0 ? `Others: ${text.trim()}` : 'Others';
-    if (isDuplicateParticular(formattedParticular, customLineItems, itemId)) {
-      toast.error('Particular already exist.');
+    if (isDuplicateParticular(formattedParticular, customLineItems, itemId, targetCol)) {
+      toast.error('Particular already exist in this column.');
       return;
     }
 
@@ -603,9 +869,13 @@ export function GenerateSoaModal({
   };
 
   const handleAddItem = () => {
-    const available = getAvailableStandardParticular(customLineItems, linkedParticularCatalog);
+    const available = getAvailableStandardParticular(
+      customLineItems,
+      linkedParticularCatalog,
+      activeParticularCol
+    );
     if (available === null) {
-      toast.error('Particular already exist.');
+      toast.error('All standard particulars already exist in this column.');
       return;
     }
 
@@ -613,15 +883,20 @@ export function GenerateSoaModal({
       appAsksForYears &&
       doesFeeCodeUseYears(available.defaultCode, available.particular, calculatedFees?.formulaApplied, appAsksForYears);
     const initialRate = typeof available.feeRate === 'number' && available.feeRate >= 0 ? available.feeRate : 100;
-    const initialYears = usesYears ? 1 : 0;
+    const initialYears = usesYears ? (activeColumnMeta.validityYears || 1) : 0;
+    const initialUnits = activeColumnMeta.noOfUnits > 0 ? activeColumnMeta.noOfUnits : 1;
     const newItem: EditableLineItem = {
-      id: `item-new-${Date.now()}`,
+      id: `item-p${activeParticularCol}-new-${Date.now()}`,
       particular: available.particular,
       itemCode: available.defaultCode,
       validityYears: initialYears,
-      noOfUnits: 1,
+      noOfUnits: initialUnits,
       feeRate: initialRate,
-      amount: calculateLineItemAmount(initialYears, 1, initialRate, available.defaultCode, available.particular, calculatedFees?.formulaApplied),
+      amount: calculateLineItemAmount(initialYears, initialUnits, initialRate, available.defaultCode, available.particular, calculatedFees?.formulaApplied),
+      particularColumnIndex: activeParticularCol,
+      particularGroupHeader: activeColumnMeta.header,
+      periodOfCoverageStart: activeColumnMeta.periodStart || undefined,
+      periodOfCoverageEnd: activeColumnMeta.periodEnd || undefined,
     };
     setCustomLineItems((prev) => [...prev, newItem]);
   };
@@ -670,16 +945,21 @@ export function GenerateSoaModal({
     if (isManualMode) {
       const seen = new Set<string>();
       for (const item of customLineItems) {
+        const colIdx =
+          typeof item.particularColumnIndex === 'number' && item.particularColumnIndex > 0
+            ? item.particularColumnIndex
+            : 1;
         const norm = normalizeParticularKey(item.particular);
         if (norm.length === 0) {
           toast.error('All fee line items must have a particular description.');
           return;
         }
-        if (seen.has(norm)) {
-          toast.error('Particular already exist.');
+        const scopedKey = `col:${colIdx}::${norm}`;
+        if (seen.has(scopedKey)) {
+          toast.error(`Duplicate particular "${item.particular}" in Particular ${colIdx}.`);
           return;
         }
-        seen.add(norm);
+        seen.add(scopedKey);
       }
     }
 
@@ -688,15 +968,30 @@ export function GenerateSoaModal({
     let lineItemRequests: CreateSoaLineItemRequest[] | undefined = undefined;
 
     if (isManualMode) {
-      lineItemRequests = customLineItems.map((item) => ({
-        particular: item.particular.trim(),
-        itemCode: item.itemCode.trim(),
-        description: item.description,
-        validityYears: item.validityYears,
-        noOfUnits: item.noOfUnits,
-        feeRate: item.feeRate,
-        amount: item.amount,
-      }));
+      lineItemRequests = customLineItems.map((item) => {
+        const colIdx =
+          typeof item.particularColumnIndex === 'number' && item.particularColumnIndex > 0
+            ? item.particularColumnIndex
+            : 1;
+        const colMeta = particularColumns.find((c) => c.columnIndex === colIdx);
+        return {
+          particular: item.particular.trim(),
+          itemCode: item.itemCode.trim(),
+          description: item.description,
+          periodOfCoverageStart: colMeta?.periodStart || item.periodOfCoverageStart || undefined,
+          periodOfCoverageEnd: colMeta?.periodEnd || item.periodOfCoverageEnd || undefined,
+          validityYears: item.validityYears,
+          noOfUnits: item.noOfUnits,
+          feeRate: item.feeRate,
+          amount: item.amount,
+          particularColumnIndex: colIdx,
+          particularGroupHeader:
+            (colMeta?.header && colMeta.header.trim().length > 0 ? colMeta.header.trim() : item.particularGroupHeader) ||
+            undefined,
+          percentage:
+            typeof item.percentage === 'number' && item.percentage > 0 ? item.percentage : undefined,
+        };
+      });
     }
 
     const resolvedDue = dueDate.trim() || normalizeYmd(app.soaDueDate || app.dueDate) || (new Date().toISOString().split('T')[0] ?? '');
@@ -1911,33 +2206,59 @@ export function GenerateSoaModal({
                   </View>
                 </View>
 
-                {/* Mode Switcher Button */}
-                <Pressable
-                  style={[
-                    styles.modeToggleBtn,
-                    {
-                      backgroundColor: isManualMode
-                        ? (isDark ? colors.brand[900] : colors.brand[100])
-                        : (isDark ? colors.neutral[700] : colors.neutral[200]),
-                      borderColor: isDark ? colors.neutral[600] : colors.neutral[300],
-                    },
-                  ]}
-                  onPress={() => setIsManualMode((prev) => !prev)}
-                >
-                  <Lucide
-                    name={isManualMode ? 'check-square' : 'edit-3'}
-                    size={13}
-                    color={isDark ? colors.neutral[200] : colors.neutral[800]}
-                  />
-                  <Text
+                {/* Mode Switcher & Multi-Particular Buttons */}
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <Pressable
                     style={[
-                      styles.modeToggleText,
-                      { color: isDark ? colors.neutral[200] : colors.neutral[800] },
+                      styles.modeToggleBtn,
+                      {
+                        backgroundColor: isDark ? '#1e3a8a' : '#eff6ff',
+                        borderColor: isDark ? '#3b82f6' : '#93c5fd',
+                      },
                     ]}
+                    onPress={handleAddParticularColumn}
                   >
-                    {isManualMode ? 'Switch to Schedule View' : 'Edit Items & Particulars'}
-                  </Text>
-                </Pressable>
+                    <Lucide
+                      name="plus-square"
+                      size={13}
+                      color={isDark ? '#93c5fd' : '#1d4ed8'}
+                    />
+                    <Text
+                      style={[
+                        styles.modeToggleText,
+                        { color: isDark ? '#93c5fd' : '#1d4ed8' },
+                      ]}
+                    >
+                      + Add Particular
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    style={[
+                      styles.modeToggleBtn,
+                      {
+                        backgroundColor: isManualMode
+                          ? (isDark ? colors.brand[900] : colors.brand[100])
+                          : (isDark ? colors.neutral[700] : colors.neutral[200]),
+                        borderColor: isDark ? colors.neutral[600] : colors.neutral[300],
+                      },
+                    ]}
+                    onPress={() => setIsManualMode((prev) => !prev)}
+                  >
+                    <Lucide
+                      name={isManualMode ? 'check-square' : 'edit-3'}
+                      size={13}
+                      color={isDark ? colors.neutral[200] : colors.neutral[800]}
+                    />
+                    <Text
+                      style={[
+                        styles.modeToggleText,
+                        { color: isDark ? colors.neutral[200] : colors.neutral[800] },
+                      ]}
+                    >
+                      {isManualMode ? 'Switch to Schedule View' : 'Edit Items & Particulars'}
+                    </Text>
+                  </Pressable>
+                </View>
               </View>
 
               {/* Loading State */}
@@ -1977,7 +2298,33 @@ export function GenerateSoaModal({
               )}
 
               {/* ── Mode 1: Automated Statutory Table ── */}
-              {!isManualMode && !isCalculating && calculatedFees && (
+              {!isManualMode && !isCalculating && calculatedFees && (() => {
+                const calcColCount = new Set(
+                  calculatedFees.lineItems.map((li) =>
+                    typeof li.particularColumnIndex === 'number' && li.particularColumnIndex > 0
+                      ? li.particularColumnIndex
+                      : 1
+                  )
+                ).size;
+                if (calcColCount > 1) {
+                  return (
+                    <SoaMultiParticularMatrixCard
+                      soaNumber={manualSoaNumber.trim() || app.soaNumber}
+                      items={calculatedFees.lineItems.map((li) => ({
+                        particular: li.particular,
+                        code: li.itemCode,
+                        validityYears: li.validityYears,
+                        percentage: typeof li.percentage === 'number' ? li.percentage : undefined,
+                        noOfUnits: li.noOfUnits,
+                        feeRate: li.feeRate,
+                        amount: li.amount,
+                        particularColumnIndex: li.particularColumnIndex,
+                        particularGroupHeader: li.particularGroupHeader ?? undefined,
+                      }))}
+                    />
+                  );
+                }
+                return (
                 <View style={styles.itemsList}>
                   {calculatedFees.lineItems.map((item, idx) => (
                     <View
@@ -2078,11 +2425,227 @@ export function GenerateSoaModal({
                     </View>
                   ))}
                 </View>
-              )}
+                );
+              })()}
 
-              {/* ── Mode 2: Manual Custom Line Items ── */}
+              {/* ── Mode 2: Manual Custom Line Items (Multi-Particular Columns 1..N) ── */}
               {isManualMode && (
                 <View style={styles.itemsList}>
+                  {/* Multi-Particular Columns Bar (3 particulars per SOA sheet, same SOA Number) */}
+                  <View
+                    style={{
+                      padding: 10,
+                      borderRadius: RADIUS.card,
+                      borderWidth: 1,
+                      borderColor: isDark ? colors.neutral[700] : colors.neutral[200],
+                      backgroundColor: isDark ? colors.neutral[900] : '#F8FAFC',
+                      gap: 8,
+                    }}
+                  >
+                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <Text style={{ fontSize: 12, fontWeight: '700', color: isDark ? colors.neutral[100] : colors.neutral[900] }}>
+                          Particular Columns ({particularColumns.length})
+                        </Text>
+                        <View
+                          style={{
+                            paddingHorizontal: 8,
+                            paddingVertical: 2,
+                            borderRadius: 10,
+                            backgroundColor: isDark ? '#1e3a8a' : '#dbeafe',
+                          }}
+                        >
+                          <Text style={{ fontSize: 10, fontWeight: '700', color: isDark ? '#93c5fd' : '#1d4ed8' }}>
+                            {computeSoaSheetCount(particularColumns.length)} SOA Sheet{computeSoaSheetCount(particularColumns.length) > 1 ? 's' : ''} (3/sheet · Same SOA No.)
+                          </Text>
+                        </View>
+                      </View>
+                      <Pressable
+                        onPress={handleAddParticularColumn}
+                        style={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          gap: 4,
+                          paddingHorizontal: 10,
+                          paddingVertical: 5,
+                          borderRadius: RADIUS.sm,
+                          backgroundColor: isDark ? colors.brand[900] : colors.brand[100],
+                        }}
+                      >
+                        <Lucide name="plus" size={12} color={isDark ? colors.brand[300] : colors.brand[700]} />
+                        <Text style={{ fontSize: 11, fontWeight: '700', color: isDark ? colors.brand[300] : colors.brand[700] }}>
+                          Add Particular
+                        </Text>
+                      </Pressable>
+                    </View>
+
+                    <ScrollView horizontal showsHorizontalScrollIndicator>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        {particularColumns.map((col) => {
+                          const isActive = col.columnIndex === activeParticularCol;
+                          const colItems = customLineItems.filter(
+                            (it) => (typeof it.particularColumnIndex === 'number' && it.particularColumnIndex > 0 ? it.particularColumnIndex : 1) === col.columnIndex
+                          );
+                          const colTotal = colItems.reduce((sum, it) => sum + (it.amount || 0), 0);
+                          return (
+                            <View
+                              key={`pcol-tab-${col.columnIndex}`}
+                              style={{
+                                flexDirection: 'row',
+                                alignItems: 'center',
+                                borderRadius: RADIUS.sm,
+                                borderWidth: 1,
+                                borderColor: isActive
+                                  ? (isDark ? colors.brand[400] : colors.brand[600])
+                                  : (isDark ? colors.neutral[700] : colors.neutral[300]),
+                                backgroundColor: isActive
+                                  ? (isDark ? colors.brand[900] : '#EFF6FF')
+                                  : (isDark ? colors.neutral[800] : COLORS.neutral.white),
+                                paddingLeft: 10,
+                                paddingRight: particularColumns.length > 1 ? 6 : 10,
+                                paddingVertical: 6,
+                                gap: 6,
+                              }}
+                            >
+                              <Pressable onPress={() => setActiveParticularCol(col.columnIndex)}>
+                                <Text
+                                  style={{
+                                    fontSize: 11,
+                                    fontWeight: isActive ? '700' : '600',
+                                    color: isActive
+                                      ? (isDark ? colors.brand[200] : colors.brand[800])
+                                      : (isDark ? colors.neutral[200] : colors.neutral[700]),
+                                  }}
+                                >
+                                  P{col.columnIndex}: {col.header} · ₱{colTotal.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                                </Text>
+                              </Pressable>
+                              {particularColumns.length > 1 && (
+                                <Pressable
+                                  onPress={() => handleRemoveParticularColumn(col.columnIndex)}
+                                  hitSlop={6}
+                                  accessibilityLabel={`Remove Particular ${col.columnIndex}`}
+                                >
+                                  <Lucide name="x" size={12} color={COLORS.semantic.error} />
+                                </Pressable>
+                              )}
+                            </View>
+                          );
+                        })}
+                      </View>
+                    </ScrollView>
+
+                    {/* Active Particular Column Metadata & Auto-Compute */}
+                    <View style={[styles.formRow, isNarrow && styles.formRowStacked, { marginTop: 2 }]}>
+                      <View style={{ flex: 1.4, minWidth: 150 }}>
+                        <Text style={[styles.miniLabel, { color: isDark ? colors.neutral[400] : colors.neutral[500] }]}>
+                          Particular {activeParticularCol} Label / Station
+                        </Text>
+                        <TextInput
+                          style={[
+                            styles.inputSm,
+                            {
+                              backgroundColor: isDark ? colors.neutral[800] : COLORS.neutral.white,
+                              color: isDark ? colors.neutral[100] : colors.neutral[900],
+                              borderColor: isDark ? colors.neutral[700] : colors.neutral[300],
+                            },
+                          ]}
+                          value={activeColumnMeta.header}
+                          onChangeText={(v) => handleUpdateColumnMeta(activeParticularCol, { header: v })}
+                          placeholder="e.g. FX Base Station / ML Mobile"
+                          placeholderTextColor={isDark ? colors.neutral[500] : colors.neutral[400]}
+                        />
+                      </View>
+                      <View style={{ flex: 1.1, minWidth: 130 }}>
+                        <Text style={[styles.miniLabel, { color: isDark ? colors.neutral[400] : colors.neutral[500] }]}>
+                          Station Class / Element (Optional)
+                        </Text>
+                        <TextInput
+                          style={[
+                            styles.inputSm,
+                            {
+                              backgroundColor: isDark ? colors.neutral[800] : COLORS.neutral.white,
+                              color: isDark ? colors.neutral[100] : colors.neutral[900],
+                              borderColor: isDark ? colors.neutral[700] : colors.neutral[300],
+                            },
+                          ]}
+                          value={activeColumnMeta.elementHint}
+                          onChangeText={(v) => handleUpdateColumnMeta(activeParticularCol, { elementHint: v })}
+                          placeholder="e.g. FX High, ML Low, Portable"
+                          placeholderTextColor={isDark ? colors.neutral[500] : colors.neutral[400]}
+                        />
+                      </View>
+                      <View style={{ width: 64 }}>
+                        <Text style={[styles.miniLabel, { color: isDark ? colors.neutral[400] : colors.neutral[500] }]}>
+                          Yrs
+                        </Text>
+                        <TextInput
+                          style={[
+                            styles.inputSm,
+                            {
+                              backgroundColor: isDark ? colors.neutral[800] : COLORS.neutral.white,
+                              color: isDark ? colors.neutral[100] : colors.neutral[900],
+                              borderColor: isDark ? colors.neutral[700] : colors.neutral[300],
+                              textAlign: 'center',
+                            },
+                          ]}
+                          keyboardType="numeric"
+                          value={String(activeColumnMeta.validityYears)}
+                          onChangeText={(v) =>
+                            handleUpdateColumnMeta(activeParticularCol, { validityYears: Math.max(1, Number(v) || 1) })
+                          }
+                        />
+                      </View>
+                      <View style={{ width: 64 }}>
+                        <Text style={[styles.miniLabel, { color: isDark ? colors.neutral[400] : colors.neutral[500] }]}>
+                          Units
+                        </Text>
+                        <TextInput
+                          style={[
+                            styles.inputSm,
+                            {
+                              backgroundColor: isDark ? colors.neutral[800] : COLORS.neutral.white,
+                              color: isDark ? colors.neutral[100] : colors.neutral[900],
+                              borderColor: isDark ? colors.neutral[700] : colors.neutral[300],
+                              textAlign: 'center',
+                            },
+                          ]}
+                          keyboardType="numeric"
+                          value={String(activeColumnMeta.noOfUnits)}
+                          onChangeText={(v) =>
+                            handleUpdateColumnMeta(activeParticularCol, { noOfUnits: Math.max(1, Number(v) || 1) })
+                          }
+                        />
+                      </View>
+                      <View style={{ justifyContent: 'flex-end' }}>
+                        <Pressable
+                          disabled={computingColumnIndex === activeParticularCol}
+                          onPress={() => void handleComputeColumnStatutoryFees(activeParticularCol)}
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 5,
+                            paddingHorizontal: 10,
+                            paddingVertical: 8,
+                            borderRadius: RADIUS.sm,
+                            backgroundColor: isDark ? '#065f46' : '#ecfdf5',
+                            borderWidth: 1,
+                            borderColor: isDark ? '#10b981' : '#6ee7b7',
+                          }}
+                        >
+                          {computingColumnIndex === activeParticularCol ? (
+                            <ActivityIndicator size="small" color={isDark ? '#6ee7b7' : '#047857'} />
+                          ) : (
+                            <Lucide name="cpu" size={12} color={isDark ? '#6ee7b7' : '#047857'} />
+                          )}
+                          <Text style={{ fontSize: 11, fontWeight: '700', color: isDark ? '#6ee7b7' : '#047857' }}>
+                            Compute NTC Fees
+                          </Text>
+                        </Pressable>
+                      </View>
+                    </View>
+                  </View>
+
                   <View style={styles.manualToolbar}>
                     <Text
                       style={[
@@ -2090,7 +2653,7 @@ export function GenerateSoaModal({
                         { color: isDark ? colors.neutral[300] : colors.neutral[600] },
                       ]}
                     >
-                      Add or modify individual fee lines:
+                      Fee items in P{activeParticularCol} ({activeColumnMeta.header}):
                     </Text>
                     <Pressable
                       style={[
@@ -2115,7 +2678,7 @@ export function GenerateSoaModal({
                     </Pressable>
                   </View>
 
-                  {customLineItems.map((item, idx) => {
+                  {activeColumnItems.map((item, idx) => {
                     const isParticularOpen = openParticularDropdownId === item.id;
                     const isOthers = item.particular.toLowerCase().startsWith('others');
 
@@ -2396,7 +2959,7 @@ export function GenerateSoaModal({
                                   </Text>
                                   {group.items.map((opt: SoaStandardParticular) => {
                                     const isSelected = item.particular === opt.particular || (Boolean(opt.isOthers) && isOthers);
-                                    const isAlreadyUsed = isDuplicateParticular(opt.particular, customLineItems, item.id);
+                                    const isAlreadyUsed = isDuplicateParticular(opt.particular, customLineItems, item.id, activeParticularCol);
 
                                     return (
                                       <Pressable
@@ -2481,6 +3044,31 @@ export function GenerateSoaModal({
                       </View>
                     );
                   })}
+
+                  {/* Multi-Particular Computation Matrix Preview (Grouped by 3-Column SOA Sheets) */}
+                  {particularColumns.length > 1 && (
+                    <View style={{ marginTop: 8 }}>
+                      <SoaMultiParticularMatrixCard
+                        soaNumber={manualSoaNumber.trim() || app.soaNumber}
+                        columns={particularColumns.map((c) => ({
+                          columnIndex: c.columnIndex,
+                          header: c.header,
+                          periodLabel: c.periodStart && c.periodEnd ? `${c.periodStart} to ${c.periodEnd}` : undefined,
+                        }))}
+                        items={customLineItems.map((it) => ({
+                          particular: it.particular,
+                          code: it.itemCode,
+                          validityYears: it.validityYears,
+                          percentage: it.percentage,
+                          noOfUnits: it.noOfUnits,
+                          feeRate: it.feeRate,
+                          amount: it.amount,
+                          particularColumnIndex: it.particularColumnIndex,
+                          particularGroupHeader: it.particularGroupHeader,
+                        }))}
+                      />
+                    </View>
+                  )}
                 </View>
               )}
 

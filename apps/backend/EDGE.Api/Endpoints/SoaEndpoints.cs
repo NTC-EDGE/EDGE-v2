@@ -318,7 +318,7 @@ public static class SoaEndpoints
             // Fallback to default regional signatories when lookup fails
         }
 
-        var printModel = StatementOfAccountPrintMapper.MapToPrintModel(
+        var printModels = StatementOfAccountPrintMapper.MapToPrintModels(
             soa: soa,
             app: app,
             op: op,
@@ -327,9 +327,15 @@ public static class SoaEndpoints
             overrideOrNumber: orNumber,
             receipts: matchingReceipts,
             tenantSoaNote: tenantSoaNote);
-        await PopulateSignatorySignaturesAsync(printModel, httpContext, cancellationToken);
-        var pdfBytes = printingService.PrintStatementOfAccount(printModel);
-        var fileName = SanitizePdfFileName($"SOA_{printModel.AccountNo ?? id.ToString()}.pdf");
+        var primaryPrintModel = printModels[0];
+        await PopulateSignatorySignaturesAsync(primaryPrintModel, httpContext, cancellationToken);
+        for (int i = 1; i < printModels.Count; i++)
+        {
+            printModels[i].PreparedBySignatureBytes = primaryPrintModel.PreparedBySignatureBytes;
+            printModels[i].ApprovedBySignatureBytes = primaryPrintModel.ApprovedBySignatureBytes;
+        }
+        var pdfBytes = printingService.PrintStatementsOfAccount(printModels);
+        var fileName = SanitizePdfFileName($"SOA_{primaryPrintModel.AccountNo ?? id.ToString()}.pdf");
 
         if (download == true)
         {
@@ -433,7 +439,7 @@ public static class SoaEndpoints
         }
 
         var regionalSignatories = await repository.GetRegionalSignatoriesAsync(app?.TenantId, app?.RegionId, cancellationToken);
-        var printModel = StatementOfAccountPrintMapper.MapToPrintModel(
+        var printModels = StatementOfAccountPrintMapper.MapToPrintModels(
             soa: soa,
             app: app,
             op: op,
@@ -442,9 +448,15 @@ public static class SoaEndpoints
             overrideOrNumber: orNumber,
             receipts: matchingReceipts,
             tenantSoaNote: tenantSoaNote);
-        await PopulateSignatorySignaturesAsync(printModel, httpContext, cancellationToken);
-        var pdfBytes = printingService.PrintStatementOfAccount(printModel);
-        var fileName = SanitizePdfFileName($"SOA_{printModel.AccountNo ?? soaId.ToString()}.pdf");
+        var primaryPrintModel = printModels[0];
+        await PopulateSignatorySignaturesAsync(primaryPrintModel, httpContext, cancellationToken);
+        for (int i = 1; i < printModels.Count; i++)
+        {
+            printModels[i].PreparedBySignatureBytes = primaryPrintModel.PreparedBySignatureBytes;
+            printModels[i].ApprovedBySignatureBytes = primaryPrintModel.ApprovedBySignatureBytes;
+        }
+        var pdfBytes = printingService.PrintStatementsOfAccount(printModels);
+        var fileName = SanitizePdfFileName($"SOA_{primaryPrintModel.AccountNo ?? soaId.ToString()}.pdf");
 
         if (download == true)
         {

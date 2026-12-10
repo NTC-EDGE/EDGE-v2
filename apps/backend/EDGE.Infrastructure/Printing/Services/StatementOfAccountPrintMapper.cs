@@ -24,6 +24,400 @@ public static class StatementOfAccountPrintMapper
         IEnumerable<OfficialReceipt>? receipts = null,
         SoaNote? tenantSoaNote = null)
     {
+        var sheets = MapToPrintModels(
+            soa: soa,
+            app: app,
+            op: op,
+            regionalSignatories: regionalSignatories,
+            receipt: receipt,
+            overrideOrNumber: overrideOrNumber,
+            receipts: receipts,
+            tenantSoaNote: tenantSoaNote);
+        return sheets[0];
+    }
+
+    /// <summary>
+    /// Maps a single StatementOfAccount into 1 or more official NTC SOA sheet models (3 particulars per sheet),
+    /// preserving the exact same SOA Number (AccountNo) across all continuation sheets when >3 particulars exist.
+    /// </summary>
+    public static List<StatementOfAccountModel> MapToPrintModels(
+        StatementOfAccount? soa = null,
+        EDGE.Domain.Entities.Application? app = null,
+        OrderOfPayment? op = null,
+        EDGE.Application.Applications.Dtos.RegionalSignatoriesDto? regionalSignatories = null,
+        OfficialReceipt? receipt = null,
+        string? overrideOrNumber = null,
+        IEnumerable<OfficialReceipt>? receipts = null,
+        SoaNote? tenantSoaNote = null)
+    {
+        var baseModel = BuildBasePrintModel(
+            soa: soa,
+            app: app,
+            op: op,
+            regionalSignatories: regionalSignatories,
+            receipt: receipt,
+            overrideOrNumber: overrideOrNumber,
+            receipts: receipts,
+            tenantSoaNote: tenantSoaNote,
+            out var creationDate,
+            out var activeOp,
+            out var primaryService);
+
+        // Collect all persisted SOA line items (or OP fallback)
+        var lineItemsToMap = soa?.LineItems?
+            .OrderBy(li => li.ParticularColumnIndex > 0 ? li.ParticularColumnIndex : 1)
+            .ThenBy(li => li.Id)
+            .ToList();
+
+        if ((lineItemsToMap == null || lineItemsToMap.Count == 0) && activeOp != null && activeOp.AmountDue > 0)
+        {
+            lineItemsToMap = new List<SoaLineItem>
+            {
+                new SoaLineItem
+                {
+                    Particular = primaryService?.Name ?? "Regulatory & Statutory Assessment Fee",
+                    ItemCode = "NTC-FEE",
+                    Amount = activeOp.AmountDue,
+                    ValidityYears = 1,
+                    NoOfUnits = 1,
+                    ParticularColumnIndex = 1
+                }
+            };
+        }
+
+        var defaultParticularNumber = ResolveParticularNumber(app);
+        if (lineItemsToMap == null || lineItemsToMap.Count == 0)
+        {
+            baseModel.Particular1Header = !string.IsNullOrWhiteSpace(defaultParticularNumber) ? defaultParticularNumber : baseModel.AccountNo;
+            baseModel.Particular1PeriodCovered = string.Empty;
+            baseModel.PageNumber = 1;
+            baseModel.TotalPages = 1;
+            baseModel.OverallGrandTotal = soa?.TotalAmount ?? activeOp?.AmountDue;
+            return new List<StatementOfAccountModel> { baseModel };
+        }
+
+        var columnGroups = lineItemsToMap
+            .GroupBy(li => li.ParticularColumnIndex > 0 ? li.ParticularColumnIndex : 1)
+            .OrderBy(g => g.Key)
+            .Select(g => new { ColumnIndex = g.Key, Items = g.ToList() })
+            .ToList();
+
+        var overallGrandTotal = soa != null && soa.TotalAmount > 0
+            ? soa.TotalAmount
+            : lineItemsToMap.Sum(li => li.Amount);
+
+        const int particularsPerSheet = 3;
+        var totalSheets = Math.Max(1, (int)Math.Ceiling(columnGroups.Count / (double)particularsPerSheet));
+        var sheets = new List<StatementOfAccountModel>(totalSheets);
+
+        for (int sheetIdx = 0; sheetIdx < totalSheets; sheetIdx++)
+        {
+            var sheet = sheetIdx == 0 ? baseModel : CloneMetadataOnly(baseModel);
+            sheet.PageNumber = sheetIdx + 1;
+            sheet.TotalPages = totalSheets;
+            sheet.OverallGrandTotal = overallGrandTotal;
+
+            var batch = columnGroups
+                .Skip(sheetIdx * particularsPerSheet)
+                .Take(particularsPerSheet)
+                .ToList();
+
+            for (int slot = 0; slot < batch.Count; slot++)
+            {
+                var group = batch[slot];
+                var explicitHeader = group.Items
+                    .Select(li => li.ParticularGroupHeader?.Trim())
+                    .FirstOrDefault(h => !string.IsNullOrWhiteSpace(h));
+
+                var slotHeader = !string.IsNullOrWhiteSpace(explicitHeader)
+                    ? explicitHeader!
+                    : (sheetIdx == 0 && slot == 0
+                        ? (!string.IsNullOrWhiteSpace(defaultParticularNumber) ? defaultParticularNumber : sheet.AccountNo)
+                        : $"Particular {group.ColumnIndex}");
+
+                var slotPeriod = ResolvePeriodCovered(group.Items, creationDate);
+
+                if (slot == 0)
+                {
+                    sheet.Particular1Header = slotHeader;
+                    sheet.Particular1PeriodCovered = slotPeriod;
+                }
+                else if (slot == 1)
+                {
+                    sheet.Particular2Header = slotHeader;
+                    sheet.Particular2PeriodCovered = slotPeriod;
+                }
+                else
+                {
+                    sheet.Particular3Header = slotHeader;
+                    sheet.Particular3PeriodCovered = slotPeriod;
+                }
+
+                foreach (var li in group.Items)
+                {
+                    MapLineItemToSheetSlot(sheet, li, slot, primaryService);
+                }
+            }
+
+            sheets.Add(sheet);
+        }
+
+        return sheets;
+    }
+
+    private static string ResolvePeriodCovered(List<SoaLineItem> groupItems, DateTime creationDate)
+    {
+        var firstWithPeriod = groupItems.FirstOrDefault(li => li.PeriodOfCoverageStart.HasValue && li.PeriodOfCoverageEnd.HasValue);
+        if (firstWithPeriod != null && firstWithPeriod.PeriodOfCoverageStart.HasValue && firstWithPeriod.PeriodOfCoverageEnd.HasValue)
+        {
+            return $"{firstWithPeriod.PeriodOfCoverageStart.Value:MM/dd/yyyy} to {firstWithPeriod.PeriodOfCoverageEnd.Value:MM/dd/yyyy}";
+        }
+
+        if (groupItems.Any(li => li.ValidityYears > 0))
+        {
+            var maxYears = groupItems.Max(li => li.ValidityYears);
+            return $"{creationDate:MM/dd/yyyy} to {creationDate.AddYears(maxYears):MM/dd/yyyy}";
+        }
+
+        return string.Empty;
+    }
+
+    private static StatementOfAccountFeeDetail GetSlotDetail(StatementOfAccountItem item, int slot) =>
+        slot switch
+        {
+            0 => item.Particular1,
+            1 => item.Particular2,
+            _ => item.Particular3
+        };
+
+    private static void MapLineItemToSheetSlot(
+        StatementOfAccountModel sheet,
+        SoaLineItem li,
+        int slot,
+        Service? primaryService)
+    {
+        var matched = FindMatchingSoaRow(sheet.Items, li, primaryService);
+        var feeRate = li.FeeRate > 0 ? li.FeeRate : (li.NoOfUnits > 1 ? li.Amount / li.NoOfUnits : li.Amount);
+        var percentText = li.Percentage.HasValue && li.Percentage.Value > 0
+            ? $"{li.Percentage.Value:0.##}%"
+            : null;
+
+        if (matched != null)
+        {
+            var detail = GetSlotDetail(matched, slot);
+            detail.Fees = feeRate;
+            detail.Amount = (detail.Amount ?? 0m) + li.Amount;
+            if (li.ValidityYears > 0) detail.NoOfYrs = li.ValidityYears.ToString();
+            if (!string.IsNullOrWhiteSpace(percentText)) detail.Percent = percentText;
+            if (li.NoOfUnits > 0) detail.NoOfUnits = li.NoOfUnits.ToString();
+            return;
+        }
+
+        var othersItem = sheet.Items.FirstOrDefault(i => i.Category == SoaCategory.OtherApplication &&
+            (i.Description == "Others" || i.Description.StartsWith("Others", StringComparison.OrdinalIgnoreCase)));
+        var othersDetail = othersItem != null ? GetSlotDetail(othersItem, slot) : null;
+        if (othersItem != null && othersDetail != null && (othersDetail.Amount == null || othersDetail.Amount == 0m))
+        {
+            var safeParticular = li.Particular ?? "Other Fee";
+            if (slot == 0)
+            {
+                othersItem.Description = safeParticular.StartsWith("Others", StringComparison.OrdinalIgnoreCase)
+                    ? safeParticular
+                    : $"Others: {safeParticular}";
+                othersItem.Code = !string.IsNullOrWhiteSpace(li.ItemCode) ? li.ItemCode : "4-02-01-990";
+            }
+            othersDetail.Fees = feeRate;
+            othersDetail.Amount = li.Amount;
+            if (li.ValidityYears > 0) othersDetail.NoOfYrs = li.ValidityYears.ToString();
+            if (!string.IsNullOrWhiteSpace(percentText)) othersDetail.Percent = percentText;
+            if (li.NoOfUnits > 0) othersDetail.NoOfUnits = li.NoOfUnits.ToString();
+            return;
+        }
+
+        var newItem = new StatementOfAccountItem
+        {
+            Code = li.ItemCode ?? string.Empty,
+            Description = li.Particular ?? "Other Fee",
+            Category = SoaCategory.OtherApplication
+        };
+        var newDetail = GetSlotDetail(newItem, slot);
+        newDetail.Fees = feeRate;
+        newDetail.Amount = li.Amount;
+        if (li.ValidityYears > 0) newDetail.NoOfYrs = li.ValidityYears.ToString();
+        if (!string.IsNullOrWhiteSpace(percentText)) newDetail.Percent = percentText;
+        if (li.NoOfUnits > 0) newDetail.NoOfUnits = li.NoOfUnits.ToString();
+        sheet.Items.Add(newItem);
+    }
+
+    private static StatementOfAccountItem? FindMatchingSoaRow(
+        List<StatementOfAccountItem> items,
+        SoaLineItem li,
+        Service? primaryService)
+    {
+        var part = (li.Particular ?? string.Empty).Trim();
+        var partLower = part.ToLowerInvariant();
+        var rawCode = (li.ItemCode ?? string.Empty).Trim();
+        var canonical = EDGE.Domain.Constants.FeeConstants.Codes.NormalizeCanonicalCode(rawCode, part);
+        var catType = primaryService?.ServiceCategory?.Type;
+
+        SoaCategory preferredCategory = catType switch
+        {
+            ServiceCategoryType.Permit => SoaCategory.Permits,
+            ServiceCategoryType.Certificate => SoaCategory.AmateurRoc,
+            ServiceCategoryType.License => SoaCategory.Licenses,
+            _ => SoaCategory.Licenses
+        };
+
+        if (partLower.Contains("(permits)")) preferredCategory = SoaCategory.Permits;
+        else if (partLower.Contains("(amateur") || partLower.Contains("roc")) preferredCategory = SoaCategory.AmateurRoc;
+        else if (partLower.Contains("(licenses)")) preferredCategory = SoaCategory.Licenses;
+
+        // 1. Canonical / semantic match (prevents 4-02-01-010 collisions between PUR, POS, CPF, and Permit Fees)
+        if (canonical == EDGE.Domain.Constants.FeeConstants.Codes.Dst || partLower.Contains("documentary stamp") || partLower.Contains("dst"))
+            return items.FirstOrDefault(i => i.Category == SoaCategory.OtherApplication && i.Description.Contains("DST", StringComparison.OrdinalIgnoreCase));
+
+        if (canonical == EDGE.Domain.Constants.FeeConstants.Codes.Modification || partLower.Contains("modification"))
+            return items.FirstOrDefault(i => i.Category == SoaCategory.OtherApplication && i.Description.Contains("Modification", StringComparison.OrdinalIgnoreCase));
+
+        if (canonical == EDGE.Domain.Constants.FeeConstants.Codes.Exam || partLower.Contains("examination") || partLower.Contains("exam fee"))
+            return items.FirstOrDefault(i => i.Category == SoaCategory.OtherApplication && i.Description.Contains("Examination", StringComparison.OrdinalIgnoreCase));
+
+        if (partLower.Contains("registration fee"))
+            return items.FirstOrDefault(i => i.Category == SoaCategory.OtherApplication && i.Description.Contains("Registration", StringComparison.OrdinalIgnoreCase));
+
+        if (partLower.Contains("supervision") || partLower.Contains("regulation"))
+            return items.FirstOrDefault(i => i.Category == SoaCategory.OtherApplication && i.Description.Contains("Supervision", StringComparison.OrdinalIgnoreCase));
+
+        if (partLower.Contains("verification") || partLower.Contains("authentication"))
+            return items.FirstOrDefault(i => i.Category == SoaCategory.OtherApplication && i.Description.Contains("Verification", StringComparison.OrdinalIgnoreCase));
+
+        if (partLower.Contains("clearance") || partLower.Contains("certification fee"))
+            return items.FirstOrDefault(i => i.Category == SoaCategory.OtherApplication && i.Description.Contains("Clearance", StringComparison.OrdinalIgnoreCase));
+
+        if (partLower.Contains("miscellaneous"))
+            return items.FirstOrDefault(i => i.Category == SoaCategory.OtherApplication && i.Description.Contains("Miscellaneous", StringComparison.OrdinalIgnoreCase));
+
+        if (canonical == EDGE.Domain.Constants.FeeConstants.Codes.Seminar || partLower.Contains("seminar"))
+            return items.FirstOrDefault(i => i.Category == SoaCategory.AmateurRoc && i.Description.Contains("Seminar", StringComparison.OrdinalIgnoreCase));
+
+        if (canonical == EDGE.Domain.Constants.FeeConstants.Codes.Purchase || partLower.Contains("permit to purchase") || partLower.Contains("purchase permit"))
+            return items.FirstOrDefault(i => i.Category == SoaCategory.Licenses && i.Description.Contains("Permit to Purchase", StringComparison.OrdinalIgnoreCase));
+
+        if (canonical == EDGE.Domain.Constants.FeeConstants.Codes.Possess || canonical == EDGE.Domain.Constants.FeeConstants.Codes.PossessPermit || partLower.Contains("possess") || partLower.Contains("storage"))
+            return items.FirstOrDefault(i => i.Category == SoaCategory.Licenses && i.Description.Contains("Possess", StringComparison.OrdinalIgnoreCase));
+
+        if (canonical == EDGE.Domain.Constants.FeeConstants.Codes.ConstructionPermit || partLower.Contains("construction"))
+            return items.FirstOrDefault(i => i.Category == SoaCategory.Licenses && i.Description.Contains("Construction", StringComparison.OrdinalIgnoreCase));
+
+        if (canonical == EDGE.Domain.Constants.FeeConstants.Codes.SpectrumUsage || partLower.Contains("spectrum") || partLower.Contains("suf"))
+            return items.FirstOrDefault(i => i.Category == SoaCategory.Licenses && i.Description.Contains("SUF", StringComparison.OrdinalIgnoreCase));
+
+        if (canonical == EDGE.Domain.Constants.FeeConstants.Codes.FilingFee || partLower.Contains("filing fee") || partLower.Contains("filling fee") || partLower.Contains("application fee"))
+        {
+            if (preferredCategory == SoaCategory.Permits)
+                return items.FirstOrDefault(i => i.Category == SoaCategory.Permits && (i.Description.Contains("Filling", StringComparison.OrdinalIgnoreCase) || i.Description.Contains("Filing", StringComparison.OrdinalIgnoreCase)));
+            if (preferredCategory == SoaCategory.AmateurRoc)
+                return items.FirstOrDefault(i => i.Category == SoaCategory.AmateurRoc && i.Description.Contains("Filing", StringComparison.OrdinalIgnoreCase));
+            return items.FirstOrDefault(i => i.Category == SoaCategory.Licenses && (i.Description.Contains("Filling", StringComparison.OrdinalIgnoreCase) || i.Description.Contains("Filing", StringComparison.OrdinalIgnoreCase)));
+        }
+
+        if (canonical == EDGE.Domain.Constants.FeeConstants.Codes.InspectionFee || partLower.Contains("inspection"))
+        {
+            if (preferredCategory == SoaCategory.Permits)
+                return items.FirstOrDefault(i => i.Category == SoaCategory.Permits && i.Description.Contains("Inspection", StringComparison.OrdinalIgnoreCase));
+            return items.FirstOrDefault(i => i.Category == SoaCategory.Licenses && i.Description.Contains("Inspection", StringComparison.OrdinalIgnoreCase));
+        }
+
+        if (canonical == EDGE.Domain.Constants.FeeConstants.Codes.PermitFee || partLower.Contains("permit fee"))
+            return items.FirstOrDefault(i => i.Category == SoaCategory.Permits && i.Description.Contains("Permit Fees", StringComparison.OrdinalIgnoreCase));
+
+        if (partLower.Contains("operator's cert") || partLower.Contains("operator cert") || partLower.Contains("roc"))
+            return items.FirstOrDefault(i => i.Category == SoaCategory.AmateurRoc && i.Description.Contains("Operator", StringComparison.OrdinalIgnoreCase));
+
+        if (canonical == EDGE.Domain.Constants.FeeConstants.Codes.LicenseFee || partLower.Contains("radio station license") || partLower.Contains("license fee"))
+        {
+            if (preferredCategory == SoaCategory.AmateurRoc)
+                return items.FirstOrDefault(i => i.Category == SoaCategory.AmateurRoc && i.Description.Contains("Radio Station License", StringComparison.OrdinalIgnoreCase));
+            return items.FirstOrDefault(i => i.Category == SoaCategory.Licenses && i.Description.Contains("Radio Station License", StringComparison.OrdinalIgnoreCase));
+        }
+
+        if (canonical == EDGE.Domain.Constants.FeeConstants.Codes.Surcharge || canonical == EDGE.Domain.Constants.FeeConstants.Codes.SurchargeSuf || partLower.Contains("surcharge") || partLower.Contains("fine") || partLower.Contains("penalty"))
+        {
+            if (preferredCategory == SoaCategory.Permits)
+                return items.FirstOrDefault(i => i.Category == SoaCategory.Permits && i.Description.Contains("Surcharge", StringComparison.OrdinalIgnoreCase));
+            if (preferredCategory == SoaCategory.AmateurRoc)
+                return items.FirstOrDefault(i => i.Category == SoaCategory.AmateurRoc && i.Description.Contains("Surcharge", StringComparison.OrdinalIgnoreCase));
+            return items.FirstOrDefault(i => i.Category == SoaCategory.Licenses && i.Description.Contains("Surcharge", StringComparison.OrdinalIgnoreCase));
+        }
+
+        // 2. Fallback: exact description or UACS code match
+        return items.FirstOrDefault(i =>
+            (!string.IsNullOrWhiteSpace(part) && i.Description.Contains(part, StringComparison.OrdinalIgnoreCase)) ||
+            (!string.IsNullOrWhiteSpace(part) && part.Contains(i.Description, StringComparison.OrdinalIgnoreCase)) ||
+            (!string.IsNullOrWhiteSpace(rawCode) && string.Equals(i.Code, rawCode, StringComparison.OrdinalIgnoreCase)));
+    }
+
+    private static StatementOfAccountModel CloneMetadataOnly(StatementOfAccountModel source)
+    {
+        var clone = new StatementOfAccountModel
+        {
+            AgencyName = source.AgencyName,
+            RegionalOfficeName = source.RegionalOfficeName,
+            Title = source.Title,
+            PayorName = source.PayorName,
+            AccountNo = source.AccountNo,
+            Subtitle = source.Subtitle,
+            Date = source.Date,
+            IsNew = source.IsNew,
+            IsMod = source.IsMod,
+            IsCo = source.IsCo,
+            IsMa = source.IsMa,
+            IsRen = source.IsRen,
+            IsDup = source.IsDup,
+            IsCv = source.IsCv,
+            IsRoc = source.IsRoc,
+            IsOthersRroca = source.IsOthersRroca,
+            IsMs = source.IsMs,
+            IsOthers = source.IsOthers,
+            OthersText = source.OthersText,
+            PaymentDueDate = source.PaymentDueDate,
+            IsForAssessmentOnly = source.IsForAssessmentOnly,
+            IsEndorsedForPayment = source.IsEndorsedForPayment,
+            OrNo = source.OrNo,
+            OrNumbers = new List<string>(source.OrNumbers),
+            OrAmount = source.OrAmount,
+            OrDate = source.OrDate,
+            OrBy = source.OrBy,
+            PreparedByTitle = source.PreparedByTitle,
+            PreparedByName = source.PreparedByName,
+            PreparedByUserId = source.PreparedByUserId,
+            PreparedBySignature = source.PreparedBySignature,
+            PreparedBySignatureBytes = source.PreparedBySignatureBytes,
+            ApprovedByTitle = source.ApprovedByTitle,
+            ApprovedByName = source.ApprovedByName,
+            ApprovedByUserId = source.ApprovedByUserId,
+            ApprovedBySignature = source.ApprovedBySignature,
+            ApprovedBySignatureBytes = source.ApprovedBySignatureBytes,
+            Remarks = source.Remarks,
+            MonthOf = source.MonthOf,
+            IsAccountableFormOverlay = source.IsAccountableFormOverlay
+        };
+        return clone;
+    }
+
+    private static StatementOfAccountModel BuildBasePrintModel(
+        StatementOfAccount? soa,
+        EDGE.Domain.Entities.Application? app,
+        OrderOfPayment? op,
+        EDGE.Application.Applications.Dtos.RegionalSignatoriesDto? regionalSignatories,
+        OfficialReceipt? receipt,
+        string? overrideOrNumber,
+        IEnumerable<OfficialReceipt>? receipts,
+        SoaNote? tenantSoaNote,
+        out DateTime creationDate,
+        out OrderOfPayment? activeOp,
+        out Service? primaryService)
+    {
         var model = new StatementOfAccountModel();
 
         // 1. Resolve effective Order of Payment reference
@@ -31,7 +425,7 @@ public static class StatementOfAccountPrintMapper
             .OrderByDescending(o => o.PaidAt ?? o.CreatedAt)
             .FirstOrDefault(o => o.Status == EDGE.Domain.Enums.OpStatus.Paid || !string.IsNullOrWhiteSpace(o.OfficialReceiptNumber));
 
-        var activeOp = op
+        activeOp = op
             ?? paidOp
             ?? app?.OrdersOfPayment.FirstOrDefault(o => soa != null && o.StatementOfAccountId == soa.Id)
             ?? app?.OrdersOfPayment.OrderByDescending(o => o.CreatedAt).FirstOrDefault();
@@ -107,7 +501,7 @@ public static class StatementOfAccountPrintMapper
             ? soa.SoaNumber
             : (app?.ReferenceNumber != null ? $"SOA-{app.ReferenceNumber}" : (activeOp?.OpNumber != null ? $"SOA-{activeOp.OpNumber}" : "SOA-TEMP"));
 
-        var creationDate = soa != null && soa.CreatedAt != default
+        creationDate = soa != null && soa.CreatedAt != default
             ? soa.CreatedAt
             : (activeOp != null && activeOp.CreatedAt != default ? activeOp.CreatedAt : (app != null && app.CreatedAt != default ? app.CreatedAt : DateTime.UtcNow));
 
@@ -122,7 +516,7 @@ public static class StatementOfAccountPrintMapper
 
         // 3. Transaction Type Checkboxes
         var primaryVariant = app?.ApplicationApplicants.Select(aa => aa.Applicant?.ServiceVariant).FirstOrDefault(v => v != null);
-        var primaryService = app?.ApplicationApplicants.Select(aa => aa.Applicant?.Service).FirstOrDefault(s => s != null);
+        primaryService = app?.ApplicationApplicants.Select(aa => aa.Applicant?.Service).FirstOrDefault(s => s != null);
         var variantDesc = (primaryVariant?.Description ?? primaryVariant?.Type.ToString() ?? "").ToLowerInvariant();
 
         if (primaryVariant?.Type == ServiceVariantType.Renewal || app?.RenewedFromApplicationId != null || Regex.IsMatch(variantDesc, @"\b(renew|renewal|rn)\b", RegexOptions.IgnoreCase))
@@ -166,98 +560,7 @@ public static class StatementOfAccountPrintMapper
         model.IsForAssessmentOnly = app?.Intent == ApplicationIntent.AssessmentOnly;
         model.IsEndorsedForPayment = !model.IsForAssessmentOnly;
 
-        // 5. Particular Headers & Periods
-        var soaLineItems = soa?.LineItems ?? new List<SoaLineItem>();
-        var firstItemWithPeriod = soaLineItems.FirstOrDefault(li => li.PeriodOfCoverageStart.HasValue && li.PeriodOfCoverageEnd.HasValue);
-        var particularNumber = ResolveParticularNumber(app);
-        model.Particular1Header = !string.IsNullOrWhiteSpace(particularNumber) ? particularNumber : model.AccountNo;
-        if (firstItemWithPeriod != null && firstItemWithPeriod.PeriodOfCoverageStart.HasValue && firstItemWithPeriod.PeriodOfCoverageEnd.HasValue)
-        {
-            model.Particular1PeriodCovered = $"{firstItemWithPeriod.PeriodOfCoverageStart.Value:MM/dd/yyyy} to {firstItemWithPeriod.PeriodOfCoverageEnd.Value:MM/dd/yyyy}";
-        }
-        else if (soaLineItems.Any(li => li.ValidityYears > 0))
-        {
-            var maxYears = soaLineItems.Max(li => li.ValidityYears);
-            model.Particular1PeriodCovered = $"{creationDate:MM/dd/yyyy} to {creationDate.AddYears(maxYears):MM/dd/yyyy}";
-        }
-        else
-        {
-            model.Particular1PeriodCovered = string.Empty;
-        }
-
-        // 6. Line Items mapping to grid items: preserve ALL persisted SOA line items verbatim
-        // (never drop secondary SUR_SUF / custom rows so printed PDF items always reconcile with soa.TotalAmount)
-        var lineItemsToMap = soa?.LineItems?
-            .OrderBy(li => li.Id)
-            .ToList();
-        if ((lineItemsToMap == null || lineItemsToMap.Count == 0) && activeOp != null && activeOp.AmountDue > 0)
-        {
-            // Synthesize line item from Order of Payment reference
-            lineItemsToMap = new List<SoaLineItem>
-            {
-                new SoaLineItem
-                {
-                    Particular = primaryService?.Name ?? "Regulatory & Statutory Assessment Fee",
-                    ItemCode = "NTC-FEE",
-                    Amount = activeOp.AmountDue,
-                    ValidityYears = 1,
-                    NoOfUnits = 1
-                }
-            };
-        }
-
-        if (lineItemsToMap != null)
-        {
-            foreach (var li in lineItemsToMap)
-            {
-                var matched = model.Items.FirstOrDefault(i =>
-                    (!string.IsNullOrWhiteSpace(li.ItemCode) && string.Equals(i.Code, li.ItemCode, StringComparison.OrdinalIgnoreCase)) ||
-                    (!string.IsNullOrWhiteSpace(li.Particular) && i.Description.Contains(li.Particular, StringComparison.OrdinalIgnoreCase)) ||
-                    (!string.IsNullOrWhiteSpace(li.Particular) && li.Particular.Contains(i.Description, StringComparison.OrdinalIgnoreCase)));
-
-                var feeRate = li.FeeRate > 0 ? li.FeeRate : (li.NoOfUnits > 1 ? li.Amount / li.NoOfUnits : li.Amount);
-                if (matched != null)
-                {
-                    matched.Particular1.Fees = feeRate;
-                    matched.Particular1.Amount = (matched.Particular1.Amount ?? 0) + li.Amount;
-                    if (li.ValidityYears > 0) matched.Particular1.NoOfYrs = li.ValidityYears.ToString();
-                    if (li.NoOfUnits > 0) matched.Particular1.NoOfUnits = li.NoOfUnits.ToString();
-                }
-                else
-                {
-                    var othersItem = model.Items.FirstOrDefault(i => i.Category == SoaCategory.OtherApplication && 
-                        (i.Description == "Others" || i.Description.StartsWith("Others", StringComparison.OrdinalIgnoreCase)));
-                    if (othersItem != null && (othersItem.Particular1.Amount == null || othersItem.Particular1.Amount == 0))
-                    {
-                        var safeParticular = li.Particular ?? "Other Fee";
-                        othersItem.Description = safeParticular.StartsWith("Others", StringComparison.OrdinalIgnoreCase)
-                            ? safeParticular
-                            : $"Others: {safeParticular}";
-                        othersItem.Code = !string.IsNullOrWhiteSpace(li.ItemCode) ? li.ItemCode : "4-02-01-990";
-                        othersItem.Particular1.Fees = feeRate;
-                        othersItem.Particular1.Amount = li.Amount;
-                        if (li.ValidityYears > 0) othersItem.Particular1.NoOfYrs = li.ValidityYears.ToString();
-                        if (li.NoOfUnits > 0) othersItem.Particular1.NoOfUnits = li.NoOfUnits.ToString();
-                    }
-                    else
-                    {
-                        model.Items.Add(new StatementOfAccountItem
-                        {
-                            Code = li.ItemCode ?? string.Empty,
-                            Description = li.Particular ?? "Other Fee",
-                            Category = SoaCategory.OtherApplication,
-                            Particular1 = new StatementOfAccountFeeDetail
-                            {
-                                Fees = feeRate,
-                                Amount = li.Amount,
-                                NoOfYrs = li.ValidityYears > 0 ? li.ValidityYears.ToString() : null,
-                                NoOfUnits = li.NoOfUnits > 0 ? li.NoOfUnits.ToString() : null
-                            }
-                        });
-                    }
-                }
-            }
-        }
+        // 5-6. Line items & particular columns are mapped per 3-column sheet in MapToPrintModels.
 
         // 7. Linked Order of Payment & OR Stamp Box if paid - supports single or multiple Official Receipts
         var allReceiptNumbers = new List<string>();
@@ -353,7 +656,7 @@ public static class StatementOfAccountPrintMapper
 
                 effectiveAmount = matchingReceipt?.Amount > 0
                     ? matchingReceipt.Amount
-                    : (activeOp?.AmountReceived > 0 ? activeOp.AmountReceived : (activeOp?.AmountDue ?? model.TotalAmount ?? 0));
+                    : (activeOp?.AmountReceived > 0 ? activeOp.AmountReceived : (activeOp?.AmountDue ?? soa?.TotalAmount ?? model.TotalAmount ?? 0));
             }
             else
             {
@@ -364,7 +667,7 @@ public static class StatementOfAccountPrintMapper
                         ? receiptsSum
                         : (receipt != null && receipt.Amount > 0
                             ? receipt.Amount
-                            : (activeOp?.AmountDue ?? model.TotalAmount ?? 0)));
+                            : (activeOp?.AmountDue ?? soa?.TotalAmount ?? model.TotalAmount ?? 0)));
             }
 
             var effectiveDate = activeOp?.PaidAt

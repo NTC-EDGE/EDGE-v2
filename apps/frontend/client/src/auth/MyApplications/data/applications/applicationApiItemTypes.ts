@@ -74,10 +74,15 @@ export interface ApiSoaLineItemDto {
   particular?: string;
   itemCode?: string;
   description?: string;
+  periodOfCoverageStart?: string;
+  periodOfCoverageEnd?: string;
   validityYears?: number;
   noOfUnits?: number;
   feeRate?: number;
   amount?: number;
+  particularColumnIndex?: number;
+  particularGroupHeader?: string;
+  percentage?: number;
 }
 
 export interface ApiSoaDto {

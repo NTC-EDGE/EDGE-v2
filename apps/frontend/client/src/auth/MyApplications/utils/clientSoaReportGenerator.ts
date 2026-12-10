@@ -93,7 +93,8 @@ function deduplicateLineItems(items: SoaLineItem[]): SoaLineItem[] {
   const seen = new Set<string>();
   const result: SoaLineItem[] = [];
   for (const item of items) {
-    const key = `${item.itemCode || ''}_${item.particular || ''}_${item.amount}`;
+    const colIdx = typeof item.particularColumnIndex === 'number' && item.particularColumnIndex > 0 ? item.particularColumnIndex : 1;
+    const key = `col:${colIdx}_${item.itemCode || ''}_${item.particular || ''}_${item.amount}`;
     if (!seen.has(key)) {
       seen.add(key);
       result.push(item);
@@ -211,28 +212,78 @@ export function generateSoaPrintableHtml(
   );
 
   const soaItemsList = getEffectiveLineItems(app);
-  const lineItemsHtml = soaItemsList
-    .map((item, index) => {
-      const itemCode = safeString(item.itemCode, 'NTC-FEE');
-      const itemParticular = safeString(item.particular, 'Statutory Regulatory Fee');
-      const validityYears = typeof item.validityYears === 'number' && item.validityYears > 0 ? item.validityYears : 1;
-      const noOfUnits = typeof item.noOfUnits === 'number' && item.noOfUnits > 0 ? item.noOfUnits : 1;
-      const feeRate = typeof item.feeRate === 'number' && !isNaN(item.feeRate) ? item.feeRate : (item.amount / noOfUnits);
-      const amount = typeof item.amount === 'number' && !isNaN(item.amount) ? item.amount : feeRate * noOfUnits;
+  const distinctColIndices = Array.from(
+    new Set(soaItemsList.map((it) => (typeof it.particularColumnIndex === 'number' && it.particularColumnIndex > 0 ? it.particularColumnIndex : 1)))
+  ).sort((a, b) => a - b);
+  const isMultiParticular = distinctColIndices.length > 1;
+  const sheetBatches: number[][] = [];
+  for (let i = 0; i < Math.max(1, distinctColIndices.length); i += 3) {
+    const slice = distinctColIndices.slice(i, i + 3);
+    sheetBatches.push(slice.length > 0 ? slice : [1]);
+  }
+  const totalSheets = sheetBatches.length;
 
+  const renderFlatRows = (items: SoaLineItem[]) =>
+    items
+      .map((item, index) => {
+        const itemCode = safeString(item.itemCode, 'NTC-FEE');
+        const itemParticular = safeString(item.particular, 'Statutory Regulatory Fee');
+        const validityYears = typeof item.validityYears === 'number' && item.validityYears > 0 ? item.validityYears : 1;
+        const noOfUnits = typeof item.noOfUnits === 'number' && item.noOfUnits > 0 ? item.noOfUnits : 1;
+        const feeRate = typeof item.feeRate === 'number' && !isNaN(item.feeRate) ? item.feeRate : (item.amount / noOfUnits);
+        const amount = typeof item.amount === 'number' && !isNaN(item.amount) ? item.amount : feeRate * noOfUnits;
+        const colTag = isMultiParticular
+          ? `<div style="font-size: 9.5px; color: #0284c7; font-weight: 600;">${safeString(item.particularGroupHeader, `Particular ${item.particularColumnIndex ?? 1}`)}</div>`
+          : '';
+
+        return `
+          <tr>
+            <td style="border: 1px solid #cbd5e1; padding: 10px 8px; font-size: 11px; text-align: center;">${index + 1}</td>
+            <td style="border: 1px solid #cbd5e1; padding: 10px 12px; font-size: 11px; font-family: monospace; color: #0284c7;">${itemCode}</td>
+            <td style="border: 1px solid #cbd5e1; padding: 10px 12px; font-size: 11px;">
+              ${colTag}
+              <div style="font-weight: 600; color: #0f172a;">${itemParticular}</div>
+              <div style="font-size: 10px; color: #64748b;">Validity: ${validityYears} Year(s)</div>
+            </td>
+            <td style="border: 1px solid #cbd5e1; padding: 10px 12px; font-size: 11px; text-align: center;">${validityYears}</td>
+            <td style="border: 1px solid #cbd5e1; padding: 10px 12px; font-size: 11px; text-align: center;">${noOfUnits}</td>
+            <td style="border: 1px solid #cbd5e1; padding: 10px 12px; font-size: 11px; text-align: right;">${formatCurrency(feeRate)}</td>
+            <td style="border: 1px solid #cbd5e1; padding: 10px 12px; font-size: 11px; text-align: right; font-weight: 700; color: #0f172a;">${formatCurrency(amount)}</td>
+          </tr>
+        `;
+      })
+      .join('');
+
+  const tablesBySheetHtml = sheetBatches
+    .map((batch, sheetIdx) => {
+      const sheetItems = isMultiParticular
+        ? soaItemsList.filter((it) => batch.includes(typeof it.particularColumnIndex === 'number' && it.particularColumnIndex > 0 ? it.particularColumnIndex : 1))
+        : soaItemsList;
+      const sheetSubtotal = sheetItems.reduce((sum, it) => sum + (typeof it.amount === 'number' ? it.amount : 0), 0);
+      const sheetBanner = totalSheets > 1
+        ? `<div style="display: flex; justify-content: space-between; align-items: center; background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 5px; padding: 6px 12px; margin-bottom: 8px; ${sheetIdx > 0 ? 'page-break-before: always; margin-top: 16px;' : ''}">
+            <span style="font-size: 11px; font-weight: 700; color: #0f172a;">SOA No. ${soaNumber} — Sheet ${sheetIdx + 1} of ${totalSheets} (Particulars ${batch.join(', ')})</span>
+            <span style="font-size: 11px; font-weight: 700; color: #0284c7;">Sheet ${sheetIdx + 1} Subtotal: ${formatCurrency(sheetSubtotal)}</span>
+          </div>`
+        : '';
       return `
-        <tr>
-          <td style="border: 1px solid #cbd5e1; padding: 10px 8px; font-size: 11px; text-align: center;">${index + 1}</td>
-          <td style="border: 1px solid #cbd5e1; padding: 10px 12px; font-size: 11px; font-family: monospace; color: #0284c7;">${itemCode}</td>
-          <td style="border: 1px solid #cbd5e1; padding: 10px 12px; font-size: 11px;">
-            <div style="font-weight: 600; color: #0f172a;">${itemParticular}</div>
-            <div style="font-size: 10px; color: #64748b;">Validity: ${validityYears} Year(s)</div>
-          </td>
-          <td style="border: 1px solid #cbd5e1; padding: 10px 12px; font-size: 11px; text-align: center;">${validityYears}</td>
-          <td style="border: 1px solid #cbd5e1; padding: 10px 12px; font-size: 11px; text-align: center;">${noOfUnits}</td>
-          <td style="border: 1px solid #cbd5e1; padding: 10px 12px; font-size: 11px; text-align: right;">${formatCurrency(feeRate)}</td>
-          <td style="border: 1px solid #cbd5e1; padding: 10px 12px; font-size: 11px; text-align: right; font-weight: 700; color: #0f172a;">${formatCurrency(amount)}</td>
-        </tr>
+        ${sheetBanner}
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th class="th-cell" style="width: 4%;">#</th>
+              <th class="th-cell" style="width: 14%;">Item Code</th>
+              <th class="th-cell" style="width: 38%;">Particulars / Description</th>
+              <th class="th-cell" style="width: 10%; text-align: center;">Validity</th>
+              <th class="th-cell" style="width: 8%; text-align: center;">Units</th>
+              <th class="th-cell" style="width: 12%; text-align: right;">Rate (PHP)</th>
+              <th class="th-cell" style="width: 14%; text-align: right;">Amount (PHP)</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${renderFlatRows(sheetItems)}
+          </tbody>
+        </table>
       `;
     })
     .join('');
@@ -368,22 +419,7 @@ export function generateSoaPrintableHtml(
     </tr>
   </table>
 
-  <table class="data-table">
-    <thead>
-      <tr>
-        <th class="th-cell" style="width: 4%;">#</th>
-        <th class="th-cell" style="width: 14%;">Item Code</th>
-        <th class="th-cell" style="width: 38%;">Particulars / Description</th>
-        <th class="th-cell" style="width: 10%; text-align: center;">Validity</th>
-        <th class="th-cell" style="width: 8%; text-align: center;">Units</th>
-        <th class="th-cell" style="width: 12%; text-align: right;">Rate (PHP)</th>
-        <th class="th-cell" style="width: 14%; text-align: right;">Amount (PHP)</th>
-      </tr>
-    </thead>
-    <tbody>
-      ${lineItemsHtml}
-    </tbody>
-  </table>
+  ${tablesBySheetHtml}
 
   <div class="total-card">
     <div class="total-row">

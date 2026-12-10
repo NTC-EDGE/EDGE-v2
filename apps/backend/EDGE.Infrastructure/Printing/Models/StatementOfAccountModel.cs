@@ -133,6 +133,12 @@ public class StatementOfAccountModel
     public string MonthOf { get; set; } = string.Empty;
     public bool IsAccountableFormOverlay { get; set; }
 
+    // Multi-sheet pagination metadata (when an SOA has >3 particulars under the same SOA Number)
+    public int PageNumber { get; set; } = 1;
+    public int TotalPages { get; set; } = 1;
+    public decimal? OverallGrandTotal { get; set; }
+    public bool IsContinuationSheet => PageNumber > 1;
+
     public decimal? TotalAmount
     {
         get

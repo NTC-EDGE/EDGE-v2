@@ -53,6 +53,10 @@ export interface SoaItem {
   fees: number;
   amount: number;
   code: string;
+  particularColumnIndex?: number;
+  particularGroupHeader?: string;
+  periodOfCoverageStart?: string;
+  periodOfCoverageEnd?: string;
 }
 
 export interface PaymentDetails {

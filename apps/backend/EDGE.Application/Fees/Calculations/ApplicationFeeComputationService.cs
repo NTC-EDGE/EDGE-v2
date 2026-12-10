@@ -165,6 +165,61 @@ public class ApplicationFeeComputationService : IApplicationFeeComputationServic
 
         var computed = _calculationEngine.Calculate(calculationRequest);
 
+        // Multi-particular auto-extraction for Licensing applications with 2+ distinct station classes/groups in equipment repeaters
+        if (string.IsNullOrWhiteSpace(overrides?.Element) && !(overrides?.NoOfUnits.HasValue ?? false))
+        {
+            var multiGroups = ApplicationFeeInputExtractor.ExtractMultiParticularGroups(app, targetApplicantId, primaryService);
+            if (multiGroups.Count >= 2)
+            {
+                var multiLineItems = new List<CalculatedFeeLineItemDto>();
+                var multiAdvisories = new List<string>();
+                foreach (var group in multiGroups)
+                {
+                    var groupReq = calculationRequest with
+                    {
+                        Element = group.ElementHint,
+                        NoOfUnits = group.NoOfUnits,
+                        NoOfChannels = group.NoOfChannels ?? calculationRequest.NoOfChannels
+                    };
+                    var groupRes = _calculationEngine.Calculate(groupReq);
+                    foreach (var li in groupRes.LineItems)
+                    {
+                        var isDst = li.IsTax || FeeConstants.Codes.NormalizeCanonicalCode(li.ItemCode, li.Particular) == FeeConstants.Codes.Dst;
+                        // Default DST to Particular 1 unless explicitly edited/toggled per particular by the evaluator
+                        if (isDst && group.ColumnIndex > 1)
+                        {
+                            continue;
+                        }
+
+                        multiLineItems.Add(li with
+                        {
+                            ParticularColumnIndex = group.ColumnIndex,
+                            ParticularGroupHeader = group.HeaderLabel
+                        });
+                    }
+                }
+
+                if (multiLineItems.Count > 0)
+                {
+                    var totalSheets = (int)Math.Ceiling(multiGroups.Count / 3.0);
+                    multiAdvisories.Add($"Auto-extracted {multiGroups.Count} licensing particular columns ({totalSheets} SOA sheet{(totalSheets == 1 ? "" : "s")} under the same SOA number).");
+                    var subTotal = SurchargeCalculator.RoundCurrency(multiLineItems.Where(x => !x.IsSurcharge && !x.IsTax).Sum(x => x.Amount));
+                    var surTotal = SurchargeCalculator.RoundCurrency(multiLineItems.Where(x => x.IsSurcharge).Sum(x => x.Amount));
+                    var taxTotal = SurchargeCalculator.RoundCurrency(multiLineItems.Where(x => x.IsTax).Sum(x => x.Amount));
+                    var grandTotal = SurchargeCalculator.RoundCurrency(multiLineItems.Sum(x => x.Amount));
+                    computed = computed with
+                    {
+                        SubTotal = subTotal,
+                        SurchargeAmount = surTotal,
+                        TaxAmount = taxTotal,
+                        TotalAmount = grandTotal,
+                        LineItems = multiLineItems,
+                        Advisories = multiAdvisories
+                    };
+                }
+            }
+        }
+
         // Apply NTC Citizen's Charter & ARTA Combination Application fee stacking (e.g., Renewal + Modification + Duplicate)
         var effectiveApplicant = targetApplicant
             ?? app.ApplicationApplicants?.OrderBy(aa => aa.SequenceOrder).Select(aa => aa.Applicant).FirstOrDefault(a => a != null);

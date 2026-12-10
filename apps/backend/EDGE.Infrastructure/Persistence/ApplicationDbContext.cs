@@ -797,6 +797,9 @@ public class ApplicationDbContext : DbContext, IUnitOfWork
         {
             entity.Property(e => e.FeeRate).HasColumnType("decimal(18,2)");
             entity.Property(e => e.Amount).HasColumnType("decimal(18,2)");
+            entity.Property(e => e.ParticularColumnIndex).HasDefaultValue(1);
+            entity.Property(e => e.ParticularGroupHeader).HasMaxLength(200);
+            entity.Property(e => e.Percentage).HasColumnType("decimal(10,4)");
         });
 
         modelBuilder.Entity<SoaNote>(entity =>

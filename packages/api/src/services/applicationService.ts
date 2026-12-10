@@ -197,6 +197,7 @@ export const applicationService = {
       overrideAnnualSufRate?: number;
       includeAmateurRocCoCollection?: boolean;
       paymentStage?: string;
+      element?: string;
     }
   ) {
     return safeAsync(async () => {

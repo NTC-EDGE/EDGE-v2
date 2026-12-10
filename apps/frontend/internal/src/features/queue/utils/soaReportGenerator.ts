@@ -132,6 +132,202 @@ export const OFFICIAL_SOA_FORM_ROWS: OfficialSoaFormRow[] = [
   { code: '', description: 'Others (PENALTY FOR LATE<br>&nbsp;DELIVERY)', category: 'OTHER APPLICATION', matchKeys: ['late delivery', 'late penalty', 'others'] },
 ];
 
+export interface SoaParticularCellDetail {
+  years: string;
+  percent: string;
+  units: string;
+  feeRate: number;
+  amount: number;
+}
+
+export interface SoaSheetColumnMeta {
+  columnIndex: number;
+  header: string;
+  periodCovered: string;
+}
+
+export interface PopulatedSoaSheet {
+  pageNumber: number;
+  totalPages: number;
+  columns: SoaSheetColumnMeta[];
+  rows: (OfficialSoaFormRow & {
+    calculatedAmount: number;
+    slots: [SoaParticularCellDetail | null, SoaParticularCellDetail | null, SoaParticularCellDetail | null];
+  })[];
+  sheetTotal: number;
+  overallGrandTotal: number;
+}
+
+function matchSoaRowIndex(
+  rows: OfficialSoaFormRow[],
+  itemParticular: string,
+  itemCode: string
+): number {
+  const partLower = itemParticular.toLowerCase();
+  const codeLower = itemCode.toLowerCase();
+
+  // 1. Semantic match first (prevents 4-02-01-010 collisions between PUR, POS, CPF, and Permit Fees)
+  const semanticIdx = rows.findIndex((r) =>
+    r.matchKeys.some((k) => partLower.includes(k) || (codeLower.length > 0 && codeLower === k))
+  );
+  if (semanticIdx >= 0) return semanticIdx;
+
+  // 2. Canonical short-code match (FF, LF, IF, CPF, PUR, POS, SUF, SUR, MOD, DST)
+  if (codeLower === 'ff' || codeLower === 'filing_fee') {
+    const idx = rows.findIndex((r) => r.category === 'FOR LICENSES' && r.code === '4-02-01-130');
+    if (idx >= 0) return idx;
+  }
+  if (codeLower === 'lf' || codeLower === 'lic' || codeLower === 'license_fee') {
+    const idx = rows.findIndex((r) => r.category === 'FOR LICENSES' && r.code === '4-02-01-060');
+    if (idx >= 0) return idx;
+  }
+  if (codeLower === 'if' || codeLower === 'insp_fee' || codeLower === 'inspection_fee') {
+    const idx = rows.findIndex((r) => r.category === 'FOR LICENSES' && r.code === '4-02-01-100');
+    if (idx >= 0) return idx;
+  }
+  if (codeLower === 'cpf' || codeLower === 'const_permit') {
+    const idx = rows.findIndex((r) => r.category === 'FOR LICENSES' && r.description.toLowerCase().includes('construction'));
+    if (idx >= 0) return idx;
+  }
+  if (codeLower === 'pur' || codeLower === 'purchase_permit') {
+    const idx = rows.findIndex((r) => r.category === 'FOR LICENSES' && r.description.toLowerCase().includes('purchase'));
+    if (idx >= 0) return idx;
+  }
+  if (codeLower === 'pos' || codeLower === 'poss_permit') {
+    const idx = rows.findIndex((r) => r.category === 'FOR LICENSES' && r.description.toLowerCase().includes('possess'));
+    if (idx >= 0) return idx;
+  }
+  if (codeLower === 'suf') {
+    const idx = rows.findIndex((r) => r.category === 'FOR LICENSES' && r.code === '4-02-01-080');
+    if (idx >= 0) return idx;
+  }
+  if (codeLower === 'sur' || codeLower === 'sur_rsl' || codeLower === 'sur_suf' || codeLower === 'surcharge') {
+    const idx = rows.findIndex((r) => r.category === 'FOR LICENSES' && r.code === '4-02-01-140');
+    if (idx >= 0) return idx;
+  }
+  if (codeLower === 'mod' || codeLower === 'mod_fee') {
+    const idx = rows.findIndex((r) => r.category === 'OTHER APPLICATION' && r.description.toLowerCase().includes('modification'));
+    if (idx >= 0) return idx;
+  }
+  if (codeLower === 'dst' || codeLower === 'doc_stamp_tax') {
+    const idx = rows.findIndex((r) => r.category === 'OTHER APPLICATION' && r.code === '4-01-04-010');
+    if (idx >= 0) return idx;
+  }
+
+  // 3. Exact UACS code fallback
+  const exactCodeIdx = rows.findIndex((r) => r.code.length > 0 && r.code.toLowerCase() === codeLower);
+  if (exactCodeIdx >= 0) return exactCodeIdx;
+
+  // 4. Fallback to Others
+  return rows.findIndex((r) => r.category === 'OTHER APPLICATION' && r.matchKeys.includes('others'));
+}
+
+export function getPopulatedSoaSheets(app: ApplicationData): PopulatedSoaSheet[] {
+  const soaItemsList = Array.isArray(app.soaItems) ? app.soaItems : [];
+  const defaultParticular = resolveParticularNumber(app);
+  const colIndices = Array.from(
+    new Set(
+      soaItemsList.map((it) =>
+        typeof it.particularColumnIndex === 'number' && it.particularColumnIndex > 0
+          ? it.particularColumnIndex
+          : 1
+      )
+    )
+  ).sort((a, b) => a - b);
+
+  if (colIndices.length === 0) {
+    const single = getPopulatedSoaRows(app);
+    return [
+      {
+        pageNumber: 1,
+        totalPages: 1,
+        columns: [{ columnIndex: 1, header: defaultParticular || 'Particular 1', periodCovered: '' }],
+        rows: single.rows.map((r) => ({
+          ...r,
+          slots: [
+            r.calculatedAmount > 0 ? { years: '', percent: '', units: '1', feeRate: r.calculatedAmount, amount: r.calculatedAmount } : null,
+            null,
+            null,
+          ],
+        })),
+        sheetTotal: single.totalAmount,
+        overallGrandTotal: single.totalAmount,
+      },
+    ];
+  }
+
+  const overallGrandTotal = soaItemsList.reduce(
+    (sum, it) => sum + (typeof it.amount === 'number' && !isNaN(it.amount) ? it.amount : 0),
+    0
+  );
+  const effectiveGrandTotal = overallGrandTotal > 0 ? overallGrandTotal : (app.totalAmountDue || 0);
+  const totalPages = Math.max(1, Math.ceil(colIndices.length / 3));
+  const sheets: PopulatedSoaSheet[] = [];
+
+  for (let sheetIdx = 0; sheetIdx < totalPages; sheetIdx++) {
+    const batch = colIndices.slice(sheetIdx * 3, sheetIdx * 3 + 3);
+    const rows = OFFICIAL_SOA_FORM_ROWS.map((r) => {
+      const slots: [SoaParticularCellDetail | null, SoaParticularCellDetail | null, SoaParticularCellDetail | null] = [null, null, null];
+      return {
+        ...r,
+        calculatedAmount: 0,
+        slots,
+      };
+    });
+
+    const columns: SoaSheetColumnMeta[] = [];
+    batch.forEach((colIdx, slotIdx) => {
+      const colItems = soaItemsList.filter(
+        (it) => (typeof it.particularColumnIndex === 'number' && it.particularColumnIndex > 0 ? it.particularColumnIndex : 1) === colIdx
+      );
+      const explicitHeader = colItems.find((it) => typeof it.particularGroupHeader === 'string' && it.particularGroupHeader.trim().length > 0)?.particularGroupHeader?.trim();
+      const header = explicitHeader || (sheetIdx === 0 && slotIdx === 0 && defaultParticular ? defaultParticular : `Particular ${colIdx}`);
+      const firstPeriod = colItems.find((it) => it.periodOfCoverageStart && it.periodOfCoverageEnd);
+      const periodCovered = firstPeriod && firstPeriod.periodOfCoverageStart && firstPeriod.periodOfCoverageEnd
+        ? `${firstPeriod.periodOfCoverageStart.split('T')[0]} to ${firstPeriod.periodOfCoverageEnd.split('T')[0]}`
+        : '';
+      columns.push({ columnIndex: colIdx, header, periodCovered });
+
+      for (const item of colItems) {
+        const itemParticular = safeString(item.particular, '');
+        const itemCode = safeString(item.code, '');
+        const amount = typeof item.amount === 'number' && !isNaN(item.amount) ? item.amount : 0;
+        const feeRate = typeof item.fees === 'number' && !isNaN(item.fees) && item.fees > 0 ? item.fees : amount;
+        const rowIndex = matchSoaRowIndex(OFFICIAL_SOA_FORM_ROWS, itemParticular, itemCode);
+        if (rowIndex < 0) continue;
+
+        const targetRow = rows[rowIndex];
+        if (!targetRow) continue;
+        targetRow.calculatedAmount += amount;
+
+        const existingSlot = targetRow.slots[slotIdx];
+        const nextYears = item.validityYears > 0 ? String(item.validityYears) : (existingSlot?.years ?? '');
+        const nextPercent = item.percentage > 0 ? `${item.percentage}%` : (existingSlot?.percent ?? '');
+        const nextUnits = item.noOfUnits > 0 ? String(item.noOfUnits) : (existingSlot?.units ?? '');
+        targetRow.slots[slotIdx] = {
+          years: nextYears,
+          percent: nextPercent,
+          units: nextUnits,
+          feeRate,
+          amount: (existingSlot?.amount ?? 0) + amount,
+        };
+      }
+    });
+
+    const sheetTotal = rows.reduce((sum, r) => sum + r.calculatedAmount, 0);
+    sheets.push({
+      pageNumber: sheetIdx + 1,
+      totalPages,
+      columns,
+      rows,
+      sheetTotal,
+      overallGrandTotal: effectiveGrandTotal,
+    });
+  }
+
+  return sheets;
+}
+
 export function getPopulatedSoaRows(app: ApplicationData): { rows: (OfficialSoaFormRow & { calculatedAmount: number })[]; totalAmount: number } {
   const rowMap = OFFICIAL_SOA_FORM_ROWS.map((r) => ({
     ...r,
@@ -211,6 +407,8 @@ export function generateSoaPrintableHtml(
     ? optionsOrTenantName.monthOf.toUpperCase()
     : dateObj.toLocaleDateString('en-US', { month: 'long', year: 'numeric' }).toUpperCase();
 
+  const sheets = getPopulatedSoaSheets(app);
+  const hasMultiParticularLayout = sheets.length > 1 || (sheets[0]?.columns.length ?? 1) > 1;
   const { rows, totalAmount } = getPopulatedSoaRows(app);
   const formattedTotal = totalAmount > 0 ? totalAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '';
 
@@ -221,33 +419,159 @@ export function generateSoaPrintableHtml(
     'OTHER APPLICATION',
   ];
 
-  const tableSectionsHtml = categories
-    .map((cat) => {
-      const catRows = rows.filter((r) => r.category === cat);
-      const rowsHtml = catRows
-        .map((r) => {
-          const amtStr = r.calculatedAmount > 0
-            ? r.calculatedAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-            : '';
+  const renderSingleColumnTableHtml = () => {
+    const tableSectionsHtml = categories
+      .map((cat) => {
+        const catRows = rows.filter((r) => r.category === cat);
+        const rowsHtml = catRows
+          .map((r) => {
+            const amtStr = r.calculatedAmount > 0
+              ? r.calculatedAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+              : '';
 
-          return `
-            <tr style="height: 22px;">
-              <td class="code-cell">${isOverlay ? '' : r.code}</td>
-              <td class="desc-cell">${isOverlay ? '' : r.description}</td>
-              <td class="amount-cell">${amtStr}</td>
-            </tr>
-          `;
-        })
-        .join('');
+            return `
+              <tr style="height: 22px;">
+                <td class="code-cell">${isOverlay ? '' : r.code}</td>
+                <td class="desc-cell">${isOverlay ? '' : r.description}</td>
+                <td class="amount-cell">${amtStr}</td>
+              </tr>
+            `;
+          })
+          .join('');
 
-      return `
-        <tr class="banner-row">
-          <td colspan="3" class="banner-cell">${isOverlay ? '' : cat}</td>
+        return `
+          <tr class="banner-row">
+            <td colspan="3" class="banner-cell">${isOverlay ? '' : cat}</td>
+          </tr>
+          ${rowsHtml}
+        `;
+      })
+      .join('');
+
+    return `
+      <table class="soa-table">
+        <colgroup>
+          <col class="col-code" />
+          <col class="col-desc" />
+          <col class="col-amt" />
+        </colgroup>
+        <thead>
+          <tr>
+            <th class="header-cell">${isOverlay ? '' : 'Code'}</th>
+            <th class="header-cell">${isOverlay ? '' : 'Description'}</th>
+            <th class="header-cell" style="padding: 2px 2px;">
+              ${isOverlay ? '<div style="height: 12px;"></div>' : '<div class="report-title">CASHIER\'S REPORT</div>'}
+              <div class="month-label">
+                ${isOverlay ? '' : 'MONTH OF '}
+                <span class="month-val">${currentMonthYear}</span>
+              </div>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          ${tableSectionsHtml}
+          <tr style="height: 24px;">
+            <td colspan="2" class="total-label-cell">${isOverlay ? '' : 'TOTAL'}</td>
+            <td class="total-amount-cell">₱ ${formattedTotal}</td>
+          </tr>
+        </tbody>
+      </table>
+    `;
+  };
+
+  const renderMultiParticularTableHtml = (sheet: PopulatedSoaSheet) => {
+    const fmtNum = (val: number) =>
+      val > 0 ? val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '';
+
+    const colHeaders = [0, 1, 2]
+      .map((slotIdx) => {
+        const meta = sheet.columns[slotIdx];
+        const title = meta ? safeString(meta.header, `Particular ${meta.columnIndex}`) : `Particular ${slotIdx + 1}`;
+        const period = meta?.periodCovered ? `<div style="font-size: 7px; font-weight: normal; color: #334155;">${meta.periodCovered}</div>` : '';
+        return `<th colspan="4" class="header-cell" style="font-size: 8.5px; padding: 2px 3px;">${isOverlay ? '' : title}${period}</th>`;
+      })
+      .join('');
+
+    const subHeaders = [0, 1, 2]
+      .map(() => `
+        <th class="header-cell" style="font-size: 7.5px; padding: 1px;">Yrs</th>
+        <th class="header-cell" style="font-size: 7.5px; padding: 1px;">%</th>
+        <th class="header-cell" style="font-size: 7.5px; padding: 1px;">Units</th>
+        <th class="header-cell" style="font-size: 7.5px; padding: 1px;">Fees</th>
+      `)
+      .join('');
+
+    const sectionsHtml = categories
+      .map((cat) => {
+        const catRows = sheet.rows.filter((r) => r.category === cat);
+        const rowsHtml = catRows
+          .map((r) => {
+            const slotsHtml = [0, 1, 2]
+              .map((slotIdx) => {
+                const detail = r.slots[slotIdx];
+                return `
+                  <td class="mp-cell" style="text-align: center;">${detail?.years || ''}</td>
+                  <td class="mp-cell" style="text-align: center;">${detail?.percent || ''}</td>
+                  <td class="mp-cell" style="text-align: center;">${detail?.units || ''}</td>
+                  <td class="mp-cell" style="text-align: right;">${detail ? fmtNum(detail.feeRate > 0 ? detail.feeRate : detail.amount) : ''}</td>
+                `;
+              })
+              .join('');
+
+            return `
+              <tr style="height: 19px;">
+                <td class="code-cell" style="font-size: 8px; padding: 1px 3px;">${isOverlay ? '' : r.code}</td>
+                <td class="desc-cell" style="font-size: 8px; padding: 1px 3px;">${isOverlay ? '' : r.description}</td>
+                ${slotsHtml}
+                <td class="amount-cell" style="font-size: 8.5px; padding: 1px 4px;">${fmtNum(r.calculatedAmount)}</td>
+              </tr>
+            `;
+          })
+          .join('');
+
+        return `
+          <tr class="banner-row">
+            <td colspan="15" class="banner-cell" style="font-size: 8.5px;">${isOverlay ? '' : cat}</td>
+          </tr>
+          ${rowsHtml}
+        `;
+      })
+      .join('');
+
+    const sheetTotalLabel = sheet.totalPages > 1 ? `SHEET ${sheet.pageNumber} SUB-TOTAL` : 'TOTAL';
+    const grandTotalRow = sheet.totalPages > 1 && sheet.pageNumber === sheet.totalPages
+      ? `
+        <tr style="height: 22px; background: #ffffff;">
+          <td colspan="14" class="total-label-cell" style="font-size: 9.5px;">${isOverlay ? '' : `GRAND TOTAL (ALL ${sheet.totalPages} SHEETS — SOA NO. ${soaNumber})`}</td>
+          <td class="total-amount-cell" style="font-size: 9.5px;">₱ ${fmtNum(sheet.overallGrandTotal)}</td>
         </tr>
-        ${rowsHtml}
-      `;
-    })
-    .join('');
+      `
+      : '';
+
+    return `
+      <table class="soa-table">
+        <thead>
+          <tr>
+            <th rowspan="2" class="header-cell" style="width: 62px; font-size: 8.5px;">${isOverlay ? '' : 'Code'}</th>
+            <th rowspan="2" class="header-cell" style="width: 148px; font-size: 8.5px;">${isOverlay ? '' : 'Description'}</th>
+            ${colHeaders}
+            <th rowspan="2" class="header-cell" style="width: 68px; font-size: 8.5px;">${isOverlay ? '' : 'SUB-TOTAL'}</th>
+          </tr>
+          <tr>
+            ${subHeaders}
+          </tr>
+        </thead>
+        <tbody>
+          ${sectionsHtml}
+          <tr style="height: 21px;">
+            <td colspan="14" class="total-label-cell" style="font-size: 9px;">${isOverlay ? '' : sheetTotalLabel}</td>
+            <td class="total-amount-cell" style="font-size: 9px;">₱ ${fmtNum(sheet.sheetTotal)}</td>
+          </tr>
+          ${grandTotalRow}
+        </tbody>
+      </table>
+    `;
+  };
 
   const tenantName = isOptionsObj ? optionsOrTenantName.tenantName : (typeof optionsOrTenantName === 'string' ? optionsOrTenantName : undefined);
   const officeName = safeString(app.office || app.assignedTo || tenantName, 'National Telecommunications Commission');
@@ -664,6 +988,17 @@ export function generateSoaPrintableHtml(
       font-style: italic;
     }
 
+    .mp-cell {
+      border: ${isOverlay ? '1px solid transparent' : '1px solid #000000'};
+      font-size: 8px;
+      padding: 1px 2px;
+      vertical-align: middle;
+      font-family: Arial, sans-serif;
+    }
+    .page-break-sheet {
+      page-break-after: always;
+      break-after: page;
+    }
     .footnote {
       text-align: center;
       font-size: 7px;
@@ -679,10 +1014,11 @@ export function generateSoaPrintableHtml(
     <button class="btn-print" onclick="window.print()">Print Statement of Account</button>
   </div>
 
-  <div class="page-container">
-    <div class="mode-indicator no-print">
-      ${isOverlay ? '⚡ Pre-Printed Accountable Form Overlay Mode (Background artwork & borders suppressed for physical stationery)' : '📄 Official Plain Paper Electronic Form (National Telecommunications Commission)'}
-    </div>
+  ${sheets.map((sheet, sheetIdx) => `
+  <div class="page-container${sheetIdx < sheets.length - 1 ? ' page-break-sheet' : ''}">
+    ${sheetIdx === 0 ? `<div class="mode-indicator no-print">
+      ${isOverlay ? '⚡ Pre-Printed Accountable Form Overlay Mode (Background artwork & borders suppressed for physical stationery)' : '📄 Official Plain Paper Electronic Form (National Telecommunications Commission)'}${sheets.length > 1 ? ` • ${sheets.length} Sheets (Same SOA No.: ${soaNumber})` : ''}
+    </div>` : ''}
 
     <!-- Official Header with Color Logos -->
     <table class="header-table">
@@ -734,7 +1070,7 @@ export function generateSoaPrintableHtml(
 
     <!-- Title & Series Subtitle -->
     <div class="title-banner">
-      <div class="doc-main-title">Statement of Account</div>
+      <div class="doc-main-title">Statement of Account${sheet.totalPages > 1 ? ` (Page ${sheet.pageNumber} of ${sheet.totalPages})` : ''}</div>
       <div class="doc-series-sub">(RC Code-Year of Issue-Mo. Of Issue-Series of the RC) • <strong style="${isForAssessmentOnly ? 'color: #7c3aed;' : 'color: #0284c7;'}">${isForAssessmentOnly ? 'PRE-ASSESSMENT ONLY' : 'OFFICIAL APPLICATION'}</strong></div>
     </div>
 
@@ -747,7 +1083,7 @@ export function generateSoaPrintableHtml(
         </td>
         <td style="width: 40%;">
           <span class="meta-label">Account No.: </span>
-          <span class="meta-val">${soaNumber}</span>
+          <span class="meta-val">${soaNumber}</span>${sheet.totalPages > 1 ? ` <strong style="font-size: 8.5px; color: #1e40af;">(Page ${sheet.pageNumber} of ${sheet.totalPages})</strong>` : ''}
         </td>
       </tr>
       <tr>
@@ -797,38 +1133,12 @@ export function generateSoaPrintableHtml(
     </div>
 
     <!-- Main Official Fee Assessment Matrix -->
-    <table class="soa-table">
-      <colgroup>
-        <col class="col-code" />
-        <col class="col-desc" />
-        <col class="col-amt" />
-      </colgroup>
-      <thead>
-        <tr>
-          <th class="header-cell">${isOverlay ? '' : 'Code'}</th>
-          <th class="header-cell">${isOverlay ? '' : 'Description'}</th>
-          <th class="header-cell" style="padding: 2px 2px;">
-            ${isOverlay ? '<div style="height: 12px;"></div>' : '<div class="report-title">CASHIER\'S REPORT</div>'}
-            <div class="month-label">
-              ${isOverlay ? '' : 'MONTH OF '}
-              <span class="month-val">${currentMonthYear}</span>
-            </div>
-          </th>
-        </tr>
-      </thead>
-      <tbody>
-        ${tableSectionsHtml}
-        <tr style="height: 24px;">
-          <td colspan="2" class="total-label-cell">${isOverlay ? '' : 'TOTAL'}</td>
-          <td class="total-amount-cell">₱ ${formattedTotal}</td>
-        </tr>
-      </tbody>
-    </table>
+    ${hasMultiParticularLayout ? renderMultiParticularTableHtml(sheet) : renderSingleColumnTableHtml()}
 
     <!-- Amount in Words -->
     <div class="words-box">
       <div><span class="meta-label">AMOUNT IN WORDS: </span><strong>${totalInWords}</strong></div>
-      <div><span class="meta-label">TOTAL: </span><strong>₱ ${formattedTotal}</strong></div>
+      <div><span class="meta-label">${sheet.totalPages > 1 && sheet.pageNumber < sheet.totalPages ? `SHEET ${sheet.pageNumber} SUB-TOTAL: ` : 'TOTAL: '}</span><strong>₱ ${(sheet.totalPages > 1 && sheet.pageNumber < sheet.totalPages ? sheet.sheetTotal : totalAmount).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></div>
     </div>
 
     <!-- Official SOA Remarks Box -->
@@ -903,7 +1213,7 @@ export function generateSoaPrintableHtml(
         </span>`;
       })() : ''}
     </div>
-  </div>
+  </div>`).join('\n')}
 </body>
 </html>
   `;
