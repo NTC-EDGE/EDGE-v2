@@ -633,8 +633,12 @@ export function MyApplications() {
 
                   {!isMobile && openDropdown === "TYPE" && (
                     <View style={styles.dropdownMenu}>
-                      {(["ALL", "SINGLE", "BULK", "ASSESSMENT"] as ModeFilterOption[]).map(
-                        (mode) => (
+                      <ScrollView
+                        style={styles.dropdownScroll}
+                        nestedScrollEnabled={true}
+                        showsVerticalScrollIndicator={true}
+                      >
+                        {MODE_FILTER_OPTIONS.map((mode) => (
                           <TouchableOpacity
                             key={mode}
                             onPress={() => {
@@ -667,8 +671,8 @@ export function MyApplications() {
                               <Icon name="check" size={14} color="#1D4ED8" />
                             )}
                           </TouchableOpacity>
-                        )
-                      )}
+                        ))}
+                      </ScrollView>
                     </View>
                   )}
                 </View>
@@ -699,46 +703,40 @@ export function MyApplications() {
 
                   {!isMobile && openDropdown === "STATUS" && (
                     <View style={[styles.dropdownMenu, styles.dropdownMenuRight]}>
-                      {(
-                        [
-                          ["ALL", "All Statuses"],
-                          ["PENDING", "Submitted"],
-                          ["FOR_EVALUATION", "For Evaluation"],
-                          ["READY_FOR_PAYMENT", "For Payment"],
-                          ["PAYMENT_SUBMITTED", "Verification in Progress"],
-                          ["FOR_APPROVAL", "For Issuance"],
-                          ["APPROVED", "Complete"],
-                          ["DECLINED", "Returned"],
-                          ["EXPIRING_SOON", "Expiring Soon"],
-                        ] as [StatusFilterOption, string][]
-                      ).map(([val, label]) => (
-                        <TouchableOpacity
-                          key={val}
-                          onPress={() => {
-                            setSelectedStatus(val);
-                            setCurrentPage(1);
-                            setOpenDropdown(null);
-                          }}
-                          style={[
-                            styles.dropdownOption,
-                            selectedStatus === val &&
-                              styles.dropdownOptionSelected,
-                          ]}
-                        >
-                          <Text
+                      <ScrollView
+                        style={styles.dropdownScroll}
+                        nestedScrollEnabled={true}
+                        showsVerticalScrollIndicator={true}
+                      >
+                        {STATUS_FILTER_OPTIONS.map(([val, label]) => (
+                          <TouchableOpacity
+                            key={val}
+                            onPress={() => {
+                              setSelectedStatus(val);
+                              setCurrentPage(1);
+                              setOpenDropdown(null);
+                            }}
                             style={[
-                              styles.dropdownOptionText,
+                              styles.dropdownOption,
                               selectedStatus === val &&
-                                styles.dropdownOptionTextSelected,
+                                styles.dropdownOptionSelected,
                             ]}
                           >
-                            {label}
-                          </Text>
-                          {selectedStatus === val && (
-                            <Icon name="check" size={14} color="#1D4ED8" />
-                          )}
-                        </TouchableOpacity>
-                      ))}
+                            <Text
+                              style={[
+                                styles.dropdownOptionText,
+                                selectedStatus === val &&
+                                  styles.dropdownOptionTextSelected,
+                              ]}
+                            >
+                              {label}
+                            </Text>
+                            {selectedStatus === val && (
+                              <Icon name="check" size={14} color="#1D4ED8" />
+                            )}
+                          </TouchableOpacity>
+                        ))}
+                      </ScrollView>
                     </View>
                   )}
                 </View>
@@ -767,38 +765,39 @@ export function MyApplications() {
 
                   {!isMobile && openDropdown === "SORT" && (
                     <View style={[styles.dropdownMenu, styles.dropdownMenuRight]}>
-                      {[
-                        { key: "NEWEST", label: "Newest First" },
-                        { key: "OLDEST", label: "Oldest First" },
-                      ].map((opt) => (
-                        <TouchableOpacity
-                          key={opt.key}
-                          onPress={() => {
-                            if (opt.key === "NEWEST" || opt.key === "OLDEST") {
+                      <ScrollView
+                        style={styles.dropdownScroll}
+                        nestedScrollEnabled={true}
+                        showsVerticalScrollIndicator={true}
+                      >
+                        {SORT_FILTER_OPTIONS.map((opt) => (
+                          <TouchableOpacity
+                            key={opt.key}
+                            onPress={() => {
                               setSortOrder(opt.key);
-                            }
-                            setOpenDropdown(null);
-                          }}
-                          style={[
-                            styles.dropdownOption,
-                            sortOrder === opt.key &&
-                              styles.dropdownOptionSelected,
-                          ]}
-                        >
-                          <Text
+                              setOpenDropdown(null);
+                            }}
                             style={[
-                              styles.dropdownOptionText,
+                              styles.dropdownOption,
                               sortOrder === opt.key &&
-                                styles.dropdownOptionTextSelected,
+                                styles.dropdownOptionSelected,
                             ]}
                           >
-                            {opt.label}
-                          </Text>
-                          {sortOrder === opt.key && (
-                            <Icon name="check" size={14} color="#1D4ED8" />
-                          )}
-                        </TouchableOpacity>
-                      ))}
+                            <Text
+                              style={[
+                                styles.dropdownOptionText,
+                                sortOrder === opt.key &&
+                                  styles.dropdownOptionTextSelected,
+                              ]}
+                            >
+                              {opt.label}
+                            </Text>
+                            {sortOrder === opt.key && (
+                              <Icon name="check" size={14} color="#1D4ED8" />
+                            )}
+                          </TouchableOpacity>
+                        ))}
+                      </ScrollView>
                     </View>
                   )}
                 </View>
@@ -967,7 +966,11 @@ export function MyApplications() {
                 <Icon name="x" size={18} color="#64748B" />
               </TouchableOpacity>
             </View>
-            <ScrollView style={{ maxHeight: 360 }}>
+            <ScrollView
+              style={styles.mobileFilterScroll}
+              nestedScrollEnabled={true}
+              showsVerticalScrollIndicator={true}
+            >
               {openDropdown === "TYPE" &&
                 MODE_FILTER_OPTIONS.map((mode) => (
                   <TouchableOpacity

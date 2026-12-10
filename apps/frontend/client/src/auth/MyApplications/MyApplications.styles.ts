@@ -392,6 +392,12 @@ export const styles = StyleSheet.create({
     left: undefined,
     right: 0,
   },
+  dropdownScroll: {
+    maxHeight: 220,
+  },
+  mobileFilterScroll: {
+    maxHeight: 260,
+  },
   mobileFilterModalCard: {
     backgroundColor: "#FFFFFF",
     borderRadius: 14,

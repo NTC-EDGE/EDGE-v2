@@ -70,12 +70,16 @@ export const headerStyles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#CBD5E1',
     paddingVertical: 6,
+    overflow: 'hidden',
     shadowColor: '#000',
     shadowOpacity: 0.2,
     shadowRadius: 16,
     shadowOffset: { width: 0, height: 6 },
     elevation: 50,
     zIndex: 1000,
+  },
+  dropdownScroll: {
+    maxHeight: 260,
   },
   dropdownSectionHeader: {
     paddingHorizontal: 14,

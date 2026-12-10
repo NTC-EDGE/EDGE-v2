@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from "react";
-import { View, Text, TouchableOpacity, Alert, Platform, ActivityIndicator, useWindowDimensions } from "react-native";
+import { View, Text, TouchableOpacity, Alert, Platform, ActivityIndicator, useWindowDimensions, ScrollView } from "react-native";
 import * as DocumentPicker from "expo-document-picker";
 import { Icon, COLORS, TYPOGRAPHY } from "@edge/ui";
 import { Select } from "../../../../shared/components/Select";
@@ -839,56 +839,114 @@ export function GeneralFilingModeStep({
           Select the station class or radio element for this application:
         </Text>
 
-        <View style={{ gap: 10 }}>
-          {classOptions.map((opt) => {
-            const isSelected = selectedClassId === opt.id || (isLifetime && opt.id === "class-a-lifetime");
-            return (
-              <TouchableOpacity
-                key={opt.id}
-                onPress={() => {
-                  setLocalSelectedClassId(opt.id);
-                  onSelectElement?.(opt.id, opt.title);
-                }}
-                activeOpacity={0.7}
-                style={{
-                  flexDirection: "row",
-                  alignItems: "flex-start",
-                  padding: 14,
-                  borderRadius: 10,
-                  borderWidth: isSelected ? 2 : 1,
-                  borderColor: isSelected ? "#0F2C59" : "#CBD5E1",
-                  backgroundColor: isSelected ? "#F0F9FF" : "#FFFFFF",
-                }}
-              >
-                <View
+        {classOptions.length > 5 ? (
+          <ScrollView
+            style={{ maxHeight: 280 }}
+            contentContainerStyle={{ gap: 10 }}
+            nestedScrollEnabled={true}
+            showsVerticalScrollIndicator={true}
+          >
+            {classOptions.map((opt) => {
+              const isSelected = selectedClassId === opt.id || (isLifetime && opt.id === "class-a-lifetime");
+              return (
+                <TouchableOpacity
+                  key={opt.id}
+                  onPress={() => {
+                    setLocalSelectedClassId(opt.id);
+                    onSelectElement?.(opt.id, opt.title);
+                  }}
+                  activeOpacity={0.7}
                   style={{
-                    width: 20,
-                    height: 20,
+                    flexDirection: "row",
+                    alignItems: "flex-start",
+                    padding: 14,
                     borderRadius: 10,
-                    borderWidth: 2,
-                    borderColor: isSelected ? "#0F2C59" : "#94A3B8",
-                    justifyContent: "center",
-                    alignItems: "center",
-                    marginRight: 12,
-                    marginTop: 2,
+                    borderWidth: isSelected ? 2 : 1,
+                    borderColor: isSelected ? "#0F2C59" : "#CBD5E1",
+                    backgroundColor: isSelected ? "#F0F9FF" : "#FFFFFF",
                   }}
                 >
-                  {isSelected && (
-                    <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: "#0F2C59" }} />
-                  )}
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 13, fontWeight: "700", color: isSelected ? "#0F2C59" : "#1E293B", marginBottom: 2 }}>
-                    {opt.title}
-                  </Text>
-                  <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, color: "#64748B", lineHeight: 16 }}>
-                    {opt.desc}
-                  </Text>
-                </View>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
+                  <View
+                    style={{
+                      width: 20,
+                      height: 20,
+                      borderRadius: 10,
+                      borderWidth: 2,
+                      borderColor: isSelected ? "#0F2C59" : "#94A3B8",
+                      justifyContent: "center",
+                      alignItems: "center",
+                      marginRight: 12,
+                      marginTop: 2,
+                    }}
+                  >
+                    {isSelected && (
+                      <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: "#0F2C59" }} />
+                    )}
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 13, fontWeight: "700", color: isSelected ? "#0F2C59" : "#1E293B", marginBottom: 2 }}>
+                      {opt.title}
+                    </Text>
+                    <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, color: "#64748B", lineHeight: 16 }}>
+                      {opt.desc}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+        ) : (
+          <View style={{ gap: 10 }}>
+            {classOptions.map((opt) => {
+              const isSelected = selectedClassId === opt.id || (isLifetime && opt.id === "class-a-lifetime");
+              return (
+                <TouchableOpacity
+                  key={opt.id}
+                  onPress={() => {
+                    setLocalSelectedClassId(opt.id);
+                    onSelectElement?.(opt.id, opt.title);
+                  }}
+                  activeOpacity={0.7}
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "flex-start",
+                    padding: 14,
+                    borderRadius: 10,
+                    borderWidth: isSelected ? 2 : 1,
+                    borderColor: isSelected ? "#0F2C59" : "#CBD5E1",
+                    backgroundColor: isSelected ? "#F0F9FF" : "#FFFFFF",
+                  }}
+                >
+                  <View
+                    style={{
+                      width: 20,
+                      height: 20,
+                      borderRadius: 10,
+                      borderWidth: 2,
+                      borderColor: isSelected ? "#0F2C59" : "#94A3B8",
+                      justifyContent: "center",
+                      alignItems: "center",
+                      marginRight: 12,
+                      marginTop: 2,
+                    }}
+                  >
+                    {isSelected && (
+                      <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: "#0F2C59" }} />
+                    )}
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 13, fontWeight: "700", color: isSelected ? "#0F2C59" : "#1E293B", marginBottom: 2 }}>
+                      {opt.title}
+                    </Text>
+                    <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, color: "#64748B", lineHeight: 16 }}>
+                      {opt.desc}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        )}
 
         {(errors?.["selectedElementId"] || errors?.["element"]) && (
           <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, color: "#EF4444", marginTop: 8 }}>

@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, TouchableOpacity, Platform, GestureResponderEvent } from 'react-native';
+import { View, Text, TouchableOpacity, ScrollView, Platform, GestureResponderEvent } from 'react-native';
 import { Icon } from '@edge/ui';
 import { ClientSoaOpDropdownMenuProps } from './clientSoaOpPreviewTypes';
 import { headerStyles } from './styles/clientSoaOpHeaderStyles';
@@ -35,6 +35,12 @@ export function ClientSoaOpDropdownMenu({
       <View style={headerStyles.dropdownSectionHeader}>
         <Text style={headerStyles.dropdownSectionTitle}>DOWNLOAD OFFICIAL PDF</Text>
       </View>
+
+      <ScrollView
+        style={headerStyles.dropdownScroll}
+        nestedScrollEnabled={true}
+        showsVerticalScrollIndicator={true}
+      >
 
       {hasForm && (
         <TouchableOpacity
@@ -175,6 +181,7 @@ export function ClientSoaOpDropdownMenu({
           </TouchableOpacity>
         </>
       )}
+      </ScrollView>
     </View>
   );
 }
