@@ -1705,6 +1705,7 @@ public class ApplicationFullRepository : IApplicationFullRepository
                     .Take(10)
                     .Select(h => new
                     {
+                        h.PerformedByUserId,
                         h.StaffName,
                         h.StaffRole,
                         h.Action,
@@ -1747,7 +1748,7 @@ public class ApplicationFullRepository : IApplicationFullRepository
             string serviceName = x.PrimaryApplicant?.ServiceName ?? "Application";
             string? element = x.PrimaryApplicant?.Element ?? x.TopElement;
 
-            string? accountingOfficer = x.RecentHistories
+            var accountingHistoryEntry = x.RecentHistories
                 .Where(h => !string.IsNullOrWhiteSpace(h.StaffName) &&
                             (h.StaffRole == null || (!h.StaffRole.Contains("Evaluator", StringComparison.OrdinalIgnoreCase) && !h.StaffRole.Contains("Engineer", StringComparison.OrdinalIgnoreCase))) &&
                             (h.Action == null || (!h.Action.Contains("Forwarded to Accountant", StringComparison.OrdinalIgnoreCase) && !h.Action.Contains("Forward to Accountant", StringComparison.OrdinalIgnoreCase) && !h.Action.Contains("Approved & Forwarded", StringComparison.OrdinalIgnoreCase) && !h.Action.Contains("Re-submitted to Accountant", StringComparison.OrdinalIgnoreCase) && !h.Action.Contains("Status updated to ForAccountant", StringComparison.OrdinalIgnoreCase) && !h.Action.Contains("Order of Payment initialized", StringComparison.OrdinalIgnoreCase) && !h.Action.Contains("Assessment approved by Evaluator", StringComparison.OrdinalIgnoreCase))) &&
@@ -1755,10 +1756,11 @@ public class ApplicationFullRepository : IApplicationFullRepository
                             ((h.StaffRole != null && h.StaffRole.Contains("Accountant", StringComparison.OrdinalIgnoreCase)) ||
                              (h.Action != null && (h.Action.Contains("Financial Review", StringComparison.OrdinalIgnoreCase) || h.Action.Contains("SOA Approved by Accountant", StringComparison.OrdinalIgnoreCase) || h.Action.Contains("Approved by Accountant", StringComparison.OrdinalIgnoreCase) || h.Action.Contains("Returned by Accountant", StringComparison.OrdinalIgnoreCase) || (h.Action.Contains("Take Application", StringComparison.OrdinalIgnoreCase) && string.Equals(h.ToStatus, nameof(ApplicationStatus.ForAccountant), StringComparison.OrdinalIgnoreCase)))) ||
                              (h.Remarks != null && (h.Remarks.Contains("Financial review", StringComparison.OrdinalIgnoreCase) || h.Remarks.Contains("Approved by Accountant", StringComparison.OrdinalIgnoreCase) || h.Remarks.Contains("Returned by Accountant", StringComparison.OrdinalIgnoreCase)))))
-                .Select(h => h.StaffName!.Trim())
                 .FirstOrDefault();
+            string? accountingOfficer = accountingHistoryEntry?.StaffName?.Trim();
+            Guid? accountingOfficerId = accountingHistoryEntry?.PerformedByUserId;
 
-            string? cashierOfficer = x.RecentHistories
+            var cashierHistoryEntry = x.RecentHistories
                 .Where(h => !string.IsNullOrWhiteSpace(h.StaffName) &&
                             (h.StaffRole == null || (!h.StaffRole.Contains("Accountant", StringComparison.OrdinalIgnoreCase) && !h.StaffRole.Contains("Evaluator", StringComparison.OrdinalIgnoreCase))) &&
                             (h.Action == null || (!h.Action.Contains("Forwarded to Cashier", StringComparison.OrdinalIgnoreCase) && !h.Action.Contains("Forward to Cashier", StringComparison.OrdinalIgnoreCase))) &&
@@ -1766,23 +1768,37 @@ public class ApplicationFullRepository : IApplicationFullRepository
                             ((h.StaffRole != null && h.StaffRole.Contains("Cashier", StringComparison.OrdinalIgnoreCase)) ||
                              (h.Action != null && (h.Action.Contains("Payment Verification", StringComparison.OrdinalIgnoreCase) || h.Action.Contains("Official Receipt", StringComparison.OrdinalIgnoreCase) || h.Action.Contains("OR Issued", StringComparison.OrdinalIgnoreCase) || (h.Action.Contains("Take Application", StringComparison.OrdinalIgnoreCase) && string.Equals(h.ToStatus, nameof(ApplicationStatus.PendingPayment), StringComparison.OrdinalIgnoreCase)))) ||
                              (h.Remarks != null && (h.Remarks.Contains("Payment verification", StringComparison.OrdinalIgnoreCase) || h.Remarks.Contains("Official receipt", StringComparison.OrdinalIgnoreCase)))))
-                .Select(h => h.StaffName!.Trim())
                 .FirstOrDefault();
+            string? cashierOfficer = cashierHistoryEntry?.StaffName?.Trim();
+            Guid? cashierOfficerId = cashierHistoryEntry?.PerformedByUserId;
 
-            string? issuingOfficer = x.RecentHistories
+            var issuingHistoryEntry = x.RecentHistories
                 .Where(h => !string.IsNullOrWhiteSpace(h.StaffName) &&
                             ((h.Action != null && (h.Action.Contains("Document Issuance", StringComparison.OrdinalIgnoreCase) || h.Action.Contains("Issuance Started", StringComparison.OrdinalIgnoreCase) || h.Action.Contains("Document & License", StringComparison.OrdinalIgnoreCase) || h.Action.Contains("License Issued", StringComparison.OrdinalIgnoreCase) || h.Action.Contains("Document Release", StringComparison.OrdinalIgnoreCase) || h.Action.Contains("issued by", StringComparison.OrdinalIgnoreCase) || (h.Action.Contains("Take Application", StringComparison.OrdinalIgnoreCase) && string.Equals(h.ToStatus, nameof(ApplicationStatus.ForIssuance), StringComparison.OrdinalIgnoreCase)))) ||
                              (h.Remarks != null && h.Remarks.Contains("Document release process", StringComparison.OrdinalIgnoreCase)) ||
                              string.Equals(h.ToStatus, nameof(ApplicationStatus.Completed), StringComparison.OrdinalIgnoreCase)))
-                .Select(h => h.StaffName!.Trim())
                 .FirstOrDefault();
+            string? issuingOfficer = issuingHistoryEntry?.StaffName?.Trim();
+            Guid? issuingOfficerId = issuingHistoryEntry?.PerformedByUserId;
 
             string? evaluatingOfficer = null;
+            Guid? evaluatingOfficerId = null;
             foreach (var h in x.RecentHistories)
             {
                 var act = h.Action ?? string.Empty;
                 var rem = h.Remarks ?? string.Empty;
                 var role = h.StaffRole ?? string.Empty;
+
+                bool isNonWorkflowUtility =
+                    act.Contains("Pinned", StringComparison.OrdinalIgnoreCase) ||
+                    act.Contains("Unpinned", StringComparison.OrdinalIgnoreCase) ||
+                    act.Contains("Archived", StringComparison.OrdinalIgnoreCase) ||
+                    act.Contains("Unarchived", StringComparison.OrdinalIgnoreCase) ||
+                    act.Equals("Application Record Edited", StringComparison.OrdinalIgnoreCase);
+                if (isNonWorkflowUtility)
+                {
+                    continue;
+                }
 
                 bool isRelease = act.Contains("Released", StringComparison.OrdinalIgnoreCase) ||
                                  act.Contains("Returned to Queue", StringComparison.OrdinalIgnoreCase) ||
@@ -1813,6 +1829,7 @@ public class ApplicationFullRepository : IApplicationFullRepository
                 if (isEvalTouch)
                 {
                     evaluatingOfficer = h.StaffName!.Trim();
+                    evaluatingOfficerId = h.PerformedByUserId;
                     break;
                 }
             }
@@ -1882,9 +1899,13 @@ public class ApplicationFullRepository : IApplicationFullRepository
                 OfficerInCharge = string.IsNullOrWhiteSpace(officerInCharge) ? null : officerInCharge.Trim(),
                 AssignedTo = string.IsNullOrWhiteSpace(assignedTo) ? null : assignedTo.Trim(),
                 EvaluatingOfficer = string.IsNullOrWhiteSpace(evaluatingOfficer) ? null : evaluatingOfficer.Trim(),
+                EvaluatingOfficerId = evaluatingOfficerId,
                 AccountingOfficer = string.IsNullOrWhiteSpace(accountingOfficer) ? null : accountingOfficer.Trim(),
+                AccountingOfficerId = accountingOfficerId,
                 CashierOfficer = string.IsNullOrWhiteSpace(cashierOfficer) ? null : cashierOfficer.Trim(),
+                CashierOfficerId = cashierOfficerId,
                 IssuingOfficer = string.IsNullOrWhiteSpace(issuingOfficer) ? null : issuingOfficer.Trim(),
+                IssuingOfficerId = issuingOfficerId,
                 EndorsedTo = string.IsNullOrWhiteSpace(assignedTo) ? null : assignedTo.Trim(),
                 SubmittedAt = x.SubmittedAt,
                 UpdatedAt = x.UpdatedAt,
@@ -2704,7 +2725,7 @@ public class ApplicationFullRepository : IApplicationFullRepository
     {
         var reversedHistories = item.Histories.OrderByDescending(h => h.Timestamp).ToList();
 
-        item.AccountingOfficer = reversedHistories
+        var accountingEntry = reversedHistories
             .Where(h => !string.IsNullOrWhiteSpace(h.StaffName) &&
                         (h.StaffRole == null || (!h.StaffRole.Contains("Evaluator", StringComparison.OrdinalIgnoreCase) && !h.StaffRole.Contains("Engineer", StringComparison.OrdinalIgnoreCase))) &&
                         (h.Action == null || (!h.Action.Contains("Forwarded to Accountant", StringComparison.OrdinalIgnoreCase) && !h.Action.Contains("Forward to Accountant", StringComparison.OrdinalIgnoreCase) && !h.Action.Contains("Approved & Forwarded", StringComparison.OrdinalIgnoreCase) && !h.Action.Contains("Re-submitted to Accountant", StringComparison.OrdinalIgnoreCase) && !h.Action.Contains("Status updated to ForAccountant", StringComparison.OrdinalIgnoreCase) && !h.Action.Contains("Order of Payment initialized", StringComparison.OrdinalIgnoreCase) && !h.Action.Contains("Assessment approved by Evaluator", StringComparison.OrdinalIgnoreCase))) &&
@@ -2712,10 +2733,11 @@ public class ApplicationFullRepository : IApplicationFullRepository
                         ((h.StaffRole != null && h.StaffRole.Contains("Accountant", StringComparison.OrdinalIgnoreCase)) ||
                          (h.Action != null && (h.Action.Contains("Financial Review", StringComparison.OrdinalIgnoreCase) || h.Action.Contains("SOA Approved by Accountant", StringComparison.OrdinalIgnoreCase) || h.Action.Contains("Approved by Accountant", StringComparison.OrdinalIgnoreCase) || h.Action.Contains("Returned by Accountant", StringComparison.OrdinalIgnoreCase) || (h.Action.Contains("Take Application", StringComparison.OrdinalIgnoreCase) && string.Equals(h.ToStatus, nameof(ApplicationStatus.ForAccountant), StringComparison.OrdinalIgnoreCase)))) ||
                          (h.Remarks != null && (h.Remarks.Contains("Financial review", StringComparison.OrdinalIgnoreCase) || h.Remarks.Contains("Approved by Accountant", StringComparison.OrdinalIgnoreCase) || h.Remarks.Contains("Returned by Accountant", StringComparison.OrdinalIgnoreCase)))))
-            .Select(h => h.StaffName.Trim())
             .FirstOrDefault();
+        item.AccountingOfficer = accountingEntry?.StaffName.Trim();
+        item.AccountingOfficerId = accountingEntry?.PerformedByUserId;
 
-        item.CashierOfficer = reversedHistories
+        var cashierEntry = reversedHistories
             .Where(h => !string.IsNullOrWhiteSpace(h.StaffName) &&
                         (h.StaffRole == null || (!h.StaffRole.Contains("Accountant", StringComparison.OrdinalIgnoreCase) && !h.StaffRole.Contains("Evaluator", StringComparison.OrdinalIgnoreCase))) &&
                         (h.Action == null || (!h.Action.Contains("Forwarded to Cashier", StringComparison.OrdinalIgnoreCase) && !h.Action.Contains("Forward to Cashier", StringComparison.OrdinalIgnoreCase))) &&
@@ -2723,23 +2745,37 @@ public class ApplicationFullRepository : IApplicationFullRepository
                         ((h.StaffRole != null && h.StaffRole.Contains("Cashier", StringComparison.OrdinalIgnoreCase)) ||
                          (h.Action != null && (h.Action.Contains("Payment Verification", StringComparison.OrdinalIgnoreCase) || h.Action.Contains("Official Receipt", StringComparison.OrdinalIgnoreCase) || h.Action.Contains("OR Issued", StringComparison.OrdinalIgnoreCase) || (h.Action.Contains("Take Application", StringComparison.OrdinalIgnoreCase) && string.Equals(h.ToStatus, nameof(ApplicationStatus.PendingPayment), StringComparison.OrdinalIgnoreCase)))) ||
                          (h.Remarks != null && (h.Remarks.Contains("Payment verification", StringComparison.OrdinalIgnoreCase) || h.Remarks.Contains("Official receipt", StringComparison.OrdinalIgnoreCase)))))
-            .Select(h => h.StaffName.Trim())
             .FirstOrDefault();
+        item.CashierOfficer = cashierEntry?.StaffName.Trim();
+        item.CashierOfficerId = cashierEntry?.PerformedByUserId;
 
-        item.IssuingOfficer = reversedHistories
+        var issuingEntry = reversedHistories
             .Where(h => !string.IsNullOrWhiteSpace(h.StaffName) &&
                         ((h.Action != null && (h.Action.Contains("Document Issuance", StringComparison.OrdinalIgnoreCase) || h.Action.Contains("Issuance Started", StringComparison.OrdinalIgnoreCase) || h.Action.Contains("Document & License", StringComparison.OrdinalIgnoreCase) || h.Action.Contains("License Issued", StringComparison.OrdinalIgnoreCase) || h.Action.Contains("Document Release", StringComparison.OrdinalIgnoreCase) || h.Action.Contains("issued by", StringComparison.OrdinalIgnoreCase) || (h.Action.Contains("Take Application", StringComparison.OrdinalIgnoreCase) && string.Equals(h.ToStatus, nameof(ApplicationStatus.ForIssuance), StringComparison.OrdinalIgnoreCase)))) ||
                          (h.Remarks != null && h.Remarks.Contains("Document release process", StringComparison.OrdinalIgnoreCase)) ||
                          string.Equals(h.ToStatus, nameof(ApplicationStatus.Completed), StringComparison.OrdinalIgnoreCase)))
-            .Select(h => h.StaffName.Trim())
             .FirstOrDefault();
+        item.IssuingOfficer = issuingEntry?.StaffName.Trim();
+        item.IssuingOfficerId = issuingEntry?.PerformedByUserId;
 
         string? resolvedEval = null;
+        Guid? resolvedEvalId = null;
         foreach (var h in reversedHistories)
         {
             var act = h.Action ?? string.Empty;
             var rem = h.Remarks ?? string.Empty;
             var role = h.StaffRole ?? string.Empty;
+
+            bool isNonWorkflowUtility =
+                act.Contains("Pinned", StringComparison.OrdinalIgnoreCase) ||
+                act.Contains("Unpinned", StringComparison.OrdinalIgnoreCase) ||
+                act.Contains("Archived", StringComparison.OrdinalIgnoreCase) ||
+                act.Contains("Unarchived", StringComparison.OrdinalIgnoreCase) ||
+                act.Equals("Application Record Edited", StringComparison.OrdinalIgnoreCase);
+            if (isNonWorkflowUtility)
+            {
+                continue;
+            }
 
             bool isRelease = act.Contains("Released", StringComparison.OrdinalIgnoreCase) ||
                              act.Contains("Returned to Queue", StringComparison.OrdinalIgnoreCase) ||
@@ -2768,10 +2804,12 @@ public class ApplicationFullRepository : IApplicationFullRepository
             if (isEvalTouch)
             {
                 resolvedEval = h.StaffName.Trim();
+                resolvedEvalId = h.PerformedByUserId;
                 break;
             }
         }
         item.EvaluatingOfficer = resolvedEval;
+        item.EvaluatingOfficerId = resolvedEvalId;
 
         item.AssignedOfficerName = Enum.TryParse<ApplicationStatus>(item.Status, true, out var currentStatus)
             ? currentStatus switch

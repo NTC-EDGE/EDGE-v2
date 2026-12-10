@@ -13,5 +13,10 @@ public record VerifyStaffSessionDto(
     bool IsAuthorized,
     List<string> AssignedRoles,
     List<string> EffectivePermissions,
-    bool IsSuperAdmin = false
+    bool IsSuperAdmin = false,
+    string? FullName = null,
+    string? FirstName = null,
+    string? MiddleName = null,
+    string? LastName = null,
+    string? Suffix = null
 );

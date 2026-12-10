@@ -19,9 +19,13 @@ import {
   WorkflowCapabilities,
   parseEndorsementState,
   resolveEvaluatingOfficer,
+  resolveEvaluatingOfficerId,
   resolveAccountingOfficer,
+  resolveAccountingOfficerId,
   resolveCashierOfficer,
+  resolveCashierOfficerId,
   resolveIssuingOfficer,
+  resolveIssuingOfficerId,
   resolveAssignedTo,
   hasExplicitAccountantClaim,
   hasExplicitCashierClaim,
@@ -40,10 +44,10 @@ export {
   isCashierRole,
   isEvaluatorOrSupervisorRole,
   deriveQueueTab,
-  WorkflowCapabilities,
   hasExplicitAccountantClaim,
   hasExplicitCashierClaim,
 };
+export type { WorkflowCapabilities };
 
 const GENERIC_NAMES = new Set([
   'applicant details',
@@ -865,6 +869,15 @@ export function mapApplicationDtoToUI(
 
   const evaluatingOfficer = isEvalReleased ? undefined : rawEvaluatingOfficer;
 
+  const rawEvaluatingOfficerId =
+    ('evaluatingOfficerId' in dto &&
+     typeof dto.evaluatingOfficerId === 'string' &&
+     dto.evaluatingOfficerId.trim().length > 0)
+      ? dto.evaluatingOfficerId.trim()
+      : resolveEvaluatingOfficerId(dto, reversedHistories, endorsementState);
+
+  const evaluatingOfficerId = isEvalReleased ? undefined : rawEvaluatingOfficerId;
+
   const rawAccountingOfficer =
     ('accountingOfficer' in dto && typeof dto.accountingOfficer === 'string' && dto.accountingOfficer.trim().length > 0)
       ? dto.accountingOfficer.trim()
@@ -880,6 +893,13 @@ export function mapApplicationDtoToUI(
           ? undefined
           : rawAccountingOfficer);
 
+  const rawAccountingOfficerId =
+    ('accountingOfficerId' in dto && typeof dto.accountingOfficerId === 'string' && dto.accountingOfficerId.trim().length > 0)
+      ? dto.accountingOfficerId.trim()
+      : resolveAccountingOfficerId(reversedHistories);
+
+  const accountingOfficerId = accountingOfficer !== undefined ? rawAccountingOfficerId : undefined;
+
   const rawCashierOfficer =
     ('cashierOfficer' in dto && typeof dto.cashierOfficer === 'string' && dto.cashierOfficer.trim().length > 0)
       ? dto.cashierOfficer.trim()
@@ -890,10 +910,22 @@ export function mapApplicationDtoToUI(
       ? undefined
       : rawCashierOfficer;
 
+  const rawCashierOfficerId =
+    ('cashierOfficerId' in dto && typeof dto.cashierOfficerId === 'string' && dto.cashierOfficerId.trim().length > 0)
+      ? dto.cashierOfficerId.trim()
+      : resolveCashierOfficerId(reversedHistories);
+
+  const cashierOfficerId = cashierOfficer !== undefined ? rawCashierOfficerId : undefined;
+
   const issuingOfficer =
     ('issuingOfficer' in dto && typeof dto.issuingOfficer === 'string' && dto.issuingOfficer.trim().length > 0)
       ? dto.issuingOfficer.trim()
       : resolveIssuingOfficer(reversedHistories);
+
+  const issuingOfficerId =
+    ('issuingOfficerId' in dto && typeof dto.issuingOfficerId === 'string' && dto.issuingOfficerId.trim().length > 0)
+      ? dto.issuingOfficerId.trim()
+      : resolveIssuingOfficerId(reversedHistories);
 
   const assignedTo = resolveAssignedTo(
     feStatus,
@@ -1104,10 +1136,14 @@ export function mapApplicationDtoToUI(
     lastModifiedAt: dto.lastModifiedAt,
     dateLabel: formatDateLabel(dto.updatedAt || dto.lastModifiedAt || dto.createdAt),
     assignedTo,
-    evaluatingOfficer: evaluatingOfficer || dto.evaluatingOfficer,
+    evaluatingOfficer: isEvalReleased ? undefined : (evaluatingOfficer || dto.evaluatingOfficer),
+    evaluatingOfficerId,
     accountingOfficer,
+    accountingOfficerId,
     cashierOfficer,
+    cashierOfficerId,
     issuingOfficer: issuingOfficer || dto.issuingOfficer,
+    issuingOfficerId,
     soaId: activeSoa?.id,
     statementOfAccountId: activeSoa?.id,
     soaNumber: activeSoa?.soaNumber ?? ('soaNumber' in dto && typeof dto.soaNumber === 'string' ? dto.soaNumber : undefined),
@@ -1285,9 +1321,13 @@ export function mapActivityDtoToUI(
     dateLabel: formatDateLabel(dto.submittedAt),
     assignedTo: dto.assignedTo || dto.officerInCharge || '',
     evaluatingOfficer: dto.evaluatingOfficer && dto.evaluatingOfficer.trim().length > 0 ? dto.evaluatingOfficer.trim() : undefined,
+    evaluatingOfficerId: dto.evaluatingOfficerId && dto.evaluatingOfficerId.trim().length > 0 ? dto.evaluatingOfficerId.trim() : undefined,
     accountingOfficer: dto.accountingOfficer && dto.accountingOfficer.trim().length > 0 ? dto.accountingOfficer.trim() : undefined,
+    accountingOfficerId: dto.accountingOfficerId && dto.accountingOfficerId.trim().length > 0 ? dto.accountingOfficerId.trim() : undefined,
     cashierOfficer: dto.cashierOfficer && dto.cashierOfficer.trim().length > 0 ? dto.cashierOfficer.trim() : undefined,
+    cashierOfficerId: dto.cashierOfficerId && dto.cashierOfficerId.trim().length > 0 ? dto.cashierOfficerId.trim() : undefined,
     issuingOfficer: dto.issuingOfficer && dto.issuingOfficer.trim().length > 0 ? dto.issuingOfficer.trim() : undefined,
+    issuingOfficerId: dto.issuingOfficerId && dto.issuingOfficerId.trim().length > 0 ? dto.issuingOfficerId.trim() : undefined,
     endorsedTo: dto.endorsedTo && dto.endorsedTo.trim().length > 0 ? dto.endorsedTo.trim() : undefined,
     applicationType,
     isBeingViewed: false,

@@ -59,9 +59,13 @@ public class ApplicationSummaryDto
     public string? OpStatus { get; set; }
 
     public string? EvaluatingOfficer { get; set; }
+    public Guid? EvaluatingOfficerId { get; set; }
     public string? AccountingOfficer { get; set; }
+    public Guid? AccountingOfficerId { get; set; }
     public string? CashierOfficer { get; set; }
+    public Guid? CashierOfficerId { get; set; }
     public string? IssuingOfficer { get; set; }
+    public Guid? IssuingOfficerId { get; set; }
     public string? AssignedOfficerName { get; set; }
     public string? AssignedOfficerRole { get; set; }
     public List<ApplicationHistoryDto> Histories { get; set; } = new();

@@ -119,14 +119,15 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
             : (app.OrdersOfPayment?.Where(o => o.Status == Domain.Enums.OpStatus.Paid || !string.IsNullOrWhiteSpace(o.OfficialReceiptNumber)).Sum(o => o.AmountReceived > 0 ? o.AmountReceived : o.AmountDue));
 
         var allHistories = (app.Histories ?? Enumerable.Empty<Domain.Entities.ApplicationHistory>())
-            .Select(h => new { h.StaffName, h.StaffRole, h.Action, Remarks = (string?)h.Remarks, ToStatus = (Domain.Enums.ApplicationStatus?)h.ToStatus, h.Timestamp })
+            .Select(h => new { h.PerformedByUserId, h.StaffName, h.StaffRole, h.Action, Remarks = (string?)h.Remarks, ToStatus = (Domain.Enums.ApplicationStatus?)h.ToStatus, h.Timestamp })
             .Concat((app.StatementsOfAccount ?? Enumerable.Empty<Domain.Entities.StatementOfAccount>())
                 .SelectMany(s => s.Histories ?? Enumerable.Empty<Domain.Entities.SoaHistory>())
-                .Select(sh => new { sh.StaffName, sh.StaffRole, sh.Action, Remarks = (string?)sh.Remarks, ToStatus = (Domain.Enums.ApplicationStatus?)null, sh.Timestamp }))
+                .Select(sh => new { sh.PerformedByUserId, sh.StaffName, sh.StaffRole, sh.Action, Remarks = (string?)sh.Remarks, ToStatus = (Domain.Enums.ApplicationStatus?)null, sh.Timestamp }))
             .OrderByDescending(h => h.Timestamp)
             .ToList();
 
         string? resolvedEvaluatorName = null;
+        Guid? resolvedEvaluatorId = null;
         foreach (var h in allHistories)
         {
             var act = h.Action ?? string.Empty;
@@ -137,7 +138,8 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
                 act.Contains("Pinned", StringComparison.OrdinalIgnoreCase) ||
                 act.Contains("Unpinned", StringComparison.OrdinalIgnoreCase) ||
                 act.Contains("Archived", StringComparison.OrdinalIgnoreCase) ||
-                act.Contains("Unarchived", StringComparison.OrdinalIgnoreCase);
+                act.Contains("Unarchived", StringComparison.OrdinalIgnoreCase) ||
+                act.Equals("Application Record Edited", StringComparison.OrdinalIgnoreCase);
             if (isNonWorkflowUtility)
             {
                 continue;
@@ -171,6 +173,7 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
             if (isEvaluatorHistory)
             {
                 resolvedEvaluatorName = h.StaffName;
+                resolvedEvaluatorId = h.PerformedByUserId;
                 break;
             }
         }
@@ -192,6 +195,7 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
              (h.Remarks != null && (h.Remarks.Contains("Financial review", StringComparison.OrdinalIgnoreCase) || h.Remarks.Contains("Approved by Accountant", StringComparison.OrdinalIgnoreCase) || h.Remarks.Contains("Returned by Accountant", StringComparison.OrdinalIgnoreCase)))));
 
         var resolvedAccountingOfficer = accountantHistory?.StaffName;
+        var resolvedAccountingOfficerId = accountantHistory?.PerformedByUserId;
 
         var cashierHistory = allHistories.FirstOrDefault(h =>
             !string.IsNullOrWhiteSpace(h.StaffName) &&
@@ -202,6 +206,7 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
              (h.Remarks != null && (h.Remarks.Contains("Payment verification", StringComparison.OrdinalIgnoreCase) || h.Remarks.Contains("Official receipt", StringComparison.OrdinalIgnoreCase)))));
 
         var resolvedCashierOfficer = cashierHistory?.StaffName;
+        var resolvedCashierOfficerId = cashierHistory?.PerformedByUserId;
 
         var issuingHistory = allHistories.FirstOrDefault(h =>
             h.ToStatus == Domain.Enums.ApplicationStatus.Completed ||
@@ -211,11 +216,12 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
                 h.Action.Contains("License issued", StringComparison.OrdinalIgnoreCase) ||
                 h.Action.Contains("issued by", StringComparison.OrdinalIgnoreCase))));
 
-        var resolvedIssuingOfficer = (app.IssuedDocumentDetails ?? Enumerable.Empty<Domain.Entities.IssuedDocumentDetail>())
+        var latestIssuedDoc = (app.IssuedDocumentDetails ?? Enumerable.Empty<Domain.Entities.IssuedDocumentDetail>())
             .OrderByDescending(d => d.IssueDate)
-            .Select(d => d.IssuedByStaffName)
-            .FirstOrDefault(name => !string.IsNullOrWhiteSpace(name))
-            ?? issuingHistory?.StaffName;
+            .FirstOrDefault(d => !string.IsNullOrWhiteSpace(d.IssuedByStaffName) || d.IssuedByUserId.HasValue);
+
+        var resolvedIssuingOfficer = latestIssuedDoc?.IssuedByStaffName ?? issuingHistory?.StaffName;
+        var resolvedIssuingOfficerId = latestIssuedDoc?.IssuedByUserId ?? issuingHistory?.PerformedByUserId;
 
         var dto = new ApplicationDto
         {
@@ -237,9 +243,13 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
             SubmissionMode = app.SubmissionMode.ToString(),
             DataEntryMethod = app.DataEntryMethod?.ToString(),
             EvaluatingOfficer = resolvedEvaluatorName,
+            EvaluatingOfficerId = resolvedEvaluatorId,
             AccountingOfficer = resolvedAccountingOfficer,
+            AccountingOfficerId = resolvedAccountingOfficerId,
             CashierOfficer = resolvedCashierOfficer,
+            CashierOfficerId = resolvedCashierOfficerId,
             IssuingOfficer = resolvedIssuingOfficer,
+            IssuingOfficerId = resolvedIssuingOfficerId,
             Remarks = app.Remarks,
             UserId = app.UserId,
             IsGuest = app.IsGuest,
@@ -626,6 +636,7 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
                 Action = h.Action,
                 FromStatus = h.FromStatus?.ToString(),
                 ToStatus = h.ToStatus.ToString(),
+                PerformedByUserId = h.PerformedByUserId,
                 StaffName = h.StaffName,
                 StaffRole = h.StaffRole,
                 Remarks = h.Remarks,

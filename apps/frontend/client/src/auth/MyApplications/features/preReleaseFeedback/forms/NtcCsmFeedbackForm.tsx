@@ -29,9 +29,11 @@ interface NtcCsmFeedbackFormProps {
   serviceName?: string;
   referenceNumber?: string;
   submitLabel?: string;
+  skipLabel?: string;
   isSubmitting: boolean;
   submitError: string | null;
   onSubmit: () => void;
+  onSkip?: () => void;
   onCancel?: () => void;
 }
 
@@ -65,9 +67,11 @@ export function NtcCsmFeedbackForm({
   serviceName,
   referenceNumber,
   submitLabel = 'Submit Feedback & Unlock Document',
+  skipLabel = 'Skip',
   isSubmitting,
   submitError,
   onSubmit,
+  onSkip,
   onCancel,
 }: NtcCsmFeedbackFormProps) {
   const { width } = useWindowDimensions();
@@ -440,16 +444,25 @@ export function NtcCsmFeedbackForm({
 
       {/* Footer Actions */}
       <View style={[styles.actionsRow, { flexDirection: isCompact ? 'column-reverse' : 'row' }]}>
-        {onCancel !== undefined && (
+        {onSkip !== undefined ? (
+          <TouchableOpacity
+            onPress={onSkip}
+            disabled={isSubmitting}
+            activeOpacity={0.8}
+            style={styles.cancelBtn}
+          >
+            <Text style={styles.cancelBtnText}>{skipLabel}</Text>
+          </TouchableOpacity>
+        ) : onCancel !== undefined ? (
           <TouchableOpacity
             onPress={onCancel}
             disabled={isSubmitting}
             activeOpacity={0.8}
             style={styles.cancelBtn}
           >
-            <Text style={styles.cancelBtnText}>Close for Now</Text>
+            <Text style={styles.cancelBtnText}>Close</Text>
           </TouchableOpacity>
-        )}
+        ) : null}
         <TouchableOpacity
           onPress={onSubmit}
           disabled={isSubmitting}

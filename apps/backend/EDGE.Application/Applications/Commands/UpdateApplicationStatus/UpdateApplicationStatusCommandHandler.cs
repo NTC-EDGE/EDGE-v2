@@ -220,6 +220,24 @@ public class UpdateApplicationStatusCommandHandler : IRequestHandler<UpdateAppli
                 {
                     actingUserId = resolvedStaffContext.UserId.Value;
                 }
+
+                if (!actingUserId.HasValue)
+                {
+                    var resolvedUser = await _userRepository.ResolveCurrentUserAsync(_currentUserService, cancellationToken);
+                    if (resolvedUser != null &&
+                        await _applicationRepository.UserExistsAsync(resolvedUser.Id, cancellationToken))
+                    {
+                        actingUserId = resolvedUser.Id;
+                        if (string.IsNullOrWhiteSpace(resolvedStaffContext?.StaffName))
+                        {
+                            var fullName = resolvedUser.GetFullName();
+                            resolvedStaffContext = new StaffUserContext(
+                                resolvedUser.Id,
+                                !string.IsNullOrWhiteSpace(fullName) ? fullName : resolvedUser.Email,
+                                resolvedStaffContext?.StaffRole ?? defaultRoleFallback);
+                        }
+                    }
+                }
             }
 
             var staffName = !string.IsNullOrWhiteSpace(request.StaffName)

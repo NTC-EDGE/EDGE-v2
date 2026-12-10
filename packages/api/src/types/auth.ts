@@ -15,6 +15,11 @@ export interface VerifyStaffSessionDto {
   assignedRoles: string[];
   effectivePermissions: string[];
   isSuperAdmin?: boolean;
+  fullName?: string | null;
+  firstName?: string | null;
+  middleName?: string | null;
+  lastName?: string | null;
+  suffix?: string | null;
 }
 
 export interface TenantRegionMembershipDto {

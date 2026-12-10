@@ -76,6 +76,7 @@ export interface AuditTrailEntry {
   id: string;
   action: string;
   staff: string;
+  performedByUserId?: string;
   role?: string;
   remarks?: string;
   fromStatus?: string;
@@ -259,9 +260,13 @@ export interface ApplicationData {
   dateLabel: string;
   assignedTo: string;
   evaluatingOfficer?: string;
+  evaluatingOfficerId?: string;
   accountingOfficer?: string;
+  accountingOfficerId?: string;
   cashierOfficer?: string;
+  cashierOfficerId?: string;
   issuingOfficer?: string;
+  issuingOfficerId?: string;
   soaId?: string;
   statementOfAccountId?: string;
   soaNumber?: string;

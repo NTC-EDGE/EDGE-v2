@@ -310,6 +310,7 @@ public class VerifyStaffSessionCommandHandler : IRequestHandler<VerifyStaffSessi
             effectivePermissions.AddRange(Permissions.AllKeys);
         }
 
+        var resolvedFullName = user?.GetFullName();
         var dto = new VerifyStaffSessionDto(
             UserId: user?.Id ?? (!string.IsNullOrEmpty(rawUserId) && Guid.TryParse(rawUserId, out var uid) ? uid : Guid.NewGuid()),
             Email: user?.Email ?? "staff@ntc.gov.ph",
@@ -320,7 +321,12 @@ public class VerifyStaffSessionCommandHandler : IRequestHandler<VerifyStaffSessi
             IsAuthorized: true,
             AssignedRoles: assignedRoleNames,
             EffectivePermissions: effectivePermissions.Distinct().ToList(),
-            IsSuperAdmin: isSuperAdmin
+            IsSuperAdmin: isSuperAdmin,
+            FullName: string.IsNullOrWhiteSpace(resolvedFullName) ? null : resolvedFullName,
+            FirstName: string.IsNullOrWhiteSpace(user?.FirstName) ? null : user.FirstName.Trim(),
+            MiddleName: string.IsNullOrWhiteSpace(user?.MiddleName) ? null : user.MiddleName.Trim(),
+            LastName: string.IsNullOrWhiteSpace(user?.LastName) ? null : user.LastName.Trim(),
+            Suffix: string.IsNullOrWhiteSpace(user?.Suffix) ? null : user.Suffix.Trim()
         );
 
         return ApiResponse<VerifyStaffSessionDto>.Success(dto, "Staff tenant membership verified successfully.");

@@ -85,7 +85,10 @@ export function ApplicationDetailsPage({
   const [uploadingDocId, setUploadingDocId] = useState<string | null>(null);
   const [isEditReturnedModalOpen, setIsEditReturnedModalOpen] = useState(false);
   const [isFeedbackModalOpen, setIsFeedbackModalOpen] = useState(false);
-  const [pendingIssuedUnlock, setPendingIssuedUnlock] = useState<{ applicantId?: string } | null>(null);
+  const [pendingIssuedUnlock, setPendingIssuedUnlock] = useState<{
+    applicantId?: string;
+    downloadDoc?: ApplicationDocument;
+  } | null>(null);
 
   useEffect(() => {
     setAppState(initialApp);
@@ -157,14 +160,20 @@ export function ApplicationDetailsPage({
 
   const {
     feedbackStatus,
+    requireFeedbackBeforeRelease,
     hasSubmittedFeedback,
     isFeedbackPending,
+    isFeedbackOptionalAvailable,
+    hasSkippedOptionalFeedback,
+    markOptionalFeedbackSkipped,
     markCompletedOptimistically,
     refreshFeedbackStatus,
   } = useApplicationFeedbackGate({
     applicationId: app.id,
     isEligibleStage: isFeedbackEligibleStage,
   });
+
+  const shouldPromptOptionalFeedback = isFeedbackOptionalAvailable && !hasSkippedOptionalFeedback;
 
   const previewMeta = useMemo(() => getPreviewApplicationMetadata(app), [app]);
 
@@ -176,7 +185,7 @@ export function ApplicationDetailsPage({
       );
       return;
     }
-    if (tab === 'issued' && isFeedbackPending) {
+    if (tab === 'issued' && (isFeedbackPending || shouldPromptOptionalFeedback)) {
       setPendingIssuedUnlock({ applicantId });
       setIsFeedbackModalOpen(true);
       return;
@@ -196,8 +205,8 @@ export function ApplicationDetailsPage({
   };
 
   const handleGuardedDownloadDoc = (doc: ApplicationDocument) => {
-    if (isIssuedDocumentRecord(doc) && isFeedbackPending) {
-      setPendingIssuedUnlock({ applicantId: doc.applicantId });
+    if (isIssuedDocumentRecord(doc) && (isFeedbackPending || shouldPromptOptionalFeedback)) {
+      setPendingIssuedUnlock({ applicantId: doc.applicantId, downloadDoc: doc });
       setIsFeedbackModalOpen(true);
       return;
     }
@@ -773,11 +782,16 @@ export function ApplicationDetailsPage({
             onRequestReassessment={() => setIsReassessmentModalOpen(true)}
             onOpenOfficialApplication={(targetId) => openApplicationDetail(targetId)}
             isFeedbackPending={isFeedbackPending}
+            isFeedbackOptionalAvailable={isFeedbackOptionalAvailable}
+            hasSkippedOptionalFeedback={hasSkippedOptionalFeedback}
             hasSubmittedFeedback={hasSubmittedFeedback}
             feedbackRating={feedbackStatus?.rating ?? null}
             onOpenFeedbackModal={() => {
               setPendingIssuedUnlock(null);
               setIsFeedbackModalOpen(true);
+            }}
+            onSkipOptionalFeedback={() => {
+              markOptionalFeedbackSkipped();
             }}
           />
 
@@ -900,14 +914,31 @@ export function ApplicationDetailsPage({
               : 'Citizen'
           }
           defaultRegionOfResidence={app.region || ''}
+          isRequired={requireFeedbackBeforeRelease}
           unlockActionLabel={
             pendingIssuedUnlock !== null
-              ? 'Submit Feedback & Unlock Accountable Form'
-              : 'Submit NTC CSM Feedback'
+              ? requireFeedbackBeforeRelease
+                ? 'Submit Feedback & Unlock Document'
+                : 'Submit Feedback & View Document'
+              : 'Submit Feedback'
           }
+          skipActionLabel={pendingIssuedUnlock !== null ? 'Skip & View Document' : 'Skip'}
           onClose={() => {
             setIsFeedbackModalOpen(false);
             setPendingIssuedUnlock(null);
+          }}
+          onSkip={() => {
+            markOptionalFeedbackSkipped();
+            setIsFeedbackModalOpen(false);
+            const pendingTarget = pendingIssuedUnlock;
+            setPendingIssuedUnlock(null);
+            if (pendingTarget?.downloadDoc !== undefined && onDownloadDoc !== undefined) {
+              onDownloadDoc(pendingTarget.downloadDoc);
+            } else if (pendingTarget !== null) {
+              setSoaOpInitialTab('issued');
+              setSoaOpInitialApplicantId(pendingTarget.applicantId);
+              setSoaOpModalVisible(true);
+            }
           }}
           onSubmitted={(submitted) => {
             markCompletedOptimistically(submitted.id, submitted.rating);
@@ -915,11 +946,15 @@ export function ApplicationDetailsPage({
             toast.success(
               'NTC CSM Feedback Submitted',
               pendingIssuedUnlock !== null
-                ? 'Thank you! Your official accountable form is now unlocked.'
-                : 'Thank you for your feedback! Your accountable form will unlock automatically once released.'
+                ? 'Thank you! Your official document is now ready.'
+                : 'Thank you for your feedback!'
             );
             void refreshFeedbackStatus();
-            if (pendingIssuedUnlock !== null) {
+            if (pendingIssuedUnlock?.downloadDoc !== undefined && onDownloadDoc !== undefined) {
+              const docToDownload = pendingIssuedUnlock.downloadDoc;
+              setPendingIssuedUnlock(null);
+              onDownloadDoc(docToDownload);
+            } else if (pendingIssuedUnlock !== null) {
               const targetApplicantId = pendingIssuedUnlock.applicantId;
               setPendingIssuedUnlock(null);
               setSoaOpInitialTab('issued');

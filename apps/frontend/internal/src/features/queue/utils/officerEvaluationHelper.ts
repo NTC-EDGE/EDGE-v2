@@ -9,16 +9,84 @@ export interface AuthUserLike {
   id?: string | null;
   email?: string | null;
   name?: string | null;
+  dbFullName?: string | null;
   username?: string | null;
   firstName?: string | null;
+  middleName?: string | null;
   lastName?: string | null;
+  suffix?: string | null;
 }
 
 export interface ClerkUserLike {
   id?: string | null;
   primaryEmailAddress?: { emailAddress?: string | null } | null;
   fullName?: string | null;
+  firstName?: string | null;
+  lastName?: string | null;
   username?: string | null;
+}
+
+const GUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const NAME_TITLE_PREFIXES = new Set(["engr", "engr.", "atty", "atty.", "dr", "dr.", "mr", "mr.", "ms", "ms.", "mrs", "mrs.", "dir", "dir."]);
+const NAME_SUFFIX_TOKENS = new Set(["jr", "jr.", "sr", "sr.", "ii", "iii", "iv", "v", "phd", "pece", "ece"]);
+
+function normalizeNameTokens(value: string): string[] {
+  const rawTokens = value
+    .toLowerCase()
+    .replace(/,/g, " ")
+    .split(/\s+/)
+    .map((tok) => tok.trim())
+    .filter((tok) => tok.length > 0);
+
+  let start = 0;
+  while (start < rawTokens.length && NAME_TITLE_PREFIXES.has(rawTokens[start] ?? "")) {
+    start += 1;
+  }
+
+  let end = rawTokens.length;
+  while (end > start && NAME_SUFFIX_TOKENS.has(rawTokens[end - 1] ?? "")) {
+    end -= 1;
+  }
+
+  return rawTokens
+    .slice(start, end)
+    .map((tok) => tok.replace(/\.+$/g, ""))
+    .filter((tok) => tok.length > 0);
+}
+
+function matchesMultiWordNameTokens(target: string, ident: string): boolean {
+  if (target.includes("@") || ident.includes("@")) return false;
+  const targetTokens = normalizeNameTokens(target);
+  const identTokens = normalizeNameTokens(ident);
+  if (targetTokens.length < 2 || identTokens.length < 2) return false;
+
+  const targetFirst = targetTokens[0];
+  const targetLast = targetTokens[targetTokens.length - 1];
+  const identFirst = identTokens[0];
+  const identLast = identTokens[identTokens.length - 1];
+
+  if (targetFirst !== identFirst || targetLast !== identLast) {
+    return false;
+  }
+
+  const shorter = targetTokens.length <= identTokens.length ? targetTokens : identTokens;
+  const longer = targetTokens.length <= identTokens.length ? identTokens : targetTokens;
+
+  let longIdx = 0;
+  for (const token of shorter) {
+    let found = false;
+    while (longIdx < longer.length) {
+      const candidate = longer[longIdx] ?? "";
+      longIdx += 1;
+      if (candidate === token || (token.length === 1 && candidate.startsWith(token)) || (candidate.length === 1 && token.startsWith(candidate))) {
+        found = true;
+        break;
+      }
+    }
+    if (!found) return false;
+  }
+
+  return true;
 }
 
 export function resolveUserIdentifiers(
@@ -27,22 +95,59 @@ export function resolveUserIdentifiers(
   currentUserName?: string
 ): string[] {
   const ids = new Set<string>();
-  if (user?.id) ids.add(user.id.toLowerCase().trim());
-  if (clerkUser?.id) ids.add(clerkUser.id.toLowerCase().trim());
-  if (user?.email) ids.add(user.email.toLowerCase().trim());
-  if (clerkUser?.primaryEmailAddress?.emailAddress) {
-    ids.add(clerkUser.primaryEmailAddress.emailAddress.toLowerCase().trim());
+  const addId = (val?: string | null) => {
+    if (typeof val === "string") {
+      const normalized = val.toLowerCase().trim();
+      if (normalized.length > 0) {
+        ids.add(normalized);
+      }
+    }
+  };
+
+  addId(user?.id);
+  addId(clerkUser?.id);
+  addId(user?.email);
+  addId(clerkUser?.primaryEmailAddress?.emailAddress);
+  addId(user?.name);
+  addId(user?.dbFullName);
+  addId(clerkUser?.fullName);
+  addId(user?.username);
+  addId(clerkUser?.username);
+
+  const fullNameCombined = [user?.firstName, user?.lastName].filter(Boolean).join(" ").trim();
+  const clerkFirstLast = [clerkUser?.firstName, clerkUser?.lastName].filter(Boolean).join(" ").trim();
+  const hasCombinedFullName = fullNameCombined.length > 0 || clerkFirstLast.length > 0;
+
+  const addNamePartIfSafe = (part?: string | null) => {
+    if (typeof part !== "string") return;
+    const trimmed = part.trim();
+    if (trimmed.length === 0) return;
+    // Avoid adding a multi-word surname/part alone (e.g. "Dela Cruz") when full name is present,
+    // which would otherwise collide with other staff sharing the same compound surname.
+    if (hasCombinedFullName && trimmed.includes(" ")) return;
+    addId(trimmed);
+  };
+
+  addNamePartIfSafe(user?.firstName);
+  addNamePartIfSafe(user?.lastName);
+  addNamePartIfSafe(clerkUser?.firstName);
+  addNamePartIfSafe(clerkUser?.lastName);
+  addId(currentUserName);
+
+  addId(fullNameCombined);
+  addId(clerkFirstLast);
+
+  const fullWithMiddle = [user?.firstName, user?.middleName, user?.lastName, user?.suffix].filter(Boolean).join(" ").trim();
+  addId(fullWithMiddle);
+
+  const trimmedMiddle = typeof user?.middleName === "string" ? user.middleName.trim() : "";
+  if (trimmedMiddle.length > 0) {
+    const middleInitial = `${trimmedMiddle[0]}.`;
+    const withMiddleInitial = [user?.firstName, middleInitial, user?.lastName, user?.suffix].filter(Boolean).join(" ").trim();
+    addId(withMiddleInitial);
   }
-  if (user?.name) ids.add(user.name.toLowerCase().trim());
-  if (clerkUser?.fullName) ids.add(clerkUser.fullName.toLowerCase().trim());
-  if (user?.username) ids.add(user.username.toLowerCase().trim());
-  if (clerkUser?.username) ids.add(clerkUser.username.toLowerCase().trim());
-  if (user?.firstName) ids.add(user.firstName.toLowerCase().trim());
-  if (user?.lastName) ids.add(user.lastName.toLowerCase().trim());
-  if (currentUserName) ids.add(currentUserName.toLowerCase().trim());
-  const fullNameCombined = [user?.firstName, user?.lastName].filter(Boolean).join(" ").toLowerCase().trim();
-  if (fullNameCombined) ids.add(fullNameCombined);
-  return Array.from(ids).filter((s) => s.length > 0);
+
+  return Array.from(ids);
 }
 
 export function matchesUserIdentifier(target?: string | null, identifiers: string[] = []): boolean {
@@ -60,8 +165,29 @@ export function matchesUserIdentifier(target?: string | null, identifiers: strin
     if (identIsMultiWordOrEmail && targetIsMultiWordOrEmail && (t.includes(ident) || ident.includes(t))) {
       return true;
     }
+    if (matchesMultiWordNameTokens(t, ident)) {
+      return true;
+    }
   }
   return false;
+}
+
+function matchesOfficerIdentity(
+  officerId: string | undefined | null,
+  officerName: string | undefined | null,
+  identifiers: string[]
+): boolean {
+  const normalizedOfficerId = typeof officerId === "string" ? officerId.trim().toLowerCase() : "";
+  if (normalizedOfficerId.length > 0) {
+    if (identifiers.includes(normalizedOfficerId)) {
+      return true;
+    }
+    const currentUserHasGuid = identifiers.some((ident) => GUID_PATTERN.test(ident));
+    if (GUID_PATTERN.test(normalizedOfficerId) && currentUserHasGuid) {
+      return false;
+    }
+  }
+  return matchesUserIdentifier(officerName, identifiers);
 }
 
 export function isGenericOfficer(name?: string | null, office?: string | null): boolean {
@@ -126,8 +252,15 @@ export function computeOfficerEvaluationState(params: {
 
   const isEvaluatedByMe = (isEvaluating || isReturned) && Boolean(
     isEndorsedToMe ||
-    (evaluatingOfficer && !isGenericOfficer(evaluatingOfficer, application.office) && matchesUserIdentifier(evaluatingOfficer, identifiers)) ||
-    (!isGenericOfficer(application.assignedTo, application.office) && matchesUserIdentifier(application.assignedTo, identifiers))
+    (evaluatingOfficer &&
+      !isGenericOfficer(evaluatingOfficer, application.office) &&
+      matchesOfficerIdentity(application.evaluatingOfficerId, evaluatingOfficer, identifiers)) ||
+    (!evaluatingOfficer &&
+      typeof application.evaluatingOfficerId === "string" &&
+      application.evaluatingOfficerId.trim().length > 0 &&
+      matchesOfficerIdentity(application.evaluatingOfficerId, undefined, identifiers)) ||
+    (!isGenericOfficer(application.assignedTo, application.office) &&
+      matchesOfficerIdentity(application.evaluatingOfficerId, application.assignedTo, identifiers))
   );
 
   const isEvaluatedByOther = (isEvaluating || isReturned) && !isEndorsedToMe && Boolean(
@@ -146,7 +279,7 @@ export function computeOfficerEvaluationState(params: {
     isStageUnclaimed = true;
   } else if (statusLower === "evaluating" || statusLower === "returned") {
     currentStageOfficer = evaluatingOfficer || (!isGenericOfficer(application.assignedTo, application.office) ? application.assignedTo : undefined);
-    if (isEvaluatedByMe || matchesUserIdentifier(currentStageOfficer, identifiers)) {
+    if (isEvaluatedByMe || matchesOfficerIdentity(application.evaluatingOfficerId, currentStageOfficer, identifiers)) {
       isStageClaimedByMe = true;
     } else if (!currentStageOfficer || isGenericOfficer(currentStageOfficer, application.office)) {
       isStageUnclaimed = true;
@@ -163,7 +296,8 @@ export function computeOfficerEvaluationState(params: {
       application.accountingOfficer.trim().toLowerCase() === application.evaluatingOfficer.trim().toLowerCase()
     );
     currentStageOfficer = isAccountingByEvaluator ? undefined : application.accountingOfficer;
-    if (matchesUserIdentifier(currentStageOfficer, identifiers)) {
+    const currentStageOfficerId = isAccountingByEvaluator ? undefined : application.accountingOfficerId;
+    if (matchesOfficerIdentity(currentStageOfficerId, currentStageOfficer, identifiers)) {
       isStageClaimedByMe = true;
     } else if (!currentStageOfficer || isGenericOfficer(currentStageOfficer, application.office)) {
       isStageUnclaimed = true;
@@ -180,11 +314,12 @@ export function computeOfficerEvaluationState(params: {
       application.cashierOfficer.trim().toLowerCase() === application.accountingOfficer.trim().toLowerCase()
     );
     currentStageOfficer = isCashierByAccountant ? undefined : application.cashierOfficer;
+    const currentStageOfficerId = isCashierByAccountant ? undefined : application.cashierOfficerId;
     if (isEndorsedToMe) {
       isStageClaimedByMe = true;
     } else if (isEndorsedAwayFromMe) {
       isStageClaimedByOther = true;
-    } else if (matchesUserIdentifier(currentStageOfficer, identifiers)) {
+    } else if (matchesOfficerIdentity(currentStageOfficerId, currentStageOfficer, identifiers)) {
       isStageClaimedByMe = true;
     } else if (!currentStageOfficer || isGenericOfficer(currentStageOfficer, application.office)) {
       isStageUnclaimed = true;
@@ -193,7 +328,7 @@ export function computeOfficerEvaluationState(params: {
     }
   } else if (statusLower === "forissuance") {
     currentStageOfficer = application.issuingOfficer;
-    if (matchesUserIdentifier(currentStageOfficer, identifiers)) {
+    if (matchesOfficerIdentity(application.issuingOfficerId, currentStageOfficer, identifiers)) {
       isStageClaimedByMe = true;
     } else if (!currentStageOfficer || isGenericOfficer(currentStageOfficer, application.office)) {
       isStageUnclaimed = true;

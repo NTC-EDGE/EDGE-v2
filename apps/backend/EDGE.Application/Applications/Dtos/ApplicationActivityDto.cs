@@ -27,9 +27,13 @@ public class ApplicationActivityDto
     public string? OfficerInCharge { get; set; }
     public string? AssignedTo { get; set; }
     public string? EvaluatingOfficer { get; set; }
+    public Guid? EvaluatingOfficerId { get; set; }
     public string? AccountingOfficer { get; set; }
+    public Guid? AccountingOfficerId { get; set; }
     public string? CashierOfficer { get; set; }
+    public Guid? CashierOfficerId { get; set; }
     public string? IssuingOfficer { get; set; }
+    public Guid? IssuingOfficerId { get; set; }
     public string? EndorsedTo { get; set; }
     public DateTime SubmittedAt { get; set; }
     public DateTime CreatedAt => SubmittedAt;

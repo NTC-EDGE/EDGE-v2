@@ -31,9 +31,12 @@ interface ClientBillingNoticeCardProps {
   onRequestReassessment?: () => void;
   onOpenOfficialApplication?: (appId: string) => void;
   isFeedbackPending?: boolean;
+  isFeedbackOptionalAvailable?: boolean;
+  hasSkippedOptionalFeedback?: boolean;
   hasSubmittedFeedback?: boolean;
   feedbackRating?: number | null;
   onOpenFeedbackModal?: () => void;
+  onSkipOptionalFeedback?: () => void;
 }
 
 export function ClientBillingNoticeCard({
@@ -48,9 +51,12 @@ export function ClientBillingNoticeCard({
   onRequestReassessment,
   onOpenOfficialApplication,
   isFeedbackPending = false,
+  isFeedbackOptionalAvailable = false,
+  hasSkippedOptionalFeedback = false,
   hasSubmittedFeedback = false,
   feedbackRating = null,
   onOpenFeedbackModal,
+  onSkipOptionalFeedback,
 }: ClientBillingNoticeCardProps) {
   const { width } = useWindowDimensions();
   const isMobile = width < 640;
@@ -158,7 +164,7 @@ export function ClientBillingNoticeCard({
   }
 
   const renderFeedbackNoticeBanner = () => {
-    if (!hasOr && !hasIssuedDoc) return null;
+    if (!hasOr && !hasIssuedDoc && !isFeedbackPending && !isFeedbackOptionalAvailable && !hasSubmittedFeedback) return null;
 
     if (hasSubmittedFeedback) {
       return (
@@ -281,6 +287,173 @@ export function ClientBillingNoticeCard({
               Complete NTC Feedback
             </Text>
           </TouchableOpacity>
+        </View>
+      );
+    }
+
+    if (isFeedbackOptionalAvailable && onOpenFeedbackModal !== undefined) {
+      if (hasSkippedOptionalFeedback) {
+        return (
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+              backgroundColor: '#F8FAFC',
+              borderWidth: 1,
+              borderColor: '#E2E8F0',
+              borderRadius: 10,
+              paddingHorizontal: 12,
+              paddingVertical: 9,
+              marginBottom: 12,
+            }}
+          >
+            <Text
+              style={{
+                flex: 1,
+                fontFamily: TYPOGRAPHY.fonts.primary,
+                fontSize: 12,
+                color: '#475569',
+              }}
+            >
+              CSM feedback skipped (optional).
+            </Text>
+            <TouchableOpacity onPress={onOpenFeedbackModal} activeOpacity={0.8}>
+              <Text
+                style={{
+                  fontFamily: TYPOGRAPHY.fonts.primary,
+                  fontSize: 12,
+                  fontWeight: '700',
+                  color: '#1D4ED8',
+                }}
+              >
+                Give Feedback
+              </Text>
+            </TouchableOpacity>
+          </View>
+        );
+      }
+
+      return (
+        <View
+          style={{
+            flexDirection: isDesktop ? 'row' : 'column',
+            alignItems: isDesktop ? 'center' : 'flex-start',
+            justifyContent: 'space-between',
+            gap: 12,
+            backgroundColor: '#EFF6FF',
+            borderWidth: 1,
+            borderColor: '#BFDBFE',
+            borderLeftWidth: 4,
+            borderLeftColor: '#2563EB',
+            borderRadius: 10,
+            padding: 14,
+            marginBottom: 12,
+          }}
+        >
+          <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10, flex: 1 }}>
+            <View
+              style={{
+                width: 34,
+                height: 34,
+                borderRadius: 8,
+                backgroundColor: '#DBEAFE',
+                alignItems: 'center',
+                justifyContent: 'center',
+                marginTop: 2,
+              }}
+            >
+              <Icon name="clipboard" size={17} color="#1D4ED8" />
+            </View>
+            <View style={{ flex: 1, gap: 3 }}>
+              <Text
+                style={{
+                  fontFamily: TYPOGRAPHY.fonts.primary,
+                  fontSize: 13.5,
+                  fontWeight: '700',
+                  color: '#1E3A8A',
+                }}
+              >
+                Share feedback (Optional)
+              </Text>
+              <Text
+                style={{
+                  fontFamily: TYPOGRAPHY.fonts.primary,
+                  fontSize: 12,
+                  lineHeight: 17,
+                  color: '#1E40AF',
+                }}
+              >
+                Rate your NTC service experience, or skip to continue.
+              </Text>
+            </View>
+          </View>
+
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 8,
+              alignSelf: isDesktop ? 'center' : 'stretch',
+            }}
+          >
+            {onSkipOptionalFeedback !== undefined && (
+              <TouchableOpacity
+                onPress={onSkipOptionalFeedback}
+                activeOpacity={0.8}
+                style={{
+                  paddingHorizontal: 14,
+                  paddingVertical: 10,
+                  borderRadius: 8,
+                  borderWidth: 1,
+                  borderColor: '#CBD5E1',
+                  backgroundColor: '#FFFFFF',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flex: isDesktop ? 0 : 1,
+                }}
+              >
+                <Text
+                  style={{
+                    fontFamily: TYPOGRAPHY.fonts.primary,
+                    fontSize: 12.5,
+                    fontWeight: '600',
+                    color: '#475569',
+                  }}
+                >
+                  Skip
+                </Text>
+              </TouchableOpacity>
+            )}
+            <TouchableOpacity
+              onPress={onOpenFeedbackModal}
+              activeOpacity={0.85}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 6,
+                backgroundColor: '#0F2C59',
+                paddingHorizontal: 14,
+                paddingVertical: 10,
+                borderRadius: 8,
+                justifyContent: 'center',
+                flex: isDesktop ? 0 : 1,
+              }}
+            >
+              <Icon name="edit-3" size={14} color="#FFFFFF" />
+              <Text
+                style={{
+                  fontFamily: TYPOGRAPHY.fonts.primary,
+                  fontSize: 12.5,
+                  fontWeight: '700',
+                  color: '#FFFFFF',
+                }}
+              >
+                Give Feedback
+              </Text>
+            </TouchableOpacity>
+          </View>
         </View>
       );
     }

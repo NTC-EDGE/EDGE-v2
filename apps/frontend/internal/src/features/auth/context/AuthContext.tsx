@@ -90,10 +90,13 @@ async function removeStoredRegionCode(): Promise<void> {
 export interface UserProfile {
   id?: string;
   name: string;
+  dbFullName?: string;
   email: string;
   username?: string;
   firstName?: string;
+  middleName?: string;
   lastName?: string;
+  suffix?: string;
   avatarUrl?: string;
   region?: string;
   tenantId?: string;
@@ -176,6 +179,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     roles?: string[];
     permissions?: string[];
     isSuperAdmin?: boolean;
+    fullName?: string;
+    firstName?: string;
+    middleName?: string;
+    lastName?: string;
+    suffix?: string;
   }>({});
 
   // Clerk custom flow hooks (Clerk Expo SDK v3)
@@ -350,6 +358,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             roles: verifiedClaims.assignedRoles,
             permissions: verifiedClaims.effectivePermissions,
             isSuperAdmin: verifiedClaims.isSuperAdmin === true,
+            fullName: verifiedClaims.fullName ?? undefined,
+            firstName: verifiedClaims.firstName ?? undefined,
+            middleName: verifiedClaims.middleName ?? undefined,
+            lastName: verifiedClaims.lastName ?? undefined,
+            suffix: verifiedClaims.suffix ?? undefined,
           });
         } catch (err: unknown) {
           if (isHttpStatusError(err, 401) || isHttpStatusError(err, 403)) {
@@ -551,6 +564,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             roles: verifiedClaims.assignedRoles,
             permissions: verifiedClaims.effectivePermissions,
             isSuperAdmin: verifiedClaims.isSuperAdmin === true,
+            fullName: verifiedClaims.fullName ?? undefined,
+            firstName: verifiedClaims.firstName ?? undefined,
+            middleName: verifiedClaims.middleName ?? undefined,
+            lastName: verifiedClaims.lastName ?? undefined,
+            suffix: verifiedClaims.suffix ?? undefined,
           });
           await setStoredRegionCode(confirmedRegionCode);
           setSelectedRegionState(confirmedRegionCode);
@@ -787,6 +805,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         roles: verifiedClaims.assignedRoles,
         permissions: verifiedClaims.effectivePermissions,
         isSuperAdmin: verifiedClaims.isSuperAdmin === true,
+        fullName: verifiedClaims.fullName ?? undefined,
+        firstName: verifiedClaims.firstName ?? undefined,
+        middleName: verifiedClaims.middleName ?? undefined,
+        lastName: verifiedClaims.lastName ?? undefined,
+        suffix: verifiedClaims.suffix ?? undefined,
       });
 
       await setStoredRegionCode(selectedRegionCode);
@@ -882,9 +905,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const cu = clerkUser.user;
     const primaryEmail = cu.primaryEmailAddress?.emailAddress ?? cu.emailAddresses[0]?.emailAddress ?? "";
     const combinedFirstLast = [cu.firstName, cu.lastName].filter(Boolean).join(" ").trim();
-    const resolvedDisplayName =
+    const backendFullName =
+      typeof backendStaffClaims.fullName === "string" && backendStaffClaims.fullName.trim().length > 0
+        ? backendStaffClaims.fullName.trim()
+        : [backendStaffClaims.firstName, backendStaffClaims.middleName, backendStaffClaims.lastName, backendStaffClaims.suffix]
+            .filter((part): part is string => typeof part === "string" && part.trim().length > 0)
+            .join(" ")
+            .trim();
+    const clerkDisplayName =
       (typeof cu.fullName === "string" && cu.fullName.trim().length > 0 ? cu.fullName.trim() : "") ||
-      combinedFirstLast ||
+      combinedFirstLast;
+    const resolvedDisplayName =
+      backendFullName ||
+      clerkDisplayName ||
       (typeof cu.username === "string" && cu.username.trim().length > 0 ? cu.username.trim() : "") ||
       primaryEmail ||
       "User";
@@ -892,10 +925,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     user = {
       id: backendStaffClaims.userId ?? cu.id,
       name: resolvedDisplayName,
+      dbFullName: backendFullName.length > 0 ? backendFullName : undefined,
       email: primaryEmail,
       username: cu.username ?? undefined,
-      firstName: cu.firstName ?? undefined,
-      lastName: cu.lastName ?? undefined,
+      firstName: backendStaffClaims.firstName ?? cu.firstName ?? undefined,
+      middleName: backendStaffClaims.middleName ?? undefined,
+      lastName: backendStaffClaims.lastName ?? cu.lastName ?? undefined,
+      suffix: backendStaffClaims.suffix ?? undefined,
       avatarUrl: cu.imageUrl ?? undefined,
       region: selectedRegionState,
       tenantId: backendStaffClaims.tenantId,

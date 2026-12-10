@@ -58,9 +58,13 @@ public class ApplicationDto
     public decimal? AmountPaid { get; set; }
     public DateTime? PaidAt { get; set; }
     public string? EvaluatingOfficer { get; set; }
+    public Guid? EvaluatingOfficerId { get; set; }
     public string? AccountingOfficer { get; set; }
+    public Guid? AccountingOfficerId { get; set; }
     public string? CashierOfficer { get; set; }
+    public Guid? CashierOfficerId { get; set; }
     public string? IssuingOfficer { get; set; }
+    public Guid? IssuingOfficerId { get; set; }
 
     public FilingUserDto? FilingUser { get; set; }
 

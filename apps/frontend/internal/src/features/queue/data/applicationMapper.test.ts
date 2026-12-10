@@ -796,6 +796,57 @@ describe('applicationMapper', () => {
       expect(otherCashierState.isStageClaimedByOther).toBe(false);
       expect(otherCashierState.isStageClaimedByMe).toBe(false);
     });
+
+    it('ignores non-workflow Application Record Edited history entries and preserves original evaluator and evaluatingOfficerId', () => {
+      const evalGuid = '11111111-1111-1111-1111-111111111111';
+      const otherGuid = '99999999-9999-9999-9999-999999999999';
+      const dto: ApplicationDto = {
+        id: 'app-edit-after-take',
+        tenantId: 'tenant-1',
+        submissionMode: 'Single',
+        isGuest: false,
+        referenceNumber: 'REF-2026-EDIT1',
+        applicationNumber: 'APP-2026-EDIT1',
+        status: 'Evaluating',
+        office: 'NTC Regional Office',
+        createdAt: '2026-03-30T10:00:00.000Z',
+        lastModifiedAt: '2026-03-30T10:05:00.000Z',
+        intent: 'Regular',
+        services: [],
+        applicants: [],
+        histories: [
+          {
+            id: 'h1',
+            action: 'Evaluating',
+            performedByUserId: evalGuid,
+            staffName: 'Juan Dela Cruz',
+            staffRole: 'Evaluator',
+            remarks: 'Evaluation started by Juan Dela Cruz.',
+            timestamp: '2026-03-30T10:01:00.000Z',
+            fromStatus: 'Submitted',
+            toStatus: 'Evaluating',
+          },
+          {
+            id: 'h2',
+            action: 'Application Record Edited',
+            performedByUserId: otherGuid,
+            staffName: 'Juan Santos Dela Cruz Jr.',
+            staffRole: 'Staff',
+            remarks: 'Application details updated by Juan Santos Dela Cruz Jr..',
+            timestamp: '2026-03-30T10:01:05.000Z',
+            fromStatus: 'Evaluating',
+            toStatus: 'Evaluating',
+          },
+        ],
+        statementsOfAccount: [],
+        ordersOfPayment: [],
+        correctionAuditTrails: [],
+      };
+
+      const ui = mapApplicationDtoToUI(dto, 'Evaluator');
+      expect(ui.evaluatingOfficer).toBe('Juan Dela Cruz');
+      expect(ui.evaluatingOfficerId).toBe(evalGuid);
+    });
   });
 
   describe('mapActivityDtoToUI', () => {

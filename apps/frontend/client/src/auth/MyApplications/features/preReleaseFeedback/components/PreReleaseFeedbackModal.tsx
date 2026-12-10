@@ -24,8 +24,11 @@ export interface PreReleaseFeedbackModalProps {
   senderEmail?: string;
   defaultClientType?: NtcCsmClientType;
   defaultRegionOfResidence?: string;
+  isRequired?: boolean;
   unlockActionLabel?: string;
+  skipActionLabel?: string;
   onClose: () => void;
+  onSkip?: () => void;
   onSubmitted: (feedback: FeedbackDto) => void;
 }
 
@@ -40,8 +43,11 @@ export function PreReleaseFeedbackModal({
   senderEmail,
   defaultClientType = 'Citizen',
   defaultRegionOfResidence = '',
+  isRequired = true,
   unlockActionLabel,
+  skipActionLabel,
   onClose,
+  onSkip,
   onSubmitted,
 }: PreReleaseFeedbackModalProps) {
   const { height } = useWindowDimensions();
@@ -75,7 +81,9 @@ export function PreReleaseFeedbackModal({
               <View style={styles.headerTexts}>
                 <Text style={styles.headerTitle}>NTC Client Satisfaction Feedback</Text>
                 <Text style={styles.headerSubtitle}>
-                  Required before releasing your official accountable form
+                  {isRequired
+                    ? 'Required before releasing your issued document'
+                    : 'Optional — share your feedback or skip to continue'}
                 </Text>
               </View>
             </View>
@@ -100,9 +108,11 @@ export function PreReleaseFeedbackModal({
               serviceName={serviceName}
               referenceNumber={referenceNumber}
               submitLabel={unlockActionLabel}
+              skipLabel={skipActionLabel}
               isSubmitting={isSubmitting}
               submitError={submitError}
               onSubmit={handleSubmit}
+              onSkip={!isRequired ? onSkip : undefined}
               onCancel={onClose}
             />
           </ScrollView>

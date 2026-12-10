@@ -120,8 +120,8 @@ export function ApplicationReviewScreenContent({
   );
 
   const currentUserIdentifiers = useMemo(
-    () => resolveUserIdentifiers(user, clerkUser),
-    [user, clerkUser]
+    () => resolveUserIdentifiers(user, clerkUser, officerName),
+    [user, clerkUser, officerName]
   );
 
   const matchesCurrentUser = useCallback(
@@ -625,11 +625,6 @@ export function ApplicationReviewScreenContent({
       toast.error(isReturning ? 'Failed to resume review.' : 'Failed to start review.');
       return;
     }
-    await updateApplication(app.id, {
-      assignedTo: officerName,
-      evaluatingOfficer: officerName,
-      office: app.office || undefined,
-    });
     toast.success(
       isComplaintOrRequest
         ? (isReturning ? 'Review resumed. Application under legal review.' : 'Review started. Application under legal review.')
@@ -680,12 +675,6 @@ export function ApplicationReviewScreenContent({
       toast.error(errMsg);
       return;
     }
-    await updateApplication(app.id, {
-      assignedTo: officerName,
-      ...(isForAccountant ? { accountingOfficer: officerName } : {}),
-      ...(isPendingPayment ? { cashierOfficer: officerName } : {}),
-      ...(isForIssuance ? { issuingOfficer: officerName } : {}),
-    });
     toast.success(`Application authority claimed by ${officerName}. Actions unlocked.`);
     await mutateApplications(app.id);
     await refetch();
