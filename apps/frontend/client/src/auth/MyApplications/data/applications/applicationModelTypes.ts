@@ -21,6 +21,8 @@ interface SharedApplicationFields {
   element: ExamineeType | string;
   status: ApplicationStatus;
   submittedAt: string;
+  updatedAt?: string;
+  lastModifiedAt?: string;
   soa?: SoaData;
   op?: OpData;
   soaItems?: SoaLineItem[];

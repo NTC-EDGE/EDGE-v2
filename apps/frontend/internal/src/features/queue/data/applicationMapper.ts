@@ -1318,7 +1318,7 @@ export function mapActivityDtoToUI(
     createdAt: dto.submittedAt,
     updatedAt: dto.updatedAt ?? dto.submittedAt,
     lastModifiedAt: dto.updatedAt,
-    dateLabel: formatDateLabel(dto.submittedAt),
+    dateLabel: formatDateLabel(dto.updatedAt ?? dto.submittedAt),
     assignedTo: dto.assignedTo || dto.officerInCharge || '',
     evaluatingOfficer: dto.evaluatingOfficer && dto.evaluatingOfficer.trim().length > 0 ? dto.evaluatingOfficer.trim() : undefined,
     evaluatingOfficerId: dto.evaluatingOfficerId && dto.evaluatingOfficerId.trim().length > 0 ? dto.evaluatingOfficerId.trim() : undefined,

@@ -173,6 +173,7 @@ public class UpdateApplicationStatusCommandHandler : IRequestHandler<UpdateAppli
         }
 
         app.Status = newStatus;
+        app.LastModifiedAt = DateTime.UtcNow;
         if (!string.IsNullOrWhiteSpace(request.Remarks))
         {
             app.Remarks = request.Remarks;

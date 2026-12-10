@@ -110,6 +110,17 @@ interface DateGroup {
   items: ApplicationData[];
 }
 
+function getActivityTimestamp(app: ApplicationData): string {
+  return app.updatedAt || app.lastModifiedAt || app.createdAt;
+}
+
+function getActivityEpochMs(app: ApplicationData): number {
+  const ts = new Date(getActivityTimestamp(app)).getTime();
+  if (!Number.isNaN(ts)) return ts;
+  const fallback = new Date(app.createdAt).getTime();
+  return Number.isNaN(fallback) ? 0 : fallback;
+}
+
 function buildDateGroups(
   apps: ApplicationData[],
   sortOrder: SortOrder,
@@ -123,15 +134,19 @@ function buildDateGroups(
   >();
 
   for (const app of unpinnedApps) {
-    const dateStr = app.createdAt;
+    const dateStr = getActivityTimestamp(app);
     const date = new Date(dateStr);
-    const dateKey = date.toISOString().slice(0, 10);
-    if (!groupMap.has(dateKey)) {
-      groupMap.set(dateKey, { label: app.dateLabel, items: [], ts: date.getTime() });
-    }
-    const group = groupMap.get(dateKey);
-    if (group !== undefined) {
-      group.items.push(app);
+    const validDate = Number.isNaN(date.getTime()) ? new Date(app.createdAt) : date;
+    const dateKey = validDate.toISOString().slice(0, 10);
+    const epoch = validDate.getTime();
+    const existing = groupMap.get(dateKey);
+    if (existing === undefined) {
+      groupMap.set(dateKey, { label: app.dateLabel, items: [app], ts: epoch });
+    } else {
+      existing.items.push(app);
+      if (sortOrder === "newest" ? epoch > existing.ts : epoch < existing.ts) {
+        existing.ts = epoch;
+      }
     }
   }
 
@@ -146,8 +161,8 @@ function buildDateGroups(
       label: "PINNED TO TOP",
       dateKey: "pinned",
       items: [...pinnedItems].sort((a, b) => {
-        const aTime = new Date(a.createdAt).getTime();
-        const bTime = new Date(b.createdAt).getTime();
+        const aTime = getActivityEpochMs(a);
+        const bTime = getActivityEpochMs(b);
         return sortOrder === "newest" ? bTime - aTime : aTime - bTime;
       }),
     });
@@ -158,8 +173,8 @@ function buildDateGroups(
       label,
       dateKey,
       items: [...items].sort((a, b) => {
-        const aTime = new Date(a.createdAt).getTime();
-        const bTime = new Date(b.createdAt).getTime();
+        const aTime = getActivityEpochMs(a);
+        const bTime = getActivityEpochMs(b);
         return sortOrder === "newest" ? bTime - aTime : aTime - bTime;
       }),
     });
@@ -571,13 +586,13 @@ export function ActivitiesFeedPane({
       if (activeCategories.size > 0 && !activeCategories.has(app.category)) return false;
       if (activeModes.size > 0 && !activeModes.has(app.applicationType)) return false;
       if (dateFrom.length === 10) {
-        const appDate = new Date(app.createdAt);
+        const appDate = new Date(getActivityTimestamp(app));
         if (appDate < new Date(dateFrom)) return false;
       }
       if (dateTo.length === 10) {
         const to = new Date(dateTo);
         to.setHours(23, 59, 59, 999);
-        if (new Date(app.createdAt) > to) return false;
+        if (new Date(getActivityTimestamp(app)) > to) return false;
       }
       return true;
     });

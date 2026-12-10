@@ -413,8 +413,8 @@ export function MyApplications() {
       list = list.filter((a) => a.status === selectedStatus);
     }
     return list.sort((a, b) => {
-      const timeA = new Date(a.submittedAt).getTime();
-      const timeB = new Date(b.submittedAt).getTime();
+      const timeA = new Date(a.updatedAt || a.lastModifiedAt || a.submittedAt).getTime();
+      const timeB = new Date(b.updatedAt || b.lastModifiedAt || b.submittedAt).getTime();
       return sortOrder === "NEWEST" ? timeB - timeA : timeA - timeB;
     });
   }, [applications, selectedMode, selectedStatus, sortOrder]);

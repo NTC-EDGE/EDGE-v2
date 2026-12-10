@@ -271,6 +271,7 @@ public class ApplicationFullRepository : IApplicationFullRepository
 
         return await query
             .OrderByDescending(a => a.IsPinned)
+            .ThenByDescending(a => a.LastModifiedAt ?? a.CreatedAt)
             .ThenByDescending(a => a.CreatedAt)
             .ToListAsync(cancellationToken);
     }
@@ -332,9 +333,16 @@ public class ApplicationFullRepository : IApplicationFullRepository
         var stationClassGuid1 = FormFieldConstants.ClassOfStation;
         var stationClassGuid2 = FormFieldConstants.StationClass;
 
-        var results = await query
-            .OrderByDescending(a => a.IsPinned)
-            .ThenByDescending(a => a.CreatedAt)
+        var orderedSummaryQuery = (userId.HasValue || !string.IsNullOrEmpty(userEmail))
+            ? query
+                .OrderByDescending(a => a.LastModifiedAt ?? a.CreatedAt)
+                .ThenByDescending(a => a.CreatedAt)
+            : query
+                .OrderByDescending(a => a.IsPinned)
+                .ThenByDescending(a => a.LastModifiedAt ?? a.CreatedAt)
+                .ThenByDescending(a => a.CreatedAt);
+
+        var results = await orderedSummaryQuery
             .Select(app => new EDGE.Application.Applications.Dtos.ApplicationSummaryDto
             {
                 Id = app.Id,
@@ -947,9 +955,16 @@ public class ApplicationFullRepository : IApplicationFullRepository
         }
 
         // Step 1: Fetch ONLY the paged core Application rows (1-to-1 joins only, zero collections / correlated subqueries)
-        var pageApps = await filteredQuery
-            .OrderByDescending(a => a.IsPinned)
-            .ThenByDescending(a => a.CreatedAt)
+        var orderedPageQuery = (userId.HasValue || !string.IsNullOrWhiteSpace(userEmail))
+            ? filteredQuery
+                .OrderByDescending(a => a.LastModifiedAt ?? a.CreatedAt)
+                .ThenByDescending(a => a.CreatedAt)
+            : filteredQuery
+                .OrderByDescending(a => a.IsPinned)
+                .ThenByDescending(a => a.LastModifiedAt ?? a.CreatedAt)
+                .ThenByDescending(a => a.CreatedAt);
+
+        var pageApps = await orderedPageQuery
             .Skip((page - 1) * size)
             .Take(size)
             .Select(app => new
@@ -1636,6 +1651,7 @@ public class ApplicationFullRepository : IApplicationFullRepository
 
         var rawList = await filteredQuery
             .OrderByDescending(a => a.IsPinned)
+            .ThenByDescending(a => a.LastModifiedAt ?? a.CreatedAt)
             .ThenByDescending(a => a.CreatedAt)
             .Skip((page - 1) * size)
             .Take(size)
@@ -1953,6 +1969,7 @@ public class ApplicationFullRepository : IApplicationFullRepository
 
         return await query
             .OrderByDescending(a => a.IsPinned)
+            .ThenByDescending(a => a.LastModifiedAt ?? a.CreatedAt)
             .ThenByDescending(a => a.CreatedAt)
             .Select(app => new EDGE.Application.Applications.Dtos.ApplicationDto
             {
