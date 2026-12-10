@@ -208,9 +208,8 @@ export function GeneralWizardSteps({
           }}
           activeApplicant={activeApplicant}
           updateActiveApplicant={(fields) => {
-            if (typeof fields === "function") {
-              updateActiveApplicant(fields);
-            } else {
+            updateActiveApplicant(fields);
+            if (typeof fields !== "function" && applicants.length > 1) {
               setApplicants((prev) =>
                 prev.map((app) => ({
                   ...app,

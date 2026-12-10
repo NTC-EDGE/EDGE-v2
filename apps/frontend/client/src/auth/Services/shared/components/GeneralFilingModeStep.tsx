@@ -1281,12 +1281,16 @@ export function GeneralFilingModeStep({
                 <View style={isMobile ? undefined : { flex: 1 }}>
                   <ValidatedInput
                     label="Contact Number"
+                    required={true}
                     placeholder="e.g., 09171234567"
+                    keyboardType="phone-pad"
+                    maxLength={13}
                     value={
                       activeApplicant?.representativeContactNumber ??
                       (appMode !== "BULK" ? (activeApplicant?.contactNo ?? companyContactNo) : "") ??
                       ""
                     }
+                    error={errors?.["representativeContactNumber"]}
                     onChangeText={(text) => {
                       onCompanyContactNoChange?.(text);
                       updateActiveApplicant?.({
@@ -1299,12 +1303,16 @@ export function GeneralFilingModeStep({
                 <View style={isMobile ? undefined : { flex: 1 }}>
                   <ValidatedInput
                     label="Email Address"
+                    required={true}
                     placeholder="e.g., representative@domain.com"
+                    keyboardType="email-address"
+                    autoCapitalize="none"
                     value={
                       activeApplicant?.representativeEmail ??
                       (appMode !== "BULK" ? activeApplicant?.email : "") ??
                       ""
                     }
+                    error={errors?.["representativeEmail"]}
                     onChangeText={(text) => {
                       updateActiveApplicant?.({
                         representativeEmail: text,

@@ -11,6 +11,8 @@ mock.module("react-native", () => ({
   TouchableOpacity: "TouchableOpacity",
   Pressable: "Pressable",
   ScrollView: "ScrollView",
+  ActivityIndicator: "ActivityIndicator",
+  Linking: { openURL: mock(async () => {}) },
   useWindowDimensions: () => ({ width: 1200, height: 800 }),
   StyleSheet: { create: <T,>(s: T): T => s },
 }));
@@ -46,6 +48,7 @@ const { canClientEditAttachmentImage } = await import(
   "../../../../shared/components/DocumentPreviewModal"
 );
 import type { NTCService } from "../../data/servicesData";
+import type { GeneralApplicantData } from "../types/generalApplicantTypes";
 
 const dummyExamService: NTCService = {
   id: "50000000-0000-0000-0000-000000000001",
@@ -346,5 +349,127 @@ describe("Educational Background prefill & dynamic field validation", () => {
         applicationStatus: "APPROVED",
       })
     ).toBe(false);
+  });
+});
+
+describe("Step 2 Liaison Authorized Representative validation", () => {
+  it("blocks Step 2 when representative contact number or email is missing under Liaison filing", () => {
+    const applicant: GeneralApplicantData = {
+      ...initialGeneralApplicant(1),
+      applicantType: "company",
+      companyName: "Acme Telecom Corp.",
+      representativeFirstName: "Juan",
+      representativeLastName: "Dela Cruz",
+      representativeContactNumber: "",
+      representativeEmail: "",
+      selectedVariantId: "v-exam-1",
+    };
+
+    let capturedErrors: Record<string, string> = {};
+    let currentStep = 2;
+
+    handleWizardNext({
+      step: currentStep,
+      setStep: (next) => {
+        currentStep = typeof next === "function" ? next(currentStep) : next;
+      },
+      selectedRegionId: "t-1",
+      selectedOfficeId: "o-1",
+      appMode: "SINGLE",
+      activeApplicant: applicant,
+      applicants: [applicant],
+      currentApplicantIndex: 0,
+      setCurrentApplicantIndex: () => {},
+      service: dummyExamService,
+      setIsConfirmModalOpen: () => {},
+      setFormErrors: (errs) => {
+        capturedErrors = errs;
+      },
+    });
+
+    expect(currentStep).toBe(2);
+    expect(capturedErrors.representativeContactNumber).toBe(
+      "Please enter the Authorized Representative Contact Number."
+    );
+    expect(capturedErrors.representativeEmail).toBe(
+      "Please enter the Authorized Representative Email Address."
+    );
+  });
+
+  it("blocks Step 2 when representative contact number or email has invalid format", () => {
+    const applicant: GeneralApplicantData = {
+      ...initialGeneralApplicant(1),
+      applicantType: "company",
+      companyName: "Acme Telecom Corp.",
+      representativeFirstName: "Juan",
+      representativeLastName: "Dela Cruz",
+      representativeContactNumber: "12345",
+      representativeEmail: "invalid-email",
+      selectedVariantId: "v-exam-1",
+    };
+
+    let capturedErrors: Record<string, string> = {};
+    let currentStep = 2;
+
+    handleWizardNext({
+      step: currentStep,
+      setStep: (next) => {
+        currentStep = typeof next === "function" ? next(currentStep) : next;
+      },
+      selectedRegionId: "t-1",
+      selectedOfficeId: "o-1",
+      appMode: "BULK",
+      activeApplicant: applicant,
+      applicants: [applicant],
+      currentApplicantIndex: 0,
+      setCurrentApplicantIndex: () => {},
+      service: dummyExamService,
+      setIsConfirmModalOpen: () => {},
+      setFormErrors: (errs) => {
+        capturedErrors = errs;
+      },
+    });
+
+    expect(currentStep).toBe(2);
+    expect(capturedErrors.representativeContactNumber).toContain("Contact number must start with 09");
+    expect(capturedErrors.representativeEmail).toContain("valid email address");
+  });
+
+  it("advances to Step 3 when Liaison representative contact number and email are valid", () => {
+    const applicant: GeneralApplicantData = {
+      ...initialGeneralApplicant(1),
+      applicantType: "company",
+      companyName: "Acme Telecom Corp.",
+      representativeFirstName: "Juan",
+      representativeLastName: "Dela Cruz",
+      representativeContactNumber: "09171234567",
+      representativeEmail: "rep@acmetelecom.ph",
+      selectedVariantId: "v-exam-1",
+    };
+
+    let capturedErrors: Record<string, string> = {};
+    let currentStep = 2;
+
+    handleWizardNext({
+      step: currentStep,
+      setStep: (next) => {
+        currentStep = typeof next === "function" ? next(currentStep) : next;
+      },
+      selectedRegionId: "t-1",
+      selectedOfficeId: "o-1",
+      appMode: "BULK",
+      activeApplicant: applicant,
+      applicants: [applicant],
+      currentApplicantIndex: 0,
+      setCurrentApplicantIndex: () => {},
+      service: dummyExamService,
+      setIsConfirmModalOpen: () => {},
+      setFormErrors: (errs) => {
+        capturedErrors = errs;
+      },
+    });
+
+    expect(capturedErrors).toEqual({});
+    expect(currentStep).toBe(3);
   });
 });
