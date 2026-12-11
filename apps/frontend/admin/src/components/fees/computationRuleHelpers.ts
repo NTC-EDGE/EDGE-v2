@@ -18,6 +18,7 @@ export interface RulePredicateItem {
   source: RulePredicateSource;
   key?: string;
   fieldId?: string;
+  columnKey?: string;
   operator: RulePredicateOperator;
   value?: string;
   values?: string[];
@@ -123,6 +124,7 @@ export function parseConditionsJson(rawJson: string | null | undefined): ParsedR
           : "signal";
       const key = typeof item.key === "string" ? item.key.trim() : undefined;
       const fieldId = typeof item.fieldId === "string" ? item.fieldId.trim() : undefined;
+      const columnKey = typeof item.columnKey === "string" ? item.columnKey.trim() : undefined;
       const operator = parseOperator(item.operator);
       const value =
         typeof item.value === "string"
@@ -136,7 +138,7 @@ export function parseConditionsJson(rawJson: string | null | undefined): ParsedR
       const min = typeof item.min === "number" ? item.min : undefined;
       const max = typeof item.max === "number" ? item.max : undefined;
 
-      predicates.push({ source, key, fieldId, operator, value, values, min, max });
+      predicates.push({ source, key, fieldId, columnKey, operator, value, values, min, max });
     }
 
     return { combinator: comb, predicates };
@@ -155,6 +157,9 @@ export function serializeConditionsJson(parsed: ParsedRuleConditions): string {
       };
       if (p.source === "field" && p.fieldId) {
         out.fieldId = p.fieldId;
+      }
+      if (p.source === "field" && p.columnKey && p.columnKey.trim().length > 0) {
+        out.columnKey = p.columnKey.trim();
       }
       if (p.key) {
         out.key = p.key;
@@ -220,10 +225,14 @@ export function formatPredicateBadge(
   p: RulePredicateItem,
   fieldLabelMap?: ReadonlyMap<string, string>
 ): string {
-  const targetLabel =
+  const baseLabel =
     p.source === "field" && p.fieldId
       ? fieldLabelMap?.get(p.fieldId) ?? p.key ?? "Form Field"
       : CANONICAL_TECHNICAL_SIGNALS.find((s) => s.key === p.key)?.label ?? p.key ?? "Signal";
+  const targetLabel =
+    p.source === "field" && p.columnKey && p.columnKey.trim().length > 0
+      ? `${baseLabel} → ${p.columnKey}`
+      : baseLabel;
 
   if (p.operator === "is_empty") return `${targetLabel} is empty`;
   if (p.operator === "is_not_empty") return `${targetLabel} is set`;

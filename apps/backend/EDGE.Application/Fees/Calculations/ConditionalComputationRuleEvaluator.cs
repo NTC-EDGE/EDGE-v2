@@ -185,6 +185,9 @@ public static class ConditionalComputationRuleEvaluator
         var fieldId = pred.TryGetProperty("fieldId", out var fidEl) && fidEl.ValueKind == JsonValueKind.String
             ? fidEl.GetString()?.Trim()
             : null;
+        var columnKey = pred.TryGetProperty("columnKey", out var colEl) && colEl.ValueKind == JsonValueKind.String
+            ? colEl.GetString()?.Trim()
+            : null;
         var op = pred.TryGetProperty("operator", out var opEl) && opEl.ValueKind == JsonValueKind.String
             ? (opEl.GetString() ?? "equals").Trim().ToLowerInvariant()
             : "equals";
@@ -222,8 +225,31 @@ public static class ConditionalComputationRuleEvaluator
         decimal? minVal = TryReadDecimalProperty(pred, "min");
         decimal? maxVal = TryReadDecimalProperty(pred, "max");
 
-        var actual = ResolvePredicateValue(source, key, fieldId, request);
+        var actualValues = ResolvePredicateValues(source, key, fieldId, columnKey, request);
+        if (actualValues.Count > 1)
+        {
+            return op switch
+            {
+                "is_empty" => actualValues.All(string.IsNullOrWhiteSpace),
+                "is_not_empty" => actualValues.Any(v => !string.IsNullOrWhiteSpace(v)),
+                "not_equals" => actualValues.All(v => !ValuesMatch(v, expectedVal)),
+                "not_contains" => actualValues.All(v => string.IsNullOrWhiteSpace(v) || string.IsNullOrWhiteSpace(expectedVal) || !v.Contains(expectedVal, StringComparison.OrdinalIgnoreCase)),
+                _ => actualValues.Any(v => EvaluateSingleActual(v, op, expectedVal, expectedValues, minVal, maxVal))
+            };
+        }
 
+        var actual = actualValues.Count == 1 ? actualValues[0] : null;
+        return EvaluateSingleActual(actual, op, expectedVal, expectedValues, minVal, maxVal);
+    }
+
+    private static bool EvaluateSingleActual(
+        string? actual,
+        string op,
+        string? expectedVal,
+        List<string> expectedValues,
+        decimal? minVal,
+        decimal? maxVal)
+    {
         return op switch
         {
             "is_empty" => string.IsNullOrWhiteSpace(actual),
@@ -248,6 +274,79 @@ public static class ConditionalComputationRuleEvaluator
                          (!maxVal.HasValue || aBet <= maxVal.Value),
             _ => ValuesMatch(actual, expectedVal)
         };
+    }
+
+    private static List<string> ResolvePredicateValues(
+        string source,
+        string? key,
+        string? fieldId,
+        string? columnKey,
+        FeeCalculationRequest request)
+    {
+        if (source == "field" && !string.IsNullOrWhiteSpace(columnKey))
+        {
+            var rawField = ResolvePredicateValue(source, key, fieldId, request);
+            if (!string.IsNullOrWhiteSpace(rawField) && rawField.TrimStart().StartsWith("[", StringComparison.Ordinal))
+            {
+                var extracted = ExtractRepeaterColumnValues(rawField, columnKey);
+                if (extracted.Count > 0) return extracted;
+            }
+            // Fallback to rawFieldValuesByKey if column value was already projected per-particular group
+            var ctx = request.TechnicalContext;
+            if (ctx?.RawFieldValuesByKey != null)
+            {
+                var normCol = NormalizeAlphaNum(columnKey);
+                foreach (var kvp in ctx.RawFieldValuesByKey)
+                {
+                    if (NormalizeAlphaNum(kvp.Key) == normCol && !string.IsNullOrWhiteSpace(kvp.Value))
+                    {
+                        return new List<string> { kvp.Value };
+                    }
+                }
+            }
+            return new List<string>();
+        }
+
+        var single = ResolvePredicateValue(source, key, fieldId, request);
+        return single != null ? new List<string> { single } : new List<string>();
+    }
+
+    private static List<string> ExtractRepeaterColumnValues(string repeaterJson, string columnKey)
+    {
+        var list = new List<string>();
+        var normTarget = NormalizeAlphaNum(columnKey);
+        try
+        {
+            using var doc = JsonDocument.Parse(repeaterJson.Trim());
+            if (doc.RootElement.ValueKind != JsonValueKind.Array) return list;
+
+            foreach (var row in doc.RootElement.EnumerateArray())
+            {
+                if (row.ValueKind != JsonValueKind.Object) continue;
+                foreach (var prop in row.EnumerateObject())
+                {
+                    if (string.Equals(prop.Name, columnKey, StringComparison.OrdinalIgnoreCase) ||
+                        NormalizeAlphaNum(prop.Name) == normTarget)
+                    {
+                        var val = prop.Value.ValueKind == JsonValueKind.String
+                            ? prop.Value.GetString()?.Trim()
+                            : prop.Value.ValueKind != JsonValueKind.Null && prop.Value.ValueKind != JsonValueKind.Undefined
+                                ? prop.Value.ToString().Trim()
+                                : null;
+                        if (!string.IsNullOrWhiteSpace(val))
+                        {
+                            list.Add(val);
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Ignore malformed JSON
+        }
+        return list;
     }
 
     private static string? ResolvePredicateValue(string source, string? key, string? fieldId, FeeCalculationRequest request)
@@ -667,7 +766,16 @@ public static class ConditionalComputationRuleEvaluator
     {
         if (string.IsNullOrWhiteSpace(actual) && string.IsNullOrWhiteSpace(expected)) return true;
         if (string.IsNullOrWhiteSpace(actual) || string.IsNullOrWhiteSpace(expected)) return false;
-        return string.Equals(actual.Trim(), expected.Trim(), StringComparison.OrdinalIgnoreCase);
+        var aTrim = actual.Trim();
+        var eTrim = expected.Trim();
+        if (string.Equals(aTrim, eTrim, StringComparison.OrdinalIgnoreCase)) return true;
+        // Support multi-select checkbox comma-separated values
+        if (aTrim.Contains(','))
+        {
+            var tokens = aTrim.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            return tokens.Any(t => string.Equals(t, eTrim, StringComparison.OrdinalIgnoreCase));
+        }
+        return false;
     }
 
     private static bool TryParseNumeric(string? raw, out decimal val)

@@ -37,10 +37,10 @@ public record SimulateVariantComputationRequest(
     string? TransmissionMode = null,
     string? AmateurClass = null,
     string? ModificationScope = null,
-    int ValidityYears = 1,
-    int NoOfUnits = 1,
-    int NoOfChannels = 1,
-    int NoOfCopies = 1,
+    int? ValidityYears = null,
+    int? NoOfUnits = null,
+    int? NoOfChannels = null,
+    int? NoOfCopies = null,
     decimal? BandwidthKHz = null,
     string? SpectrumAreaTier = null,
     string? FrequencyBand = null,
@@ -48,7 +48,10 @@ public record SimulateVariantComputationRequest(
     DateTime? ExpirationDate = null,
     bool IncludeAmateurRocCoCollection = false,
     Dictionary<string, string>? FieldValuesById = null,
-    Dictionary<string, string>? FieldValuesByKey = null
+    Dictionary<string, string>? FieldValuesByKey = null,
+    string? ApplicantType = null,
+    bool IncludeModification = false,
+    bool IncludeDuplicate = false
 );
 
 public static class ComputationRuleEndpoints
@@ -80,6 +83,13 @@ public static class ComputationRuleEndpoints
             .WithName("DeleteComputationRule")
             .WithSummary("Soft-delete a conditional computation rule")
             .Produces(StatusCodes.Status204NoContent)
+            .Produces(StatusCodes.Status404NotFound);
+
+        rules.MapPost("/variants/{serviceVariantId:guid}/computation-rules/sync", SyncVariantComputationRules)
+            .WithName("SyncVariantComputationRules")
+            .WithSummary("Reconcile computation rules with the active Form Builder template for a service variant")
+            .Produces<ApiResponse<FormRuleSyncStatusDto>>(StatusCodes.Status200OK)
+            .Produces<HttpValidationProblemDetails>(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status404NotFound);
 
         rules.MapPost("/variants/{serviceVariantId:guid}/simulate", SimulateVariantComputation)
@@ -201,6 +211,23 @@ public static class ComputationRuleEndpoints
         return ok ? Results.NoContent() : Results.NotFound();
     }
 
+    [HasPermission(Permissions.SystemAdmin)]
+    public static async Task<IResult> SyncVariantComputationRules(
+        Guid serviceVariantId,
+        IValidator<SyncVariantComputationRulesCommand> validator,
+        IMediator mediator)
+    {
+        var command = new SyncVariantComputationRulesCommand(serviceVariantId);
+        var validation = await validator.ValidateAsync(command);
+        if (!validation.IsValid)
+        {
+            return Results.ValidationProblem(validation.ToDictionary());
+        }
+
+        var result = await mediator.Send(command);
+        return result.Succeeded ? Results.Ok(result) : Results.NotFound(result);
+    }
+
     [HasPermission(Permissions.ReadApplication)]
     public static async Task<IResult> SimulateVariantComputation(
         Guid serviceVariantId,
@@ -229,7 +256,10 @@ public static class ComputationRuleEndpoints
             ExpirationDate: request.ExpirationDate,
             IncludeAmateurRocCoCollection: request.IncludeAmateurRocCoCollection,
             FieldValuesById: request.FieldValuesById,
-            FieldValuesByKey: request.FieldValuesByKey
+            FieldValuesByKey: request.FieldValuesByKey,
+            ApplicantType: request.ApplicantType,
+            IncludeModification: request.IncludeModification,
+            IncludeDuplicate: request.IncludeDuplicate
         );
 
         var validation = await validator.ValidateAsync(command);

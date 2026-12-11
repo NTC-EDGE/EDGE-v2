@@ -222,12 +222,17 @@ export function FieldEditor({
       )}
 
       {uniqueFeeRuleCount > 0 && (
-        <div className="mx-4 mt-3 p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 text-emerald-900 dark:text-emerald-200 text-xs flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <Coins className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-            <span className="font-semibold truncate">
-              Used in {uniqueFeeRuleCount} fee {uniqueFeeRuleCount === 1 ? "rule" : "rules"}
-            </span>
+        <div className="mx-4 mt-3 p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 text-emerald-900 dark:text-emerald-200 text-xs flex items-start justify-between gap-2">
+          <div className="flex items-start gap-2 min-w-0">
+            <Coins className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400 mt-0.5" />
+            <div className="min-w-0">
+              <p className="font-semibold truncate">
+                Synced with {uniqueFeeRuleCount} fee {uniqueFeeRuleCount === 1 ? "rule" : "rules"}
+              </p>
+              <p className="text-[11px] text-emerald-700 dark:text-emerald-300">
+                Option renames auto-sync on save; deletions flag drift in Fees.
+              </p>
+            </div>
           </div>
           <a
             href="/fees?tab=conditional-rules"

@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using MediatR;
 using EDGE.Application.Common.Interfaces;
 using EDGE.Application.Common.Models;
+using EDGE.Application.Fees.ComputationRules;
 using EDGE.Application.Forms.Dtos;
 using EDGE.Application.Forms.Services;
 
@@ -15,17 +16,33 @@ public class ActivateFormCommandHandler : IRequestHandler<ActivateFormCommand, A
 {
     private readonly IFormRepository _formRepository;
     private readonly ContractFormValidator _contractValidator;
+    private readonly IComputationRuleFormSyncService? _ruleSyncService;
 
     public ActivateFormCommandHandler(
         IFormRepository formRepository,
-        ContractFormValidator? contractValidator = null)
+        ContractFormValidator? contractValidator = null,
+        IComputationRuleFormSyncService? ruleSyncService = null)
     {
         _formRepository = formRepository;
         _contractValidator = contractValidator ?? new ContractFormValidator();
+        _ruleSyncService = ruleSyncService;
     }
 
     public async Task<ApiResponse<FormDto>> Handle(ActivateFormCommand request, CancellationToken cancellationToken)
     {
+        FormRuleSyncSnapshot? beforeSnapshot = null;
+        if (_ruleSyncService != null)
+        {
+            var existing = await _formRepository.GetByIdAsync(request.Id, cancellationToken);
+            if (existing != null && existing.ServiceId != Guid.Empty)
+            {
+                beforeSnapshot = await _ruleSyncService.CaptureSnapshotAsync(
+                    existing.ServiceId,
+                    existing.ServiceVariantId,
+                    cancellationToken);
+            }
+        }
+
         var form = await _formRepository.SetFormActiveAsync(request.Id, cancellationToken);
         if (form == null)
         {
@@ -40,6 +57,16 @@ public class ActivateFormCommandHandler : IRequestHandler<ActivateFormCommand, A
         {
             await _formRepository.PromoteVariantDraftOverridesAsync(form, form.ServiceVariant, cancellationToken);
             await _formRepository.SyncVariantFormToBaseFormAsync(form, form.ServiceVariant, cancellationToken);
+        }
+
+        if (_ruleSyncService != null && form.ServiceId != Guid.Empty)
+        {
+            await _ruleSyncService.SyncAfterFormChangeAsync(
+                form.ServiceId,
+                form.ServiceVariantId,
+                beforeSnapshot,
+                isRevert: false,
+                cancellationToken);
         }
 
         var requiredSectionKeys = !string.IsNullOrWhiteSpace(form.Service?.Contract)

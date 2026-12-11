@@ -20,6 +20,7 @@ import {
   ServiceVariantComputationRuleDto,
   VariantComputationRulesResponseDto,
   FormFieldFeeRuleLinkDto,
+  FormRuleSyncStatusDto,
   ComputationRuleVariantGroupDto,
   UpsertComputationRulePayload,
   SimulateVariantComputationPayload,
@@ -545,6 +546,16 @@ export function useFeesService() {
     await del<void>(`/api/v2/fees/computation-rules/${ruleId}`);
   };
 
+  const syncVariantComputationRules = async (
+    serviceVariantId: string
+  ): Promise<FormRuleSyncStatusDto | null> => {
+    const res = await post<{ succeeded: boolean; data: FormRuleSyncStatusDto }, Record<string, never>>(
+      `/api/v2/fees/variants/${serviceVariantId}/computation-rules/sync`,
+      {}
+    );
+    return res.data ?? null;
+  };
+
   const simulateVariantComputation = async (
     serviceVariantId: string,
     payload: SimulateVariantComputationPayload
@@ -588,6 +599,7 @@ export function useFeesService() {
     createComputationRule,
     updateComputationRule,
     deleteComputationRule,
+    syncVariantComputationRules,
     simulateVariantComputation,
     useServiceVariantElementFees,
     createServiceVariantElementFee,

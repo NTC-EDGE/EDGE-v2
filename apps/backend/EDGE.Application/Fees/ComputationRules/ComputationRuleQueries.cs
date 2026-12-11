@@ -29,15 +29,18 @@ public class GetVariantComputationRulesQueryHandler
     private readonly IServiceVariantComputationRuleRepository _ruleRepo;
     private readonly IServiceVariantRepository _variantRepo;
     private readonly IFormRepository _formRepo;
+    private readonly IComputationRuleFormSyncService? _syncService;
 
     public GetVariantComputationRulesQueryHandler(
         IServiceVariantComputationRuleRepository ruleRepo,
         IServiceVariantRepository variantRepo,
-        IFormRepository formRepo)
+        IFormRepository formRepo,
+        IComputationRuleFormSyncService? syncService = null)
     {
         _ruleRepo = ruleRepo;
         _variantRepo = variantRepo;
         _formRepo = formRepo;
+        _syncService = syncService;
     }
 
     public async Task<ApiResponse<VariantComputationRulesResponseDto>> Handle(
@@ -56,32 +59,115 @@ public class GetVariantComputationRulesQueryHandler
             : null;
 
         var connectedFields = new List<ConnectedFormFieldSummaryDto>();
-        if (activeForm?.Sections != null)
+        FormDto? projectedFormSchema = null;
+
+        if (activeForm != null)
         {
-            foreach (var sec in activeForm.Sections.Where(s => !s.IsDeleted).OrderBy(s => s.OrderIndex))
+            var projectedSections = new List<FormSectionDto>();
+
+            if (activeForm.Sections != null)
             {
-                if (sec.SectionFields == null) continue;
-                foreach (var sf in sec.SectionFields.OrderBy(x => x.OrderIndex))
+                foreach (var sec in activeForm.Sections.Where(s => !s.IsDeleted).OrderBy(s => s.OrderIndex))
                 {
-                    if (sf.Field == null) continue;
-                    if (string.Equals(sf.Field.FieldType, "divider", StringComparison.OrdinalIgnoreCase)) continue;
+                    var sectionVis = FormSectionDto.ExtractSectionVisibilityCondition(sec);
+                    if (!FormFieldDto.IsConditionApplicableToVariant(sectionVis, variant))
+                    {
+                        continue;
+                    }
 
-                    var opts = FormFieldDto.ExtractOptions(sf.Field.ValidationRules)?
-                        .Select(o => !string.IsNullOrWhiteSpace(o.Value) ? o.Value : o.Label)
-                        .Where(s => !string.IsNullOrWhiteSpace(s))
-                        .Distinct(StringComparer.OrdinalIgnoreCase)
-                        .ToList() ?? new List<string>();
+                    var sectionTitle = FormSectionDto.ResolveTitle(sec, variant);
+                    var projectedSectionFields = new List<FormFieldDto>();
 
-                    connectedFields.Add(new ConnectedFormFieldSummaryDto(
-                        FieldId: sf.FieldId,
-                        Label: sf.Field.Label,
-                        FieldType: sf.Field.FieldType,
-                        SectionTitle: sec.Title,
-                        Options: opts
-                    ));
+                    if (sec.SectionFields != null)
+                    {
+                        foreach (var sf in sec.SectionFields.OrderBy(x => x.OrderIndex))
+                        {
+                            if (sf.Field == null) continue;
+                            if (!FormFieldDto.IsConditionApplicableToVariant(sf.VisibilityCondition, variant))
+                            {
+                                continue;
+                            }
+
+                            var fieldDto = FormFieldDto.FromSectionField(sf, variant, activeForm.Id);
+                            projectedSectionFields.Add(fieldDto);
+
+                            if (string.Equals(fieldDto.Type, "divider", StringComparison.OrdinalIgnoreCase)) continue;
+
+                            var optionItems = (fieldDto.Options ?? new List<FormFieldOptionDto>())
+                                .Where(o => !string.IsNullOrWhiteSpace(o.Value) || !string.IsNullOrWhiteSpace(o.Label))
+                                .Select(o => new ConnectedFieldOptionDto(
+                                    Id: o.Id,
+                                    Label: !string.IsNullOrWhiteSpace(o.Label) ? o.Label.Trim() : o.Value.Trim(),
+                                    Value: !string.IsNullOrWhiteSpace(o.Value) ? o.Value.Trim() : o.Label.Trim()
+                                ))
+                                .ToList();
+
+                            var opts = optionItems
+                                .Select(o => !string.IsNullOrWhiteSpace(o.Value) ? o.Value : o.Label)
+                                .Distinct(StringComparer.OrdinalIgnoreCase)
+                                .ToList();
+
+                            var repeaterCols = string.Equals(fieldDto.Type, "repeater", StringComparison.OrdinalIgnoreCase)
+                                ? ComputationRuleFormSyncService.ExtractRepeaterColumns(fieldDto.ValidationRules)
+                                : new List<ConnectedRepeaterColumnDto>();
+
+                            connectedFields.Add(new ConnectedFormFieldSummaryDto(
+                                FieldId: fieldDto.FieldId,
+                                Label: fieldDto.Label,
+                                FieldType: fieldDto.Type,
+                                SectionTitle: sectionTitle,
+                                Options: opts,
+                                OptionItems: optionItems,
+                                RepeaterColumns: repeaterCols
+                            ));
+                        }
+                    }
+
+                    projectedSections.Add(new FormSectionDto
+                    {
+                        Key = sec.Key,
+                        Title = sectionTitle,
+                        Required = false,
+                        OrderIndex = sec.OrderIndex,
+                        VisibilityCondition = sectionVis,
+                        MetadataJson = FormSectionDto.ExtractEffectiveMetadataJson(sec),
+                        Fields = projectedSectionFields
+                    });
                 }
             }
+
+            projectedFormSchema = new FormDto
+            {
+                FormId = activeForm.Id,
+                Key = activeForm.Key,
+                ServiceId = activeForm.ServiceId,
+                ServiceName = variant.Service?.Name ?? activeForm.Service?.Name,
+                ServiceCode = variant.Service?.Code ?? activeForm.Service?.Code,
+                ServiceVariantId = variant.Id,
+                ServiceVariantName = variant.Description ?? variant.Type.ToString(),
+                BaseFormId = activeForm.BaseFormId,
+                Name = activeForm.Name,
+                Version = activeForm.Version,
+                IsActive = activeForm.IsActive,
+                CategorySelectionRequired = activeForm.CategorySelectionRequired,
+                IsCustomized = activeForm.ServiceVariantId.HasValue,
+                CreatedAt = activeForm.CreatedAt,
+                UpdatedAt = activeForm.LastModifiedAt,
+                Sections = projectedSections
+            };
         }
+
+        var variantElements = (variant.ServiceVariantElements ?? Enumerable.Empty<EDGE.Domain.Entities.ServiceVariantElement>())
+            .Where(e => !e.IsDeleted)
+            .OrderBy(e => e.Code, StringComparer.OrdinalIgnoreCase)
+            .Select(e => new VariantElementOptionDto(
+                Id: e.Id,
+                Code: e.Code,
+                Name: !string.IsNullOrWhiteSpace(e.Description) ? e.Description : e.Code
+            ))
+            .ToList();
+
+        var syncStatus = _syncService?.BuildSyncStatus(variant, activeForm, rules);
 
         var response = new VariantComputationRulesResponseDto(
             ServiceVariantId: variant.Id,
@@ -93,7 +179,10 @@ public class GetVariantComputationRulesQueryHandler
             ConnectedFormName: activeForm?.Name,
             ConnectedFormVersion: activeForm?.Version,
             ConnectedFormFields: connectedFields,
-            Rules: rules.Select(ServiceVariantComputationRuleDto.FromEntity).ToList()
+            Rules: rules.Select(ServiceVariantComputationRuleDto.FromEntity).ToList(),
+            ConnectedFormSchema: projectedFormSchema,
+            VariantElements: variantElements,
+            SyncStatus: syncStatus
         );
 
         return ApiResponse<VariantComputationRulesResponseDto>.Success(response);
@@ -162,6 +251,9 @@ public class GetFormFieldFeeRuleLinksQueryHandler
                     var fieldId = pred.TryGetProperty("fieldId", out var fEl) && fEl.ValueKind == JsonValueKind.String
                         ? fEl.GetString()?.Trim()
                         : null;
+                    var columnKey = pred.TryGetProperty("columnKey", out var cEl) && cEl.ValueKind == JsonValueKind.String
+                        ? cEl.GetString()?.Trim()
+                        : null;
                     var key = pred.TryGetProperty("key", out var kEl) && kEl.ValueKind == JsonValueKind.String
                         ? kEl.GetString()?.Trim()
                         : null;
@@ -198,7 +290,8 @@ public class GetFormFieldFeeRuleLinksQueryHandler
                             RuleName: rule.RuleName,
                             ServiceVariantId: rule.ServiceVariantId,
                             VariantName: rule.ServiceVariant?.Description ?? rule.ServiceVariant?.Type.ToString(),
-                            ReferencedValues: refVals.Distinct(StringComparer.OrdinalIgnoreCase).ToList()
+                            ReferencedValues: refVals.Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
+                            ColumnKey: source == "field" ? columnKey : null
                         ));
                     }
                 }

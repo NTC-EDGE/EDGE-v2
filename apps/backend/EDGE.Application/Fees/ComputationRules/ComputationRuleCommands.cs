@@ -263,6 +263,38 @@ public class DeleteComputationRuleCommandHandler : IRequestHandler<DeleteComputa
     }
 }
 
+public record SyncVariantComputationRulesCommand(Guid ServiceVariantId)
+    : IRequest<ApiResponse<FormRuleSyncStatusDto>>;
+
+public class SyncVariantComputationRulesCommandValidator : AbstractValidator<SyncVariantComputationRulesCommand>
+{
+    public SyncVariantComputationRulesCommandValidator()
+    {
+        RuleFor(x => x.ServiceVariantId).NotEmpty();
+    }
+}
+
+public class SyncVariantComputationRulesCommandHandler
+    : IRequestHandler<SyncVariantComputationRulesCommand, ApiResponse<FormRuleSyncStatusDto>>
+{
+    private readonly IComputationRuleFormSyncService _syncService;
+
+    public SyncVariantComputationRulesCommandHandler(IComputationRuleFormSyncService syncService)
+    {
+        _syncService = syncService;
+    }
+
+    public async Task<ApiResponse<FormRuleSyncStatusDto>> Handle(
+        SyncVariantComputationRulesCommand request,
+        CancellationToken cancellationToken)
+    {
+        var status = await _syncService.SyncVariantRulesAsync(request.ServiceVariantId, cancellationToken);
+        return status != null
+            ? ApiResponse<FormRuleSyncStatusDto>.Success(status)
+            : ApiResponse<FormRuleSyncStatusDto>.NotFound("Service variant not found.");
+    }
+}
+
 public record SimulateVariantComputationCommand(
     Guid ServiceVariantId,
     string? Element = null,
@@ -273,10 +305,10 @@ public record SimulateVariantComputationCommand(
     string? TransmissionMode = null,
     string? AmateurClass = null,
     string? ModificationScope = null,
-    int ValidityYears = 1,
-    int NoOfUnits = 1,
-    int NoOfChannels = 1,
-    int NoOfCopies = 1,
+    int? ValidityYears = null,
+    int? NoOfUnits = null,
+    int? NoOfChannels = null,
+    int? NoOfCopies = null,
     decimal? BandwidthKHz = null,
     string? SpectrumAreaTier = null,
     string? FrequencyBand = null,
@@ -284,7 +316,10 @@ public record SimulateVariantComputationCommand(
     DateTime? ExpirationDate = null,
     bool IncludeAmateurRocCoCollection = false,
     Dictionary<string, string>? FieldValuesById = null,
-    Dictionary<string, string>? FieldValuesByKey = null
+    Dictionary<string, string>? FieldValuesByKey = null,
+    string? ApplicantType = null,
+    bool IncludeModification = false,
+    bool IncludeDuplicate = false
 ) : IRequest<ApiResponse<FeeCalculationResultDto>>;
 
 public class SimulateVariantComputationCommandValidator : AbstractValidator<SimulateVariantComputationCommand>
@@ -292,10 +327,10 @@ public class SimulateVariantComputationCommandValidator : AbstractValidator<Simu
     public SimulateVariantComputationCommandValidator()
     {
         RuleFor(x => x.ServiceVariantId).NotEmpty();
-        RuleFor(x => x.ValidityYears).InclusiveBetween(0, 20);
-        RuleFor(x => x.NoOfUnits).InclusiveBetween(1, 10000);
-        RuleFor(x => x.NoOfChannels).InclusiveBetween(1, 10000);
-        RuleFor(x => x.NoOfCopies).InclusiveBetween(1, 10000);
+        RuleFor(x => x.ValidityYears).InclusiveBetween(0, 20).When(x => x.ValidityYears.HasValue);
+        RuleFor(x => x.NoOfUnits).InclusiveBetween(1, 10000).When(x => x.NoOfUnits.HasValue);
+        RuleFor(x => x.NoOfChannels).InclusiveBetween(1, 10000).When(x => x.NoOfChannels.HasValue);
+        RuleFor(x => x.NoOfCopies).InclusiveBetween(1, 10000).When(x => x.NoOfCopies.HasValue);
         RuleFor(x => x.PowerWatts).GreaterThan(0m).When(x => x.PowerWatts.HasValue);
         RuleFor(x => x.BandwidthKHz).GreaterThan(0m).When(x => x.BandwidthKHz.HasValue);
     }
@@ -311,6 +346,7 @@ public class SimulateVariantComputationCommandHandler
     private readonly IServiceVariantElementFeeRepository _elementFeeRepo;
     private readonly IServiceVariantFormulaRepository _formulaRepo;
     private readonly IFormRepository _formRepo;
+    private readonly IApplicationFeeComputationService? _applicationFeeComputationService;
 
     public SimulateVariantComputationCommandHandler(
         IFeeCalculationEngine engine,
@@ -319,7 +355,8 @@ public class SimulateVariantComputationCommandHandler
         IServiceVariantFeeRepository variantFeeRepo,
         IServiceVariantElementFeeRepository elementFeeRepo,
         IServiceVariantFormulaRepository formulaRepo,
-        IFormRepository formRepo)
+        IFormRepository formRepo,
+        IApplicationFeeComputationService? applicationFeeComputationService = null)
     {
         _engine = engine;
         _variantRepo = variantRepo;
@@ -328,6 +365,7 @@ public class SimulateVariantComputationCommandHandler
         _elementFeeRepo = elementFeeRepo;
         _formulaRepo = formulaRepo;
         _formRepo = formRepo;
+        _applicationFeeComputationService = applicationFeeComputationService;
     }
 
     public async Task<ApiResponse<FeeCalculationResultDto>> Handle(
@@ -340,13 +378,68 @@ public class SimulateVariantComputationCommandHandler
             return ApiResponse<FeeCalculationResultDto>.NotFound("Service variant not found.");
         }
 
+        var activeForm = variant.ServiceId != Guid.Empty
+            ? await _formRepo.GetFormByServiceIdAsync(variant.ServiceId, variant.Id, null, cancellationToken)
+            : null;
+
+        var hasManualTechnicalSignals =
+            !string.IsNullOrWhiteSpace(request.StationClassCode) ||
+            request.PowerWatts.HasValue ||
+            !string.IsNullOrWhiteSpace(request.PowerTier) ||
+            !string.IsNullOrWhiteSpace(request.OperationMode) ||
+            !string.IsNullOrWhiteSpace(request.TransmissionMode) ||
+            !string.IsNullOrWhiteSpace(request.AmateurClass) ||
+            !string.IsNullOrWhiteSpace(request.ModificationScope);
+
+        // Client-Parity Pipeline: when IApplicationFeeComputationService is available and no manual technical signal
+        // overrides are forced, run the EXACT same extraction + branch-pruning + multi-particular + rule pipeline
+        // that real Client applications use for SOA generation.
+        if (_applicationFeeComputationService != null && !hasManualTechnicalSignals)
+        {
+            var (simApp, simApplicant, ignoredHiddenLabels) = BuildSimulatedApplication(variant, activeForm, request);
+
+            var extractOverrides = new ApplicationFeeExtractOverrides(
+                ValidityYears: request.ValidityYears,
+                NoOfUnits: request.NoOfUnits,
+                ExpirationDate: request.ExpirationDate,
+                NoOfCopies: request.NoOfCopies,
+                NoOfChannels: request.NoOfChannels,
+                BandwidthKHz: request.BandwidthKHz,
+                SpectrumAreaTier: request.SpectrumAreaTier,
+                FrequencyBand: request.FrequencyBand,
+                OverrideAnnualSufRate: request.OverrideAnnualSufRate,
+                IncludeAmateurRocCoCollection: request.IncludeAmateurRocCoCollection,
+                Element: request.Element
+            );
+
+            var outcome = await _applicationFeeComputationService.ComputeForApplicationAsync(
+                app: simApp,
+                targetApplicantId: simApplicant.Id,
+                overrides: extractOverrides,
+                asOfDate: DateTime.UtcNow,
+                cancellationToken: cancellationToken);
+
+            var multiCount = outcome.Result.LineItems
+                .Select(li => li.ParticularColumnIndex)
+                .Distinct()
+                .Count();
+            var safeMultiCount = Math.Max(1, multiCount);
+            var totalSheets = Math.Max(1, (int)Math.Ceiling(safeMultiCount / 3.0));
+
+            var enriched = outcome.Result with
+            {
+                IgnoredHiddenFieldLabels = ignoredHiddenLabels.Count > 0 ? ignoredHiddenLabels : null,
+                MultiParticularCount = safeMultiCount,
+                TotalSoaSheets = totalSheets
+            };
+
+            return ApiResponse<FeeCalculationResultDto>.Success(enriched);
+        }
+
         var rules = await _ruleRepo.GetByServiceVariantIdAsync(variant.Id, activeOnly: true, cancellationToken);
         var variantFees = await _variantFeeRepo.GetByServiceVariantIdAsync(variant.Id, cancellationToken);
         var elementFees = await _elementFeeRepo.GetByServiceVariantIdAsync(variant.Id, cancellationToken);
         var variantFormula = await _formulaRepo.GetByServiceVariantIdAsync(variant.Id, cancellationToken);
-        var activeForm = variant.ServiceId != Guid.Empty
-            ? await _formRepo.GetFormByServiceIdAsync(variant.ServiceId, variant.Id, null, cancellationToken)
-            : null;
 
         var resolvedPowerTier = !string.IsNullOrWhiteSpace(request.PowerTier)
             ? request.PowerTier.Trim()
@@ -376,11 +469,11 @@ public class SimulateVariantComputationCommandHandler
             Activity: activity,
             ApplicationType: appType,
             Element: request.Element,
-            ValidityYears: request.ValidityYears,
-            NoOfUnits: request.NoOfUnits,
+            ValidityYears: request.ValidityYears ?? 1,
+            NoOfUnits: request.NoOfUnits ?? 1,
             ExpirationDate: request.ExpirationDate,
-            NoOfCopies: request.NoOfCopies,
-            NoOfChannels: request.NoOfChannels,
+            NoOfCopies: request.NoOfCopies ?? 1,
+            NoOfChannels: request.NoOfChannels ?? 1,
             AsOfDate: DateTime.UtcNow,
             Category: variant.Service?.ServiceCategory?.Type,
             ServiceId: variant.ServiceId,
@@ -404,5 +497,145 @@ public class SimulateVariantComputationCommandHandler
 
         var result = _engine.Calculate(calcReq);
         return ApiResponse<FeeCalculationResultDto>.Success(result);
+    }
+
+    private static (Domain.Entities.Application App, Applicant Applicant, List<string> IgnoredHiddenLabels) BuildSimulatedApplication(
+        ServiceVariant variant,
+        Form? activeForm,
+        SimulateVariantComputationCommand request)
+    {
+        var fieldLookup = new Dictionary<Guid, Field>();
+        var fieldLabelLookup = new Dictionary<Guid, string>();
+        if (activeForm?.Sections != null)
+        {
+            foreach (var sec in activeForm.Sections.Where(s => !s.IsDeleted))
+            {
+                if (sec.SectionFields == null) continue;
+                foreach (var sf in sec.SectionFields)
+                {
+                    if (sf.Field != null)
+                    {
+                        fieldLookup[sf.FieldId] = sf.Field;
+                        var projected = EDGE.Application.Forms.Dtos.FormFieldDto.FromSectionField(sf, variant, activeForm.Id);
+                        fieldLabelLookup[sf.FieldId] = !string.IsNullOrWhiteSpace(projected.Label)
+                            ? projected.Label
+                            : sf.Field.Label;
+                    }
+                }
+            }
+        }
+
+        var applicantId = Guid.NewGuid();
+        var appId = Guid.NewGuid();
+        var submissionId = Guid.NewGuid();
+
+        var fieldValues = new List<FormFieldValue>();
+        if (request.FieldValuesById != null)
+        {
+            foreach (var (rawKey, rawVal) in request.FieldValuesById)
+            {
+                if (string.IsNullOrWhiteSpace(rawVal)) continue;
+                if (!Guid.TryParse(rawKey, out var fid)) continue;
+                fieldLookup.TryGetValue(fid, out var fieldEntity);
+                fieldValues.Add(new FormFieldValue
+                {
+                    Id = Guid.NewGuid(),
+                    FormSubmissionId = submissionId,
+                    FieldId = fid,
+                    Field = fieldEntity ?? new Field { Id = fid, Label = rawKey, FieldType = "text" },
+                    Value = rawVal
+                });
+            }
+        }
+
+        if (request.FieldValuesByKey != null)
+        {
+            foreach (var (rawKey, rawVal) in request.FieldValuesByKey)
+            {
+                if (string.IsNullOrWhiteSpace(rawVal) || string.IsNullOrWhiteSpace(rawKey)) continue;
+                // Avoid duplicating entries already matched by ID
+                var alreadyPresent = fieldValues.Any(fv =>
+                    fv.Field != null &&
+                    string.Equals(fv.Field.Label, rawKey, StringComparison.OrdinalIgnoreCase));
+                if (alreadyPresent) continue;
+
+                fieldValues.Add(new FormFieldValue
+                {
+                    Id = Guid.NewGuid(),
+                    FormSubmissionId = submissionId,
+                    FieldId = Guid.Empty,
+                    Field = new Field { Id = Guid.Empty, Label = rawKey, FieldType = "text" },
+                    Value = rawVal
+                });
+            }
+        }
+
+        // Compute hidden fields ignored due to Form Builder conditional branching
+        var ignoredHiddenLabels = new List<string>();
+        if (activeForm != null && fieldValues.Count > 0)
+        {
+            var visibleIds = FormConditionRuntimeEvaluator.ResolveVisibleFieldIds(activeForm, variant, fieldValues);
+            if (visibleIds != null && visibleIds.Count > 0)
+            {
+                foreach (var fv in fieldValues)
+                {
+                    if (fv.FieldId != Guid.Empty && !visibleIds.Contains(fv.FieldId))
+                    {
+                        var label = fieldLabelLookup.TryGetValue(fv.FieldId, out var lbl)
+                            ? lbl
+                            : (fv.Field?.Label ?? fv.FieldId.ToString());
+                        if (!ignoredHiddenLabels.Contains(label, StringComparer.OrdinalIgnoreCase))
+                        {
+                            ignoredHiddenLabels.Add(label);
+                        }
+                    }
+                }
+            }
+        }
+
+        var submission = new FormSubmission
+        {
+            Id = submissionId,
+            ApplicationId = appId,
+            ApplicantId = applicantId,
+            FormId = activeForm?.Id ?? Guid.Empty,
+            Form = activeForm,
+            FieldValues = fieldValues
+        };
+
+        var applicantType = string.Equals(request.ApplicantType, "company", StringComparison.OrdinalIgnoreCase)
+            ? ApplicantType.Company
+            : (variant.IsIndividual ? ApplicantType.Individual : ApplicantType.Company);
+
+        var applicant = new Applicant
+        {
+            Id = applicantId,
+            ApplicantType = applicantType,
+            ServiceId = variant.ServiceId,
+            Service = variant.Service,
+            ServiceVariantId = variant.Id,
+            ServiceVariant = variant,
+            IncludeModification = request.IncludeModification,
+            IncludeDuplicate = request.IncludeDuplicate,
+            FormSubmission = submission
+        };
+
+        var app = new Domain.Entities.Application
+        {
+            Id = appId,
+            ApplicationApplicants = new List<ApplicationApplicant>
+            {
+                new ApplicationApplicant
+                {
+                    ApplicationId = appId,
+                    ApplicantId = applicantId,
+                    Applicant = applicant,
+                    SequenceOrder = 1
+                }
+            },
+            FormSubmissions = new List<FormSubmission> { submission }
+        };
+
+        return (app, applicant, ignoredHiddenLabels);
     }
 }

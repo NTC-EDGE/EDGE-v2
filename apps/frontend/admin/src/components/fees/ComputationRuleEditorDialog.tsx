@@ -1,9 +1,10 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Plus, Trash2, GitBranch, Calculator } from "lucide-react";
+import { Plus, Trash2, GitBranch, Calculator, AlertTriangle } from "lucide-react";
 import {
   ConnectedFormFieldSummaryDto,
+  FormRuleSyncIssueDto,
   ServiceVariantComputationRuleDto,
   UpsertComputationRulePayload,
 } from "@edge/api";
@@ -34,6 +35,7 @@ export interface ComputationRuleEditorDialogProps {
   rule: ServiceVariantComputationRuleDto | null;
   connectedFormId?: string | null;
   connectedFormFields: ConnectedFormFieldSummaryDto[];
+  syncIssues?: FormRuleSyncIssueDto[];
   onSave: (payload: UpsertComputationRulePayload, existingRuleId: string | null) => Promise<void>;
 }
 
@@ -45,6 +47,7 @@ export function ComputationRuleEditorDialog({
   rule,
   connectedFormId,
   connectedFormFields,
+  syncIssues = [],
   onSave,
 }: ComputationRuleEditorDialogProps) {
   const [ruleName, setRuleName] = useState("");
@@ -104,14 +107,24 @@ export function ComputationRuleEditorDialog({
     if (source === "field" && connectedFormFields.length > 0) {
       const firstField = connectedFormFields[0];
       if (firstField !== undefined) {
+        const firstRepeaterCol =
+          firstField.fieldType.toLowerCase() === "repeater" &&
+          Array.isArray(firstField.repeaterColumns) &&
+          firstField.repeaterColumns.length > 0
+            ? firstField.repeaterColumns[0]
+            : undefined;
+        const firstValue = firstRepeaterCol
+          ? firstRepeaterCol.options[0]?.value ?? ""
+          : firstField.optionItems?.[0]?.value ?? firstField.options[0] ?? "";
         setPredicates((prev) => [
           ...prev,
           {
             source: "field",
             fieldId: firstField.fieldId,
+            columnKey: firstRepeaterCol?.key,
             key: firstField.label,
             operator: "equals",
-            value: firstField.options[0] ?? "",
+            value: firstValue,
           },
         ]);
         return;
@@ -294,141 +307,260 @@ export function ComputationRuleEditorDialog({
                     pred.source === "field"
                       ? connectedFormFields.find((f) => f.fieldId === pred.fieldId)
                       : undefined;
-                  const valueOptions = selectedField?.options ?? selectedSignal?.options ?? [];
+                  const isRepeaterField =
+                    selectedField !== undefined &&
+                    selectedField.fieldType.toLowerCase() === "repeater" &&
+                    Array.isArray(selectedField.repeaterColumns) &&
+                    selectedField.repeaterColumns.length > 0;
+                  const selectedRepeaterCol = isRepeaterField
+                    ? selectedField.repeaterColumns?.find((c) => c.key === pred.columnKey) ??
+                      selectedField.repeaterColumns?.[0]
+                    : undefined;
+
+                  const fieldOptionItems = selectedRepeaterCol
+                    ? selectedRepeaterCol.options
+                    : selectedField?.optionItems && selectedField.optionItems.length > 0
+                    ? selectedField.optionItems
+                    : (selectedField?.options ?? []).map((opt) => ({ label: opt, value: opt }));
+                  const signalOptionItems = (selectedSignal?.options ?? []).map((opt) => ({
+                    label: opt,
+                    value: opt,
+                  }));
+                  const valueOptionItems =
+                    pred.source === "field" ? fieldOptionItems : signalOptionItems;
+
+                  const fieldMissing =
+                    pred.source === "field" &&
+                    Boolean(pred.fieldId) &&
+                    selectedField === undefined;
+                  const valueMissing =
+                    pred.source === "field" &&
+                    !fieldMissing &&
+                    pred.operator === "equals" &&
+                    Boolean(pred.value) &&
+                    valueOptionItems.length > 0 &&
+                    !valueOptionItems.some(
+                      (o) =>
+                        o.value.toLowerCase() === (pred.value ?? "").toLowerCase() ||
+                        o.label.toLowerCase() === (pred.value ?? "").toLowerCase()
+                    );
+                  const matchedRuleIssue =
+                    rule !== null
+                      ? syncIssues.find(
+                          (issue) =>
+                            issue.ruleId === rule.id &&
+                            issue.fieldId === pred.fieldId &&
+                            (issue.code === "MissingField" || issue.code === "MissingOption")
+                        )
+                      : undefined;
 
                   return (
                     <div
                       key={idx}
-                      className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800"
+                      className={`space-y-1.5 p-2 rounded-lg bg-white dark:bg-slate-900 border ${
+                        fieldMissing || valueMissing || matchedRuleIssue
+                          ? "border-amber-300 dark:border-amber-700"
+                          : "border-slate-200 dark:border-slate-800"
+                      }`}
                     >
-                      <div className="sm:col-span-4">
-                        {pred.source === "field" ? (
-                          <select
-                            value={pred.fieldId ?? ""}
-                            onChange={(e) => {
-                              const nextField = connectedFormFields.find((f) => f.fieldId === e.target.value);
-                              updatePredicate(idx, {
-                                fieldId: e.target.value,
-                                key: nextField?.label ?? "",
-                                value: nextField?.options[0] ?? "",
-                              });
-                            }}
-                            className="w-full px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-[11px]"
-                          >
-                            {connectedFormFields.map((f) => (
-                              <option key={f.fieldId} value={f.fieldId}>
-                                {f.label} ({f.sectionTitle})
-                              </option>
-                            ))}
-                          </select>
-                        ) : (
-                          <select
-                            value={pred.key ?? "stationClass"}
-                            onChange={(e) => {
-                              const nextSig = CANONICAL_TECHNICAL_SIGNALS.find((s) => s.key === e.target.value);
-                              updatePredicate(idx, {
-                                key: e.target.value,
-                                value: nextSig?.options?.[0] ?? "",
-                              });
-                            }}
-                            className="w-full px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-[11px]"
-                          >
-                            {CANONICAL_TECHNICAL_SIGNALS.map((sig) => (
-                              <option key={sig.key} value={sig.key}>
-                                {sig.label}
-                              </option>
-                            ))}
-                          </select>
-                        )}
-                      </div>
-
-                      <div className="sm:col-span-3">
-                        <select
-                          value={pred.operator}
-                          onChange={(e) => updatePredicate(idx, { operator: parseOperator(e.target.value) })}
-                          className="w-full px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-[11px]"
-                        >
-                          {RULE_OPERATORS.map((op) => (
-                            <option key={op.value} value={op.value}>
-                              {op.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div className="sm:col-span-4">
-                        {pred.operator === "is_empty" || pred.operator === "is_not_empty" ? (
-                          <span className="text-[11px] text-slate-400 italic px-1">No value needed</span>
-                        ) : pred.operator === "between" ? (
-                          <div className="flex items-center gap-1">
-                            <input
-                              type="number"
-                              placeholder="Min"
-                              value={pred.min ?? ""}
-                              onChange={(e) =>
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                        <div className="sm:col-span-4 space-y-1">
+                          {pred.source === "field" ? (
+                            <>
+                              <select
+                                value={pred.fieldId ?? ""}
+                                onChange={(e) => {
+                                  const nextField = connectedFormFields.find(
+                                    (f) => f.fieldId === e.target.value
+                                  );
+                                  const nextCol =
+                                    nextField?.fieldType.toLowerCase() === "repeater" &&
+                                    nextField.repeaterColumns &&
+                                    nextField.repeaterColumns.length > 0
+                                      ? nextField.repeaterColumns[0]
+                                      : undefined;
+                                  const nextVal = nextCol
+                                    ? nextCol.options[0]?.value ?? ""
+                                    : nextField?.optionItems?.[0]?.value ??
+                                      nextField?.options[0] ??
+                                      "";
+                                  updatePredicate(idx, {
+                                    fieldId: e.target.value,
+                                    columnKey: nextCol?.key,
+                                    key: nextField?.label ?? "",
+                                    value: nextVal,
+                                  });
+                                }}
+                                className="w-full px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-[11px]"
+                              >
+                                {fieldMissing && pred.fieldId && (
+                                  <option value={pred.fieldId}>
+                                    [Removed] {pred.key ?? pred.fieldId}
+                                  </option>
+                                )}
+                                {connectedFormFields.map((f) => (
+                                  <option key={f.fieldId} value={f.fieldId}>
+                                    {f.label} ({f.sectionTitle})
+                                  </option>
+                                ))}
+                              </select>
+                              {isRepeaterField && selectedField.repeaterColumns && (
+                                <select
+                                  value={pred.columnKey ?? selectedRepeaterCol?.key ?? ""}
+                                  onChange={(e) => {
+                                    const nextCol = selectedField.repeaterColumns?.find(
+                                      (c) => c.key === e.target.value
+                                    );
+                                    updatePredicate(idx, {
+                                      columnKey: e.target.value,
+                                      value: nextCol?.options[0]?.value ?? "",
+                                    });
+                                  }}
+                                  className="w-full px-2 py-1 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50/40 dark:bg-indigo-950/40 text-[11px]"
+                                >
+                                  {selectedField.repeaterColumns.map((col) => (
+                                    <option key={col.key} value={col.key}>
+                                      Column: {col.label}
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
+                            </>
+                          ) : (
+                            <select
+                              value={pred.key ?? "stationClass"}
+                              onChange={(e) => {
+                                const nextSig = CANONICAL_TECHNICAL_SIGNALS.find(
+                                  (s) => s.key === e.target.value
+                                );
                                 updatePredicate(idx, {
-                                  min: e.target.value === "" ? undefined : Number(e.target.value),
-                                })
-                              }
+                                  key: e.target.value,
+                                  value: nextSig?.options?.[0] ?? "",
+                                });
+                              }}
                               className="w-full px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-[11px]"
-                            />
-                            <input
-                              type="number"
-                              placeholder="Max"
-                              value={pred.max ?? ""}
-                              onChange={(e) =>
-                                updatePredicate(idx, {
-                                  max: e.target.value === "" ? undefined : Number(e.target.value),
-                                })
-                              }
-                              className="w-full px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-[11px]"
-                            />
-                          </div>
-                        ) : pred.operator === "equals" && valueOptions.length > 0 ? (
+                            >
+                              {CANONICAL_TECHNICAL_SIGNALS.map((sig) => (
+                                <option key={sig.key} value={sig.key}>
+                                  {sig.label}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                        </div>
+
+                        <div className="sm:col-span-3">
                           <select
-                            value={pred.value ?? ""}
-                            onChange={(e) => updatePredicate(idx, { value: e.target.value })}
-                            className="w-full px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-[11px]"
-                          >
-                            <option value="">Select value...</option>
-                            {valueOptions.map((opt) => (
-                              <option key={opt} value={opt}>
-                                {opt}
-                              </option>
-                            ))}
-                          </select>
-                        ) : (
-                          <input
-                            type="text"
-                            placeholder={pred.operator === "in" ? "FB, FX/FB" : "Expected value"}
-                            value={pred.operator === "in" && pred.values ? pred.values.join(", ") : (pred.value ?? "")}
+                            value={pred.operator}
                             onChange={(e) =>
-                              updatePredicate(idx, {
-                                value: e.target.value,
-                                values:
-                                  pred.operator === "in"
-                                    ? e.target.value
-                                        .split(",")
-                                        .map((s) => s.trim())
-                                        .filter((s) => s.length > 0)
-                                    : undefined,
-                              })
+                              updatePredicate(idx, { operator: parseOperator(e.target.value) })
                             }
                             className="w-full px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-[11px]"
-                          />
-                        )}
+                          >
+                            {RULE_OPERATORS.map((op) => (
+                              <option key={op.value} value={op.value}>
+                                {op.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="sm:col-span-4">
+                          {pred.operator === "is_empty" || pred.operator === "is_not_empty" ? (
+                            <span className="text-[11px] text-slate-400 italic px-1">
+                              No value needed
+                            </span>
+                          ) : pred.operator === "between" ? (
+                            <div className="flex items-center gap-1">
+                              <input
+                                type="number"
+                                placeholder="Min"
+                                value={pred.min ?? ""}
+                                onChange={(e) =>
+                                  updatePredicate(idx, {
+                                    min: e.target.value === "" ? undefined : Number(e.target.value),
+                                  })
+                                }
+                                className="w-full px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-[11px]"
+                              />
+                              <input
+                                type="number"
+                                placeholder="Max"
+                                value={pred.max ?? ""}
+                                onChange={(e) =>
+                                  updatePredicate(idx, {
+                                    max: e.target.value === "" ? undefined : Number(e.target.value),
+                                  })
+                                }
+                                className="w-full px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-[11px]"
+                              />
+                            </div>
+                          ) : pred.operator === "equals" && valueOptionItems.length > 0 ? (
+                            <select
+                              value={pred.value ?? ""}
+                              onChange={(e) => updatePredicate(idx, { value: e.target.value })}
+                              className="w-full px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-[11px]"
+                            >
+                              <option value="">Select value...</option>
+                              {valueMissing && pred.value && (
+                                <option value={pred.value}>[Removed] {pred.value}</option>
+                              )}
+                              {valueOptionItems.map((opt) => (
+                                <option key={opt.value} value={opt.value}>
+                                  {opt.label !== opt.value
+                                    ? `${opt.label} (${opt.value})`
+                                    : opt.label}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <input
+                              type="text"
+                              placeholder={pred.operator === "in" ? "FB, FX/FB" : "Expected value"}
+                              value={
+                                pred.operator === "in" && pred.values
+                                  ? pred.values.join(", ")
+                                  : pred.value ?? ""
+                              }
+                              onChange={(e) =>
+                                updatePredicate(idx, {
+                                  value: e.target.value,
+                                  values:
+                                    pred.operator === "in"
+                                      ? e.target.value
+                                          .split(",")
+                                          .map((s) => s.trim())
+                                          .filter((s) => s.length > 0)
+                                      : undefined,
+                                })
+                              }
+                              className="w-full px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-[11px]"
+                            />
+                          )}
+                        </div>
+
+                        <div className="sm:col-span-1 flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() => removePredicate(idx)}
+                            className="p-1.5 text-slate-400 hover:text-rose-500 rounded-lg"
+                            title="Remove condition"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
 
-                      <div className="sm:col-span-1 flex justify-end">
-                        <button
-                          type="button"
-                          onClick={() => removePredicate(idx)}
-                          className="p-1.5 text-slate-400 hover:text-rose-500 rounded-lg"
-                          title="Remove condition"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
+                      {(fieldMissing || valueMissing) && (
+                        <div className="flex items-center gap-1.5 text-[10px] font-medium text-amber-700 dark:text-amber-300 px-1">
+                          <AlertTriangle className="w-3 h-3 shrink-0" />
+                          <span>
+                            {fieldMissing
+                              ? "Field was removed in Form Builder — select an active field."
+                              : "Saved option no longer exists in Form Builder — select an active option."}
+                          </span>
+                        </div>
+                      )}
                     </div>
                   );
                 })}

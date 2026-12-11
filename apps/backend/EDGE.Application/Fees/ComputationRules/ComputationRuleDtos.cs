@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using EDGE.Application.Forms.Dtos;
 using EDGE.Domain.Entities;
 
 namespace EDGE.Application.Fees.ComputationRules;
@@ -43,12 +44,56 @@ public record ServiceVariantComputationRuleDto(
     );
 }
 
+public record ConnectedFieldOptionDto(
+    string? Id,
+    string Label,
+    string Value
+);
+
+public record ConnectedRepeaterColumnDto(
+    string Key,
+    string Label,
+    string Type,
+    List<ConnectedFieldOptionDto> Options
+);
+
 public record ConnectedFormFieldSummaryDto(
     Guid FieldId,
     string Label,
     string FieldType,
     string SectionTitle,
-    List<string> Options
+    List<string> Options,
+    List<ConnectedFieldOptionDto>? OptionItems = null,
+    List<ConnectedRepeaterColumnDto>? RepeaterColumns = null
+);
+
+public record VariantElementOptionDto(
+    Guid Id,
+    string Code,
+    string Name
+);
+
+public record FormRuleSyncIssueDto(
+    string Severity,
+    string Code,
+    Guid? RuleId,
+    string? RuleName,
+    Guid? FieldId,
+    string? FieldLabel,
+    string? ColumnKey,
+    string? ReferencedValue,
+    string Message
+);
+
+public record FormRuleSyncStatusDto(
+    string Status,
+    Guid? ConnectedFormId,
+    string? ConnectedFormName,
+    string? ConnectedFormVersion,
+    DateTime? FormUpdatedAt,
+    int RelinkedRulesCount,
+    int CascadedOptionRenamesCount,
+    List<FormRuleSyncIssueDto> Issues
 );
 
 public record VariantComputationRulesResponseDto(
@@ -61,7 +106,10 @@ public record VariantComputationRulesResponseDto(
     string? ConnectedFormName,
     string? ConnectedFormVersion,
     List<ConnectedFormFieldSummaryDto> ConnectedFormFields,
-    List<ServiceVariantComputationRuleDto> Rules
+    List<ServiceVariantComputationRuleDto> Rules,
+    FormDto? ConnectedFormSchema = null,
+    List<VariantElementOptionDto>? VariantElements = null,
+    FormRuleSyncStatusDto? SyncStatus = null
 );
 
 public record FormFieldFeeRuleLinkDto(
@@ -71,5 +119,6 @@ public record FormFieldFeeRuleLinkDto(
     string RuleName,
     Guid ServiceVariantId,
     string? VariantName,
-    List<string> ReferencedValues
+    List<string> ReferencedValues,
+    string? ColumnKey = null
 );

@@ -42,7 +42,10 @@ public record FeeCalculationResultDto(
     IReadOnlyList<string>? Advisories = null,
     string? CombinationSummary = null,
     string? MatchedRuleName = null,
-    Guid? MatchedRuleId = null
+    Guid? MatchedRuleId = null,
+    IReadOnlyList<string>? IgnoredHiddenFieldLabels = null,
+    int MultiParticularCount = 1,
+    int TotalSoaSheets = 1
 );
 
 public record FeeCalculationRequest(

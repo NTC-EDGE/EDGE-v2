@@ -937,12 +937,56 @@ export interface ServiceVariantComputationRuleDto {
   lastModifiedAt?: string | null;
 }
 
+export interface ConnectedFieldOptionDto {
+  id?: string | null;
+  label: string;
+  value: string;
+}
+
+export interface ConnectedRepeaterColumnDto {
+  key: string;
+  label: string;
+  type: string;
+  options: ConnectedFieldOptionDto[];
+}
+
 export interface ConnectedFormFieldSummaryDto {
   fieldId: string;
   label: string;
   fieldType: string;
   sectionTitle: string;
   options: string[];
+  optionItems?: ConnectedFieldOptionDto[] | null;
+  repeaterColumns?: ConnectedRepeaterColumnDto[] | null;
+}
+
+export interface VariantElementOptionDto {
+  id: string;
+  code: string;
+  name: string;
+}
+
+export interface FormRuleSyncIssueDto {
+  severity: 'Error' | 'Warning' | 'Info' | string;
+  code: 'MissingField' | 'MissingOption' | 'OutdatedFormVersion' | 'UnmappedOption' | string;
+  ruleId?: string | null;
+  ruleName?: string | null;
+  fieldId?: string | null;
+  fieldLabel?: string | null;
+  columnKey?: string | null;
+  referencedValue?: string | null;
+  message: string;
+}
+
+export interface FormRuleSyncStatusDto {
+  status: 'InSync' | 'AutoSynced' | 'Warning' | 'Error' | string;
+  connectedFormId?: string | null;
+  connectedFormName?: string | null;
+  connectedFormVersion?: string | null;
+  formUpdatedAt?: string | null;
+  relinkedRulesCount: number;
+  cascadedOptionRenamesCount: number;
+  issues: FormRuleSyncIssueDto[];
 }
 
 export interface VariantComputationRulesResponseDto {
@@ -956,6 +1000,9 @@ export interface VariantComputationRulesResponseDto {
   connectedFormVersion?: string | null;
   connectedFormFields: ConnectedFormFieldSummaryDto[];
   rules: ServiceVariantComputationRuleDto[];
+  connectedFormSchema?: FormDto | null;
+  variantElements?: VariantElementOptionDto[] | null;
+  syncStatus?: FormRuleSyncStatusDto | null;
 }
 
 export interface FormFieldFeeRuleLinkDto {
@@ -966,6 +1013,7 @@ export interface FormFieldFeeRuleLinkDto {
   serviceVariantId: string;
   variantName?: string | null;
   referencedValues: string[];
+  columnKey?: string | null;
 }
 
 export interface ComputationRuleVariantGroupDto {
@@ -1004,10 +1052,10 @@ export interface SimulateVariantComputationPayload {
   transmissionMode?: string | null;
   amateurClass?: string | null;
   modificationScope?: string | null;
-  validityYears: number;
-  noOfUnits: number;
-  noOfChannels: number;
-  noOfCopies: number;
+  validityYears?: number | null;
+  noOfUnits?: number | null;
+  noOfChannels?: number | null;
+  noOfCopies?: number | null;
   bandwidthKHz?: number | null;
   spectrumAreaTier?: string | null;
   frequencyBand?: string | null;
@@ -1016,6 +1064,9 @@ export interface SimulateVariantComputationPayload {
   includeAmateurRocCoCollection?: boolean;
   fieldValuesById?: Record<string, string>;
   fieldValuesByKey?: Record<string, string>;
+  applicantType?: 'individual' | 'company' | null;
+  includeModification?: boolean;
+  includeDuplicate?: boolean;
 }
 
 export interface SimulatedFeeLineItemDto {
@@ -1043,9 +1094,14 @@ export interface SimulatedFeeCalculationResultDto {
   taxAmount: number;
   totalAmount: number;
   lineItems: SimulatedFeeLineItemDto[];
+  extractedParameters?: Record<string, string> | null;
   advisories?: string[] | null;
+  combinationSummary?: string | null;
   matchedRuleName?: string | null;
   matchedRuleId?: string | null;
+  ignoredHiddenFieldLabels?: string[] | null;
+  multiParticularCount?: number;
+  totalSoaSheets?: number;
 }
 
 export interface ServiceVariantElementFeeGroup {
@@ -2015,6 +2071,7 @@ export interface FormFieldDto {
   orderIndex: number;
   validationRules?: string | null;
   visibilityCondition?: string | null;
+  options?: ConnectedFieldOptionDto[] | null;
 }
 
 export interface FormSectionDto {
@@ -2029,7 +2086,10 @@ export interface FormSectionDto {
 
 export interface FormDto {
   formId: string;
+  key?: string | null;
+  name?: string | null;
   serviceId: string;
+  serviceVariantId?: string | null;
   version: string;
   sections: FormSectionDto[];
 }
