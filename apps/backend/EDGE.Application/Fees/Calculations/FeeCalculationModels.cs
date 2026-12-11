@@ -40,7 +40,9 @@ public record FeeCalculationResultDto(
     string? StatutoryBasis = null,
     IReadOnlyDictionary<string, string>? ExtractedParameters = null,
     IReadOnlyList<string>? Advisories = null,
-    string? CombinationSummary = null
+    string? CombinationSummary = null,
+    string? MatchedRuleName = null,
+    Guid? MatchedRuleId = null
 );
 
 public record FeeCalculationRequest(
@@ -71,5 +73,8 @@ public record FeeCalculationRequest(
     string? FrequencyBand = null,
     decimal? OverrideAnnualSufRate = null,
     bool IncludeAmateurRocCoCollection = false,
-    string? PaymentStage = null
+    string? PaymentStage = null,
+    ExtractedTechnicalContext? TechnicalContext = null,
+    IReadOnlyList<ServiceVariantComputationRule>? ComputationRules = null,
+    Guid? ActiveFormId = null
 );

@@ -458,7 +458,7 @@ public static class CertificatesCategorySeederData
         }),
         new("NTC_1_03", Guid.Parse("f0300000-0000-0000-0000-000000000001"), Guid.Parse("f03a0000-0000-0000-0000-000000000000"), new()
         {
-            new("certificateParticulars", "Certificate Particulars", new() { "noOfYears", "licenseNo", "dateOfExpiry", "modificationDueTo" }),
+            new("certificateParticulars", "Certificate Particulars", new() { "noOfYears", "classOfAmateur", "clubOperationMode", "licenseNo", "dateOfExpiry", "modificationDueTo" }),
             new("examSeminarDetails", "Exam / Seminar Details", new() { "examSeminarAddress", "examSeminarDate", "examSeminarRating" })
         }),
         new("NTC_1_19", Guid.Parse("f1900000-0000-0000-0000-000000000001"), Guid.Parse("f19a0000-0000-0000-0000-000000000000"), new()
@@ -481,7 +481,7 @@ public static class CertificatesCategorySeederData
         }),
         new("NTC_1_22", Guid.Parse("f2200000-0000-0000-0000-000000000001"), Guid.Parse("f22a0000-0000-0000-0000-000000000000"), new()
         {
-            new("location", "Location", new() { "noOfYears", "serviceArea", "exactLocation", "longitude", "latitude" }),
+            new("location", "Location", new() { "noOfYears", "dateOfExpiry", "serviceArea", "exactLocation", "longitude", "latitude" }),
             new("tvroEquipment", "Particulars of Equipment", new() { "tvroEquipment" }),
             new("antennaSystem", "Particulars of Antenna System", new() { "tvroAntenna" }),
             new("signalReception", "Particulars of Signal to be Received", new() { "tvroSignal" })

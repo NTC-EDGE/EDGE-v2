@@ -17,6 +17,13 @@ import {
   UpdateUacsAccountPayload,
   RemapUacsAccountPayload,
   RemapUacsAccountResult,
+  ServiceVariantComputationRuleDto,
+  VariantComputationRulesResponseDto,
+  FormFieldFeeRuleLinkDto,
+  ComputationRuleVariantGroupDto,
+  UpsertComputationRulePayload,
+  SimulateVariantComputationPayload,
+  SimulatedFeeCalculationResultDto,
 } from '@edge/api';
 
 export interface ServiceCatalogItem {
@@ -463,6 +470,92 @@ export function useFeesService() {
     return res.succeeded;
   };
 
+  // --- CONDITIONAL COMPUTATION RULES CRUD & SIMULATOR ---
+  const useComputationRuleVariantGroups = (
+    serviceId?: string,
+    searchTerm?: string,
+    enabled = true
+  ) => {
+    let url: string | null = null;
+    if (enabled) {
+      const params = new URLSearchParams();
+      if (serviceId) params.append('serviceId', serviceId);
+      if (searchTerm) params.append('searchTerm', searchTerm);
+      const qs = params.toString();
+      url = qs ? `/api/v2/fees/computation-rules/variants?${qs}` : '/api/v2/fees/computation-rules/variants';
+    }
+    const query = useQuery<{ succeeded: boolean; data: ComputationRuleVariantGroupDto[] }>(url);
+    return {
+      ...query,
+      data: query.data?.data !== undefined && query.data?.data !== null ? query.data.data : [],
+    };
+  };
+
+  const useVariantComputationRules = (serviceVariantId?: string | null, enabled = true) => {
+    const url = enabled && serviceVariantId ? `/api/v2/fees/variants/${serviceVariantId}/computation-rules` : null;
+    const query = useQuery<{ succeeded: boolean; data: VariantComputationRulesResponseDto }>(url);
+    return {
+      ...query,
+      data: query.data?.data ?? null,
+    };
+  };
+
+  const useFormFieldFeeRuleLinks = (
+    serviceId?: string | null,
+    formId?: string | null,
+    enabled = true
+  ) => {
+    let url: string | null = null;
+    if (enabled && (serviceId || formId)) {
+      const params = new URLSearchParams();
+      if (serviceId) params.append('serviceId', serviceId);
+      if (formId) params.append('formId', formId);
+      url = `/api/v2/fees/computation-rules/form-links?${params.toString()}`;
+    }
+    const query = useQuery<{ succeeded: boolean; data: FormFieldFeeRuleLinkDto[] }>(url);
+    return {
+      ...query,
+      data: query.data?.data !== undefined && query.data?.data !== null ? query.data.data : [],
+    };
+  };
+
+  const createComputationRule = async (
+    serviceVariantId: string,
+    payload: UpsertComputationRulePayload
+  ): Promise<ServiceVariantComputationRuleDto | null> => {
+    const res = await post<{ succeeded: boolean; data: ServiceVariantComputationRuleDto }, UpsertComputationRulePayload>(
+      `/api/v2/fees/variants/${serviceVariantId}/computation-rules`,
+      payload
+    );
+    return res.data ?? null;
+  };
+
+  const updateComputationRule = async (
+    ruleId: string,
+    payload: UpsertComputationRulePayload
+  ): Promise<ServiceVariantComputationRuleDto | null> => {
+    const res = await put<{ succeeded: boolean; data: ServiceVariantComputationRuleDto }, UpsertComputationRulePayload>(
+      `/api/v2/fees/computation-rules/${ruleId}`,
+      payload
+    );
+    return res.data ?? null;
+  };
+
+  const deleteComputationRule = async (ruleId: string): Promise<void> => {
+    await del<void>(`/api/v2/fees/computation-rules/${ruleId}`);
+  };
+
+  const simulateVariantComputation = async (
+    serviceVariantId: string,
+    payload: SimulateVariantComputationPayload
+  ): Promise<SimulatedFeeCalculationResultDto | null> => {
+    const res = await post<{ succeeded: boolean; data: SimulatedFeeCalculationResultDto }, SimulateVariantComputationPayload>(
+      `/api/v2/fees/variants/${serviceVariantId}/simulate`,
+      payload
+    );
+    return res.data ?? null;
+  };
+
   return {
     useFees,
     createFee,
@@ -489,6 +582,13 @@ export function useFeesService() {
     deleteServiceVariantFee,
     updateVariantFormula,
     updateVariantElementFormula,
+    useComputationRuleVariantGroups,
+    useVariantComputationRules,
+    useFormFieldFeeRuleLinks,
+    createComputationRule,
+    updateComputationRule,
+    deleteComputationRule,
+    simulateVariantComputation,
     useServiceVariantElementFees,
     createServiceVariantElementFee,
     updateServiceVariantElementFee,

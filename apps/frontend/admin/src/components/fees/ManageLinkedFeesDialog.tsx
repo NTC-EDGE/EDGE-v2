@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Tag,
   Edit2,
@@ -17,7 +17,10 @@ import {
   Calculator,
   Sparkles,
   HelpCircle,
+  GitBranch,
+  Play,
 } from "lucide-react";
+import { ComputationRulesTabPanel } from "./ComputationRulesTabPanel";
 import {
   ServiceFee,
   ServiceVariantFee,
@@ -54,6 +57,7 @@ export interface ManageLinkedFeesDialogProps {
   secondaryId?: string | null;
   entityTitle: string;
   entitySubtitle?: string;
+  initialTab?: "fees" | "rules" | "simulator";
   canManage: boolean;
   onEditFee: (
     item: ServiceFee | ServiceVariantFee | ServiceVariantElementFee
@@ -72,6 +76,7 @@ export function ManageLinkedFeesDialog({
   secondaryId,
   entityTitle,
   entitySubtitle,
+  initialTab = "fees",
   canManage,
   onEditFee,
   onDeleteFee,
@@ -91,6 +96,13 @@ export function ManageLinkedFeesDialog({
   const [customFormulaText, setCustomFormulaText] = useState("");
   const [savingFormula, setSavingFormula] = useState(false);
   const [formulaError, setFormulaError] = useState<string | null>(null);
+  const [dialogTab, setDialogTab] = useState<"fees" | "rules" | "simulator">(initialTab);
+
+  useEffect(() => {
+    if (open) {
+      setDialogTab(entityType === "service-variant" ? initialTab : "fees");
+    }
+  }, [open, entityType, initialTab]);
 
   // On-demand fetch by ID specifically for this entity
   const isService = entityType === "service";
@@ -439,6 +451,55 @@ export function ManageLinkedFeesDialog({
 
         {/* Content Body (includes Statutory Formula & Editor so table is never crushed) */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
+          {isVariant && entityId !== null && (
+            <div className="flex items-center gap-1.5 border-b border-slate-200 dark:border-slate-800 pb-3">
+              <button
+                type="button"
+                onClick={() => setDialogTab("fees")}
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                  dialogTab === "fees"
+                    ? "bg-indigo-600 text-white"
+                    : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                }`}
+              >
+                <Coins className="w-3.5 h-3.5" />
+                Component Fees
+              </button>
+              <button
+                type="button"
+                onClick={() => setDialogTab("rules")}
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                  dialogTab === "rules"
+                    ? "bg-indigo-600 text-white"
+                    : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                }`}
+              >
+                <GitBranch className="w-3.5 h-3.5" />
+                Conditional Rules
+              </button>
+              <button
+                type="button"
+                onClick={() => setDialogTab("simulator")}
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                  dialogTab === "simulator"
+                    ? "bg-indigo-600 text-white"
+                    : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                }`}
+              >
+                <Play className="w-3.5 h-3.5" />
+                Simulator
+              </button>
+            </div>
+          )}
+
+          {isVariant && entityId !== null && dialogTab !== "fees" ? (
+            <ComputationRulesTabPanel
+              serviceVariantId={entityId}
+              canManage={canManage}
+              mode={dialogTab === "simulator" ? "simulator" : "rules"}
+            />
+          ) : (
+            <>
           {/* Statutory Formula Display / Editor */}
           {compositeFormula !== null && (
             <div className="px-4 py-3.5 rounded-2xl bg-indigo-500/10 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800/80 shadow-sm space-y-3">
@@ -850,6 +911,8 @@ export function ManageLinkedFeesDialog({
                 </table>
               </div>
             </div>
+          )}
+            </>
           )}
         </div>
 

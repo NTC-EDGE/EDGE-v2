@@ -46,6 +46,30 @@ public static class FastTrackFormSeeder
         }
 
         var fk = fieldKeyOrId.Trim();
+        var sk = serviceKeyOrFormKey.Trim().ToUpperInvariant();
+
+        if (string.Equals(fk, "clubOperationMode", StringComparison.OrdinalIgnoreCase))
+        {
+            return @"{""variants"":[""Amateur Radio Club Station License (New)"",""Amateur Radio Club Station License (Renewal)""]}";
+        }
+        if (string.Equals(fk, "transmissionMode", StringComparison.OrdinalIgnoreCase))
+        {
+            return @"{""variants"":[""Private Coastal Station License (New)"",""Private Coastal Station License (Renewal)"",""Private Coastal Station License (Modification)"",""Public Coastal Station License (New)"",""Public Coastal Station License (Renewal)"",""Public Coastal Station License (Modification)""]}";
+        }
+        if (string.Equals(fk, "frequencyBand", StringComparison.OrdinalIgnoreCase))
+        {
+            return @"{""variants"":[""Radio Station License - Microwave (Renewal)"",""Radio Station License - Microwave (Modification)""]}";
+        }
+        if (string.Equals(fk, "modificationScope", StringComparison.OrdinalIgnoreCase))
+        {
+            return @"{""variants"":[""Modification""]}";
+        }
+        if (string.Equals(fk, "dateOfExpiry", StringComparison.OrdinalIgnoreCase) &&
+            (sk is "NTC_1_04" or "NTC_1_11" or "NTC_AERO_LICENSES" or "NTC_OTHER_LICENSES" or "NTC_1_22" or "NTC_TVRO_LICENSES"))
+        {
+            return @"{""variants"":[""Renewal""]}";
+        }
+
         bool isNoOfYears = string.Equals(fk, "noOfYears", StringComparison.OrdinalIgnoreCase) ||
                            (Guid.TryParse(fk, out var parsedId) && parsedId == CanonicalNoOfYearsFieldId);
         if (!isNoOfYears)
@@ -53,7 +77,6 @@ public static class FastTrackFormSeeder
             return null;
         }
 
-        var sk = serviceKeyOrFormKey.Trim().ToUpperInvariant();
         return sk switch
         {
             "NTC_1_02" => @"{""excludedVariants"":[""Modification"",""Temporary Radio Operator Certificate for Foreign Pilot (New)"",""Temporary Radio Operator Certificate for Foreign Pilot (Modification)""]}",

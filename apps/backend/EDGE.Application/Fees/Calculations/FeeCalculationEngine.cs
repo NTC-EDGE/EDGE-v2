@@ -26,6 +26,13 @@ public class FeeCalculationEngine : IFeeCalculationEngine
             s is not DefaultFeeCalculationStrategy &&
             s.CanHandle(request.Category, request.Activity, request.ApplicationType));
 
+        // 1b. Evaluate Form-Connected Conditional Computation Rules FIRST when configured for the ServiceVariant
+        var conditionalMatch = ConditionalComputationRuleEvaluator.Evaluate(request);
+        if (conditionalMatch != null)
+        {
+            return FinalizeResult(conditionalMatch.Result, request);
+        }
+
         // 2. Try to evaluate dynamic fee configuration from Database if provided
         var hasServiceFees = request.ServiceFees != null && request.ServiceFees.Any(sf => sf.IsActive && !sf.IsDeleted);
         var hasVariantFees = request.VariantFees != null && request.VariantFees.Any(vf => vf.IsActive && !vf.IsDeleted);

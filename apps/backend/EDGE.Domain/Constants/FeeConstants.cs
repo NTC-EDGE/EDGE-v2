@@ -838,9 +838,11 @@ public static class FeeConstants
         public const decimal OtherBwaIf = 480.00m;
         public const decimal OtherWdnLf = 480.00m;
         public const decimal OtherWdnIf = 480.00m;
+        public const decimal OtherWdnCpf = 360.00m;
         public const decimal OtherBtsLf = 480.00m;
         public const decimal OtherBtsIf = 480.00m;
         public const decimal OtherBtsCpf = 360.00m;
+        public const decimal OtherDefaultModCpf = 360.00m;
 
         // Licenses: TVRO & CATV Rates
         public const decimal TvroLicenseFee = 2600.00m;
@@ -988,7 +990,10 @@ public static class FeeConstants
         public const string LicenseFlmModification = "FEERSL = (FF)(UNIT) + (CPF)(UNIT) + (MOD)(UNIT) + DST";
         public const string LicenseFlmPortableModification = "FEERSL = MOD + DST";
 
+        public const string LicenseOtherNew = "FEERSL = (CPF)(CH_UNIT) + (LF)(CH_UNIT)(YR) + (IF)(CH_UNIT)(YR) + (SUF)(YR) + DST";
         public const string LicenseOtherRenewal = "FEERSL = (LF)(CH_UNIT)(YR) + (IF)(CH_UNIT)(YR) + (SUF)(YR) + DST + SUR";
+        public const string LicenseOtherModification = "FEERSL = FF + (CPF)(CH_UNIT) + MOD + DST";
+        public const string LicenseOtherModificationAdminOnly = "FEERSL = FF + MOD + DST";
         public const string LicenseOtherBtsModification = "FEERSL = FF + (CPF)(CH_UNIT) + MOD + DST";
 
         public const string LicenseTvroNew = "FEETVRORSL = (LF)(YR) + DST";

@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useMemo, Suspense } from "react";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
-import { CircleDollarSign, Plus, Search, Coins, Tag, Blocks, Scale, Landmark, Loader2, X } from "lucide-react";
+import { CircleDollarSign, Plus, Search, Coins, Tag, Blocks, Scale, Landmark, Loader2, X, GitBranch } from "lucide-react";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { formatApplicationType } from "@/components/fees/ServiceVariantFeesTable";
 import { useFeesService } from "@/services/feesService";
@@ -21,6 +21,7 @@ import {
   UacsAccountDto,
   CreateUacsAccountPayload,
   RemapUacsAccountPayload,
+  ComputationRuleVariantGroupDto,
 } from "@edge/api";
 import { Button } from "@/components/ui/button";
 import { FeesTable } from "@/components/fees/FeesTable";
@@ -30,6 +31,7 @@ import { RemapUacsAccountDialog } from "@/components/fees/RemapUacsAccountDialog
 import { ServiceFeesTable } from "@/components/fees/ServiceFeesTable";
 import { ServiceVariantFeesTable } from "@/components/fees/ServiceVariantFeesTable";
 import { ServiceVariantElementFeesTable } from "@/components/fees/ServiceVariantElementFeesTable";
+import { ComputationRuleVariantsTable } from "@/components/fees/ComputationRuleVariantsTable";
 import { ManageLinkedFeesDialog, ManageLinkedFeesEntityType } from "@/components/fees/ManageLinkedFeesDialog";
 import { CreateRecordDialog } from "@/components/fees/CreateRecordDialog";
 import { EditRecordDialog } from "@/components/fees/EditRecordDialog";
@@ -38,13 +40,14 @@ import { isForbiddenError, PageForbiddenState } from "@/components/PageForbidden
 import { showToast } from "@/components/ui/toast-notification";
 
 type FeeRecordTabType = "fees" | "service-fees" | "service-variant-fees" | "service-variant-element-fees";
-type TabType = FeeRecordTabType | "uacs-accounts";
+type TabType = FeeRecordTabType | "uacs-accounts" | "conditional-rules";
 
 const VALID_FEE_TABS: readonly TabType[] = [
   "fees",
   "uacs-accounts",
   "service-fees",
   "service-variant-fees",
+  "conditional-rules",
   "service-variant-element-fees",
 ];
 
@@ -98,6 +101,7 @@ function FeesNotesContent() {
     useServiceFees, createServiceFee, updateServiceFee, deleteServiceFee,
     useServiceVariantFees, createServiceVariantFee, updateServiceVariantFee, deleteServiceVariantFee,
     useServiceVariantElementFees, createServiceVariantElementFee, updateServiceVariantElementFee, deleteServiceVariantElementFee,
+    useComputationRuleVariantGroups,
     useElements, useServices,
   } = useFeesService();
 
@@ -198,6 +202,7 @@ function FeesNotesContent() {
     serviceId?: string | null;
     entityTitle: string;
     entitySubtitle?: string;
+    initialTab?: "fees" | "rules" | "simulator";
   }>({
     open: false,
     entityType: "service",
@@ -283,7 +288,17 @@ function FeesNotesContent() {
     isUacsFormOpen || remapUacsTarget !== null || (activeTab === "fees" && (isCreateOpen || isEditOpen))
   );
 
-  const error = errorFees || errorUacs || errorSFees || errorSVFees || errorSVEFees;
+  const {
+    data: conditionalRuleGroups = [],
+    isLoading: loadingConditionalRules,
+    error: errorConditionalRules,
+  } = useComputationRuleVariantGroups(
+    activeTab === "conditional-rules" && serviceFilter ? serviceFilter : undefined,
+    activeTab === "conditional-rules" ? debouncedSearch : undefined,
+    activeTab === "conditional-rules"
+  );
+
+  const error = errorFees || errorUacs || errorSFees || errorSVFees || errorSVEFees || errorConditionalRules;
 
   // Paginated backend-driven search for the toolbar Service Filter dropdown
   const {
@@ -320,6 +335,7 @@ function FeesNotesContent() {
     (activeTab === "uacs-accounts" && loadingUacs) ||
     (activeTab === "service-fees" && loadingSFees) ||
     (activeTab === "service-variant-fees" && loadingSVFees) ||
+    (activeTab === "conditional-rules" && loadingConditionalRules) ||
     (activeTab === "service-variant-element-fees" && loadingSVEFees);
 
   const invalidatePrefix = (prefix: string) => {
@@ -694,7 +710,7 @@ function FeesNotesContent() {
               Manage administrative fee codes, and configure dynamic formulas (e.g. <code className="font-mono text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/50 px-1 py-0.5 rounded font-bold">{"{RATE} * {YEARS}"}</code>) and late renewal penalties mapped to service variants.
             </p>
           </div>
-          {canManage && (
+          {canManage && activeTab !== "conditional-rules" && (
             <Button
               onClick={() => {
                 if (activeTab === "uacs-accounts") {
@@ -769,6 +785,18 @@ function FeesNotesContent() {
           >
             <Scale className="w-3.5 h-3.5 text-indigo-400" />
             <span>Variant Rates & Formulas</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab("conditional-rules")}
+            className={`px-3 py-2 text-xs font-semibold rounded-xl flex items-center gap-2 transition-all ${
+              activeTab === "conditional-rules"
+                ? "bg-indigo-600 text-white shadow-sm ring-2 ring-indigo-400/40"
+                : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800"
+            }`}
+          >
+            <GitBranch className="w-3.5 h-3.5 text-purple-400" />
+            <span>Conditional Rules</span>
           </button>
 
           <button
@@ -942,6 +970,24 @@ function FeesNotesContent() {
                 onManageFees={handleManageVariantFees}
               />
             )}
+            {activeTab === "conditional-rules" && (
+              <ComputationRuleVariantsTable
+                groups={conditionalRuleGroups}
+                loading={loadingConditionalRules}
+                canManage={canManage}
+                onManageVariant={(group: ComputationRuleVariantGroupDto) => {
+                  setManageDialog({
+                    open: true,
+                    entityType: "service-variant",
+                    entityId: group.serviceVariantId,
+                    serviceId: group.serviceId ?? null,
+                    entityTitle: group.variantName,
+                    entitySubtitle: formatApplicationType(group.applicationType),
+                    initialTab: "rules",
+                  });
+                }}
+              />
+            )}
             {activeTab === "service-variant-element-fees" && (
               <ServiceVariantElementFeesTable 
                 groups={serviceVariantElementFeeGroups} 
@@ -967,6 +1013,7 @@ function FeesNotesContent() {
         secondaryId={manageDialog.secondaryId}
         entityTitle={manageDialog.entityTitle}
         entitySubtitle={manageDialog.entitySubtitle}
+        initialTab={manageDialog.initialTab}
         canManage={canManage}
         onAddFee={handleAddFeeFromManageDialog}
         onEditFee={(item) => {
@@ -999,7 +1046,7 @@ function FeesNotesContent() {
           setIsCreateOpen(open);
           if (!open) setCreateContext({});
         }} 
-        activeTab={activeTab === "uacs-accounts" ? "fees" : activeTab} 
+        activeTab={activeTab === "uacs-accounts" || activeTab === "conditional-rules" ? "fees" : activeTab} 
         fees={fees}
         uacsAccounts={allUacsAccounts.length > 0 ? allUacsAccounts : uacsAccounts}
         elements={elements}
@@ -1012,7 +1059,7 @@ function FeesNotesContent() {
       <EditRecordDialog 
         open={isEditOpen} 
         onOpenChange={setIsEditOpen} 
-        activeTab={activeTab === "uacs-accounts" ? "fees" : activeTab} 
+        activeTab={activeTab === "uacs-accounts" || activeTab === "conditional-rules" ? "fees" : activeTab} 
         fees={fees}
         uacsAccounts={allUacsAccounts.length > 0 ? allUacsAccounts : uacsAccounts}
         elements={elements}

@@ -314,7 +314,7 @@ public static class CommonSeederData
             ["broadcast_station"] = new() { Id = Guid.Parse("fd000000-0000-0000-0000-000000000334"), FieldType = "text", Label = "Broadcast Station", SyncBackOnSubmit = false },
             ["time_of_airing"] = new() { Id = Guid.Parse("fd000000-0000-0000-0000-000000000335"), FieldType = "time", Label = "Time of Airing", SyncBackOnSubmit = false },
 
-            // Repeater Field for Station Particulars (Amateur Permits NTC 1-09)
+            // Repeater Field for Station Particulars (Amateur Permits NTC 1-09 & Licensing NTC 1-11)
             ["particulars"] = new()
             {
                 Id = Guid.Parse("fd000000-0000-0000-0000-000000000340"),
@@ -332,7 +332,14 @@ public static class CommonSeederData
                     @"{""id"":""c8"",""key"":""makeTypeModel"",""label"":""Particulars of Equipment (Make / Type / Model)"",""placeholder"":""e.g. ICOM IC-7300 / Kenwood TS-590SG"",""required"":true,""type"":""text""}," +
                     @"{""id"":""c9"",""key"":""equipments"",""label"":""Equipment Units (Unique Frequency & Serial Number)"",""required"":true,""type"":""equipments""}" +
                 @"],""addButtonLabel"":""Add Station / Class Particulars""}"
-            }
+            },
+
+            // Canonical Technical Fee-Driving Licensing Fields (NTC 1-03, NTC 1-04, NTC 1-11, NTC 1-22)
+            ["clubOperationMode"] = new() { Id = Guid.Parse("fd000000-0000-0000-0000-000000000341"), FieldType = "dropdown", Label = "Operation Mode (Simplex / Duplex)", SyncBackOnSubmit = false, ValidationRules = @"[""Simplex"",""Duplex""]" },
+            ["transmissionMode"] = new() { Id = Guid.Parse("fd000000-0000-0000-0000-000000000342"), FieldType = "dropdown", Label = "Transmission Mode", SyncBackOnSubmit = false, ValidationRules = @"[""Radiotelegraphy (CW)"",""HF Radiotelephony"",""VHF Radiotelephony""]" },
+            ["spectrumAreaTier"] = new() { Id = Guid.Parse("fd000000-0000-0000-0000-000000000343"), FieldType = "dropdown", Label = "Spectrum Area Tier", SyncBackOnSubmit = false, ValidationRules = @"[""Metro Manila / NCR"",""Highly Urbanized City"",""All Other Areas""]" },
+            ["frequencyBand"] = new() { Id = Guid.Parse("fd000000-0000-0000-0000-000000000344"), FieldType = "dropdown", Label = "Frequency Band", SyncBackOnSubmit = false, ValidationRules = @"[""< 1 GHz"",""1-3 GHz"",""3-10 GHz"",""> 10 GHz""]" },
+            ["modificationScope"] = new() { Id = Guid.Parse("fd000000-0000-0000-0000-000000000345"), FieldType = "dropdown", Label = "Modification Type / Scope", SyncBackOnSubmit = false, ValidationRules = @"[""Technical (Change of Location / Equipment / Frequency / Power)"",""Administrative Only (Change of Name / Ownership / Clerical)""]" }
         };
     }
 }

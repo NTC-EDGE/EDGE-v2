@@ -14,6 +14,7 @@ import {
   ExternalLink,
   FolderKanban,
   AlertTriangle,
+  Coins,
 } from "lucide-react";
 import { FieldType, FormField, FormSchema } from "../types";
 import { generateId, getFieldIcon, getFieldLabel } from "../utils";
@@ -70,6 +71,7 @@ export function FieldOptionsEditor({
   onUpdateField,
   onSelectField,
   branchActions,
+  feeLinkedOptionValues,
 }: {
   field: FormField;
   form?: FormSchema | null;
@@ -77,6 +79,7 @@ export function FieldOptionsEditor({
   onUpdateField: (updates: Partial<FormField>) => void;
   onSelectField?: (fieldId: string | null) => void;
   branchActions?: OptionBranchActionCallbacks;
+  feeLinkedOptionValues?: ReadonlySet<string>;
 }) {
   const [expandedOptionId, setExpandedOptionId] = useState<string | null>(null);
   const [newFieldType, setNewFieldType] = useState<FieldType>("text");
@@ -220,6 +223,16 @@ export function FieldOptionsEditor({
                   placeholder={`Option ${idx + 1}`}
                   title="Option Choice Text"
                 />
+                {feeLinkedOptionValues !== undefined &&
+                  feeLinkedOptionValues.has(effectiveVal.trim().toLowerCase()) && (
+                    <span
+                      title="Referenced by an active conditional fee computation rule"
+                      className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-[9px] font-bold shrink-0"
+                    >
+                      <Coins className="w-2.5 h-2.5" />
+                      Fee
+                    </span>
+                  )}
                 {hasBranchCallbacks && (
                   <button
                     type="button"

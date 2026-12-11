@@ -42,7 +42,10 @@ public class AmateurLicenseSubCalculator : ILicenseSubCategoryCalculator
         // Amateur Club Radio Station License
         if (appType.SafeContains("Club"))
         {
-            var isDuplex = element.SafeContains("DUPLEX") || appType.SafeContains("Duplex");
+            var opMode = request.TechnicalContext?.OperationMode;
+            var isDuplex = string.Equals(opMode, "Duplex", StringComparison.OrdinalIgnoreCase) ||
+                           element.SafeContains("DUPLEX") ||
+                           appType.SafeContains("Duplex");
             var clubLfRate = isDuplex ? FeeConstants.Amounts.AmateurClubDuplexLicenseFee : FeeConstants.Amounts.AmateurClubSimplexLicenseFee;
 
             if (isModification)
@@ -76,13 +79,14 @@ public class AmateurLicenseSubCalculator : ILicenseSubCategoryCalculator
             return FeeConstants.Formulas.LicenseAmateurModification;
         }
 
-        decimal classLfRate = element.SafeContains("Class A") ? FeeConstants.Amounts.AmateurLicenseClassARate :
-                              element.SafeContains("Class B") ? FeeConstants.Amounts.AmateurLicenseClassBRate :
-                              element.SafeContains("Class C") ? FeeConstants.Amounts.AmateurLicenseClassCRate :
-                              element.SafeContains("Class D") ? FeeConstants.Amounts.AmateurLicenseClassDRate :
+        var resolvedClass = request.TechnicalContext?.AmateurClass ?? element;
+        decimal classLfRate = resolvedClass.SafeContains("Class A") ? FeeConstants.Amounts.AmateurLicenseClassARate :
+                              resolvedClass.SafeContains("Class B") ? FeeConstants.Amounts.AmateurLicenseClassBRate :
+                              resolvedClass.SafeContains("Class C") ? FeeConstants.Amounts.AmateurLicenseClassCRate :
+                              resolvedClass.SafeContains("Class D") ? FeeConstants.Amounts.AmateurLicenseClassDRate :
                               FeeConstants.Amounts.AmateurLicenseClassARate;
 
-        var classLabel = string.IsNullOrWhiteSpace(element) ? "Class A" : element;
+        var classLabel = string.IsNullOrWhiteSpace(resolvedClass) ? "Class A" : resolvedClass;
 
         if (isRenewal)
         {

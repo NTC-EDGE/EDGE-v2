@@ -31,7 +31,10 @@ public class MaritimeLicenseSubCalculator : ILicenseSubCategoryCalculator
         var isPrivateCoastal = appType.SafeContains("Private Coastal");
         var isPublicCoastal = appType.SafeContains("Public Coastal");
 
-        var powerTier = LicenseCalculationHelper.ResolvePowerTier(element);
+        var powerTier = LicenseCalculationHelper.ResolvePowerTier(element, request.TechnicalContext);
+        var transMode = request.TechnicalContext?.TransmissionMode
+            ?? ConditionalComputationRuleEvaluator.InferTransmissionModeFromElement(element);
+        var isAdminModOnly = LicenseCalculationHelper.IsAdministrativeModificationOnly(request.TechnicalContext);
 
         // International Trade (Ship Station & Ship Earth Station)
         if (isInternational)
@@ -65,8 +68,11 @@ public class MaritimeLicenseSubCalculator : ILicenseSubCategoryCalculator
         // Private Coastal Station License
         if (isPrivateCoastal)
         {
-            var isTelephony = element.SafeContains("Telephony") || element.SafeContains("HF") || element.SafeContains("VHF");
-            var isVhf = element.SafeContains("VHF");
+            var isTelephony = string.Equals(transMode, "HF Telephony", StringComparison.OrdinalIgnoreCase) ||
+                              string.Equals(transMode, "VHF Telephony", StringComparison.OrdinalIgnoreCase) ||
+                              element.SafeContains("Telephony") || element.SafeContains("HF") || element.SafeContains("VHF");
+            var isVhf = string.Equals(transMode, "VHF Telephony", StringComparison.OrdinalIgnoreCase) ||
+                        element.SafeContains("VHF");
 
             decimal cpfRate, lfRate, ifRate;
             if (isTelephony)
@@ -100,9 +106,12 @@ public class MaritimeLicenseSubCalculator : ILicenseSubCategoryCalculator
             if (isModification)
             {
                 lineItems.Add(new CalculatedFeeLineItemDto("Filing Fee", FeeConstants.Codes.FilingFee, "Private Coastal Station Modification Filing Fee", 1, 1, FeeConstants.Amounts.MaritimeFilingFee, FeeConstants.Amounts.MaritimeFilingFee));
-                lineItems.Add(new CalculatedFeeLineItemDto("Construction Permit Fee", FeeConstants.Codes.ConstructionPermit, "Private Coastal Station Construction Permit Fee", 1, 1, cpfRate, cpfRate));
+                if (!isAdminModOnly)
+                {
+                    lineItems.Add(new CalculatedFeeLineItemDto("Construction Permit Fee", FeeConstants.Codes.ConstructionPermit, "Private Coastal Station Construction Permit Fee", 1, 1, cpfRate, cpfRate));
+                }
                 lineItems.Add(new CalculatedFeeLineItemDto("Modification Fee", FeeConstants.Codes.Modification, "Private Coastal Station Modification Fee", 1, 1, FeeConstants.Amounts.MaritimeModificationFee, FeeConstants.Amounts.MaritimeModificationFee));
-                return FeeConstants.Formulas.LicenseMaritimePrivateCoastalModification;
+                return isAdminModOnly ? FeeConstants.Formulas.LicenseOtherModificationAdminOnly : FeeConstants.Formulas.LicenseMaritimePrivateCoastalModification;
             }
 
             if (isRenewal)
@@ -125,8 +134,11 @@ public class MaritimeLicenseSubCalculator : ILicenseSubCategoryCalculator
         // Public Coastal Station License
         if (isPublicCoastal)
         {
-            var isTelephony = element.SafeContains("Telephony") || element.SafeContains("HF") || element.SafeContains("VHF");
-            var isVhf = element.SafeContains("VHF");
+            var isTelephony = string.Equals(transMode, "HF Telephony", StringComparison.OrdinalIgnoreCase) ||
+                              string.Equals(transMode, "VHF Telephony", StringComparison.OrdinalIgnoreCase) ||
+                              element.SafeContains("Telephony") || element.SafeContains("HF") || element.SafeContains("VHF");
+            var isVhf = string.Equals(transMode, "VHF Telephony", StringComparison.OrdinalIgnoreCase) ||
+                        element.SafeContains("VHF");
 
             decimal cpfRate, lfRate, ifRate;
             if (isTelephony)
@@ -162,9 +174,12 @@ public class MaritimeLicenseSubCalculator : ILicenseSubCategoryCalculator
             if (isModification)
             {
                 lineItems.Add(new CalculatedFeeLineItemDto("Filing Fee", FeeConstants.Codes.FilingFee, "Public Coastal Station Modification Filing Fee", 1, 1, FeeConstants.Amounts.MaritimeFilingFee, FeeConstants.Amounts.MaritimeFilingFee));
-                lineItems.Add(new CalculatedFeeLineItemDto("Construction Permit Fee", FeeConstants.Codes.ConstructionPermit, "Public Coastal Station Construction Permit Fee", 1, 1, cpfRate, cpfRate));
+                if (!isAdminModOnly)
+                {
+                    lineItems.Add(new CalculatedFeeLineItemDto("Construction Permit Fee", FeeConstants.Codes.ConstructionPermit, "Public Coastal Station Construction Permit Fee", 1, 1, cpfRate, cpfRate));
+                }
                 lineItems.Add(new CalculatedFeeLineItemDto("Modification Fee", FeeConstants.Codes.Modification, "Public Coastal Station Modification Fee", 1, 1, FeeConstants.Amounts.MaritimeModificationFee, FeeConstants.Amounts.MaritimeModificationFee));
-                return FeeConstants.Formulas.LicenseMaritimePublicCoastalModification;
+                return isAdminModOnly ? FeeConstants.Formulas.LicenseOtherModificationAdminOnly : FeeConstants.Formulas.LicenseMaritimePublicCoastalModification;
             }
 
             if (isRenewal)
@@ -196,9 +211,12 @@ public class MaritimeLicenseSubCalculator : ILicenseSubCategoryCalculator
         if (isModification)
         {
             lineItems.Add(new CalculatedFeeLineItemDto("Filing Fee", FeeConstants.Codes.FilingFee, "Ship Station Domestic Modification Filing Fee", 1, 1, FeeConstants.Amounts.MaritimeFilingFee, FeeConstants.Amounts.MaritimeFilingFee));
-            lineItems.Add(new CalculatedFeeLineItemDto($"Construction Permit Fee ({powerTier})", FeeConstants.Codes.ConstructionPermit, "Ship Station Construction Permit Fee", 1, 1, domCpfRate, domCpfRate));
+            if (!isAdminModOnly)
+            {
+                lineItems.Add(new CalculatedFeeLineItemDto($"Construction Permit Fee ({powerTier})", FeeConstants.Codes.ConstructionPermit, "Ship Station Construction Permit Fee", 1, 1, domCpfRate, domCpfRate));
+            }
             lineItems.Add(new CalculatedFeeLineItemDto("Modification Fee", FeeConstants.Codes.Modification, "Ship Station Modification Fee", 1, 1, FeeConstants.Amounts.MaritimeModificationFee, FeeConstants.Amounts.MaritimeModificationFee));
-            return FeeConstants.Formulas.LicenseMaritimeDomesticModification;
+            return isAdminModOnly ? FeeConstants.Formulas.LicenseOtherModificationAdminOnly : FeeConstants.Formulas.LicenseMaritimeDomesticModification;
         }
 
         if (isRenewal)

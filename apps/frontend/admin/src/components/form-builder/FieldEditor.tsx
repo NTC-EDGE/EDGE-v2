@@ -13,7 +13,10 @@ import {
   ArrowLeft,
   GitBranch,
   SlidersHorizontal,
+  Coins,
+  ExternalLink,
 } from "lucide-react";
+import { useFeesService } from "@/services/feesService";
 import { FieldType, FormField, FormSchema, ServiceVariantToolbarItem } from "./types";
 import { ConditionBuilder } from "./ConditionBuilder";
 import { getFieldLabel, getFieldIcon } from "./utils";
@@ -39,6 +42,23 @@ const SCALAR_FIELD_TYPES: ReadonlyArray<{ type: FieldType; label: string }> = [
   { type: "checkbox", label: "Checkboxes" },
   { type: "file", label: "File Upload" },
 ];
+
+function inferFieldSignalKeys(label: string): string[] {
+  const l = label.trim().toLowerCase();
+  const keys: string[] = [];
+  if (l.includes("station class") || l.includes("class of station") || l.includes("station type")) keys.push("stationClass");
+  if (l.includes("power") || l.includes("watt") || l.includes("erp")) {
+    keys.push("powerTier", "powerWatts");
+  }
+  if (l.includes("configuration") || l.includes("operation mode") || l.includes("simplex") || l.includes("duplex")) keys.push("operationMode");
+  if (l.includes("transmission") || l.includes("telephony") || l.includes("telegraphy")) keys.push("transmissionMode");
+  if (l.includes("amateur class") || l.includes("class of amateur")) keys.push("amateurClass");
+  if (l.includes("modification") && (l.includes("scope") || l.includes("type") || l.includes("due to") || l.includes("reason"))) keys.push("modificationScope");
+  if (l.includes("bandwidth")) keys.push("bandwidthKHz");
+  if (l.includes("spectrum area") || l.includes("area tier")) keys.push("spectrumAreaTier");
+  if (l.includes("frequency band")) keys.push("frequencyBand");
+  return keys;
+}
 
 function parseScalarFieldType(raw: string): FieldType | null {
   const matched = SCALAR_FIELD_TYPES.find((t) => t.type === raw);
@@ -78,6 +98,36 @@ export function FieldEditor({
   isReadOnly = false,
 }: FieldEditorProps) {
   const [confirmFieldRepeater, setConfirmFieldRepeater] = useState(false);
+  const { useFormFieldFeeRuleLinks } = useFeesService();
+  const { data: formFeeLinks = [] } = useFormFieldFeeRuleLinks(
+    form?.serviceId ?? null,
+    form?.id ?? null,
+    Boolean(form?.serviceId || form?.id)
+  );
+
+  const matchedFeeLinks = useMemo(() => {
+    if (!field || field.type === "section-header" || field.type === "divider") return [];
+    const signalKeys = inferFieldSignalKeys(field.label ?? "");
+    return formFeeLinks.filter((link) => {
+      if (link.fieldId && link.fieldId.toLowerCase() === field.id.toLowerCase()) return true;
+      if (link.signalKey && signalKeys.includes(link.signalKey)) return true;
+      return false;
+    });
+  }, [field, formFeeLinks]);
+
+  const feeLinkedOptionValues = useMemo(() => {
+    const set = new Set<string>();
+    for (const link of matchedFeeLinks) {
+      for (const val of link.referencedValues) {
+        set.add(val.trim().toLowerCase());
+      }
+    }
+    return set;
+  }, [matchedFeeLinks]);
+
+  const uniqueFeeRuleCount = useMemo(() => {
+    return new Set(matchedFeeLinks.map((l) => l.ruleId)).size;
+  }, [matchedFeeLinks]);
 
   useEffect(() => {
     setConfirmFieldRepeater(false);
@@ -168,6 +218,26 @@ export function FieldEditor({
               {parentChoiceBranch.optionValue}
             </span>
           </button>
+        </div>
+      )}
+
+      {uniqueFeeRuleCount > 0 && (
+        <div className="mx-4 mt-3 p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 text-emerald-900 dark:text-emerald-200 text-xs flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <Coins className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            <span className="font-semibold truncate">
+              Used in {uniqueFeeRuleCount} fee {uniqueFeeRuleCount === 1 ? "rule" : "rules"}
+            </span>
+          </div>
+          <a
+            href="/fees?tab=conditional-rules"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300 hover:underline inline-flex items-center gap-1 shrink-0"
+          >
+            <span>Rules</span>
+            <ExternalLink className="w-3 h-3" />
+          </a>
         </div>
       )}
 
@@ -581,6 +651,7 @@ export function FieldEditor({
             onUpdateField={onUpdateField}
             onSelectField={onSelectField}
             branchActions={optionBranchActions}
+            feeLinkedOptionValues={feeLinkedOptionValues}
           />
         )}
 

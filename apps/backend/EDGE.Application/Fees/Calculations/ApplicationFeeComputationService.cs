@@ -21,6 +21,7 @@ public class ApplicationFeeComputationService : IApplicationFeeComputationServic
     private readonly IFormRepository? _formRepository;
     private readonly IRegionalConfigurationService? _regionalConfigurationService;
     private readonly IServiceRepository? _serviceRepository;
+    private readonly IServiceVariantComputationRuleRepository? _computationRuleRepository;
 
     public ApplicationFeeComputationService(
         IFeeCalculationEngine calculationEngine,
@@ -30,7 +31,8 @@ public class ApplicationFeeComputationService : IApplicationFeeComputationServic
         IServiceVariantFormulaRepository? formulaRepository = null,
         IFormRepository? formRepository = null,
         IRegionalConfigurationService? regionalConfigurationService = null,
-        IServiceRepository? serviceRepository = null)
+        IServiceRepository? serviceRepository = null,
+        IServiceVariantComputationRuleRepository? computationRuleRepository = null)
     {
         _calculationEngine = calculationEngine;
         _serviceFeeRepository = serviceFeeRepository;
@@ -40,6 +42,7 @@ public class ApplicationFeeComputationService : IApplicationFeeComputationServic
         _formRepository = formRepository;
         _regionalConfigurationService = regionalConfigurationService;
         _serviceRepository = serviceRepository;
+        _computationRuleRepository = computationRuleRepository;
     }
 
     public async Task<ApplicationFeeComputationOutcome> ComputeForApplicationAsync(
@@ -84,6 +87,10 @@ public class ApplicationFeeComputationService : IApplicationFeeComputationServic
 
         var elementFees = _elementFeeRepository != null && primaryVariant != null
             ? await _elementFeeRepository.GetByServiceVariantIdAsync(primaryVariant.Id, cancellationToken)
+            : null;
+
+        var computationRules = _computationRuleRepository != null && primaryVariant != null
+            ? await _computationRuleRepository.GetByServiceVariantIdAsync(primaryVariant.Id, activeOnly: true, cancellationToken: cancellationToken)
             : null;
 
         string? formulaExpression = null;
@@ -160,7 +167,10 @@ public class ApplicationFeeComputationService : IApplicationFeeComputationServic
             FrequencyBand: inputs.FrequencyBand,
             OverrideAnnualSufRate: inputs.OverrideAnnualSufRate,
             IncludeAmateurRocCoCollection: inputs.IncludeAmateurRocCoCollection,
-            PaymentStage: inputs.PaymentStage
+            PaymentStage: inputs.PaymentStage,
+            TechnicalContext: inputs.TechnicalContext,
+            ComputationRules: computationRules,
+            ActiveFormId: activeServiceForm?.Id
         );
 
         var computed = _calculationEngine.Calculate(calculationRequest);
@@ -168,18 +178,31 @@ public class ApplicationFeeComputationService : IApplicationFeeComputationServic
         // Multi-particular auto-extraction for Licensing applications with 2+ distinct station classes/groups in equipment repeaters
         if (string.IsNullOrWhiteSpace(overrides?.Element) && !(overrides?.NoOfUnits.HasValue ?? false))
         {
-            var multiGroups = ApplicationFeeInputExtractor.ExtractMultiParticularGroups(app, targetApplicantId, primaryService);
+            var multiGroups = ApplicationFeeInputExtractor.ExtractMultiParticularGroups(app, targetApplicantId, primaryService, primaryVariant, activeServiceForm);
             if (multiGroups.Count >= 2)
             {
                 var multiLineItems = new List<CalculatedFeeLineItemDto>();
                 var multiAdvisories = new List<string>();
                 foreach (var group in multiGroups)
                 {
+                    var mergedTechCtx = group.TechnicalContext != null
+                        ? group.TechnicalContext with
+                        {
+                            ModificationScope = inputs.TechnicalContext?.ModificationScope,
+                            TransmissionMode = inputs.TechnicalContext?.TransmissionMode,
+                            AmateurClass = inputs.TechnicalContext?.AmateurClass,
+                            HasOriginalEquipment = inputs.TechnicalContext?.HasOriginalEquipment,
+                            RawFieldValuesById = inputs.TechnicalContext?.RawFieldValuesById,
+                            RawFieldValuesByKey = inputs.TechnicalContext?.RawFieldValuesByKey
+                        }
+                        : inputs.TechnicalContext;
+
                     var groupReq = calculationRequest with
                     {
                         Element = group.ElementHint,
                         NoOfUnits = group.NoOfUnits,
-                        NoOfChannels = group.NoOfChannels ?? calculationRequest.NoOfChannels
+                        NoOfChannels = group.NoOfChannels ?? calculationRequest.NoOfChannels,
+                        TechnicalContext = mergedTechCtx
                     };
                     var groupRes = _calculationEngine.Calculate(groupReq);
                     foreach (var li in groupRes.LineItems)
@@ -331,6 +354,10 @@ public class ApplicationFeeComputationService : IApplicationFeeComputationServic
                 ? await _elementFeeRepository.GetByServiceVariantIdAsync(secondaryVariant.Id, cancellationToken)
                 : null;
 
+            var secComputationRules = _computationRuleRepository != null && secondaryVariant != null
+                ? await _computationRuleRepository.GetByServiceVariantIdAsync(secondaryVariant.Id, activeOnly: true, cancellationToken: cancellationToken)
+                : null;
+
             string? secFormula = null;
             if (_formulaRepository != null && secondaryVariant != null)
             {
@@ -361,6 +388,7 @@ public class ApplicationFeeComputationService : IApplicationFeeComputationServic
                 ServiceVariantName = secondaryVariant?.Description ?? nameof(ServiceVariantType.Modification),
                 VariantFees = secVariantFees,
                 ElementFees = secElementFees,
+                ComputationRules = secComputationRules,
                 FormulaExpression = secFormula,
                 ApplyLateRenewalSurcharge = false,
                 ExpirationDate = null,

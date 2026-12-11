@@ -13,10 +13,36 @@ public enum LicensePowerTier
 
 public static class LicenseCalculationHelper
 {
-    public static LicensePowerTier ResolvePowerTier(string? text)
+    public static LicensePowerTier ResolvePowerTier(string? text, ExtractedTechnicalContext? techCtx = null)
     {
+        if (techCtx != null)
+        {
+            if (techCtx.PowerWatts.HasValue && techCtx.PowerWatts.Value > 0m)
+            {
+                return techCtx.PowerWatts.Value <= 25m
+                    ? LicensePowerTier.Low
+                    : (techCtx.PowerWatts.Value <= 100m ? LicensePowerTier.Medium : LicensePowerTier.High);
+            }
+
+            if (!string.IsNullOrWhiteSpace(techCtx.PowerTier))
+            {
+                if (techCtx.PowerTier.Equals("Low", StringComparison.OrdinalIgnoreCase)) return LicensePowerTier.Low;
+                if (techCtx.PowerTier.Equals("Medium", StringComparison.OrdinalIgnoreCase)) return LicensePowerTier.Medium;
+                if (techCtx.PowerTier.Equals("High", StringComparison.OrdinalIgnoreCase)) return LicensePowerTier.High;
+            }
+        }
+
         if (string.IsNullOrWhiteSpace(text))
             return LicensePowerTier.High;
+
+        // Try direct numeric wattage first (e.g. "15", "50W", "150 watts")
+        var parsedWatts = ApplicationFeeInputExtractor.TryParsePowerWatts(text);
+        if (parsedWatts.HasValue && parsedWatts.Value > 0m)
+        {
+            return parsedWatts.Value <= 25m
+                ? LicensePowerTier.Low
+                : (parsedWatts.Value <= 100m ? LicensePowerTier.Medium : LicensePowerTier.High);
+        }
 
         var upper = text.ToUpperInvariant();
 
@@ -33,6 +59,12 @@ public static class LicenseCalculationHelper
             return LicensePowerTier.Low;
 
         return LicensePowerTier.High;
+    }
+
+    public static bool IsAdministrativeModificationOnly(ExtractedTechnicalContext? techCtx)
+    {
+        return techCtx != null &&
+               string.Equals(techCtx.ModificationScope, "Administrative", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>

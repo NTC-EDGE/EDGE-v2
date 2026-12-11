@@ -44,6 +44,7 @@ public static class EndpointConfiguration
         apiV2Group.MapFeeEndpoints();
         apiV2Group.MapUacsAccountEndpoints();
         apiV2Group.MapFeeCalculationEndpoints();
+        apiV2Group.MapComputationRuleEndpoints();
         apiV2Group.MapElementEndpoints();
         apiV2Group.MapServiceVariantFeeEndpoints();
         apiV2Group.MapServiceVariantElementFeeEndpoints();

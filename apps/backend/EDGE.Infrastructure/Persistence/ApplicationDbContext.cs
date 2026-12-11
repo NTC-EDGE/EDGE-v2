@@ -67,6 +67,7 @@ public class ApplicationDbContext : DbContext, IUnitOfWork
     public DbSet<ServiceFormula> ServiceFormulas => Set<ServiceFormula>();
     public DbSet<ServiceVariantFormula> ServiceVariantFormulas => Set<ServiceVariantFormula>();
     public DbSet<ServiceVariantElementFormula> ServiceVariantElementFormulas => Set<ServiceVariantElementFormula>();
+    public DbSet<ServiceVariantComputationRule> ServiceVariantComputationRules => Set<ServiceVariantComputationRule>();
     public DbSet<Element> Elements => Set<Element>();
     public DbSet<ServiceCategory> ServiceCategories => Set<ServiceCategory>();
     public DbSet<Service> Services => Set<Service>();
@@ -720,6 +721,35 @@ public class ApplicationDbContext : DbContext, IUnitOfWork
                   .WithMany()
                   .HasForeignKey(d => d.ServiceVariantId)
                   .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // ServiceVariantComputationRule entity configuration
+        modelBuilder.Entity<ServiceVariantComputationRule>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.RuleName).IsRequired().HasMaxLength(250);
+            entity.Property(e => e.Description).HasMaxLength(1000);
+            entity.Property(e => e.RuleMode).IsRequired().HasMaxLength(32).HasDefaultValue("Primary");
+            entity.Property(e => e.ConditionsJson).IsRequired().HasColumnType("jsonb").HasDefaultValue("{}");
+            entity.Property(e => e.FormulaExpression).IsRequired().HasMaxLength(500);
+            entity.Property(e => e.FeeRatesJson).IsRequired().HasColumnType("jsonb").HasDefaultValue("{}");
+            entity.Property(e => e.Priority).HasDefaultValue(100);
+            entity.Property(e => e.IsActive).HasDefaultValue(true);
+            entity.Property(e => e.IsSystemSeeded).HasDefaultValue(false);
+
+            entity.HasOne(d => d.ServiceVariant)
+                  .WithMany()
+                  .HasForeignKey(d => d.ServiceVariantId)
+                  .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(d => d.Form)
+                  .WithMany()
+                  .HasForeignKey(d => d.FormId)
+                  .IsRequired(false)
+                  .OnDelete(DeleteBehavior.SetNull);
+
+            entity.HasIndex(e => new { e.ServiceVariantId, e.Priority });
+            entity.HasIndex(e => e.FormId);
         });
 
         // ServiceVariantElementFormula entity configuration

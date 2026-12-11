@@ -13,6 +13,8 @@ public class OtherRadioStationLicenseSubCalculator : ILicenseSubCategoryCalculat
                applicationType.SafeContains("VSAT") ||
                applicationType.SafeContains("Public Trunked") ||
                applicationType.SafeContains("BWA") ||
+               applicationType.SafeContains("WDN") ||
+               applicationType.SafeContains("Wireless Data") ||
                applicationType.SafeContains("BTS");
     }
 
@@ -29,12 +31,21 @@ public class OtherRadioStationLicenseSubCalculator : ILicenseSubCategoryCalculat
         var isRenewal = appType.SafeContains("RENEWAL");
         var isModification = appType.SafeContains("MODIFICATION");
 
-        if (appType.SafeContains("BTS") && isModification)
+        if (isModification)
         {
-            lineItems.Add(new CalculatedFeeLineItemDto("Filing Fee", FeeConstants.Codes.FilingFee, "BTS Modification Filing Fee", 1, 1, FeeConstants.Amounts.FlmFilingFee, FeeConstants.Amounts.FlmFilingFee));
-            lineItems.Add(new CalculatedFeeLineItemDto("Construction Permit Fee", FeeConstants.Codes.ConstructionPermit, "BTS Construction Permit Fee per Channel", 1, channels, FeeConstants.Amounts.OtherBtsCpf, FeeConstants.Amounts.OtherBtsCpf * channels));
-            lineItems.Add(new CalculatedFeeLineItemDto("Modification Fee", FeeConstants.Codes.Modification, "BTS Modification Fee", 1, 1, FeeConstants.Amounts.FlmModificationFee, FeeConstants.Amounts.FlmModificationFee));
-            return FeeConstants.Formulas.LicenseOtherBtsModification;
+            var isBts = appType.SafeContains("BTS");
+            var modCpfRate = isBts ? FeeConstants.Amounts.OtherBtsCpf : FeeConstants.Amounts.OtherDefaultModCpf;
+            var isAdminOnly = LicenseCalculationHelper.IsAdministrativeModificationOnly(request.TechnicalContext);
+
+            lineItems.Add(new CalculatedFeeLineItemDto("Filing Fee", FeeConstants.Codes.FilingFee, $"{appType} Filing Fee", 1, 1, FeeConstants.Amounts.FlmFilingFee, FeeConstants.Amounts.FlmFilingFee));
+            if (!isAdminOnly)
+            {
+                lineItems.Add(new CalculatedFeeLineItemDto("Construction Permit Fee", FeeConstants.Codes.ConstructionPermit, $"{appType} Construction Permit Fee per Channel/Unit", 1, channels * units, modCpfRate, modCpfRate * channels * units));
+            }
+            lineItems.Add(new CalculatedFeeLineItemDto("Modification Fee", FeeConstants.Codes.Modification, $"{appType} Modification Fee", 1, 1, FeeConstants.Amounts.FlmModificationFee, FeeConstants.Amounts.FlmModificationFee));
+            return isAdminOnly
+                ? FeeConstants.Formulas.LicenseOtherModificationAdminOnly
+                : (isBts ? FeeConstants.Formulas.LicenseOtherBtsModification : FeeConstants.Formulas.LicenseOtherModification);
         }
 
         decimal lfRate = appType.SafeContains("Microwave") ? FeeConstants.Amounts.OtherMicrowaveLf :
@@ -52,6 +63,14 @@ public class OtherRadioStationLicenseSubCalculator : ILicenseSubCategoryCalculat
                          appType.SafeContains("WDN") ? FeeConstants.Amounts.OtherWdnIf :
                          appType.SafeContains("BTS") ? FeeConstants.Amounts.OtherBtsIf :
                          FeeConstants.Amounts.OtherMicrowaveIf;
+
+        if (!isRenewal && !isModification)
+        {
+            var newCpfRate = appType.SafeContains("WDN") || appType.SafeContains("Wireless Data")
+                ? FeeConstants.Amounts.OtherWdnCpf
+                : FeeConstants.Amounts.OtherDefaultModCpf;
+            lineItems.Add(new CalculatedFeeLineItemDto("Construction Permit Fee", FeeConstants.Codes.ConstructionPermit, "Radio Station Construction Permit Fee per Channel/Unit", 1, channels * units, newCpfRate, newCpfRate * channels * units));
+        }
 
         var lfAnnualBase = lfRate * channels * units;
         var lfTotal = lfAnnualBase * years;
@@ -82,8 +101,9 @@ public class OtherRadioStationLicenseSubCalculator : ILicenseSubCategoryCalculat
             {
                 LicenseCalculationHelper.ApplySufSurcharge(lineItems, sufResult.AnnualSufBase, request.ExpirationDate, asOfDate);
             }
+            return FeeConstants.Formulas.LicenseOtherRenewal;
         }
 
-        return FeeConstants.Formulas.LicenseOtherRenewal;
+        return FeeConstants.Formulas.LicenseOtherNew;
     }
 }

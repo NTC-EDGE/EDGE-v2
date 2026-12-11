@@ -915,6 +915,137 @@ export interface ServiceVariantFeeGroup {
   fees: ServiceVariantFee[];
   statutoryFormula?: string | null;
   applyLateRenewalSurcharge?: boolean | null;
+  conditionalRuleCount?: number;
+}
+
+export interface ServiceVariantComputationRuleDto {
+  id: string;
+  serviceVariantId: string;
+  formId?: string | null;
+  ruleName: string;
+  description?: string | null;
+  priority: number;
+  ruleMode: string;
+  conditionsJson: string;
+  formulaExpression: string;
+  feeRatesJson: string;
+  applyLateRenewalSurcharge: boolean;
+  applySpectrumUserFee: boolean;
+  isActive: boolean;
+  isSystemSeeded: boolean;
+  createdAt: string;
+  lastModifiedAt?: string | null;
+}
+
+export interface ConnectedFormFieldSummaryDto {
+  fieldId: string;
+  label: string;
+  fieldType: string;
+  sectionTitle: string;
+  options: string[];
+}
+
+export interface VariantComputationRulesResponseDto {
+  serviceVariantId: string;
+  serviceId?: string | null;
+  serviceName?: string | null;
+  variantName?: string | null;
+  applicationType?: string | null;
+  connectedFormId?: string | null;
+  connectedFormName?: string | null;
+  connectedFormVersion?: string | null;
+  connectedFormFields: ConnectedFormFieldSummaryDto[];
+  rules: ServiceVariantComputationRuleDto[];
+}
+
+export interface FormFieldFeeRuleLinkDto {
+  fieldId?: string | null;
+  signalKey?: string | null;
+  ruleId: string;
+  ruleName: string;
+  serviceVariantId: string;
+  variantName?: string | null;
+  referencedValues: string[];
+}
+
+export interface ComputationRuleVariantGroupDto {
+  serviceVariantId: string;
+  serviceId?: string | null;
+  serviceName?: string | null;
+  serviceCode?: string | null;
+  variantName: string;
+  applicationType: string;
+  activeRuleCount: number;
+  primaryFormula?: string | null;
+  hasLateRenewalSurcharge: boolean;
+  hasSpectrumUserFee: boolean;
+}
+
+export interface UpsertComputationRulePayload {
+  formId?: string | null;
+  ruleName: string;
+  description?: string | null;
+  priority: number;
+  ruleMode: 'Primary' | 'Addon';
+  conditionsJson: string;
+  formulaExpression: string;
+  feeRatesJson: string;
+  applyLateRenewalSurcharge: boolean;
+  applySpectrumUserFee: boolean;
+  isActive: boolean;
+}
+
+export interface SimulateVariantComputationPayload {
+  element?: string | null;
+  stationClassCode?: string | null;
+  powerWatts?: number | null;
+  powerTier?: string | null;
+  operationMode?: string | null;
+  transmissionMode?: string | null;
+  amateurClass?: string | null;
+  modificationScope?: string | null;
+  validityYears: number;
+  noOfUnits: number;
+  noOfChannels: number;
+  noOfCopies: number;
+  bandwidthKHz?: number | null;
+  spectrumAreaTier?: string | null;
+  frequencyBand?: string | null;
+  overrideAnnualSufRate?: number | null;
+  expirationDate?: string | null;
+  includeAmateurRocCoCollection?: boolean;
+  fieldValuesById?: Record<string, string>;
+  fieldValuesByKey?: Record<string, string>;
+}
+
+export interface SimulatedFeeLineItemDto {
+  particular: string;
+  itemCode: string;
+  description?: string | null;
+  validityYears: number;
+  noOfUnits: number;
+  feeRate: number;
+  amount: number;
+  isSurcharge?: boolean;
+  isTax?: boolean;
+  calculationNote?: string | null;
+  particularColumnIndex?: number;
+  particularGroupHeader?: string | null;
+}
+
+export interface SimulatedFeeCalculationResultDto {
+  activity: string;
+  applicationType: string;
+  element?: string | null;
+  formulaApplied: string;
+  subTotal: number;
+  surchargeAmount: number;
+  taxAmount: number;
+  totalAmount: number;
+  lineItems: SimulatedFeeLineItemDto[];
+  advisories?: string[] | null;
+  matchedRuleName?: string | null;
+  matchedRuleId?: string | null;
 }
 
 export interface ServiceVariantElementFeeGroup {

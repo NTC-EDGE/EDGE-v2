@@ -14,13 +14,16 @@ public class GetServiceVariantFeesQueryHandler : IRequestHandler<GetServiceVaria
 {
     private readonly IServiceVariantFeeRepository _repository;
     private readonly IServiceVariantFormulaRepository _formulaRepository;
+    private readonly IServiceVariantComputationRuleRepository? _computationRuleRepository;
 
     public GetServiceVariantFeesQueryHandler(
         IServiceVariantFeeRepository repository,
-        IServiceVariantFormulaRepository formulaRepository)
+        IServiceVariantFormulaRepository formulaRepository,
+        IServiceVariantComputationRuleRepository? computationRuleRepository = null)
     {
         _repository = repository;
         _formulaRepository = formulaRepository;
+        _computationRuleRepository = computationRuleRepository;
     }
 
     public async Task<PaginatedApiResponse<ServiceVariantFeeGroupDto>> Handle(GetServiceVariantFeesQuery request, CancellationToken cancellationToken)
@@ -61,6 +64,11 @@ public class GetServiceVariantFeesQueryHandler : IRequestHandler<GetServiceVaria
             svf.CreatedAt
         )).ToList();
 
+        var variantIdsInPage = allDtos.Select(d => d.ServiceVariantId).Distinct().ToList();
+        var ruleCounts = _computationRuleRepository != null && variantIdsInPage.Count > 0
+            ? await _computationRuleRepository.GetActiveRuleCountsByVariantIdsAsync(variantIdsInPage, cancellationToken)
+            : new Dictionary<Guid, int>();
+
         var groups = allDtos
             .GroupBy(svf => new {
                 svf.ServiceVariantId,
@@ -71,6 +79,7 @@ public class GetServiceVariantFeesQueryHandler : IRequestHandler<GetServiceVaria
             })
             .Select(g => {
                 formulaDict.TryGetValue(g.Key.ServiceVariantId, out var f);
+                ruleCounts.TryGetValue(g.Key.ServiceVariantId, out var ruleCount);
                 return new ServiceVariantFeeGroupDto(
                     g.Key.ServiceVariantId,
                     g.Key.ServiceId,
@@ -81,7 +90,8 @@ public class GetServiceVariantFeesQueryHandler : IRequestHandler<GetServiceVaria
                     f?.FormulaExpression,
                     f?.ApplyLateRenewalSurcharge,
                     g.Key.VariantName,
-                    g.Key.VariantType
+                    g.Key.VariantType,
+                    ruleCount
                 );
             })
             .ToList();

@@ -13,5 +13,6 @@ public record ServiceVariantFeeGroupDto(
     string? StatutoryFormula = null,
     bool? ApplyLateRenewalSurcharge = null,
     string? VariantName = null,
-    string? ApplicationType = null
+    string? ApplicationType = null,
+    int ConditionalRuleCount = 0
 );

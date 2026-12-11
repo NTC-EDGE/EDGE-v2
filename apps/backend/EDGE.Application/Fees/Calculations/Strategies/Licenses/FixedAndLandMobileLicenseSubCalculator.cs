@@ -27,15 +27,27 @@ public class FixedAndLandMobileLicenseSubCalculator : ILicenseSubCategoryCalcula
         var isRenewal = appType.SafeContains("RENEWAL");
         var isModification = appType.SafeContains("MODIFICATION");
 
-        var isPortable = element.SafeContains("PORTABLE") || element.SafeContains("(P)") || element.SafeContains(" P ");
-        var isRepeater = element.SafeContains("REPEATER") || element.SafeContains("(RT)");
-        var isLandBase = element.SafeContains("LAND BASE") || element.SafeContains("(FB)");
-        var isLandMobile = element.SafeContains("LAND MOBILE") || element.SafeContains("(ML)");
+        var stationCode = request.TechnicalContext?.StationClassCode
+            ?? ConditionalComputationRuleEvaluator.InferStationClassFromElement(element);
+
+        var isPortable = string.Equals(stationCode, "P", StringComparison.OrdinalIgnoreCase) ||
+                         element.SafeContains("PORTABLE") || element.SafeContains("(P)") || element.SafeContains(" P ");
+        var isRepeater = string.Equals(stationCode, "RT", StringComparison.OrdinalIgnoreCase) ||
+                         element.SafeContains("REPEATER") || element.SafeContains("(RT)");
+        var isLandBase = string.Equals(stationCode, "FB", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(stationCode, "FX/FB", StringComparison.OrdinalIgnoreCase) ||
+                         element.SafeContains("LAND BASE") || element.SafeContains("(FB)");
+        var isLandMobile = string.Equals(stationCode, "ML", StringComparison.OrdinalIgnoreCase) ||
+                           element.SafeContains("LAND MOBILE") || element.SafeContains("(ML)");
         var isFixed = !isPortable && !isRepeater && !isLandBase && !isLandMobile; // Default FX
 
-        var isDuplex = element.SafeContains("DUPLEX");
+        var opMode = request.TechnicalContext?.OperationMode
+            ?? ConditionalComputationRuleEvaluator.InferOperationModeFromElement(element);
+        var isDuplex = string.Equals(opMode, "Duplex", StringComparison.OrdinalIgnoreCase) ||
+                       element.SafeContains("DUPLEX") ||
+                       isRepeater;
         var isWdn = element.SafeContains("WDN") || element.SafeContains("WIRELESS DATA NETWORK");
-        var powerTier = LicenseCalculationHelper.ResolvePowerTier(element);
+        var powerTier = LicenseCalculationHelper.ResolvePowerTier(element, request.TechnicalContext);
 
         // Resolve CPF Rate (0 for Portable, 600 for Repeater, 240 for other station types)
         decimal cpfRate = isPortable ? 0m : (isRepeater ? FeeConstants.Amounts.FlmCpfRepeater : FeeConstants.Amounts.FlmCpfStandard);
@@ -110,9 +122,14 @@ public class FixedAndLandMobileLicenseSubCalculator : ILicenseSubCategoryCalcula
             }
 
             lineItems.Add(new CalculatedFeeLineItemDto("Filing Fee", FeeConstants.Codes.FilingFee, "Station Modification Filing Fee", 1, units, FeeConstants.Amounts.FlmFilingFee, FeeConstants.Amounts.FlmFilingFee * units));
-            lineItems.Add(new CalculatedFeeLineItemDto("Construction Permit Fee", FeeConstants.Codes.ConstructionPermit, "Station Construction Permit Fee", 1, units, cpfRate, cpfRate * units));
+            if (!LicenseCalculationHelper.IsAdministrativeModificationOnly(request.TechnicalContext) && cpfRate > 0m)
+            {
+                lineItems.Add(new CalculatedFeeLineItemDto("Construction Permit Fee", FeeConstants.Codes.ConstructionPermit, "Station Construction Permit Fee", 1, units, cpfRate, cpfRate * units));
+            }
             lineItems.Add(new CalculatedFeeLineItemDto("Modification Fee", FeeConstants.Codes.Modification, "Station Modification Fee", 1, units, FeeConstants.Amounts.FlmModificationFee, FeeConstants.Amounts.FlmModificationFee * units));
-            return FeeConstants.Formulas.LicenseFlmModification;
+            return LicenseCalculationHelper.IsAdministrativeModificationOnly(request.TechnicalContext)
+                ? FeeConstants.Formulas.LicenseOtherModificationAdminOnly
+                : FeeConstants.Formulas.LicenseFlmModification;
         }
 
         var sufResult = SpectrumUserFeeCalculator.Calculate(
