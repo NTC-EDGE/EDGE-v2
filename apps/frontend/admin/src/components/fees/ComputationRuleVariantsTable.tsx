@@ -4,10 +4,16 @@ import React from "react";
 import { GitBranch, Settings2, Tag } from "lucide-react";
 import { ComputationRuleVariantGroupDto } from "@edge/api";
 import { Button } from "@/components/ui/button";
+import { Pagination } from "@/components/ui/pagination";
 import { formatApplicationType } from "./ServiceVariantFeesTable";
 
 export interface ComputationRuleVariantsTableProps {
   groups: ComputationRuleVariantGroupDto[];
+  totalCount: number;
+  currentPage: number;
+  pageSize: number;
+  onPageChange: (page: number) => void;
+  onPageSizeChange?: (size: number) => void;
   loading: boolean;
   canManage: boolean;
   onManageVariant: (group: ComputationRuleVariantGroupDto) => void;
@@ -15,6 +21,11 @@ export interface ComputationRuleVariantsTableProps {
 
 export function ComputationRuleVariantsTable({
   groups,
+  totalCount,
+  currentPage,
+  pageSize,
+  onPageChange,
+  onPageSizeChange,
   loading,
   canManage,
   onManageVariant,
@@ -123,6 +134,17 @@ export function ComputationRuleVariantsTable({
           </tbody>
         </table>
       </div>
+
+      {totalCount > 0 && (
+        <Pagination
+          currentPage={currentPage}
+          totalItems={totalCount}
+          pageSize={pageSize}
+          onPageChange={onPageChange}
+          onPageSizeChange={onPageSizeChange}
+          pageSizeOptions={[10, 25, 50, 100]}
+        />
+      )}
     </div>
   );
 }

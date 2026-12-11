@@ -20,6 +20,7 @@ import {
   UpsertComputationRulePayload,
 } from "@edge/api";
 import { Button } from "@/components/ui/button";
+import { Pagination } from "@/components/ui/pagination";
 import { showToast } from "@/components/ui/toast-notification";
 import { useFeesService } from "@/services/feesService";
 import {
@@ -49,7 +50,15 @@ export function ComputationRulesTabPanel({
     syncVariantComputationRules,
   } = useFeesService();
 
-  const { data: bundle, isLoading, mutate } = useVariantComputationRules(serviceVariantId, true);
+  const [rulesPage, setRulesPage] = useState(1);
+  const [rulesPageSize, setRulesPageSize] = useState(10);
+
+  const { data: bundle, isLoading, mutate } = useVariantComputationRules(
+    serviceVariantId,
+    true,
+    mode === "rules" ? rulesPage : 1,
+    mode === "rules" ? rulesPageSize : 10
+  );
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingRule, setEditingRule] = useState<ServiceVariantComputationRuleDto | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -59,6 +68,7 @@ export function ComputationRulesTabPanel({
 
   const connectedFields = bundle?.connectedFormFields ?? [];
   const rules = bundle?.rules ?? [];
+  const rulesTotalCount = bundle?.rulesTotalCount ?? rules.length;
   const syncStatus = bundle?.syncStatus ?? null;
   const syncIssues = syncStatus?.issues ?? [];
 
@@ -399,6 +409,22 @@ export function ComputationRulesTabPanel({
               </div>
             );
           })}
+
+          {rulesTotalCount > rulesPageSize && (
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden mt-2">
+              <Pagination
+                currentPage={rulesPage}
+                totalItems={rulesTotalCount}
+                pageSize={rulesPageSize}
+                onPageChange={setRulesPage}
+                onPageSizeChange={(size) => {
+                  setRulesPageSize(size);
+                  setRulesPage(1);
+                }}
+                pageSizeOptions={[10, 25, 50]}
+              />
+            </div>
+          )}
         </div>
       )}
 

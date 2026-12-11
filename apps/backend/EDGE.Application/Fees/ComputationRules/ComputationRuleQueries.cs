@@ -12,14 +12,25 @@ using EDGE.Application.Forms.Dtos;
 
 namespace EDGE.Application.Fees.ComputationRules;
 
-public record GetVariantComputationRulesQuery(Guid ServiceVariantId)
-    : IRequest<ApiResponse<VariantComputationRulesResponseDto>>;
+public record GetVariantComputationRulesQuery(
+    Guid ServiceVariantId,
+    int? PageNumber = null,
+    int? PageSize = null
+) : IRequest<ApiResponse<VariantComputationRulesResponseDto>>;
 
 public class GetVariantComputationRulesQueryValidator : AbstractValidator<GetVariantComputationRulesQuery>
 {
     public GetVariantComputationRulesQueryValidator()
     {
         RuleFor(x => x.ServiceVariantId).NotEmpty();
+        RuleFor(x => x.PageNumber)
+            .GreaterThanOrEqualTo(1)
+            .When(x => x.PageNumber.HasValue)
+            .WithMessage("PageNumber must be at least 1.");
+        RuleFor(x => x.PageSize)
+            .InclusiveBetween(1, 100)
+            .When(x => x.PageSize.HasValue)
+            .WithMessage("PageSize must be between 1 and 100.");
     }
 }
 
@@ -53,7 +64,40 @@ public class GetVariantComputationRulesQueryHandler
             return ApiResponse<VariantComputationRulesResponseDto>.NotFound("Service variant not found.");
         }
 
-        var rules = await _ruleRepo.GetByServiceVariantIdAsync(request.ServiceVariantId, activeOnly: false, cancellationToken);
+        List<EDGE.Domain.Entities.ServiceVariantComputationRule> pagedRules;
+        List<EDGE.Domain.Entities.ServiceVariantComputationRule> syncRules;
+        int rulesTotalCount;
+        int rulesPageNumber;
+        int rulesPageSize;
+        int rulesTotalPages;
+
+        if (request.PageNumber.HasValue || request.PageSize.HasValue)
+        {
+            rulesPageNumber = request.PageNumber is > 0 ? request.PageNumber.Value : 1;
+            rulesPageSize = request.PageSize is > 0 ? Math.Min(request.PageSize.Value, 100) : 10;
+            var (items, totalCount) = await _ruleRepo.GetPagedByServiceVariantIdAsync(
+                request.ServiceVariantId,
+                rulesPageNumber,
+                rulesPageSize,
+                cancellationToken);
+            pagedRules = items;
+            rulesTotalCount = totalCount;
+            rulesTotalPages = rulesPageSize > 0 ? (int)Math.Ceiling(totalCount / (double)rulesPageSize) : 0;
+            syncRules = totalCount > pagedRules.Count
+                ? await _ruleRepo.GetByServiceVariantIdAsync(request.ServiceVariantId, activeOnly: true, cancellationToken)
+                : pagedRules;
+        }
+        else
+        {
+            var allRules = await _ruleRepo.GetByServiceVariantIdAsync(request.ServiceVariantId, activeOnly: false, cancellationToken);
+            pagedRules = allRules;
+            syncRules = allRules;
+            rulesTotalCount = allRules.Count;
+            rulesPageNumber = 1;
+            rulesPageSize = Math.Max(10, allRules.Count);
+            rulesTotalPages = allRules.Count > 0 ? 1 : 0;
+        }
+
         var activeForm = variant.ServiceId != Guid.Empty
             ? await _formRepo.GetFormByServiceIdAsync(variant.ServiceId, variant.Id, null, cancellationToken)
             : null;
@@ -167,7 +211,7 @@ public class GetVariantComputationRulesQueryHandler
             ))
             .ToList();
 
-        var syncStatus = _syncService?.BuildSyncStatus(variant, activeForm, rules);
+        var syncStatus = _syncService?.BuildSyncStatus(variant, activeForm, syncRules);
 
         var response = new VariantComputationRulesResponseDto(
             ServiceVariantId: variant.Id,
@@ -179,10 +223,14 @@ public class GetVariantComputationRulesQueryHandler
             ConnectedFormName: activeForm?.Name,
             ConnectedFormVersion: activeForm?.Version,
             ConnectedFormFields: connectedFields,
-            Rules: rules.Select(ServiceVariantComputationRuleDto.FromEntity).ToList(),
+            Rules: pagedRules.Select(ServiceVariantComputationRuleDto.FromEntity).ToList(),
             ConnectedFormSchema: projectedFormSchema,
             VariantElements: variantElements,
-            SyncStatus: syncStatus
+            SyncStatus: syncStatus,
+            RulesTotalCount: rulesTotalCount,
+            RulesPageNumber: rulesPageNumber,
+            RulesPageSize: rulesPageSize,
+            RulesTotalPages: rulesTotalPages
         );
 
         return ApiResponse<VariantComputationRulesResponseDto>.Success(response);
@@ -319,11 +367,32 @@ public record ComputationRuleVariantGroupDto(
     bool HasSpectrumUserFee
 );
 
-public record GetComputationRuleVariantGroupsQuery(Guid? ServiceId = null, string? SearchTerm = null)
-    : IRequest<ApiResponse<List<ComputationRuleVariantGroupDto>>>;
+public record GetComputationRuleVariantGroupsQuery(
+    Guid? ServiceId = null,
+    string? ApplicationType = null,
+    int? PageNumber = null,
+    int? PageSize = null,
+    string? SearchTerm = null
+) : IRequest<PaginatedApiResponse<ComputationRuleVariantGroupDto>>;
+
+public class GetComputationRuleVariantGroupsQueryValidator : AbstractValidator<GetComputationRuleVariantGroupsQuery>
+{
+    public GetComputationRuleVariantGroupsQueryValidator()
+    {
+        RuleFor(x => x.PageNumber)
+            .GreaterThanOrEqualTo(1)
+            .When(x => x.PageNumber.HasValue)
+            .WithMessage("PageNumber must be at least 1.");
+
+        RuleFor(x => x.PageSize)
+            .InclusiveBetween(1, 100)
+            .When(x => x.PageSize.HasValue)
+            .WithMessage("PageSize must be between 1 and 100.");
+    }
+}
 
 public class GetComputationRuleVariantGroupsQueryHandler
-    : IRequestHandler<GetComputationRuleVariantGroupsQuery, ApiResponse<List<ComputationRuleVariantGroupDto>>>
+    : IRequestHandler<GetComputationRuleVariantGroupsQuery, PaginatedApiResponse<ComputationRuleVariantGroupDto>>
 {
     private readonly IServiceVariantComputationRuleRepository _ruleRepo;
 
@@ -332,17 +401,26 @@ public class GetComputationRuleVariantGroupsQueryHandler
         _ruleRepo = ruleRepo;
     }
 
-    public async Task<ApiResponse<List<ComputationRuleVariantGroupDto>>> Handle(
+    public async Task<PaginatedApiResponse<ComputationRuleVariantGroupDto>> Handle(
         GetComputationRuleVariantGroupsQuery request,
         CancellationToken cancellationToken)
     {
-        var rules = await _ruleRepo.GetAllActiveWithVariantAsync(request.ServiceId, request.SearchTerm, cancellationToken);
+        int pageNumber = request.PageNumber is > 0 ? request.PageNumber.Value : 1;
+        int pageSize = request.PageSize is > 0 ? Math.Min(request.PageSize.Value, 100) : 10;
+
+        var (rules, totalGroupCount) = await _ruleRepo.GetPagedActiveByVariantAsync(
+            serviceId: request.ServiceId,
+            applicationType: request.ApplicationType,
+            searchTerm: request.SearchTerm,
+            pageNumber: pageNumber,
+            pageSize: pageSize,
+            cancellationToken: cancellationToken);
 
         var groups = rules
             .GroupBy(r => r.ServiceVariantId)
             .Select(g =>
             {
-                var first = g.OrderBy(x => x.Priority).First();
+                var first = g.OrderBy(x => x.Priority).ThenBy(x => x.RuleName, StringComparer.OrdinalIgnoreCase).First();
                 var sv = first.ServiceVariant;
                 return new ComputationRuleVariantGroupDto(
                     ServiceVariantId: g.Key,
@@ -360,8 +438,9 @@ public class GetComputationRuleVariantGroupsQueryHandler
             .OrderBy(x => x.ServiceName)
             .ThenBy(x => x.VariantName)
             .ThenBy(x => x.ApplicationType)
+            .ThenBy(x => x.ServiceVariantId)
             .ToList();
 
-        return ApiResponse<List<ComputationRuleVariantGroupDto>>.Success(groups);
+        return new PaginatedApiResponse<ComputationRuleVariantGroupDto>(groups, pageNumber, pageSize, totalGroupCount);
     }
 }

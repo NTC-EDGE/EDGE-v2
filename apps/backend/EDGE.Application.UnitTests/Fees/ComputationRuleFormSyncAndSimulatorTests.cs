@@ -484,4 +484,111 @@ public class ComputationRuleFormSyncAndSimulatorTests
         Assert.NotNull(res.Data.IgnoredHiddenFieldLabels);
         Assert.Contains("Hidden Branch Tier", res.Data.IgnoredHiddenFieldLabels!);
     }
+
+    [Fact]
+    public async Task GetComputationRuleVariantGroups_ReturnsPaginatedMetadata_AndForwardsFiltersToRepository()
+    {
+        var serviceId = Guid.NewGuid();
+        var variantId1 = Guid.NewGuid();
+        var variantId2 = Guid.NewGuid();
+
+        var service = new Service { Id = serviceId, Name = "Fixed & Land Mobile", Code = "NTC-1-11" };
+        var sv1 = new ServiceVariant { Id = variantId1, ServiceId = serviceId, Service = service, Type = ServiceVariantType.New, Description = "FLM New" };
+        var sv2 = new ServiceVariant { Id = variantId2, ServiceId = serviceId, Service = service, Type = ServiceVariantType.Renewal, Description = "FLM Renewal" };
+
+        var pageRules = new List<ServiceVariantComputationRule>
+        {
+            new ServiceVariantComputationRule { Id = Guid.NewGuid(), ServiceVariantId = variantId1, ServiceVariant = sv1, RuleName = "R1", Priority = 10, FormulaExpression = "FEERSL = CPF + LF + DST", ApplySpectrumUserFee = true, IsActive = true },
+            new ServiceVariantComputationRule { Id = Guid.NewGuid(), ServiceVariantId = variantId1, ServiceVariant = sv1, RuleName = "R2", Priority = 20, FormulaExpression = "FEERSL = LF + DST", IsActive = true },
+            new ServiceVariantComputationRule { Id = Guid.NewGuid(), ServiceVariantId = variantId2, ServiceVariant = sv2, RuleName = "R3", Priority = 10, FormulaExpression = "FEERSL = LF + SUR + DST", ApplyLateRenewalSurcharge = true, IsActive = true },
+        };
+
+        var ruleRepo = new Mock<IServiceVariantComputationRuleRepository>();
+        ruleRepo
+            .Setup(r => r.GetPagedActiveByVariantAsync(serviceId, "New", "FLM", 2, 10, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((pageRules, 23));
+
+        var handler = new GetComputationRuleVariantGroupsQueryHandler(ruleRepo.Object);
+        var query = new GetComputationRuleVariantGroupsQuery(
+            ServiceId: serviceId,
+            ApplicationType: "New",
+            PageNumber: 2,
+            PageSize: 10,
+            SearchTerm: "FLM");
+
+        var response = await handler.Handle(query, CancellationToken.None);
+
+        Assert.True(response.Succeeded);
+        Assert.Equal(2, response.PageNumber);
+        Assert.Equal(10, response.PageSize);
+        Assert.Equal(23, response.TotalCount);
+        Assert.Equal(3, response.TotalPages);
+        Assert.True(response.HasPreviousPage);
+        Assert.True(response.HasNextPage);
+        Assert.Equal(2, response.Data.Count);
+        Assert.Equal(2, response.Data.First(g => g.ServiceVariantId == variantId1).ActiveRuleCount);
+        Assert.True(response.Data.First(g => g.ServiceVariantId == variantId1).HasSpectrumUserFee);
+        Assert.True(response.Data.First(g => g.ServiceVariantId == variantId2).HasLateRenewalSurcharge);
+    }
+
+    [Fact]
+    public async Task GetVariantComputationRules_PaginatesRulesSlice_WhenPageParamsProvided()
+    {
+        var variantId = Guid.NewGuid();
+        var serviceId = Guid.NewGuid();
+        var variant = new ServiceVariant { Id = variantId, ServiceId = serviceId, Type = ServiceVariantType.New, Description = "FLM New" };
+
+        var pageSlice = Enumerable.Range(1, 10)
+            .Select(i => new ServiceVariantComputationRule
+            {
+                Id = Guid.NewGuid(),
+                ServiceVariantId = variantId,
+                RuleName = $"Rule {i}",
+                Priority = i * 10,
+                FormulaExpression = "FEE = LF + DST",
+                FeeRatesJson = "{\"LF\":480,\"DST\":30}",
+                ConditionsJson = "{}",
+                IsActive = true
+            })
+            .ToList();
+
+        var ruleRepo = new Mock<IServiceVariantComputationRuleRepository>();
+        ruleRepo.Setup(r => r.GetPagedByServiceVariantIdAsync(variantId, 1, 10, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((pageSlice, 18));
+        ruleRepo.Setup(r => r.GetByServiceVariantIdAsync(variantId, true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(pageSlice);
+
+        var variantRepo = new Mock<IServiceVariantRepository>();
+        variantRepo.Setup(r => r.GetByIdAsync(variantId, It.IsAny<CancellationToken>())).ReturnsAsync(variant);
+
+        var formRepo = new Mock<IFormRepository>();
+        formRepo.Setup(r => r.GetFormByServiceIdAsync(serviceId, variantId, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Form?)null);
+
+        var handler = new GetVariantComputationRulesQueryHandler(ruleRepo.Object, variantRepo.Object, formRepo.Object);
+        var res = await handler.Handle(new GetVariantComputationRulesQuery(variantId, PageNumber: 1, PageSize: 10), CancellationToken.None);
+
+        Assert.True(res.Succeeded);
+        Assert.NotNull(res.Data);
+        Assert.Equal(10, res.Data!.Rules.Count);
+        Assert.Equal(18, res.Data.RulesTotalCount);
+        Assert.Equal(1, res.Data.RulesPageNumber);
+        Assert.Equal(10, res.Data.RulesPageSize);
+        Assert.Equal(2, res.Data.RulesTotalPages);
+    }
+
+    [Fact]
+    public void ComputationRulePaginationValidators_RejectInvalidPageBounds()
+    {
+        var groupsValidator = new GetComputationRuleVariantGroupsQueryValidator();
+        Assert.False(groupsValidator.Validate(new GetComputationRuleVariantGroupsQuery(PageNumber: 0, PageSize: 10)).IsValid);
+        Assert.False(groupsValidator.Validate(new GetComputationRuleVariantGroupsQuery(PageNumber: 1, PageSize: 0)).IsValid);
+        Assert.False(groupsValidator.Validate(new GetComputationRuleVariantGroupsQuery(PageNumber: 1, PageSize: 150)).IsValid);
+        Assert.True(groupsValidator.Validate(new GetComputationRuleVariantGroupsQuery(PageNumber: 1, PageSize: 10)).IsValid);
+
+        var rulesValidator = new GetVariantComputationRulesQueryValidator();
+        Assert.False(rulesValidator.Validate(new GetVariantComputationRulesQuery(Guid.NewGuid(), PageNumber: 0, PageSize: 10)).IsValid);
+        Assert.False(rulesValidator.Validate(new GetVariantComputationRulesQuery(Guid.NewGuid(), PageNumber: 1, PageSize: 200)).IsValid);
+        Assert.True(rulesValidator.Validate(new GetVariantComputationRulesQuery(Guid.NewGuid(), PageNumber: 2, PageSize: 25)).IsValid);
+    }
 }

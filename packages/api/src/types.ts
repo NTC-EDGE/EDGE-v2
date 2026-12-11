@@ -1003,6 +1003,10 @@ export interface VariantComputationRulesResponseDto {
   connectedFormSchema?: FormDto | null;
   variantElements?: VariantElementOptionDto[] | null;
   syncStatus?: FormRuleSyncStatusDto | null;
+  rulesTotalCount?: number;
+  rulesPageNumber?: number;
+  rulesPageSize?: number;
+  rulesTotalPages?: number;
 }
 
 export interface FormFieldFeeRuleLinkDto {

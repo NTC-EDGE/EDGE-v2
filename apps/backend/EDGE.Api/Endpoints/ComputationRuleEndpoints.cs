@@ -105,8 +105,9 @@ public static class ComputationRuleEndpoints
 
         rules.MapGet("/computation-rules/variants", GetComputationRuleVariantGroups)
             .WithName("GetComputationRuleVariantGroups")
-            .WithSummary("List service variants with active conditional computation rules")
-            .Produces<ApiResponse<List<ComputationRuleVariantGroupDto>>>(StatusCodes.Status200OK);
+            .WithSummary("List service variants with active conditional computation rules (paginated)")
+            .Produces<PaginatedApiResponse<ComputationRuleVariantGroupDto>>(StatusCodes.Status200OK)
+            .Produces<HttpValidationProblemDetails>(StatusCodes.Status400BadRequest);
 
         return group;
     }
@@ -114,10 +115,12 @@ public static class ComputationRuleEndpoints
     [HasPermission(Permissions.ReadApplication)]
     public static async Task<IResult> GetVariantComputationRules(
         Guid serviceVariantId,
+        int? pageNumber,
+        int? pageSize,
         IValidator<GetVariantComputationRulesQuery> validator,
         IMediator mediator)
     {
-        var query = new GetVariantComputationRulesQuery(serviceVariantId);
+        var query = new GetVariantComputationRulesQuery(serviceVariantId, pageNumber, pageSize);
         var validation = await validator.ValidateAsync(query);
         if (!validation.IsValid)
         {
@@ -285,10 +288,26 @@ public static class ComputationRuleEndpoints
     [HasPermission(Permissions.ReadApplication)]
     public static async Task<IResult> GetComputationRuleVariantGroups(
         Guid? serviceId,
+        string? applicationType,
+        int? pageNumber,
+        int? pageSize,
         string? searchTerm,
+        IValidator<GetComputationRuleVariantGroupsQuery> validator,
         IMediator mediator)
     {
-        var result = await mediator.Send(new GetComputationRuleVariantGroupsQuery(serviceId, searchTerm));
+        var query = new GetComputationRuleVariantGroupsQuery(
+            ServiceId: serviceId,
+            ApplicationType: applicationType,
+            PageNumber: pageNumber,
+            PageSize: pageSize,
+            SearchTerm: searchTerm);
+        var validation = await validator.ValidateAsync(query);
+        if (!validation.IsValid)
+        {
+            return Results.ValidationProblem(validation.ToDictionary());
+        }
+
+        var result = await mediator.Send(query);
         return Results.Ok(result);
     }
 }

@@ -473,27 +473,47 @@ export function useFeesService() {
 
   // --- CONDITIONAL COMPUTATION RULES CRUD & SIMULATOR ---
   const useComputationRuleVariantGroups = (
-    serviceId?: string,
+    pageNumber = 1,
+    pageSize = 10,
     searchTerm?: string,
-    enabled = true
+    enabled = true,
+    filters?: { serviceId?: string; applicationType?: string }
   ) => {
     let url: string | null = null;
     if (enabled) {
       const params = new URLSearchParams();
-      if (serviceId) params.append('serviceId', serviceId);
+      params.append('pageNumber', pageNumber.toString());
+      params.append('pageSize', pageSize.toString());
+      if (filters?.serviceId) params.append('serviceId', filters.serviceId);
+      if (filters?.applicationType) params.append('applicationType', filters.applicationType);
       if (searchTerm) params.append('searchTerm', searchTerm);
-      const qs = params.toString();
-      url = qs ? `/api/v2/fees/computation-rules/variants?${qs}` : '/api/v2/fees/computation-rules/variants';
+      url = `/api/v2/fees/computation-rules/variants?${params.toString()}`;
     }
-    const query = useQuery<{ succeeded: boolean; data: ComputationRuleVariantGroupDto[] }>(url);
+    const query = useQuery<PaginatedApiResponse<ComputationRuleVariantGroupDto>>(url);
     return {
       ...query,
       data: query.data?.data !== undefined && query.data?.data !== null ? query.data.data : [],
+      totalCount: query.data?.totalCount ?? 0,
+      totalPages: query.data?.totalPages ?? 0,
     };
   };
 
-  const useVariantComputationRules = (serviceVariantId?: string | null, enabled = true) => {
-    const url = enabled && serviceVariantId ? `/api/v2/fees/variants/${serviceVariantId}/computation-rules` : null;
+  const useVariantComputationRules = (
+    serviceVariantId?: string | null,
+    enabled = true,
+    pageNumber?: number,
+    pageSize?: number
+  ) => {
+    let url: string | null = null;
+    if (enabled && serviceVariantId) {
+      const params = new URLSearchParams();
+      if (pageNumber !== undefined) params.append('pageNumber', pageNumber.toString());
+      if (pageSize !== undefined) params.append('pageSize', pageSize.toString());
+      const qs = params.toString();
+      url = qs
+        ? `/api/v2/fees/variants/${serviceVariantId}/computation-rules?${qs}`
+        : `/api/v2/fees/variants/${serviceVariantId}/computation-rules`;
+    }
     const query = useQuery<{ succeeded: boolean; data: VariantComputationRulesResponseDto }>(url);
     return {
       ...query,

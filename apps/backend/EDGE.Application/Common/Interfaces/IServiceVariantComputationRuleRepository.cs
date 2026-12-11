@@ -13,6 +13,12 @@ public interface IServiceVariantComputationRuleRepository
         bool activeOnly = false,
         CancellationToken cancellationToken = default);
 
+    Task<(List<ServiceVariantComputationRule> Items, int TotalCount)> GetPagedByServiceVariantIdAsync(
+        Guid serviceVariantId,
+        int pageNumber = 1,
+        int pageSize = 10,
+        CancellationToken cancellationToken = default);
+
     Task<Dictionary<Guid, int>> GetActiveRuleCountsByVariantIdsAsync(
         IEnumerable<Guid> serviceVariantIds,
         CancellationToken cancellationToken = default);
@@ -25,6 +31,14 @@ public interface IServiceVariantComputationRuleRepository
     Task<List<ServiceVariantComputationRule>> GetAllActiveWithVariantAsync(
         Guid? serviceId = null,
         string? searchTerm = null,
+        CancellationToken cancellationToken = default);
+
+    Task<(List<ServiceVariantComputationRule> Items, int TotalGroupCount)> GetPagedActiveByVariantAsync(
+        Guid? serviceId = null,
+        string? applicationType = null,
+        string? searchTerm = null,
+        int pageNumber = 1,
+        int pageSize = 10,
         CancellationToken cancellationToken = default);
 
     Task<ServiceVariantComputationRule?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default);

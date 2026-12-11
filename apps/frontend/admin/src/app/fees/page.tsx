@@ -222,7 +222,7 @@ function FeesNotesContent() {
   const [isProcessing, setIsProcessing] = useState(false);
 
   const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState(25);
+  const [pageSize, setPageSize] = useState(10);
 
   const { data: fees = [], totalCount: feesTotalCount, mutate: mutateFees, isLoading: loadingFees, error: errorFees } = useFees(
     activeTab === "fees" ? currentPage : 1,
@@ -290,12 +290,18 @@ function FeesNotesContent() {
 
   const {
     data: conditionalRuleGroups = [],
+    totalCount: conditionalRulesTotalCount,
     isLoading: loadingConditionalRules,
     error: errorConditionalRules,
   } = useComputationRuleVariantGroups(
-    activeTab === "conditional-rules" && serviceFilter ? serviceFilter : undefined,
+    activeTab === "conditional-rules" ? currentPage : 1,
+    activeTab === "conditional-rules" ? pageSize : 10,
     activeTab === "conditional-rules" ? debouncedSearch : undefined,
-    activeTab === "conditional-rules"
+    activeTab === "conditional-rules",
+    {
+      serviceId: activeTab === "conditional-rules" && serviceFilter ? serviceFilter : undefined,
+      applicationType: activeTab === "conditional-rules" && applicationTypeFilter ? applicationTypeFilter : undefined,
+    }
   );
 
   const error = errorFees || errorUacs || errorSFees || errorSVFees || errorSVEFees || errorConditionalRules;
@@ -867,8 +873,10 @@ function FeesNotesContent() {
             </div>
           )}
 
-          {/* Application Type Filter (applicable to service-variant-fees and service-variant-element-fees) */}
-          {(activeTab === "service-variant-fees" || activeTab === "service-variant-element-fees") && (
+          {/* Application Type Filter (applicable to service-variant-fees, conditional-rules, and service-variant-element-fees) */}
+          {(activeTab === "service-variant-fees" ||
+            activeTab === "conditional-rules" ||
+            activeTab === "service-variant-element-fees") && (
             <div className="w-full sm:w-52">
               <SearchableSelect
                 value={applicationTypeFilter}
@@ -973,6 +981,11 @@ function FeesNotesContent() {
             {activeTab === "conditional-rules" && (
               <ComputationRuleVariantsTable
                 groups={conditionalRuleGroups}
+                totalCount={conditionalRulesTotalCount}
+                currentPage={currentPage}
+                pageSize={pageSize}
+                onPageChange={setCurrentPage}
+                onPageSizeChange={handlePageSizeChange}
                 loading={loadingConditionalRules}
                 canManage={canManage}
                 onManageVariant={(group: ComputationRuleVariantGroupDto) => {

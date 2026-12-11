@@ -109,7 +109,11 @@ public record VariantComputationRulesResponseDto(
     List<ServiceVariantComputationRuleDto> Rules,
     FormDto? ConnectedFormSchema = null,
     List<VariantElementOptionDto>? VariantElements = null,
-    FormRuleSyncStatusDto? SyncStatus = null
+    FormRuleSyncStatusDto? SyncStatus = null,
+    int RulesTotalCount = 0,
+    int RulesPageNumber = 1,
+    int RulesPageSize = 10,
+    int RulesTotalPages = 0
 );
 
 public record FormFieldFeeRuleLinkDto(
