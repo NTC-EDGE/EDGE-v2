@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { View, Text, TextInput, Pressable } from "react-native";
+import { View, Text, TextInput, Pressable, useWindowDimensions } from "react-native";
 import { useTheme, COLORS, SPACING, RADIUS, TYPOGRAPHY, Icon as Lucide, toast } from "@edge/ui";
 import { ApplicationData } from "../../../../../types/application";
 import { parsePaymentBreakdown, extractOrNumbers, useTenantConfig, applicationService, mutateApplications } from "@edge/api";
@@ -13,7 +13,7 @@ interface SoaPaymentSummaryProps {
   isPaymentSubmitted: boolean;
   isForAccountant?: boolean;
   onPreviewReport?: (reportType: 'soa' | 'op' | 'or') => void;
-  updateApplication: (id: string, patch: Partial<ApplicationData>) => void;
+  updateApplication: (id: string, patch: Partial<ApplicationData>) => void | Promise<void>;
 }
 
 export function SoaPaymentSummary({
@@ -26,6 +26,8 @@ export function SoaPaymentSummary({
   updateApplication,
 }: SoaPaymentSummaryProps) {
   const { colors, isDark } = useTheme();
+  const { width } = useWindowDimensions();
+  const isStackedPayment = width < 520;
   const [editingOrNumber, setEditingOrNumber] = useState(false);
   const [orDraft, setOrDraft] = useState(app.payment.orNumber);
   const { config: tenantConfig } = useTenantConfig(app.tenantId);
@@ -52,8 +54,21 @@ export function SoaPaymentSummary({
     : (isOpApproved ? rawStoredOpNumber : '');
 
   const [editingOpNumber, setEditingOpNumber] = useState(false);
-  const [opNumberDraft, setOpNumberDraft] = useState(effectiveOpNumber);
+  const [optimisticOpNumber, setOptimisticOpNumber] = useState<string | null>(null);
+  const resolvedEffectiveOpNumber = optimisticOpNumber ?? effectiveOpNumber;
+  const [opNumberDraft, setOpNumberDraft] = useState(resolvedEffectiveOpNumber);
   const [isSavingOpNumber, setIsSavingOpNumber] = useState(false);
+
+  useEffect(() => {
+    setOptimisticOpNumber(null);
+    setEditingOpNumber(false);
+  }, [app.id]);
+
+  useEffect(() => {
+    if (optimisticOpNumber !== null && rawStoredOpNumber.trim() === optimisticOpNumber) {
+      setOptimisticOpNumber(null);
+    }
+  }, [rawStoredOpNumber, optimisticOpNumber]);
 
   useEffect(() => {
     if (!editingOrNumber) {
@@ -63,9 +78,45 @@ export function SoaPaymentSummary({
 
   useEffect(() => {
     if (!editingOpNumber) {
-      setOpNumberDraft(effectiveOpNumber);
+      setOpNumberDraft(resolvedEffectiveOpNumber);
     }
-  }, [effectiveOpNumber, editingOpNumber]);
+  }, [resolvedEffectiveOpNumber, editingOpNumber]);
+
+  const handleSaveOpNumber = async () => {
+    const targetOpId =
+      app.payment.orderOfPaymentId ||
+      (app.opsList && app.opsList.length > 0 ? app.opsList[0]?.id : undefined) ||
+      app.soaId ||
+      app.statementOfAccountId ||
+      app.id;
+    const cleanNumber = opNumberDraft.trim();
+    if (!cleanNumber) {
+      toast.error("OP number cannot be empty.");
+      return;
+    }
+    setIsSavingOpNumber(true);
+    setOptimisticOpNumber(cleanNumber);
+    const [res, err] = await applicationService.updateOpNumber(
+      targetOpId,
+      cleanNumber,
+      undefined,
+      {
+        applicationId: app.id,
+        statementOfAccountId: app.soaId || app.statementOfAccountId || app.soasList?.[0]?.id,
+      }
+    );
+    if (err !== null || !res?.succeeded) {
+      setOptimisticOpNumber(null);
+      setIsSavingOpNumber(false);
+      toast.error(err || res?.message || "Failed to update OP number.");
+      return;
+    }
+    setEditingOpNumber(false);
+    await mutateApplications(app.id);
+    await updateApplication(app.id, {});
+    setIsSavingOpNumber(false);
+    toast.success("Order of Payment number updated successfully.");
+  };
 
   const excess = app.payment.amountReceived - app.totalAmountDue;
   const preferredBreakdown = parsePaymentBreakdown(app.payment.remarks || app.note || app.payment.checkName || '');
@@ -92,8 +143,14 @@ export function SoaPaymentSummary({
       </View>
 
       {hasPayment ? (
-        <View style={styles.paymentRow}>
-          <View style={[styles.amountReceivedCard, { backgroundColor: isDark ? colors.brand[500] : colors.brand[800] }]}>
+        <View style={[styles.paymentRow, isStackedPayment && styles.paymentRowStacked]}>
+          <View
+            style={[
+              styles.amountReceivedCard,
+              isStackedPayment && styles.stackedFullWidthCard,
+              { backgroundColor: isDark ? colors.brand[500] : colors.brand[800] },
+            ]}
+          >
             <Text style={styles.amountReceivedLabel}>AMOUNT RECEIVED</Text>
             <Text style={[styles.amountReceivedValue, { color: isDark ? colors.neutral[800] : COLORS.neutral.white }]}>
               PHP {app.payment.amountReceived.toLocaleString('en-US', { minimumFractionDigits: 2 })}
@@ -113,7 +170,7 @@ export function SoaPaymentSummary({
             </View>
           </View>
 
-          <View style={styles.orColumn}>
+          <View style={[styles.orColumn, isStackedPayment && styles.stackedFullWidthCard]}>
             <Text style={[styles.orLabel, { color: isDark ? colors.neutral[400] : colors.neutral[500] }]}>
               OFFICIAL RECEIPT (OR) NUMBER
             </Text>
@@ -236,7 +293,7 @@ export function SoaPaymentSummary({
           }}
         >
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1, minWidth: 180 }}>
               <View
                 style={{
                   width: 36,
@@ -245,11 +302,12 @@ export function SoaPaymentSummary({
                   backgroundColor: isDark ? '#312e81' : '#e0e7ff',
                   alignItems: 'center',
                   justifyContent: 'center',
+                  flexShrink: 0,
                 }}
               >
                 <Lucide name="file-text" size={18} color={isDark ? '#a5b4fc' : '#4f46e5'} />
               </View>
-              <View>
+              <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 13, fontWeight: '700', color: isDark ? '#e0e7ff' : '#3730a3' }}>
                   {isIndividualMode
                     ? `Individual Order(s) of Payment (${Math.max(opsCount, app.soasList?.length ?? 1)} OP) — Ready for Review`
@@ -270,40 +328,7 @@ export function SoaPaymentSummary({
                       />
                       <Pressable
                         disabled={isSavingOpNumber}
-                        onPress={async () => {
-                          const targetOpId =
-                            app.payment.orderOfPaymentId ||
-                            (app.opsList && app.opsList.length > 0 ? app.opsList[0]?.id : undefined) ||
-                            app.soaId ||
-                            app.statementOfAccountId ||
-                            app.id;
-                          const cleanNumber = opNumberDraft.trim();
-                          if (!cleanNumber) {
-                            toast.error("OP number cannot be empty.");
-                            return;
-                          }
-                          setIsSavingOpNumber(true);
-                          const [res, err] = await applicationService.updateOpNumber(
-                            targetOpId,
-                            cleanNumber,
-                            undefined,
-                            {
-                              applicationId: app.id,
-                              statementOfAccountId: app.soaId || app.statementOfAccountId || app.soasList?.[0]?.id,
-                            }
-                          );
-                          setIsSavingOpNumber(false);
-                          if (err !== null || !res?.succeeded) {
-                            toast.error(err || res?.message || "Failed to update OP number.");
-                            return;
-                          }
-                          setEditingOpNumber(false);
-                          updateApplication(app.id, {
-                            payment: { ...app.payment, opNumber: cleanNumber },
-                          });
-                          toast.success("Order of Payment number updated.");
-                          void mutateApplications(app.id);
-                        }}
+                        onPress={() => void handleSaveOpNumber()}
                       >
                         <Text style={[styles.inlineEditSave, { color: isDark ? '#a5b4fc' : '#4338ca' }]}>
                           {isSavingOpNumber ? "Saving..." : "Save"}
@@ -318,13 +343,13 @@ export function SoaPaymentSummary({
                       <Text style={{ fontFamily: TYPOGRAPHY.fonts.mono, fontSize: 12, color: isDark ? '#a5b4fc' : '#4338ca' }}>
                         {isIndividualMode && opsCount > 1
                           ? `${opsCount} Individual OPs`
-                          : (effectiveOpNumber ? `OP #: ${effectiveOpNumber}` : 'OP Series # generated upon Accountant approval')}{' '}
+                          : (resolvedEffectiveOpNumber ? `OP #: ${resolvedEffectiveOpNumber}` : 'OP Series # generated upon Accountant approval')}{' '}
                         • ₱{(app.totalAmountDue || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                       </Text>
                       {allowManualOpNumber && (
                         <Pressable
                           onPress={() => {
-                            setOpNumberDraft(effectiveOpNumber);
+                            setOpNumberDraft(resolvedEffectiveOpNumber);
                             setEditingOpNumber(true);
                           }}
                           style={{
@@ -435,40 +460,7 @@ export function SoaPaymentSummary({
                     />
                     <Pressable
                       disabled={isSavingOpNumber}
-                      onPress={async () => {
-                        const targetOpId =
-                          app.payment.orderOfPaymentId ||
-                          (app.opsList && app.opsList.length > 0 ? app.opsList[0]?.id : undefined) ||
-                          app.soaId ||
-                          app.statementOfAccountId ||
-                          app.id;
-                        const cleanNumber = opNumberDraft.trim();
-                        if (!cleanNumber) {
-                          toast.error("OP number cannot be empty.");
-                          return;
-                        }
-                        setIsSavingOpNumber(true);
-                        const [res, err] = await applicationService.updateOpNumber(
-                          targetOpId,
-                          cleanNumber,
-                          undefined,
-                          {
-                            applicationId: app.id,
-                            statementOfAccountId: app.soaId || app.statementOfAccountId || app.soasList?.[0]?.id,
-                          }
-                        );
-                        setIsSavingOpNumber(false);
-                        if (err !== null || !res?.succeeded) {
-                          toast.error(err || res?.message || "Failed to update OP number.");
-                          return;
-                        }
-                        setEditingOpNumber(false);
-                        updateApplication(app.id, {
-                          payment: { ...app.payment, opNumber: cleanNumber },
-                        });
-                        toast.success("Order of Payment number updated.");
-                        void mutateApplications(app.id);
-                      }}
+                      onPress={() => void handleSaveOpNumber()}
                     >
                       <Text style={[styles.inlineEditSave, { color: isDark ? '#93c5fd' : '#1d4ed8' }]}>
                         {isSavingOpNumber ? "Saving..." : "Save"}
@@ -481,11 +473,11 @@ export function SoaPaymentSummary({
                 ) : (
                   <>
                     <Text style={{ fontFamily: TYPOGRAPHY.fonts.mono, fontSize: 12, fontWeight: '700', color: isDark ? '#93c5fd' : '#1e40af' }}>
-                      OP #: {effectiveOpNumber}
+                      OP #: {resolvedEffectiveOpNumber}
                     </Text>
                     <Pressable
                       onPress={() => {
-                        setOpNumberDraft(effectiveOpNumber);
+                        setOpNumberDraft(resolvedEffectiveOpNumber);
                         setEditingOpNumber(true);
                       }}
                       style={{
@@ -529,7 +521,7 @@ export function SoaPaymentSummary({
           }}
         >
           <Lucide
-            name={isPaymentSubmitted ? 'check-circle' : 'lock'}
+            name={isPaymentSubmitted ? 'check-circle' : 'clock'}
             size={22}
             color={isPaymentSubmitted ? (isDark ? '#34d399' : '#059669') : (isDark ? '#fbbf24' : '#d97706')}
           />
@@ -559,10 +551,10 @@ export function SoaPaymentSummary({
             >
               {isPaymentSubmitted
                 ? 'Payment reference submitted. Ready for Cashier OR issuance.'
-                : 'Client has not paid. Cashier cannot issue OR until payment is made.'}
+                : 'No online payment submitted yet. Walk-in cash/check payments can still be collected via "Issue Official Receipt".'}
             </Text>
 
-            {Boolean(effectiveOpNumber) && (
+            {Boolean(resolvedEffectiveOpNumber) && (
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 6 }}>
                 {editingOpNumber ? (
                   <View style={styles.inlineEditRow}>
@@ -576,40 +568,7 @@ export function SoaPaymentSummary({
                     />
                     <Pressable
                       disabled={isSavingOpNumber}
-                      onPress={async () => {
-                        const targetOpId =
-                          app.payment.orderOfPaymentId ||
-                          (app.opsList && app.opsList.length > 0 ? app.opsList[0]?.id : undefined) ||
-                          app.soaId ||
-                          app.statementOfAccountId ||
-                          app.id;
-                        const cleanNumber = opNumberDraft.trim();
-                        if (!cleanNumber) {
-                          toast.error("OP number cannot be empty.");
-                          return;
-                        }
-                        setIsSavingOpNumber(true);
-                        const [res, err] = await applicationService.updateOpNumber(
-                          targetOpId,
-                          cleanNumber,
-                          undefined,
-                          {
-                            applicationId: app.id,
-                            statementOfAccountId: app.soaId || app.statementOfAccountId || app.soasList?.[0]?.id,
-                          }
-                        );
-                        setIsSavingOpNumber(false);
-                        if (err !== null || !res?.succeeded) {
-                          toast.error(err || res?.message || "Failed to update OP number.");
-                          return;
-                        }
-                        setEditingOpNumber(false);
-                        updateApplication(app.id, {
-                          payment: { ...app.payment, opNumber: cleanNumber },
-                        });
-                        toast.success("Order of Payment number updated.");
-                        void mutateApplications(app.id);
-                      }}
+                      onPress={() => void handleSaveOpNumber()}
                     >
                       <Text style={[styles.inlineEditSave, { color: isDark ? colors.brand[400] : colors.brand[700] }]}>
                         {isSavingOpNumber ? "Saving..." : "Save"}
@@ -631,12 +590,12 @@ export function SoaPaymentSummary({
                           : (isDark ? '#fde68a' : '#92400e'),
                       }}
                     >
-                      OP #: {effectiveOpNumber}
+                      OP #: {resolvedEffectiveOpNumber}
                     </Text>
                     {allowManualOpNumber && (
                       <Pressable
                         onPress={() => {
-                          setOpNumberDraft(effectiveOpNumber);
+                          setOpNumberDraft(resolvedEffectiveOpNumber);
                           setEditingOpNumber(true);
                         }}
                         style={{

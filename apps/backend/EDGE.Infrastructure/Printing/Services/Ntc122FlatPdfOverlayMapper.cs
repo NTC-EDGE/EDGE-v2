@@ -14,7 +14,7 @@ public static class Ntc122FlatPdfOverlayMapper
         var items = new List<FieldOverlay>();
 
         // 1. Type of Application
-        var actionField = app.TypeOfApplication == TypeOfApplication.Renewal ? Ntc122Fields.TypeOfApplication.Renewal : Ntc122Fields.TypeOfApplication.New;
+        var actionField = app.IsRenewal ? Ntc122Fields.TypeOfApplication.Renewal : Ntc122Fields.TypeOfApplication.New;
         items.Add(new CheckboxFieldOverlay(actionField, true));
 
         // 2. Type of License / Certificate
@@ -100,6 +100,7 @@ public static class Ntc122FlatPdfOverlayMapper
         if (!string.IsNullOrWhiteSpace(app.Declaration.SignatoryName))
         {
             items.Add(new TextFieldOverlay(Ntc122Fields.Declaration.SignatoryName, app.Declaration.SignatoryName));
+            OverlaySignatureHelper.AddSignatureAboveField(items, Ntc122Fields.Declaration.SignatoryName, app.Declaration.SignatureBytes);
         }
         if (app.Declaration.DateAccomplished != default)
         {
@@ -107,20 +108,14 @@ public static class Ntc122FlatPdfOverlayMapper
         }
 
         // 9. Official Receipt Box
-        if (app.Payment != null)
-        {
-            items.Add(new TextFieldOverlay(Ntc122Fields.Payment.OrNo, app.Payment.OrNo));
-            if (app.Payment.OrDate != default)
-            {
-                items.Add(new TextFieldOverlay(Ntc122Fields.Payment.OrDateMonthDay, app.Payment.OrDate.ToString("MM/dd")));
-                items.Add(new TextFieldOverlay(Ntc122Fields.Payment.OrDateYear, app.Payment.OrDate.ToString("yy")));
-            }
-            items.Add(new TextFieldOverlay(Ntc122Fields.Payment.Amount, $"PHP {app.Payment.Amount:N2}"));
-            if (!string.IsNullOrWhiteSpace(app.Payment.CollectingOfficer))
-            {
-                items.Add(new TextFieldOverlay(Ntc122Fields.Payment.CollectingOfficer, app.Payment.CollectingOfficer));
-            }
-        }
+        OverlaySignatureHelper.AddPaymentOverlays(
+            items,
+            app.Payment,
+            Ntc122Fields.Payment.OrNo,
+            Ntc122Fields.Payment.OrDateMonthDay,
+            Ntc122Fields.Payment.OrDateYear,
+            Ntc122Fields.Payment.Amount,
+            Ntc122Fields.Payment.CollectingOfficer);
 
         return items;
     }

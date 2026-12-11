@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using EDGE.Application.Common.Interfaces;
 using EDGE.Domain.Entities;
 using EDGE.Infrastructure.Printing.Models;
 using QuestPDF.Fluent;
@@ -11,13 +12,15 @@ namespace EDGE.Infrastructure.Printing.Reports;
 public partial class StatutoryReportDocument : IDocument
 {
     private readonly StatutoryReportModel _model;
+    private readonly ReportLogoBundle? _logos;
     private readonly Dictionary<string, OfficialReceipt> _receiptByOrNo;
     private readonly Dictionary<Guid, OfficialReceipt> _receiptById;
     private readonly Dictionary<Guid, List<OfficialReceipt>> _receiptsByAppId;
 
-    public StatutoryReportDocument(StatutoryReportModel model)
+    public StatutoryReportDocument(StatutoryReportModel model, ReportLogoBundle? logos = null)
     {
         _model = model ?? new StatutoryReportModel();
+        _logos = logos;
 
         _receiptByOrNo = new Dictionary<string, OfficialReceipt>(StringComparer.OrdinalIgnoreCase);
         _receiptById = new Dictionary<Guid, OfficialReceipt>();
@@ -100,7 +103,7 @@ public partial class StatutoryReportDocument : IDocument
         {
             col.Item().BorderBottom(1.2f).BorderColor(Colors.Black).PaddingBottom(5).Row(row =>
             {
-                row.ConstantItem(46).Height(46).Element(e => RenderLogo(e, "ph-seal.png", "PH SEAL"));
+                row.ConstantItem(46).Height(46).Element(e => RenderLogo(e, _logos?.LeftSeal.Bytes, "ph-seal.png", "PH SEAL"));
 
                 row.RelativeItem().PaddingHorizontal(8).Column(c =>
                 {
@@ -127,7 +130,7 @@ public partial class StatutoryReportDocument : IDocument
                         .FontSize(7f).FontFamily(Fonts.Arial).Bold().FontColor("#334155");
                 });
 
-                row.ConstantItem(46).Height(46).Element(e => RenderLogo(e, "ntc-Logo.png", "NTC SEAL"));
+                row.ConstantItem(46).Height(46).Element(e => RenderLogo(e, _logos?.AgencySeal.Bytes, "ntc-Logo.png", "NTC SEAL"));
             });
 
             col.Item().PaddingTop(3).Background("#F8FAFC").Border(0.6f).BorderColor("#CBD5E1").PaddingHorizontal(6).PaddingVertical(3).Row(meta =>
@@ -242,6 +245,10 @@ public partial class StatutoryReportDocument : IDocument
                 break;
             case "NTC-EXAM-MST-01":
                 ComposeExamMasterlistReport(container);
+                break;
+            case "ARTA-CSM-EXT":
+            case "NTC-CSMR-8888":
+                ComposeArtaCsmReport(container);
                 break;
             default:
                 ComposeMisOperationsReport(container);

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   View,
   Text,
@@ -10,7 +10,8 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { Icon as Lucide, useTheme } from '@edge/ui';
-import { NextAvailableOrDto, PendingPaymentDto, OfficialReceiptDto, useReceiptFeeCatalog, applicationService } from '@edge/api';
+import { NextAvailableOrDto, PendingPaymentDto, OfficialReceiptDto, useReceiptFeeCatalog, applicationService, storageService } from '@edge/api';
+import { DocumentPreviewModal, DocumentPreviewFile } from '../../../shared/components/DocumentPreviewModal';
 import { styles } from './issueReceipt/issueReceiptStyles';
 import { PreferredPaymentBanner } from './issueReceipt/PreferredPaymentBanner';
 import { ReceiptHeaderCard } from './issueReceipt/ReceiptHeaderCard';
@@ -38,7 +39,22 @@ export function IssueReceiptModal({
   const { colors } = useTheme();
   const { width } = useWindowDimensions();
   const isDesktop = width >= 860;
+  const isMobile = width < 640;
   const { feeCatalog, isLoading: isLoadingFeeCatalog } = useReceiptFeeCatalog(undefined, visible);
+  const [previewProofDoc, setPreviewProofDoc] = useState<DocumentPreviewFile | null>(null);
+
+  const handleViewProof = (fileId: string, fileName?: string, referenceLabel?: string) => {
+    const resolvedTenantId = pendingPayment?.tenantId || tenantId;
+    const url = storageService.getFileDownloadUrl(fileId, resolvedTenantId);
+    setPreviewProofDoc({
+      uri: url,
+      name: fileName || 'Check Photo Reference',
+      category: 'Check / Payment Proof',
+      type: 'IMAGE',
+      referenceNumber: referenceLabel ?? pendingPayment?.referenceNumber ?? undefined,
+      applicantName: pendingPayment?.payorName ?? undefined,
+    });
+  };
 
   const {
     payorName,
@@ -152,6 +168,7 @@ export function IssueReceiptModal({
   };
 
   return (
+    <>
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <View style={styles.overlay}>
         <View
@@ -169,15 +186,41 @@ export function IssueReceiptModal({
               <View style={[styles.iconBox, { backgroundColor: '#F1F5F9' }]}>
                 <Lucide name="printer" size={18} color={colors.neutral[700]} />
               </View>
-              <View style={{ flex: 1 }}>
+              <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={[styles.title, { color: colors.text }]}>
                   {isFromPendingPayment ? 'Issue Official Receipt for Order of Payment' : 'Manual Official Receipt Issuance'}
                 </Text>
                 <Text style={[styles.subtitle, { color: colors.textMuted }]} numberOfLines={1}>
                   {isFromPendingPayment && pendingPayment
-                    ? `${pendingPayment.serviceName || 'Application Payment'}${hasBulkOpOptions ? ` • Bulk (${bulkOpItems.length} Applicants)` : ''}`
+                    ? `${pendingPayment.serviceName || 'Application Payment'}${pendingPayment.combinationLabel || pendingPayment.serviceVariantName ? ` • ${pendingPayment.combinationLabel || pendingPayment.serviceVariantName}` : ''}${hasBulkOpOptions ? ` • Bulk (${bulkOpItems.length} Applicants)` : ''}`
                     : 'Enter receipt details and particulars below'}
                 </Text>
+                {isFromPendingPayment &&
+                  pendingPayment &&
+                  (Boolean(pendingPayment.includeModification) ||
+                    Boolean(pendingPayment.includeDuplicate) ||
+                    Boolean(pendingPayment.combinationLabel && pendingPayment.combinationLabel.includes('+'))) && (
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      alignSelf: 'flex-start',
+                      gap: 4,
+                      marginTop: 4,
+                      paddingHorizontal: 8,
+                      paddingVertical: 2,
+                      borderRadius: 999,
+                      backgroundColor: '#ECFDF5',
+                      borderWidth: 1,
+                      borderColor: '#A7F3D0',
+                    }}
+                  >
+                    <Lucide name="layers" size={10} color="#047857" />
+                    <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#047857' }}>
+                      COMBINED: {(pendingPayment.combinationLabel || 'COMBINED APPLICATION').toUpperCase()}
+                    </Text>
+                  </View>
+                )}
               </View>
             </View>
             <TouchableOpacity onPress={onClose} style={styles.closeBtn} accessibilityLabel="Close Modal">
@@ -339,6 +382,7 @@ export function IssueReceiptModal({
                 selectedSplitIndex={selectedSplitIndex}
                 onSelectStrategy={handleSelectStrategy}
                 onSelectSplitItem={handleSelectSplitItem}
+                onViewProof={handleViewProof}
               />
 
               <ReceiptHeaderCard
@@ -436,7 +480,7 @@ export function IssueReceiptModal({
               <Text style={[styles.cancelBtnText, { color: colors.neutral[700] }]}>Cancel</Text>
             </TouchableOpacity>
 
-            <View style={{ flex: 1 }} />
+            {!isMobile && <View style={{ flex: 1 }} />}
 
             {pendingPayment?.applicationId !== undefined && (
               <TouchableOpacity
@@ -484,5 +528,16 @@ export function IssueReceiptModal({
         </View>
       </View>
     </Modal>
+
+    {previewProofDoc !== null && (
+      <DocumentPreviewModal
+        visible={previewProofDoc !== null}
+        file={previewProofDoc}
+        onClose={() => setPreviewProofDoc(null)}
+        label={previewProofDoc.name}
+        allowEditImage={false}
+      />
+    )}
+    </>
   );
 }

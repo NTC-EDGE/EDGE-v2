@@ -1,4 +1,9 @@
-import { OfficialReceiptDto } from '@edge/api';
+import {
+  buildDocumentVerificationUrl,
+  buildReportLogoConfig,
+  OfficialReceiptDto,
+  ReportLogoConfig,
+} from '@edge/api';
 import {
   PaperSize,
   PrintOutputMode,
@@ -6,6 +11,7 @@ import {
   PAPER_DIMENSIONS,
 } from '../../queue/types/documentPrintTypes';
 import { openDocumentPrintWindow } from '../../queue/utils/documentPrintGenerator';
+import { generateScannableQrSvg } from '../../queue/utils/qrSvgGenerator';
 
 export interface OfficialReceiptPrintOptions {
   outputMode: PrintOutputMode;
@@ -21,6 +27,8 @@ export interface OfficialReceiptPrintOptions {
   collectingOfficerName?: string;
   collectingOfficerTitle?: string;
   agencyOffice?: string;
+  reportLogos?: ReportLogoConfig;
+  verificationPortalBaseUrl?: string;
 }
 
 export const OFFICIAL_RECEIPT_PORTRAIT_DIMENSIONS = {
@@ -168,6 +176,10 @@ function generateOfficialReceiptPlainPaperHtml(
     </tr>
   `).join('');
 
+  const activeLogos = options.reportLogos ?? buildReportLogoConfig();
+  const orQrCode = `NTC-OR-${safeStr(receipt.officialReceiptNumber, 'OFFICIAL')}`;
+  const orQrPayload = buildDocumentVerificationUrl(orQrCode, options.verificationPortalBaseUrl);
+  const orQrSvg = generateScannableQrSvg(orQrPayload);
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -327,10 +339,22 @@ function generateOfficialReceiptPlainPaperHtml(
   <div class="sheet-border">
     ${isCancelled ? '<div class="watermark">CANCELLED / VOID</div>' : ''}
     <div>
-      <div class="republic-title">Republic of the Philippines</div>
-      <div class="agency-title">NATIONAL TELECOMMUNICATIONS COMMISSION</div>
-      <div class="form-title">OFFICIAL RECEIPT</div>
-      <div class="form-code">Accountable Form No. 51 (Revised 2006)</div>
+      <table class="header-table">
+        <tr>
+          <td style="width: 44px; text-align: center; vertical-align: middle;">
+            <img src="${activeLogos.leftSealUrl}" alt="Government Seal" style="width: 40px; height: 40px; object-fit: contain;" onerror="this.style.display='none'" />
+          </td>
+          <td style="text-align: center; vertical-align: middle;">
+            <div class="republic-title">Republic of the Philippines</div>
+            <div class="agency-title">NATIONAL TELECOMMUNICATIONS COMMISSION</div>
+            <div class="form-title">OFFICIAL RECEIPT</div>
+            <div class="form-code">Accountable Form No. 51 (Revised 2006)</div>
+          </td>
+          <td style="width: 44px; text-align: center; vertical-align: middle;">
+            <img src="${activeLogos.agencySealUrl}" alt="NTC Official Seal" style="width: 40px; height: 40px; object-fit: contain;" onerror="this.style.display='none'" />
+          </td>
+        </tr>
+      </table>
 
       <div class="meta-bar">
         <div><strong>DATE:</strong> ${dateStr}</div>
@@ -375,7 +399,16 @@ function generateOfficialReceiptPlainPaperHtml(
     </div>
 
     <div>
-      <div class="signature-section">
+      <div style="display: flex; align-items: flex-end; justify-content: space-between; margin-top: 8px; gap: 10px;">
+        <div style="display: flex; align-items: center; gap: 6px;">
+          <div style="width: 44px; height: 44px; border: 0.6pt solid #cbd5e1; padding: 2px; background: #ffffff;">
+            ${orQrSvg}
+          </div>
+          <div style="font-size: 6.2pt; color: #475569; line-height: 1.25;">
+            <div style="font-weight: bold; color: #0f172a;">VERIFY RECEIPT</div>
+            <div style="font-family: monospace;">${orQrCode}</div>
+          </div>
+        </div>
         <div class="signature-box">
           <div style="font-size: 7pt; color: #475569; margin-bottom: 8px;">RECEIVED THE AMOUNT STATED ABOVE</div>
           <div class="sign-line"></div>
@@ -432,6 +465,10 @@ function generateOfficialReceiptOverlayHtml(
     `;
   }).join('\n');
 
+  const activeLogos = options.reportLogos ?? buildReportLogoConfig();
+  const orQrCode = `NTC-OR-${safeStr(receipt.officialReceiptNumber, 'OFFICIAL')}`;
+  const orQrPayload = buildDocumentVerificationUrl(orQrCode, options.verificationPortalBaseUrl);
+  const orQrSvg = generateScannableQrSvg(orQrPayload);
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -554,6 +591,10 @@ function generateOfficialReceiptAlignmentTestHtml(
     </div>
   `).join('\n');
 
+  const activeLogos = options.reportLogos ?? buildReportLogoConfig();
+  const orQrCode = `NTC-OR-${safeStr(receipt.officialReceiptNumber, 'OFFICIAL')}`;
+  const orQrPayload = buildDocumentVerificationUrl(orQrCode, options.verificationPortalBaseUrl);
+  const orQrSvg = generateScannableQrSvg(orQrPayload);
   return `<!DOCTYPE html>
 <html lang="en">
 <head>

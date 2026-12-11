@@ -11,7 +11,12 @@ using EDGE.Infrastructure.Authorization;
 namespace EDGE.Api.Endpoints;
 
 public record SetFeeStatusRequest(bool IsActive);
-public record UpdateFeeRequest(string Code, string Name, string? Description);
+public record UpdateFeeRequest(
+    string Code,
+    string Name,
+    string? Description,
+    Guid? UacsAccountId = null,
+    bool UpdateUacsAccount = false);
 
 public static class FeeEndpoints
 {
@@ -113,7 +118,14 @@ public static class FeeEndpoints
         IValidator<UpdateFeeCommand> validator,
         IMediator mediator)
     {
-        var command = new UpdateFeeCommand(id, request.Code, request.Name, request.Description, null);
+        var command = new UpdateFeeCommand(
+            id,
+            request.Code,
+            request.Name,
+            request.Description,
+            null,
+            request.UacsAccountId,
+            request.UpdateUacsAccount || request.UacsAccountId.HasValue);
         var validationResult = await validator.ValidateAsync(command);
         if (!validationResult.IsValid)
         {

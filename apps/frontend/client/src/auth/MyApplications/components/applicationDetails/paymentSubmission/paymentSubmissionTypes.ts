@@ -1,4 +1,4 @@
-import { PaymentItemMode } from '@edge/api';
+import { NgcdsFeeBucketKey, PaymentItemMode } from '@edge/api';
 
 export type ModeOfPayment =
   | 'Online'
@@ -63,11 +63,29 @@ export interface CombinationRow {
   id: string;
   mode: PaymentItemMode;
   amount: string;
+  ngcdsBucket?: NgcdsFeeBucketKey;
+  bucketLabel?: string;
   checkNumber: string;
   checkBank: string;
   checkDate: string;
   referenceNumber: string;
   onlineChannel?: OnlinePaymentChannel;
   checkProofFile?: CheckProofFile | null;
+}
+
+export interface NgcdsBucketPaymentRow {
+  ngcdsBucket: NgcdsFeeBucketKey;
+  bucketLabel: string;
+  shortLabel: string;
+  btrClearingAccount: string;
+  lbpAccountNumber: string;
+  amount: number;
+  mode: PaymentItemMode;
+  checkNumber: string;
+  checkBank: string;
+  checkDate: string;
+  referenceNumber: string;
+  onlineChannel: OnlinePaymentChannel;
+  checkProofFile: CheckProofFile | null;
 }
 

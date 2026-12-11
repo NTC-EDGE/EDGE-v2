@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useCallback } from "react";
+import { useState, useMemo, useEffect, useCallback, useRef } from "react";
 import {
   Text,
   View,
@@ -61,6 +61,25 @@ interface SingleApplicationResponse {
 
 const LIST_PAGE_SIZE = 6;
 
+const MODE_FILTER_OPTIONS: ModeFilterOption[] = ["ALL", "SINGLE", "BULK", "ASSESSMENT"];
+
+const STATUS_FILTER_OPTIONS: Array<[StatusFilterOption, string]> = [
+  ["ALL", "All Statuses"],
+  ["PENDING", "Submitted"],
+  ["FOR_EVALUATION", "For Evaluation"],
+  ["READY_FOR_PAYMENT", "For Payment"],
+  ["PAYMENT_SUBMITTED", "Verification in Progress"],
+  ["FOR_APPROVAL", "For Issuance"],
+  ["APPROVED", "Complete"],
+  ["DECLINED", "Returned"],
+  ["EXPIRING_SOON", "Expiring Soon"],
+];
+
+const SORT_FILTER_OPTIONS: Array<{ key: "NEWEST" | "OLDEST"; label: string }> = [
+  { key: "NEWEST", label: "Newest First" },
+  { key: "OLDEST", label: "Oldest First" },
+];
+
 export function MyApplications() {
   const { width } = useWindowDimensions();
   const isMobile = width < 640;
@@ -110,6 +129,21 @@ export function MyApplications() {
   // Debounce search query
   const [debouncedSearch, setDebouncedSearch] = useState(filterText);
 
+  // Mount tracking, stable api ref, in-flight deduplication, and stale-response guard
+  const apiRef = useRef(api);
+  apiRef.current = api;
+  const isMountedRef = useRef(true);
+  const isFetchingRef = useRef(false);
+  const requestSeqRef = useRef(0);
+  const lastFocusFetchAtRef = useRef(0);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
   // Handler to load application by ID directly if navigated from notification
   const openAppById = useCallback(
     async (appId: string) => {
@@ -121,7 +155,7 @@ export function MyApplications() {
 
       try {
         setIsLoading(true);
-        const res = await api.get<SingleApplicationResponse>(`/api/v2/applications/${appId}`);
+        const res = await apiRef.current.get<SingleApplicationResponse>(`/api/v2/applications/${appId}`);
         if (res !== null && res.succeeded === true && res.data !== null && res.data !== undefined) {
           const mapped = mapApiApplicationToApplication(res.data);
           setSelectedApp(mapped);
@@ -132,7 +166,7 @@ export function MyApplications() {
         setIsLoading(false);
       }
     },
-    [applications, api]
+    [applications]
   );
 
   // Subscribe to cross-screen notification clicks
@@ -160,7 +194,13 @@ export function MyApplications() {
 
   // Fetch applications from /api/v2/applications/me with pagination, search, and mode/status filters
   const fetchApplications = useCallback(async (isSilent = false) => {
-    let isMounted = true;
+    // Prevent background focus events from stacking concurrent duplicate requests while one is in flight
+    if (isSilent && isFetchingRef.current) {
+      return;
+    }
+
+    const reqSeq = ++requestSeqRef.current;
+    isFetchingRef.current = true;
     try {
       if (!isSilent) {
         setIsLoading(true);
@@ -186,8 +226,8 @@ export function MyApplications() {
         }
       }
 
-      const res = await api.get<unknown>(`/api/v2/applications/me?${params.toString()}`);
-      if (!isMounted) return;
+      const res = await apiRef.current.get<unknown>(`/api/v2/applications/me?${params.toString()}`);
+      if (!isMountedRef.current || reqSeq !== requestSeqRef.current) return;
 
       if (res !== null && typeof res === "object") {
         const resObj = res as {
@@ -252,11 +292,14 @@ export function MyApplications() {
       }
     } catch (err) {
       console.error("Failed to load user applications:", err);
-      if (isMounted && !isSilent) {
+      if (isMountedRef.current && reqSeq === requestSeqRef.current && !isSilent) {
         setErrorMessage("Unable to load applications. Please check your connection.");
       }
     } finally {
-      if (isMounted && !isSilent) {
+      if (reqSeq === requestSeqRef.current) {
+        isFetchingRef.current = false;
+      }
+      if (isMountedRef.current && reqSeq === requestSeqRef.current && !isSilent) {
         setIsLoading(false);
       }
     }
@@ -341,7 +384,9 @@ export function MyApplications() {
     fetchApplications(false);
 
     const handleFocus = () => {
-      if (isMounted) {
+      const now = Date.now();
+      if (isMounted && now - lastFocusFetchAtRef.current >= 3000) {
+        lastFocusFetchAtRef.current = now;
         fetchApplications(true);
       }
     };
@@ -368,8 +413,8 @@ export function MyApplications() {
       list = list.filter((a) => a.status === selectedStatus);
     }
     return list.sort((a, b) => {
-      const timeA = new Date(a.submittedAt).getTime();
-      const timeB = new Date(b.submittedAt).getTime();
+      const timeA = new Date(a.updatedAt || a.lastModifiedAt || a.submittedAt).getTime();
+      const timeB = new Date(b.updatedAt || b.lastModifiedAt || b.submittedAt).getTime();
       return sortOrder === "NEWEST" ? timeB - timeA : timeA - timeB;
     });
   }, [applications, selectedMode, selectedStatus, sortOrder]);
@@ -399,7 +444,7 @@ export function MyApplications() {
       const res = await downloadApplicationDocument(doc, selectedApp, null);
       setToastMessage(res.message);
     } catch {
-      setToastMessage(`Downloaded "${doc.name}" successfully.`);
+      setToastMessage(`Unable to download "${doc.name}". Please try again.`);
     } finally {
       setTimeout(() => {
         setToastMessage(null);
@@ -612,10 +657,14 @@ export function MyApplications() {
                     <Icon name="chevron-down" size={14} color="#64748B" />
                   </TouchableOpacity>
 
-                  {openDropdown === "TYPE" && (
+                  {!isMobile && openDropdown === "TYPE" && (
                     <View style={styles.dropdownMenu}>
-                      {(["ALL", "SINGLE", "BULK", "ASSESSMENT"] as ModeFilterOption[]).map(
-                        (mode) => (
+                      <ScrollView
+                        style={styles.dropdownScroll}
+                        nestedScrollEnabled={true}
+                        showsVerticalScrollIndicator={true}
+                      >
+                        {MODE_FILTER_OPTIONS.map((mode) => (
                           <TouchableOpacity
                             key={mode}
                             onPress={() => {
@@ -648,8 +697,8 @@ export function MyApplications() {
                               <Icon name="check" size={14} color="#1D4ED8" />
                             )}
                           </TouchableOpacity>
-                        )
-                      )}
+                        ))}
+                      </ScrollView>
                     </View>
                   )}
                 </View>
@@ -678,48 +727,42 @@ export function MyApplications() {
                     <Icon name="chevron-down" size={14} color="#64748B" />
                   </TouchableOpacity>
 
-                  {openDropdown === "STATUS" && (
-                    <View style={styles.dropdownMenu}>
-                      {(
-                        [
-                          ["ALL", "All Statuses"],
-                          ["PENDING", "Submitted"],
-                          ["FOR_EVALUATION", "For Evaluation"],
-                          ["READY_FOR_PAYMENT", "For Payment"],
-                          ["PAYMENT_SUBMITTED", "Verification in Progress"],
-                          ["FOR_APPROVAL", "For Issuance"],
-                          ["APPROVED", "Complete"],
-                          ["DECLINED", "Returned"],
-                          ["EXPIRING_SOON", "Expiring Soon"],
-                        ] as [StatusFilterOption, string][]
-                      ).map(([val, label]) => (
-                        <TouchableOpacity
-                          key={val}
-                          onPress={() => {
-                            setSelectedStatus(val);
-                            setCurrentPage(1);
-                            setOpenDropdown(null);
-                          }}
-                          style={[
-                            styles.dropdownOption,
-                            selectedStatus === val &&
-                              styles.dropdownOptionSelected,
-                          ]}
-                        >
-                          <Text
+                  {!isMobile && openDropdown === "STATUS" && (
+                    <View style={[styles.dropdownMenu, styles.dropdownMenuRight]}>
+                      <ScrollView
+                        style={styles.dropdownScroll}
+                        nestedScrollEnabled={true}
+                        showsVerticalScrollIndicator={true}
+                      >
+                        {STATUS_FILTER_OPTIONS.map(([val, label]) => (
+                          <TouchableOpacity
+                            key={val}
+                            onPress={() => {
+                              setSelectedStatus(val);
+                              setCurrentPage(1);
+                              setOpenDropdown(null);
+                            }}
                             style={[
-                              styles.dropdownOptionText,
+                              styles.dropdownOption,
                               selectedStatus === val &&
-                                styles.dropdownOptionTextSelected,
+                                styles.dropdownOptionSelected,
                             ]}
                           >
-                            {label}
-                          </Text>
-                          {selectedStatus === val && (
-                            <Icon name="check" size={14} color="#1D4ED8" />
-                          )}
-                        </TouchableOpacity>
-                      ))}
+                            <Text
+                              style={[
+                                styles.dropdownOptionText,
+                                selectedStatus === val &&
+                                  styles.dropdownOptionTextSelected,
+                              ]}
+                            >
+                              {label}
+                            </Text>
+                            {selectedStatus === val && (
+                              <Icon name="check" size={14} color="#1D4ED8" />
+                            )}
+                          </TouchableOpacity>
+                        ))}
+                      </ScrollView>
                     </View>
                   )}
                 </View>
@@ -746,38 +789,41 @@ export function MyApplications() {
                     <Icon name="chevron-down" size={14} color="#64748B" />
                   </TouchableOpacity>
 
-                  {openDropdown === "SORT" && (
-                    <View style={styles.dropdownMenu}>
-                      {[
-                        { key: "NEWEST", label: "Newest First" },
-                        { key: "OLDEST", label: "Oldest First" },
-                      ].map((opt) => (
-                        <TouchableOpacity
-                          key={opt.key}
-                          onPress={() => {
-                            setSortOrder(opt.key as "NEWEST" | "OLDEST");
-                            setOpenDropdown(null);
-                          }}
-                          style={[
-                            styles.dropdownOption,
-                            sortOrder === opt.key &&
-                              styles.dropdownOptionSelected,
-                          ]}
-                        >
-                          <Text
+                  {!isMobile && openDropdown === "SORT" && (
+                    <View style={[styles.dropdownMenu, styles.dropdownMenuRight]}>
+                      <ScrollView
+                        style={styles.dropdownScroll}
+                        nestedScrollEnabled={true}
+                        showsVerticalScrollIndicator={true}
+                      >
+                        {SORT_FILTER_OPTIONS.map((opt) => (
+                          <TouchableOpacity
+                            key={opt.key}
+                            onPress={() => {
+                              setSortOrder(opt.key);
+                              setOpenDropdown(null);
+                            }}
                             style={[
-                              styles.dropdownOptionText,
+                              styles.dropdownOption,
                               sortOrder === opt.key &&
-                                styles.dropdownOptionTextSelected,
+                                styles.dropdownOptionSelected,
                             ]}
                           >
-                            {opt.label}
-                          </Text>
-                          {sortOrder === opt.key && (
-                            <Icon name="check" size={14} color="#1D4ED8" />
-                          )}
-                        </TouchableOpacity>
-                      ))}
+                            <Text
+                              style={[
+                                styles.dropdownOptionText,
+                                sortOrder === opt.key &&
+                                  styles.dropdownOptionTextSelected,
+                              ]}
+                            >
+                              {opt.label}
+                            </Text>
+                            {sortOrder === opt.key && (
+                              <Icon name="check" size={14} color="#1D4ED8" />
+                            )}
+                          </TouchableOpacity>
+                        ))}
+                      </ScrollView>
                     </View>
                   )}
                 </View>
@@ -920,6 +966,122 @@ export function MyApplications() {
         )}
       </View>
 
+      {/* ── Mobile Filter Picker Modal (prevents right-edge overflow on < 640px) ── */}
+      <Modal
+        visible={isMobile && openDropdown !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setOpenDropdown(null)}
+      >
+        <View style={styles.modalOverlay}>
+          <TouchableOpacity
+            style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
+            onPress={() => setOpenDropdown(null)}
+            activeOpacity={1}
+          />
+          <View style={styles.mobileFilterModalCard}>
+            <View style={styles.mobileFilterModalHeader}>
+              <Text style={styles.mobileFilterModalTitle}>
+                {openDropdown === "TYPE"
+                  ? "Filter by Application Type"
+                  : openDropdown === "STATUS"
+                    ? "Filter by Status"
+                    : "Sort Applications"}
+              </Text>
+              <TouchableOpacity onPress={() => setOpenDropdown(null)} style={{ padding: 4 }}>
+                <Icon name="x" size={18} color="#64748B" />
+              </TouchableOpacity>
+            </View>
+            <ScrollView
+              style={styles.mobileFilterScroll}
+              nestedScrollEnabled={true}
+              showsVerticalScrollIndicator={true}
+            >
+              {openDropdown === "TYPE" &&
+                MODE_FILTER_OPTIONS.map((mode) => (
+                  <TouchableOpacity
+                    key={mode}
+                    onPress={() => {
+                      setSelectedMode(mode);
+                      setCurrentPage(1);
+                      setOpenDropdown(null);
+                    }}
+                    style={[
+                      styles.dropdownOption,
+                      selectedMode === mode && styles.dropdownOptionSelected,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.dropdownOptionText,
+                        selectedMode === mode && styles.dropdownOptionTextSelected,
+                      ]}
+                    >
+                      {mode === "ALL"
+                        ? "All Application Types"
+                        : mode === "SINGLE"
+                          ? "Single Applications"
+                          : mode === "BULK"
+                            ? "Bulk Applications"
+                            : "Pre-Assessments Only"}
+                    </Text>
+                    {selectedMode === mode && <Icon name="check" size={14} color="#1D4ED8" />}
+                  </TouchableOpacity>
+                ))}
+              {openDropdown === "STATUS" &&
+                STATUS_FILTER_OPTIONS.map(([val, label]) => (
+                  <TouchableOpacity
+                    key={val}
+                    onPress={() => {
+                      setSelectedStatus(val);
+                      setCurrentPage(1);
+                      setOpenDropdown(null);
+                    }}
+                    style={[
+                      styles.dropdownOption,
+                      selectedStatus === val && styles.dropdownOptionSelected,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.dropdownOptionText,
+                        selectedStatus === val && styles.dropdownOptionTextSelected,
+                      ]}
+                    >
+                      {label}
+                    </Text>
+                    {selectedStatus === val && <Icon name="check" size={14} color="#1D4ED8" />}
+                  </TouchableOpacity>
+                ))}
+              {openDropdown === "SORT" &&
+                SORT_FILTER_OPTIONS.map((opt) => (
+                  <TouchableOpacity
+                    key={opt.key}
+                    onPress={() => {
+                      setSortOrder(opt.key);
+                      setOpenDropdown(null);
+                    }}
+                    style={[
+                      styles.dropdownOption,
+                      sortOrder === opt.key && styles.dropdownOptionSelected,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.dropdownOptionText,
+                        sortOrder === opt.key && styles.dropdownOptionTextSelected,
+                      ]}
+                    >
+                      {opt.label}
+                    </Text>
+                    {sortOrder === opt.key && <Icon name="check" size={14} color="#1D4ED8" />}
+                  </TouchableOpacity>
+                ))}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
       {/* ── Renewal Confirmation Modal ── */}
       <Modal
         visible={renewalTargetApp !== null}
@@ -941,8 +1103,9 @@ export function MyApplications() {
               backgroundColor: "#FFFFFF",
               borderRadius: 16,
               maxWidth: 480,
+              maxHeight: "90%",
               width: "100%",
-              padding: 24,
+              padding: isMobile ? 16 : 24,
               shadowColor: "#000",
               shadowOffset: { width: 0, height: 4 },
               shadowOpacity: 0.15,
@@ -1020,7 +1183,7 @@ export function MyApplications() {
               • You will be able to review, update any required attachments, and submit.
             </Text>
 
-            <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 12 }}>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 10 }}>
               <TouchableOpacity
                 disabled={isRenewing}
                 onPress={() => setRenewalTargetApp(null)}

@@ -25,8 +25,8 @@ export function BuilderTopToolbar(props: {
   const { activeForm, selectedVariant, isLeftPanelOpen, isRightPanelOpen, isSaving, isDirty } = props;
   return (
     <>
-      <div className="h-14 flex items-center justify-between px-4 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 shadow-sm flex-shrink-0 z-20">
-        <div className="flex items-center gap-3 min-w-0 flex-1 mr-4">
+      <div className="min-h-14 py-2 flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 shadow-sm flex-shrink-0 z-20">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
           <button
             type="button"
             onClick={props.onBackToList}
@@ -101,8 +101,8 @@ export function BuilderTopToolbar(props: {
           )}
         </div>
 
-        <div className="flex items-center gap-2.5">
-          <div className="hidden lg:flex items-center gap-1 mr-1 pr-2 border-r border-slate-200 dark:border-slate-800">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2.5">
+          <div className="flex items-center gap-1 pr-2 border-r border-slate-200 dark:border-slate-800">
             <button
               type="button"
               onClick={props.onToggleLeftPanel}

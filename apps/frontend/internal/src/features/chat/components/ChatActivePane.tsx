@@ -157,6 +157,7 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     height: '100%',
+    minWidth: 0,
   },
   emptyContainer: {
     flex: 1,
@@ -166,7 +167,9 @@ const styles = StyleSheet.create({
   },
   header: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
+    gap: 8,
     paddingHorizontal: 16,
     paddingVertical: 12,
     borderBottomWidth: 1,
@@ -176,6 +179,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     flex: 1,
+    minWidth: 160,
     gap: 12,
   },
   backButton: {
@@ -184,6 +188,7 @@ const styles = StyleSheet.create({
   },
   headerTitleArea: {
     flex: 1,
+    minWidth: 0,
   },
   title: {
     fontSize: 16,
@@ -191,6 +196,7 @@ const styles = StyleSheet.create({
   },
   subtitleRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 8,
     marginTop: 3,

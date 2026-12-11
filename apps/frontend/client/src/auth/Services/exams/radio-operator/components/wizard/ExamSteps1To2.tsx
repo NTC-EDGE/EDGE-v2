@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { View, Text, TouchableOpacity, Alert, Platform, ActivityIndicator } from "react-native";
+import { View, Text, TouchableOpacity, Alert, Platform, ActivityIndicator, ScrollView } from "react-native";
 import * as DocumentPicker from "expo-document-picker";
 import { Icon, COLORS, SPACING } from "@edge/ui";
 import { Select } from "../../../../../../shared/components/Select";
@@ -287,6 +287,23 @@ export function ExamSteps1To2({
                 </Text>
               </View>
             </View>
+          ) : schedules.length > 3 ? (
+            <ScrollView
+              style={{ maxHeight: 320 }}
+              contentContainerStyle={{ gap: 4 }}
+              nestedScrollEnabled={true}
+              showsVerticalScrollIndicator={true}
+            >
+              {schedules.map((sched, index) => (
+                <ExamScheduleCard
+                  key={sched.id || String(index)}
+                  schedule={sched}
+                  isSelected={selectedScheduleId === sched.id}
+                  onSelect={(id) => setSelectedScheduleId(id)}
+                  fallbackRegionName={selectedRegionName}
+                />
+              ))}
+            </ScrollView>
           ) : (
             <View style={{ gap: 4 }}>
               {schedules.map((sched, index) => (

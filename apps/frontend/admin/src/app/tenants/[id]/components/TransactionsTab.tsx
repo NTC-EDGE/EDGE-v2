@@ -5,6 +5,11 @@ import { Loader2, Receipt, Search } from "lucide-react";
 import { Tenant } from "@edge/api";
 import { useTenantService } from "@/services/tenantService";
 import { Pagination } from "@/components/ui/pagination";
+import { isForbiddenError, PageForbiddenState } from "@/components/PageForbiddenState";
+import {
+  isTenantDataPrivacyRestrictedError,
+  RegionalPrivacyRestrictedState,
+} from "@/components/RegionalPrivacyRestrictedState";
 
 export interface RegionalTransaction {
   id: string;
@@ -39,14 +44,33 @@ export function TransactionsTab({ currentTenant }: TransactionsTabProps) {
   const [txPage, setTxPage] = useState(1);
   const [txPageSize, setTxPageSize] = useState(10);
   const [txSearchTerm, setTxSearchTerm] = useState("");
+  const isDataPrivacyRestricted = currentTenant.allowSystemAdminDataVisibility === false;
 
   const { useTenantTransactions } = useTenantService();
-  const { data: fetchedTxResponse, isLoading } = useTenantTransactions(
-    currentTenant.id,
+  const { data: fetchedTxResponse, isLoading, error } = useTenantTransactions(
+    isDataPrivacyRestricted ? null : currentTenant.id,
     txPage,
     txPageSize,
     txSearchTerm
   );
+
+  if (isDataPrivacyRestricted || (error !== undefined && isTenantDataPrivacyRestrictedError(error))) {
+    return (
+      <RegionalPrivacyRestrictedState
+        tenantName={currentTenant.name}
+        sectionLabel="regional transactions, orders of payment, and billing records"
+      />
+    );
+  }
+
+  if (error !== undefined && isForbiddenError(error)) {
+    return (
+      <PageForbiddenState
+        title="Transactions Access Denied"
+        message="You do not have permission to view regional transactions for this tenant."
+      />
+    );
+  }
 
   const currentTransactions: RegionalTransaction[] = Array.isArray(fetchedTxResponse?.data)
     ? fetchedTxResponse.data
@@ -110,7 +134,7 @@ export function TransactionsTab({ currentTenant }: TransactionsTabProps) {
                 <p className="text-xs text-slate-600 dark:text-slate-400 truncate">{tx.serviceType}</p>
               </div>
 
-              <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-200/80 dark:border-slate-800/60">
+              <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 sm:gap-3 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-200/80 dark:border-slate-800/60">
                 <span className="text-sm font-extrabold text-slate-900 dark:text-white font-mono">
                   ₱{(tx.amount ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                 </span>

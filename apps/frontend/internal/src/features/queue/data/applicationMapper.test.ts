@@ -796,6 +796,57 @@ describe('applicationMapper', () => {
       expect(otherCashierState.isStageClaimedByOther).toBe(false);
       expect(otherCashierState.isStageClaimedByMe).toBe(false);
     });
+
+    it('ignores non-workflow Application Record Edited history entries and preserves original evaluator and evaluatingOfficerId', () => {
+      const evalGuid = '11111111-1111-1111-1111-111111111111';
+      const otherGuid = '99999999-9999-9999-9999-999999999999';
+      const dto: ApplicationDto = {
+        id: 'app-edit-after-take',
+        tenantId: 'tenant-1',
+        submissionMode: 'Single',
+        isGuest: false,
+        referenceNumber: 'REF-2026-EDIT1',
+        applicationNumber: 'APP-2026-EDIT1',
+        status: 'Evaluating',
+        office: 'NTC Regional Office',
+        createdAt: '2026-03-30T10:00:00.000Z',
+        lastModifiedAt: '2026-03-30T10:05:00.000Z',
+        intent: 'Regular',
+        services: [],
+        applicants: [],
+        histories: [
+          {
+            id: 'h1',
+            action: 'Evaluating',
+            performedByUserId: evalGuid,
+            staffName: 'Juan Dela Cruz',
+            staffRole: 'Evaluator',
+            remarks: 'Evaluation started by Juan Dela Cruz.',
+            timestamp: '2026-03-30T10:01:00.000Z',
+            fromStatus: 'Submitted',
+            toStatus: 'Evaluating',
+          },
+          {
+            id: 'h2',
+            action: 'Application Record Edited',
+            performedByUserId: otherGuid,
+            staffName: 'Juan Santos Dela Cruz Jr.',
+            staffRole: 'Staff',
+            remarks: 'Application details updated by Juan Santos Dela Cruz Jr..',
+            timestamp: '2026-03-30T10:01:05.000Z',
+            fromStatus: 'Evaluating',
+            toStatus: 'Evaluating',
+          },
+        ],
+        statementsOfAccount: [],
+        ordersOfPayment: [],
+        correctionAuditTrails: [],
+      };
+
+      const ui = mapApplicationDtoToUI(dto, 'Evaluator');
+      expect(ui.evaluatingOfficer).toBe('Juan Dela Cruz');
+      expect(ui.evaluatingOfficerId).toBe(evalGuid);
+    });
   });
 
   describe('mapActivityDtoToUI', () => {
@@ -1031,6 +1082,67 @@ describe('applicationMapper', () => {
       expect(item?.province).toBe('Metro Manila');
       expect(item?.region).toBe('NCR');
       expect(item?.zipCode).toBe('1210');
+    });
+
+    it('preserves 6 Filing Fees and 6 License Fees across 6 particular columns without collapsing', () => {
+      const dto: ApplicationDto = {
+        id: 'app-mp-6',
+        tenantId: 'tenant-1',
+        isGuest: false,
+        status: 'Evaluating',
+        submissionMode: 'Single',
+        createdAt: '2026-12-10T06:00:00Z',
+        serviceName: 'Fixed and Land Mobile Radio Station License',
+        serviceCategory: 'Licenses',
+        applicants: [],
+        services: [],
+        statementsOfAccount: [
+          {
+            id: 'soa-mp-6',
+            applicationId: 'app-mp-6',
+            soaNumber: '61-2026-12-0077',
+            status: 'Pending',
+            issuedToType: 'Company',
+            issuedToName: 'Six Station Corp',
+            totalAmount: 6780,
+            dueDate: '2027-01-09T00:00:00Z',
+            lineItems: [1, 2, 3, 4, 5, 6].flatMap((col) => [
+              {
+                id: `li-ff-${col}`,
+                particular: 'Filing Fee',
+                itemCode: 'FF',
+                validityYears: 0,
+                noOfUnits: 1,
+                feeRate: 180,
+                amount: 180,
+                particularColumnIndex: col,
+                particularGroupHeader: `Station ${col}`,
+              },
+              {
+                id: `li-lf-${col}`,
+                particular: 'Radio Station License',
+                itemCode: 'LF',
+                validityYears: 1,
+                noOfUnits: 1,
+                feeRate: 600 + col * 100,
+                amount: 600 + col * 100,
+                particularColumnIndex: col,
+                particularGroupHeader: `Station ${col}`,
+              },
+            ]),
+            histories: [],
+          },
+        ],
+        ordersOfPayment: [],
+        histories: [],
+        correctionAuditTrails: [],
+      };
+
+      const ui = mapApplicationDtoToUI(dto);
+      expect(ui.soaItems.length).toBe(12);
+      expect(ui.soaItems.filter((i) => i.code === 'FF').length).toBe(6);
+      expect(ui.soaItems.filter((i) => i.code === 'LF').length).toBe(6);
+      expect(ui.totalAmountDue).toBe(6780);
     });
   });
 });

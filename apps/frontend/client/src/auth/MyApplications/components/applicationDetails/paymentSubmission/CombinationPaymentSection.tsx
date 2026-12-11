@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, TouchableOpacity, TextInput } from 'react-native';
+import { View, Text, TouchableOpacity, TextInput, useWindowDimensions } from 'react-native';
 import { Icon, DatePickerInput } from '@edge/ui';
 import { PaymentItemMode } from '@edge/api';
 import {
@@ -21,6 +21,8 @@ interface CombinationPaymentSectionProps {
   isExceedingTotal: boolean;
   onApplyPreset: (modeA: PaymentItemMode, modeB: PaymentItemMode) => void;
   onApplyThreePreset: () => void;
+  hasMultipleNgcdsBuckets?: boolean;
+  onApplyNgcdsPreset?: () => void;
   onAddRow: () => void;
   onRemoveRow: (id: string) => void;
   onUpdateRow: (id: string, updates: Partial<CombinationRow>) => void;
@@ -36,16 +38,31 @@ export function CombinationPaymentSection({
   isExceedingTotal,
   onApplyPreset,
   onApplyThreePreset,
+  hasMultipleNgcdsBuckets = false,
+  onApplyNgcdsPreset,
   onAddRow,
   onRemoveRow,
   onUpdateRow,
   onPreviewCheckProof,
 }: CombinationPaymentSectionProps) {
+  const { width } = useWindowDimensions();
+  const isCompact = width < 520;
+
   return (
     <View style={styles.combinationContainer}>
       {/* Presets */}
       <View style={styles.presetRow}>
         <Text style={styles.presetLabel}>Quick Presets:</Text>
+        {hasMultipleNgcdsBuckets && onApplyNgcdsPreset !== undefined && (
+          <TouchableOpacity
+            style={styles.presetChip}
+            onPress={onApplyNgcdsPreset}
+            activeOpacity={0.7}
+          >
+            <Icon name="check-circle" size={11} color="#047857" />
+            <Text style={[styles.presetChipText, { color: '#047857' }]}>Fee Split (MO 007-07-2026)</Text>
+          </TouchableOpacity>
+        )}
         <TouchableOpacity
           style={styles.presetChip}
           onPress={() => onApplyPreset('Cash', 'Check')}
@@ -91,7 +108,7 @@ export function CombinationPaymentSection({
             : styles.allocationBannerPending,
         ]}
       >
-        <View style={{ flex: 1 }}>
+        <View style={{ flex: 1, minWidth: 160 }}>
           <Text
             style={[
               styles.allocationTitle,
@@ -159,6 +176,11 @@ export function CombinationPaymentSection({
 
         return (
           <View key={row.id} style={styles.combinationItemCard}>
+            {Boolean(row.bucketLabel) && (
+              <Text style={[styles.inputLabel, { color: '#4338CA' }]}>
+                {row.bucketLabel}
+              </Text>
+            )}
             <View style={styles.combinationItemHeader}>
               <View style={styles.modePillSelector}>
                 {COMBINATION_MODES.map((mode) => {
@@ -218,16 +240,16 @@ export function CombinationPaymentSection({
             {/* Sub-fields for Check row */}
             {row.mode === 'Check' && (
               <View style={{ gap: 6 }}>
-                <View style={styles.subFieldsRow}>
+                <View style={[styles.subFieldsRow, isCompact && { flexDirection: 'column' }]}>
                   <TextInput
-                    style={[styles.textInput, styles.compactInput, { flex: 1 }]}
+                    style={[styles.textInput, styles.compactInput, !isCompact && { flex: 1 }]}
                     placeholder="Check Number *"
                     placeholderTextColor="#94A3B8"
                     value={row.checkNumber}
                     onChangeText={(val) => onUpdateRow(row.id, { checkNumber: val })}
                   />
                   <TextInput
-                    style={[styles.textInput, styles.compactInput, { flex: 1 }]}
+                    style={[styles.textInput, styles.compactInput, !isCompact && { flex: 1 }]}
                     placeholder="Drawee Bank *"
                     placeholderTextColor="#94A3B8"
                     value={row.checkBank}
@@ -241,8 +263,10 @@ export function CombinationPaymentSection({
                 />
                 <CheckProofUploadField
                   compact={true}
-                  compactAttachLabel="Attach Check Photo / Proof"
-                  cameraTitle="Capture Check Photo"
+                  required={true}
+                  label={row.bucketLabel ? `${row.bucketLabel} Check Photo` : 'Check Photo'}
+                  compactAttachLabel={row.bucketLabel ? `Upload ${row.bucketLabel} Check Photo` : 'Upload Check Photo'}
+                  cameraTitle={row.bucketLabel ? `Capture ${row.bucketLabel} Check` : 'Capture Check Photo'}
                   cameraInstruction="Position physical check clearly within frame"
                   file={row.checkProofFile ?? null}
                   onFileChange={(proof) => onUpdateRow(row.id, { checkProofFile: proof })}

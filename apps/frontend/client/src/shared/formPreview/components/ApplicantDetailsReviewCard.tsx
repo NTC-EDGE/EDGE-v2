@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text } from 'react-native';
+import { View, Text, useWindowDimensions } from 'react-native';
 import { SectionCard } from './SectionCard';
 import { SummaryRow } from './SummaryRow';
 import { isSuppressedValue } from '../core/formPreviewFieldCheckers';
@@ -116,12 +116,14 @@ export function ApplicantDetailsReviewCard({
   yearGraduated: propYearGraduated,
   specialOrderNo: propSpecialOrderNo,
 }: ApplicantDetailsReviewCardProps) {
+  const { width } = useWindowDimensions();
+  const isMobile = width < 640;
   const applicantType = (activeApplicant?.applicantType || 'individual').trim().toLowerCase();
   const isCompany = applicantType === 'company';
   const rawCompanyName = activeApplicant?.companyName && activeApplicant.companyName.trim().length > 0
     ? activeApplicant.companyName.trim()
     : null;
-  const showFilingEntity = isCompany || Boolean(rawCompanyName);
+  const showFilingEntity = isCompany;
 
   // Company / Filing Entity & Submitter fields - shown for company applications or liaison filings with a sponsoring company
   const companyName = showFilingEntity ? rawCompanyName : null;
@@ -216,14 +218,14 @@ export function ApplicantDetailsReviewCard({
             <SummaryRow label="Registered Business Address" value={companyAddress} />
           ) : null}
           {(companyEmail || companyContactNumber) ? (
-            <View style={{ flexDirection: 'row', gap: 8 }}>
+            <View style={{ flexDirection: isMobile ? 'column' : 'row', gap: isMobile ? 4 : 8 }}>
               {companyEmail ? (
-                <View style={{ flex: 1 }}>
+                <View style={isMobile ? undefined : { flex: 1 }}>
                   <SummaryRow label="Company Email" value={companyEmail} />
                 </View>
               ) : null}
               {companyContactNumber ? (
-                <View style={{ flex: 1 }}>
+                <View style={isMobile ? undefined : { flex: 1 }}>
                   <SummaryRow label="Company Contact No." value={companyContactNumber} />
                 </View>
               ) : null}
@@ -236,14 +238,14 @@ export function ApplicantDetailsReviewCard({
             />
           ) : null}
           {(representativeEmail || representativeContactNumber) ? (
-            <View style={{ flexDirection: 'row', gap: 8 }}>
+            <View style={{ flexDirection: isMobile ? 'column' : 'row', gap: isMobile ? 4 : 8 }}>
               {representativeEmail ? (
-                <View style={{ flex: 1 }}>
+                <View style={isMobile ? undefined : { flex: 1 }}>
                   <SummaryRow label="Representative Email" value={representativeEmail} />
                 </View>
               ) : null}
               {representativeContactNumber ? (
-                <View style={{ flex: 1 }}>
+                <View style={isMobile ? undefined : { flex: 1 }}>
                   <SummaryRow label="Representative Contact" value={representativeContactNumber} />
                 </View>
               ) : null}
@@ -259,14 +261,14 @@ export function ApplicantDetailsReviewCard({
             value={resolvedFullName}
           />
         )}
-        <View style={{ flexDirection: 'row', gap: 8 }}>
+        <View style={{ flexDirection: isMobile ? 'column' : 'row', gap: isMobile ? 4 : 8 }}>
           {resolvedEmail.length > 0 ? (
-            <View style={{ flex: 1 }}>
+            <View style={isMobile ? undefined : { flex: 1 }}>
               <SummaryRow label="Applicant Email Address" value={resolvedEmail} />
             </View>
           ) : null}
           {resolvedContactNo.length > 0 ? (
-            <View style={{ flex: 1 }}>
+            <View style={isMobile ? undefined : { flex: 1 }}>
               <SummaryRow label="Applicant Contact / Mobile" value={resolvedContactNo} />
             </View>
           ) : null}
@@ -276,26 +278,26 @@ export function ApplicantDetailsReviewCard({
         )}
         {!isCompany && (
           <>
-            <View style={{ flexDirection: 'row', gap: 8 }}>
+            <View style={{ flexDirection: isMobile ? 'column' : 'row', gap: isMobile ? 4 : 8 }}>
               {formattedBirthDate !== null && !isSuppressedValue(formattedBirthDate) ? (
-                <View style={{ flex: 1 }}>
+                <View style={isMobile ? undefined : { flex: 1 }}>
                   <SummaryRow label="Date of Birth" value={formattedBirthDate} />
                 </View>
               ) : null}
               {resolvedSex !== null && !isSuppressedValue(resolvedSex) ? (
-                <View style={{ flex: 1 }}>
+                <View style={isMobile ? undefined : { flex: 1 }}>
                   <SummaryRow label="Sex / Gender" value={resolvedSex} />
                 </View>
               ) : null}
             </View>
-            <View style={{ flexDirection: 'row', gap: 8 }}>
+            <View style={{ flexDirection: isMobile ? 'column' : 'row', gap: isMobile ? 4 : 8 }}>
               {resolvedCivilStatus !== null && !isSuppressedValue(resolvedCivilStatus) ? (
-                <View style={{ flex: 1 }}>
+                <View style={isMobile ? undefined : { flex: 1 }}>
                   <SummaryRow label="Civil Status" value={resolvedCivilStatus} />
                 </View>
               ) : null}
               {resolvedNationality !== null && !isSuppressedValue(resolvedNationality) ? (
-                <View style={{ flex: 1 }}>
+                <View style={isMobile ? undefined : { flex: 1 }}>
                   <SummaryRow label="Nationality / Citizenship" value={resolvedNationality} />
                 </View>
               ) : null}

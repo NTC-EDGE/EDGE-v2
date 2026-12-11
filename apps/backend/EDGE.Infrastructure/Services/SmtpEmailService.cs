@@ -18,15 +18,18 @@ public class SmtpEmailService : IEmailService
     private readonly EmailOptions _options;
     private readonly ISystemConfigRepository _systemConfigRepository;
     private readonly ILogger<SmtpEmailService> _logger;
+    private readonly IReportLogoProvider? _reportLogoProvider;
 
     public SmtpEmailService(
         IOptions<EmailOptions> options,
         ISystemConfigRepository systemConfigRepository,
-        ILogger<SmtpEmailService> logger)
+        ILogger<SmtpEmailService> logger,
+        IReportLogoProvider? reportLogoProvider = null)
     {
         _options = options.Value;
         _systemConfigRepository = systemConfigRepository;
         _logger = logger;
+        _reportLogoProvider = reportLogoProvider;
     }
 
     public async Task<bool> SendEmailAsync(
@@ -139,7 +142,6 @@ public class SmtpEmailService : IEmailService
         try
         {
             var bodyContent = htmlBody ?? string.Empty;
-            var logoFilePath = ResolveNtcLogoPath();
 
             using var message = new MailMessage
             {
@@ -149,19 +151,52 @@ public class SmtpEmailService : IEmailService
                 IsBodyHtml = true
             };
 
-            if (!string.IsNullOrWhiteSpace(logoFilePath) &&
-                File.Exists(logoFilePath) &&
-                bodyContent.Contains($"cid:{NtcLogoContentId}", StringComparison.OrdinalIgnoreCase))
+            if (bodyContent.Contains($"cid:{NtcLogoContentId}", StringComparison.OrdinalIgnoreCase))
             {
-                var htmlView = AlternateView.CreateAlternateViewFromString(bodyContent, System.Text.Encoding.UTF8, MediaTypeNames.Text.Html);
-                var logoResource = new LinkedResource(logoFilePath, "image/png")
+                byte[]? configuredLogoBytes = null;
+                string logoContentType = "image/png";
+                string logoName = "ntc-seal.png";
+
+                if (_reportLogoProvider != null)
                 {
-                    ContentId = NtcLogoContentId,
-                    TransferEncoding = TransferEncoding.Base64
-                };
-                logoResource.ContentType.Name = "ntc-seal.png";
-                htmlView.LinkedResources.Add(logoResource);
-                message.AlternateViews.Add(htmlView);
+                    var logos = await _reportLogoProvider.GetLogosAsync(cancellationToken);
+                    if (logos.ApplyToEmails && logos.AgencySeal.Bytes.Length > 0)
+                    {
+                        configuredLogoBytes = logos.AgencySeal.Bytes;
+                        logoContentType = logos.AgencySeal.ContentType;
+                        logoName = logos.AgencySeal.FileName;
+                    }
+                }
+
+                if (configuredLogoBytes != null && configuredLogoBytes.Length > 0)
+                {
+                    var htmlView = AlternateView.CreateAlternateViewFromString(bodyContent, System.Text.Encoding.UTF8, MediaTypeNames.Text.Html);
+                    var logoStream = new MemoryStream(configuredLogoBytes);
+                    var logoResource = new LinkedResource(logoStream, logoContentType)
+                    {
+                        ContentId = NtcLogoContentId,
+                        TransferEncoding = TransferEncoding.Base64
+                    };
+                    logoResource.ContentType.Name = logoName;
+                    htmlView.LinkedResources.Add(logoResource);
+                    message.AlternateViews.Add(htmlView);
+                }
+                else
+                {
+                    var logoFilePath = ResolveNtcLogoPath();
+                    if (!string.IsNullOrWhiteSpace(logoFilePath) && File.Exists(logoFilePath))
+                    {
+                        var htmlView = AlternateView.CreateAlternateViewFromString(bodyContent, System.Text.Encoding.UTF8, MediaTypeNames.Text.Html);
+                        var logoResource = new LinkedResource(logoFilePath, "image/png")
+                        {
+                            ContentId = NtcLogoContentId,
+                            TransferEncoding = TransferEncoding.Base64
+                        };
+                        logoResource.ContentType.Name = "ntc-seal.png";
+                        htmlView.LinkedResources.Add(logoResource);
+                        message.AlternateViews.Add(htmlView);
+                    }
+                }
             }
 
             message.To.Add(string.IsNullOrWhiteSpace(toName)

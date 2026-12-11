@@ -204,25 +204,65 @@ export function FormBuilderWorkspaceView(props: {
           props.onSelectField(null);
           props.onSetRightPanelOpen(true);
         }}
-        onToggleLeftPanel={() => props.onSetLeftPanelOpen((p) => !p)}
-        onToggleRightPanel={() => props.onSetRightPanelOpen((p) => !p)}
+        onToggleLeftPanel={() => {
+          props.onSetLeftPanelOpen((p) => {
+            const next = !p;
+            if (next && typeof window !== "undefined" && window.innerWidth < 1024) {
+              props.onSetRightPanelOpen(false);
+            }
+            return next;
+          });
+        }}
+        onToggleRightPanel={() => {
+          props.onSetRightPanelOpen((p) => {
+            const next = !p;
+            if (next && typeof window !== "undefined" && window.innerWidth < 1024) {
+              props.onSetLeftPanelOpen(false);
+            }
+            return next;
+          });
+        }}
         onResetChanges={props.onResetChanges}
         onOpenSaveConfirm={props.onOpenSaveFlow}
         onPreview={() => props.onSetPreviewForm(activeForm)}
       />
 
-      <div className="flex flex-1 overflow-hidden">
+      <div className="relative flex flex-1 overflow-hidden">
+        {(isLeftPanelOpen || isRightPanelOpen) && (
+          <div
+            className="fixed inset-0 z-30 bg-black/40 backdrop-blur-[1px] lg:hidden"
+            onClick={() => {
+              props.onSetLeftPanelOpen(false);
+              props.onSetRightPanelOpen(false);
+            }}
+            aria-hidden="true"
+          />
+        )}
+
         {isLeftPanelOpen && (
-          <div className="w-64 xl:w-72 2xl:w-80 flex-shrink-0 overflow-hidden transition-all duration-200">
-            <FieldPalette
-              onAddField={props.onAddField}
-              onAddRepeatableSection={props.onAddRepeatableSection}
-              disabled={false}
-            />
+          <div className="fixed inset-y-0 left-0 z-40 w-72 max-w-[85vw] flex flex-col bg-white dark:bg-slate-900 shadow-2xl lg:static lg:inset-auto lg:z-auto lg:w-64 xl:w-72 2xl:w-80 lg:max-w-none lg:shadow-none flex-shrink-0 overflow-hidden transition-all duration-200">
+            <div className="flex lg:hidden items-center justify-between px-3 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 shrink-0">
+              <span className="text-xs font-bold text-slate-700 dark:text-slate-200">Field Palette</span>
+              <button
+                type="button"
+                onClick={() => props.onSetLeftPanelOpen(false)}
+                className="p-1 rounded-lg text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-800"
+                aria-label="Close Field Palette"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex-1 min-h-0 overflow-hidden">
+              <FieldPalette
+                onAddField={props.onAddField}
+                onAddRepeatableSection={props.onAddRepeatableSection}
+                disabled={false}
+              />
+            </div>
           </div>
         )}
 
-        <div className="flex-1 min-w-0 overflow-hidden">
+        <div className="flex-1 w-full min-w-0 overflow-hidden">
           <FormCanvas
             form={activeForm}
             baseForm={masterBaseForm}
@@ -236,7 +276,12 @@ export function FormBuilderWorkspaceView(props: {
             selectedFieldId={selectedFieldId}
             onSelectField={(fieldId) => {
               props.onSelectField(fieldId);
-              if (fieldId !== null) props.onSetRightPanelOpen(true);
+              if (fieldId !== null) {
+                props.onSetRightPanelOpen(true);
+                if (typeof window !== "undefined" && window.innerWidth < 1024) {
+                  props.onSetLeftPanelOpen(false);
+                }
+              }
             }}
             onUpdateForm={props.onUpdateForm}
             onAddField={props.onAddField}
@@ -264,21 +309,34 @@ export function FormBuilderWorkspaceView(props: {
         </div>
 
         {isRightPanelOpen && (
-          <div className="w-80 lg:w-96 xl:w-[420px] 2xl:w-[460px] flex-shrink-0 overflow-hidden transition-all duration-200">
-            <FieldEditor
-              field={selectedField}
-              form={activeForm}
-              formVariants={props.currentFormVariants}
-              onUpdateField={props.onUpdateField}
-              onConvertFieldType={props.onConvertFieldType}
-              onConvertSectionToRepeater={props.onConvertSectionToRepeater}
-              onUnpackRepeater={props.onUnpackRepeater}
-              optionBranchActions={props.optionBranchActions}
-              onUpdateForm={props.onUpdateForm}
-              onSelectField={props.onSelectField}
-              onRequestSetActive={requestActivateVersion}
-              selectedVariant={selectedVariant}
-            />
+          <div className="fixed inset-y-0 right-0 z-40 w-80 max-w-[90vw] flex flex-col bg-white dark:bg-slate-900 shadow-2xl lg:static lg:inset-auto lg:z-auto lg:w-96 xl:w-[420px] 2xl:w-[460px] lg:max-w-none lg:shadow-none flex-shrink-0 overflow-hidden transition-all duration-200">
+            <div className="flex lg:hidden items-center justify-between px-3 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 shrink-0">
+              <span className="text-xs font-bold text-slate-700 dark:text-slate-200">Properties Inspector</span>
+              <button
+                type="button"
+                onClick={() => props.onSetRightPanelOpen(false)}
+                className="p-1 rounded-lg text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-800"
+                aria-label="Close Properties Inspector"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex-1 min-h-0 overflow-hidden">
+              <FieldEditor
+                field={selectedField}
+                form={activeForm}
+                formVariants={props.currentFormVariants}
+                onUpdateField={props.onUpdateField}
+                onConvertFieldType={props.onConvertFieldType}
+                onConvertSectionToRepeater={props.onConvertSectionToRepeater}
+                onUnpackRepeater={props.onUnpackRepeater}
+                optionBranchActions={props.optionBranchActions}
+                onUpdateForm={props.onUpdateForm}
+                onSelectField={props.onSelectField}
+                onRequestSetActive={requestActivateVersion}
+                selectedVariant={selectedVariant}
+              />
+            </div>
           </div>
         )}
       </div>
@@ -384,7 +442,7 @@ export function FormBuilderWorkspaceView(props: {
                   </button>
                 </div>
               )}
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 {props.onForceDeleteField ? (
                   <button
                     type="button"

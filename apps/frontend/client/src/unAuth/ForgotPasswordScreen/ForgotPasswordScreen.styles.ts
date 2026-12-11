@@ -94,8 +94,10 @@ export const styles = StyleSheet.create({
   },
   cardHeaderBar: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
     backgroundColor: '#F8FAFC',
     paddingHorizontal: 18,
     paddingVertical: 12,
@@ -138,6 +140,7 @@ export const styles = StyleSheet.create({
   },
   stepIndicatorRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,

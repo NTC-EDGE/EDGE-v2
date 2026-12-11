@@ -53,6 +53,10 @@ export interface SoaItem {
   fees: number;
   amount: number;
   code: string;
+  particularColumnIndex?: number;
+  particularGroupHeader?: string;
+  periodOfCoverageStart?: string;
+  periodOfCoverageEnd?: string;
 }
 
 export interface PaymentDetails {
@@ -76,8 +80,10 @@ export interface AuditTrailEntry {
   id: string;
   action: string;
   staff: string;
+  performedByUserId?: string;
   role?: string;
   remarks?: string;
+  fromStatus?: string;
   status?: string;
   timestamp: string;
 }
@@ -105,6 +111,12 @@ export interface ApplicantItem {
   serviceId?: string;
   serviceVariantId?: string;
   serviceVariantName?: string;
+  secondaryServiceVariantId?: string | null;
+  secondaryServiceVariantName?: string | null;
+  includeModification?: boolean;
+  includeDuplicate?: boolean;
+  combinationLabel?: string | null;
+  artaProcessingTier?: string | null;
   element?: string;
   elements?: string;
   applicationType?: string;
@@ -176,6 +188,12 @@ export interface ApplicationServiceItem {
   serviceCategory?: string;
   serviceVariantId?: string;
   serviceVariantName?: string;
+  secondaryServiceVariantId?: string | null;
+  secondaryServiceVariantName?: string | null;
+  includeModification?: boolean;
+  includeDuplicate?: boolean;
+  combinationLabel?: string | null;
+  artaProcessingTier?: string | null;
   element?: string;
   elements?: string;
   applicationType?: string;
@@ -246,9 +264,13 @@ export interface ApplicationData {
   dateLabel: string;
   assignedTo: string;
   evaluatingOfficer?: string;
+  evaluatingOfficerId?: string;
   accountingOfficer?: string;
+  accountingOfficerId?: string;
   cashierOfficer?: string;
+  cashierOfficerId?: string;
   issuingOfficer?: string;
+  issuingOfficerId?: string;
   soaId?: string;
   statementOfAccountId?: string;
   soaNumber?: string;
@@ -283,6 +305,12 @@ export interface ApplicationData {
   serviceCategory?: string;
   serviceVariantName?: string;
   serviceVariantType?: string;
+  secondaryServiceVariantId?: string | null;
+  secondaryServiceVariantName?: string | null;
+  includeModification?: boolean;
+  includeDuplicate?: boolean;
+  combinationLabel?: string | null;
+  artaProcessingTier?: string | null;
   element?: string;
   elements?: string;
   office?: string;

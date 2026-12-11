@@ -29,9 +29,9 @@ export default function ErrorLogsPage() {
   const totalCount = responseData?.totalCount ?? errorLogs.length;
 
   return (
-    <div className="p-6 md:p-8 space-y-8 max-w-[1400px] mx-auto transition-colors duration-200">
+    <div className="space-y-6 sm:space-y-8 max-w-[1400px] mx-auto transition-colors duration-200">
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white/90 dark:bg-slate-900/60 p-6 rounded-2xl border border-slate-200 dark:border-slate-800 backdrop-blur-md shadow-sm">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white/90 dark:bg-slate-900/60 p-4 sm:p-6 rounded-2xl border border-slate-200 dark:border-slate-800 backdrop-blur-md shadow-sm">
         <div className="flex items-center gap-4">
           <div className="p-3 bg-rose-500/10 text-rose-600 dark:text-rose-400 rounded-xl border border-rose-500/20">
             <AlertCircle className="h-8 w-8" />
@@ -60,7 +60,7 @@ export default function ErrorLogsPage() {
             className="w-full pl-9 pr-4 py-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-800 rounded-xl text-sm text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:border-indigo-500 transition-colors"
           />
         </div>
-        <div className="flex items-center gap-2 overflow-x-auto w-full sm:w-auto">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
           {["ALL", "Error", "Critical", "Warning"].map((lvl) => (
             <button
               key={lvl}
@@ -159,19 +159,19 @@ export default function ErrorLogsPage() {
           </DialogHeader>
           {selectedError && (
             <div className="space-y-4 mt-2">
-              <div className="p-4 bg-slate-50 dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
+              <div className="p-4 bg-slate-50 dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2 min-w-0">
                 <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">Exception Message</p>
-                <p className="text-sm font-mono text-rose-600 dark:text-rose-300">{selectedError.message}</p>
+                <p className="text-sm font-mono text-rose-600 dark:text-rose-300 break-words">{selectedError.message}</p>
                 {selectedError.exceptionType && (
-                  <p className="text-xs font-mono text-slate-500 dark:text-slate-400">
-                    Type: <span className="text-slate-800 dark:text-slate-200">{selectedError.exceptionType}</span>
+                  <p className="text-xs font-mono text-slate-500 dark:text-slate-400 break-words">
+                    Type: <span className="text-slate-800 dark:text-slate-200 break-all">{selectedError.exceptionType}</span>
                   </p>
                 )}
               </div>
 
               <div>
                 <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Stack Trace</p>
-                <pre className="p-4 bg-slate-50 dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-800 dark:text-slate-300 overflow-x-auto max-h-64 leading-relaxed whitespace-pre-wrap">
+                <pre className="p-4 bg-slate-50 dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-800 dark:text-slate-300 overflow-x-auto max-h-64 leading-relaxed whitespace-pre-wrap break-words">
                   {selectedError.stackTrace || "No detailed stack trace captured for this error."}
                 </pre>
               </div>

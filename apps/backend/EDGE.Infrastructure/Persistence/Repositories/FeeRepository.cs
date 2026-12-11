@@ -16,18 +16,25 @@ public class FeeRepository : IFeeRepository
     public async Task<Fee?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)
     {
         return await _context.Fees
+            .Include(f => f.UacsAccount)
+                .ThenInclude(u => u!.MappedToUacsAccount)
             .FirstOrDefaultAsync(f => f.Id == id, cancellationToken);
     }
 
     public async Task<Fee?> GetByCodeAsync(string code, CancellationToken cancellationToken = default)
     {
         return await _context.Fees
+            .Include(f => f.UacsAccount)
+                .ThenInclude(u => u!.MappedToUacsAccount)
             .FirstOrDefaultAsync(f => f.Code.ToLower() == code.ToLower(), cancellationToken);
     }
 
     public async Task<List<Fee>> GetAllAsync(bool? activeOnly = null, CancellationToken cancellationToken = default)
     {
-        var query = _context.Fees.AsQueryable();
+        var query = _context.Fees
+            .Include(f => f.UacsAccount)
+                .ThenInclude(u => u!.MappedToUacsAccount)
+            .AsQueryable();
 
         if (activeOnly.HasValue && activeOnly.Value)
         {
@@ -48,6 +55,8 @@ public class FeeRepository : IFeeRepository
     {
         var query = _context.Fees
             .AsNoTracking()
+            .Include(f => f.UacsAccount)
+                .ThenInclude(u => u!.MappedToUacsAccount)
             .AsQueryable();
 
         if (activeOnly.HasValue && activeOnly.Value)
@@ -61,7 +70,8 @@ public class FeeRepository : IFeeRepository
             query = query.Where(f =>
                 f.Code.ToLower().Contains(search) ||
                 f.Name.ToLower().Contains(search) ||
-                (f.Description != null && f.Description.ToLower().Contains(search)));
+                (f.Description != null && f.Description.ToLower().Contains(search)) ||
+                (f.UacsAccount != null && (f.UacsAccount.Code.ToLower().Contains(search) || f.UacsAccount.Title.ToLower().Contains(search))));
         }
 
         var rawFees = await query

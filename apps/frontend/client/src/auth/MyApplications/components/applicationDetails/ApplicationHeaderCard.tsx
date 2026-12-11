@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { View, Text, TouchableOpacity } from 'react-native';
 import { Icon, TYPOGRAPHY } from '@edge/ui';
 import { Application, formatRelativeTime, isApplicationPaymentSubmitted, getStatusBgColor, getStatusColor } from '../../data/applicationsData';
@@ -33,11 +33,17 @@ export function ApplicationHeaderCard({
   primaryName,
   docsCount,
 }: ApplicationHeaderCardProps) {
+  const [showCombinationInfo, setShowCombinationInfo] = useState(false);
   const isPaymentSubmitted = isApplicationPaymentSubmitted(app);
   const isAssessmentOnly = Boolean(app.isAssessmentOnly || app.intent === 'AssessmentOnly');
   const effectiveStatus = isPaymentSubmitted ? 'PAYMENT_SUBMITTED' : app.status;
   const effectiveStatusBg = isPaymentSubmitted ? getStatusBgColor('PAYMENT_SUBMITTED') : statusBg;
   const effectiveStatusColor = isPaymentSubmitted ? getStatusColor('PAYMENT_SUBMITTED') : statusColor;
+  const isCombinedTransaction =
+    Boolean(app.includeModification) ||
+    Boolean(app.includeDuplicate) ||
+    Boolean(app.secondaryServiceVariantId) ||
+    Boolean(app.combinationLabel && app.combinationLabel.includes('+'));
 
   return (
     <View style={styles.headerCard}>
@@ -128,10 +134,37 @@ export function ApplicationHeaderCard({
           </View>
         ) : null}
 
-        {resolvedServiceVariant ? (
-          <View style={styles.headerVariantBadge}>
+        {app.combinationLabel && isCombinedTransaction ? (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1, maxWidth: '100%', flexWrap: 'wrap' }}>
+            <View style={[styles.headerVariantBadge, { backgroundColor: '#ECFDF5', borderColor: '#A7F3D0', flexShrink: 1, maxWidth: '100%' }]}>
+              <Icon name="layers" size={11} color="#047857" />
+              <Text style={[styles.headerVariantBadgeText, { color: '#047857', flexShrink: 1 }]}>
+                {app.combinationLabel.toUpperCase()}
+              </Text>
+            </View>
+            <TouchableOpacity
+              activeOpacity={0.75}
+              onPress={() => setShowCombinationInfo((prev) => !prev)}
+              accessibilityRole="button"
+              accessibilityLabel="Toggle combination filing guidelines"
+              style={{
+                width: 24,
+                height: 24,
+                borderRadius: 12,
+                backgroundColor: showCombinationInfo ? '#DBEAFE' : '#F1F5F9',
+                borderWidth: 1,
+                borderColor: showCombinationInfo ? '#93C5FD' : '#CBD5E1',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <Icon name="info" size={12} color={showCombinationInfo ? '#1D4ED8' : '#475569'} />
+            </TouchableOpacity>
+          </View>
+        ) : resolvedServiceVariant ? (
+          <View style={[styles.headerVariantBadge, { flexShrink: 1, maxWidth: '100%' }]}>
             <Icon name="layers" size={11} color="#4338CA" />
-            <Text style={styles.headerVariantBadgeText}>
+            <Text style={[styles.headerVariantBadgeText, { flexShrink: 1 }]}>
               {resolvedServiceVariant}
             </Text>
           </View>
@@ -166,6 +199,36 @@ export function ApplicationHeaderCard({
           </View>
         ) : null}
       </View>
+
+      {isCombinedTransaction && showCombinationInfo && (
+        <View
+          style={{
+            marginTop: 8,
+            marginBottom: 4,
+            backgroundColor: '#F8FAFC',
+            borderWidth: 1,
+            borderColor: '#CBD5E1',
+            borderRadius: 8,
+            padding: 10,
+            gap: 4,
+          }}
+        >
+          <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, fontWeight: '700', color: '#0F2C59' }}>
+            Combined Application Regulations (NTC Citizen&apos;s Charter &amp; RA 11032)
+          </Text>
+          <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 11.5, color: '#475569', lineHeight: 16 }}>
+            Processed as one unified filing with a single Statement of Account and a single ₱30.00 Documentary Stamp Tax (DST).
+            {app.includeDuplicate
+              ? ' Includes Duplicate Replacement (Notarized Affidavit of Loss substitutes for surrendering the original credential).'
+              : ''}
+          </Text>
+          {app.artaProcessingTier ? (
+            <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 11.5, fontWeight: '600', color: '#1D4ED8' }}>
+              ARTA Processing Classification: {app.artaProcessingTier}
+            </Text>
+          ) : null}
+        </View>
+      )}
 
       <Text style={[styles.appTitle, { fontSize: isDesktop ? 24 : 20 }]}>{app.serviceName}</Text>
       {isBulk ? (

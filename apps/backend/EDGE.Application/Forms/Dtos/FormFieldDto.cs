@@ -100,6 +100,8 @@ public class FormFieldDto
                         {
                             if (ov.TryGetProperty("placeholder", out var phEl) && phEl.ValueKind == JsonValueKind.String)
                                 updatedNode["placeholder"] = phEl.GetString();
+                            if (ov.TryGetProperty("defaultValue", out var dvEl) && dvEl.ValueKind == JsonValueKind.String)
+                                updatedNode["defaultValue"] = dvEl.GetString();
                             if (ov.TryGetProperty("helpText", out var htEl) && htEl.ValueKind == JsonValueKind.String)
                                 updatedNode["helpText"] = htEl.GetString();
                             if (ov.TryGetProperty("options", out var optEl) && optEl.ValueKind == JsonValueKind.Array)

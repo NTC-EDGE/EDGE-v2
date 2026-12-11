@@ -83,8 +83,9 @@ export function mapApiApplicationToApplication(dto: ApiApplicationDto): Applicat
   const serviceName = dto.serviceName || serviceFromList || dto.remarks || dto.office || 'NTC Service Application';
   const categoryFromList = dto.services && dto.services.length > 0 ? dto.services[0]?.category : undefined;
   const serviceCategory = dto.serviceCategory || categoryFromList || 'General';
-  const submittedAt =
+  const updatedAt =
     dto.updatedAt || dto.lastModifiedAt || dto.createdAt || dto.submittedAt || new Date().toISOString();
+  const submittedAt = updatedAt;
 
   const mappedApplicants: BulkApplicant[] = rawApplicants.map((ap, idx) =>
     mapApiApplicantToBulkApplicant(ap, idx, dto, isBulk, rawStatus, companyName)
@@ -139,6 +140,8 @@ export function mapApiApplicationToApplication(dto: ApiApplicationDto): Applicat
     element: resolvedElement,
     status: billing.status,
     submittedAt,
+    updatedAt,
+    lastModifiedAt: dto.lastModifiedAt,
     applicants: mappedApplicants,
     soaNumber: billing.resolvedSoaNumber,
     soa: billing.mappedSoa,
@@ -157,6 +160,12 @@ export function mapApiApplicationToApplication(dto: ApiApplicationDto): Applicat
     remarks: dto.remarks,
     serviceVariantName: resolvedVariantName,
     serviceVariantType: resolvedVariantType,
+    secondaryServiceVariantId: dto.secondaryServiceVariantId ?? null,
+    secondaryServiceVariantName: dto.secondaryServiceVariantName ?? null,
+    includeModification: Boolean(dto.includeModification),
+    includeDuplicate: Boolean(dto.includeDuplicate),
+    combinationLabel: dto.combinationLabel ?? null,
+    artaProcessingTier: dto.artaProcessingTier ?? null,
     tenantId: dto.tenantId,
     serviceId: resolvedServiceId,
     serviceVariantId: resolvedServiceVariantId,

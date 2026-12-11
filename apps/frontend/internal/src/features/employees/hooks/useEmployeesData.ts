@@ -27,6 +27,19 @@ export function useEmployeesData() {
     return Array.from(new Set(employees.map((e) => e.role)));
   }, [liveRoles, employees]);
 
+  const filterFieldOfficeOptions = useMemo(() => {
+    if (liveFieldOffices && liveFieldOffices.length > 0) {
+      return Array.from(new Set(liveFieldOffices.map((fo) => fo.name)));
+    }
+    return Array.from(
+      new Set(
+        employees
+          .map((e) => e.fieldOffice ?? e.location)
+          .filter((name): name is string => typeof name === 'string' && name.trim().length > 0)
+      )
+    );
+  }, [liveFieldOffices, employees]);
+
   // View state
   const [subView, setSubView] = useState<'list' | 'details'>('list');
   const [viewingEmployee, setViewingEmployee] = useState<Employee | null>(null);
@@ -34,11 +47,13 @@ export function useEmployeesData() {
   // Search & Filter state
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedRole, setSelectedRole] = useState<string>('All');
+  const [selectedFieldOffice, setSelectedFieldOffice] = useState<string>('All');
   const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
 
   // Pagination state (10 items per page)
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [isRoleDropdownOpen, setIsRoleDropdownOpen] = useState(false);
+  const [isFieldOfficeDropdownOpen, setIsFieldOfficeDropdownOpen] = useState(false);
 
   // Modal states
   const [isFormModalOpen, setIsFormModalOpen] = useState(false);
@@ -49,6 +64,9 @@ export function useEmployeesData() {
 
   const [isChangeEmailModalOpen, setIsChangeEmailModalOpen] = useState(false);
   const [changingEmailEmployee, setChangingEmailEmployee] = useState<Employee | null>(null);
+
+  const [isReassignModalOpen, setIsReassignModalOpen] = useState(false);
+  const [reassigningEmployee, setReassigningEmployee] = useState<Employee | null>(null);
 
   const [activePopoverId, setActivePopoverId] = useState<string | null>(null);
 
@@ -73,7 +91,7 @@ export function useEmployeesData() {
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchQuery, selectedRole]);
+  }, [searchQuery, selectedRole, selectedFieldOffice]);
 
   // Filtered employees logic
   const filteredEmployees = useMemo(() => {
@@ -81,19 +99,27 @@ export function useEmployeesData() {
       if (selectedRole !== 'All' && emp.role !== selectedRole) {
         return false;
       }
+      if (selectedFieldOffice !== 'All') {
+        const empOffice = (emp.fieldOffice ?? emp.location ?? '').trim().toLowerCase();
+        if (empOffice !== selectedFieldOffice.trim().toLowerCase()) {
+          return false;
+        }
+      }
       if (searchQuery.trim().length > 0) {
         const q = searchQuery.toLowerCase().trim();
         const fullName = `${emp.firstName} ${emp.lastName}`.toLowerCase();
+        const empOffice = (emp.fieldOffice ?? emp.location ?? '').toLowerCase();
         return (
           fullName.includes(q) ||
           emp.email.toLowerCase().includes(q) ||
           emp.id.toLowerCase().includes(q) ||
-          emp.department.toLowerCase().includes(q)
+          emp.department.toLowerCase().includes(q) ||
+          empOffice.includes(q)
         );
       }
       return true;
     });
-  }, [employees, searchQuery, selectedRole]);
+  }, [employees, searchQuery, selectedRole, selectedFieldOffice]);
 
   const totalPages = Math.max(1, Math.ceil(filteredEmployees.length / ITEMS_PER_PAGE));
   const startIndex = (currentPage - 1) * ITEMS_PER_PAGE;
@@ -137,10 +163,16 @@ export function useEmployeesData() {
     setIsDeleteModalOpen(true);
   };
 
+  const handleOpenReassignModal = (emp: Employee) => {
+    setReassigningEmployee(emp);
+    setIsReassignModalOpen(true);
+  };
+
   const {
     handleSaveEmployee: executeSaveEmployee,
     handleConfirmDelete,
     handleChangeEmailSuccess,
+    handleReassignFieldOfficeSuccess,
   } = useEmployeeActions({
     currentTenantId,
     liveRoles,
@@ -157,6 +189,8 @@ export function useEmployeesData() {
     setDeletingEmployee,
     setIsChangeEmailModalOpen,
     setChangingEmailEmployee,
+    setIsReassignModalOpen,
+    setReassigningEmployee,
   });
 
   const handleSaveEmployee = (formData: Partial<Employee>) => {
@@ -165,6 +199,7 @@ export function useEmployeesData() {
 
   return {
     currentTenantId,
+    liveFieldOffices,
     isLoading,
     subView,
     setSubView,
@@ -175,6 +210,9 @@ export function useEmployeesData() {
     selectedRole,
     setSelectedRole,
     filterRoleOptions,
+    selectedFieldOffice,
+    setSelectedFieldOffice,
+    filterFieldOfficeOptions,
     viewMode,
     setViewMode,
     currentPage,
@@ -187,6 +225,8 @@ export function useEmployeesData() {
     stats,
     isRoleDropdownOpen,
     setIsRoleDropdownOpen,
+    isFieldOfficeDropdownOpen,
+    setIsFieldOfficeDropdownOpen,
     activePopoverId,
     setActivePopoverId,
     isFormModalOpen,
@@ -201,12 +241,18 @@ export function useEmployeesData() {
     setIsChangeEmailModalOpen,
     changingEmailEmployee,
     setChangingEmailEmployee,
+    isReassignModalOpen,
+    setIsReassignModalOpen,
+    reassigningEmployee,
+    setReassigningEmployee,
     toastState,
     setToastState,
     handleOpenAddModal,
     handleOpenEditModal,
     handleOpenChangeEmailModal,
     handleChangeEmailSuccess,
+    handleOpenReassignModal,
+    handleReassignFieldOfficeSuccess,
     handleOpenDetailsPage,
     handleOpenDeleteModal,
     handleSaveEmployee,

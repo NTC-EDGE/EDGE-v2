@@ -9,7 +9,68 @@ import {
   OfficialReceiptDto,
   parsePaymentBreakdown,
   ReceiptFeeItemDto,
+  PaymentBreakdownItem,
+  classifyNgcdsFeeBucket,
+  extractCombinedCheckDetails,
+  isNgcdsFeeBucketKey,
 } from '@edge/api';
+
+function resolveSplitLineItemsForItem(
+  target: PaymentBreakdownItem,
+  pendingLineItems: PendingPaymentDto['lineItems'] | undefined,
+  fallbackServiceName: string
+): IssueReceiptLineItemInput[] {
+  if (Array.isArray(pendingLineItems) && pendingLineItems.length > 0) {
+    if (target.ngcdsBucket !== undefined && isNgcdsFeeBucketKey(target.ngcdsBucket)) {
+      const matched = pendingLineItems.filter(
+        (li) => classifyNgcdsFeeBucket(li.feeCode, li.description) === target.ngcdsBucket
+      );
+      const matchedSum = Math.round(matched.reduce((sum, li) => sum + li.amount, 0) * 100) / 100;
+      if (matched.length > 0 && Math.abs(matchedSum - target.amount) <= 0.01) {
+        return matched.map((li) => ({
+          feeCode: li.feeCode || 'FEE',
+          description: li.description,
+          amount: li.amount,
+        }));
+      }
+    }
+
+    // Fallback: match exact DST or non-DST group if amounts align
+    const dstLines = pendingLineItems.filter(
+      (li) => classifyNgcdsFeeBucket(li.feeCode, li.description) === 'DST'
+    );
+    const dstSum = Math.round(dstLines.reduce((sum, li) => sum + li.amount, 0) * 100) / 100;
+    if (dstLines.length > 0 && Math.abs(dstSum - target.amount) <= 0.01) {
+      return dstLines.map((li) => ({
+        feeCode: li.feeCode || 'DST',
+        description: li.description,
+        amount: li.amount,
+      }));
+    }
+
+    const nonDstLines = pendingLineItems.filter(
+      (li) => classifyNgcdsFeeBucket(li.feeCode, li.description) !== 'DST'
+    );
+    const nonDstSum = Math.round(nonDstLines.reduce((sum, li) => sum + li.amount, 0) * 100) / 100;
+    if (nonDstLines.length > 0 && Math.abs(nonDstSum - target.amount) <= 0.01) {
+      return nonDstLines.map((li) => ({
+        feeCode: li.feeCode || 'FEE',
+        description: li.description,
+        amount: li.amount,
+      }));
+    }
+  }
+
+  return [
+    {
+      feeCode: target.ngcdsBucket === 'DST' ? 'DST' : target.mode.toUpperCase(),
+      description: target.bucketLabel
+        ? `${target.bucketLabel} (${target.mode}) for ${fallbackServiceName}`
+        : `Payment portion (${target.mode}) for ${fallbackServiceName}`,
+      amount: target.amount,
+    },
+  ];
+}
 
 export type BulkOrScope = 'per_op' | 'bulk';
 
@@ -124,12 +185,27 @@ export function useIssueReceiptForm({
       if (pendingPayment.payorAddress) {
         setPayorAddress(pendingPayment.payorAddress);
       }
+      const combinedChecks = parsed !== null ? extractCombinedCheckDetails(parsed.items) : null;
       const parsedCheck = parsed?.items.find((i) => i.mode === 'Check');
       const parsedOnline = parsed?.items.find((i) => i.mode === 'Online');
 
-      const resolvedCheckNumber = parsedCheck?.checkNumber ?? pendingPayment.checkNumber ?? '';
-      const resolvedCheckBank = parsedCheck?.checkBank ?? pendingPayment.checkBank ?? '';
-      const resolvedCheckDate = parsedCheck?.checkDate ?? (pendingPayment.checkDate ? pendingPayment.checkDate.split('T')[0] : '');
+      const resolvedCheckNumber =
+        (combinedChecks !== null && combinedChecks.checkNumber.length > 0
+          ? combinedChecks.checkNumber
+          : parsedCheck?.checkNumber) ??
+        pendingPayment.checkNumber ??
+        '';
+      const resolvedCheckBank =
+        (combinedChecks !== null && combinedChecks.checkBank.length > 0
+          ? combinedChecks.checkBank
+          : parsedCheck?.checkBank) ??
+        pendingPayment.checkBank ??
+        '';
+      const resolvedCheckDate =
+        (combinedChecks !== null && combinedChecks.checkDate.length > 0
+          ? combinedChecks.checkDate
+          : parsedCheck?.checkDate) ??
+        (pendingPayment.checkDate ? pendingPayment.checkDate.split('T')[0] : '');
       const resolvedOnlineRef = parsedOnline?.referenceNumber ?? pendingPayment.paymentReferenceNumber ?? '';
 
       setClientPaymentDetails({
@@ -184,13 +260,12 @@ export function useIssueReceiptForm({
           setCheckBank(target.mode === 'Check' ? (target.checkBank ?? '') : '');
           setCheckDate(target.mode === 'Check' ? (target.checkDate ?? '') : '');
           setOnlineReference(target.mode === 'Online' ? (target.referenceNumber ?? '') : '');
-          setLineItems([{
-            feeCode: target.mode.toUpperCase(),
-            description: `Payment portion (${target.mode}) for ${pendingPayment.serviceName}`,
-            amount: target.amount,
-          }]);
+          setLineItems(
+            resolveSplitLineItemsForItem(target, pendingPayment.lineItems, pendingPayment.serviceName)
+          );
           const refSuffix = target.mode === 'Online' && target.referenceNumber ? ` [Ref: ${target.referenceNumber}]` : '';
-          setRemarks(`Payment portion (${target.mode}): ₱${target.amount.toFixed(2)}${refSuffix} for OP #${pendingPayment.opNumber}`);
+          const bucketPrefix = target.bucketLabel ? `${target.bucketLabel} — ` : '';
+          setRemarks(`${bucketPrefix}Payment portion (${target.mode}): ₱${target.amount.toFixed(2)}${refSuffix} for OP #${pendingPayment.opNumber}`);
           setActiveSuggestionIndex(null);
           return;
         }
@@ -361,9 +436,12 @@ export function useIssueReceiptForm({
     setCheckBank(target.mode === 'Check' ? (target.checkBank ?? '') : '');
     setCheckDate(target.mode === 'Check' ? (target.checkDate ?? '') : '');
     setOnlineReference(target.mode === 'Online' ? (target.referenceNumber ?? '') : '');
-    setLineItems([{ feeCode: target.mode.toUpperCase(), description: `Payment portion (${target.mode}) for ${pendingPayment.serviceName}`, amount: target.amount }]);
+    setLineItems(
+      resolveSplitLineItemsForItem(target, pendingPayment.lineItems, pendingPayment.serviceName)
+    );
     const refSuffix = target.mode === 'Online' && target.referenceNumber ? ` [Ref: ${target.referenceNumber}]` : '';
-    setRemarks(`Payment portion (${target.mode}): ₱${target.amount.toFixed(2)}${refSuffix} for OP #${pendingPayment.opNumber}`);
+    const bucketPrefix = target.bucketLabel ? `${target.bucketLabel} — ` : '';
+    setRemarks(`${bucketPrefix}Payment portion (${target.mode}): ₱${target.amount.toFixed(2)}${refSuffix} for OP #${pendingPayment.opNumber}`);
   };
 
   const handleSelectStrategy = (strat: 'Consolidated' | 'SplitPerMode') => {
@@ -379,13 +457,14 @@ export function useIssueReceiptForm({
       } else {
         setLineItems([{ feeCode: 'PAYMENT', description: `Payment for ${pendingPayment.serviceName}`, amount: pendingPayment.amountDue }]);
       }
+      const combinedChecks = extractCombinedCheckDetails(preferredBreakdown.items);
       const checkItem = preferredBreakdown.items.find((i) => i.mode === 'Check');
       const onlineItem = preferredBreakdown.items.find((i) => i.mode === 'Online');
       if (checkItem !== undefined) {
         setPaymentMethod('Check');
-        setCheckNumber(checkItem.checkNumber ?? '');
-        setCheckBank(checkItem.checkBank ?? '');
-        setCheckDate(checkItem.checkDate ?? '');
+        setCheckNumber(combinedChecks.checkNumber || checkItem.checkNumber || '');
+        setCheckBank(combinedChecks.checkBank || checkItem.checkBank || '');
+        setCheckDate(combinedChecks.checkDate || checkItem.checkDate || '');
       } else if (onlineItem !== undefined) {
         setPaymentMethod('Online');
         setOnlineReference(onlineItem.referenceNumber ?? '');

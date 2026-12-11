@@ -9,5 +9,9 @@ public record GetAuditLogsQuery(
     int PageNumber = 1,
     int PageSize = 20,
     string? SearchTerm = null,
-    Guid? TenantId = null
+    Guid? TenantId = null,
+    string? Type = null,
+    string? Action = null,
+    bool StrictTenantIsolation = false,
+    IReadOnlyCollection<Guid>? ExcludedTenantIds = null
 ) : IRequest<(List<AuditLogDto> Items, int TotalCount)>;

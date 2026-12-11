@@ -17,10 +17,14 @@ namespace EDGE.Application.Applications.Queries.GetApplicationById;
 public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationByIdQuery, ApiResponse<ApplicationDto>>
 {
     private readonly IApplicationFullRepository _repository;
+    private readonly ITenantDataVisibilityService? _tenantDataVisibilityService;
 
-    public GetApplicationByIdQueryHandler(IApplicationFullRepository repository)
+    public GetApplicationByIdQueryHandler(
+        IApplicationFullRepository repository,
+        ITenantDataVisibilityService? tenantDataVisibilityService = null)
     {
         _repository = repository;
+        _tenantDataVisibilityService = tenantDataVisibilityService;
     }
 
     private static string? FormatServiceVariantType(ServiceVariantType? type)
@@ -46,12 +50,40 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
             return ApiResponse<ApplicationDto>.Fail($"Application with ID {request.Id} was not found.");
         }
 
-        var primaryService = (app.ApplicationApplicants ?? Enumerable.Empty<Domain.Entities.ApplicationApplicant>())
-            .Select(aa => aa.Applicant?.Service)
-            .FirstOrDefault(s => s != null);
-        var primaryVariant = (app.ApplicationApplicants ?? Enumerable.Empty<Domain.Entities.ApplicationApplicant>())
-            .Select(aa => aa.Applicant?.ServiceVariant)
-            .FirstOrDefault(v => v != null);
+        if (app.TenantId != Guid.Empty &&
+            _tenantDataVisibilityService != null &&
+            !await _tenantDataVisibilityService.CanCurrentUserViewTenantOperationalDataAsync(app.TenantId, cancellationToken))
+        {
+            return ApiResponse<ApplicationDto>.Fail("403 Forbidden: This regional office has restricted System Admin access to its operational and transaction data.");
+        }
+
+        var primaryApplicant = (app.ApplicationApplicants ?? Enumerable.Empty<Domain.Entities.ApplicationApplicant>())
+            .OrderBy(aa => aa.SequenceOrder)
+            .Select(aa => aa.Applicant)
+            .FirstOrDefault(a => a != null);
+        var primaryService = primaryApplicant?.Service
+            ?? (app.ApplicationApplicants ?? Enumerable.Empty<Domain.Entities.ApplicationApplicant>())
+                .Select(aa => aa.Applicant?.Service)
+                .FirstOrDefault(s => s != null);
+        var primaryVariant = primaryApplicant?.ServiceVariant
+            ?? (app.ApplicationApplicants ?? Enumerable.Empty<Domain.Entities.ApplicationApplicant>())
+                .Select(aa => aa.Applicant?.ServiceVariant)
+                .FirstOrDefault(v => v != null);
+        var primarySecondaryVariant = primaryApplicant?.SecondaryServiceVariant;
+        var primaryIncludeMod = primaryApplicant?.IncludeModification ?? false;
+        var primaryIncludeDup = primaryApplicant?.IncludeDuplicate ?? false;
+        var primaryCombinationLabel = CombinationApplicationPolicyHelper.FormatCombinationLabel(
+            primaryVariant?.Type,
+            primaryIncludeMod,
+            primaryIncludeDup,
+            primaryVariant?.Description);
+        var primaryArtaTier = CombinationApplicationPolicyHelper.ResolveArtaProcessingTier(
+            primaryService?.ServiceCategory?.Type,
+            primaryService?.Code,
+            primaryService?.Name,
+            primaryVariant?.Type,
+            primaryIncludeMod,
+            primaryIncludeDup);
         var activeOrdersOfPayment = (app.OrdersOfPayment ?? Enumerable.Empty<Domain.Entities.OrderOfPayment>())
             .Where(o => o.Status != Domain.Enums.OpStatus.Returned)
             .ToList();
@@ -87,19 +119,31 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
             : (app.OrdersOfPayment?.Where(o => o.Status == Domain.Enums.OpStatus.Paid || !string.IsNullOrWhiteSpace(o.OfficialReceiptNumber)).Sum(o => o.AmountReceived > 0 ? o.AmountReceived : o.AmountDue));
 
         var allHistories = (app.Histories ?? Enumerable.Empty<Domain.Entities.ApplicationHistory>())
-            .Select(h => new { h.StaffName, h.StaffRole, h.Action, Remarks = (string?)h.Remarks, ToStatus = (Domain.Enums.ApplicationStatus?)h.ToStatus, h.Timestamp })
+            .Select(h => new { h.PerformedByUserId, h.StaffName, h.StaffRole, h.Action, Remarks = (string?)h.Remarks, ToStatus = (Domain.Enums.ApplicationStatus?)h.ToStatus, h.Timestamp })
             .Concat((app.StatementsOfAccount ?? Enumerable.Empty<Domain.Entities.StatementOfAccount>())
                 .SelectMany(s => s.Histories ?? Enumerable.Empty<Domain.Entities.SoaHistory>())
-                .Select(sh => new { sh.StaffName, sh.StaffRole, sh.Action, Remarks = (string?)sh.Remarks, ToStatus = (Domain.Enums.ApplicationStatus?)null, sh.Timestamp }))
+                .Select(sh => new { sh.PerformedByUserId, sh.StaffName, sh.StaffRole, sh.Action, Remarks = (string?)sh.Remarks, ToStatus = (Domain.Enums.ApplicationStatus?)null, sh.Timestamp }))
             .OrderByDescending(h => h.Timestamp)
             .ToList();
 
         string? resolvedEvaluatorName = null;
+        Guid? resolvedEvaluatorId = null;
         foreach (var h in allHistories)
         {
             var act = h.Action ?? string.Empty;
             var rem = h.Remarks ?? string.Empty;
             var role = h.StaffRole ?? string.Empty;
+
+            bool isNonWorkflowUtility =
+                act.Contains("Pinned", StringComparison.OrdinalIgnoreCase) ||
+                act.Contains("Unpinned", StringComparison.OrdinalIgnoreCase) ||
+                act.Contains("Archived", StringComparison.OrdinalIgnoreCase) ||
+                act.Contains("Unarchived", StringComparison.OrdinalIgnoreCase) ||
+                act.Equals("Application Record Edited", StringComparison.OrdinalIgnoreCase);
+            if (isNonWorkflowUtility)
+            {
+                continue;
+            }
 
             bool isRelease = act.Contains("Released", StringComparison.OrdinalIgnoreCase) ||
                              act.Contains("Returned to Queue", StringComparison.OrdinalIgnoreCase) ||
@@ -129,6 +173,7 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
             if (isEvaluatorHistory)
             {
                 resolvedEvaluatorName = h.StaffName;
+                resolvedEvaluatorId = h.PerformedByUserId;
                 break;
             }
         }
@@ -150,6 +195,7 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
              (h.Remarks != null && (h.Remarks.Contains("Financial review", StringComparison.OrdinalIgnoreCase) || h.Remarks.Contains("Approved by Accountant", StringComparison.OrdinalIgnoreCase) || h.Remarks.Contains("Returned by Accountant", StringComparison.OrdinalIgnoreCase)))));
 
         var resolvedAccountingOfficer = accountantHistory?.StaffName;
+        var resolvedAccountingOfficerId = accountantHistory?.PerformedByUserId;
 
         var cashierHistory = allHistories.FirstOrDefault(h =>
             !string.IsNullOrWhiteSpace(h.StaffName) &&
@@ -160,6 +206,7 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
              (h.Remarks != null && (h.Remarks.Contains("Payment verification", StringComparison.OrdinalIgnoreCase) || h.Remarks.Contains("Official receipt", StringComparison.OrdinalIgnoreCase)))));
 
         var resolvedCashierOfficer = cashierHistory?.StaffName;
+        var resolvedCashierOfficerId = cashierHistory?.PerformedByUserId;
 
         var issuingHistory = allHistories.FirstOrDefault(h =>
             h.ToStatus == Domain.Enums.ApplicationStatus.Completed ||
@@ -169,11 +216,12 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
                 h.Action.Contains("License issued", StringComparison.OrdinalIgnoreCase) ||
                 h.Action.Contains("issued by", StringComparison.OrdinalIgnoreCase))));
 
-        var resolvedIssuingOfficer = (app.IssuedDocumentDetails ?? Enumerable.Empty<Domain.Entities.IssuedDocumentDetail>())
+        var latestIssuedDoc = (app.IssuedDocumentDetails ?? Enumerable.Empty<Domain.Entities.IssuedDocumentDetail>())
             .OrderByDescending(d => d.IssueDate)
-            .Select(d => d.IssuedByStaffName)
-            .FirstOrDefault(name => !string.IsNullOrWhiteSpace(name))
-            ?? issuingHistory?.StaffName;
+            .FirstOrDefault(d => !string.IsNullOrWhiteSpace(d.IssuedByStaffName) || d.IssuedByUserId.HasValue);
+
+        var resolvedIssuingOfficer = latestIssuedDoc?.IssuedByStaffName ?? issuingHistory?.StaffName;
+        var resolvedIssuingOfficerId = latestIssuedDoc?.IssuedByUserId ?? issuingHistory?.PerformedByUserId;
 
         var dto = new ApplicationDto
         {
@@ -195,9 +243,13 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
             SubmissionMode = app.SubmissionMode.ToString(),
             DataEntryMethod = app.DataEntryMethod?.ToString(),
             EvaluatingOfficer = resolvedEvaluatorName,
+            EvaluatingOfficerId = resolvedEvaluatorId,
             AccountingOfficer = resolvedAccountingOfficer,
+            AccountingOfficerId = resolvedAccountingOfficerId,
             CashierOfficer = resolvedCashierOfficer,
+            CashierOfficerId = resolvedCashierOfficerId,
             IssuingOfficer = resolvedIssuingOfficer,
+            IssuingOfficerId = resolvedIssuingOfficerId,
             Remarks = app.Remarks,
             UserId = app.UserId,
             IsGuest = app.IsGuest,
@@ -215,6 +267,12 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
             ServiceVariantId = primaryVariant?.Id,
             ServiceVariantName = primaryVariant?.Description ?? FormatServiceVariantType(primaryVariant?.Type),
             ServiceVariantType = FormatServiceVariantType(primaryVariant?.Type),
+            SecondaryServiceVariantId = primaryApplicant?.SecondaryServiceVariantId,
+            SecondaryServiceVariantName = primarySecondaryVariant?.Description ?? FormatServiceVariantType(primarySecondaryVariant?.Type),
+            IncludeModification = primaryIncludeMod,
+            IncludeDuplicate = primaryIncludeDup,
+            CombinationLabel = primaryCombinationLabel,
+            ArtaProcessingTier = primaryArtaTier,
             OfficialReceiptNumber = hasUnpaidOp ? null : resolvedOrNumber,
             OrNumbers = allOrNumbers,
             AmountPaid = resolvedAmountPaid,
@@ -231,6 +289,22 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
                     ServiceCategory = aa.Applicant?.Service?.ServiceCategory?.Name,
                     ServiceVariantId = aa.Applicant?.ServiceVariantId,
                     ServiceVariantName = aa.Applicant?.ServiceVariant?.Description ?? FormatServiceVariantType(aa.Applicant?.ServiceVariant?.Type),
+                    SecondaryServiceVariantId = aa.Applicant?.SecondaryServiceVariantId,
+                    SecondaryServiceVariantName = aa.Applicant?.SecondaryServiceVariant?.Description ?? FormatServiceVariantType(aa.Applicant?.SecondaryServiceVariant?.Type),
+                    IncludeModification = aa.Applicant?.IncludeModification ?? false,
+                    IncludeDuplicate = aa.Applicant?.IncludeDuplicate ?? false,
+                    CombinationLabel = CombinationApplicationPolicyHelper.FormatCombinationLabel(
+                        aa.Applicant?.ServiceVariant?.Type,
+                        aa.Applicant?.IncludeModification ?? false,
+                        aa.Applicant?.IncludeDuplicate ?? false,
+                        aa.Applicant?.ServiceVariant?.Description),
+                    ArtaProcessingTier = CombinationApplicationPolicyHelper.ResolveArtaProcessingTier(
+                        aa.Applicant?.Service?.ServiceCategory?.Type,
+                        aa.Applicant?.Service?.Code,
+                        aa.Applicant?.Service?.Name,
+                        aa.Applicant?.ServiceVariant?.Type,
+                        aa.Applicant?.IncludeModification ?? false,
+                        aa.Applicant?.IncludeDuplicate ?? false),
                     ApplicationType = FormatServiceVariantType(aa.Applicant?.ServiceVariant?.Type) ?? FormatServiceVariantType(primaryVariant?.Type),
                     SubmissionId = aa.Applicant?.FormSubmission?.Id ?? (app.FormSubmissions ?? Enumerable.Empty<Domain.Entities.FormSubmission>()).FirstOrDefault(fs => fs.ApplicantId == aa.ApplicantId)?.Id
                 }).ToList(),
@@ -297,6 +371,22 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
                     ServiceId = a?.ServiceId,
                     ServiceVariantId = a?.ServiceVariantId,
                     ServiceVariantName = a?.ServiceVariant?.Description ?? FormatServiceVariantType(a?.ServiceVariant?.Type) ?? primaryVariant?.Description ?? FormatServiceVariantType(primaryVariant?.Type),
+                    SecondaryServiceVariantId = a?.SecondaryServiceVariantId,
+                    SecondaryServiceVariantName = a?.SecondaryServiceVariant?.Description ?? FormatServiceVariantType(a?.SecondaryServiceVariant?.Type),
+                    IncludeModification = a?.IncludeModification ?? false,
+                    IncludeDuplicate = a?.IncludeDuplicate ?? false,
+                    CombinationLabel = CombinationApplicationPolicyHelper.FormatCombinationLabel(
+                        a?.ServiceVariant?.Type,
+                        a?.IncludeModification ?? false,
+                        a?.IncludeDuplicate ?? false,
+                        a?.ServiceVariant?.Description),
+                    ArtaProcessingTier = CombinationApplicationPolicyHelper.ResolveArtaProcessingTier(
+                        a?.Service?.ServiceCategory?.Type,
+                        a?.Service?.Code,
+                        a?.Service?.Name,
+                        a?.ServiceVariant?.Type,
+                        a?.IncludeModification ?? false,
+                        a?.IncludeDuplicate ?? false),
                     ApplicationType = FormatServiceVariantType(a?.ServiceVariant?.Type) ?? FormatServiceVariantType(primaryVariant?.Type),
                     SubmissionId = a?.FormSubmission != null ? a.FormSubmission.Id : (app.FormSubmissions ?? Enumerable.Empty<Domain.Entities.FormSubmission>()).FirstOrDefault(fs => fs.ApplicantId == a?.Id)?.Id
                 };
@@ -474,19 +564,25 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
                 PreparedByTitle = resolvedEvaluatorTitle,
                 ApprovedByName = resolvedApproverName,
                 ApprovedByTitle = resolvedApproverTitle,
-                LineItems = (s.LineItems ?? Enumerable.Empty<Domain.Entities.SoaLineItem>()).Select(li => new SoaLineItemDto
-                {
-                    Id = li.Id,
-                    Particular = li.Particular,
-                    ItemCode = li.ItemCode,
-                    Description = li.Description,
-                    PeriodOfCoverageStart = li.PeriodOfCoverageStart,
-                    PeriodOfCoverageEnd = li.PeriodOfCoverageEnd,
-                    ValidityYears = li.ValidityYears,
-                    NoOfUnits = li.NoOfUnits,
-                    FeeRate = li.FeeRate,
-                    Amount = li.Amount
-                }).ToList(),
+                LineItems = (s.LineItems ?? Enumerable.Empty<Domain.Entities.SoaLineItem>())
+                    .OrderBy(li => li.ParticularColumnIndex)
+                    .ThenBy(li => li.Id)
+                    .Select(li => new SoaLineItemDto
+                    {
+                        Id = li.Id,
+                        Particular = li.Particular,
+                        ItemCode = li.ItemCode,
+                        Description = li.Description,
+                        PeriodOfCoverageStart = li.PeriodOfCoverageStart,
+                        PeriodOfCoverageEnd = li.PeriodOfCoverageEnd,
+                        ValidityYears = li.ValidityYears,
+                        NoOfUnits = li.NoOfUnits,
+                        FeeRate = li.FeeRate,
+                        Amount = li.Amount,
+                        ParticularColumnIndex = li.ParticularColumnIndex > 0 ? li.ParticularColumnIndex : 1,
+                        ParticularGroupHeader = li.ParticularGroupHeader,
+                        Percentage = li.Percentage
+                    }).ToList(),
                 Histories = (s.Histories ?? Enumerable.Empty<Domain.Entities.SoaHistory>()).Select(sh => new SoaHistoryDto
                 {
                     Id = sh.Id,
@@ -546,6 +642,7 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
                 Action = h.Action,
                 FromStatus = h.FromStatus?.ToString(),
                 ToStatus = h.ToStatus.ToString(),
+                PerformedByUserId = h.PerformedByUserId,
                 StaffName = h.StaffName,
                 StaffRole = h.StaffRole,
                 Remarks = h.Remarks,

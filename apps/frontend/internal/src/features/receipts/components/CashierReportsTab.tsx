@@ -7,6 +7,7 @@ import {
   ScrollView,
   ActivityIndicator,
   Platform,
+  useWindowDimensions,
 } from 'react-native';
 import { Icon as Lucide, useTheme } from '@edge/ui';
 import { CashierRcdReportDto, CancelledOrReportDto } from '@edge/api';
@@ -33,6 +34,8 @@ export function CashierReportsTab({
   isLoadingCancelled,
 }: CashierReportsTabProps) {
   const { colors } = useTheme();
+  const { width } = useWindowDimensions();
+  const isMobile = width < 768;
 
   const handlePrint = () => {
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
@@ -198,61 +201,113 @@ export function CashierReportsTab({
               <View style={styles.sectionHeader}>
                 <Text style={[styles.sectionTitle, { color: colors.text }]}>A. Breakdown of Official Receipts Issued</Text>
               </View>
-              <View style={[styles.table, { backgroundColor: colors.cardBg, borderColor: colors.border }]}>
-                <View style={[styles.tableHeaderRow, { borderBottomColor: colors.border }]}>
-                  <Text style={[styles.th, { flex: 1.2, color: colors.neutral[600] }]}>OR NUMBER</Text>
-                  <Text style={[styles.th, { flex: 2, color: colors.neutral[600] }]}>PAYOR</Text>
-                  <Text style={[styles.th, { flex: 1, color: colors.neutral[600] }]}>METHOD</Text>
-                  <Text style={[styles.th, { flex: 1.2, textAlign: 'right', color: colors.neutral[600] }]}>AMOUNT</Text>
-                </View>
-                {rcdReport.collections.length === 0 ? (
-                  <View style={styles.emptyTableRow}>
+              {isMobile ? (
+                rcdReport.collections.length === 0 ? (
+                  <View style={[styles.table, styles.emptyTableRow, { backgroundColor: colors.cardBg, borderColor: colors.border }]}>
                     <Text style={[styles.emptyTableText, { color: colors.neutral[400] }]}>No collections issued during this period.</Text>
                   </View>
                 ) : (
-                  rcdReport.collections.map((c) => (
-                    <View key={c.id} style={[styles.tableRow, { borderBottomColor: colors.neutral[100] }]}>
-                      <Text style={[styles.td, { flex: 1.2, fontWeight: '700', fontFamily: 'monospace', color: colors.text }]}>
-                        {c.officialReceiptNumber}
-                      </Text>
-                      <Text style={[styles.td, { flex: 2, color: colors.text }]}>{c.payorName}</Text>
-                      <Text style={[styles.td, { flex: 1, color: colors.text }]}>{c.paymentMethod}</Text>
-                      <Text style={[styles.td, { flex: 1.2, textAlign: 'right', fontWeight: '700', color: colors.text }]}>
-                        ₱{(c.amount ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                      </Text>
+                  <View style={{ gap: 8 }}>
+                    {rcdReport.collections.map((c) => (
+                      <View key={c.id} style={[styles.mobileReportCard, { backgroundColor: colors.cardBg, borderColor: colors.border }]}>
+                        <View style={styles.mobileReportRow}>
+                          <Text style={[styles.td, { fontWeight: '700', fontFamily: 'monospace', color: colors.text }]}>
+                            {c.officialReceiptNumber}
+                          </Text>
+                          <Text style={[styles.td, { fontWeight: '700', color: colors.text }]}>
+                            ₱{(c.amount ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          </Text>
+                        </View>
+                        <View style={styles.mobileReportRow}>
+                          <Text style={[styles.td, { color: colors.text, flex: 1 }]}>{c.payorName}</Text>
+                          <Text style={[styles.sumCardMeta, { color: colors.textMuted }]}>{c.paymentMethod}</Text>
+                        </View>
+                      </View>
+                    ))}
+                  </View>
+                )
+              ) : (
+                <View style={[styles.table, { backgroundColor: colors.cardBg, borderColor: colors.border }]}>
+                  <View style={[styles.tableHeaderRow, { borderBottomColor: colors.border }]}>
+                    <Text style={[styles.th, { flex: 1.2, color: colors.neutral[600] }]}>OR NUMBER</Text>
+                    <Text style={[styles.th, { flex: 2, color: colors.neutral[600] }]}>PAYOR</Text>
+                    <Text style={[styles.th, { flex: 1, color: colors.neutral[600] }]}>METHOD</Text>
+                    <Text style={[styles.th, { flex: 1.2, textAlign: 'right', color: colors.neutral[600] }]}>AMOUNT</Text>
+                  </View>
+                  {rcdReport.collections.length === 0 ? (
+                    <View style={styles.emptyTableRow}>
+                      <Text style={[styles.emptyTableText, { color: colors.neutral[400] }]}>No collections issued during this period.</Text>
                     </View>
-                  ))
-                )}
-              </View>
+                  ) : (
+                    rcdReport.collections.map((c) => (
+                      <View key={c.id} style={[styles.tableRow, { borderBottomColor: colors.neutral[100] }]}>
+                        <Text style={[styles.td, { flex: 1.2, fontWeight: '700', fontFamily: 'monospace', color: colors.text }]}>
+                          {c.officialReceiptNumber}
+                        </Text>
+                        <Text style={[styles.td, { flex: 2, color: colors.text }]}>{c.payorName}</Text>
+                        <Text style={[styles.td, { flex: 1, color: colors.text }]}>{c.paymentMethod}</Text>
+                        <Text style={[styles.td, { flex: 1.2, textAlign: 'right', fontWeight: '700', color: colors.text }]}>
+                          ₱{(c.amount ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        </Text>
+                      </View>
+                    ))
+                  )}
+                </View>
+              )}
 
               {/* Deposits Details Table */}
               <View style={[styles.sectionHeader, { marginTop: 16 }]}>
                 <Text style={[styles.sectionTitle, { color: colors.text }]}>B. Bank Remittances & Deposit Slips</Text>
               </View>
-              <View style={[styles.table, { backgroundColor: colors.cardBg, borderColor: colors.border }]}>
-                <View style={[styles.tableHeaderRow, { borderBottomColor: colors.border }]}>
-                  <Text style={[styles.th, { flex: 1.5, color: colors.neutral[600] }]}>DEPOSIT SLIP #</Text>
-                  <Text style={[styles.th, { flex: 2, color: colors.neutral[600] }]}>DEPOSITARY BANK</Text>
-                  <Text style={[styles.th, { flex: 1.2, color: colors.neutral[600] }]}>DATE</Text>
-                  <Text style={[styles.th, { flex: 1.2, textAlign: 'right', color: colors.neutral[600] }]}>AMOUNT</Text>
-                </View>
-                {rcdReport.deposits.length === 0 ? (
-                  <View style={styles.emptyTableRow}>
+              {isMobile ? (
+                rcdReport.deposits.length === 0 ? (
+                  <View style={[styles.table, styles.emptyTableRow, { backgroundColor: colors.cardBg, borderColor: colors.border }]}>
                     <Text style={[styles.emptyTableText, { color: colors.neutral[400] }]}>No bank deposit slips recorded during this period.</Text>
                   </View>
                 ) : (
-                  rcdReport.deposits.map((d) => (
-                    <View key={d.id} style={[styles.tableRow, { borderBottomColor: colors.neutral[100] }]}>
-                      <Text style={[styles.td, { flex: 1.5, fontWeight: '700', color: colors.text }]}>{d.depositSlipNumber}</Text>
-                      <Text style={[styles.td, { flex: 2, color: colors.text }]}>{d.bankName} (Acct #{d.accountNumber})</Text>
-                      <Text style={[styles.td, { flex: 1.2, color: colors.text }]}>{new Date(d.depositDate).toLocaleDateString()}</Text>
-                      <Text style={[styles.td, { flex: 1.2, textAlign: 'right', fontWeight: '700', color: colors.semantic.success }]}>
-                        ₱{(d.totalAmount ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                      </Text>
+                  <View style={{ gap: 8 }}>
+                    {rcdReport.deposits.map((d) => (
+                      <View key={d.id} style={[styles.mobileReportCard, { backgroundColor: colors.cardBg, borderColor: colors.border }]}>
+                        <View style={styles.mobileReportRow}>
+                          <Text style={[styles.td, { fontWeight: '700', color: colors.text }]}>{d.depositSlipNumber}</Text>
+                          <Text style={[styles.td, { fontWeight: '700', color: colors.semantic.success }]}>
+                            ₱{(d.totalAmount ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          </Text>
+                        </View>
+                        <Text style={[styles.td, { color: colors.text }]}>{d.bankName} (Acct #{d.accountNumber})</Text>
+                        <Text style={[styles.sumCardMeta, { color: colors.textMuted }]}>
+                          Date: {new Date(d.depositDate).toLocaleDateString()}
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
+                )
+              ) : (
+                <View style={[styles.table, { backgroundColor: colors.cardBg, borderColor: colors.border }]}>
+                  <View style={[styles.tableHeaderRow, { borderBottomColor: colors.border }]}>
+                    <Text style={[styles.th, { flex: 1.5, color: colors.neutral[600] }]}>DEPOSIT SLIP #</Text>
+                    <Text style={[styles.th, { flex: 2, color: colors.neutral[600] }]}>DEPOSITARY BANK</Text>
+                    <Text style={[styles.th, { flex: 1.2, color: colors.neutral[600] }]}>DATE</Text>
+                    <Text style={[styles.th, { flex: 1.2, textAlign: 'right', color: colors.neutral[600] }]}>AMOUNT</Text>
+                  </View>
+                  {rcdReport.deposits.length === 0 ? (
+                    <View style={styles.emptyTableRow}>
+                      <Text style={[styles.emptyTableText, { color: colors.neutral[400] }]}>No bank deposit slips recorded during this period.</Text>
                     </View>
-                  ))
-                )}
-              </View>
+                  ) : (
+                    rcdReport.deposits.map((d) => (
+                      <View key={d.id} style={[styles.tableRow, { borderBottomColor: colors.neutral[100] }]}>
+                        <Text style={[styles.td, { flex: 1.5, fontWeight: '700', color: colors.text }]}>{d.depositSlipNumber}</Text>
+                        <Text style={[styles.td, { flex: 2, color: colors.text }]}>{d.bankName} (Acct #{d.accountNumber})</Text>
+                        <Text style={[styles.td, { flex: 1.2, color: colors.text }]}>{new Date(d.depositDate).toLocaleDateString()}</Text>
+                        <Text style={[styles.td, { flex: 1.2, textAlign: 'right', fontWeight: '700', color: colors.semantic.success }]}>
+                          ₱{(d.totalAmount ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        </Text>
+                      </View>
+                    ))
+                  )}
+                </View>
+              )}
             </ScrollView>
           ) : null}
         </>
@@ -295,38 +350,70 @@ export function CashierReportsTab({
                 </View>
               </View>
 
-              <View style={[styles.table, { backgroundColor: colors.cardBg, borderColor: colors.border }]}>
-                <View style={[styles.tableHeaderRow, { borderBottomColor: colors.border }]}>
-                  <Text style={[styles.th, { flex: 1.2, color: colors.neutral[600] }]}>OR NUMBER</Text>
-                  <Text style={[styles.th, { flex: 1.5, color: colors.neutral[600] }]}>PAYOR</Text>
-                  <Text style={[styles.th, { flex: 1, textAlign: 'right', color: colors.neutral[600] }]}>AMOUNT</Text>
-                  <Text style={[styles.th, { flex: 1.2, color: colors.neutral[600] }]}>CANCELLED DATE</Text>
-                  <Text style={[styles.th, { flex: 2, color: colors.neutral[600] }]}>CANCELLATION REASON</Text>
-                </View>
-                {cancelledReport.items.length === 0 ? (
-                  <View style={styles.emptyTableRow}>
+              {isMobile ? (
+                cancelledReport.items.length === 0 ? (
+                  <View style={[styles.table, styles.emptyTableRow, { backgroundColor: colors.cardBg, borderColor: colors.border }]}>
                     <Text style={[styles.emptyTableText, { color: colors.neutral[400] }]}>No official receipts cancelled during this period.</Text>
                   </View>
                 ) : (
-                  cancelledReport.items.map((i) => (
-                    <View key={i.id} style={[styles.tableRow, { borderBottomColor: colors.neutral[100] }]}>
-                      <Text style={[styles.td, { flex: 1.2, fontWeight: '700', color: colors.semantic.error, fontFamily: 'monospace' }]}>
-                        {i.officialReceiptNumber}
-                      </Text>
-                      <Text style={[styles.td, { flex: 1.5, color: colors.text }]}>{i.payorName}</Text>
-                      <Text style={[styles.td, { flex: 1, textAlign: 'right', color: colors.text }]}>
-                        ₱{(i.amount ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                      </Text>
-                      <Text style={[styles.td, { flex: 1.2, color: colors.text }]}>
-                        {i.cancelledAt ? new Date(i.cancelledAt).toLocaleDateString() : '-'}
-                      </Text>
-                      <Text style={[styles.td, { flex: 2, fontStyle: 'italic', color: colors.neutral[600] }]}>
-                        {i.cancellationReason ?? 'Spoiled Form'}
-                      </Text>
+                  <View style={{ gap: 8 }}>
+                    {cancelledReport.items.map((i) => (
+                      <View key={i.id} style={[styles.mobileReportCard, { backgroundColor: colors.cardBg, borderColor: colors.border }]}>
+                        <View style={styles.mobileReportRow}>
+                          <Text style={[styles.td, { fontWeight: '700', color: colors.semantic.error, fontFamily: 'monospace' }]}>
+                            {i.officialReceiptNumber}
+                          </Text>
+                          <Text style={[styles.td, { fontWeight: '700', color: colors.text }]}>
+                            ₱{(i.amount ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          </Text>
+                        </View>
+                        <View style={styles.mobileReportRow}>
+                          <Text style={[styles.td, { color: colors.text, flex: 1 }]}>{i.payorName}</Text>
+                          <Text style={[styles.sumCardMeta, { color: colors.textMuted }]}>
+                            {i.cancelledAt ? new Date(i.cancelledAt).toLocaleDateString() : '-'}
+                          </Text>
+                        </View>
+                        <Text style={[styles.sumCardMeta, { fontStyle: 'italic', color: colors.neutral[600] }]}>
+                          Reason: {i.cancellationReason ?? 'Spoiled Form'}
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
+                )
+              ) : (
+                <View style={[styles.table, { backgroundColor: colors.cardBg, borderColor: colors.border }]}>
+                  <View style={[styles.tableHeaderRow, { borderBottomColor: colors.border }]}>
+                    <Text style={[styles.th, { flex: 1.2, color: colors.neutral[600] }]}>OR NUMBER</Text>
+                    <Text style={[styles.th, { flex: 1.5, color: colors.neutral[600] }]}>PAYOR</Text>
+                    <Text style={[styles.th, { flex: 1, textAlign: 'right', color: colors.neutral[600] }]}>AMOUNT</Text>
+                    <Text style={[styles.th, { flex: 1.2, color: colors.neutral[600] }]}>CANCELLED DATE</Text>
+                    <Text style={[styles.th, { flex: 2, color: colors.neutral[600] }]}>CANCELLATION REASON</Text>
+                  </View>
+                  {cancelledReport.items.length === 0 ? (
+                    <View style={styles.emptyTableRow}>
+                      <Text style={[styles.emptyTableText, { color: colors.neutral[400] }]}>No official receipts cancelled during this period.</Text>
                     </View>
-                  ))
-                )}
-              </View>
+                  ) : (
+                    cancelledReport.items.map((i) => (
+                      <View key={i.id} style={[styles.tableRow, { borderBottomColor: colors.neutral[100] }]}>
+                        <Text style={[styles.td, { flex: 1.2, fontWeight: '700', color: colors.semantic.error, fontFamily: 'monospace' }]}>
+                          {i.officialReceiptNumber}
+                        </Text>
+                        <Text style={[styles.td, { flex: 1.5, color: colors.text }]}>{i.payorName}</Text>
+                        <Text style={[styles.td, { flex: 1, textAlign: 'right', color: colors.text }]}>
+                          ₱{(i.amount ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        </Text>
+                        <Text style={[styles.td, { flex: 1.2, color: colors.text }]}>
+                          {i.cancelledAt ? new Date(i.cancelledAt).toLocaleDateString() : '-'}
+                        </Text>
+                        <Text style={[styles.td, { flex: 2, fontStyle: 'italic', color: colors.neutral[600] }]}>
+                          {i.cancellationReason ?? 'Spoiled Form'}
+                        </Text>
+                      </View>
+                    ))
+                  )}
+                </View>
+              )}
             </ScrollView>
           ) : null}
         </>
@@ -374,6 +461,7 @@ const styles = StyleSheet.create({
   },
   rangeRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 6,
   },
   rangeChip: {
@@ -470,11 +558,13 @@ const styles = StyleSheet.create({
   },
   statsRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 12,
     marginBottom: 16,
   },
   statCard: {
     flex: 1,
+    minWidth: 140,
     borderRadius: 8,
     padding: 14,
     borderWidth: 1,
@@ -520,5 +610,18 @@ const styles = StyleSheet.create({
   },
   emptyTableText: {
     fontSize: 12,
+  },
+  mobileReportCard: {
+    borderRadius: 8,
+    borderWidth: 1,
+    padding: 12,
+    gap: 6,
+  },
+  mobileReportRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 8,
   },
 });

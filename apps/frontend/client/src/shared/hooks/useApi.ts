@@ -1,17 +1,19 @@
 import { useAuth } from "@clerk/expo";
 import { apiClient, useAuthenticatedSWR } from "@edge/api";
 import { SWRConfiguration, SWRResponse } from "swr";
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useRef } from "react";
 
 export function useApi() {
   const { getToken } = useAuth();
+  const getTokenRef = useRef(getToken);
+  getTokenRef.current = getToken;
 
   const getHeaders = useCallback(async (): Promise<Record<string, string>> => {
-    const token = await getToken();
+    const token = await getTokenRef.current();
     return token !== null && token !== undefined && token !== ""
       ? { Authorization: `Bearer ${token}` }
       : {};
-  }, [getToken]);
+  }, []);
 
   const get = useCallback(async <T>(url: string): Promise<T> => {
     const headers = await getHeaders();
@@ -43,15 +45,15 @@ export function useApi() {
     return response.data;
   }, [getHeaders]);
 
-  function useQuery<Data = unknown, Error = unknown>(
+  const useQuery = useCallback(function useQueryImpl<Data = unknown, Error = unknown>(
     key: string | null,
     config?: SWRConfiguration<Data, Error>
   ): SWRResponse<Data, Error> {
-    return useAuthenticatedSWR<Data, Error>(key, getToken, config);
-  }
+    return useAuthenticatedSWR<Data, Error>(key, () => getTokenRef.current(), config);
+  }, []);
 
   return useMemo(
     () => ({ get, post, put, patch, del, useQuery }),
-    [get, post, put, patch, del]
+    [get, post, put, patch, del, useQuery]
   );
 }

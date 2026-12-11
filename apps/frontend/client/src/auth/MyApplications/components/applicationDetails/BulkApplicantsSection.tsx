@@ -200,7 +200,7 @@ export function BulkApplicantsSection({
                           {applicant.name}
                         </Text>
                         <Text style={styles.applicantCardType} numberOfLines={1}>
-                          {applicant.applicationType}
+                          {applicant.combinationLabel || applicant.serviceVariantName || applicant.applicationType}
                         </Text>
                       </View>
                       <Icon
@@ -293,7 +293,7 @@ export function BulkApplicantsSection({
         </View>
 
         {/* Right Column: Full Unified Application Preview Summary */}
-        <View style={styles.bulkRightContent}>
+        <View style={[styles.bulkRightContent, !isDesktop && { width: '100%', flex: undefined }]}>
           {activeApplicant ? (() => {
             const activeDetails = (activeApplicant.details || activeApplicant) as RawApplicantDetails;
             const findSelectedField = (predicate: (l: string, id: string) => boolean) =>
@@ -313,10 +313,15 @@ export function BulkApplicantsSection({
                   serviceId: activeApplicant.serviceId || app.serviceId,
                   serviceVariantId: activeApplicant.serviceVariantId || app.serviceVariantId,
                   serviceVariantName: activeApplicant.serviceVariantName || app.serviceVariantName,
+                  secondaryServiceVariantId: activeApplicant.secondaryServiceVariantId ?? app.secondaryServiceVariantId ?? null,
+                  secondaryServiceVariantName: activeApplicant.secondaryServiceVariantName ?? app.secondaryServiceVariantName ?? null,
+                  includeModification: Boolean(activeApplicant.includeModification ?? app.includeModification),
+                  includeDuplicate: Boolean(activeApplicant.includeDuplicate ?? app.includeDuplicate),
+                  combinationLabel: activeApplicant.combinationLabel ?? app.combinationLabel ?? null,
                   applicantName: extractApplicantFullName(app, activeApplicant.details, activeApplicant),
                   applicantType: resolvedApplicantType,
-                  sex: activeApplicant.sex || activeApplicant.details?.sex || findSelectedField((l) => l === 'sex' || l === 'gender' || l.includes('sex / gender')) || 'Male',
-                  nationality: activeApplicant.nationality || activeApplicant.details?.nationality || findSelectedField((l) => l.includes('nationality') || l.includes('citizenship')) || 'Filipino',
+                  sex: activeApplicant.sex || activeApplicant.details?.sex || findSelectedField((l) => l === 'sex' || l === 'gender' || l.includes('sex / gender')) || '',
+                  nationality: activeApplicant.nationality || activeApplicant.details?.nationality || findSelectedField((l) => l.includes('nationality') || l.includes('citizenship')) || '',
                   streetAddress: activeApplicant.streetAddress || activeApplicant.details?.streetAddress || activeApplicant.details?.address || findSelectedField((l) => (l.includes('street') || l === 'address') && !l.includes('email') && !l.includes('station') && !l.includes('seller')) || 'N/A',
                   barangay: activeApplicant.barangay || activeApplicant.details?.barangay || findSelectedField((l) => l.includes('barangay')) || '',
                   cityMunicipality: activeApplicant.cityMunicipality || activeApplicant.details?.cityMunicipality || findSelectedField((l) => l.includes('city') || l.includes('municipality')) || 'N/A',

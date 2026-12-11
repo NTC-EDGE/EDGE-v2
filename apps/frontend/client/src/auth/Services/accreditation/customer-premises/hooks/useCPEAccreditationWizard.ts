@@ -8,6 +8,10 @@ import { NTCOffice } from "../data/mockRegionData";
 import { ApplicantData } from "../types/cpeTypes";
 import { extractUserProfile } from "../../../../../shared/utils/userProfileHelper";
 import { uploadRequirementsAfterSubmit } from "../../../shared/helpers/requirementUploadHelper";
+import {
+  filterVisibleTenantsForService,
+  parseClientServiceVisibility,
+} from "../../../shared/helpers/serviceVisibilityHelper";
 import { getRequirementsList } from "../components/wizard/CPEStep6DocumentUpload";
 
 interface UseCPEAccreditationWizardProps {
@@ -143,8 +147,34 @@ export function useCPEAccreditationWizard({
     };
   }, [clerkUser]);
 
-  const [tenants, setTenants] = useState<Array<{ id: string; name: string }>>([]);
+  const [rawTenants, setRawTenants] = useState<Array<{ id: string; name: string }>>([]);
   const [loadingTenants, setLoadingTenants] = useState(false);
+
+  const { data: clientVisibilityRaw } = api.useQuery<unknown>("/api/v2/services/client-visibility");
+  const clientVisibility = React.useMemo(
+    () => parseClientServiceVisibility(clientVisibilityRaw),
+    [clientVisibilityRaw]
+  );
+
+  const tenants = React.useMemo(
+    () => filterVisibleTenantsForService(rawTenants, serviceId, clientVisibility),
+    [rawTenants, serviceId, clientVisibility]
+  );
+
+  React.useEffect(() => {
+    if (rawTenants.length === 0) return;
+    if (tenants.length > 0) {
+      const isCurrentVisible = tenants.some((t) => t.id === selectedRegionId);
+      if (!selectedRegionId || !isCurrentVisible) {
+        const firstTenant = tenants[0];
+        if (firstTenant !== undefined) {
+          setSelectedRegionId(firstTenant.id);
+        }
+      }
+    } else if (selectedRegionId) {
+      setSelectedRegionId("");
+    }
+  }, [rawTenants.length, tenants, selectedRegionId]);
 
   interface ApiResponseEnvelope<T> {
     succeeded?: boolean;
@@ -168,19 +198,11 @@ export function useCPEAccreditationWizard({
           list = res.items;
         }
         const activeList = list.filter((t) => t.isActive !== false);
-        setTenants(activeList);
-        if (activeList.length > 0) {
-          const isCurrentActive = activeList.some((t) => t.id === selectedRegionId);
-          if (!selectedRegionId || !isCurrentActive) {
-            setSelectedRegionId(activeList[0].id);
-          }
-        } else if (selectedRegionId) {
-          setSelectedRegionId("");
-        }
+        setRawTenants(activeList);
         hasFetchedCPETenantsRef.current = true;
       } catch (err) {
         console.error("Failed to fetch tenants from API:", err);
-        setTenants([]);
+        setRawTenants([]);
       } finally {
         setLoadingTenants(false);
       }

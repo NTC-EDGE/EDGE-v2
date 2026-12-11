@@ -719,10 +719,18 @@ export function useBuilderFieldActions(params: {
       }
       setSelectedFieldId(result.newFieldId);
       setIsDirty(true);
+      const absorbedCount = result.absorbedBranchCount ?? 0;
+      const absorbedSecs = result.absorbedSectionCount ?? 0;
+      const branchSuffix =
+        absorbedCount > 0
+          ? ` and brought ${absorbedCount} conditional branch ${absorbedCount === 1 ? "field" : "fields"}${
+              absorbedSecs > 0 ? ` (${absorbedSecs} ${absorbedSecs === 1 ? "section" : "sections"})` : ""
+            } inside the Repeater.`
+          : result.mintedFreshId
+          ? " with a fresh Field ID to protect historical submissions."
+          : ".";
       setToast({
-        message: result.mintedFreshId
-          ? `Converted field to "${targetType}" with a fresh Field ID to protect historical submissions.`
-          : `Converted field type to "${targetType}".`,
+        message: `Converted field to "${targetType}"${branchSuffix}`,
         type: "success",
       });
     },

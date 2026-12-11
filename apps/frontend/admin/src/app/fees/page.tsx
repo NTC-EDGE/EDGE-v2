@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useMemo, Suspense } from "react";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
-import { CircleDollarSign, Plus, Search, Coins, Tag, Blocks, Scale, Loader2, X } from "lucide-react";
+import { CircleDollarSign, Plus, Search, Coins, Tag, Blocks, Scale, Landmark, Loader2, X } from "lucide-react";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { formatApplicationType } from "@/components/fees/ServiceVariantFeesTable";
 import { useFeesService } from "@/services/feesService";
@@ -18,9 +18,15 @@ import {
   ServiceVariantElementFeeGroup,
   Element,
   FeeCalculationMode,
+  UacsAccountDto,
+  CreateUacsAccountPayload,
+  RemapUacsAccountPayload,
 } from "@edge/api";
 import { Button } from "@/components/ui/button";
 import { FeesTable } from "@/components/fees/FeesTable";
+import { UacsAccountsTable } from "@/components/fees/UacsAccountsTable";
+import { UacsAccountFormDialog } from "@/components/fees/UacsAccountFormDialog";
+import { RemapUacsAccountDialog } from "@/components/fees/RemapUacsAccountDialog";
 import { ServiceFeesTable } from "@/components/fees/ServiceFeesTable";
 import { ServiceVariantFeesTable } from "@/components/fees/ServiceVariantFeesTable";
 import { ServiceVariantElementFeesTable } from "@/components/fees/ServiceVariantElementFeesTable";
@@ -31,10 +37,12 @@ import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
 import { isForbiddenError, PageForbiddenState } from "@/components/PageForbiddenState";
 import { showToast } from "@/components/ui/toast-notification";
 
-type TabType = "fees" | "service-fees" | "service-variant-fees" | "service-variant-element-fees";
+type FeeRecordTabType = "fees" | "service-fees" | "service-variant-fees" | "service-variant-element-fees";
+type TabType = FeeRecordTabType | "uacs-accounts";
 
 const VALID_FEE_TABS: readonly TabType[] = [
   "fees",
+  "uacs-accounts",
   "service-fees",
   "service-variant-fees",
   "service-variant-element-fees",
@@ -63,10 +71,11 @@ const APPLICATION_TYPE_OPTIONS: { value: string; label: string }[] = [
 interface ConfirmConfig {
   title: string;
   description: string;
-  actionType: "create" | "edit" | "delete" | "toggle-status";
+  actionType: "create" | "edit" | "delete" | "toggle-status" | "delete-uacs" | "toggle-uacs-status";
   payload: {
     tab?: TabType;
-    item: Fee | ServiceFee | ServiceVariantFee | ServiceVariantElementFee;
+    item?: Fee | ServiceFee | ServiceVariantFee | ServiceVariantElementFee;
+    uacsAccount?: UacsAccountDto;
     newStatus?: boolean;
   };
 }
@@ -85,6 +94,7 @@ function FeesNotesContent() {
 
   const {
     useFees, createFee, updateFee, deleteFee, toggleFeeStatus,
+    useUacsAccounts, createUacsAccount, updateUacsAccount, remapUacsAccount, toggleUacsAccountStatus, deleteUacsAccount,
     useServiceFees, createServiceFee, updateServiceFee, deleteServiceFee,
     useServiceVariantFees, createServiceVariantFee, updateServiceVariantFee, deleteServiceVariantFee,
     useServiceVariantElementFees, createServiceVariantElementFee, updateServiceVariantElementFee, deleteServiceVariantElementFee,
@@ -170,6 +180,9 @@ function FeesNotesContent() {
     applicationTypeFilter !== "";
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [isEditOpen, setIsEditOpen] = useState(false);
+  const [isUacsFormOpen, setIsUacsFormOpen] = useState(false);
+  const [editingUacsAccount, setEditingUacsAccount] = useState<UacsAccountDto | null>(null);
+  const [remapUacsTarget, setRemapUacsTarget] = useState<UacsAccountDto | null>(null);
 
   const [selectedFee, setSelectedFee] = useState<Fee | null>(null);
   const [selectedServiceFee, setSelectedServiceFee] = useState<ServiceFee | null>(null);
@@ -249,13 +262,34 @@ function FeesNotesContent() {
     activeTab === "service-variant-element-fees" || isCreateOpen || isEditOpen
   );
 
-  const error = errorFees || errorSFees || errorSVFees || errorSVEFees;
+  const {
+    data: uacsAccounts = [],
+    totalCount: uacsTotalCount,
+    isLoading: loadingUacs,
+    error: errorUacs,
+  } = useUacsAccounts(
+    activeTab === "uacs-accounts" ? currentPage : 1,
+    activeTab === "uacs-accounts" ? pageSize : 200,
+    activeTab === "uacs-accounts" ? debouncedSearch : undefined,
+    undefined,
+    activeTab === "uacs-accounts" || activeTab === "fees" || isCreateOpen || isEditOpen || isUacsFormOpen || remapUacsTarget !== null
+  );
+
+  const { data: allUacsAccounts = [] } = useUacsAccounts(
+    1,
+    200,
+    undefined,
+    undefined,
+    isUacsFormOpen || remapUacsTarget !== null || (activeTab === "fees" && (isCreateOpen || isEditOpen))
+  );
+
+  const error = errorFees || errorUacs || errorSFees || errorSVFees || errorSVEFees;
 
   // Paginated backend-driven search for the toolbar Service Filter dropdown
   const {
     data: filterServices = [],
     isLoading: loadingFilterServices,
-  } = useServices(activeTab !== "fees", {
+  } = useServices(activeTab !== "fees" && activeTab !== "uacs-accounts", {
     pageNumber: 1,
     pageSize: 25,
     searchTerm: debouncedServiceSearch.length > 0 ? debouncedServiceSearch : undefined,
@@ -283,6 +317,7 @@ function FeesNotesContent() {
 
   const isActiveTabLoading =
     (activeTab === "fees" && loadingFees) ||
+    (activeTab === "uacs-accounts" && loadingUacs) ||
     (activeTab === "service-fees" && loadingSFees) ||
     (activeTab === "service-variant-fees" && loadingSVFees) ||
     (activeTab === "service-variant-element-fees" && loadingSVEFees);
@@ -345,8 +380,9 @@ function FeesNotesContent() {
     setIsCreateOpen(true);
   };
 
-  const handleCreateSubmit = async (tab: TabType, data: {
+  const handleCreateSubmit = async (tab: FeeRecordTabType, data: {
     code: string; name: string; description: string;
+    uacsAccountId?: string | null;
     serviceId: string; serviceVariantId: string; elementId: string;
     feeId: string; amount: number;
     calculationMode?: FeeCalculationMode;
@@ -363,8 +399,14 @@ function FeesNotesContent() {
   }): Promise<void> => {
     try {
       if (tab === "fees") {
-        await createFee({ code: data.code.toUpperCase(), name: data.name, description: data.description || null });
+        await createFee({
+          code: data.code.toUpperCase(),
+          name: data.name,
+          description: data.description || null,
+          uacsAccountId: data.uacsAccountId ?? null,
+        });
         invalidatePrefix("/api/v2/fees");
+        invalidatePrefix("/api/v2/uacs-accounts");
         invalidatePrefix("/api/v2/service-fees");
         invalidatePrefix("/api/v2/service-variant-fees");
         invalidatePrefix("/api/v2/service-variant-element-fees");
@@ -417,8 +459,9 @@ function FeesNotesContent() {
     }
   };
 
-  const handleEditSubmit = async (tab: TabType, data: {
+  const handleEditSubmit = async (tab: FeeRecordTabType, data: {
     code: string; name: string; description: string;
+    uacsAccountId?: string | null;
     serviceId: string; serviceVariantId: string; elementId: string;
     feeId: string; amount: number;
     calculationMode?: FeeCalculationMode;
@@ -435,8 +478,15 @@ function FeesNotesContent() {
   }): Promise<void> => {
     try {
       if (tab === "fees" && selectedFee !== null) {
-        await updateFee(selectedFee.id, { code: data.code.toUpperCase(), name: data.name, description: data.description || null });
+        await updateFee(selectedFee.id, {
+          code: data.code.toUpperCase(),
+          name: data.name,
+          description: data.description || null,
+          uacsAccountId: data.uacsAccountId ?? null,
+          updateUacsAccount: true,
+        });
         invalidatePrefix("/api/v2/fees");
+        invalidatePrefix("/api/v2/uacs-accounts");
         invalidatePrefix("/api/v2/service-fees");
         invalidatePrefix("/api/v2/service-variant-fees");
         invalidatePrefix("/api/v2/service-variant-element-fees");
@@ -517,17 +567,72 @@ function FeesNotesContent() {
     setConfirmOpen(true);
   };
 
+  const handleUacsFormSubmit = async (
+    payload: CreateUacsAccountPayload,
+    editId: string | null
+  ): Promise<void> => {
+    if (editId !== null) {
+      await updateUacsAccount(editId, payload);
+      showToast.success(`UACS account '${payload.code}' updated.`);
+    } else {
+      await createUacsAccount(payload);
+      showToast.success(`UACS account '${payload.code}' created.`);
+    }
+    invalidatePrefix("/api/v2/uacs-accounts");
+    invalidatePrefix("/api/v2/fees");
+  };
+
+  const handleUacsRemapSubmit = async (
+    sourceId: string,
+    payload: RemapUacsAccountPayload
+  ): Promise<void> => {
+    const result = await remapUacsAccount(sourceId, payload);
+    invalidatePrefix("/api/v2/uacs-accounts");
+    invalidatePrefix("/api/v2/fees");
+    if (payload.targetAccountId === null) {
+      showToast.success("UACS account remapping cleared.");
+    } else {
+      const migratedSuffix =
+        result.migratedFeeCount > 0
+          ? ` (${result.migratedFeeCount} fee${result.migratedFeeCount === 1 ? "" : "s"} migrated)`
+          : "";
+      showToast.success(`UACS account remapped${migratedSuffix}.`);
+    }
+  };
+
+  const handleUacsDeleteRequest = (account: UacsAccountDto) => {
+    setConfirmConfig({
+      title: "Delete UACS Account",
+      description: `Permanently delete UACS account '${account.code} — ${account.title}'? Accounts with linked fees or remappings cannot be deleted.`,
+      actionType: "delete-uacs",
+      payload: { uacsAccount: account },
+    });
+    setConfirmOpen(true);
+  };
+
+  const handleUacsToggleStatusRequest = (account: UacsAccountDto) => {
+    const newStatus = !account.isActive;
+    setConfirmConfig({
+      title: "Confirm Status Change",
+      description: `Change status of UACS account '${account.code}' to ${newStatus ? "ACTIVE" : "INACTIVE"}?`,
+      actionType: "toggle-uacs-status",
+      payload: { uacsAccount: account, newStatus },
+    });
+    setConfirmOpen(true);
+  };
+
   const handleConfirmAction = async () => {
     if (confirmConfig === null) return;
     setIsProcessing(true);
     const { actionType, payload } = confirmConfig;
 
     try {
-      if (actionType === "delete") {
+      if (actionType === "delete" && payload.item !== undefined) {
         const { tab, item } = payload;
         if (tab === "fees") {
           await deleteFee(item.id);
           invalidatePrefix("/api/v2/fees");
+          invalidatePrefix("/api/v2/uacs-accounts");
           invalidatePrefix("/api/v2/service-fees");
           invalidatePrefix("/api/v2/service-variant-fees");
           invalidatePrefix("/api/v2/service-variant-element-fees");
@@ -542,16 +647,31 @@ function FeesNotesContent() {
           invalidatePrefix("/api/v2/service-variant-element-fees");
         }
         showToast.success("Record deleted successfully.");
-      } 
-      else if (actionType === "toggle-status") {
+      } else if (actionType === "toggle-status" && payload.item !== undefined) {
         const { item, newStatus } = payload;
         await toggleFeeStatus(item.id, newStatus ?? true);
         invalidatePrefix("/api/v2/fees");
         const code = "code" in item && typeof item.code === "string" ? item.code : "";
         showToast.success(`Fee '${code}' status is now ${newStatus ? "Active" : "Inactive"}.`);
+      } else if (actionType === "delete-uacs" && payload.uacsAccount !== undefined) {
+        await deleteUacsAccount(payload.uacsAccount.id);
+        invalidatePrefix("/api/v2/uacs-accounts");
+        invalidatePrefix("/api/v2/fees");
+        showToast.success(`UACS account '${payload.uacsAccount.code}' deleted.`);
+      } else if (actionType === "toggle-uacs-status" && payload.uacsAccount !== undefined) {
+        const newStatus = payload.newStatus ?? true;
+        await toggleUacsAccountStatus(payload.uacsAccount.id, newStatus);
+        invalidatePrefix("/api/v2/uacs-accounts");
+        showToast.success(
+          `UACS account '${payload.uacsAccount.code}' is now ${newStatus ? "Active" : "Inactive"}.`
+        );
       }
-    } catch {
-      showToast.error("An error occurred while executing the transaction.");
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message.trim().length > 0
+          ? err.message
+          : "An error occurred while executing the transaction.";
+      showToast.error(msg);
     } finally {
       setIsProcessing(false);
       setConfirmOpen(false);
@@ -577,6 +697,11 @@ function FeesNotesContent() {
           {canManage && (
             <Button
               onClick={() => {
+                if (activeTab === "uacs-accounts") {
+                  setEditingUacsAccount(null);
+                  setIsUacsFormOpen(true);
+                  return;
+                }
                 setCreateContext({});
                 setIsCreateOpen(true);
               }}
@@ -585,6 +710,7 @@ function FeesNotesContent() {
               <Plus className="w-4 h-4" />
               <span>
                 {activeTab === "fees" && "Add Fee Code"}
+                {activeTab === "uacs-accounts" && "Add UACS Account"}
                 {activeTab === "service-fees" && "Configure Service Charge"}
                 {activeTab === "service-variant-fees" && "Configure Variant Formula"}
                 {activeTab === "service-variant-element-fees" && "Configure Element Formula"}
@@ -607,6 +733,18 @@ function FeesNotesContent() {
           >
             <Coins className="w-3.5 h-3.5" />
             <span>Fee Catalog</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab("uacs-accounts")}
+            className={`px-3 py-2 text-xs font-semibold rounded-xl flex items-center gap-2 transition-all cursor-pointer ${
+              activeTab === "uacs-accounts"
+                ? "bg-indigo-600 text-white shadow-sm"
+                : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800"
+            }`}
+          >
+            <Landmark className="w-3.5 h-3.5" />
+            <span>UACS Accounts</span>
           </button>
 
           <button
@@ -660,7 +798,9 @@ function FeesNotesContent() {
             type="text"
             placeholder={
               activeTab === "fees"
-                ? "Search fee codes, names, and descriptions..."
+                ? "Search fee codes, names, UACS codes, and descriptions..."
+                : activeTab === "uacs-accounts"
+                ? "Search UACS codes, titles, legal basis, and aliases..."
                 : activeTab === "service-fees"
                 ? "Search services, fee codes, and rates..."
                 : "Search services, variants, formulas, elements, and fee codes..."
@@ -683,7 +823,7 @@ function FeesNotesContent() {
         {/* Upper Dropdown Filters */}
         <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5">
           {/* Service Filter (server-side paginated search via GET /api/v2/services) */}
-          {activeTab !== "fees" && (
+          {activeTab !== "fees" && activeTab !== "uacs-accounts" && (
             <div className="w-full sm:w-60">
               <SearchableSelect
                 value={serviceFilter}
@@ -755,6 +895,25 @@ function FeesNotesContent() {
                 onEdit={(f) => { setSelectedFee(f); setIsEditOpen(true); }} 
                 onDelete={(f) => handleDeleteRequest("fees", f)} 
                 onToggleStatus={handleToggleStatusRequest}
+              />
+            )}
+            {activeTab === "uacs-accounts" && (
+              <UacsAccountsTable
+                accounts={uacsAccounts}
+                totalCount={uacsTotalCount}
+                currentPage={currentPage}
+                pageSize={pageSize}
+                onPageChange={setCurrentPage}
+                onPageSizeChange={handlePageSizeChange}
+                loading={loadingUacs}
+                canManage={canManage}
+                onEdit={(acc) => {
+                  setEditingUacsAccount(acc);
+                  setIsUacsFormOpen(true);
+                }}
+                onRemap={(acc) => setRemapUacsTarget(acc)}
+                onToggleStatus={handleUacsToggleStatusRequest}
+                onDelete={handleUacsDeleteRequest}
               />
             )}
             {activeTab === "service-fees" && (
@@ -840,8 +999,9 @@ function FeesNotesContent() {
           setIsCreateOpen(open);
           if (!open) setCreateContext({});
         }} 
-        activeTab={activeTab} 
-        fees={fees} 
+        activeTab={activeTab === "uacs-accounts" ? "fees" : activeTab} 
+        fees={fees}
+        uacsAccounts={allUacsAccounts.length > 0 ? allUacsAccounts : uacsAccounts}
         elements={elements}
         services={dialogServices}
         initialServiceId={createContext.serviceId}
@@ -852,8 +1012,9 @@ function FeesNotesContent() {
       <EditRecordDialog 
         open={isEditOpen} 
         onOpenChange={setIsEditOpen} 
-        activeTab={activeTab} 
-        fees={fees} 
+        activeTab={activeTab === "uacs-accounts" ? "fees" : activeTab} 
+        fees={fees}
+        uacsAccounts={allUacsAccounts.length > 0 ? allUacsAccounts : uacsAccounts}
         elements={elements}
         services={dialogServices}
         selectedFee={selectedFee} 
@@ -864,6 +1025,25 @@ function FeesNotesContent() {
         initialServiceVariantId={manageDialog.entityType !== "service" ? manageDialog.entityId : null}
         initialElementId={manageDialog.secondaryId ?? null}
         onSubmit={handleEditSubmit} 
+      />
+      <UacsAccountFormDialog
+        open={isUacsFormOpen}
+        onOpenChange={(open) => {
+          setIsUacsFormOpen(open);
+          if (!open) setEditingUacsAccount(null);
+        }}
+        account={editingUacsAccount}
+        allAccounts={allUacsAccounts.length > 0 ? allUacsAccounts : uacsAccounts}
+        onSubmit={handleUacsFormSubmit}
+      />
+      <RemapUacsAccountDialog
+        open={remapUacsTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setRemapUacsTarget(null);
+        }}
+        sourceAccount={remapUacsTarget}
+        allAccounts={allUacsAccounts.length > 0 ? allUacsAccounts : uacsAccounts}
+        onSubmit={handleUacsRemapSubmit}
       />
       
       <ConfirmActionDialog

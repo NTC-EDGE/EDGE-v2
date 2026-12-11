@@ -47,16 +47,25 @@ export type RepeaterColumnType =
   | 'equipments'
   | 'serials';
 
+export interface RepeaterColumnCondition {
+  columnKey: string;
+  operator: 'equals' | 'not_equals' | 'contains' | 'is_empty' | 'is_not_empty';
+  value?: string;
+}
+
 export interface RepeaterColumn {
   id: string;
   key: string;
   label: string;
   type: RepeaterColumnType;
   placeholder?: string;
+  defaultValue?: string;
   required?: boolean;
   options?: FieldOption[];
   accessPolicy?: FieldAccessPolicy;
   sourceFieldId?: string;
+  condition?: RepeaterColumnCondition;
+  branchSectionTitle?: string;
 }
 
 export type ConditionCombinator = 'AND' | 'OR';
@@ -102,6 +111,7 @@ export interface FieldVariantOverride {
   type?: FieldType;
   required?: boolean;
   placeholder?: string;
+  defaultValue?: string;
   helpText?: string;
   options?: FieldOption[];
   accessPolicy?: FieldAccessPolicy;
@@ -123,6 +133,7 @@ export interface FormField {
   type: FieldType;
   label: string;
   placeholder?: string;
+  defaultValue?: string;
   helpText?: string;
   required: boolean;
   options?: FieldOption[];

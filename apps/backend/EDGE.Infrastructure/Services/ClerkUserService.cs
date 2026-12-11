@@ -151,8 +151,8 @@ public class ClerkUserService : IClerkUserService
     /// </summary>
     public static string GenerateSafeFallbackUsername(string? firstName, string? lastName, string? email)
     {
-        var cleanFirst = new string((firstName ?? "").Where(char.IsAsciiLetterOrDigit).ToArray()).ToLowerInvariant();
-        var cleanLast = new string((lastName ?? "").Where(char.IsAsciiLetterOrDigit).ToArray()).ToLowerInvariant();
+        var cleanFirst = EDGE.Application.Common.Helpers.TextNormalizationHelper.FoldToAsciiAlphanumeric(firstName);
+        var cleanLast = EDGE.Application.Common.Helpers.TextNormalizationHelper.FoldToAsciiAlphanumeric(lastName);
 
         string baseName;
         if (!string.IsNullOrWhiteSpace(cleanFirst) && !string.IsNullOrWhiteSpace(cleanLast))
@@ -170,7 +170,7 @@ public class ClerkUserService : IClerkUserService
         else if (!string.IsNullOrWhiteSpace(email))
         {
             var emailPrefix = email.Split('@')[0];
-            baseName = new string(emailPrefix.Where(char.IsAsciiLetterOrDigit).ToArray()).ToLowerInvariant();
+            baseName = EDGE.Application.Common.Helpers.TextNormalizationHelper.FoldToAsciiAlphanumeric(emailPrefix);
         }
         else
         {

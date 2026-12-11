@@ -262,7 +262,7 @@ export function ApplicantRecordTab({
       activeApplicant.nationality ||
       (isPrimary ? app.basicInfo?.nationality : '') ||
       findFv((l) => l.includes('nationality') || l.includes('citizenship')) ||
-      'Filipino';
+      '';
 
     const compSource =
       activeApplicant.companyDetails ??
@@ -416,17 +416,27 @@ export function ApplicantRecordTab({
         setIsDownloadingFormPdf(false);
         return;
       }
+
+      if (Platform.OS === 'web') {
+        const errDetail =
+          typeof err === 'string' && err.trim().length > 0
+            ? err
+            : `Unable to download ${formCode}. Please retry.`;
+        toast.error(errDetail);
+        setIsDownloadingFormPdf(false);
+        return;
+      }
     } catch {
-      // Fallback to direct download URL
+      if (Platform.OS === 'web') {
+        toast.error(`Unable to download ${formCode}. Please retry.`);
+        setIsDownloadingFormPdf(false);
+        return;
+      }
     }
 
     setIsDownloadingFormPdf(false);
     const url = applicationService.getApplicationFormDownloadUrl(app.id, effectiveApplicantIdForApi);
-    if (Platform.OS === 'web' && typeof window !== 'undefined') {
-      window.open(url, '_blank');
-    } else {
-      void Linking.openURL(url);
-    }
+    void Linking.openURL(url);
   }, [isDownloadingFormPdf, activeCanonicalForm, app.referenceNumber, app.applicationNumber, app.id, effectiveApplicantIdForApi]);
 
   return (
@@ -439,19 +449,21 @@ export function ApplicantRecordTab({
 
       {/* Applicant nav bar */}
       {localApplicants.length > 1 && (
-        <View style={[styles.applicantSelectorBar, { backgroundColor: isDark ? colors.neutral[900] : colors.brand[50], borderColor: isDark ? colors.neutral[700] : colors.brand[200], marginTop: SPACING[8], marginBottom: SPACING[4], zIndex: 10 }]}>
+        <View style={[styles.applicantSelectorBar, { flexWrap: 'wrap', gap: 6, backgroundColor: isDark ? colors.neutral[900] : colors.brand[50], borderColor: isDark ? colors.neutral[700] : colors.brand[200], marginTop: SPACING[8], marginBottom: SPACING[4], zIndex: 10 }]}>
           {localApplicants.length > 1 && (
             <Pressable disabled={activeIdx === 0} onPress={() => onSelectApplicantIndex?.(Math.max(0, activeIdx - 1))} style={[styles.selectorNavBtn, activeIdx === 0 && { opacity: 0.3 }]}>
               <Lucide name="chevron-left" size={14} color={isDark ? colors.brand[400] : colors.brand[800]} />
               <Text style={[styles.selectorNavBtnText, { color: isDark ? colors.brand[400] : colors.brand[800] }]}>Previous</Text>
             </Pressable>
           )}
-          <View style={styles.selectorCenter}>
+          <View style={[styles.selectorCenter, { flex: 1, minWidth: 0, flexWrap: 'wrap' }]}>
             <Lucide name="user" size={14} color={isDark ? colors.brand[400] : colors.brand[800]} />
-            <Text style={[styles.selectorTitleText, { color: isDark ? colors.neutral[300] : colors.neutral[700] }]}>
-              {localApplicants.length > 1 ? `Applicant Record ${activeIdx + 1} of ${localApplicants.length}:` : 'Applicant Record:'}
+            <Text style={[styles.selectorTitleText, { color: isDark ? colors.neutral[300] : colors.neutral[700] }]} numberOfLines={1}>
+              {localApplicants.length > 1 ? `Applicant ${activeIdx + 1}/${localApplicants.length}:` : 'Applicant:'}
             </Text>
-            <Text style={[styles.selectorNameText, { color: isDark ? colors.brand[300] : colors.brand[900] }]}>{activeApplicant?.name}</Text>
+            <Text style={[styles.selectorNameText, { color: isDark ? colors.brand[300] : colors.brand[900], flexShrink: 1 }]} numberOfLines={1}>
+              {activeApplicant?.name}
+            </Text>
           </View>
           {localApplicants.length > 1 && (
             <Pressable disabled={activeIdx >= localApplicants.length - 1} onPress={() => onSelectApplicantIndex?.(Math.min(localApplicants.length - 1, activeIdx + 1))} style={[styles.selectorNavBtn, activeIdx >= localApplicants.length - 1 && { opacity: 0.3 }]}>
@@ -540,7 +552,7 @@ export function ApplicantRecordTab({
         </View>
 
         {/* 2. Form submissions */}
-        {(hasFormValues || Boolean(activeApplicant?.eSignature) || isLoadingForm || Boolean(activeCanonicalForm)) && (
+        {(hasFormValues || Boolean(activeApplicant?.eSignature) || isLoadingForm || (cleanFormSections.length > 0)) && (
           <>
             <SectionHeader
               title="2. COMPLETED SERVICE FORM SUBMISSIONS & TECHNICAL SPECIFICATIONS"
@@ -582,6 +594,10 @@ export function ApplicantRecordTab({
                   formFieldValues={flatFormValues}
                   selectedVariantName={effectiveVariantName}
                   selectedVariantId={effectiveVariantId}
+                  secondaryVariantId={activeApplicant?.secondaryServiceVariantId ?? app.secondaryServiceVariantId ?? null}
+                  secondaryVariantName={activeApplicant?.secondaryServiceVariantName ?? app.secondaryServiceVariantName ?? null}
+                  includeModification={Boolean(activeApplicant?.includeModification ?? app.includeModification)}
+                  includeDuplicate={Boolean(activeApplicant?.includeDuplicate ?? app.includeDuplicate)}
                   applicationType={effectiveAppType}
                   elements={effectiveElements}
                   activeApplicant={activeApplicant ? {
@@ -674,6 +690,20 @@ export function ApplicantRecordTab({
         submissionId={cleanFormData?.submissionId}
         formSections={cleanFormData?.sections}
         flatFormValues={flatFormValues}
+        serviceTitle={app.serviceName || app.permitTitle}
+        serviceCode={canonicalForm.code}
+        selectedVariantName={effectiveVariantName}
+        selectedVariantId={effectiveVariantId}
+        secondaryVariantId={activeApplicant?.secondaryServiceVariantId ?? app.secondaryServiceVariantId ?? null}
+        secondaryVariantName={activeApplicant?.secondaryServiceVariantName ?? app.secondaryServiceVariantName ?? null}
+        includeModification={Boolean(activeApplicant?.includeModification ?? app.includeModification)}
+        includeDuplicate={Boolean(activeApplicant?.includeDuplicate ?? app.includeDuplicate)}
+        applicationType={effectiveAppType}
+        applicantType={
+          (activeApplicant?.applicantType || app.applicantType || '').toLowerCase() === 'company'
+            ? 'company'
+            : 'individual'
+        }
         onSuccess={async () => {
           await mutateApplications(app.id);
           updateApplication(app.id, {});

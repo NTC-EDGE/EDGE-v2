@@ -9,6 +9,7 @@ interface EmployeeCardProps {
   employee: Employee;
   onView: (employee: Employee) => void;
   onEdit: (employee: Employee) => void;
+  onReassignFieldOffice?: (employee: Employee) => void;
   onChangeEmail?: (employee: Employee) => void;
   onDelete: (employee: Employee) => void;
 }
@@ -17,6 +18,7 @@ export function EmployeeCard({
   employee,
   onView,
   onEdit,
+  onReassignFieldOffice,
   onChangeEmail,
   onDelete,
 }: EmployeeCardProps) {
@@ -35,12 +37,14 @@ export function EmployeeCard({
 
   const initials = getInitials(employee.firstName, employee.lastName);
 
-  const handleAction = (action: 'view' | 'edit' | 'change-email' | 'delete') => {
+  const handleAction = (action: 'view' | 'edit' | 'reassign-office' | 'change-email' | 'delete') => {
     setShowPopover(false);
     if (action === 'view') {
       onView(employee);
     } else if (action === 'edit') {
       onEdit(employee);
+    } else if (action === 'reassign-office') {
+      onReassignFieldOffice?.(employee);
     } else if (action === 'change-email') {
       onChangeEmail?.(employee);
     } else if (action === 'delete') {
@@ -103,6 +107,13 @@ export function EmployeeCard({
               {employee.email}
             </Text>
           </View>
+
+          <View style={styles.emailRow}>
+            <Lucide name="map-pin" size={13} color={COLORS.brand[600]} style={styles.emailIcon} />
+            <Text style={styles.emailText} numberOfLines={1}>
+              {employee.fieldOffice || employee.location || 'Regional Main Office'}
+            </Text>
+          </View>
         </View>
 
         {/* Right Section: 3-Dotted Vertical Action Button & Popover Menu */}
@@ -128,6 +139,11 @@ export function EmployeeCard({
                   <Pressable style={styles.popoverItem} onPress={() => handleAction('edit')}>
                     <Lucide name="edit-2" size={15} color={COLORS.brand[700]} style={styles.popoverIcon} />
                     <Text style={styles.popoverItemText}>Edit Employee</Text>
+                  </Pressable>
+
+                  <Pressable style={styles.popoverItem} onPress={() => handleAction('reassign-office')}>
+                    <Lucide name="repeat" size={15} color={COLORS.brand[700]} style={styles.popoverIcon} />
+                    <Text style={styles.popoverItemText}>Reassign Office</Text>
                   </Pressable>
 
                   <Pressable style={styles.popoverItem} onPress={() => handleAction('change-email')}>

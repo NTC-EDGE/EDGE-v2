@@ -8,6 +8,7 @@ import {
   ScrollView,
   StyleSheet,
   ActivityIndicator,
+  useWindowDimensions,
 } from "react-native";
 import { useTheme, COLORS, SPACING, RADIUS, TYPOGRAPHY, Icon, toast, DatePickerInput } from "@edge/ui";
 import { applicationService, useGeographicLocations } from "@edge/api";
@@ -39,6 +40,10 @@ export function EditApplicantProfileModal({
   onSuccess,
 }: EditApplicantProfileModalProps) {
   const { colors, isDark } = useTheme();
+  const { width } = useWindowDimensions();
+  const isStacked = width < 560;
+  const rowStyle = isStacked ? modalStyles.fieldRowStacked : modalStyles.fieldRow;
+  const colStyle = isStacked ? modalStyles.fieldColStacked : modalStyles.fieldCol;
 
   const isCompany =
     applicant?.applicantType === "Company" ||
@@ -350,7 +355,7 @@ export function EditApplicantProfileModal({
               { borderBottomColor: isDark ? colors.neutral[800] : colors.neutral[200] },
             ]}
           >
-            <View style={{ flex: 1 }}>
+            <View style={{ flex: 1, minWidth: 0 }}>
               <View style={modalStyles.titleRow}>
                 <Icon name="edit-3" size={18} color="#1D4ED8" />
                 <Text
@@ -399,8 +404,8 @@ export function EditApplicantProfileModal({
             >
               1. Full Legal Name
             </Text>
-            <View style={modalStyles.fieldRow}>
-              <View style={modalStyles.fieldCol}>
+            <View style={rowStyle}>
+              <View style={colStyle}>
                 <Text style={[modalStyles.fieldLabel, { color: isDark ? colors.neutral[300] : colors.neutral[700] }]}>
                   First Name
                 </Text>
@@ -412,7 +417,7 @@ export function EditApplicantProfileModal({
                   placeholderTextColor="#94A3B8"
                 />
               </View>
-              <View style={modalStyles.fieldCol}>
+              <View style={colStyle}>
                 <Text style={[modalStyles.fieldLabel, { color: isDark ? colors.neutral[300] : colors.neutral[700] }]}>
                   Middle Name
                 </Text>
@@ -426,8 +431,8 @@ export function EditApplicantProfileModal({
               </View>
             </View>
 
-            <View style={modalStyles.fieldRow}>
-              <View style={modalStyles.fieldCol}>
+            <View style={rowStyle}>
+              <View style={colStyle}>
                 <Text style={[modalStyles.fieldLabel, { color: isDark ? colors.neutral[300] : colors.neutral[700] }]}>
                   Last Name
                 </Text>
@@ -439,7 +444,7 @@ export function EditApplicantProfileModal({
                   placeholderTextColor="#94A3B8"
                 />
               </View>
-              <View style={modalStyles.fieldCol}>
+              <View style={colStyle}>
                 <Text style={[modalStyles.fieldLabel, { color: isDark ? colors.neutral[300] : colors.neutral[700] }]}>
                   Suffix (e.g. Jr., III)
                 </Text>
@@ -462,8 +467,8 @@ export function EditApplicantProfileModal({
             >
               2. Contact Information
             </Text>
-            <View style={modalStyles.fieldRow}>
-              <View style={modalStyles.fieldCol}>
+            <View style={rowStyle}>
+              <View style={colStyle}>
                 <Text style={[modalStyles.fieldLabel, { color: isDark ? colors.neutral[300] : colors.neutral[700] }]}>
                   Email Address
                 </Text>
@@ -477,7 +482,7 @@ export function EditApplicantProfileModal({
                   placeholderTextColor="#94A3B8"
                 />
               </View>
-              <View style={modalStyles.fieldCol}>
+              <View style={colStyle}>
                 <Text style={[modalStyles.fieldLabel, { color: isDark ? colors.neutral[300] : colors.neutral[700] }]}>
                   Mobile / Contact Number
                 </Text>
@@ -513,8 +518,8 @@ export function EditApplicantProfileModal({
                 placeholderTextColor="#94A3B8"
               />
             </View>
-            <View style={[modalStyles.fieldRow, { zIndex: 30 }]}>
-              <View style={[modalStyles.fieldCol, { zIndex: 32 }]}>
+            <View style={[rowStyle, { zIndex: 30 }]}>
+              <View style={[colStyle, { zIndex: 32 }]}>
                 <Text style={[modalStyles.fieldLabel, { color: isDark ? colors.neutral[300] : colors.neutral[700] }]}>
                   Province
                 </Text>
@@ -542,7 +547,7 @@ export function EditApplicantProfileModal({
                   emptyHint="No matching province found"
                 />
               </View>
-              <View style={[modalStyles.fieldCol, { zIndex: 31 }]}>
+              <View style={[colStyle, { zIndex: 31 }]}>
                 <Text style={[modalStyles.fieldLabel, { color: isDark ? colors.neutral[300] : colors.neutral[700] }]}>
                   City / Municipality
                 </Text>
@@ -574,8 +579,8 @@ export function EditApplicantProfileModal({
                 />
               </View>
             </View>
-            <View style={[modalStyles.fieldRow, { zIndex: 20 }]}>
-              <View style={[modalStyles.fieldCol, { zIndex: 22 }]}>
+            <View style={[rowStyle, { zIndex: 20 }]}>
+              <View style={[colStyle, { zIndex: 22 }]}>
                 <Text style={[modalStyles.fieldLabel, { color: isDark ? colors.neutral[300] : colors.neutral[700] }]}>
                   Barangay
                 </Text>
@@ -599,7 +604,7 @@ export function EditApplicantProfileModal({
                   }
                 />
               </View>
-              <View style={modalStyles.fieldCol}>
+              <View style={colStyle}>
                 <Text style={[modalStyles.fieldLabel, { color: isDark ? colors.neutral[300] : colors.neutral[700] }]}>
                   Zip Code
                 </Text>
@@ -623,8 +628,8 @@ export function EditApplicantProfileModal({
             >
               4. Demographics
             </Text>
-            <View style={modalStyles.fieldRow}>
-              <View style={modalStyles.fieldCol}>
+            <View style={rowStyle}>
+              <View style={colStyle}>
                 <Text style={[modalStyles.fieldLabel, { color: isDark ? colors.neutral[300] : colors.neutral[700] }]}>
                   Date of Birth
                 </Text>
@@ -635,7 +640,7 @@ export function EditApplicantProfileModal({
                   maxDate={new Date().toISOString().split("T")[0]}
                 />
               </View>
-              <View style={modalStyles.fieldCol}>
+              <View style={colStyle}>
                 <Text style={[modalStyles.fieldLabel, { color: isDark ? colors.neutral[300] : colors.neutral[700] }]}>
                   Sex / Gender
                 </Text>
@@ -648,8 +653,8 @@ export function EditApplicantProfileModal({
                 />
               </View>
             </View>
-            <View style={modalStyles.fieldRow}>
-              <View style={modalStyles.fieldCol}>
+            <View style={rowStyle}>
+              <View style={colStyle}>
                 <Text style={[modalStyles.fieldLabel, { color: isDark ? colors.neutral[300] : colors.neutral[700] }]}>
                   Civil Status
                 </Text>
@@ -661,7 +666,7 @@ export function EditApplicantProfileModal({
                   placeholderTextColor="#94A3B8"
                 />
               </View>
-              <View style={modalStyles.fieldCol}>
+              <View style={colStyle}>
                 <Text style={[modalStyles.fieldLabel, { color: isDark ? colors.neutral[300] : colors.neutral[700] }]}>
                   Nationality
                 </Text>
@@ -722,8 +727,8 @@ export function EditApplicantProfileModal({
                     placeholderTextColor="#94A3B8"
                   />
                 </View>
-                <View style={modalStyles.fieldRow}>
-                  <View style={modalStyles.fieldCol}>
+                <View style={rowStyle}>
+                  <View style={colStyle}>
                     <Text style={[modalStyles.fieldLabel, { color: isDark ? colors.neutral[300] : colors.neutral[700] }]}>
                       Company Email
                     </Text>
@@ -735,7 +740,7 @@ export function EditApplicantProfileModal({
                       placeholderTextColor="#94A3B8"
                     />
                   </View>
-                  <View style={modalStyles.fieldCol}>
+                  <View style={colStyle}>
                     <Text style={[modalStyles.fieldLabel, { color: isDark ? colors.neutral[300] : colors.neutral[700] }]}>
                       Company Contact
                     </Text>
@@ -832,6 +837,7 @@ const modalStyles = StyleSheet.create({
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontSize: 17,
     fontWeight: "700",
+    flexShrink: 1,
   },
   subtitle: {
     fontFamily: TYPOGRAPHY.fonts.primary,
@@ -877,8 +883,18 @@ const modalStyles = StyleSheet.create({
     gap: 12,
     marginBottom: 12,
   },
+  fieldRowStacked: {
+    flexDirection: "column",
+    gap: 12,
+    marginBottom: 12,
+  },
   fieldCol: {
     flex: 1,
+    minWidth: 0,
+  },
+  fieldColStacked: {
+    width: "100%",
+    minWidth: 0,
   },
   fieldGroup: {
     marginBottom: 12,
@@ -898,12 +914,13 @@ const modalStyles = StyleSheet.create({
   },
   footer: {
     flexDirection: "row",
+    flexWrap: "wrap",
     justifyContent: "flex-end",
     alignItems: "center",
-    paddingHorizontal: 20,
+    paddingHorizontal: 16,
     paddingVertical: 14,
     borderTopWidth: 1,
-    gap: 10,
+    gap: 8,
   },
   btnCancel: {
     paddingHorizontal: 16,

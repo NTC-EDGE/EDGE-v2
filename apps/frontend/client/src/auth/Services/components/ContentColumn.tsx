@@ -166,6 +166,7 @@ export function ContentColumn({ servicesState }: ContentColumnProps) {
             setCurrentGeneralApplicantIndex(0);
           }}
           service={selectedService}
+          selectedRegionId={servicesState.selectedRegionId}
           variantRequirements={servicesState.variantRequirements}
           onSubmitAll={() => {
             servicesState.setTriggerBulkSubmit((prev: number) => prev + 1);

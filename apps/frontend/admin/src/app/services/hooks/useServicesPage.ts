@@ -7,12 +7,16 @@ import { useCatalogService, ServiceCategory } from "@/services/catalogService";
 import { useTenantService } from "@/services/tenantService";
 import { useRequirementsService } from "@/services/requirementsService";
 import { useFeesService, ServiceVariantElement } from "@/services/feesService";
+import {
+  useServiceInformationService,
+  ServiceInformationItem,
+} from "@/services/serviceInformationService";
 import { ToastMessage, getErrorMessage } from "@/components/ui/toast-notification";
 import { Requirement, ServiceVariant, ServiceVariantRequirement, Element, Note } from "@edge/api";
 import { isForbiddenError } from "@/components/PageForbiddenState";
 import { useSWRConfig } from "swr";
 
-export type TabType = "services" | "variants" | "requirements" | "service-requirements" | "service-variant-requirements" | "elements" | "variant-elements" | "notes";
+export type TabType = "services" | "variants" | "requirements" | "service-requirements" | "service-variant-requirements" | "elements" | "variant-elements" | "notes" | "service-information";
 
 export const VALID_SERVICE_TABS: readonly TabType[] = [
   "services",
@@ -23,6 +27,7 @@ export const VALID_SERVICE_TABS: readonly TabType[] = [
   "elements",
   "variant-elements",
   "notes",
+  "service-information",
 ];
 
 const isValidServiceTab = (val: string | null): val is TabType => {
@@ -60,6 +65,13 @@ export function useServicesPage() {
     useServiceVariants: useVariantsForNotes,
   } = useFeesService();
 
+  const {
+    useServiceInformations,
+    createServiceInformation,
+    updateServiceInformation,
+    deleteServiceInformation,
+  } = useServiceInformationService();
+
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [activeTab, setActiveTabState] = useState<TabType>(initialTab);
 
@@ -79,7 +91,7 @@ export function useServicesPage() {
       router.replace(`${pathname}?${params.toString()}`, { scroll: false });
     }
   };
-  
+
   // Search & Pagination states
   const [servicesSearch, setServicesSearch] = useState("");
   const [variantsSearch, setVariantsSearch] = useState("");
@@ -171,6 +183,25 @@ export function useServicesPage() {
   const [editingNote, setEditingNote] = useState<Note | null>(null);
   const [isNoteSubmitting, setIsNoteSubmitting] = useState(false);
   const [deletingNoteId, setDeletingNoteId] = useState<string | null>(null);
+
+  // Service Information state
+  const [serviceInfoPage, setServiceInfoPage] = useState(1);
+  const [serviceInfoSearch, setServiceInfoSearch] = useState("");
+  const [debouncedServiceInfoSearch, setDebouncedServiceInfoSearch] = useState("");
+  const [serviceInfoFilterCategoryId, setServiceInfoFilterCategoryId] = useState("");
+  const [serviceInfoFilterServiceId, setServiceInfoFilterServiceId] = useState("");
+  const [isServiceInfoModalOpen, setIsServiceInfoModalOpen] = useState(false);
+  const [editingServiceInfo, setEditingServiceInfo] = useState<ServiceInformationItem | null>(null);
+  const [viewingServiceInfo, setViewingServiceInfo] = useState<ServiceInformationItem | null>(null);
+  const [isServiceInfoSubmitting, setIsServiceInfoSubmitting] = useState(false);
+  const [deletingServiceInfoId, setDeletingServiceInfoId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedServiceInfoSearch(serviceInfoSearch.trim());
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [serviceInfoSearch]);
 
   // Queries
   const { data: categoriesResponse, error: catErr, mutate: mutCat } = useServiceCategories();
@@ -286,9 +317,31 @@ export function useServicesPage() {
     activeTab === "notes"
   );
 
-  // Services list for notes dialog and variant filter
+  // Services list for notes dialog, variant filter, and service information
   const { data: servicesForNotes = [] } = useServicesForNotes(
-    activeTab === "notes" || activeTab === "variants" || activeTab === "variant-elements" || isNoteModalOpen || isVariantModalOpen
+    activeTab === "notes" ||
+    activeTab === "variants" ||
+    activeTab === "variant-elements" ||
+    activeTab === "service-information" ||
+    isNoteModalOpen ||
+    isVariantModalOpen ||
+    isServiceInfoModalOpen
+  );
+
+  // Service Information paginated data (backend-level search, category & service filters)
+  const {
+    data: serviceInfos = [],
+    totalCount: serviceInfosTotalCount = 0,
+    isLoading: loadingServiceInfos,
+    error: serviceInfoErr,
+    mutate: mutServiceInfos,
+  } = useServiceInformations(
+    serviceInfoPage,
+    pageSize,
+    debouncedServiceInfoSearch,
+    serviceInfoFilterServiceId.trim().length > 0 ? serviceInfoFilterServiceId.trim() : undefined,
+    serviceInfoFilterCategoryId.trim().length > 0 ? serviceInfoFilterCategoryId.trim() : undefined,
+    activeTab === "service-information"
   );
 
   // Variants for notes filter (keyed by filterServiceId)
@@ -317,8 +370,13 @@ export function useServicesPage() {
     setNotesPage(1);
   }, [notesFilterServiceId, notesFilterVariantId, notesSearch]);
 
+  // Reset service information page when filters or search change
+  useEffect(() => {
+    setServiceInfoPage(1);
+  }, [serviceInfoFilterCategoryId, serviceInfoFilterServiceId, debouncedServiceInfoSearch]);
+
   // Forbidden Check
-  const forbidden = isForbiddenError(catErr) || isForbiddenError(svcErr) || isForbiddenError(varErr) || isForbiddenError(reqErr) || isForbiddenError(mapErr) || isForbiddenError(svcReqErr);
+  const forbidden = isForbiddenError(catErr) || isForbiddenError(svcErr) || isForbiddenError(varErr) || isForbiddenError(reqErr) || isForbiddenError(mapErr) || isForbiddenError(svcReqErr) || isForbiddenError(serviceInfoErr);
 
   // Automatic variant pre-selection in Tab 4 and Tab 7 (excluding NA variants)
   const mappingVariants = useMemo(() => {
@@ -470,8 +528,8 @@ export function useServicesPage() {
     setIsServiceSubmitting(true);
     const tenantId = data.tenantId ?? (editingService ? editingService.tenantId : null);
     const payload = editingService ? { ...data, id: editingService.id, tenantId } : { ...data, tenantId };
-    const apiCall = editingService 
-      ? updateService(tenantId, editingService.id, payload) 
+    const apiCall = editingService
+      ? updateService(tenantId, editingService.id, payload)
       : createService(tenantId, payload);
     const [res, err] = await safeAsync(apiCall);
     if (res) {
@@ -647,6 +705,66 @@ export function useServicesPage() {
     setDeletingNoteId(null);
   };
 
+  // Service Information CRUD
+  const handleOpenEditServiceInfo = (item: ServiceInformationItem) => {
+    setEditingServiceInfo(item);
+    setIsServiceInfoModalOpen(true);
+  };
+
+  const handleServiceInfoSubmit = async (data: {
+    serviceId: string;
+    information: string;
+    whoMayAvail: string;
+  }) => {
+    setIsServiceInfoSubmitting(true);
+    const apiCall = editingServiceInfo
+      ? updateServiceInformation(editingServiceInfo.id, {
+        id: editingServiceInfo.id,
+        serviceId: data.serviceId,
+        information: data.information,
+        whoMayAvail: data.whoMayAvail,
+      })
+      : createServiceInformation({
+        serviceId: data.serviceId,
+        information: data.information,
+        whoMayAvail: data.whoMayAvail,
+      });
+    const [res, err] = await safeAsync(apiCall);
+    if (res !== null && res.succeeded) {
+      showToast(
+        `Service information ${editingServiceInfo !== null ? "updated" : "created"} successfully.`
+      );
+      await mutServiceInfos();
+      invalidatePrefix("/api/v2/service-informations");
+      setIsServiceInfoModalOpen(false);
+      setEditingServiceInfo(null);
+    } else {
+      const serverMessage =
+        res !== null && typeof res.message === "string" && res.message.trim().length > 0
+          ? res.message
+          : getErrorMessage(err, "Failed to save service information.");
+      showToast(serverMessage, "error");
+    }
+    setIsServiceInfoSubmitting(false);
+  };
+
+  const handleDeleteServiceInfoConfirm = async () => {
+    if (deletingServiceInfoId === null) return;
+    const [res, err] = await safeAsync(deleteServiceInformation(deletingServiceInfoId));
+    if (res !== null && res.succeeded) {
+      showToast("Service information deleted.");
+      await mutServiceInfos();
+      invalidatePrefix("/api/v2/service-informations");
+    } else {
+      const serverMessage =
+        res !== null && typeof res.message === "string" && res.message.trim().length > 0
+          ? res.message
+          : getErrorMessage(err, "Failed to delete service information.");
+      showToast(serverMessage, "error");
+    }
+    setDeletingServiceInfoId(null);
+  };
+
   // Delete Handlers
   const handleDeleteCategoryConfirm = async () => {
     if (!deletingCategoryId) return;
@@ -760,6 +878,18 @@ export function useServicesPage() {
     variantsFilterServiceId, setVariantsFilterServiceId, variantsTotalCount,
     requirementsTotalCount,
     handleOpenEditNote, handleNoteSubmit, handleDeleteNoteConfirm,
+    // Service Information
+    serviceInfos, serviceInfosTotalCount, loadingServiceInfos,
+    serviceInfoPage, setServiceInfoPage,
+    serviceInfoSearch, setServiceInfoSearch,
+    serviceInfoFilterCategoryId, setServiceInfoFilterCategoryId,
+    serviceInfoFilterServiceId, setServiceInfoFilterServiceId,
+    isServiceInfoModalOpen, setIsServiceInfoModalOpen,
+    editingServiceInfo, setEditingServiceInfo,
+    viewingServiceInfo, setViewingServiceInfo,
+    isServiceInfoSubmitting,
+    deletingServiceInfoId, setDeletingServiceInfoId,
+    handleOpenEditServiceInfo, handleServiceInfoSubmit, handleDeleteServiceInfoConfirm,
     categories, servicesRaw, tenants, allVariants, requirements, flatMappings, serviceRequirements,
     loadingServices, loadingVariants, loadingReqs, loadingAllMapped, loadingServiceReqs,
     forbidden, mappingVariants, services, filteredServices, pagedServices,

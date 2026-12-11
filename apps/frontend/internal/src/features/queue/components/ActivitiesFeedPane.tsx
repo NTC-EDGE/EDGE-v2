@@ -10,6 +10,7 @@ import {
   FlatList,
   Platform,
   ActivityIndicator,
+  useWindowDimensions,
 } from "react-native";
 import {
   COLORS,
@@ -31,6 +32,12 @@ import { ActivityCard } from "./ActivityCard";
 import { useApplicationActivities, applicationService, mutateApplications, useTenantConfig } from "@edge/api";
 import { mapActivityDtoToUI } from "../data/applicationMapper";
 import { isEvaluatorOrSupervisorRole } from "../data/officerResolutionHelpers";
+import { computeOfficerEvaluationState, resolveUserIdentifiers } from "../utils/officerEvaluationHelper";
+import {
+  canSelfTakeEvaluation,
+  isComplaintOrRequestApp,
+  isRoleEndorsementOnlyForEvaluation,
+} from "../utils/evaluationTakePolicy";
 import {
   usePermissions,
   QueueTab,
@@ -103,6 +110,17 @@ interface DateGroup {
   items: ApplicationData[];
 }
 
+function getActivityTimestamp(app: ApplicationData): string {
+  return app.updatedAt || app.lastModifiedAt || app.createdAt;
+}
+
+function getActivityEpochMs(app: ApplicationData): number {
+  const ts = new Date(getActivityTimestamp(app)).getTime();
+  if (!Number.isNaN(ts)) return ts;
+  const fallback = new Date(app.createdAt).getTime();
+  return Number.isNaN(fallback) ? 0 : fallback;
+}
+
 function buildDateGroups(
   apps: ApplicationData[],
   sortOrder: SortOrder,
@@ -116,15 +134,19 @@ function buildDateGroups(
   >();
 
   for (const app of unpinnedApps) {
-    const dateStr = app.createdAt;
+    const dateStr = getActivityTimestamp(app);
     const date = new Date(dateStr);
-    const dateKey = date.toISOString().slice(0, 10);
-    if (!groupMap.has(dateKey)) {
-      groupMap.set(dateKey, { label: app.dateLabel, items: [], ts: date.getTime() });
-    }
-    const group = groupMap.get(dateKey);
-    if (group !== undefined) {
-      group.items.push(app);
+    const validDate = Number.isNaN(date.getTime()) ? new Date(app.createdAt) : date;
+    const dateKey = validDate.toISOString().slice(0, 10);
+    const epoch = validDate.getTime();
+    const existing = groupMap.get(dateKey);
+    if (existing === undefined) {
+      groupMap.set(dateKey, { label: app.dateLabel, items: [app], ts: epoch });
+    } else {
+      existing.items.push(app);
+      if (sortOrder === "newest" ? epoch > existing.ts : epoch < existing.ts) {
+        existing.ts = epoch;
+      }
     }
   }
 
@@ -139,8 +161,8 @@ function buildDateGroups(
       label: "PINNED TO TOP",
       dateKey: "pinned",
       items: [...pinnedItems].sort((a, b) => {
-        const aTime = new Date(a.createdAt).getTime();
-        const bTime = new Date(b.createdAt).getTime();
+        const aTime = getActivityEpochMs(a);
+        const bTime = getActivityEpochMs(b);
         return sortOrder === "newest" ? bTime - aTime : aTime - bTime;
       }),
     });
@@ -151,8 +173,8 @@ function buildDateGroups(
       label,
       dateKey,
       items: [...items].sort((a, b) => {
-        const aTime = new Date(a.createdAt).getTime();
-        const bTime = new Date(b.createdAt).getTime();
+        const aTime = getActivityEpochMs(a);
+        const bTime = getActivityEpochMs(b);
         return sortOrder === "newest" ? bTime - aTime : aTime - bTime;
       }),
     });
@@ -176,13 +198,41 @@ export function ActivitiesFeedPane({
   activeQueueTab = "activity",
   onSelectQueueTab: setActiveQueueTab,
 }: ActivitiesFeedPaneProps) {
-  const { visibleTabs } = usePermissions();
+  const { width } = useWindowDimensions();
+  const isNarrowDate = width < 400;
+  const { visibleTabs, canEvaluate, canApproveAsAccountant, canVerifyCashier, canIssueDocument } = usePermissions();
   const { colors, isDark } = useTheme();
-  const { user } = useAuthContext();
+  const { user, clerkUser } = useAuthContext();
   const { currentRole } = useRole();
   const isAdmin = currentRole === "Admin";
   const officerName = user?.name || user?.email || "Evaluating Officer";
   const { config: tenantConfig } = useTenantConfig(user?.tenantId);
+
+  const currentUserIdentifiers = useMemo(
+    () => resolveUserIdentifiers(user, clerkUser, officerName),
+    [user, clerkUser, officerName]
+  );
+
+  const isEndorsementOnlyRole = useMemo(
+    () =>
+      isRoleEndorsementOnlyForEvaluation({
+        currentRole,
+        userRoles: user?.roles,
+        configuredRoles: tenantConfig.endorsementOnlyEvaluationRoles,
+        isAdmin,
+      }),
+    [currentRole, user?.roles, tenantConfig.endorsementOnlyEvaluationRoles, isAdmin]
+  );
+
+  const workflowCapabilities = useMemo(
+    () => ({
+      canEvaluate,
+      canAccountant: canApproveAsAccountant,
+      canCashier: canVerifyCashier,
+      canIssue: canIssueDocument,
+    }),
+    [canEvaluate, canApproveAsAccountant, canVerifyCashier, canIssueDocument]
+  );
 
   const PAGE_SIZE_STEP = 15;
   const [pageSize, setPageSize] = useState(PAGE_SIZE_STEP);
@@ -213,8 +263,8 @@ export function ActivitiesFeedPane({
 
   const applications = useMemo(() => {
     if (!Array.isArray(rawDtos)) return [];
-    return rawDtos.map((dto) => mapActivityDtoToUI(dto, currentRole));
-  }, [rawDtos, currentRole]);
+    return rawDtos.map((dto) => mapActivityDtoToUI(dto, currentRole, workflowCapabilities));
+  }, [rawDtos, currentRole, workflowCapabilities]);
 
   useEffect(() => {
     setPageSize(PAGE_SIZE_STEP);
@@ -297,11 +347,12 @@ export function ActivitiesFeedPane({
   }, [applications, selectedId, setSelectedId, refetch]);
 
   const evaluateApplication = useCallback(async (id: string) => {
+    const effectiveRole = currentRole || "Evaluating Officer";
     const [res, err] = await applicationService.updateStatus(id, {
       status: "Evaluating",
       action: `Evaluation Started by ${officerName}`,
       staffName: officerName,
-      staffRole: "Evaluating Officer",
+      staffRole: effectiveRole,
       remarks: `Technical evaluation started by ${officerName}.`,
     });
     if (err !== null) {
@@ -314,14 +365,15 @@ export function ActivitiesFeedPane({
     toast.success(`Evaluation started by ${officerName}.`);
     await mutateApplications(id);
     await refetch();
-  }, [officerName, refetch]);
+  }, [officerName, currentRole, refetch]);
 
   const releaseEvaluation = useCallback(async (id: string) => {
+    const effectiveRole = currentRole || "Evaluating Officer";
     const [res, err] = await applicationService.updateStatus(id, {
       status: "Submitted",
       action: `Evaluation Released / Returned to Queue by ${officerName}`,
       staffName: officerName,
-      staffRole: "Evaluating Officer",
+      staffRole: effectiveRole,
       remarks: `Evaluation released back to queue by ${officerName}.`,
     });
     if (err !== null) {
@@ -331,7 +383,7 @@ export function ActivitiesFeedPane({
     toast.success("Evaluation released back to queue.");
     await mutateApplications(id);
     await refetch();
-  }, [officerName, refetch]);
+  }, [officerName, currentRole, refetch]);
 
   const resetStore = useCallback(() => {
     setPageSize(PAGE_SIZE_STEP);
@@ -422,7 +474,10 @@ export function ActivitiesFeedPane({
       }
 
       // Legal & Evaluator role separation for statutory complaints vs commercial applications
-      if (activeQueueTab === "pending") {
+      // Note: Restricted endorsement-only roles (e.g. Regional Director, Chief of EOD, Legal) retain
+      // full read-only visibility across All, Pending, For Release, and Processed tabs; action buttons
+      // are silently hidden via canSelfTakeEvaluation when the officer is not permitted to take action.
+      if (activeQueueTab === "pending" && !isEndorsementOnlyRole) {
         const complaintRouting = tenantConfig.requestAndComplaintRouting ?? "DirectToLegal";
         if (complaintRouting === "DirectToLegal") {
           if (currentRole === "Legal") {
@@ -475,14 +530,16 @@ export function ActivitiesFeedPane({
           (typeof app.soaNumber === "string" && app.soaNumber.toLowerCase().includes(q)) ||
           (typeof app.soaId === "string" && app.soaId.toLowerCase().includes(q));
 
-        // 5. Service Variant & Service Title
+        // 5. Service Variant, Combination Label & Service Title
         const matchesServiceVariant =
+          (typeof app.combinationLabel === "string" && app.combinationLabel.toLowerCase().includes(q)) ||
           (typeof app.serviceVariantName === "string" && app.serviceVariantName.toLowerCase().includes(q)) ||
           (typeof app.permitTitle === "string" && app.permitTitle.toLowerCase().includes(q)) ||
           (typeof app.serviceName === "string" && app.serviceName.toLowerCase().includes(q)) ||
           (Array.isArray(app.services) &&
             app.services.some(
               (s) =>
+                (typeof s.combinationLabel === "string" && s.combinationLabel.toLowerCase().includes(q)) ||
                 (typeof s.serviceVariantName === "string" && s.serviceVariantName.toLowerCase().includes(q)) ||
                 (typeof s.serviceName === "string" && s.serviceName.toLowerCase().includes(q))
             ));
@@ -529,18 +586,18 @@ export function ActivitiesFeedPane({
       if (activeCategories.size > 0 && !activeCategories.has(app.category)) return false;
       if (activeModes.size > 0 && !activeModes.has(app.applicationType)) return false;
       if (dateFrom.length === 10) {
-        const appDate = new Date(app.createdAt);
+        const appDate = new Date(getActivityTimestamp(app));
         if (appDate < new Date(dateFrom)) return false;
       }
       if (dateTo.length === 10) {
         const to = new Date(dateTo);
         to.setHours(23, 59, 59, 999);
-        if (new Date(app.createdAt) > to) return false;
+        if (new Date(getActivityTimestamp(app)) > to) return false;
       }
       return true;
     });
     return buildDateGroups(filtered, sortOrder);
-  }, [applications, activeQueueTab, searchQuery, activeStatuses, activeCategories, activeModes, dateFrom, dateTo, sortOrder, officerName, user, currentRole]);
+  }, [applications, activeQueueTab, searchQuery, activeStatuses, activeCategories, activeModes, dateFrom, dateTo, sortOrder, officerName, user, currentRole, isEndorsementOnlyRole, currentUserIdentifiers, isAdmin, tenantConfig.requestAndComplaintRouting]);
 
   const hasActiveFilters =
     activeStatuses.size > 0 ||
@@ -630,9 +687,9 @@ export function ActivitiesFeedPane({
       {showDatePicker && (
         <View style={[styles.inlinePanel, { backgroundColor: surface, borderBottomColor: border }]}>
           <Text style={[styles.panelSectionTitle, { color: textMuted }]}>DATE RANGE FILTER</Text>
-          <View style={styles.dateRow}>
+          <View style={[styles.dateRow, isNarrowDate && styles.dateRowStacked]}>
             {(["From", "To"] as const).map((label, i) => (
-              <View key={label} style={styles.dateField}>
+              <View key={label} style={isNarrowDate ? styles.dateFieldStacked : styles.dateField}>
                 <DatePickerInput
                   label={label.toUpperCase()}
                   placeholder="YYYY-MM-DD"
@@ -662,6 +719,7 @@ export function ActivitiesFeedPane({
       {/* ── Filter Panel ── */}
       {showFilterPanel && (
         <View style={[styles.inlinePanel, { backgroundColor: surface, borderBottomColor: border }]}>
+          <ScrollView style={styles.filterPanelScroll} showsVerticalScrollIndicator nestedScrollEnabled>
           <View style={styles.filterPanelHeader}>
             <Text style={[styles.panelSectionTitle, { color: textMuted }]}>Status Filters</Text>
             <Pressable onPress={() => setShowFilterPanel(false)}>
@@ -718,6 +776,7 @@ export function ActivitiesFeedPane({
               />
             </View>
           ))}
+          </ScrollView>
         </View>
       )}
 
@@ -740,7 +799,12 @@ export function ActivitiesFeedPane({
       </View>
 
       {/* ── Tab Bar ── */}
-      <View style={[styles.tabBar, { backgroundColor: surface, borderBottomColor: border }]}>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={[styles.tabBarScroll, { backgroundColor: surface, borderBottomColor: border }]}
+        contentContainerStyle={styles.tabBar}
+      >
         {visibleTabDefs.map((tab) => {
           const isActive = activeQueueTab === tab.key;
           return (
@@ -756,7 +820,7 @@ export function ActivitiesFeedPane({
             </Pressable>
           );
         })}
-      </View>
+      </ScrollView>
 
       {/* ── Feed List ── */}
       <ScrollView style={styles.feedScroll} showsVerticalScrollIndicator={false}>
@@ -809,17 +873,26 @@ export function ActivitiesFeedPane({
                 </Pressable>
                 {!isCollapsed &&
                   group.items.map((app) => {
-                    const isComplaintOrRequest =
-                      app.category === "Complaints and Request" ||
-                      (typeof app.permitTitle === "string" &&
-                        (app.permitTitle.includes("1-24") ||
-                          app.permitTitle.includes("1-25") ||
-                          app.permitTitle.toLowerCase().includes("complaint") ||
-                          app.permitTitle.toLowerCase().includes("blocking")));
-                    const canEvaluate =
-                      isEvaluatorOrSupervisorRole(currentRole) ||
-                      (isComplaintOrRequest && currentRole === "Legal") ||
-                      isAdmin;
+                    const isComplaintOrRequest = isComplaintOrRequestApp(app);
+                    const cardEvalState = computeOfficerEvaluationState({
+                      application: app,
+                      identifiers: currentUserIdentifiers,
+                      isAdmin,
+                    });
+                    const canSelfTakeCard = canSelfTakeEvaluation({
+                      isEndorsementOnlyRole,
+                      isEndorsedToMe: cardEvalState.isEndorsedToMe,
+                      isComplaintOrRequest,
+                      currentRole,
+                      userRoles: user?.roles,
+                      requestAndComplaintRouting: tenantConfig.requestAndComplaintRouting,
+                    });
+                    const canEvaluateCard =
+                      canSelfTakeCard &&
+                      (canEvaluate ||
+                        isEvaluatorOrSupervisorRole(currentRole) ||
+                        (isComplaintOrRequest && currentRole === "Legal") ||
+                        isAdmin);
 
                     return (
                       <ActivityCard
@@ -829,7 +902,7 @@ export function ActivitiesFeedPane({
                         onPress={() => setSelectedId?.(app.id)}
                         currentUserName={officerName}
                         isAdmin={isAdmin}
-                        canEvaluate={canEvaluate}
+                        canEvaluate={canEvaluateCard}
                         onMenuAction={(action, id) => {
                           if (action === "evaluate") {
                             void evaluateApplication(id);
@@ -941,6 +1014,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACING[12],
     paddingVertical: SPACING[10],
   },
+  filterPanelScroll: {
+    maxHeight: 280,
+  },
   panelSectionTitle: {
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontSize: TYPOGRAPHY.sizes.overline,
@@ -966,8 +1042,16 @@ const styles = StyleSheet.create({
     gap: SPACING[8],
     marginBottom: SPACING[10],
   },
+  dateRowStacked: {
+    flexDirection: "column",
+    alignItems: "stretch",
+  },
   dateField: {
     flex: 1,
+    gap: 3,
+  },
+  dateFieldStacked: {
+    width: "100%",
     gap: 3,
   },
   dateLabel: {
@@ -1048,15 +1132,20 @@ const styles = StyleSheet.create({
     fontSize: TYPOGRAPHY.sizes.body,
     outlineStyle: "none",
   } as object,
+  tabBarScroll: {
+    flexGrow: 0,
+    flexShrink: 0,
+    borderBottomWidth: 1,
+  },
   tabBar: {
     flexDirection: "row",
-    borderBottomWidth: 1,
     paddingHorizontal: SPACING[12],
   },
   tabItem: {
     paddingHorizontal: SPACING[12],
     paddingVertical: SPACING[8],
     position: "relative",
+    flexShrink: 0,
     ...Platform.select({ web: { cursor: "pointer" } }),
   },
   tabText: {

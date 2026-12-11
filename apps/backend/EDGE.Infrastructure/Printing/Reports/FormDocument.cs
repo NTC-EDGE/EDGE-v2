@@ -68,14 +68,21 @@ public abstract class FormDocument : IDocument
 
             col.Item().PaddingTop(6).AlignCenter().Text(FormTitle()).FontSize(12).Bold();
 
+            var typeParts = new System.Collections.Generic.List<string>();
+            if (App.IsNew) typeParts.Add("New");
+            if (App.IsRenewal) typeParts.Add("Renewal");
+            if (App.IsModification) typeParts.Add("Modification");
+            if (App.IsDuplicate) typeParts.Add("Duplicate Replacement (Affidavit of Loss)");
+            var typeSummary = typeParts.Count > 0 ? string.Join(" + ", typeParts) : App.TypeOfApplication.ToString();
+
             col.Item().PaddingTop(4).Row(row =>
             {
-                row.RelativeItem().Text($"Type of Application: {App.TypeOfApplication}").FontSize(9);
+                row.RelativeItem().Text($"Type of Application: {typeSummary}").FontSize(9);
                 if (App.NoOfYears is not null)
                     row.RelativeItem().AlignRight().Text($"No. of Years: {App.NoOfYears}").FontSize(9);
             });
 
-            if (App.TypeOfApplication == TypeOfApplication.Modification && !string.IsNullOrWhiteSpace(App.ModificationReason))
+            if (App.IsModification && !string.IsNullOrWhiteSpace(App.ModificationReason))
             {
                 col.Item().PaddingTop(2).Text($"Reason for Modification: {App.ModificationReason}").FontSize(8).Italic();
             }

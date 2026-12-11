@@ -56,6 +56,14 @@ public class CreateFieldOfficeCommandHandler : IRequestHandler<CreateFieldOffice
             throw new KeyNotFoundException($"Tenant with ID '{tenantId}' was not found.");
         }
 
+        if (_tenantContextService != null)
+        {
+            await _tenantContextService.EnsureUserActiveMemberAsync(
+                tenantId,
+                "You are only authorized to create field offices for your own regional tenant.",
+                cancellationToken);
+        }
+
         // 2. Resolve Region
         var regionId = request.RegionId.GetValueOrDefault();
         Region? region = null;

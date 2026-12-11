@@ -112,16 +112,16 @@ export const styles = StyleSheet.create({
   gridContainer: {
     flexDirection: "row",
     flexWrap: "wrap",
-    gap: SPACING[16],
+    gap: SPACING[12],
   },
   categoryCard: {
     backgroundColor: COLORS.neutral.white,
     borderColor: "#E2E8F0",
     borderWidth: 1,
     borderRadius: 16,
-    padding: SPACING[20],
+    padding: SPACING[16],
     width: "47%",
-    minWidth: 140,
+    minWidth: 128,
     flexGrow: 1,
     alignItems: "center",
     justifyContent: "center",
@@ -180,9 +180,7 @@ export const styles = StyleSheet.create({
     overflow: "hidden",
   },
   categoryDraftBadge: {
-    position: "absolute",
-    top: 10,
-    right: 10,
+    marginTop: 8,
     flexDirection: "row",
     alignItems: "center",
     backgroundColor: "#EFF6FF",
@@ -192,7 +190,6 @@ export const styles = StyleSheet.create({
     paddingVertical: 3,
     paddingHorizontal: 8,
     gap: 4,
-    zIndex: 10,
     ...Platform.select({
       web: {
         cursor: "pointer",

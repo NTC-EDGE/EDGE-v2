@@ -16,6 +16,10 @@ import {
   resolvePreviewElements,
 } from '../../../shared/formPreview';
 import {
+  isAccountantApprovedForBilling,
+  isApplicationUnderAccountantReview,
+} from './applicationDetails/clientSoaOpPreview/clientSoaOpPreviewHelpers';
+import {
   BulkApplication,
   BulkApplicant,
   ApplicationStatus,
@@ -200,7 +204,13 @@ export function BulkPreview({ app, onClose, onDownloadDocument }: BulkPreviewPro
 
                 <View style={styles.metricCard}>
                   <Text style={styles.metricLabel}>STATEMENT OF ACCOUNT</Text>
-                  <Text style={styles.soaValue}>{app.soaNumber ?? 'Pending'}</Text>
+                  <Text style={styles.soaValue}>
+                    {isAccountantApprovedForBilling(app)
+                      ? (app.soaNumber ?? 'Pending')
+                      : isApplicationUnderAccountantReview(app)
+                        ? 'Pending Accountant Approval'
+                        : 'Pending'}
+                  </Text>
                   <Text style={styles.metricSub}>SOA Reference</Text>
                 </View>
               </View>

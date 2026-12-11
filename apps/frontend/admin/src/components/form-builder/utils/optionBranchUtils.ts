@@ -313,8 +313,13 @@ export function linkExistingItemToOption(
   );
   if (alreadyLinked) return { fields };
 
+  const hasSameParentEquals = existingDeps.some(
+    (d) => d.fieldId === parentFieldId && d.operator === "equals"
+  );
+
   const nextCondition: FieldCondition = {
     ...existingCond,
+    ...(hasSameParentEquals ? { combinator: "OR" } : {}),
     fieldDependencies: [
       ...existingDeps,
       {

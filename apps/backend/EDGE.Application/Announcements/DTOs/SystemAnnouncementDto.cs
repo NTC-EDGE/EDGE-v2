@@ -12,5 +12,12 @@ public class SystemAnnouncementDto
     public DateTime? StartDate { get; set; }
     public DateTime? EndDate { get; set; }
     public string TargetAudience { get; set; } = "All";
+    public string Scope { get; set; } = "SystemWide";
+    public Guid? TenantId { get; set; }
+    public string? TenantName { get; set; }
+    public string? TenantCode { get; set; }
+    public string? CreatedBy { get; set; }
+    public bool CreatedBySystemAdmin { get; set; }
+    public bool CanManage { get; set; }
     public DateTime CreatedAt { get; set; }
 }

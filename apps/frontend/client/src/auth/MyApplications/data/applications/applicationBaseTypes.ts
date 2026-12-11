@@ -79,6 +79,11 @@ export interface SoaLineItem {
   noOfUnits: number;
   feeRate: number;
   amount: number;
+  particularColumnIndex?: number;
+  particularGroupHeader?: string;
+  percentage?: number;
+  periodOfCoverageStart?: string;
+  periodOfCoverageEnd?: string;
 }
 
 export interface SoaData {

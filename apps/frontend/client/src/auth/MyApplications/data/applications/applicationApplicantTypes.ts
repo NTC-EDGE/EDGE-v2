@@ -79,6 +79,12 @@ export interface BulkApplicant {
   serviceVariantId?: string;
   serviceVariantName?: string;
   serviceVariantType?: string;
+  secondaryServiceVariantId?: string | null;
+  secondaryServiceVariantName?: string | null;
+  includeModification?: boolean;
+  includeDuplicate?: boolean;
+  combinationLabel?: string | null;
+  artaProcessingTier?: string | null;
   element?: string;
   eSignature?: string;
   signatureUrl?: string;

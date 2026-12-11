@@ -7,6 +7,7 @@ import {
   Text,
   TextInput,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { Icon as Lucide, SPACING, useTheme, SkeletonLoader } from '@edge/ui';
 import { useAdminAuditLogs, AuditLogDto } from '@edge/api';
@@ -15,7 +16,7 @@ import { useAuthContext } from '../../auth/context/AuthContext';
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 type LogStatus = 'Success' | 'Warning' | 'Error';
-type EventType = 'Auth' | 'Data' | 'System' | 'Security' | 'User';
+type EventType = 'Workflow' | 'Auth' | 'Data' | 'System' | 'Security' | 'User';
 
 const STATUS_STYLE: Record<LogStatus, { text: string; bg: string; dot: string }> = {
   Success: { text: '#065F46', bg: '#D1FAE5', dot: '#10B981' },
@@ -24,6 +25,7 @@ const STATUS_STYLE: Record<LogStatus, { text: string; bg: string; dot: string }>
 };
 
 const TYPE_STYLE: Record<EventType, { text: string; bg: string }> = {
+  Workflow: { text: '#0369A1', bg: '#E0F2FE' },
   Auth:     { text: '#1E40AF', bg: '#DBEAFE' },
   Data:     { text: '#5B21B6', bg: '#EDE9FE' },
   System:   { text: '#065F46', bg: '#D1FAE5' },
@@ -31,12 +33,43 @@ const TYPE_STYLE: Record<EventType, { text: string; bg: string }> = {
   User:     { text: '#92400E', bg: '#FEF3C7' },
 };
 
+const TYPE_FILTER_OPTIONS: readonly (EventType | 'All')[] = [
+  'All',
+  'Workflow',
+  'Data',
+  'Security',
+  'Auth',
+  'User',
+  'System',
+];
+
+const STATUS_FILTER_OPTIONS: readonly (LogStatus | 'All')[] = ['All', 'Success', 'Warning', 'Error'];
+
+function getStatusStyle(status?: string): { text: string; bg: string; dot: string } {
+  if (status === 'Warning') return STATUS_STYLE.Warning;
+  if (status === 'Error') return STATUS_STYLE.Error;
+  return STATUS_STYLE.Success;
+}
+
+function getTypeStyle(type?: string): { text: string; bg: string } {
+  if (type === 'Workflow') return TYPE_STYLE.Workflow;
+  if (type === 'Auth') return TYPE_STYLE.Auth;
+  if (type === 'Data') return TYPE_STYLE.Data;
+  if (type === 'Security') return TYPE_STYLE.Security;
+  if (type === 'User') return TYPE_STYLE.User;
+  return TYPE_STYLE.System;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 // Helper to safely parse JSON strings
 function safeParseJson(jsonString?: string | null): Record<string, unknown> | null {
   if (!jsonString) return null;
   try {
-    const parsed = JSON.parse(jsonString);
-    return typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : null;
+    const parsed: unknown = JSON.parse(jsonString);
+    return isPlainRecord(parsed) ? parsed : null;
   } catch {
     return null;
   }
@@ -46,12 +79,23 @@ function safeParseJson(jsonString?: string | null): Record<string, unknown> | nu
 
 export function AuditLogsScreen() {
   const { colors, isDark } = useTheme();
+  const { width } = useWindowDimensions();
+  const isMobile = width < 768;
   const { user } = useAuthContext();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<LogStatus | 'All'>('All');
+  const [typeFilter, setTypeFilter] = useState<EventType | 'All'>('All');
+  const [page, setPage] = useState(1);
   const [selectedLog, setSelectedLog] = useState<AuditLogDto | null>(null);
 
-  const { logs, totalCount, isLoading, isError } = useAdminAuditLogs(1, 100, search, user?.tenantId);
+  const pageSize = 50;
+  const { logs, totalCount, isLoading } = useAdminAuditLogs(
+    page,
+    pageSize,
+    search,
+    user?.tenantId,
+    typeFilter
+  );
 
   const canvasBg = isDark ? colors.neutral[900] : colors.neutral[50];
   const cardBg = isDark ? colors.neutral[800] : '#FFFFFF';
@@ -120,12 +164,12 @@ export function AuditLogsScreen() {
   return (
     <ScrollView
       style={[styles.scroll, { backgroundColor: canvasBg }]}
-      contentContainerStyle={styles.content}
+      contentContainerStyle={[styles.content, isMobile && styles.contentMobile]}
       showsVerticalScrollIndicator={false}
     >
       {/* ── Page Title ─────────────────────────────────────────────────── */}
       <View style={styles.titleRow}>
-        <View>
+        <View style={{ flex: 1, minWidth: 160 }}>
           <Text style={[styles.pageTitle, { color: textColor }]}>Audit Logs</Text>
           <Text style={[styles.pageSub, { color: mutedColor }]}>
             Immutable audit trail — {totalCount} events recorded today
@@ -144,20 +188,55 @@ export function AuditLogsScreen() {
       <View style={[styles.tableCard, { backgroundColor: cardBg, borderColor }]}>
         <View style={[styles.toolbar, { borderBottomColor: borderColor }]}>
           {/* Search */}
-          <View style={[styles.searchBox, { backgroundColor: inputBg, borderColor }]}>
+          <View style={[styles.searchBox, isMobile && styles.searchBoxMobile, { backgroundColor: inputBg, borderColor }]}>
             <Lucide name="search" size={13} color={mutedColor} />
             <TextInput
               style={[styles.searchInput, { color: textColor }]}
-              placeholder="Search events, actors, resources…"
+              placeholder="Search app #, officer, role, Take, Release, Return, Approve…"
               placeholderTextColor={mutedColor}
               value={search}
-              onChangeText={setSearch}
+              onChangeText={(txt) => {
+                setSearch(txt);
+                setPage(1);
+              }}
             />
+          </View>
+
+          {/* Type / Category filters */}
+          <View style={styles.filters}>
+            {TYPE_FILTER_OPTIONS.map((t) => (
+              <Pressable
+                key={t}
+                onPress={() => {
+                  setTypeFilter(t);
+                  setPage(1);
+                }}
+                style={[
+                  styles.filterPill,
+                  {
+                    backgroundColor:
+                      typeFilter === t
+                        ? (isDark ? '#0369A1' : '#0284C7')
+                        : (isDark ? colors.neutral[700] : colors.neutral[100]),
+                    borderColor: typeFilter === t ? 'transparent' : borderColor,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.filterPillText,
+                    { color: typeFilter === t ? '#FFFFFF' : mutedColor },
+                  ]}
+                >
+                  {t}
+                </Text>
+              </Pressable>
+            ))}
           </View>
 
           {/* Status filters */}
           <View style={styles.filters}>
-            {(['All', 'Success', 'Warning', 'Error'] as const).map((s) => (
+            {STATUS_FILTER_OPTIONS.map((s) => (
               <Pressable
                 key={s}
                 onPress={() => setStatusFilter(s)}
@@ -185,15 +264,17 @@ export function AuditLogsScreen() {
           </View>
         </View>
 
-        {/* ── Table Header ────────────────────────────────────────────── */}
-        <View style={[styles.tableHeader, { backgroundColor: isDark ? colors.neutral[900] : colors.neutral[50], borderBottomColor: borderColor }]}>
-          <Text style={[styles.th, styles.colTs, { color: mutedColor }]}>TIMESTAMP</Text>
-          <Text style={[styles.th, styles.colEvent, { color: mutedColor }]}>EVENT</Text>
-          <Text style={[styles.th, styles.colType, { color: mutedColor }]}>TYPE</Text>
-          <Text style={[styles.th, styles.colActor, { color: mutedColor }]}>ACTOR</Text>
-          <Text style={[styles.th, styles.colIp, { color: mutedColor }]}>IP ADDRESS</Text>
-          <Text style={[styles.th, styles.colStatus, { color: mutedColor }]}>STATUS</Text>
-        </View>
+        {/* ── Table Header (Desktop) ──────────────────────────────────── */}
+        {!isMobile && (
+          <View style={[styles.tableHeader, { backgroundColor: isDark ? colors.neutral[900] : colors.neutral[50], borderBottomColor: borderColor }]}>
+            <Text style={[styles.th, styles.colTs, { color: mutedColor }]}>TIMESTAMP</Text>
+            <Text style={[styles.th, styles.colEvent, { color: mutedColor }]}>EVENT</Text>
+            <Text style={[styles.th, styles.colType, { color: mutedColor }]}>TYPE</Text>
+            <Text style={[styles.th, styles.colActor, { color: mutedColor }]}>ACTOR</Text>
+            <Text style={[styles.th, styles.colIp, { color: mutedColor }]}>IP ADDRESS</Text>
+            <Text style={[styles.th, styles.colStatus, { color: mutedColor }]}>STATUS</Text>
+          </View>
+        )}
 
         {/* ── Loading Skeleton ───────────────────────────────────────── */}
         {isLoading && (
@@ -204,10 +285,50 @@ export function AuditLogsScreen() {
           </View>
         )}
 
-        {/* ── Table Rows ─────────────────────────────────────────────── */}
-        {!isLoading && filtered.map((log, idx) => {
-          const st = STATUS_STYLE[log.status || 'Success'];
-          const tp = TYPE_STYLE[log.type || 'System'];
+        {/* ── Table Rows / Mobile Audit Cards ────────────────────────── */}
+        {!isLoading && isMobile && filtered.map((log, idx) => {
+          const st = getStatusStyle(log.status);
+          const tp = getTypeStyle(log.type);
+          return (
+            <Pressable
+              key={log.id}
+              onPress={() => setSelectedLog(log)}
+              style={[
+                styles.mobileLogCard,
+                { borderBottomColor: borderColor },
+                idx === filtered.length - 1 && { borderBottomWidth: 0 },
+              ]}
+            >
+              <View style={styles.mobileLogTop}>
+                <Text style={[styles.td, { color: textColor, fontWeight: '600', flex: 1 }]}>
+                  {log.event || log.action}
+                </Text>
+                <Lucide name="chevron-right" size={14} color={mutedColor} />
+              </View>
+              <View style={styles.mobileLogBadges}>
+                <View style={[styles.badge, { backgroundColor: tp.bg }]}>
+                  <Text style={[styles.badgeText, { color: tp.text }]}>{log.type || 'System'}</Text>
+                </View>
+                <View style={[styles.badge, { backgroundColor: st.bg }]}>
+                  <View style={[styles.statusDot, { backgroundColor: st.dot }]} />
+                  <Text style={[styles.badgeText, { color: st.text }]}>{log.status || 'Success'}</Text>
+                </View>
+              </View>
+              <View style={styles.mobileLogMeta}>
+                <Text style={[styles.mobileMetaText, { color: mutedColor }]} numberOfLines={1}>
+                  Actor: {log.actor}
+                </Text>
+                <Text style={[styles.mobileMetaText, styles.monoFont, { color: mutedColor }]}>
+                  {formatTimestamp(log.timestamp)} • {log.ipAddress}
+                </Text>
+              </View>
+            </Pressable>
+          );
+        })}
+
+        {!isLoading && !isMobile && filtered.map((log, idx) => {
+          const st = getStatusStyle(log.status);
+          const tp = getTypeStyle(log.type);
           return (
             <Pressable
               key={log.id}
@@ -255,6 +376,57 @@ export function AuditLogsScreen() {
             <Text style={[styles.emptyText, { color: mutedColor }]}>No matching log entries found</Text>
           </View>
         )}
+
+        {/* Server Pagination */}
+        {!isLoading && totalCount > pageSize && (
+          <View
+            style={{
+              flexDirection: 'row',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+              paddingHorizontal: SPACING[16],
+              paddingVertical: SPACING[12],
+              borderTopWidth: 1,
+              borderTopColor: borderColor,
+            }}
+          >
+            <Text style={{ fontSize: 12, color: mutedColor }}>
+              Page {page} of {Math.max(1, Math.ceil(totalCount / pageSize))} • {totalCount} total events
+            </Text>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <Pressable
+                disabled={page <= 1}
+                onPress={() => setPage((p) => Math.max(1, p - 1))}
+                style={[
+                  styles.filterPill,
+                  {
+                    backgroundColor: isDark ? colors.neutral[700] : colors.neutral[100],
+                    borderColor,
+                    opacity: page <= 1 ? 0.45 : 1,
+                  },
+                ]}
+              >
+                <Text style={[styles.filterPillText, { color: textColor }]}>Previous</Text>
+              </Pressable>
+              <Pressable
+                disabled={page * pageSize >= totalCount}
+                onPress={() => setPage((p) => p + 1)}
+                style={[
+                  styles.filterPill,
+                  {
+                    backgroundColor: isDark ? colors.neutral[700] : colors.neutral[100],
+                    borderColor,
+                    opacity: page * pageSize >= totalCount ? 0.45 : 1,
+                  },
+                ]}
+              >
+                <Text style={[styles.filterPillText, { color: textColor }]}>Next</Text>
+              </Pressable>
+            </View>
+          </View>
+        )}
       </View>
 
       {/* ── Log Detail Modal / Slide-over Drawer ─────────────────────── */}
@@ -264,22 +436,22 @@ export function AuditLogsScreen() {
             <View style={[styles.modalContent, { backgroundColor: cardBg, borderColor }]}>
               {/* Modal Header */}
               <View style={[styles.modalHeader, { borderBottomColor: borderColor }]}>
-                <View style={{ flex: 1, gap: 4 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
                     <Text style={[styles.modalTitle, { color: textColor }]}>
                       {selectedLog.event || selectedLog.action}
                     </Text>
                     {selectedLog.type && (
-                      <View style={[styles.badge, { backgroundColor: TYPE_STYLE[selectedLog.type]?.bg || '#DBEAFE' }]}>
-                        <Text style={[styles.badgeText, { color: TYPE_STYLE[selectedLog.type]?.text || '#1E40AF' }]}>
+                      <View style={[styles.badge, { backgroundColor: getTypeStyle(selectedLog.type).bg }]}>
+                        <Text style={[styles.badgeText, { color: getTypeStyle(selectedLog.type).text }]}>
                           {selectedLog.type}
                         </Text>
                       </View>
                     )}
                     {selectedLog.status && (
-                      <View style={[styles.badge, { backgroundColor: STATUS_STYLE[selectedLog.status]?.bg || '#D1FAE5' }]}>
-                        <View style={[styles.statusDot, { backgroundColor: STATUS_STYLE[selectedLog.status]?.dot || '#10B981' }]} />
-                        <Text style={[styles.badgeText, { color: STATUS_STYLE[selectedLog.status]?.text || '#065F46' }]}>
+                      <View style={[styles.badge, { backgroundColor: getStatusStyle(selectedLog.status).bg }]}>
+                        <View style={[styles.statusDot, { backgroundColor: getStatusStyle(selectedLog.status).dot }]} />
+                        <Text style={[styles.badgeText, { color: getStatusStyle(selectedLog.status).text }]}>
                           {selectedLog.status}
                         </Text>
                       </View>
@@ -406,10 +578,15 @@ const styles = StyleSheet.create({
     gap: SPACING[16],
     width: '100%',
   },
+  contentMobile: {
+    padding: SPACING[12],
+  },
   titleRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: SPACING[12],
   },
   pageTitle: {
     fontSize: 22,
@@ -440,11 +617,12 @@ const styles = StyleSheet.create({
   },
   toolbar: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     padding: SPACING[12],
     borderBottomWidth: 1,
-    gap: SPACING[12],
+    gap: SPACING[10],
   },
   searchBox: {
     flexDirection: 'row',
@@ -455,7 +633,12 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     borderWidth: 1,
     flex: 1,
+    minWidth: 200,
     maxWidth: 400,
+  },
+  searchBoxMobile: {
+    minWidth: '100%',
+    maxWidth: '100%',
   },
   searchInput: {
     flex: 1,
@@ -464,6 +647,7 @@ const styles = StyleSheet.create({
   },
   filters: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: SPACING[6],
   },
   filterPill: {
@@ -535,6 +719,29 @@ const styles = StyleSheet.create({
   },
   emptyText: {
     fontSize: 13,
+  },
+  mobileLogCard: {
+    paddingHorizontal: SPACING[12],
+    paddingVertical: SPACING[12],
+    borderBottomWidth: 1,
+    gap: 6,
+  },
+  mobileLogTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  mobileLogBadges: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  mobileLogMeta: {
+    gap: 2,
+  },
+  mobileMetaText: {
+    fontSize: 11.5,
   },
   // Modal styles
   modalOverlay: {

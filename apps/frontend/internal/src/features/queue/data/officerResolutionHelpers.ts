@@ -122,6 +122,13 @@ export function isEvaluatorOrSupervisorRole(role?: string): boolean {
   );
 }
 
+export interface WorkflowCapabilities {
+  canEvaluate?: boolean;
+  canAccountant?: boolean;
+  canCashier?: boolean;
+  canIssue?: boolean;
+}
+
 export function deriveQueueTab(
   status: ApplicationStatus,
   role?: string,
@@ -132,8 +139,48 @@ export function deriveQueueTab(
     hasCashierHistory?: boolean;
     remarks?: string;
     category?: string;
+    capabilities?: WorkflowCapabilities;
   }
 ): QueueTab {
+  const caps = context?.capabilities;
+  if (caps !== undefined) {
+    const stageCount =
+      (caps.canEvaluate === true ? 1 : 0) +
+      (caps.canAccountant === true ? 1 : 0) +
+      (caps.canCashier === true ? 1 : 0);
+
+    if (status === 'ForIssuance' && caps.canIssue === true) {
+      return 'issuance';
+    }
+
+    if (stageCount >= 2 || (stageCount === 1 && (
+      (caps.canEvaluate === true && (status === 'Submitted' || status === 'Evaluating' || status === 'Returned')) ||
+      (caps.canAccountant === true && status === 'ForAccountant') ||
+      (caps.canCashier === true && status === 'PendingPayment')
+    ))) {
+      if (caps.canEvaluate === true && (status === 'Submitted' || status === 'Evaluating' || status === 'Returned')) {
+        return 'pending';
+      }
+      if (caps.canAccountant === true && status === 'ForAccountant') {
+        return 'pending';
+      }
+      if (caps.canCashier === true && status === 'PendingPayment') {
+        return 'pending';
+      }
+      if (
+        status === 'Approved' ||
+        status === 'Completed' ||
+        status === 'ForIssuance' ||
+        (caps.canEvaluate === true && (status === 'ForAccountant' || status === 'PendingPayment')) ||
+        (caps.canAccountant === true && (context?.hasSoa === true || context?.hasAccountantHistory === true || status === 'PendingPayment' || status === 'Returned')) ||
+        (caps.canCashier === true && (context?.hasOp === true || context?.hasCashierHistory === true || status === 'Returned'))
+      ) {
+        return 'history';
+      }
+      return 'activity';
+    }
+  }
+
   if (role?.toLowerCase().includes('legal')) {
     if (context?.category === 'Complaints and Request') {
       if (status === 'Submitted' || status === 'Evaluating' || status === 'Returned') return 'pending';
@@ -263,6 +310,7 @@ export function parseEndorsementState(dto: ApplicationDto | ApplicationSummaryDt
 export type ApplicationHistoryLike = {
   action?: string | null;
   remarks?: string | null;
+  performedByUserId?: string | null;
   staffName?: string | null;
   staffRole?: string | null;
   role?: string | null;
@@ -270,6 +318,18 @@ export type ApplicationHistoryLike = {
   status?: string | null;
   timestamp?: string;
 };
+
+export function isNonWorkflowUtilityAction(h?: ApplicationHistoryLike | null): boolean {
+  if (!h) return false;
+  const act = (h.action || '').trim().toLowerCase();
+  return (
+    act === 'application record edited' ||
+    act.includes('pinned') ||
+    act.includes('unpinned') ||
+    act.includes('archived') ||
+    act.includes('unarchived')
+  );
+}
 
 export type GenericHistoryEntry = ApplicationHistoryLike;
 
@@ -512,6 +572,18 @@ export function resolveAccountingOfficer(reversedHistories: ApplicationHistoryLi
   return undefined;
 }
 
+export function resolveAccountingOfficerId(reversedHistories: ApplicationHistoryLike[]): string | undefined {
+  for (const h of reversedHistories) {
+    if (isAccountantReleaseAction(h)) {
+      return undefined;
+    }
+    if (isAccountantClaimAction(h) && typeof h.performedByUserId === 'string' && h.performedByUserId.trim().length > 0) {
+      return h.performedByUserId.trim();
+    }
+  }
+  return undefined;
+}
+
 export function resolveCashierOfficer(reversedHistories: ApplicationHistoryLike[]): string | undefined {
   for (const h of reversedHistories) {
     if (isCashierReleaseAction(h)) {
@@ -520,6 +592,18 @@ export function resolveCashierOfficer(reversedHistories: ApplicationHistoryLike[
     if (!h.staffName || h.staffName.trim().length === 0) continue;
     if (isCashierClaimAction(h)) {
       return h.staffName.trim();
+    }
+  }
+  return undefined;
+}
+
+export function resolveCashierOfficerId(reversedHistories: ApplicationHistoryLike[]): string | undefined {
+  for (const h of reversedHistories) {
+    if (isCashierReleaseAction(h)) {
+      return undefined;
+    }
+    if (isCashierClaimAction(h) && typeof h.performedByUserId === 'string' && h.performedByUserId.trim().length > 0) {
+      return h.performedByUserId.trim();
     }
   }
   return undefined;
@@ -548,17 +632,40 @@ export function resolveIssuingOfficer(reversedHistories: ApplicationHistoryLike[
   return undefined;
 }
 
-export function resolveEvaluatingOfficer(
-  dto: ApplicationDto | ApplicationSummaryDto,
-  reversedHistories: ApplicationHistoryLike[],
-  endorsementState: EndorsementState
-): string | undefined {
-  if (endorsementState.isActivelyEndorsed && endorsementState.endorsedTo) {
-    return endorsementState.endorsedTo;
-  }
+export function resolveIssuingOfficerId(reversedHistories: ApplicationHistoryLike[]): string | undefined {
+  const match = reversedHistories.find((h) => {
+    if (typeof h.performedByUserId !== 'string' || h.performedByUserId.trim().length === 0) return false;
+    const actionLower = (h.action || '').toLowerCase();
+    const remarksLower = (h.remarks || '').toLowerCase();
 
+    return (
+      actionLower.includes('document issuance') ||
+      actionLower.includes('issuance started') ||
+      actionLower.includes('document release') ||
+      actionLower.includes('document & license issued') ||
+      actionLower.includes('license issued') ||
+      actionLower.includes('statutory document') ||
+      actionLower.includes('issued by') ||
+      (actionLower.includes('take application') && h.toStatus === 'ForIssuance') ||
+      remarksLower.includes('document release process started') ||
+      remarksLower.includes('statutory document and license issued')
+    );
+  });
+  if (match?.performedByUserId && match.performedByUserId.trim().length > 0) {
+    return match.performedByUserId.trim();
+  }
+  return undefined;
+}
+
+function findLatestEvaluatorHistoryEntry(
+  dto: ApplicationDto | ApplicationSummaryDto,
+  reversedHistories: ApplicationHistoryLike[]
+): ApplicationHistoryLike | undefined {
   // If the latest evaluator-related entry was a release action, evaluation authority has been relinquished
   for (const h of reversedHistories) {
+    if (isNonWorkflowUtilityAction(h)) {
+      continue;
+    }
     if (isEvaluatorReleaseAction(h)) {
       return undefined;
     }
@@ -577,6 +684,7 @@ export function resolveEvaluatingOfficer(
 
   // Find the latest evaluation entry by an Evaluator (excluding downstream return entries by accountant/cashier and applicant resubmissions)
   const latestEval = reversedHistories.find((h) => {
+    if (isNonWorkflowUtilityAction(h)) return false;
     const roleLower = (h.staffRole || '').toLowerCase();
     const actionLower = (h.action || '').toLowerCase();
     const remLower = (h.remarks || '').toLowerCase();
@@ -627,6 +735,35 @@ export function resolveEvaluatingOfficer(
     );
   });
 
+  if (latestEval) {
+    return latestEval;
+  }
+
+  // Secondary fallback in history: any evaluator entry with a staff name that isn't generic
+  return reversedHistories.find((h) => {
+    if (isNonWorkflowUtilityAction(h)) return false;
+    const roleLower = (h.staffRole || '').toLowerCase();
+    const actionLower = (h.action || '').toLowerCase();
+    return (
+      (roleLower.includes('evaluat') || actionLower.includes('evaluat')) &&
+      !roleLower.includes('accountant') &&
+      !roleLower.includes('cashier') &&
+      !(actionLower.includes('return') && roleLower.includes('accountant')) &&
+      Boolean(h.staffName && h.staffName.trim().length > 0 && !isGenericOfficer(h.staffName, dto.office))
+    );
+  });
+}
+
+export function resolveEvaluatingOfficer(
+  dto: ApplicationDto | ApplicationSummaryDto,
+  reversedHistories: ApplicationHistoryLike[],
+  endorsementState: EndorsementState
+): string | undefined {
+  if (endorsementState.isActivelyEndorsed && endorsementState.endorsedTo) {
+    return endorsementState.endorsedTo;
+  }
+
+  const latestEval = findLatestEvaluatorHistoryEntry(dto, reversedHistories);
   if (latestEval?.staffName && latestEval.staffName.trim().length > 0) {
     return latestEval.staffName.trim();
   }
@@ -638,23 +775,22 @@ export function resolveEvaluatingOfficer(
     }
   }
 
-  // Secondary fallback in history: any evaluator entry with a staff name that isn't generic
-  const anyEvaluator = reversedHistories.find((h) => {
-    const roleLower = (h.staffRole || '').toLowerCase();
-    const actionLower = (h.action || '').toLowerCase();
-    return (
-      (roleLower.includes('evaluat') || actionLower.includes('evaluat')) &&
-      !roleLower.includes('accountant') &&
-      !roleLower.includes('cashier') &&
-      !(actionLower.includes('return') && roleLower.includes('accountant')) &&
-      Boolean(h.staffName && h.staffName.trim().length > 0 && !isGenericOfficer(h.staffName, dto.office))
-    );
-  });
+  return undefined;
+}
 
-  if (anyEvaluator?.staffName && anyEvaluator.staffName.trim().length > 0) {
-    return anyEvaluator.staffName.trim();
+export function resolveEvaluatingOfficerId(
+  dto: ApplicationDto | ApplicationSummaryDto,
+  reversedHistories: ApplicationHistoryLike[],
+  endorsementState: EndorsementState
+): string | undefined {
+  if (endorsementState.isActivelyEndorsed && endorsementState.endorsedTo) {
+    return undefined;
   }
 
+  const latestEval = findLatestEvaluatorHistoryEntry(dto, reversedHistories);
+  if (latestEval?.performedByUserId && latestEval.performedByUserId.trim().length > 0) {
+    return latestEval.performedByUserId.trim();
+  }
   return undefined;
 }
 

@@ -247,6 +247,7 @@ export interface Tenant {
   tenantMembersTotal?: number;
   clientTotal?: number;
   fieldOfficesCount?: number;
+  allowSystemAdminDataVisibility?: boolean;
 }
 
 export interface CreateTenantCommand {
@@ -269,11 +270,13 @@ export interface TenantMember {
   id: string;
   tenantId: string;
   tenantName: string;
-  userId: string;
+  userId: string | null;
   userEmail: string;
   userFirstName: string;
   userLastName: string;
   roleId: string;
+  roleKey?: string;
+  roleName?: string;
   fieldOfficeId?: string | null;
   fieldOfficeName?: string | null;
   jobTitle?: string | null;
@@ -281,11 +284,61 @@ export interface TenantMember {
   division: string;
   position: string;
   designation?: string | null;
+  isVacant?: boolean;
+  vacatedAt?: string | null;
+  vacatedReason?: string | null;
+  vacatedRemarks?: string | null;
+  previousOccupantUserId?: string | null;
+  previousOccupantName?: string | null;
+  previousOccupantEmail?: string | null;
   isDeleted?: boolean;
   createdAt?: string;
   createdBy?: string | null;
   lastModifiedAt?: string | null;
   lastModifiedBy?: string | null;
+}
+
+export interface VacateTenantMemberPositionCommand {
+  tenantId: string;
+  memberId: string;
+  reason: string;
+  remarks?: string | null;
+  clearMatchingRegionalSignatory?: boolean;
+  reassignInTenant?: boolean;
+  targetVacantMemberId?: string | null;
+  newRoleId?: string | null;
+  newFieldOfficeId?: string | null;
+  newJobTitle?: string | null;
+  newLevel?: string | null;
+  newDivision?: string | null;
+  newPosition?: string | null;
+  newDesignation?: string | null;
+}
+
+export interface VacatePositionResultDto {
+  vacatedPosition: TenantMember;
+  reassignedPosition?: TenantMember | null;
+  clearedSignatorySlots?: string[];
+}
+
+export interface FillVacantPositionCommand {
+  tenantId: string;
+  memberId: string;
+  userId: string;
+  vacatePreviousSeatIfInSameTenant?: boolean;
+  previousSeatVacateReason?: string | null;
+  roleId?: string | null;
+  fieldOfficeId?: string | null;
+  jobTitle?: string | null;
+  level?: string | null;
+  division?: string | null;
+  position?: string | null;
+  designation?: string | null;
+}
+
+export interface FillVacantPositionResultDto {
+  filledPosition: TenantMember;
+  vacatedPreviousPosition?: TenantMember | null;
 }
 
 export interface AssignUserToTenantCommand {
@@ -310,6 +363,24 @@ export interface UpdateMemberDetailsCommand {
   division: string;
   position: string;
   designation?: string | null;
+}
+
+export interface ReassignMemberFieldOfficeCommand {
+  tenantId: string;
+  memberId: string;
+  targetFieldOfficeId: string;
+  reason?: string | null;
+  remarks?: string | null;
+}
+
+export interface ReassignFieldOfficeResultDto {
+  member: TenantMember;
+  previousFieldOfficeId?: string | null;
+  previousFieldOfficeName?: string | null;
+  newFieldOfficeId: string;
+  newFieldOfficeName: string;
+  wasOfficerInChargeOfPreviousOffice: boolean;
+  previousOicFieldOfficeName?: string | null;
 }
 
 export interface FieldOffice {
@@ -491,20 +562,68 @@ export interface LoginAuditLog {
   failureReason?: string | null;
 }
 
+export type SupportTicketCategory =
+  | "Login Issue"
+  | "Access Rights"
+  | "MFA Problem"
+  | "Region Scope"
+  | "Queue & Workflow"
+  | "Billing & Printing"
+  | "General Troubleshooting";
+
+export type SupportTicketStatus = "Open" | "In Progress" | "Resolved" | "Closed";
+export type SupportTicketPriority = "Low" | "Medium" | "High" | "Urgent";
+
 export interface SupportTicketSummary {
   id: string;
   ticketNumber: string;
   subject: string;
-  category:
-    | "Login Issue"
-    | "Access Rights"
-    | "MFA Problem"
-    | "Region Scope"
-    | "General Troubleshooting";
-  status: "Open" | "In Progress" | "Resolved" | "Closed";
-  priority: "Low" | "Medium" | "High" | "Urgent";
+  category: SupportTicketCategory;
+  status: SupportTicketStatus;
+  priority: SupportTicketPriority;
+  description?: string;
+  affectedModule?: string | null;
+  resolutionNotes?: string | null;
   createdAt: string;
   lastUpdatedAt: string;
+}
+
+export interface SupportTicketDto {
+  id: string;
+  ticketNumber: string;
+  userId: string;
+  tenantId?: string | null;
+  tenantName?: string | null;
+  tenantCode?: string | null;
+  reporterName: string;
+  reporterEmail: string;
+  reporterRole?: string | null;
+  category: SupportTicketCategory;
+  priority: SupportTicketPriority;
+  affectedModule?: string | null;
+  subject: string;
+  description: string;
+  status: SupportTicketStatus;
+  resolutionNotes?: string | null;
+  resolvedByUserId?: string | null;
+  resolvedAt?: string | null;
+  createdAt: string;
+  lastUpdatedAt: string;
+}
+
+export interface SubmitSupportTicketRequest {
+  category: SupportTicketCategory;
+  priority: SupportTicketPriority;
+  subject: string;
+  description: string;
+  affectedModule?: string;
+  reporterRole?: string;
+  tenantId?: string;
+}
+
+export interface UpdateSupportTicketStatusRequest {
+  status: SupportTicketStatus;
+  resolutionNotes?: string;
 }
 
 export interface SupportDiagnosticNote {
@@ -619,6 +738,87 @@ export interface Fee {
   name: string;
   description?: string | null;
   isActive?: boolean;
+  uacsAccountId?: string | null;
+  uacsAccountCode?: string | null;
+  uacsAccountTitle?: string | null;
+}
+
+export type UacsAccountCategory =
+  | 'ServiceIncome'
+  | 'BusinessIncome'
+  | 'NonOperatingIncome'
+  | 'TaxTrustLiability';
+
+export type UacsNgcdsBucket = 'OtherFees' | 'Suf' | 'Dst' | 'Uplrf';
+
+export type UacsDailyReportColumn =
+  | 'Dst'
+  | 'RslLf'
+  | 'RocCf'
+  | 'Reg'
+  | 'SurFines'
+  | 'PermitPp'
+  | 'ConstCp'
+  | 'InspIf'
+  | 'AppAf'
+  | 'Srf'
+  | 'Suf'
+  | 'MiscDup';
+
+export interface UacsAccountDto {
+  id: string;
+  code: string;
+  title: string;
+  description?: string | null;
+  legalBasis?: string | null;
+  fundClusterLabel: string;
+  accountCategory: string;
+  ngcdsBucket: string;
+  dailyReportColumn: string;
+  soaDisplayCode?: string | null;
+  legacyAliasCodes?: string | null;
+  mappedToUacsAccountId?: string | null;
+  mappedToUacsAccountCode?: string | null;
+  mappedToUacsAccountTitle?: string | null;
+  effectiveTargetCode: string;
+  displayOrder: number;
+  isTax: boolean;
+  isSystemSeeded: boolean;
+  isActive: boolean;
+  linkedFeeCount: number;
+  supersededAccountCount: number;
+  createdAt?: string;
+  lastModifiedAt?: string | null;
+}
+
+export interface CreateUacsAccountPayload {
+  code: string;
+  title: string;
+  description?: string | null;
+  legalBasis?: string | null;
+  fundClusterLabel?: string | null;
+  accountCategory?: string | null;
+  ngcdsBucket?: string | null;
+  dailyReportColumn?: string | null;
+  soaDisplayCode?: string | null;
+  legacyAliasCodes?: string | null;
+  mappedToUacsAccountId?: string | null;
+  displayOrder?: number;
+  isTax?: boolean;
+  isActive?: boolean;
+}
+
+export interface UpdateUacsAccountPayload extends CreateUacsAccountPayload {}
+
+export interface RemapUacsAccountPayload {
+  targetAccountId: string | null;
+  migrateLinkedFees: boolean;
+  deactivateSource: boolean;
+}
+
+export interface RemapUacsAccountResult {
+  account: UacsAccountDto;
+  migratedFeeCount: number;
 }
 
 export interface ServiceFee {
@@ -846,16 +1046,47 @@ export interface StoredFileDto {
   createdAt: string;
 }
 
+export type FeedbackContextType = 'General' | 'PreRelease';
+
+export type NtcCsmClientType = 'Citizen' | 'Business' | 'Government';
+export type NtcCsmSex = 'Male' | 'Female' | 'PreferNotToSay' | '';
+export type NtcCsmLikertValue = 1 | 2 | 3 | 4 | 5 | 'NA';
+
+export interface NtcCsmSurveyRatings {
+  clientType: NtcCsmClientType;
+  sex?: NtcCsmSex;
+  age?: string;
+  regionOfResidence?: string;
+  cc1: 1 | 2 | 3 | 4;
+  cc2: 1 | 2 | 3 | 4 | 5;
+  cc3: 1 | 2 | 3 | 4;
+  sqd0: 1 | 2 | 3 | 4 | 5;
+  sqd1: NtcCsmLikertValue;
+  sqd2: NtcCsmLikertValue;
+  sqd3: NtcCsmLikertValue;
+  sqd4: NtcCsmLikertValue;
+  sqd5: NtcCsmLikertValue;
+  sqd6: NtcCsmLikertValue;
+  sqd7: NtcCsmLikertValue;
+  sqd8: NtcCsmLikertValue;
+  channel?: 'Online' | 'WalkIn';
+}
+
 export interface FeedbackDto {
   id: string;
   tenantId?: string | null;
   tenantName?: string | null;
   tenantCode?: string | null;
+  applicationId?: string | null;
+  feedbackContext?: string;
+  referenceNumber?: string | null;
+  serviceName?: string | null;
   senderName: string;
   senderEmail: string;
   subject: string;
   message: string;
   rating: number;
+  surveyRatingsJson?: string | null;
   status: string;
   isAnonymous?: boolean;
   createdAt: string;
@@ -863,12 +1094,29 @@ export interface FeedbackDto {
 
 export interface SubmitFeedbackPayload {
   tenantId?: string | null;
+  applicationId?: string | null;
+  feedbackContext?: FeedbackContextType;
+  referenceNumber?: string | null;
+  serviceName?: string | null;
   senderName: string;
   senderEmail: string;
   subject: string;
   message: string;
   rating: number;
+  surveyRatingsJson?: string | null;
   isAnonymous: boolean;
+}
+
+export interface ApplicationFeedbackStatusDto {
+  applicationId: string;
+  tenantId?: string | null;
+  referenceNumber?: string | null;
+  serviceName?: string | null;
+  requireFeedbackBeforeRelease: boolean;
+  hasSubmittedFeedback: boolean;
+  feedbackId?: string | null;
+  rating?: number | null;
+  submittedAt?: string | null;
 }
 
 export interface PublicFieldOfficeDto {
@@ -899,15 +1147,26 @@ export interface PublicRegionalOfficeDto {
   fieldOffices: PublicFieldOfficeDto[];
 }
 
+export type AnnouncementScope = 'SystemWide' | 'Regional';
+export type AnnouncementAudience = 'All' | 'Staff' | 'Clients';
+export type AnnouncementType = 'Info' | 'Reminder' | 'Warning' | 'Maintenance' | 'Emergency';
+
 export interface SystemAnnouncementDto {
   id: string;
   title: string;
   message: string;
-  type: 'Info' | 'Warning' | 'Maintenance' | 'Emergency';
+  type: AnnouncementType | string;
   isActive: boolean;
   startDate?: string | null;
   endDate?: string | null;
-  targetAudience: string;
+  targetAudience: AnnouncementAudience | string;
+  scope: AnnouncementScope | string;
+  tenantId?: string | null;
+  tenantName?: string | null;
+  tenantCode?: string | null;
+  createdBy?: string | null;
+  createdBySystemAdmin?: boolean;
+  canManage?: boolean;
   createdAt: string;
 }
 
@@ -922,7 +1181,7 @@ export interface AuditLogDto {
   resource: string;
   ipAddress: string;
   status: 'Success' | 'Warning' | 'Error';
-  type: 'Auth' | 'Data' | 'System' | 'Security' | 'User';
+  type: 'Workflow' | 'Auth' | 'Data' | 'System' | 'Security' | 'User';
   changes: string;
   keyValues?: string | null;
   oldValues?: string | null;
@@ -968,6 +1227,9 @@ export interface SoaLineItemDto {
   noOfUnits: number;
   feeRate: number;
   amount: number;
+  particularColumnIndex?: number;
+  particularGroupHeader?: string;
+  percentage?: number;
 }
 
 export interface SoaHistoryDto {
@@ -1047,6 +1309,7 @@ export interface ApplicationHistoryDto {
   action: string;
   fromStatus?: ApplicationStatusDto;
   toStatus: ApplicationStatusDto;
+  performedByUserId?: string | null;
   staffName: string;
   staffRole: string;
   remarks?: string;
@@ -1071,6 +1334,30 @@ export interface FormSubmissionSummaryDto {
   createdAt?: string;
 }
 
+export interface CombinationRequirementItemDto {
+  id: string;
+  requirementId: string;
+  serviceVariantRequirementId?: string | null;
+  serviceVariantId?: string | null;
+  serviceVariantType?: string | null;
+  sourceAction: string;
+  isRequired: boolean;
+  substitutedByAffidavitOfLoss: boolean;
+  substitutionNote?: string | null;
+  requirement: Requirement;
+}
+
+export interface CombinationRequirementsResultDto {
+  serviceId: string;
+  primaryVariantId: string;
+  secondaryVariantId?: string | null;
+  includeModification: boolean;
+  includeDuplicate: boolean;
+  combinationLabel?: string | null;
+  artaProcessingTier: string;
+  requirements: CombinationRequirementItemDto[];
+}
+
 export interface ApplicationServiceDto {
   id: string;
   applicantId?: string;
@@ -1079,6 +1366,12 @@ export interface ApplicationServiceDto {
   serviceCategory?: string;
   serviceVariantId?: string;
   serviceVariantName?: string;
+  secondaryServiceVariantId?: string | null;
+  secondaryServiceVariantName?: string | null;
+  includeModification?: boolean;
+  includeDuplicate?: boolean;
+  combinationLabel?: string | null;
+  artaProcessingTier?: string | null;
   applicationType?: string;
   element?: string;
   elements?: string;
@@ -1151,6 +1444,12 @@ export interface ApplicantDto {
   serviceId?: string;
   serviceVariantId?: string;
   serviceVariantName?: string;
+  secondaryServiceVariantId?: string | null;
+  secondaryServiceVariantName?: string | null;
+  includeModification?: boolean;
+  includeDuplicate?: boolean;
+  combinationLabel?: string | null;
+  artaProcessingTier?: string | null;
   element?: string;
   elements?: string;
   submissionId?: string;
@@ -1206,6 +1505,12 @@ export interface ApplicationDto {
   serviceVariantId?: string;
   serviceVariantName?: string;
   serviceVariantType?: string;
+  secondaryServiceVariantId?: string | null;
+  secondaryServiceVariantName?: string | null;
+  includeModification?: boolean;
+  includeDuplicate?: boolean;
+  combinationLabel?: string | null;
+  artaProcessingTier?: string | null;
   element?: string;
   elements?: string;
   officialReceiptNumber?: string;
@@ -1225,9 +1530,13 @@ export interface ApplicationDto {
   correctionAuditTrails: CorrectionAuditTrailDto[];
   issuedDocumentDetails?: IssuedDocumentDetailDto[];
   evaluatingOfficer?: string;
+  evaluatingOfficerId?: string;
   issuingOfficer?: string;
+  issuingOfficerId?: string;
   accountingOfficer?: string;
+  accountingOfficerId?: string;
   cashierOfficer?: string;
+  cashierOfficerId?: string;
   assignedOfficerName?: string;
   assignedOfficerRole?: string;
   renewedFromApplicationId?: string;
@@ -1296,6 +1605,11 @@ export interface ApplicantSummaryDto {
   serviceId?: string;
   serviceVariantId?: string;
   serviceVariantName?: string;
+  secondaryServiceVariantId?: string | null;
+  secondaryServiceVariantName?: string | null;
+  includeModification?: boolean;
+  includeDuplicate?: boolean;
+  combinationLabel?: string | null;
   element?: string;
   elements?: string;
   submissionId?: string;
@@ -1333,6 +1647,12 @@ export interface ApplicationSummaryDto {
   serviceVariantId?: string;
   serviceVariantName?: string;
   serviceVariantType?: string;
+  secondaryServiceVariantId?: string | null;
+  secondaryServiceVariantName?: string | null;
+  includeModification?: boolean;
+  includeDuplicate?: boolean;
+  combinationLabel?: string | null;
+  artaProcessingTier?: string | null;
   element?: string;
   elements?: string;
   officialReceiptNumber?: string;
@@ -1354,9 +1674,13 @@ export interface ApplicationSummaryDto {
   correctionAuditTrails?: CorrectionAuditTrailDto[];
   issuedDocumentDetails?: IssuedDocumentDetailDto[];
   evaluatingOfficer?: string;
+  evaluatingOfficerId?: string;
   issuingOfficer?: string;
+  issuingOfficerId?: string;
   accountingOfficer?: string;
+  accountingOfficerId?: string;
   cashierOfficer?: string;
+  cashierOfficerId?: string;
   assignedOfficerName?: string;
   assignedOfficerRole?: string;
   renewedFromApplicationId?: string;
@@ -1400,6 +1724,12 @@ export interface ApplicationActivityDto {
   serviceName: string;
   serviceCategory?: string;
   serviceVariantName?: string;
+  secondaryServiceVariantId?: string | null;
+  secondaryServiceVariantName?: string | null;
+  includeModification?: boolean;
+  includeDuplicate?: boolean;
+  combinationLabel?: string | null;
+  artaProcessingTier?: string | null;
   element?: string;
   status: string;
   queueTab?: string;
@@ -1407,9 +1737,13 @@ export interface ApplicationActivityDto {
   officerInCharge?: string;
   assignedTo?: string;
   evaluatingOfficer?: string;
+  evaluatingOfficerId?: string;
   accountingOfficer?: string;
+  accountingOfficerId?: string;
   cashierOfficer?: string;
+  cashierOfficerId?: string;
   issuingOfficer?: string;
+  issuingOfficerId?: string;
   endorsedTo?: string;
   submittedAt: string;
   createdAt?: string;
@@ -1447,6 +1781,9 @@ export interface CreateSoaLineItemRequest {
   noOfUnits: number;
   feeRate: number;
   amount: number;
+  particularColumnIndex?: number;
+  particularGroupHeader?: string;
+  percentage?: number;
 }
 
 export interface CalculatedFeeLineItemDto {
@@ -1460,6 +1797,9 @@ export interface CalculatedFeeLineItemDto {
   isSurcharge?: boolean;
   isTax?: boolean;
   calculationNote?: string | null;
+  particularColumnIndex?: number;
+  particularGroupHeader?: string | null;
+  percentage?: number | null;
 }
 
 export interface FeeCalculationResultDto {
@@ -1481,6 +1821,7 @@ export interface FeeCalculationResultDto {
   statutoryBasis?: string | null;
   extractedParameters?: Record<string, string> | null;
   advisories?: string[] | null;
+  combinationSummary?: string | null;
 }
 
 export interface CreateSoaRequest {

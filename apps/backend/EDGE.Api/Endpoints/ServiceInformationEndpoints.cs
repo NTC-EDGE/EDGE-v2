@@ -61,6 +61,7 @@ public static class ServiceInformationEndpoints
     public static async Task<IResult> GetServiceInformations(
         string? search,
         Guid? serviceId,
+        Guid? serviceCategoryId,
         int? pageNumber,
         int? pageSize,
         IMediator mediator)
@@ -69,7 +70,8 @@ public static class ServiceInformationEndpoints
             search,
             serviceId,
             pageNumber ?? 1,
-            pageSize ?? 10
+            pageSize ?? 10,
+            serviceCategoryId
         ));
         return Results.Ok(result);
     }

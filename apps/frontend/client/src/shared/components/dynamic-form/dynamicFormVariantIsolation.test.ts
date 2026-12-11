@@ -354,4 +354,36 @@ describe("Client Dynamic Form - Variant Isolation and Base Propagation", () => {
     expect(renderedFields[0]?.label).toBe("Existing Broadcast Call Sign");
     expect(renderedFields[0]?.value).toBe("DWXX-FM");
   });
+
+  it("combination application (Renewal + Modification) unlocks both Renewal and Modification Form Builder fields while keeping New-only fields hidden", () => {
+    const renewalOnlyCond = JSON.stringify({ variants: ["Renewal"] });
+    const modOnlyCond = JSON.stringify({ variants: ["Modification"] });
+    const modUuidCond = JSON.stringify({ variants: ["22222222-2222-2222-2222-222222222222"] });
+    const newOnlyCond = JSON.stringify({ variants: ["New"] });
+    const excludedFromRenewalCond = JSON.stringify({ excludedVariants: ["Renewal"] });
+
+    const combinedContext: FormEvaluationContext = {
+      variantId: "11111111-1111-1111-1111-111111111111",
+      variantType: "Renewal",
+      applicationType: "Renewal",
+      variantName: "Commercial ROC (Renewal)",
+      variantDescription: "Commercial ROC Renewal",
+      secondaryVariantId: "22222222-2222-2222-2222-222222222222",
+      secondaryVariantType: "Modification",
+      secondaryVariantName: "Commercial ROC (Modification)",
+      secondaryVariantDescription: "Commercial ROC Modification",
+      includeModification: true,
+      includeDuplicate: true,
+    };
+
+    expect(evaluateVisibilityCondition(renewalOnlyCond, combinedContext)).toBe(true);
+    expect(evaluateVisibilityCondition(modOnlyCond, combinedContext)).toBe(true);
+    expect(evaluateVisibilityCondition(modUuidCond, combinedContext)).toBe(true);
+    expect(evaluateVisibilityCondition(newOnlyCond, combinedContext)).toBe(false);
+    // Excluded only on Renewal, but allowed on Modification -> visible on combined Renewal + Modification
+    expect(evaluateVisibilityCondition(excludedFromRenewalCond, combinedContext)).toBe(true);
+    // Semicolon syntax
+    expect(evaluateVisibilityCondition("variant:MODIFICATION", combinedContext)).toBe(true);
+    expect(evaluateVisibilityCondition("variant:NEW", combinedContext)).toBe(false);
+  });
 });

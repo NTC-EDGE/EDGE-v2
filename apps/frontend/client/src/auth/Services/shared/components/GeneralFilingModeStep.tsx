@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from "react";
-import { View, Text, TouchableOpacity, Alert, Platform, ActivityIndicator } from "react-native";
+import { View, Text, TouchableOpacity, Alert, Platform, ActivityIndicator, useWindowDimensions, ScrollView } from "react-native";
 import * as DocumentPicker from "expo-document-picker";
 import { Icon, COLORS, TYPOGRAPHY } from "@edge/ui";
 import { Select } from "../../../../shared/components/Select";
@@ -12,6 +12,11 @@ import {
   isRequirementMandatory,
 } from "../hooks/useGeneralServiceWizard";
 import { isServiceVariantIndividual } from "../helpers/applicantDisplayHelper";
+import {
+  formatCombinationLabel,
+  resolveArtaProcessingTier,
+  resolveCombinationCapabilities,
+} from "../helpers/combinationApplicationHelper";
 import {
   getSpreadsheetTemplateForService,
   downloadTemplateFile,
@@ -46,6 +51,7 @@ interface GeneralFilingModeStepProps {
   variants?: ServiceVariantItem[];
   variantElements?: ServiceVariantElementItem[];
   variantRequirements?: Array<ServiceRequirementItem | string>;
+  allowCombinationApplications?: boolean;
   selectedVariantId?: string;
   onSelectVariant?: (variantId: string, variantName: string) => void;
   selectedElementId?: string;
@@ -102,6 +108,7 @@ export function GeneralFilingModeStep({
   variants = [],
   variantElements = [],
   variantRequirements = [],
+  allowCombinationApplications = false,
   selectedVariantId = "",
   onSelectVariant,
   selectedElementId = "",
@@ -130,7 +137,10 @@ export function GeneralFilingModeStep({
   onApplicantsImported,
   errors = {},
 }: GeneralFilingModeStepProps) {
+  const { width } = useWindowDimensions();
+  const isMobile = width < 640;
   const [loading, setLoading] = useState(false);
+  const [showCombinationInfo, setShowCombinationInfo] = useState(false);
   const [pendingImportResult, setPendingImportResult] = useState<CsvParseResult | null>(null);
   const [localSelectedClassId, setLocalSelectedClassId] = useState<string>("");
   const [selectedGeoRegionId, setSelectedGeoRegionId] = useState<string>("");
@@ -405,7 +415,57 @@ export function GeneralFilingModeStep({
     if (matched && onSelectVariant) {
       onSelectVariant(matched.id, formatVariantLabel(matched));
     }
+    if (updateActiveApplicant) {
+      updateActiveApplicant({
+        secondaryServiceVariantId: undefined,
+        secondaryServiceVariantName: undefined,
+        includeModification: false,
+        includeDuplicate: false,
+      });
+    }
   };
+
+  const combinationCapabilities = useMemo(
+    () => resolveCombinationCapabilities(service, displayVariants, activeVariantId),
+    [service, displayVariants, activeVariantId]
+  );
+
+  const isModificationCombined = Boolean(
+    activeApplicant?.includeModification && combinationCapabilities.canIncludeModification
+  );
+  const isDuplicateCombined = Boolean(
+    activeApplicant?.includeDuplicate && combinationCapabilities.canIncludeDuplicate
+  );
+  const hasActiveCombination = isModificationCombined || isDuplicateCombined;
+  const activeCombinationLabel = useMemo(
+    () =>
+      formatCombinationLabel(
+        combinationCapabilities.primaryVariantType,
+        isModificationCombined,
+        isDuplicateCombined,
+        activeVariant ? formatVariantLabel(activeVariant) : undefined
+      ),
+    [combinationCapabilities.primaryVariantType, isModificationCombined, isDuplicateCombined, activeVariant]
+  );
+  const effectiveArtaTier = useMemo(
+    () =>
+      resolveArtaProcessingTier(
+        service?.category,
+        service?.code,
+        service?.title,
+        combinationCapabilities.primaryVariantType,
+        isModificationCombined,
+        isDuplicateCombined
+      ),
+    [
+      service?.category,
+      service?.code,
+      service?.title,
+      combinationCapabilities.primaryVariantType,
+      isModificationCombined,
+      isDuplicateCombined,
+    ]
+  );
 
   // Station Class / Element Options for component 2
   const activeVariantName = activeVariant?.name || activeVariant?.description || "";
@@ -562,6 +622,190 @@ export function GeneralFilingModeStep({
             )}
           </View>
         )}
+
+        {/* NTC Citizen's Charter & ARTA Combination Modifiers (Optional — gated by Regional Office setting) */}
+        {allowCombinationApplications && combinationCapabilities.canCombine && updateActiveApplicant && (
+          <View
+            style={{
+              marginTop: 14,
+              backgroundColor: "#F8FAFC",
+              borderWidth: 1,
+              borderColor: hasActiveCombination ? "#2563EB" : "#CBD5E1",
+              borderRadius: 12,
+              padding: 14,
+              gap: 10,
+            }}
+          >
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1 }}>
+                <Icon name="layers" size={15} color="#1D4ED8" />
+                <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 13, fontWeight: "700", color: "#0F2C59" }}>
+                  Combine Additional Request(s) — Optional
+                </Text>
+              </View>
+              <TouchableOpacity
+                activeOpacity={0.75}
+                onPress={() => setShowCombinationInfo((prev) => !prev)}
+                accessibilityRole="button"
+                accessibilityLabel="Toggle combination application regulations"
+                style={{
+                  width: 28,
+                  height: 28,
+                  borderRadius: 14,
+                  backgroundColor: showCombinationInfo ? "#DBEAFE" : "#EFF6FF",
+                  borderWidth: 1,
+                  borderColor: showCombinationInfo ? "#3B82F6" : "#BFDBFE",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <Icon name="info" size={14} color="#1D4ED8" />
+              </TouchableOpacity>
+            </View>
+
+            {showCombinationInfo && (
+              <View
+                style={{
+                  backgroundColor: "#EFF6FF",
+                  borderWidth: 1,
+                  borderColor: "#BFDBFE",
+                  borderRadius: 8,
+                  padding: 10,
+                  gap: 4,
+                }}
+              >
+                <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 11.5, fontWeight: "700", color: "#1E40AF" }}>
+                  NTC Citizen&apos;s Charter &amp; RA 11032 (ARTA) Single Filing
+                </Text>
+                <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 11.5, color: "#1E3A8A", lineHeight: 16 }}>
+                  Related actions on the same existing credential may be combined in one unified filing with one Statement of Account and a single ₱30.00 Documentary Stamp Tax (DST).
+                  {isDuplicateCombined
+                    ? " Duplicate Replacement requires a Notarized Affidavit of Loss in place of surrendering the original credential."
+                    : ""}
+                </Text>
+                {hasActiveCombination && (
+                  <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 11.5, fontWeight: "600", color: "#047857", marginTop: 2 }}>
+                    ARTA Processing Classification: {effectiveArtaTier}
+                  </Text>
+                )}
+              </View>
+            )}
+
+            {combinationCapabilities.canIncludeModification && (
+              <TouchableOpacity
+                activeOpacity={0.75}
+                onPress={() => {
+                  const nextVal = !isModificationCombined;
+                  updateActiveApplicant({
+                    includeModification: nextVal,
+                    secondaryServiceVariantId: nextVal ? combinationCapabilities.modificationVariantId : undefined,
+                    secondaryServiceVariantName: nextVal ? combinationCapabilities.modificationVariantName : undefined,
+                  });
+                }}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "flex-start",
+                  gap: 10,
+                  padding: 12,
+                  borderRadius: 10,
+                  borderWidth: isModificationCombined ? 1.5 : 1,
+                  borderColor: isModificationCombined ? "#1D4ED8" : "#CBD5E1",
+                  backgroundColor: isModificationCombined ? "#EFF6FF" : "#FFFFFF",
+                }}
+              >
+                <View
+                  style={{
+                    width: 20,
+                    height: 20,
+                    borderRadius: 5,
+                    borderWidth: 2,
+                    borderColor: isModificationCombined ? "#1D4ED8" : "#94A3B8",
+                    backgroundColor: isModificationCombined ? "#1D4ED8" : "#FFFFFF",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    marginTop: 1,
+                  }}
+                >
+                  {isModificationCombined && <Icon name="check" size={12} color="#FFFFFF" />}
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 13, fontWeight: "700", color: "#0F2C59" }}>
+                    Include Modification (+ Modification)
+                  </Text>
+                  <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 11.5, color: "#64748B", marginTop: 2, lineHeight: 16 }}>
+                    Also update personal/corporate details, station location, equipment, or technical particulars while renewing.
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            )}
+
+            {combinationCapabilities.canIncludeDuplicate && (
+              <TouchableOpacity
+                activeOpacity={0.75}
+                onPress={() => {
+                  updateActiveApplicant({
+                    includeDuplicate: !isDuplicateCombined,
+                  });
+                }}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "flex-start",
+                  gap: 10,
+                  padding: 12,
+                  borderRadius: 10,
+                  borderWidth: isDuplicateCombined ? 1.5 : 1,
+                  borderColor: isDuplicateCombined ? "#1D4ED8" : "#CBD5E1",
+                  backgroundColor: isDuplicateCombined ? "#EFF6FF" : "#FFFFFF",
+                }}
+              >
+                <View
+                  style={{
+                    width: 20,
+                    height: 20,
+                    borderRadius: 5,
+                    borderWidth: 2,
+                    borderColor: isDuplicateCombined ? "#1D4ED8" : "#94A3B8",
+                    backgroundColor: isDuplicateCombined ? "#1D4ED8" : "#FFFFFF",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    marginTop: 1,
+                  }}
+                >
+                  {isDuplicateCombined && <Icon name="check" size={12} color="#FFFFFF" />}
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 13, fontWeight: "700", color: "#0F2C59" }}>
+                    Include Duplicate Replacement (+ Duplicate / Lost or Mutilated)
+                  </Text>
+                  <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 11.5, color: "#64748B", marginTop: 2, lineHeight: 16 }}>
+                    Request replacement for a lost or mutilated credential. Requires a Notarized Affidavit of Loss (waives surrendering the original copy).
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            )}
+
+            {hasActiveCombination && (
+              <View
+                style={{
+                  backgroundColor: "#ECFDF5",
+                  borderWidth: 1,
+                  borderColor: "#A7F3D0",
+                  borderRadius: 8,
+                  paddingHorizontal: 10,
+                  paddingVertical: 8,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 6,
+                }}
+              >
+                <Icon name="layers" size={13} color="#047857" />
+                <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, fontWeight: "700", color: "#065F46", flex: 1 }}>
+                  Selected Combination: {activeCombinationLabel}
+                </Text>
+              </View>
+            )}
+          </View>
+        )}
       </View>
 
       {/* ── 2. Select Service Variant Element / Class Option* ── */}
@@ -595,56 +839,114 @@ export function GeneralFilingModeStep({
           Select the station class or radio element for this application:
         </Text>
 
-        <View style={{ gap: 10 }}>
-          {classOptions.map((opt) => {
-            const isSelected = selectedClassId === opt.id || (isLifetime && opt.id === "class-a-lifetime");
-            return (
-              <TouchableOpacity
-                key={opt.id}
-                onPress={() => {
-                  setLocalSelectedClassId(opt.id);
-                  onSelectElement?.(opt.id, opt.title);
-                }}
-                activeOpacity={0.7}
-                style={{
-                  flexDirection: "row",
-                  alignItems: "flex-start",
-                  padding: 14,
-                  borderRadius: 10,
-                  borderWidth: isSelected ? 2 : 1,
-                  borderColor: isSelected ? "#0F2C59" : "#CBD5E1",
-                  backgroundColor: isSelected ? "#F0F9FF" : "#FFFFFF",
-                }}
-              >
-                <View
+        {classOptions.length > 5 ? (
+          <ScrollView
+            style={{ maxHeight: 280 }}
+            contentContainerStyle={{ gap: 10 }}
+            nestedScrollEnabled={true}
+            showsVerticalScrollIndicator={true}
+          >
+            {classOptions.map((opt) => {
+              const isSelected = selectedClassId === opt.id || (isLifetime && opt.id === "class-a-lifetime");
+              return (
+                <TouchableOpacity
+                  key={opt.id}
+                  onPress={() => {
+                    setLocalSelectedClassId(opt.id);
+                    onSelectElement?.(opt.id, opt.title);
+                  }}
+                  activeOpacity={0.7}
                   style={{
-                    width: 20,
-                    height: 20,
+                    flexDirection: "row",
+                    alignItems: "flex-start",
+                    padding: 14,
                     borderRadius: 10,
-                    borderWidth: 2,
-                    borderColor: isSelected ? "#0F2C59" : "#94A3B8",
-                    justifyContent: "center",
-                    alignItems: "center",
-                    marginRight: 12,
-                    marginTop: 2,
+                    borderWidth: isSelected ? 2 : 1,
+                    borderColor: isSelected ? "#0F2C59" : "#CBD5E1",
+                    backgroundColor: isSelected ? "#F0F9FF" : "#FFFFFF",
                   }}
                 >
-                  {isSelected && (
-                    <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: "#0F2C59" }} />
-                  )}
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 13, fontWeight: "700", color: isSelected ? "#0F2C59" : "#1E293B", marginBottom: 2 }}>
-                    {opt.title}
-                  </Text>
-                  <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, color: "#64748B", lineHeight: 16 }}>
-                    {opt.desc}
-                  </Text>
-                </View>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
+                  <View
+                    style={{
+                      width: 20,
+                      height: 20,
+                      borderRadius: 10,
+                      borderWidth: 2,
+                      borderColor: isSelected ? "#0F2C59" : "#94A3B8",
+                      justifyContent: "center",
+                      alignItems: "center",
+                      marginRight: 12,
+                      marginTop: 2,
+                    }}
+                  >
+                    {isSelected && (
+                      <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: "#0F2C59" }} />
+                    )}
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 13, fontWeight: "700", color: isSelected ? "#0F2C59" : "#1E293B", marginBottom: 2 }}>
+                      {opt.title}
+                    </Text>
+                    <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, color: "#64748B", lineHeight: 16 }}>
+                      {opt.desc}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+        ) : (
+          <View style={{ gap: 10 }}>
+            {classOptions.map((opt) => {
+              const isSelected = selectedClassId === opt.id || (isLifetime && opt.id === "class-a-lifetime");
+              return (
+                <TouchableOpacity
+                  key={opt.id}
+                  onPress={() => {
+                    setLocalSelectedClassId(opt.id);
+                    onSelectElement?.(opt.id, opt.title);
+                  }}
+                  activeOpacity={0.7}
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "flex-start",
+                    padding: 14,
+                    borderRadius: 10,
+                    borderWidth: isSelected ? 2 : 1,
+                    borderColor: isSelected ? "#0F2C59" : "#CBD5E1",
+                    backgroundColor: isSelected ? "#F0F9FF" : "#FFFFFF",
+                  }}
+                >
+                  <View
+                    style={{
+                      width: 20,
+                      height: 20,
+                      borderRadius: 10,
+                      borderWidth: 2,
+                      borderColor: isSelected ? "#0F2C59" : "#94A3B8",
+                      justifyContent: "center",
+                      alignItems: "center",
+                      marginRight: 12,
+                      marginTop: 2,
+                    }}
+                  >
+                    {isSelected && (
+                      <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: "#0F2C59" }} />
+                    )}
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 13, fontWeight: "700", color: isSelected ? "#0F2C59" : "#1E293B", marginBottom: 2 }}>
+                      {opt.title}
+                    </Text>
+                    <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, color: "#64748B", lineHeight: 16 }}>
+                      {opt.desc}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        )}
 
         {(errors?.["selectedElementId"] || errors?.["element"]) && (
           <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, color: "#EF4444", marginTop: 8 }}>
@@ -881,8 +1183,8 @@ export function GeneralFilingModeStep({
                 </Text>
               </View>
 
-              <View style={{ flexDirection: "row", gap: 12 }}>
-                <View style={{ flex: 1 }}>
+              <View style={{ flexDirection: isMobile ? "column" : "row", gap: 12 }}>
+                <View style={isMobile ? undefined : { flex: 1 }}>
                   <ValidatedInput
                     label="First Name"
                     required={true}
@@ -902,7 +1204,7 @@ export function GeneralFilingModeStep({
                     }}
                   />
                 </View>
-                <View style={{ flex: 1 }}>
+                <View style={isMobile ? undefined : { flex: 1 }}>
                   <ValidatedInput
                     label="Middle Name"
                     placeholder="e.g., Protacio"
@@ -920,7 +1222,7 @@ export function GeneralFilingModeStep({
                     }}
                   />
                 </View>
-                <View style={{ flex: 1 }}>
+                <View style={isMobile ? undefined : { flex: 1 }}>
                   <ValidatedInput
                     label="Last Name"
                     required={true}
@@ -940,7 +1242,7 @@ export function GeneralFilingModeStep({
                     }}
                   />
                 </View>
-                <View style={{ flex: 0.8 }}>
+                <View style={isMobile ? undefined : { flex: 0.8 }}>
                   <Select
                     label="Suffix"
                     options={SUFFIX_OPTIONS}
@@ -960,8 +1262,8 @@ export function GeneralFilingModeStep({
                 </View>
               </View>
 
-              <View style={{ flexDirection: "row", gap: 12 }}>
-                <View style={{ flex: 1 }}>
+              <View style={{ flexDirection: isMobile ? "column" : "row", gap: 12 }}>
+                <View style={isMobile ? undefined : { flex: 1 }}>
                   <ValidatedInput
                     label="Representative Position / Designation"
                     placeholder="e.g., Authorized Representative / Manager / Trustee / Liaison Officer"
@@ -975,16 +1277,20 @@ export function GeneralFilingModeStep({
                 </View>
               </View>
 
-              <View style={{ flexDirection: "row", gap: 12 }}>
-                <View style={{ flex: 1 }}>
+              <View style={{ flexDirection: isMobile ? "column" : "row", gap: 12 }}>
+                <View style={isMobile ? undefined : { flex: 1 }}>
                   <ValidatedInput
                     label="Contact Number"
+                    required={true}
                     placeholder="e.g., 09171234567"
+                    keyboardType="phone-pad"
+                    maxLength={13}
                     value={
                       activeApplicant?.representativeContactNumber ??
                       (appMode !== "BULK" ? (activeApplicant?.contactNo ?? companyContactNo) : "") ??
                       ""
                     }
+                    error={errors?.["representativeContactNumber"]}
                     onChangeText={(text) => {
                       onCompanyContactNoChange?.(text);
                       updateActiveApplicant?.({
@@ -994,15 +1300,19 @@ export function GeneralFilingModeStep({
                     }}
                   />
                 </View>
-                <View style={{ flex: 1 }}>
+                <View style={isMobile ? undefined : { flex: 1 }}>
                   <ValidatedInput
                     label="Email Address"
+                    required={true}
                     placeholder="e.g., representative@domain.com"
+                    keyboardType="email-address"
+                    autoCapitalize="none"
                     value={
                       activeApplicant?.representativeEmail ??
                       (appMode !== "BULK" ? activeApplicant?.email : "") ??
                       ""
                     }
+                    error={errors?.["representativeEmail"]}
                     onChangeText={(text) => {
                       updateActiveApplicant?.({
                         representativeEmail: text,
@@ -1076,8 +1386,8 @@ export function GeneralFilingModeStep({
                     </Text>
                   </View>
 
-                  <View style={{ flexDirection: "row", gap: 12 }}>
-                    <View style={{ flex: 1 }}>
+                  <View style={{ flexDirection: isMobile ? "column" : "row", gap: 12 }}>
+                    <View style={isMobile ? undefined : { flex: 1 }}>
                       <Select
                         label="Region"
                         placeholder={loadingRegions ? "Loading regions..." : "Select Region..."}
@@ -1104,7 +1414,7 @@ export function GeneralFilingModeStep({
                         }}
                       />
                     </View>
-                    <View style={{ flex: 1 }}>
+                    <View style={isMobile ? undefined : { flex: 1 }}>
                       <Select
                         label="Province"
                         placeholder={
@@ -1145,8 +1455,8 @@ export function GeneralFilingModeStep({
                     </View>
                   </View>
 
-                  <View style={{ flexDirection: "row", gap: 12 }}>
-                    <View style={{ flex: 1 }}>
+                  <View style={{ flexDirection: isMobile ? "column" : "row", gap: 12 }}>
+                    <View style={isMobile ? undefined : { flex: 1 }}>
                       <Select
                         label="City / Municipality"
                         placeholder={
@@ -1185,7 +1495,7 @@ export function GeneralFilingModeStep({
                         }}
                       />
                     </View>
-                    <View style={{ flex: 1 }}>
+                    <View style={isMobile ? undefined : { flex: 1 }}>
                       <Select
                         label="Barangay"
                         placeholder={
@@ -1220,8 +1530,8 @@ export function GeneralFilingModeStep({
                     </View>
                   </View>
 
-                  <View style={{ flexDirection: "row", gap: 12 }}>
-                    <View style={{ flex: 2 }}>
+                  <View style={{ flexDirection: isMobile ? "column" : "row", gap: 12 }}>
+                    <View style={isMobile ? undefined : { flex: 2 }}>
                       <ValidatedInput
                         label="Street / Building / Unit No."
                         placeholder="e.g., 123 Ayala Avenue, Tower One"
@@ -1250,7 +1560,7 @@ export function GeneralFilingModeStep({
                         }}
                       />
                     </View>
-                    <View style={{ flex: 1 }}>
+                    <View style={isMobile ? undefined : { flex: 1 }}>
                       <ValidatedInput
                         label="Zip Code"
                         placeholder="e.g., 1226"
@@ -1311,6 +1621,7 @@ export function GeneralFilingModeStep({
           <View
             style={{
               flexDirection: "row",
+              flexWrap: "wrap",
               alignItems: "center",
               padding: 14,
               borderRadius: 10,
@@ -1332,7 +1643,7 @@ export function GeneralFilingModeStep({
             >
               <Icon name="user" size={16} color="#15803D" />
             </View>
-            <View style={{ flex: 1 }}>
+            <View style={{ flex: 1, minWidth: 160 }}>
               <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 13, fontWeight: "700", color: "#15803D" }}>
                 Single Application (1 Individual Applicant)
               </Text>

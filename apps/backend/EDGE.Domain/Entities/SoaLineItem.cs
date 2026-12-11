@@ -16,4 +16,7 @@ public class SoaLineItem : BaseEntity
     public int NoOfUnits { get; set; }
     public decimal FeeRate { get; set; }
     public decimal Amount { get; set; }
+    public int ParticularColumnIndex { get; set; } = 1;
+    public string? ParticularGroupHeader { get; set; }
+    public decimal? Percentage { get; set; }
 }

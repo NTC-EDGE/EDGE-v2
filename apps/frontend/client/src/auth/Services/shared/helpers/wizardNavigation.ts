@@ -213,6 +213,32 @@ export function handleWizardNext({
           step2Errors.representativeLastName = "Please enter the Authorized Representative Last Name.";
         }
       }
+
+      const repContact = (
+        activeApplicant.representativeContactNumber ??
+        (appMode !== "BULK" ? activeApplicant.contactNo : "") ??
+        ""
+      ).trim();
+      const repContactError = validateContactNumber(repContact);
+      if (repContactError !== null) {
+        step2Errors.representativeContactNumber =
+          repContact === ""
+            ? "Please enter the Authorized Representative Contact Number."
+            : repContactError;
+      }
+
+      const repEmail = (
+        activeApplicant.representativeEmail ??
+        (appMode !== "BULK" ? activeApplicant.email : "") ??
+        ""
+      ).trim();
+      const repEmailError = validateEmailAddress(repEmail);
+      if (repEmailError !== null) {
+        step2Errors.representativeEmail =
+          repEmail === ""
+            ? "Please enter the Authorized Representative Email Address."
+            : repEmailError;
+      }
     }
 
     if (variants && variants.length > 0 && (!activeApplicant.selectedVariantId || activeApplicant.selectedVariantId.trim() === "")) {

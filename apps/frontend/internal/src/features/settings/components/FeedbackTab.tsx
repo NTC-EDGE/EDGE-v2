@@ -9,8 +9,10 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { COLORS, SPACING, RADIUS, SHADOWS, TYPOGRAPHY, Icon as Lucide, SkeletonLoader } from '@edge/ui';
-import { useAdminFeedback, FeedbackDto } from '@edge/api';
+import { useAdminFeedback, parseNtcCsmSurveyRatings } from '@edge/api';
 import { useAuthContext } from '../../auth/context/AuthContext';
+import { StatutoryReportPreviewModal } from '../../reports/components/StatutoryReportPreviewModal';
+import { STATUTORY_REPORTS_LIST } from '../../reports/utils/statutoryReportGenerator';
 import { FeedbackItem } from '../types/adminSettingsTypes';
 
 interface FeedbackTabProps {
@@ -27,6 +29,26 @@ export function FeedbackTab({ onDeleteFeedback }: FeedbackTabProps) {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [showArtaCsmModal, setShowArtaCsmModal] = useState(false);
+
+  const artaCsmReportMeta = useMemo(
+    () => STATUTORY_REPORTS_LIST.find((r) => r.code === 'ARTA-CSM-EXT') ?? null,
+    []
+  );
+
+  const defaultMonthRange = useMemo(() => {
+    const now = new Date();
+    const start = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10);
+    const end = now.toISOString().slice(0, 10);
+    return { start, end, period: `${start} to ${end}` };
+  }, []);
+
+  const tenantDisplayName = useMemo(() => {
+    const fromFb = apiFeedback.find((f) => typeof f.tenantName === 'string' && f.tenantName.trim().length > 0)?.tenantName;
+    if (typeof fromFb === 'string' && fromFb.trim().length > 0) return fromFb.trim();
+    if (typeof user?.tenantName === 'string' && user.tenantName.trim().length > 0) return user.tenantName.trim();
+    return 'NTC Regional Office';
+  }, [apiFeedback, user?.tenantName]);
 
   const filteredFeedback = useMemo(() => {
     if (searchQuery.trim() === '') return apiFeedback;
@@ -38,7 +60,9 @@ export function FeedbackTab({ onDeleteFeedback }: FeedbackTabProps) {
         item.subject.toLowerCase().includes(lower) ||
         item.message.toLowerCase().includes(lower) ||
         (item.tenantName ?? '').toLowerCase().includes(lower) ||
-        (item.tenantCode ?? '').toLowerCase().includes(lower)
+        (item.tenantCode ?? '').toLowerCase().includes(lower) ||
+        (item.referenceNumber ?? '').toLowerCase().includes(lower) ||
+        (item.serviceName ?? '').toLowerCase().includes(lower)
     );
   }, [apiFeedback, searchQuery]);
 
@@ -85,6 +109,15 @@ export function FeedbackTab({ onDeleteFeedback }: FeedbackTabProps) {
 
         {/* Refresh & Filter Controls */}
         <View style={styles.filterControlsRow}>
+          {artaCsmReportMeta !== null && (
+            <Pressable
+              style={[styles.filterBtn, styles.csmReportBtn]}
+              onPress={() => setShowArtaCsmModal(true)}
+            >
+              <Lucide name="file-text" size={15} color="#0F766E" />
+              <Text style={[styles.filterBtnText, styles.csmReportBtnText]}>ARTA CSM Report</Text>
+            </Pressable>
+          )}
           <Pressable style={styles.filterBtn} onPress={() => refetch()}>
             <Lucide name="refresh-cw" size={15} color={COLORS.brand[700]} />
             <Text style={styles.filterBtnText}>Refresh</Text>
@@ -123,6 +156,8 @@ export function FeedbackTab({ onDeleteFeedback }: FeedbackTabProps) {
           ) : (
             filteredFeedback.map((item) => {
               const isExpanded = expandedId === item.id;
+              const isPreReleaseCsm = item.feedbackContext === 'PreRelease';
+              const csmRatings = parseNtcCsmSurveyRatings(item.surveyRatingsJson);
 
               return (
                 <View key={item.id} style={[styles.card, SHADOWS.card]}>
@@ -139,6 +174,54 @@ export function FeedbackTab({ onDeleteFeedback }: FeedbackTabProps) {
 
                         <Text style={styles.separatorDot}>·</Text>
                         {renderRatingStars(item.rating)}
+
+                        {isPreReleaseCsm && (
+                          <View
+                            style={{
+                              backgroundColor: '#ECFDF5',
+                              borderWidth: 1,
+                              borderColor: '#A7F3D0',
+                              paddingHorizontal: 8,
+                              paddingVertical: 2,
+                              borderRadius: 999,
+                            }}
+                          >
+                            <Text
+                              style={{
+                                fontFamily: TYPOGRAPHY.fonts.primary,
+                                fontSize: 11,
+                                fontWeight: '700',
+                                color: '#047857',
+                              }}
+                            >
+                              Pre-Release CSM{csmRatings?.channel === 'WalkIn' ? ' (Walk-In)' : ''}
+                            </Text>
+                          </View>
+                        )}
+
+                        {typeof item.referenceNumber === 'string' && item.referenceNumber.length > 0 && (
+                          <View
+                            style={{
+                              backgroundColor: '#EFF6FF',
+                              borderWidth: 1,
+                              borderColor: '#BFDBFE',
+                              paddingHorizontal: 8,
+                              paddingVertical: 2,
+                              borderRadius: 999,
+                            }}
+                          >
+                            <Text
+                              style={{
+                                fontFamily: TYPOGRAPHY.fonts.primary,
+                                fontSize: 11,
+                                fontWeight: '700',
+                                color: '#1D4ED8',
+                              }}
+                            >
+                              Ref: {item.referenceNumber}
+                            </Text>
+                          </View>
+                        )}
 
                         <Text style={styles.separatorDot}>·</Text>
                         <View style={styles.badgePurple}>
@@ -198,6 +281,68 @@ export function FeedbackTab({ onDeleteFeedback }: FeedbackTabProps) {
                           {item.message || 'No comment provided.'}
                         </Text>
                       </View>
+
+                      {csmRatings !== null && (
+                        <View
+                          style={{
+                            marginTop: 10,
+                            padding: 12,
+                            borderRadius: RADIUS.button,
+                            backgroundColor: '#F8FAFC',
+                            borderWidth: 1,
+                            borderColor: '#E2E8F0',
+                            gap: 8,
+                          }}
+                        >
+                          <Text
+                            style={{
+                              fontFamily: TYPOGRAPHY.fonts.primary,
+                              fontSize: 11,
+                              fontWeight: '700',
+                              color: '#0F2C59',
+                              letterSpacing: 0.4,
+                            }}
+                          >
+                            ARTA CSM BREAKDOWN ({csmRatings.clientType} · CC1: {csmRatings.cc1} · CC2: {csmRatings.cc2} · CC3: {csmRatings.cc3})
+                          </Text>
+                          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                            {[
+                              { label: 'SQD0 Overall', score: csmRatings.sqd0 },
+                              { label: 'SQD1 Time', score: csmRatings.sqd1 },
+                              { label: 'SQD2 Steps', score: csmRatings.sqd2 },
+                              { label: 'SQD3 Ease', score: csmRatings.sqd3 },
+                              { label: 'SQD4 Info', score: csmRatings.sqd4 },
+                              { label: 'SQD5 Fees', score: csmRatings.sqd5 },
+                              { label: 'SQD6 Fairness', score: csmRatings.sqd6 },
+                              { label: 'SQD7 Staff', score: csmRatings.sqd7 },
+                              { label: 'SQD8 Outcome', score: csmRatings.sqd8 },
+                            ].map(({ label, score }) => (
+                              <View
+                                key={label}
+                                style={{
+                                  paddingHorizontal: 8,
+                                  paddingVertical: 4,
+                                  borderRadius: 6,
+                                  backgroundColor: '#FFFFFF',
+                                  borderWidth: 1,
+                                  borderColor: '#CBD5E1',
+                                }}
+                              >
+                                <Text
+                                  style={{
+                                    fontFamily: TYPOGRAPHY.fonts.primary,
+                                    fontSize: 11,
+                                    fontWeight: '600',
+                                    color: '#334155',
+                                  }}
+                                >
+                                  {label}: {String(score)}
+                                </Text>
+                              </View>
+                            ))}
+                          </View>
+                        </View>
+                      )}
                     </View>
                   )}
                 </View>
@@ -214,6 +359,24 @@ export function FeedbackTab({ onDeleteFeedback }: FeedbackTabProps) {
             Showing {filteredFeedback.length} of {apiFeedback.length} entries
           </Text>
         </View>
+      )}
+
+      {/* Official ARTA CSM Report Preview & Export Modal */}
+      {artaCsmReportMeta !== null && (
+        <StatutoryReportPreviewModal
+          visible={showArtaCsmModal}
+          report={artaCsmReportMeta}
+          tenantName={tenantDisplayName}
+          tenantId={user?.tenantId ?? null}
+          period={defaultMonthRange.period}
+          startDate={defaultMonthRange.start}
+          endDate={defaultMonthRange.end}
+          applications={[]}
+          transactions={[]}
+          feedback={apiFeedback}
+          userName={user?.name ?? null}
+          onClose={() => setShowArtaCsmModal(false)}
+        />
       )}
     </View>
   );
@@ -487,5 +650,12 @@ const styles = StyleSheet.create({
     fontFamily: TYPOGRAPHY.fonts.primary,
     color: COLORS.neutral[500],
     fontWeight: '500',
+  },
+  csmReportBtn: {
+    backgroundColor: '#F0FDFA',
+    borderColor: '#99F6E4',
+  },
+  csmReportBtnText: {
+    color: '#0F766E',
   },
 });

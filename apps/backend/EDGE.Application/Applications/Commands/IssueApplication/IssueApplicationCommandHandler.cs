@@ -213,6 +213,7 @@ public class IssueApplicationCommandHandler : IRequestHandler<IssueApplicationCo
         // 8. Transition Application Status to Completed
         var prevAppStatus = app.Status;
         app.Status = ApplicationStatus.Completed;
+        app.LastModifiedAt = DateTime.UtcNow;
 
         var historyAction = isAlternateIssuer
             ? $"Document & License issued by {userContext.StaffName} (Alternate Issuing Officer) on behalf of {originalEvaluatorName}. Form No: {issuedDoc.FormNumber}{(issuedDoc.LicenseNumber != null ? $", License: {issuedDoc.LicenseNumber}" : "")}"

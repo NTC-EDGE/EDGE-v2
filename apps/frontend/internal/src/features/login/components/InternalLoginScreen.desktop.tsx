@@ -9,11 +9,11 @@ import {
 import {
   TYPOGRAPHY,
   AlertToast,
-  Icon as LucideIcon,
   useTheme,
   AnimatedCard,
 } from "@edge/ui";
 import { NtcLogo } from "./NtcLogo";
+import { EdgeBrandHeroCard } from "./EdgeBrandHeroCard";
 import { useLoginForm } from "../hooks/useLoginForm";
 import { LoginForm } from "../forms/LoginForm";
 import { ForgotPasswordScreen } from "./ForgotPasswordScreen";
@@ -51,66 +51,7 @@ export function InternalLoginScreen(): React.ReactElement {
         >
           <View style={[styles.contentRow, isStacked && styles.contentRowStacked]}>
             <View style={[styles.heroLeftCol, isStacked && styles.heroLeftColStacked]}>
-              <View
-                style={[
-                  styles.portalBadge,
-                  { backgroundColor: isDark ? colors.neutral[800] : colors.brand.light },
-                  isStacked && { alignSelf: "center" },
-                ]}
-              >
-                <View style={[styles.badgeDot, { backgroundColor: colors.semantic.success }]} />
-                <Text
-                  style={[
-                    styles.badgeText,
-                    { color: isDark ? colors.brand.primary : colors.brand.secondary },
-                  ]}
-                >
-                  NTC Desktop Application Shell
-                </Text>
-              </View>
-
-              <Text
-                style={[
-                  styles.heroTitle,
-                  { color: colors.text },
-                  isStacked && { textAlign: "center" },
-                  isMobile && { fontSize: 26, lineHeight: 34 },
-                ]}
-              >
-                National Telecommunications Commission
-              </Text>
-
-              <Text
-                style={[
-                  styles.heroSubtitle,
-                  { color: colors.textMuted },
-                  isStacked && { textAlign: "center" },
-                ]}
-              >
-                Desktop Workstation Client for Multi-Role Application Evaluation, Statement of Account (SOA) & Order of Payment Processing, Cashier Receipting, and Regional Operations.
-              </Text>
-
-              <View
-                style={[
-                  styles.desktopInfoCard,
-                  {
-                    backgroundColor: isDark ? colors.neutral[800] : colors.cardBg,
-                    borderColor: colors.border,
-                  },
-                ]}
-              >
-                <LucideIcon
-                  name="monitor"
-                  size={24}
-                  color={isDark ? colors.brand.primary : colors.brand.secondary}
-                />
-                <View style={styles.desktopInfoText}>
-                  <Text style={[styles.desktopInfoTitle, { color: colors.text }]}>Native Desktop Performance</Text>
-                  <Text style={[styles.desktopInfoDesc, { color: colors.textMuted }]}>
-                    Optimized for dual-monitor evaluation workflows and keyboard navigation.
-                  </Text>
-                </View>
-              </View>
+              <EdgeBrandHeroCard compact={isMobile} />
             </View>
 
             <View style={styles.heroRightCol}>

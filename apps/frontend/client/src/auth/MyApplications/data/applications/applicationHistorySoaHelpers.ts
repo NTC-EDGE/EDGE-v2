@@ -72,6 +72,11 @@ export function buildSoaDataFromDto(
       noOfUnits: typeof li.noOfUnits === 'number' && li.noOfUnits > 0 ? li.noOfUnits : 1,
       feeRate: typeof li.feeRate === 'number' ? li.feeRate : 0,
       amount: typeof li.amount === 'number' ? li.amount : 0,
+      particularColumnIndex: typeof li.particularColumnIndex === 'number' && li.particularColumnIndex > 0 ? li.particularColumnIndex : 1,
+      particularGroupHeader: li.particularGroupHeader,
+      percentage: typeof li.percentage === 'number' ? li.percentage : undefined,
+      periodOfCoverageStart: li.periodOfCoverageStart,
+      periodOfCoverageEnd: li.periodOfCoverageEnd,
     })),
   };
 }

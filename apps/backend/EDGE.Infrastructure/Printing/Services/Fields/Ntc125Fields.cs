@@ -20,13 +20,16 @@ public static class Ntc125Fields
             FontSize: 8.5,
             IsBold: true);
 
-        // Row 2 (Top-Y: 252.5 to 267.7)
+        // Row 2 (Top-Y: 252.5 to 267.7) — compact 2-line fallback wrap for long Philippine addresses
         public static readonly PdfField Address = new(
             "Complainant.Address",
             X: 148.0,
             Y: 263.5,
             Width: 416.0,
-            FontSize: 8.0);
+            Height: 15.0,
+            FontSize: 8.0,
+            OverflowBehavior: OverflowBehavior.Wrap,
+            MinFontSize: 5.5);
 
         // Row 3 (Top-Y: 267.5 to 282.8)
         public static readonly PdfField Email = new(
@@ -56,13 +59,16 @@ public static class Ntc125Fields
             FontSize: 8.5,
             IsBold: true);
 
-        // Row 2 (Top-Y: 327.6 to 342.8)
+        // Row 2 (Top-Y: 327.6 to 342.8) — compact 2-line fallback wrap for long business addresses
         public static readonly PdfField BusinessAddress = new(
             "Provider.BusinessAddress",
             X: 148.0,
             Y: 338.5,
             Width: 416.0,
-            FontSize: 8.0);
+            Height: 15.0,
+            FontSize: 8.0,
+            OverflowBehavior: OverflowBehavior.Wrap,
+            MinFontSize: 5.5);
 
         // Row 3 (Top-Y: 342.6 to 357.8)
         public static readonly PdfField ContactNumber = new(

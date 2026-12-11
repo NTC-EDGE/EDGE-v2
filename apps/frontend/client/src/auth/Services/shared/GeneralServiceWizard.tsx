@@ -93,6 +93,7 @@ export function GeneralServiceWizard({
 
   const { width } = useWindowDimensions();
   const isWeb = width > 768;
+  const isMobile = width < 640;
 
   const [localBulkMethod, setLocalBulkMethod] = useState<"MANUAL" | "EXCEL">("MANUAL");
   const [localIsFileUploaded, setLocalIsFileUploaded] = useState(false);
@@ -149,6 +150,7 @@ export function GeneralServiceWizard({
     loadingVariants,
     variantElements,
     variantRequirements,
+    allowCombinationApplications,
     isConfirmModalOpen,
     setIsConfirmModalOpen,
     isAgreedToTerms,
@@ -382,11 +384,11 @@ export function GeneralServiceWizard({
 
   return (
     <View style={{ flex: 1, backgroundColor: COLORS.bg }}>
-      <ScrollView contentContainerStyle={{ padding: 24 }}>
-        <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 20, fontWeight: "700", color: COLORS.neutral[900], marginBottom: 4 }}>
+      <ScrollView contentContainerStyle={{ padding: isMobile ? 12 : 24 }}>
+        <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: isMobile ? 18 : 20, fontWeight: "700", color: COLORS.neutral[900], marginBottom: 4 }}>
           {service.title}
         </Text>
-        <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 13, color: COLORS.neutral[500], marginBottom: 24 }}>
+        <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 13, color: COLORS.neutral[500], marginBottom: isMobile ? 16 : 24 }}>
           {step === 1 ? "Region & Office Selection" : "Application Variant & Filing Mode"}
         </Text>
 
@@ -396,6 +398,7 @@ export function GeneralServiceWizard({
           variants={variants}
           variantElements={variantElements}
           variantRequirements={variantRequirements}
+          allowCombinationApplications={allowCombinationApplications}
           selectedVariantId={activeApplicant.selectedVariantId}
           onSelectVariant={handleSelectVariant}
           selectedRegionId={selectedRegionId}

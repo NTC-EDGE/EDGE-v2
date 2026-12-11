@@ -10,6 +10,7 @@ interface UseEmployeeTableColumnsParams {
   setActivePopoverId: (id: string | null) => void;
   onView: (emp: Employee) => void;
   onEdit: (emp: Employee) => void;
+  onReassignFieldOffice: (emp: Employee) => void;
   onChangeEmail: (emp: Employee) => void;
   onDelete: (emp: Employee) => void;
 }
@@ -19,6 +20,7 @@ export function useEmployeeTableColumns({
   setActivePopoverId,
   onView,
   onEdit,
+  onReassignFieldOffice,
   onChangeEmail,
   onDelete,
 }: UseEmployeeTableColumnsParams): ColumnDef<Employee, unknown>[] {
@@ -65,10 +67,23 @@ export function useEmployeeTableColumns({
         meta: { flex: 1.5 },
       },
       {
+        accessorKey: 'fieldOffice',
+        header: 'Field Office',
+        cell: (info) => {
+          const emp = info.row.original;
+          return (
+            <Text style={styles.tableCellText} numberOfLines={1}>
+              {emp.fieldOffice || emp.location || 'Regional Main Office'}
+            </Text>
+          );
+        },
+        meta: { flex: 1.8 },
+      },
+      {
         accessorKey: 'department',
         header: 'Department',
         cell: (info) => <Text style={styles.tableCellText}>{String(info.getValue())}</Text>,
-        meta: { flex: 2.2 },
+        meta: { flex: 1.8 },
       },
       {
         id: 'actions',
@@ -82,6 +97,7 @@ export function useEmployeeTableColumns({
               setActivePopoverId={setActivePopoverId}
               onView={onView}
               onEdit={onEdit}
+              onReassignFieldOffice={onReassignFieldOffice}
               onChangeEmail={onChangeEmail}
               onDelete={onDelete}
             />
@@ -90,7 +106,7 @@ export function useEmployeeTableColumns({
         meta: { flex: 1.0 },
       },
     ],
-    [activePopoverId, setActivePopoverId, onView, onEdit, onChangeEmail, onDelete]
+    [activePopoverId, setActivePopoverId, onView, onEdit, onReassignFieldOffice, onChangeEmail, onDelete]
   );
 }
 

@@ -31,6 +31,7 @@ import { CustomDocPreviewModal } from './applicationDetails/CustomDocPreviewModa
 import { ClientBillingNoticeCard } from './applicationDetails/ClientBillingNoticeCard';
 import { ClientPaymentSubmissionModal } from './applicationDetails/ClientPaymentSubmissionModal';
 import { ClientSoaOpPreviewModal, ClientReportTab } from './applicationDetails/ClientSoaOpPreviewModal';
+import { getPreviewApplicationMetadata } from './applicationDetails/clientSoaOpPreview/clientSoaOpPreviewHelpers';
 import { DocumentPreviewFile } from '../../../shared/components/DocumentPreviewModal';
 import { useApi } from '../../../shared/hooks/useApi';
 import { useToast, extractApiErrorMessage } from '../../../shared/components/Toast';
@@ -41,6 +42,8 @@ import { EditReturnedApplicationModal } from './applicationDetails/EditReturnedA
 import { resolveApplicationTenantId, isGuid } from '../../../shared/helpers/tenantHelper';
 import { openApplicationDetail } from '../../../shared/helpers/applicationNavigationHelper';
 import { resolveFileFromUpload } from '../../Services/shared/helpers/requirementUploadHelper';
+import { PreReleaseFeedbackModal } from '../features/preReleaseFeedback/components/PreReleaseFeedbackModal';
+import { useApplicationFeedbackGate } from '../features/preReleaseFeedback/hooks/useApplicationFeedbackGate';
 
 interface SingleApplicationResponse {
   succeeded?: boolean;
@@ -73,13 +76,19 @@ export function ApplicationDetailsPage({
   const [tablePage, setTablePage] = useState(1);
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
   const [soaOpModalVisible, setSoaOpModalVisible] = useState(false);
-  const [soaOpInitialTab, setSoaOpInitialTab] = useState<ClientReportTab>('soa');
+  const [soaOpInitialTab, setSoaOpInitialTab] = useState<ClientReportTab>('form');
+  const [soaOpInitialApplicantId, setSoaOpInitialApplicantId] = useState<string | undefined>(undefined);
   const [isConvertToRealModalOpen, setIsConvertToRealModalOpen] = useState(false);
   const [isReassessmentModalOpen, setIsReassessmentModalOpen] = useState(false);
   const [isConverting, setIsConverting] = useState(false);
   const [isReprocessing, setIsReprocessing] = useState(false);
   const [uploadingDocId, setUploadingDocId] = useState<string | null>(null);
   const [isEditReturnedModalOpen, setIsEditReturnedModalOpen] = useState(false);
+  const [isFeedbackModalOpen, setIsFeedbackModalOpen] = useState(false);
+  const [pendingIssuedUnlock, setPendingIssuedUnlock] = useState<{
+    applicantId?: string;
+    downloadDoc?: ApplicationDocument;
+  } | null>(null);
 
   useEffect(() => {
     setAppState(initialApp);
@@ -134,25 +143,110 @@ export function ApplicationDetailsPage({
   const [previewCustomDoc, setPreviewCustomDoc] = useState<DocumentPreviewFile | null>(null);
   const [previewLoadingId, setPreviewLoadingId] = useState<string | null>(null);
 
+  const isFeedbackEligibleStage = useMemo(() => {
+    const raw = (app.rawStatus || app.status || '').toLowerCase();
+    const hasOr = Boolean(
+      (typeof app.officialReceiptNumber === 'string' && app.officialReceiptNumber.trim().length > 0) ||
+      (typeof app.op?.officialReceiptNumber === 'string' && app.op.officialReceiptNumber.trim().length > 0)
+    );
+    const hasIssued =
+      (Array.isArray(app.issuedDocumentDetails) && app.issuedDocumentDetails.length > 0) ||
+      raw === 'completed' ||
+      raw === 'approved' ||
+      raw === 'issued';
+    const isForIssuance = raw === 'forissuance' || raw === 'for_issuance' || raw === 'paid';
+    return hasOr || hasIssued || isForIssuance;
+  }, [app.rawStatus, app.status, app.officialReceiptNumber, app.op?.officialReceiptNumber, app.issuedDocumentDetails]);
+
+  const {
+    feedbackStatus,
+    requireFeedbackBeforeRelease,
+    hasSubmittedFeedback,
+    isFeedbackPending,
+    isFeedbackOptionalAvailable,
+    hasSkippedOptionalFeedback,
+    markOptionalFeedbackSkipped,
+    markCompletedOptimistically,
+    refreshFeedbackStatus,
+  } = useApplicationFeedbackGate({
+    applicationId: app.id,
+    isEligibleStage: isFeedbackEligibleStage,
+  });
+
+  const shouldPromptOptionalFeedback = isFeedbackOptionalAvailable && !hasSkippedOptionalFeedback;
+
+  const previewMeta = useMemo(() => getPreviewApplicationMetadata(app), [app]);
+
+  const openReportsModal = (tab: ClientReportTab, applicantId?: string) => {
+    if ((tab === 'soa' && !previewMeta.hasSoa) || (tab === 'op' && !previewMeta.hasOp)) {
+      toast.info(
+        'Pending Accountant Approval',
+        'Statement of Account (SOA) and Order of Payment (OP) will be available once approved by the Regional Accountant.'
+      );
+      return;
+    }
+    if (tab === 'issued' && (isFeedbackPending || shouldPromptOptionalFeedback)) {
+      setPendingIssuedUnlock({ applicantId });
+      setIsFeedbackModalOpen(true);
+      return;
+    }
+    setSoaOpInitialTab(tab);
+    setSoaOpInitialApplicantId(applicantId);
+    setSoaOpModalVisible(true);
+  };
+
+  const isIssuedDocumentRecord = (doc: ApplicationDocument): boolean => {
+    const lowerId = doc.id.toLowerCase();
+    return (
+      doc.category === 'ISSUED_PERMIT' ||
+      doc.category === 'ADMISSION_SLIP' ||
+      lowerId.startsWith('official-issued-license-')
+    );
+  };
+
+  const handleGuardedDownloadDoc = (doc: ApplicationDocument) => {
+    if (isIssuedDocumentRecord(doc) && (isFeedbackPending || shouldPromptOptionalFeedback)) {
+      setPendingIssuedUnlock({ applicantId: doc.applicantId, downloadDoc: doc });
+      setIsFeedbackModalOpen(true);
+      return;
+    }
+    if (onDownloadDoc !== undefined) {
+      onDownloadDoc(doc);
+    }
+  };
+
   const handlePreviewDoc = (doc: ApplicationDocument | null) => {
     if (doc) {
+      const lowerId = doc.id.toLowerCase();
       const lowerName = doc.name.toLowerCase();
+      const isAppForm =
+        lowerId.startsWith('official-application-form-') ||
+        lowerName.startsWith('official_application_form_');
+      const isIssued =
+        doc.category === 'ISSUED_PERMIT' ||
+        doc.category === 'ADMISSION_SLIP' ||
+        lowerId.startsWith('official-issued-license-');
       const isSoa = doc.category === 'SOA' || lowerName.includes('soa') || lowerName.includes('statement');
       const isOr = lowerName.includes('official receipt') || lowerName.includes('or_') || (doc.category === 'RECEIPT' && !lowerName.includes('order of payment') && !lowerName.includes('op'));
       const isOp = lowerName.includes('order of payment') || lowerName.includes('op') || doc.category === 'RECEIPT';
+      if (isAppForm) {
+        openReportsModal('form', doc.applicantId);
+        return;
+      }
+      if (isIssued) {
+        openReportsModal('issued', doc.applicantId);
+        return;
+      }
       if (isSoa) {
-        setSoaOpInitialTab('soa');
-        setSoaOpModalVisible(true);
+        openReportsModal('soa');
         return;
       }
       if (isOr) {
-        setSoaOpInitialTab('or');
-        setSoaOpModalVisible(true);
+        openReportsModal('or');
         return;
       }
       if (isOp) {
-        setSoaOpInitialTab('op');
-        setSoaOpModalVisible(true);
+        openReportsModal('op');
         return;
       }
     }
@@ -670,6 +764,8 @@ export function ApplicationDetailsPage({
             status={app.rawStatus || app.status}
             remarks={app.remarks}
             isAssessmentOnly={isAssessmentOnly}
+            isFeedbackPending={isFeedbackPending}
+            hasSubmittedFeedback={hasSubmittedFeedback}
           />
 
           <ClientBillingNoticeCard
@@ -677,29 +773,26 @@ export function ApplicationDetailsPage({
             isDesktop={isDesktop}
             onProceedToPayment={() => setIsPaymentModalOpen(true)}
             onViewReports={(tab) => {
-              const orNum = app.officialReceiptNumber || app.op?.officialReceiptNumber;
-              const hasOr = Boolean(typeof orNum === 'string' && orNum.trim().length > 0);
-              const defaultTab: 'soa' | 'op' | 'or' = hasOr
-                ? 'or'
-                : (app.isAssessmentOnly || app.intent === 'AssessmentOnly' ? 'soa' : 'op');
-              setSoaOpInitialTab(tab || defaultTab);
-              setSoaOpModalVisible(true);
+              openReportsModal(tab || previewMeta.defaultReportTab, isBulk ? effectiveSelectedApplicant?.id : undefined);
             }}
-            onViewSoa={() => {
-              setSoaOpInitialTab('soa');
-              setSoaOpModalVisible(true);
-            }}
-            onViewOp={() => {
-              setSoaOpInitialTab('op');
-              setSoaOpModalVisible(true);
-            }}
-            onViewOr={() => {
-              setSoaOpInitialTab('or');
-              setSoaOpModalVisible(true);
-            }}
+            onViewSoa={() => openReportsModal('soa')}
+            onViewOp={() => openReportsModal('op')}
+            onViewOr={() => openReportsModal('or')}
             onConvertToReal={() => setIsConvertToRealModalOpen(true)}
             onRequestReassessment={() => setIsReassessmentModalOpen(true)}
             onOpenOfficialApplication={(targetId) => openApplicationDetail(targetId)}
+            isFeedbackPending={isFeedbackPending}
+            isFeedbackOptionalAvailable={isFeedbackOptionalAvailable}
+            hasSkippedOptionalFeedback={hasSkippedOptionalFeedback}
+            hasSubmittedFeedback={hasSubmittedFeedback}
+            feedbackRating={feedbackStatus?.rating ?? null}
+            onOpenFeedbackModal={() => {
+              setPendingIssuedUnlock(null);
+              setIsFeedbackModalOpen(true);
+            }}
+            onSkipOptionalFeedback={() => {
+              markOptionalFeedbackSkipped();
+            }}
           />
 
           {isBulk ? (
@@ -727,7 +820,7 @@ export function ApplicationDetailsPage({
               onPreviewFile={(uri, name) => handleSetPreviewCustomDoc({ uri, name })}
               onPreviewDoc={handlePreviewDoc}
               onPreviewCustomDoc={handleSetPreviewCustomDoc}
-              onDownloadDoc={onDownloadDoc}
+              onDownloadDoc={handleGuardedDownloadDoc}
               previewLoadingId={previewLoadingId}
               setPreviewLoadingId={setPreviewLoadingId}
               canEditRequirements={isReturnedForCorrection}
@@ -750,7 +843,7 @@ export function ApplicationDetailsPage({
               onPreviewFile={(uri, name) => handleSetPreviewCustomDoc({ uri, name })}
               onPreviewDoc={handlePreviewDoc}
               onPreviewCustomDoc={handleSetPreviewCustomDoc}
-              onDownloadDoc={onDownloadDoc}
+              onDownloadDoc={handleGuardedDownloadDoc}
               previewLoadingId={previewLoadingId}
               setPreviewLoadingId={setPreviewLoadingId}
               canEditRequirements={isReturnedForCorrection}
@@ -766,7 +859,7 @@ export function ApplicationDetailsPage({
         primaryName={primaryName}
         previewDoc={previewDoc}
         onClose={() => setPreviewDoc(null)}
-        onDownloadDoc={onDownloadDoc}
+        onDownloadDoc={handleGuardedDownloadDoc}
       />
       <CustomDocPreviewModal
         previewCustomDoc={previewCustomDoc}
@@ -787,9 +880,7 @@ export function ApplicationDetailsPage({
               uploadedAt: (typeof file?.uploadedAt === 'string' ? file.uploadedAt : null) || app.submittedAt || new Date().toISOString(),
               url: typeof file?.uri === 'string' ? file.uri : '',
             };
-            if (onDownloadDoc !== undefined) {
-              onDownloadDoc(docToDownload);
-            }
+            handleGuardedDownloadDoc(docToDownload);
           }
         }}
       />
@@ -797,9 +888,82 @@ export function ApplicationDetailsPage({
         visible={soaOpModalVisible}
         app={app}
         initialTab={soaOpInitialTab}
+        initialApplicantId={soaOpInitialApplicantId}
+        isIssuedLockedByFeedback={isFeedbackPending}
+        onRequestFeedback={() => {
+          setPendingIssuedUnlock({ applicantId: soaOpInitialApplicantId });
+          setSoaOpModalVisible(false);
+          setIsFeedbackModalOpen(true);
+        }}
         onClose={() => setSoaOpModalVisible(false)}
         onProceedToPayment={() => setIsPaymentModalOpen(true)}
       />
+      {typeof app.id === 'string' && app.id.trim().length > 0 && (
+        <PreReleaseFeedbackModal
+          visible={isFeedbackModalOpen}
+          applicationId={app.id}
+          tenantId={resolveApplicationTenantId(app) ?? feedbackStatus?.tenantId ?? null}
+          officeName={app.office || app.tenantName || ''}
+          serviceName={app.serviceName}
+          referenceNumber={app.referenceNumber}
+          senderName={primaryName}
+          senderEmail={singleApplicant?.email || app.email || ''}
+          defaultClientType={
+            isBulk || (app.mode === 'SINGLE' && app.applicantType === 'COMPANY')
+              ? 'Business'
+              : 'Citizen'
+          }
+          defaultRegionOfResidence={app.region || ''}
+          isRequired={requireFeedbackBeforeRelease}
+          unlockActionLabel={
+            pendingIssuedUnlock !== null
+              ? requireFeedbackBeforeRelease
+                ? 'Submit Feedback & Unlock Document'
+                : 'Submit Feedback & View Document'
+              : 'Submit Feedback'
+          }
+          skipActionLabel={pendingIssuedUnlock !== null ? 'Skip & View Document' : 'Skip'}
+          onClose={() => {
+            setIsFeedbackModalOpen(false);
+            setPendingIssuedUnlock(null);
+          }}
+          onSkip={() => {
+            markOptionalFeedbackSkipped();
+            setIsFeedbackModalOpen(false);
+            const pendingTarget = pendingIssuedUnlock;
+            setPendingIssuedUnlock(null);
+            if (pendingTarget?.downloadDoc !== undefined && onDownloadDoc !== undefined) {
+              onDownloadDoc(pendingTarget.downloadDoc);
+            } else if (pendingTarget !== null) {
+              setSoaOpInitialTab('issued');
+              setSoaOpInitialApplicantId(pendingTarget.applicantId);
+              setSoaOpModalVisible(true);
+            }
+          }}
+          onSubmitted={(submitted) => {
+            markCompletedOptimistically(submitted.id, submitted.rating);
+            setIsFeedbackModalOpen(false);
+            toast.success(
+              'NTC CSM Feedback Submitted',
+              pendingIssuedUnlock !== null
+                ? 'Thank you! Your official document is now ready.'
+                : 'Thank you for your feedback!'
+            );
+            void refreshFeedbackStatus();
+            if (pendingIssuedUnlock?.downloadDoc !== undefined && onDownloadDoc !== undefined) {
+              const docToDownload = pendingIssuedUnlock.downloadDoc;
+              setPendingIssuedUnlock(null);
+              onDownloadDoc(docToDownload);
+            } else if (pendingIssuedUnlock !== null) {
+              const targetApplicantId = pendingIssuedUnlock.applicantId;
+              setPendingIssuedUnlock(null);
+              setSoaOpInitialTab('issued');
+              setSoaOpInitialApplicantId(targetApplicantId);
+              setSoaOpModalVisible(true);
+            }
+          }}
+        />
+      )}
       <ClientPaymentSubmissionModal
         visible={isPaymentModalOpen}
         app={app}

@@ -454,6 +454,40 @@ export function ActivityCard({
                 </Text>
               </View>
 
+              {(Boolean(application.includeDuplicate) ||
+                Boolean(application.secondaryServiceVariantId) ||
+                Boolean(application.combinationLabel && application.combinationLabel.includes('+'))) && (
+                <>
+                  <Text style={[styles.dotSeparator, { color: textMuted }]}>•</Text>
+                  <View
+                    style={[
+                      styles.modePill,
+                      {
+                        backgroundColor: isDark ? 'rgba(16, 185, 129, 0.2)' : '#ECFDF5',
+                        borderColor: isDark ? '#059669' : '#A7F3D0',
+                      },
+                    ]}
+                  >
+                    <Lucide
+                      name="layers"
+                      size={10}
+                      color={isDark ? '#34D399' : '#047857'}
+                    />
+                    <Text
+                      style={[
+                        styles.modePillText,
+                        {
+                          color: isDark ? '#34D399' : '#047857',
+                        },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {(application.combinationLabel || 'COMBINED').toUpperCase()}
+                    </Text>
+                  </View>
+                </>
+              )}
+
               {(application.isAssessmentOnly || application.intent === 'AssessmentOnly') && (
                 <>
                   <Text style={[styles.dotSeparator, { color: textMuted }]}>•</Text>
@@ -572,8 +606,8 @@ export function ActivityCard({
         </View>
 
         {/* Bottom row: Assignment + Evaluator Indicator + Type badges */}
-        <View style={styles.bottomRow}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1, minWidth: 0 }}>
+        <View style={[styles.bottomRow, { flexWrap: "wrap", gap: 6 }]}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6, flexShrink: 1, minWidth: 0 }}>
             {effectiveOffice.length > 0 ? (
               <View style={[styles.assignPill, { backgroundColor: isDark ? colors.neutral[800] : colors.neutral[100] }]}>
                 <Lucide name="map-pin" size={10} color={textMuted} />

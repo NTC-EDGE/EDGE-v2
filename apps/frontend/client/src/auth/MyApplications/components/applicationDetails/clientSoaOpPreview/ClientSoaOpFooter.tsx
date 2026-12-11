@@ -1,21 +1,29 @@
 import React from 'react';
-import { View, Text, TouchableOpacity } from 'react-native';
+import { View, Text, TouchableOpacity, useWindowDimensions } from 'react-native';
 import { Icon } from '@edge/ui';
 import { ClientSoaOpFooterProps } from './clientSoaOpPreviewTypes';
 import { modalStyles } from './styles/clientSoaOpModalStyles';
 
 export function ClientSoaOpFooter({
-  isPaid,
+  canPay,
   onClose,
   onProceedToPayment,
 }: ClientSoaOpFooterProps) {
+  const { width } = useWindowDimensions();
+  const isMobile = width < 640;
+
   return (
-    <View style={modalStyles.modalFooter}>
+    <View
+      style={[
+        modalStyles.modalFooter,
+        isMobile && { paddingHorizontal: 12, paddingVertical: 10, gap: 8 },
+      ]}
+    >
       <TouchableOpacity style={modalStyles.secondaryBtn} onPress={onClose} activeOpacity={0.75}>
         <Text style={modalStyles.secondaryBtnText}>Close Preview</Text>
       </TouchableOpacity>
 
-      {onProceedToPayment && !isPaid && (
+      {onProceedToPayment && canPay && (
         <TouchableOpacity
           style={modalStyles.primaryPayBtn}
           onPress={() => {

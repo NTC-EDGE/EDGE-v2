@@ -4,6 +4,10 @@ import {
   PERMIT_DETAILS_SERVICE_OPTIONS as FALLBACK_SERVICES,
   resolvePermitTypes as fallbackResolveTypes,
 } from "../../../../shared/components/dynamic-form/dynamicFormConstants";
+import {
+  isServiceGloballyHidden,
+  parseClientServiceVisibility,
+} from "../../shared/helpers/serviceVisibilityHelper";
 
 export interface DynamicPermitServiceItem {
   id: string;
@@ -34,12 +38,16 @@ export function usePermitServicesQuery(enabled: boolean = true) {
       try {
         setLoading(true);
         setError(null);
-        const res = await api.get<unknown>("/api/v2/services?pageSize=9999").catch((fetchErr: unknown) => {
-          const err = fetchErr instanceof Error ? fetchErr : new Error(String(fetchErr));
-          console.warn("[usePermitServicesQuery] Failed to fetch /api/v2/services:", err);
-          if (active) setError(err);
-          return null;
-        });
+        const [res, visibilityRaw] = await Promise.all([
+          api.get<unknown>("/api/v2/services?pageSize=9999").catch((fetchErr: unknown) => {
+            const err = fetchErr instanceof Error ? fetchErr : new Error(String(fetchErr));
+            console.warn("[usePermitServicesQuery] Failed to fetch /api/v2/services:", err);
+            if (active) setError(err);
+            return null;
+          }),
+          api.get<unknown>("/api/v2/services/client-visibility").catch(() => null),
+        ]);
+        const clientVisibility = parseClientServiceVisibility(visibilityRaw);
 
         if (!active || !isRecord(res)) return;
 
@@ -74,7 +82,7 @@ export function usePermitServicesQuery(enabled: boolean = true) {
             title.toLowerCase().includes("copy of permit");
 
           // Keep the 4 main application permit services (Amateur, Aero, Maritime, FLM) or any permit services
-          if (isPermitCategory && !isCopyService && id && title) {
+          if (isPermitCategory && !isCopyService && id && title && !isServiceGloballyHidden(id, clientVisibility)) {
             permitServices.push({
               id,
               code,

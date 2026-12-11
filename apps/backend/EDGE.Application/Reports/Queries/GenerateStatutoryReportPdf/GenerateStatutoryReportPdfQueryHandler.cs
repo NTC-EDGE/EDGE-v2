@@ -9,6 +9,7 @@ using EDGE.Application.Common.Interfaces;
 using EDGE.Application.Common.Models;
 using EDGE.Application.Reports.Constants;
 using EDGE.Application.Reports.DTOs;
+using EDGE.Application.Reports.Helpers;
 using EDGE.Application.Tenants.DTOs;
 using EDGE.Domain.Authorization;
 using EDGE.Domain.Entities;
@@ -32,6 +33,8 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
     private readonly IRegionalConfigurationService _regionalConfigurationService;
     private readonly IStatutoryReportPdfGenerator _pdfGenerator;
     private readonly IClerkUserService? _clerkUserService;
+    private readonly ITenantDataVisibilityService? _tenantDataVisibilityService;
+    private readonly IUacsAccountRepository? _uacsAccountRepository;
 
     public GenerateStatutoryReportPdfQueryHandler(
         IApplicationFullRepository applicationRepository,
@@ -46,7 +49,9 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
         ITenantMemberRepository tenantMemberRepository,
         IRegionalConfigurationService regionalConfigurationService,
         IStatutoryReportPdfGenerator pdfGenerator,
-        IClerkUserService? clerkUserService = null)
+        IClerkUserService? clerkUserService = null,
+        ITenantDataVisibilityService? tenantDataVisibilityService = null,
+        IUacsAccountRepository? uacsAccountRepository = null)
     {
         _applicationRepository = applicationRepository;
         _tenantRepository = tenantRepository;
@@ -61,6 +66,8 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
         _regionalConfigurationService = regionalConfigurationService;
         _pdfGenerator = pdfGenerator;
         _clerkUserService = clerkUserService;
+        _tenantDataVisibilityService = tenantDataVisibilityService;
+        _uacsAccountRepository = uacsAccountRepository;
     }
 
     public async Task<ApiResponse<StatutoryReportPdfResult>> Handle(
@@ -105,6 +112,35 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
         else
         {
             targetTenantId = request.TenantId ?? _tenantContextService.TenantId;
+        }
+
+        List<Guid>? allowedGlobalTenantIds = null;
+        HashSet<Guid> restrictedTenantIds = new();
+        bool skipAllGlobalOperationalData = false;
+
+        if (isSuperAdmin && _tenantDataVisibilityService != null)
+        {
+            if (targetTenantId.HasValue && targetTenantId.Value != Guid.Empty)
+            {
+                if (!await _tenantDataVisibilityService.CanCurrentUserViewTenantOperationalDataAsync(targetTenantId.Value, cancellationToken))
+                {
+                    return ApiResponse<StatutoryReportPdfResult>.Fail(
+                        "403 Forbidden: This regional office has restricted System Admin access to its operational and transaction data.");
+                }
+            }
+            else
+            {
+                restrictedTenantIds = await _tenantDataVisibilityService.GetRestrictedTenantIdsForCurrentUserAsync(cancellationToken);
+                if (restrictedTenantIds.Count > 0)
+                {
+                    var activeTenantIds = await _tenantContextService.GetUserActiveTenantIdsAsync(cancellationToken);
+                    allowedGlobalTenantIds = activeTenantIds.Where(id => !restrictedTenantIds.Contains(id)).ToList();
+                    if (allowedGlobalTenantIds.Count == 0)
+                    {
+                        skipAllGlobalOperationalData = true;
+                    }
+                }
+            }
         }
 
         string tenantDisplayName = string.Empty;
@@ -277,39 +313,54 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
 
         // Load tenant applications
         var tenantApps = new List<ApplicationSummaryDto>();
-        var currentAppPage = 1;
-        while (tenantApps.Count < ReportConstants.MaxSafetyRecordThreshold)
+        if (!skipAllGlobalOperationalData)
         {
-            var pagedApps = await _applicationRepository.GetPagedApplicationSummaryDtosAsync(
-                pageNumber: currentAppPage,
-                pageSize: ReportConstants.DefaultBatchPageSize,
-                tenantId: targetTenantId,
-                cancellationToken: cancellationToken);
+            var currentAppPage = 1;
+            while (tenantApps.Count < ReportConstants.MaxSafetyRecordThreshold)
+            {
+                var pagedApps = await _applicationRepository.GetPagedApplicationSummaryDtosAsync(
+                    pageNumber: currentAppPage,
+                    pageSize: ReportConstants.DefaultBatchPageSize,
+                    tenantId: targetTenantId,
+                    tenantIds: allowedGlobalTenantIds,
+                    cancellationToken: cancellationToken);
 
-            var batch = pagedApps?.Items;
-            if (batch == null || batch.Count == 0) break;
+                var batch = pagedApps?.Items;
+                if (batch == null || batch.Count == 0) break;
 
-            tenantApps.AddRange(batch);
-            if (pagedApps == null || !pagedApps.HasNextPage || tenantApps.Count >= pagedApps.TotalCount) break;
-            currentAppPage++;
+                tenantApps.AddRange(batch);
+                if (pagedApps == null || !pagedApps.HasNextPage || tenantApps.Count >= pagedApps.TotalCount) break;
+                currentAppPage++;
+            }
         }
 
         // Load tenant transactions
         var transactions = new List<TenantTransactionDto>();
         var txQueryTenantId = targetTenantId ?? Guid.Empty;
-        var currentTxPage = 1;
-        while (transactions.Count < ReportConstants.MaxSafetyRecordThreshold)
+        if (!skipAllGlobalOperationalData)
         {
-            var (txItems, totalTxCount) = await _tenantRepository.GetTenantTransactionsAsync(
-                txQueryTenantId,
-                pageNumber: currentTxPage,
-                pageSize: ReportConstants.DefaultBatchPageSize,
-                cancellationToken: cancellationToken);
+            var txTenantIdsToQuery = allowedGlobalTenantIds != null
+                ? allowedGlobalTenantIds
+                : new List<Guid> { txQueryTenantId };
 
-            if (txItems == null || txItems.Count == 0) break;
-            transactions.AddRange(txItems);
-            if (transactions.Count >= totalTxCount || txItems.Count < ReportConstants.DefaultBatchPageSize) break;
-            currentTxPage++;
+            foreach (var queryTid in txTenantIdsToQuery)
+            {
+                var currentTxPage = 1;
+                while (transactions.Count < ReportConstants.MaxSafetyRecordThreshold)
+                {
+                    var (txItems, totalTxCount) = await _tenantRepository.GetTenantTransactionsAsync(
+                        queryTid,
+                        pageNumber: currentTxPage,
+                        pageSize: ReportConstants.DefaultBatchPageSize,
+                        cancellationToken: cancellationToken);
+
+                    if (txItems == null || txItems.Count == 0) break;
+                    transactions.AddRange(txItems);
+                    if (txItems.Count < ReportConstants.DefaultBatchPageSize ||
+                        (txTenantIdsToQuery.Count == 1 && transactions.Count >= totalTxCount)) break;
+                    currentTxPage++;
+                }
+            }
         }
 
         DateTime filterStart = request.StartDate?.Date ?? new DateTime(DateTime.UtcNow.Year, DateTime.UtcNow.Month, 1);
@@ -336,24 +387,34 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
         bool needsFeedback =
             normalizedCode == "NTC-MIS-OPS" ||
             normalizedCode == "NTC-CSMR-8888" ||
+            normalizedCode == "ARTA-CSM-EXT" ||
             normalizedCode == "ARTA-RA-11032";
 
-        var allReceipts = await _receiptRepository.GetByTenantAsync(
-            txQueryTenantId,
-            status: null,
-            paymentMethod: null,
-            fromDate: filterStart,
-            toDate: filterEnd,
-            cashierUserId: null,
-            search: null,
-            cancellationToken: cancellationToken);
+        var allReceipts = skipAllGlobalOperationalData
+            ? new List<OfficialReceipt>()
+            : await _receiptRepository.GetByTenantAsync(
+                txQueryTenantId,
+                status: null,
+                paymentMethod: null,
+                fromDate: filterStart,
+                toDate: filterEnd,
+                cashierUserId: null,
+                search: null,
+                cancellationToken: cancellationToken);
+
+        if (restrictedTenantIds.Count > 0)
+        {
+            allReceipts = allReceipts
+                .Where(r => !restrictedTenantIds.Contains(r.TenantId))
+                .ToList();
+        }
 
         var validReceipts = allReceipts
             .Where(r => r.Status != ReceiptStatus.Cancelled)
             .OrderByDescending(r => r.IssuedAt)
             .ToList();
 
-        var bankDeposits = needsBankDeposits
+        var bankDeposits = needsBankDeposits && !skipAllGlobalOperationalData
             ? await _depositRepository.GetByTenantAsync(
                 txQueryTenantId,
                 bankAccountId: null,
@@ -363,9 +424,23 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
                 cancellationToken: cancellationToken)
             : new List<BankDeposit>();
 
+        if (restrictedTenantIds.Count > 0)
+        {
+            bankDeposits = bankDeposits
+                .Where(d => !restrictedTenantIds.Contains(d.TenantId))
+                .ToList();
+        }
+
         var allFeedback = needsFeedback
             ? await _feedbackRepository.GetByTenantAsync(targetTenantId, cancellationToken)
             : new List<EDGE.Domain.Entities.Feedback>();
+
+        if (restrictedTenantIds.Count > 0)
+        {
+            allFeedback = allFeedback
+                .Where(f => !f.TenantId.HasValue || !restrictedTenantIds.Contains(f.TenantId.Value))
+                .ToList();
+        }
 
         var filteredApps = tenantApps
             .Where(a => a.CreatedAt >= filterStart && a.CreatedAt <= filterEnd)
@@ -518,16 +593,9 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
 
             if (!string.IsNullOrWhiteSpace(trimmedServiceType) && !string.Equals(trimmedServiceType, "all", StringComparison.OrdinalIgnoreCase))
             {
-                filteredApps = filteredApps.Where(a =>
-                {
-                    string filingType = a.ServiceVariantType
-                        ?? a.Services?.FirstOrDefault()?.ApplicationType
-                        ?? a.Applicants?.FirstOrDefault()?.ApplicationType
-                        ?? a.ServiceVariantName
-                        ?? (a.RenewedFromApplicationId.HasValue ? "RENEWAL" : "NEW");
-                    return string.Equals(filingType.Trim(), trimmedServiceType, StringComparison.OrdinalIgnoreCase)
-                        || filingType.Contains(trimmedServiceType, StringComparison.OrdinalIgnoreCase);
-                }).ToList();
+                filteredApps = filteredApps
+                    .Where(a => MisTransactionExpander.MatchesServiceTypeFilter(a, trimmedServiceType))
+                    .ToList();
             }
         }
         else if (normalizedCode == "NTC-APP-SUM-ENT")
@@ -639,6 +707,7 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
             ReportConstants.ArtaRa11032,
             ReportConstants.SpectrumInventory,
             ReportConstants.Csmr8888,
+            ReportConstants.ArtaCsmExt,
             ReportConstants.NovEnforcement
         };
 
@@ -648,6 +717,26 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
         var filteredFeedback = (allFeedback ?? new List<EDGE.Domain.Entities.Feedback>())
             .Where(f => f.CreatedAt >= filterStart && f.CreatedAt <= filterEnd)
             .ToList();
+
+        if (!string.IsNullOrWhiteSpace(fieldOfficeFilterLabel) && filteredFeedback.Count > 0)
+        {
+            var matchedAppIdSet = new HashSet<Guid>(filteredApps.Select(a => a.Id));
+            var allTenantAppIdSet = new HashSet<Guid>(tenantApps.Select(a => a.Id));
+            filteredFeedback = filteredFeedback
+                .Where(f => !f.ApplicationId.HasValue || matchedAppIdSet.Contains(f.ApplicationId.Value) || !allTenantAppIdSet.Contains(f.ApplicationId.Value))
+                .ToList();
+        }
+
+        ArtaCsmReportData? artaCsmData = null;
+        if (normalizedCode == "ARTA-CSM-EXT" || normalizedCode == "NTC-CSMR-8888")
+        {
+            var appsById = new Dictionary<Guid, ApplicationSummaryDto>();
+            foreach (var app in tenantApps)
+            {
+                appsById[app.Id] = app;
+            }
+            artaCsmData = ArtaCsmReportAggregator.Aggregate(filteredFeedback, appsById, trimmedSecondary);
+        }
 
         double avgCsat = filteredFeedback.Count > 0
             ? filteredFeedback.Average(f => f.Rating)
@@ -664,15 +753,24 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
             var ytdStart = new DateTime(filterEnd.Year, 1, 1);
             if (ytdStart < filterStart)
             {
-                var ytdReceiptsRaw = await _receiptRepository.GetByTenantAsync(
-                    txQueryTenantId,
-                    status: null,
-                    paymentMethod: null,
-                    fromDate: ytdStart,
-                    toDate: filterEnd,
-                    cashierUserId: null,
-                    search: null,
-                    cancellationToken: cancellationToken);
+                var ytdReceiptsRaw = skipAllGlobalOperationalData
+                    ? new List<OfficialReceipt>()
+                    : await _receiptRepository.GetByTenantAsync(
+                        txQueryTenantId,
+                        status: null,
+                        paymentMethod: null,
+                        fromDate: ytdStart,
+                        toDate: filterEnd,
+                        cashierUserId: null,
+                        search: null,
+                        cancellationToken: cancellationToken);
+
+                if (restrictedTenantIds.Count > 0)
+                {
+                    ytdReceiptsRaw = ytdReceiptsRaw
+                        .Where(r => !restrictedTenantIds.Contains(r.TenantId))
+                        .ToList();
+                }
 
                 ytdValidReceipts = ytdReceiptsRaw
                     .Where(r => r.Status != ReceiptStatus.Cancelled)
@@ -748,6 +846,23 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
             }
         }
 
+        UacsCatalogSnapshot? uacsCatalog = null;
+        bool needsUacsCatalog =
+            normalizedCode == "NTC-COA-APP26-M" ||
+            normalizedCode == "NTC-COA-APP26-D" ||
+            normalizedCode == "NTC-BTR-INC-01" ||
+            normalizedCode == "NTC-BTR-COA-01" ||
+            normalizedCode == "NTC-BIR-DST-01" ||
+            normalizedCode == "NTC-MIS-OPS";
+        if (needsUacsCatalog && _uacsAccountRepository != null)
+        {
+            var (uacsAccounts, catalogFees) = await _uacsAccountRepository.GetCatalogDataAsync(cancellationToken);
+            if (uacsAccounts.Count > 0)
+            {
+                uacsCatalog = UacsCatalogSnapshot.FromEntities(uacsAccounts, catalogFees);
+            }
+        }
+
         var documentData = new StatutoryReportDocumentData
         {
             Code = matchedTemplate.Code,
@@ -778,8 +893,10 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
             YtdPaidTransactions = ytdPaidTx.OrderByDescending(t => t.Date).ToList(),
             YtdOfficialReceipts = ytdValidReceipts,
             BankDeposits = bankDeposits,
-            FeedbackCount = filteredFeedback.Count,
-            AverageCsat = avgCsat
+            FeedbackCount = artaCsmData?.TotalRespondents ?? filteredFeedback.Count,
+            AverageCsat = avgCsat,
+            ArtaCsmData = artaCsmData,
+            UacsCatalog = uacsCatalog
         };
 
         byte[] pdfBytes = _pdfGenerator.GeneratePdf(documentData);

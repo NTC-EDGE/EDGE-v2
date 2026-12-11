@@ -13,6 +13,7 @@ import {
 import { COLORS, SPACING, RADIUS, SHADOWS, TYPOGRAPHY, Icon as Lucide } from '@edge/ui';
 import { User, AccountType, UserStatus, CATEGORIES_LIST } from '../types';
 import { useRegions } from '@edge/api';
+import { ConfirmConfigSaveModal } from '../../settings/components/ConfirmConfigSaveModal';
 
 interface UserFormModalProps {
   isOpen: boolean;
@@ -56,8 +57,11 @@ export function UserFormModal({ isOpen, onClose, onSubmit, userToEdit }: UserFor
   const [status, setStatus] = useState<UserStatus>('Active License');
   const [description, setDescription] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [isRegionDropdownOpen, setIsRegionDropdownOpen] = useState(false);
+  const [pendingPayload, setPendingPayload] = useState<(Omit<User, 'id'> & { id?: string }) | null>(null);
 
   const [errors, setErrors] = useState<{ [key: string]: string }>({});
 
@@ -102,8 +106,11 @@ export function UserFormModal({ isOpen, onClose, onSubmit, userToEdit }: UserFor
       setPassword('');
     }
     setErrors({});
+    setConfirmPassword('');
+    setPendingPayload(null);
     setIsRegionDropdownOpen(false);
     setShowPassword(false);
+    setShowConfirmPassword(false);
   }, [userToEdit, isOpen]);
 
   const validate = (): boolean => {
@@ -131,6 +138,28 @@ export function UserFormModal({ isOpen, onClose, onSubmit, userToEdit }: UserFor
       newErrors.region = 'Regional jurisdiction is required.';
     }
 
+    const trimmedPassword = password.trim();
+    const trimmedConfirmPassword = confirmPassword.trim();
+    if (!isEditing) {
+      if (trimmedPassword.length === 0) {
+        newErrors.password = 'Password is required.';
+      } else if (trimmedPassword.length < 8) {
+        newErrors.password = 'Password must be at least 8 characters long.';
+      }
+      if (trimmedConfirmPassword.length === 0) {
+        newErrors.confirmPassword = 'Please confirm the password to verify your entry.';
+      } else if (trimmedPassword.length > 0 && trimmedConfirmPassword !== trimmedPassword) {
+        newErrors.confirmPassword = 'Passwords do not match.';
+      }
+    } else if (trimmedPassword.length > 0) {
+      if (trimmedPassword.length < 8) {
+        newErrors.password = 'Password must be at least 8 characters long.';
+      }
+      if (trimmedConfirmPassword !== trimmedPassword) {
+        newErrors.confirmPassword = 'Passwords do not match.';
+      }
+    }
+
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
   };
@@ -150,7 +179,7 @@ export function UserFormModal({ isOpen, onClose, onSubmit, userToEdit }: UserFor
 
     const avatarInitials = accountType === 'Company' ? resolvedName.slice(0, 2).toUpperCase() : undefined;
 
-    onSubmit({
+    setPendingPayload({
       ...(isEditing && userToEdit !== null && userToEdit !== undefined ? { id: userToEdit.id } : {}),
       name: resolvedName,
       email: email.trim(),
@@ -169,13 +198,20 @@ export function UserFormModal({ isOpen, onClose, onSubmit, userToEdit }: UserFor
       description: description.trim() || `Registered NTC Permittee under ${region}.`,
       ...(password.trim().length > 0 ? { password: password.trim() } : {}),
     });
+  };
+
+  const handleConfirmSubmit = () => {
+    if (pendingPayload === null) return;
+    onSubmit(pendingPayload);
+    setPendingPayload(null);
     onClose();
   };
 
   if (!isOpen) return null;
 
   return (
-    <Modal visible={isOpen} transparent animationType="fade" onRequestClose={onClose}>
+    <>
+    <Modal visible={isOpen && pendingPayload === null} transparent animationType="fade" onRequestClose={onClose}>
       <View style={styles.modalOverlay}>
         <View style={[styles.modalContainer, SHADOWS.modal]}>
           {/* Modal Header */}
@@ -359,13 +395,13 @@ export function UserFormModal({ isOpen, onClose, onSubmit, userToEdit }: UserFor
 
             {/* Password Input */}
             <View style={styles.formGroup}>
-              <Text style={styles.label}>Password</Text>
+              <Text style={styles.label}>{isEditing ? 'New Password (Optional)' : 'Password *'}</Text>
               <View style={styles.inputWithIconWrapper}>
                 <TextInput
-                  style={[styles.input, { paddingRight: 45 }]}
+                  style={[styles.input, { paddingRight: 45 }, errors.password !== undefined && styles.inputError]}
                   value={password}
                   onChangeText={setPassword}
-                  placeholder="••••••••"
+                  placeholder="Enter password (min. 8 characters)"
                   secureTextEntry={!showPassword}
                   placeholderTextColor={COLORS.neutral[400]}
                   autoCapitalize="none"
@@ -378,7 +414,36 @@ export function UserFormModal({ isOpen, onClose, onSubmit, userToEdit }: UserFor
                   <Lucide name={showPassword ? 'eye-off' : 'eye'} size={18} color={COLORS.neutral[500]} />
                 </Pressable>
               </View>
+              {errors.password !== undefined && <Text style={styles.errorText}>{errors.password}</Text>}
             </View>
+
+            {/* Confirm Password Input */}
+            {(!isEditing || password.trim().length > 0) && (
+              <View style={styles.formGroup}>
+                <Text style={styles.label}>Confirm Password *</Text>
+                <View style={styles.inputWithIconWrapper}>
+                  <TextInput
+                    style={[styles.input, { paddingRight: 45 }, errors.confirmPassword !== undefined && styles.inputError]}
+                    value={confirmPassword}
+                    onChangeText={setConfirmPassword}
+                    placeholder="Re-enter password to verify"
+                    secureTextEntry={!showConfirmPassword}
+                    placeholderTextColor={COLORS.neutral[400]}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                  />
+                  <Pressable
+                    style={styles.eyeIconButton}
+                    onPress={() => setShowConfirmPassword((prev) => !prev)}
+                  >
+                    <Lucide name={showConfirmPassword ? 'eye-off' : 'eye'} size={18} color={COLORS.neutral[500]} />
+                  </Pressable>
+                </View>
+                {errors.confirmPassword !== undefined && (
+                  <Text style={styles.errorText}>{errors.confirmPassword}</Text>
+                )}
+              </View>
+            )}
 
             {/* Address */}
             <View style={styles.formGroup}>
@@ -405,6 +470,25 @@ export function UserFormModal({ isOpen, onClose, onSubmit, userToEdit }: UserFor
         </View>
       </View>
     </Modal>
+
+    <ConfirmConfigSaveModal
+      visible={isOpen && pendingPayload !== null}
+      title={isEditing ? 'Confirm Permittee Update' : 'Confirm New User Account'}
+      description={
+        isEditing
+          ? 'Please verify the updated permittee details below before saving changes.'
+          : 'Please verify the user account details below before creating this record.'
+      }
+      changeSummary={
+        pendingPayload !== null
+          ? `Name: ${pendingPayload.name} · Email: ${pendingPayload.email} · Account Type: ${pendingPayload.accountType} · Region: ${pendingPayload.region}`
+          : undefined
+      }
+      confirmLabel={isEditing ? 'Confirm & Save' : 'Confirm & Create'}
+      onClose={() => setPendingPayload(null)}
+      onConfirm={handleConfirmSubmit}
+    />
+    </>
   );
 }
 

@@ -1,12 +1,23 @@
 import { useApi } from './api';
-import { TenantMember, AssignUserToTenantCommand, UpdateMemberDetailsCommand } from '@edge/api';
+import {
+  TenantMember,
+  AssignUserToTenantCommand,
+  UpdateMemberDetailsCommand,
+  VacateTenantMemberPositionCommand,
+  VacatePositionResultDto,
+  FillVacantPositionCommand,
+  FillVacantPositionResultDto,
+} from '@edge/api';
 
 export function useTenantMemberService() {
   const { useQuery, post, put, del } = useApi();
 
-  const useTenantMembers = (tenantId: string | null) => {
+  const useTenantMembers = (tenantId: string | null, includeVacant: boolean = false) => {
+    const querySuffix = includeVacant ? '?includeVacant=true' : '';
     return useQuery<TenantMember[]>(
-      tenantId !== null && tenantId.length > 0 ? `/api/v2/tenants/${tenantId}/members` : null
+      tenantId !== null && tenantId.length > 0
+        ? `/api/v2/tenants/${tenantId}/members${querySuffix}`
+        : null
     );
   };
 
@@ -40,11 +51,35 @@ export function useTenantMemberService() {
     return del<void>(`/api/v2/tenants/${tenantId}/members/${memberId}`);
   };
 
+  const vacateMemberPosition = async (
+    tenantId: string,
+    memberId: string,
+    command: VacateTenantMemberPositionCommand
+  ): Promise<VacatePositionResultDto> => {
+    return post<VacatePositionResultDto, VacateTenantMemberPositionCommand>(
+      `/api/v2/tenants/${tenantId}/members/${memberId}/vacate`,
+      command
+    );
+  };
+
+  const fillVacantPosition = async (
+    tenantId: string,
+    memberId: string,
+    command: FillVacantPositionCommand
+  ): Promise<FillVacantPositionResultDto> => {
+    return post<FillVacantPositionResultDto, FillVacantPositionCommand>(
+      `/api/v2/tenants/${tenantId}/members/${memberId}/fill`,
+      command
+    );
+  };
+
   return {
     useTenantMembers,
     useMemberDetails,
     assignUserToTenant,
     updateMemberDetails,
     removeUserFromTenant,
+    vacateMemberPosition,
+    fillVacantPosition,
   };
 }

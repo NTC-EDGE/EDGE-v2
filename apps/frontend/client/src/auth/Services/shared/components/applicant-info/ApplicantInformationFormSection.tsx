@@ -161,7 +161,7 @@ export function ApplicantInformationFormSection({
           <View style={styles.iconCircle}>
             <Icon name={isCompany ? "briefcase" : "user"} size={20} color={COLORS.brand[700]} />
           </View>
-          <View>
+          <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={styles.sectionTitle}>{title}</Text>
             <Text style={styles.sectionSubtitle}>
               {isCompany
@@ -558,6 +558,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 12,
     flex: 1,
+    minWidth: 0,
   },
   iconCircle: {
     width: 38,

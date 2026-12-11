@@ -8,7 +8,7 @@ import {
   StoredFileDto,
 } from '@edge/api';
 import { CheckProofFile, CombinationRow } from './paymentSubmissionTypes';
-import { uploadCheckProof } from './checkProofUploadHelper';
+import { uploadCheckProof, rollbackUploadedCheckProofs } from './checkProofUploadHelper';
 
 describe('Client Payment Submission & Check Proof', () => {
   it('serializes single check payment breakdown with proof of check metadata', () => {
@@ -235,6 +235,39 @@ describe('Client Payment Submission & Check Proof', () => {
         }
       } finally {
         storageService.uploadFile = originalUpload;
+      }
+    });
+
+    it('rolls back all uploaded proof files via storageService.deleteFile when submission fails', async () => {
+      const originalDelete = storageService.deleteFile;
+      const deletedCalls: Array<{ fileId: string; tenantId: string }> = [];
+
+      storageService.deleteFile = async (fileId: string, tenantId: string) => {
+        deletedCalls.push({ fileId, tenantId });
+        if (fileId === 'file-2-fails-cleanup') {
+          return [null, 'Transient delete error'];
+        }
+        return [
+          { succeeded: true, message: 'File removed', errors: {}, data: true },
+          null,
+        ];
+      };
+
+      try {
+        const failedIds = await rollbackUploadedCheckProofs(
+          ['file-1', 'file-2-fails-cleanup', 'file-1', 'file-3'],
+          'tenant-region-3'
+        );
+
+        expect(deletedCalls.map((c) => c.fileId)).toEqual([
+          'file-1',
+          'file-2-fails-cleanup',
+          'file-3',
+        ]);
+        expect(deletedCalls.every((c) => c.tenantId === 'tenant-region-3')).toBe(true);
+        expect(failedIds).toEqual(['file-2-fails-cleanup']);
+      } finally {
+        storageService.deleteFile = originalDelete;
       }
     });
   });

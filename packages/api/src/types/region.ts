@@ -46,5 +46,25 @@ export interface RegionalConfigDto {
   allowManualSoaNumber?: boolean;
   allowManualOpNumber?: boolean;
   enableInternalEmailNotifications?: boolean;
+  allowCrossFieldOfficeCashier?: boolean;
+  allowCrossFieldOfficeAccountant?: boolean;
+  requireFeedbackBeforeRelease?: boolean;
+  allowSystemAdminDataVisibility?: boolean;
+  allowCombinationApplications?: boolean;
+  chargeDuplicateFeeOnCombinedRenewal?: boolean;
+  endorsementOnlyEvaluationRoles?: string[];
   reportSignatories?: ReportSignatoriesDto;
+}
+
+export interface ServicePrerequisiteVisibilityDto {
+  hiddenServiceIds: string[];
+  hiddenVariantIds: string[];
+  hiddenRequirementIds: string[];
+  hiddenNoteIds: string[];
+}
+
+export interface ClientServiceVisibilitySummaryDto {
+  globallyHiddenServiceIds: string[];
+  tenantVisibilityMap: Record<string, ServicePrerequisiteVisibilityDto>;
+  tenantCombinationApplicationsMap?: Record<string, boolean>;
 }

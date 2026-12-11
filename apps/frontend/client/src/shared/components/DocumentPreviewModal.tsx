@@ -68,6 +68,7 @@ export function DocumentPreviewModal({
 }: DocumentPreviewModalProps) {
   const { width } = useWindowDimensions();
   const isMobileScreen = width < 768;
+  const isNarrowToolbar = width < 640;
   const [imageError, setImageError] = useState(false);
   const [scale, setScale] = useState(1);
   const [rotation, setRotation] = useState(0);
@@ -260,6 +261,64 @@ export function DocumentPreviewModal({
     effectiveUri.toLowerCase() !== "undefined" &&
     (!isProtectedSourceUri || effectiveUri.startsWith("blob:") || effectiveUri.startsWith("data:"));
 
+  const renderImageControls = (isSecondBar: boolean) => (
+    <View
+      style={[
+        styles.imageControlsRow,
+        isSecondBar && styles.imageControlsToolbarStrip,
+      ]}
+    >
+      <TouchableOpacity
+        onPress={handleZoomOut}
+        style={styles.controlIconBtn}
+        activeOpacity={0.7}
+        accessibilityLabel="Zoom Out"
+      >
+        <Icon name="zoom-out" size={16} color="#1D4ED8" />
+      </TouchableOpacity>
+      <Text style={styles.zoomText}>{Math.round(scale * 100)}%</Text>
+      <TouchableOpacity
+        onPress={handleZoomIn}
+        style={styles.controlIconBtn}
+        activeOpacity={0.7}
+        accessibilityLabel="Zoom In"
+      >
+        <Icon name="zoom-in" size={16} color="#1D4ED8" />
+      </TouchableOpacity>
+      {allowEditImage && (
+        <>
+          <TouchableOpacity
+            onPress={handleRotate}
+            style={styles.controlIconBtn}
+            activeOpacity={0.7}
+            accessibilityLabel="Rotate 90 degrees"
+          >
+            <Icon name="rotate-cw" size={16} color="#1D4ED8" />
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => setIsCropModalOpen(true)}
+            style={styles.cropActionBtn}
+            activeOpacity={0.7}
+            accessibilityLabel="Crop & Rotate Image"
+          >
+            <Icon name="crop" size={14} color="#1D4ED8" />
+            <Text style={styles.cropActionBtnText}>Crop &amp; Rotate</Text>
+          </TouchableOpacity>
+        </>
+      )}
+      {scale !== 1 || (allowEditImage && rotation !== 0) ? (
+        <TouchableOpacity
+          onPress={handleResetZoom}
+          style={styles.resetBtn}
+          activeOpacity={0.7}
+          accessibilityLabel="Reset Zoom and Rotation"
+        >
+          <Text style={styles.resetBtnText}>Reset</Text>
+        </TouchableOpacity>
+      ) : null}
+    </View>
+  );
+
   return (
     <>
     <Modal
@@ -268,10 +327,10 @@ export function DocumentPreviewModal({
       animationType="fade"
       onRequestClose={onClose}
     >
-      <View style={styles.overlay}>
-        <View style={[styles.container, Platform.OS === "web" ? { maxWidth: 860, width: "92%" } : null]}>
+      <View style={[styles.overlay, isNarrowToolbar && { padding: 8 }]}>
+        <View style={[styles.container, Platform.OS === "web" ? { maxWidth: 860, width: isNarrowToolbar ? "100%" : "92%" } : null]}>
           {/* Simple Clean Header */}
-          <View style={styles.header}>
+          <View style={[styles.header, isNarrowToolbar && { paddingHorizontal: 12, paddingVertical: 10 }]}>
             <View style={styles.headerLeft}>
               <View style={styles.iconCircle}>
                 <Icon
@@ -285,63 +344,14 @@ export function DocumentPreviewModal({
               </Text>
             </View>
 
-            {isImage ? (
-              <View style={styles.imageControlsRow}>
-                <TouchableOpacity
-                  onPress={handleZoomOut}
-                  style={styles.controlIconBtn}
-                  activeOpacity={0.7}
-                  accessibilityLabel="Zoom Out"
-                >
-                  <Icon name="zoom-out" size={16} color="#1D4ED8" />
-                </TouchableOpacity>
-                <Text style={styles.zoomText}>{Math.round(scale * 100)}%</Text>
-                <TouchableOpacity
-                  onPress={handleZoomIn}
-                  style={styles.controlIconBtn}
-                  activeOpacity={0.7}
-                  accessibilityLabel="Zoom In"
-                >
-                  <Icon name="zoom-in" size={16} color="#1D4ED8" />
-                </TouchableOpacity>
-                {allowEditImage && (
-                  <>
-                    <TouchableOpacity
-                      onPress={handleRotate}
-                      style={styles.controlIconBtn}
-                      activeOpacity={0.7}
-                      accessibilityLabel="Rotate 90 degrees"
-                    >
-                      <Icon name="rotate-cw" size={16} color="#1D4ED8" />
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      onPress={() => setIsCropModalOpen(true)}
-                      style={styles.cropActionBtn}
-                      activeOpacity={0.7}
-                      accessibilityLabel="Crop & Rotate Image"
-                    >
-                      <Icon name="crop" size={14} color="#1D4ED8" />
-                      <Text style={styles.cropActionBtnText}>Crop & Rotate</Text>
-                    </TouchableOpacity>
-                  </>
-                )}
-                {scale !== 1 || (allowEditImage && rotation !== 0) ? (
-                  <TouchableOpacity
-                    onPress={handleResetZoom}
-                    style={styles.resetBtn}
-                    activeOpacity={0.7}
-                    accessibilityLabel="Reset Zoom and Rotation"
-                  >
-                    <Text style={styles.resetBtnText}>Reset</Text>
-                  </TouchableOpacity>
-                ) : null}
-              </View>
-            ) : null}
+            {isImage && !isNarrowToolbar ? renderImageControls(false) : null}
 
             <TouchableOpacity onPress={onClose} style={styles.closeBtn} activeOpacity={0.7} accessibilityLabel="Close">
               <Icon name="x" size={20} color="#64748B" />
             </TouchableOpacity>
           </View>
+
+          {isImage && isNarrowToolbar ? renderImageControls(true) : null}
 
           {/* Body Content */}
           <ScrollView contentContainerStyle={styles.bodyContent}>
@@ -399,7 +409,7 @@ export function DocumentPreviewModal({
                     >
                       Viewing on a smaller screen? Open or download the PDF directly:
                     </Text>
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
                       <TouchableOpacity
                         onPress={handleOpenInNewTab}
                         style={{
@@ -557,6 +567,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 10,
     flex: 1,
+    minWidth: 0,
     marginRight: 12,
   },
   iconCircle: {
@@ -590,6 +601,18 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     borderWidth: 1,
     borderColor: "#E2E8F0",
+  },
+  imageControlsToolbarStrip: {
+    marginRight: 0,
+    borderRadius: 0,
+    borderWidth: 0,
+    borderBottomWidth: 1,
+    borderColor: "#E2E8F0",
+    backgroundColor: "#F8FAFC",
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    flexWrap: "wrap",
+    justifyContent: "center",
   },
   controlIconBtn: {
     padding: 4,

@@ -16,6 +16,7 @@ interface CheckProofUploadFieldProps {
   compactAttachLabel?: string;
   cameraTitle?: string;
   cameraInstruction?: string;
+  required?: boolean;
   onPreview?: (file: CheckProofFile) => void;
 }
 
@@ -46,6 +47,7 @@ export function CheckProofUploadField({
   compactAttachLabel = 'Attach Check Photo / Proof',
   cameraTitle = 'Capture Payment Proof Photo',
   cameraInstruction = 'Position the check or payment receipt clearly within frame',
+  required = false,
   onPreview,
 }: CheckProofUploadFieldProps) {
   const [isCameraModalOpen, setIsCameraModalOpen] = useState(false);
@@ -149,12 +151,21 @@ export function CheckProofUploadField({
     });
   };
 
-  // Compact layout (used inside CombinationPaymentSection rows)
+  // Compact layout (used inside CombinationPaymentSection rows & separated check cards)
   if (compact) {
     if (file !== null) {
       return (
         <View style={styles.proofCompactCard}>
-          <Icon name="check-circle" size={14} color="#16A34A" />
+          {isImageFile(file) && typeof file?.uri === 'string' && file.uri.trim() !== '' && !hasImageError ? (
+            <Image
+              source={{ uri: file.uri }}
+              style={{ width: 28, height: 28, borderRadius: 4, backgroundColor: '#E2E8F0' }}
+              resizeMode="cover"
+              onError={() => setHasImageError(true)}
+            />
+          ) : (
+            <Icon name="check-circle" size={14} color="#16A34A" />
+          )}
           <Text style={styles.proofCompactFileName} numberOfLines={1}>
             {file?.name}
           </Text>
@@ -212,23 +223,40 @@ export function CheckProofUploadField({
 
     return (
       <>
-        <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
-          <TouchableOpacity
-            style={styles.proofCompactAttachBtn}
-            onPress={handlePickDocument}
-            activeOpacity={0.7}
-          >
-            <Icon name="paperclip" size={12} color="#475569" />
-            <Text style={styles.proofCompactAttachBtnText}>{compactAttachLabel}</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.proofCompactAttachBtn}
-            onPress={handleTakePhoto}
-            activeOpacity={0.7}
-          >
-            <Icon name="camera" size={12} color="#475569" />
-            <Text style={styles.proofCompactAttachBtnText}>Camera</Text>
-          </TouchableOpacity>
+        <View style={{ gap: 4 }}>
+          {required && (
+            <Text style={styles.inputLabel}>
+              {label} <Text style={styles.requiredStar}>*</Text>
+            </Text>
+          )}
+          <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
+            <TouchableOpacity
+              style={[
+                styles.proofCompactAttachBtn,
+                required && { borderColor: '#3B82F6', backgroundColor: '#EFF6FF' },
+              ]}
+              onPress={handlePickDocument}
+              activeOpacity={0.7}
+            >
+              <Icon name="paperclip" size={12} color={required ? '#1D4ED8' : '#475569'} />
+              <Text
+                style={[
+                  styles.proofCompactAttachBtnText,
+                  required && { color: '#1D4ED8', fontWeight: '600' },
+                ]}
+              >
+                {compactAttachLabel}
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.proofCompactAttachBtn}
+              onPress={handleTakePhoto}
+              activeOpacity={0.7}
+            >
+              <Icon name="camera" size={12} color="#475569" />
+              <Text style={styles.proofCompactAttachBtnText}>Camera</Text>
+            </TouchableOpacity>
+          </View>
         </View>
         <CameraCaptureModal
           visible={isCameraModalOpen}
@@ -245,7 +273,10 @@ export function CheckProofUploadField({
   // Standard layout (used inside SingleModeDetails when Check is selected)
   return (
     <View style={styles.proofUploadSection}>
-      <Text style={styles.inputLabel}>{label}</Text>
+      <Text style={styles.inputLabel}>
+        {label}
+        {required && <Text style={styles.requiredStar}> *</Text>}
+      </Text>
 
       {file !== null ? (
         <View style={styles.proofAttachedCard}>

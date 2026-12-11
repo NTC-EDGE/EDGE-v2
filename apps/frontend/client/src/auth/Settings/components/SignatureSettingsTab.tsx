@@ -48,33 +48,60 @@ export function SignatureSettingsTab({
     }
   }, [activeTab, isEditing]);
 
-  const startDrawing = (e: any) => {
+  const getCanvasCoords = (
+    canvas: HTMLCanvasElement,
+    e: React.MouseEvent<HTMLCanvasElement> | React.TouchEvent<HTMLCanvasElement>
+  ): { x: number; y: number } | null => {
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const scaleX = canvas.width / rect.width;
+    const scaleY = canvas.height / rect.height;
+    let clientX: number;
+    let clientY: number;
+    if ("touches" in e) {
+      const touch = e.touches[0];
+      if (!touch) return null;
+      clientX = touch.clientX;
+      clientY = touch.clientY;
+    } else {
+      clientX = e.clientX;
+      clientY = e.clientY;
+    }
+    return {
+      x: (clientX - rect.left) * scaleX,
+      y: (clientY - rect.top) * scaleY,
+    };
+  };
+
+  const startDrawing = (
+    e: React.MouseEvent<HTMLCanvasElement> | React.TouchEvent<HTMLCanvasElement>
+  ) => {
     if (!canvasRef.current) return;
     const canvas = canvasRef.current;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
+    const coords = getCanvasCoords(canvas, e);
+    if (!coords) return;
     isDrawingRef.current = true;
     try {
       strokeHistoryRef.current.push(ctx.getImageData(0, 0, canvas.width, canvas.height));
     } catch {
       // ignore
     }
-    const rect = canvas.getBoundingClientRect();
-    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
-    const clientY = e.touches ? e.touches[0].clientY : e.clientY;
     ctx.beginPath();
-    ctx.moveTo(clientX - rect.left, clientY - rect.top);
+    ctx.moveTo(coords.x, coords.y);
   };
 
-  const draw = (e: any) => {
+  const draw = (
+    e: React.MouseEvent<HTMLCanvasElement> | React.TouchEvent<HTMLCanvasElement>
+  ) => {
     if (!isDrawingRef.current || !canvasRef.current) return;
     const canvas = canvasRef.current;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
-    const rect = canvas.getBoundingClientRect();
-    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
-    const clientY = e.touches ? e.touches[0].clientY : e.clientY;
-    ctx.lineTo(clientX - rect.left, clientY - rect.top);
+    const coords = getCanvasCoords(canvas, e);
+    if (!coords) return;
+    ctx.lineTo(coords.x, coords.y);
     ctx.stroke();
   };
 
@@ -270,6 +297,7 @@ export function SignatureSettingsTab({
                         height: 160,
                         cursor: "crosshair",
                         backgroundColor: "#FFFFFF",
+                        touchAction: "none",
                       }}
                     />
                   ) : (
@@ -285,7 +313,7 @@ export function SignatureSettingsTab({
                     <Text style={styles.clearBtnText}>Clear Canvas</Text>
                   </TouchableOpacity>
 
-                  <View style={{ flexDirection: "row", gap: 10 }}>
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
                     {hasSignature && (
                       <Button variant="secondary" onPress={() => setIsEditing(false)}>
                         Cancel
@@ -320,7 +348,7 @@ export function SignatureSettingsTab({
 
                 <View style={styles.editorActionRow}>
                   <View />
-                  <View style={{ flexDirection: "row", gap: 10 }}>
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
                     {hasSignature && (
                       <Button variant="secondary" onPress={() => setIsEditing(false)}>
                         Cancel
@@ -527,18 +555,21 @@ const styles = StyleSheet.create({
   },
   tabRow: {
     flexDirection: "row",
+    flexWrap: "wrap",
     backgroundColor: "#F1F5F9",
     borderRadius: 10,
     padding: 4,
-    gap: 4,
+    gap: 8,
   },
   tabBtn: {
-    flex: 1,
+    flexGrow: 1,
+    minWidth: 100,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
     paddingVertical: 8,
+    paddingHorizontal: 10,
     borderRadius: 8,
   },
   tabBtnActive: {
@@ -572,8 +603,10 @@ const styles = StyleSheet.create({
   },
   editorActionRow: {
     flexDirection: "row",
+    flexWrap: "wrap",
     justifyContent: "space-between",
     alignItems: "center",
+    gap: 8,
   },
   clearBtn: {
     flexDirection: "row",

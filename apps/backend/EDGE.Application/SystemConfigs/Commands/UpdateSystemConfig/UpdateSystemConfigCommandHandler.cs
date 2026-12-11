@@ -11,11 +11,19 @@ public class UpdateSystemConfigCommandHandler : IRequestHandler<UpdateSystemConf
 {
     private readonly ISystemConfigRepository _repository;
     private readonly IUnitOfWork _unitOfWork;
+    private readonly IReportLogoProvider? _reportLogoProvider;
+    private readonly IVerificationUrlResolver? _verificationUrlResolver;
 
-    public UpdateSystemConfigCommandHandler(ISystemConfigRepository repository, IUnitOfWork unitOfWork)
+    public UpdateSystemConfigCommandHandler(
+        ISystemConfigRepository repository,
+        IUnitOfWork unitOfWork,
+        IReportLogoProvider? reportLogoProvider = null,
+        IVerificationUrlResolver? verificationUrlResolver = null)
     {
         _repository = repository;
         _unitOfWork = unitOfWork;
+        _reportLogoProvider = reportLogoProvider;
+        _verificationUrlResolver = verificationUrlResolver;
     }
 
     private static bool IsPublicSafeConfigKey(string key)
@@ -24,6 +32,7 @@ public class UpdateSystemConfigCommandHandler : IRequestHandler<UpdateSystemConf
         return !key.StartsWith("SMTP_", System.StringComparison.OrdinalIgnoreCase) &&
                !key.Contains("PASSWORD", System.StringComparison.OrdinalIgnoreCase) &&
                !key.Contains("SECRET", System.StringComparison.OrdinalIgnoreCase) &&
+               !key.EndsWith("_STORAGE_KEY", System.StringComparison.OrdinalIgnoreCase) &&
                !string.Equals(key, "EMAIL_ENABLED", System.StringComparison.OrdinalIgnoreCase);
     }
 
@@ -63,6 +72,16 @@ public class UpdateSystemConfigCommandHandler : IRequestHandler<UpdateSystemConf
         }
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+        if (request.Key.StartsWith("REPORT_LOGO_", System.StringComparison.OrdinalIgnoreCase))
+        {
+            _reportLogoProvider?.InvalidateCache();
+        }
+
+        if (string.Equals(request.Key, "CLIENT_PORTAL_BASE_URL", System.StringComparison.OrdinalIgnoreCase))
+        {
+            _verificationUrlResolver?.InvalidateCache();
+        }
 
         return new SystemConfigDto
         {

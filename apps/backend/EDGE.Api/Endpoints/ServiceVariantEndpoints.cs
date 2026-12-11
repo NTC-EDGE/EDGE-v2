@@ -128,7 +128,7 @@ public static class ServiceVariantEndpoints
         return group;
     }
 
-    [HasPermission(Permissions.SystemAdmin)]
+    [HasPermission(Permissions.ReadServices)]
     public static async Task<IResult> GetServiceVariantById(
         Guid id,
         IValidator<GetServiceVariantByIdQuery> validator,
@@ -212,7 +212,7 @@ public static class ServiceVariantEndpoints
         return result.Succeeded ? Results.Ok(result) : Results.NotFound(result);
     }
 
-    [HasPermission(Permissions.SystemAdmin)]
+    [HasPermission(Permissions.ReadServices)]
     public static async Task<IResult> GetServiceVariantFormula(
         Guid id,
         IValidator<GetServiceVariantFormulaQuery> validator,

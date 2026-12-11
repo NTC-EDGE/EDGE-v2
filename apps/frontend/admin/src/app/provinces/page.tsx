@@ -192,7 +192,7 @@ export default function ProvincesPage() {
           <select
             value={selectedRegionFilter}
             onChange={(e) => setSelectedRegionFilter(e.target.value)}
-            className="px-4 py-2 text-xs font-semibold rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            className="w-full sm:w-auto max-w-full min-w-0 px-4 py-2 text-xs font-semibold rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500"
           >
             <option value="" className="bg-white dark:bg-slate-950 text-slate-900 dark:text-white">Filter by Region (All)</option>
             {regions.map((r) => (

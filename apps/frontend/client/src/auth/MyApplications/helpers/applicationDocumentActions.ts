@@ -223,6 +223,13 @@ export async function downloadApplicationDocument(
   const targetFileName = ensureExtension(fileName, mimeType, isPdf ? 'PDF' : 'IMAGE');
   const fileUrl = resolveDocumentFileUrl(doc, app, matchedReq);
 
+  const isIssuedStatutoryDoc =
+    doc.category === 'ISSUED_PERMIT' ||
+    doc.category === 'ADMISSION_SLIP' ||
+    doc.id.toLowerCase().startsWith('official-issued-license-');
+
+  let downloadFailureMessage: string | null = null;
+
   if (fileUrl !== undefined && fileUrl !== '') {
     if (fileUrl.startsWith('blob:') || fileUrl.startsWith('data:')) {
       triggerBrowserBlobDownload(fileUrl, targetFileName);
@@ -248,12 +255,29 @@ export async function downloadApplicationDocument(
           fileName: targetFileName,
         };
       }
+      if (typeof blobErr === 'string' && blobErr.trim().length > 0) {
+        downloadFailureMessage = blobErr.trim();
+      }
     } catch (err) {
       console.warn('[applicationDocumentActions] Download error:', err);
+      if (err instanceof Error && err.message.trim().length > 0) {
+        downloadFailureMessage = err.message.trim();
+      }
     }
   }
 
-  // Fallback generation for mock/offline/simulated documents
+  // Never emit a fake .txt receipt fallback for official issued licenses/permits (e.g., on HTTP 428 FEEDBACK_REQUIRED or 409 NOT_YET_ISSUED)
+  if (isIssuedStatutoryDoc) {
+    return {
+      success: false,
+      message:
+        downloadFailureMessage ??
+        'Complete the ARTA Client Satisfaction feedback form before downloading your issued document.',
+      fileName: targetFileName,
+    };
+  }
+
+  // Fallback generation for mock/offline/simulated requirement documents
   const docReceiptBlob = generateOfficialDocumentReceipt(
     fileName,
     app,

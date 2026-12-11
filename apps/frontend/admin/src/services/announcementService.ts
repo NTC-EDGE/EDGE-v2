@@ -1,14 +1,22 @@
 import { useApi } from './api';
+import { AnnouncementAudience, AnnouncementScope, AnnouncementType } from '@edge/api';
 
 export interface SystemAnnouncement {
   id: string;
   title: string;
   message: string;
-  type: string;
+  type: AnnouncementType | string;
   isActive: boolean;
-  startDate?: string;
-  endDate?: string;
-  targetAudience: string;
+  startDate?: string | null;
+  endDate?: string | null;
+  targetAudience: AnnouncementAudience | string;
+  scope: AnnouncementScope | string;
+  tenantId?: string | null;
+  tenantName?: string | null;
+  tenantCode?: string | null;
+  createdBy?: string | null;
+  createdBySystemAdmin?: boolean;
+  canManage?: boolean;
   createdAt: string;
 }
 
@@ -25,33 +33,64 @@ export interface PaginatedApiResponse<T> {
 export interface CreateAnnouncementRequest {
   title: string;
   message: string;
-  type: string;
+  type: AnnouncementType;
   isActive: boolean;
-  targetAudience: string;
+  startDate?: string | null;
+  endDate?: string | null;
+  targetAudience: AnnouncementAudience;
+  scope: AnnouncementScope;
+  tenantId?: string | null;
 }
 
 export interface UpdateAnnouncementRequest {
   title: string;
   message: string;
-  type: string;
+  type: AnnouncementType;
   isActive: boolean;
-  targetAudience: string;
+  startDate?: string | null;
+  endDate?: string | null;
+  targetAudience: AnnouncementAudience;
+  scope: AnnouncementScope;
+  tenantId?: string | null;
+}
+
+export interface ManagedAnnouncementsFilter {
+  pageNumber?: number;
+  pageSize?: number;
+  searchTerm?: string;
+  type?: string;
+  scope?: string;
+  tenantId?: string;
+  targetAudience?: string;
+  isActive?: boolean;
 }
 
 export function useAnnouncementService() {
   const { useQuery, post, put, patch, del } = useApi();
 
-  const useAnnouncements = (pageNumber = 1, pageSize = 50, searchTerm?: string, type?: string) => {
+  const useAnnouncements = (filter: ManagedAnnouncementsFilter = {}) => {
     const params = new URLSearchParams();
-    params.append('pageNumber', pageNumber.toString());
-    params.append('pageSize', pageSize.toString());
-    if (searchTerm !== undefined && searchTerm !== null && searchTerm.trim().length > 0) {
-      params.append('searchTerm', searchTerm.trim());
+    params.append('pageNumber', String(filter.pageNumber ?? 1));
+    params.append('pageSize', String(filter.pageSize ?? 100));
+    if (filter.searchTerm !== undefined && filter.searchTerm.trim().length > 0) {
+      params.append('searchTerm', filter.searchTerm.trim());
     }
-    if (type !== undefined && type !== null && type !== 'ALL') {
-      params.append('type', type);
+    if (filter.type !== undefined && filter.type !== 'ALL') {
+      params.append('type', filter.type);
     }
-    return useQuery<PaginatedApiResponse<SystemAnnouncement>>(`/api/v2/announcements?${params.toString()}`);
+    if (filter.scope !== undefined && filter.scope !== 'ALL') {
+      params.append('scope', filter.scope);
+    }
+    if (filter.tenantId !== undefined && filter.tenantId !== 'ALL' && filter.tenantId.length > 0) {
+      params.append('tenantId', filter.tenantId);
+    }
+    if (filter.targetAudience !== undefined && filter.targetAudience !== 'ALL') {
+      params.append('targetAudience', filter.targetAudience);
+    }
+    if (filter.isActive !== undefined) {
+      params.append('isActive', String(filter.isActive));
+    }
+    return useQuery<PaginatedApiResponse<SystemAnnouncement>>(`/api/v2/announcements/manage?${params.toString()}`);
   };
 
   const createAnnouncement = async (request: CreateAnnouncementRequest): Promise<SystemAnnouncement> => {

@@ -1,5 +1,10 @@
 import { Application, SoaLineItem } from '../data/applicationsData';
-import { extractOrNumbers, formatOrDisplay } from '@edge/api';
+import {
+  buildReportLogoConfig,
+  extractOrNumbers,
+  formatOrDisplay,
+  ReportLogoConfig,
+} from '@edge/api';
 
 function safeString(val: unknown, fallback = 'N/A'): string {
   if (val === null || val === undefined) return fallback;
@@ -88,7 +93,8 @@ function deduplicateLineItems(items: SoaLineItem[]): SoaLineItem[] {
   const seen = new Set<string>();
   const result: SoaLineItem[] = [];
   for (const item of items) {
-    const key = `${item.itemCode || ''}_${item.particular || ''}_${item.amount}`;
+    const colIdx = typeof item.particularColumnIndex === 'number' && item.particularColumnIndex > 0 ? item.particularColumnIndex : 1;
+    const key = `col:${colIdx}_${item.itemCode || ''}_${item.particular || ''}_${item.amount}`;
     if (!seen.has(key)) {
       seen.add(key);
       result.push(item);
@@ -104,48 +110,8 @@ export function getEffectiveLineItems(app: Application): SoaLineItem[] {
   if (app.soa && Array.isArray(app.soa.lineItems) && app.soa.lineItems.length > 0) {
     return deduplicateLineItems(app.soa.lineItems);
   }
-  const units = app.mode === 'BULK' ? (app.applicants?.length || 1) : 1;
-  const svcLower = (app.serviceName || '').toLowerCase();
-  const catLower = (app.serviceCategory || '').toLowerCase();
-  const isExam = catLower.includes('exam') || svcLower.includes('exam') || svcLower.includes('admission');
-
-  if (isExam) {
-    const examFee = 50;
-    return [
-      {
-        id: 'fee-exam-1',
-        particular: 'Examination Fee',
-        itemCode: '4-02-01-030',
-        validityYears: 1,
-        noOfUnits: units,
-        feeRate: examFee,
-        amount: examFee * units,
-      },
-    ];
-  }
-
-  const filingFee = 180;
-  const permitFee = 1200;
-  return [
-    {
-      id: 'fee-filing-1',
-      particular: 'Filing & Processing Fee',
-      itemCode: 'NTC-FF-01',
-      validityYears: 1,
-      noOfUnits: units,
-      feeRate: filingFee,
-      amount: filingFee * units,
-    },
-    {
-      id: 'fee-regulatory-2',
-      particular: `${safeString(app.serviceName, 'Permit / License')} Statutory Fee`,
-      itemCode: 'NTC-RF-02',
-      validityYears: 1,
-      noOfUnits: units,
-      feeRate: permitFee,
-      amount: permitFee * units,
-    },
-  ];
+  // Never fabricate client-side statutory fee line items when the backend SOA/OP entity has not issued any.
+  return [];
 }
 
 export function getEffectiveTotalAmount(app: Application): number {
@@ -162,10 +128,7 @@ export function getEffectiveTotalAmount(app: Application): number {
   if (items.length > 0) {
     return items.reduce((sum, item) => sum + (typeof item.amount === 'number' ? item.amount : 0), 0);
   }
-  const svcLower = (app.serviceName || '').toLowerCase();
-  const catLower = (app.serviceCategory || '').toLowerCase();
-  const isExam = catLower.includes('exam') || svcLower.includes('exam') || svcLower.includes('admission');
-  return isExam ? 50 : 1380;
+  return 0;
 }
 
 export function generateSoaPrintableHtml(
@@ -173,8 +136,10 @@ export function generateSoaPrintableHtml(
   tenantName?: string,
   preparerName?: string,
   approverName?: string,
-  orNumber?: string
+  orNumber?: string,
+  reportLogos?: ReportLogoConfig
 ): string {
+  const activeLogos = reportLogos ?? buildReportLogoConfig();
   const currentDate = new Date().toLocaleDateString('en-US', {
     month: 'long',
     day: 'numeric',
@@ -218,6 +183,16 @@ export function generateSoaPrintableHtml(
   const isForAssessmentOnly = Boolean(app.isAssessmentOnly || app.intent === 'AssessmentOnly');
   const isOfficialApplication = !isForAssessmentOnly;
   const applicationTypeLabel = isForAssessmentOnly ? 'For Assessment Only' : 'Official Application';
+  const isCombinedTransaction =
+    Boolean(app.includeModification) ||
+    Boolean(app.includeDuplicate) ||
+    Boolean(app.secondaryServiceVariantId) ||
+    Boolean(app.combinationLabel && app.combinationLabel.includes('+'));
+  const transactionTypeLabel =
+    (isCombinedTransaction && app.combinationLabel ? app.combinationLabel : undefined) ||
+    app.serviceVariantName ||
+    app.variant ||
+    '';
 
   const effectivePreparer = safeString(
     preparerName || app.soa?.preparedByName || app.evaluatingOfficer,
@@ -237,28 +212,78 @@ export function generateSoaPrintableHtml(
   );
 
   const soaItemsList = getEffectiveLineItems(app);
-  const lineItemsHtml = soaItemsList
-    .map((item, index) => {
-      const itemCode = safeString(item.itemCode, 'NTC-FEE');
-      const itemParticular = safeString(item.particular, 'Statutory Regulatory Fee');
-      const validityYears = typeof item.validityYears === 'number' && item.validityYears > 0 ? item.validityYears : 1;
-      const noOfUnits = typeof item.noOfUnits === 'number' && item.noOfUnits > 0 ? item.noOfUnits : 1;
-      const feeRate = typeof item.feeRate === 'number' && !isNaN(item.feeRate) ? item.feeRate : (item.amount / noOfUnits);
-      const amount = typeof item.amount === 'number' && !isNaN(item.amount) ? item.amount : feeRate * noOfUnits;
+  const distinctColIndices = Array.from(
+    new Set(soaItemsList.map((it) => (typeof it.particularColumnIndex === 'number' && it.particularColumnIndex > 0 ? it.particularColumnIndex : 1)))
+  ).sort((a, b) => a - b);
+  const isMultiParticular = distinctColIndices.length > 1;
+  const sheetBatches: number[][] = [];
+  for (let i = 0; i < Math.max(1, distinctColIndices.length); i += 3) {
+    const slice = distinctColIndices.slice(i, i + 3);
+    sheetBatches.push(slice.length > 0 ? slice : [1]);
+  }
+  const totalSheets = sheetBatches.length;
 
+  const renderFlatRows = (items: SoaLineItem[]) =>
+    items
+      .map((item, index) => {
+        const itemCode = safeString(item.itemCode, 'NTC-FEE');
+        const itemParticular = safeString(item.particular, 'Statutory Regulatory Fee');
+        const validityYears = typeof item.validityYears === 'number' && item.validityYears > 0 ? item.validityYears : 1;
+        const noOfUnits = typeof item.noOfUnits === 'number' && item.noOfUnits > 0 ? item.noOfUnits : 1;
+        const feeRate = typeof item.feeRate === 'number' && !isNaN(item.feeRate) ? item.feeRate : (item.amount / noOfUnits);
+        const amount = typeof item.amount === 'number' && !isNaN(item.amount) ? item.amount : feeRate * noOfUnits;
+        const colTag = isMultiParticular
+          ? `<div style="font-size: 9.5px; color: #0284c7; font-weight: 600;">${safeString(item.particularGroupHeader, `Particular ${item.particularColumnIndex ?? 1}`)}</div>`
+          : '';
+
+        return `
+          <tr>
+            <td style="border: 1px solid #cbd5e1; padding: 10px 8px; font-size: 11px; text-align: center;">${index + 1}</td>
+            <td style="border: 1px solid #cbd5e1; padding: 10px 12px; font-size: 11px; font-family: monospace; color: #0284c7;">${itemCode}</td>
+            <td style="border: 1px solid #cbd5e1; padding: 10px 12px; font-size: 11px;">
+              ${colTag}
+              <div style="font-weight: 600; color: #0f172a;">${itemParticular}</div>
+              <div style="font-size: 10px; color: #64748b;">Validity: ${validityYears} Year(s)</div>
+            </td>
+            <td style="border: 1px solid #cbd5e1; padding: 10px 12px; font-size: 11px; text-align: center;">${validityYears}</td>
+            <td style="border: 1px solid #cbd5e1; padding: 10px 12px; font-size: 11px; text-align: center;">${noOfUnits}</td>
+            <td style="border: 1px solid #cbd5e1; padding: 10px 12px; font-size: 11px; text-align: right;">${formatCurrency(feeRate)}</td>
+            <td style="border: 1px solid #cbd5e1; padding: 10px 12px; font-size: 11px; text-align: right; font-weight: 700; color: #0f172a;">${formatCurrency(amount)}</td>
+          </tr>
+        `;
+      })
+      .join('');
+
+  const tablesBySheetHtml = sheetBatches
+    .map((batch, sheetIdx) => {
+      const sheetItems = isMultiParticular
+        ? soaItemsList.filter((it) => batch.includes(typeof it.particularColumnIndex === 'number' && it.particularColumnIndex > 0 ? it.particularColumnIndex : 1))
+        : soaItemsList;
+      const sheetSubtotal = sheetItems.reduce((sum, it) => sum + (typeof it.amount === 'number' ? it.amount : 0), 0);
+      const sheetBanner = totalSheets > 1
+        ? `<div style="display: flex; justify-content: space-between; align-items: center; background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 5px; padding: 6px 12px; margin-bottom: 8px; ${sheetIdx > 0 ? 'page-break-before: always; margin-top: 16px;' : ''}">
+            <span style="font-size: 11px; font-weight: 700; color: #0f172a;">SOA No. ${soaNumber} — Sheet ${sheetIdx + 1} of ${totalSheets} (Particulars ${batch.join(', ')})</span>
+            <span style="font-size: 11px; font-weight: 700; color: #0284c7;">Sheet ${sheetIdx + 1} Subtotal: ${formatCurrency(sheetSubtotal)}</span>
+          </div>`
+        : '';
       return `
-        <tr>
-          <td style="border: 1px solid #cbd5e1; padding: 10px 8px; font-size: 11px; text-align: center;">${index + 1}</td>
-          <td style="border: 1px solid #cbd5e1; padding: 10px 12px; font-size: 11px; font-family: monospace; color: #0284c7;">${itemCode}</td>
-          <td style="border: 1px solid #cbd5e1; padding: 10px 12px; font-size: 11px;">
-            <div style="font-weight: 600; color: #0f172a;">${itemParticular}</div>
-            <div style="font-size: 10px; color: #64748b;">Validity: ${validityYears} Year(s)</div>
-          </td>
-          <td style="border: 1px solid #cbd5e1; padding: 10px 12px; font-size: 11px; text-align: center;">${validityYears}</td>
-          <td style="border: 1px solid #cbd5e1; padding: 10px 12px; font-size: 11px; text-align: center;">${noOfUnits}</td>
-          <td style="border: 1px solid #cbd5e1; padding: 10px 12px; font-size: 11px; text-align: right;">${formatCurrency(feeRate)}</td>
-          <td style="border: 1px solid #cbd5e1; padding: 10px 12px; font-size: 11px; text-align: right; font-weight: 700; color: #0f172a;">${formatCurrency(amount)}</td>
-        </tr>
+        ${sheetBanner}
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th class="th-cell" style="width: 4%;">#</th>
+              <th class="th-cell" style="width: 14%;">Item Code</th>
+              <th class="th-cell" style="width: 38%;">Particulars / Description</th>
+              <th class="th-cell" style="width: 10%; text-align: center;">Validity</th>
+              <th class="th-cell" style="width: 8%; text-align: center;">Units</th>
+              <th class="th-cell" style="width: 12%; text-align: right;">Rate (PHP)</th>
+              <th class="th-cell" style="width: 14%; text-align: right;">Amount (PHP)</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${renderFlatRows(sheetItems)}
+          </tbody>
+        </table>
       `;
     })
     .join('');
@@ -329,10 +354,16 @@ export function generateSoaPrintableHtml(
 
   <table class="header-table">
     <tr>
+      <td style="width: 64px; text-align: center; vertical-align: middle;">
+        <img src="${activeLogos.leftSealUrl}" alt="Government Seal" style="width: 54px; height: 54px; object-fit: contain;" onerror="this.style.display='none'" />
+      </td>
       <td class="header-text">
         <div class="republic-title">Republic of the Philippines</div>
         <div class="agency-title">NATIONAL TELECOMMUNICATIONS COMMISSION</div>
         <div class="office-title">${officeName}</div>
+      </td>
+      <td style="width: 64px; text-align: center; vertical-align: middle;">
+        <img src="${activeLogos.agencySealUrl}" alt="NTC Official Seal" style="width: 54px; height: 54px; object-fit: contain;" onerror="this.style.display='none'" />
       </td>
     </tr>
   </table>
@@ -378,6 +409,7 @@ export function generateSoaPrintableHtml(
               ${applicationTypeLabel}
             </span>
           </div>
+          ${transactionTypeLabel ? `<div class="info-sub" style="margin-top: 3px;"><strong>Transaction Type:</strong> <span style="font-weight: 700; color: ${isCombinedTransaction ? '#047857' : '#0f172a'};">${transactionTypeLabel}</span></div>` : ''}
           <div class="info-sub" style="margin-top: 4px;">
             <strong>Payment Due Date:</strong>
             <span class="due-date-badge">${dueDateStr}</span>
@@ -387,22 +419,7 @@ export function generateSoaPrintableHtml(
     </tr>
   </table>
 
-  <table class="data-table">
-    <thead>
-      <tr>
-        <th class="th-cell" style="width: 4%;">#</th>
-        <th class="th-cell" style="width: 14%;">Item Code</th>
-        <th class="th-cell" style="width: 38%;">Particulars / Description</th>
-        <th class="th-cell" style="width: 10%; text-align: center;">Validity</th>
-        <th class="th-cell" style="width: 8%; text-align: center;">Units</th>
-        <th class="th-cell" style="width: 12%; text-align: right;">Rate (PHP)</th>
-        <th class="th-cell" style="width: 14%; text-align: right;">Amount (PHP)</th>
-      </tr>
-    </thead>
-    <tbody>
-      ${lineItemsHtml}
-    </tbody>
-  </table>
+  ${tablesBySheetHtml}
 
   <div class="total-card">
     <div class="total-row">
@@ -495,8 +512,10 @@ export function generateOpPrintableHtml(
   app: Application,
   tenantName?: string,
   cashierName?: string,
-  overrideOrNumber?: string
+  overrideOrNumber?: string,
+  reportLogos?: ReportLogoConfig
 ): string {
+  const activeLogos = reportLogos ?? buildReportLogoConfig();
   const currentDate = new Date().toLocaleDateString('en-US', {
     month: 'long',
     day: 'numeric',
@@ -607,10 +626,16 @@ export function generateOpPrintableHtml(
 
   <table class="header-table">
     <tr>
+      <td style="width: 64px; text-align: center; vertical-align: middle;">
+        <img src="${activeLogos.leftSealUrl}" alt="Government Seal" style="width: 54px; height: 54px; object-fit: contain;" onerror="this.style.display='none'" />
+      </td>
       <td class="header-text">
         <div class="republic-title">Republic of the Philippines</div>
         <div class="agency-title">NATIONAL TELECOMMUNICATIONS COMMISSION</div>
         <div class="office-title">${officeName}</div>
+      </td>
+      <td style="width: 64px; text-align: center; vertical-align: middle;">
+        <img src="${activeLogos.agencySealUrl}" alt="NTC Official Seal" style="width: 54px; height: 54px; object-fit: contain;" onerror="this.style.display='none'" />
       </td>
     </tr>
   </table>
@@ -711,7 +736,11 @@ export function generateOpPrintableHtml(
   `;
 }
 
-export function generateOrPrintableHtml(app: Application): string {
+export function generateOrPrintableHtml(
+  app: Application,
+  reportLogos?: ReportLogoConfig
+): string {
+  const activeLogos = reportLogos ?? buildReportLogoConfig();
   const applicantName = getEffectiveApplicantName(app);
   const refNum = safeString(app.referenceNumber, app.id ? app.id.slice(0, 8).toUpperCase() : 'NTC-REF');
   const orNumber = safeString(app.officialReceiptNumber || app.op?.officialReceiptNumber, `OR-${refNum}`);
@@ -906,10 +935,22 @@ export function generateOrPrintableHtml(app: Application): string {
 <body>
   <div class="sheet-border">
     <div>
-      <div class="republic-title">Republic of the Philippines</div>
-      <div class="agency-title">NATIONAL TELECOMMUNICATIONS COMMISSION</div>
-      <div class="form-title">OFFICIAL RECEIPT</div>
-      <div class="form-code">Accountable Form No. 51 (Revised 2006)</div>
+      <table class="header-table">
+        <tr>
+          <td style="width: 44px; text-align: center; vertical-align: middle;">
+            <img src="${activeLogos.leftSealUrl}" alt="Government Seal" style="width: 40px; height: 40px; object-fit: contain;" onerror="this.style.display='none'" />
+          </td>
+          <td style="text-align: center; vertical-align: middle;">
+            <div class="republic-title">Republic of the Philippines</div>
+            <div class="agency-title">NATIONAL TELECOMMUNICATIONS COMMISSION</div>
+            <div class="form-title">OFFICIAL RECEIPT</div>
+            <div class="form-code">Accountable Form No. 51 (Revised 2006)</div>
+          </td>
+          <td style="width: 44px; text-align: center; vertical-align: middle;">
+            <img src="${activeLogos.agencySealUrl}" alt="NTC Official Seal" style="width: 40px; height: 40px; object-fit: contain;" onerror="this.style.display='none'" />
+          </td>
+        </tr>
+      </table>
 
       <div class="meta-bar">
         <div><strong>DATE:</strong> ${formattedDate}</div>

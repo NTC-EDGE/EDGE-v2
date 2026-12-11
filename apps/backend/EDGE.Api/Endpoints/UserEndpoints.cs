@@ -1,10 +1,14 @@
 using System;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using MediatR;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using FluentValidation;
 using EDGE.Domain.Authorization;
+using EDGE.Application.Common.Interfaces;
 using EDGE.Infrastructure.Authorization;
 using EDGE.Application.Users.Queries;
 using EDGE.Application.Users.Queries.GetGlobalSupportUsers;
@@ -87,7 +91,8 @@ public static class UserEndpoints
         group.MapPut("/{id:guid}", UpdateUser)
             .WithName("UpdateUser")
             .WithSummary("Update user profile")
-            .WithDescription("Updates user name, active state, and profile metadata.");
+            .WithDescription("Updates user name, active state, and profile metadata.")
+            .RequireAuthorization();
 
         group.MapPost("/{id:guid}/change-email", ChangeUserEmail)
             .WithName("ChangeUserEmail")
@@ -266,7 +271,14 @@ public static class UserEndpoints
 
         var isInternal = await userAuthorizationService.IsInternalUserAsync();
         var canSubmit = await userAuthorizationService.CanSubmitApplicationAsync();
-        var primaryMembership = user.TenantMemberships?.FirstOrDefault();
+        var activeTenantId = currentUserService.TenantId;
+        var activeMemberships = user.TenantMemberships?
+            .Where(m => !m.IsDeleted && !m.IsVacant)
+            .ToList();
+        var primaryMembership = (activeTenantId.HasValue && activeTenantId.Value != Guid.Empty
+                ? activeMemberships?.FirstOrDefault(m => m.TenantId == activeTenantId.Value)
+                : null)
+            ?? activeMemberships?.FirstOrDefault();
 
         return Results.Ok(new
         {
@@ -373,13 +385,22 @@ public static class UserEndpoints
         return result is not null ? Results.Ok(result) : Results.NotFound();
     }
 
-    [HasPermission(Permissions.ManageUsers)]
     public static async Task<IResult> UpdateUser(
         Guid id,
         AdminUpdateUserCommand command,
         IValidator<AdminUpdateUserCommand> validator,
+        EDGE.Application.Common.Interfaces.IUserAuthorizationService userAuthorizationService,
         IMediator mediator)
     {
+        var canUpdateUsers = await userAuthorizationService.HasAnyPermissionAsync(
+            new[] { Permissions.ManageUsers, Permissions.UpdateUsers });
+        if (!canUpdateUsers)
+        {
+            return Results.Json(
+                new { message = "Access Denied: Missing permission (users.update or users.manage)." },
+                statusCode: StatusCodes.Status403Forbidden);
+        }
+
         if (id != command.Id)
         {
             return Results.BadRequest("Route ID does not match request body ID.");
@@ -397,13 +418,22 @@ public static class UserEndpoints
 
     public record ChangeUserEmailRequest(string NewEmail);
 
-    [HasPermission(Permissions.ManageUsers)]
     public static async Task<IResult> ChangeUserEmail(
         Guid id,
         ChangeUserEmailRequest request,
         IValidator<AdminChangeUserEmailCommand> validator,
+        EDGE.Application.Common.Interfaces.IUserAuthorizationService userAuthorizationService,
         IMediator mediator)
     {
+        var canUpdateUsers = await userAuthorizationService.HasAnyPermissionAsync(
+            new[] { Permissions.ManageUsers, Permissions.UpdateUsers });
+        if (!canUpdateUsers)
+        {
+            return Results.Json(
+                new { message = "Access Denied: Missing permission (users.update or users.manage)." },
+                statusCode: StatusCodes.Status403Forbidden);
+        }
+
         var command = new AdminChangeUserEmailCommand(id, request.NewEmail);
         var validationResult = await validator.ValidateAsync(command);
         if (!validationResult.IsValid)
@@ -428,10 +458,10 @@ public static class UserEndpoints
     public static async Task<IResult> UpdateUserSuperAdmin(
         Guid id,
         UpdateUserSuperAdminRequest request,
-        EDGE.Application.Common.Interfaces.IUserAuthorizationService userAuthorizationService,
+        EDGE.Domain.Authorization.ITenantContextService tenantContextService,
         IMediator mediator)
     {
-        var isCallerSuperAdmin = await userAuthorizationService.HasRoleAsync("superadmin");
+        var isCallerSuperAdmin = await tenantContextService.IsCurrentUserSuperAdminAsync();
         if (!isCallerSuperAdmin)
         {
             return Results.Json(
@@ -458,13 +488,28 @@ public static class UserEndpoints
         }
     }
 
-    [HasPermission(Permissions.ManageUsers)]
     public static async Task<IResult> CreateUser(
         AdminCreateUserCommand command,
+        HttpContext httpContext,
         IValidator<AdminCreateUserCommand> validator,
+        EDGE.Application.Common.Interfaces.IUserAuthorizationService userAuthorizationService,
         IMediator mediator)
     {
-        var validationResult = await validator.ValidateAsync(command);
+        var canCreateUsers = await userAuthorizationService.HasAnyPermissionAsync(
+            new[] { Permissions.ManageUsers, Permissions.CreateUsers });
+        if (!canCreateUsers)
+        {
+            return Results.Json(
+                new { message = "Access Denied: Missing permission (users.create or users.manage)." },
+                statusCode: StatusCodes.Status403Forbidden);
+        }
+
+        var requestOrigin = ResolveRequestOrigin(httpContext);
+        var enrichedCommand = string.IsNullOrWhiteSpace(command.RequestOrigin)
+            ? command with { RequestOrigin = requestOrigin }
+            : command;
+
+        var validationResult = await validator.ValidateAsync(enrichedCommand);
         if (!validationResult.IsValid)
         {
             return Results.ValidationProblem(validationResult.ToDictionary());
@@ -472,7 +517,7 @@ public static class UserEndpoints
 
         try
         {
-            var result = await mediator.Send(command);
+            var result = await mediator.Send(enrichedCommand);
             return Results.Created($"/api/v2/users/{result.Id}", result);
         }
         catch (UnauthorizedAccessException ex)
@@ -483,6 +528,38 @@ public static class UserEndpoints
         {
             return Results.BadRequest(new { message = ex.Message });
         }
+    }
+
+    private static string? ResolveRequestOrigin(HttpContext httpContext)
+    {
+        var originHeader = httpContext.Request.Headers.Origin.ToString();
+        var normalizedOrigin = InvitationRedirectUrlResolver.NormalizeOrigin(originHeader);
+        if (normalizedOrigin != null)
+        {
+            return normalizedOrigin;
+        }
+
+        var refererHeader = httpContext.Request.Headers.Referer.ToString();
+        var normalizedReferer = InvitationRedirectUrlResolver.NormalizeOrigin(refererHeader);
+        if (normalizedReferer != null)
+        {
+            return normalizedReferer;
+        }
+
+        var forwardedHost = httpContext.Request.Headers["X-Forwarded-Host"].ToString().Split(',')[0].Trim();
+        var forwardedProto = httpContext.Request.Headers["X-Forwarded-Proto"].ToString().Split(',')[0].Trim();
+        if (!string.IsNullOrWhiteSpace(forwardedHost))
+        {
+            var scheme = string.IsNullOrWhiteSpace(forwardedProto) ? httpContext.Request.Scheme : forwardedProto;
+            return InvitationRedirectUrlResolver.NormalizeOrigin($"{scheme}://{forwardedHost}");
+        }
+
+        if (httpContext.Request.Host.HasValue)
+        {
+            return InvitationRedirectUrlResolver.NormalizeOrigin($"{httpContext.Request.Scheme}://{httpContext.Request.Host.Value}");
+        }
+
+        return null;
     }
 
     [HasPermission(Permissions.ManageUsers)]
@@ -532,9 +609,46 @@ public static class UserEndpoints
     }
 
     [HasPermission(Permissions.SupportDiagnostics)]
-    public static Task<IResult> GetUserDiagnostics(string id, IMediator mediator)
+    public static async Task<IResult> GetUserDiagnostics(
+        string id,
+        ISupportTicketRepository supportTicketRepository,
+        IUserRepository userRepository,
+        CancellationToken cancellationToken)
     {
-        return Task.FromResult<IResult>(Results.Ok(new
+        Guid? resolvedUserId = null;
+        if (Guid.TryParse(id, out var parsedGuid))
+        {
+            resolvedUserId = parsedGuid;
+        }
+        else if (!string.IsNullOrWhiteSpace(id))
+        {
+            var matchedUser = await userRepository.GetByAuthUserIdAsync(id.Trim(), cancellationToken);
+            if (matchedUser != null)
+            {
+                resolvedUserId = matchedUser.Id;
+            }
+        }
+
+        var tickets = resolvedUserId.HasValue
+            ? await supportTicketRepository.GetByUserIdAsync(resolvedUserId.Value, cancellationToken)
+            : new System.Collections.Generic.List<EDGE.Domain.Entities.SupportTicket>();
+
+        var supportTicketSummaries = tickets.Select(t => new
+        {
+            id = t.Id,
+            ticketNumber = t.TicketNumber,
+            subject = t.Subject,
+            category = t.Category,
+            status = t.Status,
+            priority = t.Priority,
+            description = t.Description,
+            affectedModule = t.AffectedModule,
+            resolutionNotes = t.ResolutionNotes,
+            createdAt = t.CreatedAt.ToString("o"),
+            lastUpdatedAt = (t.LastModifiedAt ?? t.CreatedAt).ToString("o"),
+        }).ToArray();
+
+        return Results.Ok(new
         {
             userId = id,
             status = "active",
@@ -547,9 +661,9 @@ public static class UserEndpoints
                 new { id = "log-1", timestamp = DateTime.UtcNow.ToString("o"), status = "success", ipAddress = "112.198.102.4", deviceInfo = "Edge 126" }
             },
             effectivePermissions = new[] { "PERM_USER_READ", "PERM_TENANT_ACCESS", "PERM_LICENSING_SUBMIT" },
-            supportTickets = Array.Empty<object>(),
+            supportTickets = supportTicketSummaries,
             diagnosticNotes = Array.Empty<object>()
-        }));
+        });
     }
 
     [HasPermission(Permissions.SupportDiagnostics)]

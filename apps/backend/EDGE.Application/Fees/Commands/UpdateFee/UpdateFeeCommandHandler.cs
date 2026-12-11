@@ -1,6 +1,7 @@
 using MediatR;
 using EDGE.Application.Fees.DTOs;
 using EDGE.Application.Common.Interfaces;
+using EDGE.Domain.Entities;
 
 namespace EDGE.Application.Fees.Commands.UpdateFee;
 
@@ -8,11 +9,16 @@ public class UpdateFeeCommandHandler : IRequestHandler<UpdateFeeCommand, FeeDto?
 {
     private readonly IFeeRepository _feeRepository;
     private readonly IUnitOfWork _unitOfWork;
+    private readonly IUacsAccountRepository? _uacsAccountRepository;
 
-    public UpdateFeeCommandHandler(IFeeRepository feeRepository, IUnitOfWork unitOfWork)
+    public UpdateFeeCommandHandler(
+        IFeeRepository feeRepository,
+        IUnitOfWork unitOfWork,
+        IUacsAccountRepository? uacsAccountRepository = null)
     {
         _feeRepository = feeRepository;
         _unitOfWork = unitOfWork;
+        _uacsAccountRepository = uacsAccountRepository;
     }
 
     public async Task<FeeDto?> Handle(UpdateFeeCommand request, CancellationToken cancellationToken)
@@ -43,6 +49,28 @@ public class UpdateFeeCommandHandler : IRequestHandler<UpdateFeeCommand, FeeDto?
             throw new InvalidOperationException($"Another fee representing '{normalizedName}' ({normalizedCode}) already exists.");
         }
 
+        UacsAccount? resolvedUacs = fee.UacsAccount;
+        if (request.UpdateUacsAccount || request.UacsAccountId.HasValue)
+        {
+            if (request.UacsAccountId.HasValue)
+            {
+                if (_uacsAccountRepository != null)
+                {
+                    resolvedUacs = await _uacsAccountRepository.GetByIdAsync(request.UacsAccountId.Value, cancellationToken);
+                    if (resolvedUacs == null)
+                    {
+                        throw new InvalidOperationException("Selected UACS account was not found.");
+                    }
+                }
+                fee.UacsAccountId = request.UacsAccountId.Value;
+            }
+            else if (request.UpdateUacsAccount)
+            {
+                fee.UacsAccountId = null;
+                resolvedUacs = null;
+            }
+        }
+
         fee.Code = normalizedCode;
         fee.Name = request.Name.Trim();
         fee.Description = request.Description?.Trim();
@@ -53,6 +81,15 @@ public class UpdateFeeCommandHandler : IRequestHandler<UpdateFeeCommand, FeeDto?
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
-        return new FeeDto(fee.Id, fee.Code, fee.Name, fee.Description, fee.IsActive, fee.CreatedAt);
+        return new FeeDto(
+            fee.Id,
+            fee.Code,
+            fee.Name,
+            fee.Description,
+            fee.IsActive,
+            fee.CreatedAt,
+            fee.UacsAccountId,
+            resolvedUacs?.Code,
+            resolvedUacs?.Title);
     }
 }

@@ -13,6 +13,21 @@ export interface EditableLineItem {
   isTax?: boolean;
   isSurcharge?: boolean;
   calculationNote?: string;
+  particularColumnIndex?: number;
+  particularGroupHeader?: string;
+  percentage?: number;
+  periodOfCoverageStart?: string;
+  periodOfCoverageEnd?: string;
+}
+
+export interface ParticularColumnMeta {
+  columnIndex: number;
+  header: string;
+  periodStart: string;
+  periodEnd: string;
+  elementHint: string;
+  validityYears: number;
+  noOfUnits: number;
 }
 
 export const normalizeYmd = (dateStr?: string | null): string => {
@@ -504,19 +519,29 @@ export const normalizeCanonicalFeeCode = (rawCode?: string | null, rawParticular
   return code || 'FEE';
 };
 
-export const resolveDedupFeeKey = (code: string, particular: string): string => {
+export const resolveDedupFeeKey = (
+  code: string,
+  particular: string,
+  particularColumnIndex?: number
+): string => {
   const lowerPart = particular.trim().toLowerCase();
-  if (lowerPart.startsWith('others')) {
-    return `OTHERS::${lowerPart}`;
-  }
-  const canonical = normalizeCanonicalFeeCode(code, particular);
-  if (canonical === 'SUR' || canonical === 'SUR_SUF') {
+  const baseKey = (() => {
+    if (lowerPart.startsWith('others')) {
+      return `OTHERS::${lowerPart}`;
+    }
+    const canonical = normalizeCanonicalFeeCode(code, particular);
+    if (canonical === 'SUR' || canonical === 'SUR_SUF') {
+      return `${canonical}::${lowerPart}`;
+    }
+    if (canonical !== 'FEE' && !canonical.includes('-')) {
+      return canonical;
+    }
     return `${canonical}::${lowerPart}`;
+  })();
+  if (typeof particularColumnIndex === 'number' && particularColumnIndex > 0) {
+    return `col:${particularColumnIndex}::${baseKey}`;
   }
-  if (canonical !== 'FEE' && !canonical.includes('-')) {
-    return canonical;
-  }
-  return `${canonical}::${lowerPart}`;
+  return baseKey;
 };
 
 export const mapCalculatedFeesToEditableItems = (
@@ -529,6 +554,9 @@ export const mapCalculatedFeesToEditableItems = (
   const result: EditableLineItem[] = [];
 
   items.forEach((item, idx) => {
+    const colIdx = typeof item?.particularColumnIndex === 'number' && item.particularColumnIndex > 0
+      ? item.particularColumnIndex
+      : 1;
     const safeParticular = (item?.particular && typeof item.particular === 'string' && item.particular.trim().length > 0)
       ? item.particular.trim()
       : 'Statutory Fee';
@@ -539,7 +567,7 @@ export const mapCalculatedFeesToEditableItems = (
     const canonicalCode = normalizeCanonicalFeeCode(rawItemCode, safeParticular);
     const safeItemCode = !rawItemCode.includes('-') && canonicalCode !== 'FEE' ? canonicalCode : rawItemCode;
 
-    const dedupKey = resolveDedupFeeKey(safeItemCode, safeParticular);
+    const dedupKey = resolveDedupFeeKey(safeItemCode, safeParticular, colIdx);
     if (seenKeys.has(dedupKey)) {
       return;
     }
@@ -562,7 +590,7 @@ export const mapCalculatedFeesToEditableItems = (
       : calculateLineItemAmount(safeValidityYears, safeNoOfUnits, safeFeeRate, safeItemCode, safeParticular);
 
     result.push({
-      id: `${prefix}-${idx}-${Date.now()}`,
+      id: `${prefix}-${colIdx}-${idx}-${Date.now()}`,
       particular: safeParticular,
       itemCode: safeItemCode,
       description: item?.description ? String(item.description) : undefined,
@@ -573,6 +601,11 @@ export const mapCalculatedFeesToEditableItems = (
       isTax: Boolean(item?.isTax),
       isSurcharge: Boolean(item?.isSurcharge),
       calculationNote: typeof item?.calculationNote === 'string' ? item.calculationNote : undefined,
+      particularColumnIndex: colIdx,
+      particularGroupHeader: typeof item?.particularGroupHeader === 'string' && item.particularGroupHeader.trim().length > 0
+        ? item.particularGroupHeader.trim()
+        : undefined,
+      percentage: typeof item?.percentage === 'number' && item.percentage > 0 ? item.percentage : undefined,
     });
   });
 
@@ -588,6 +621,9 @@ export const mapExistingSoaItemsToEditableItems = (
   const result: EditableLineItem[] = [];
 
   soaItems.forEach((item: SoaItem, idx: number) => {
+    const colIdx = typeof item?.particularColumnIndex === 'number' && item.particularColumnIndex > 0
+      ? item.particularColumnIndex
+      : 1;
     const safeParticular = (item?.particular && typeof item.particular === 'string' && item.particular.trim().length > 0)
       ? item.particular.trim()
       : 'Statutory Fee';
@@ -598,7 +634,7 @@ export const mapExistingSoaItemsToEditableItems = (
     const canonicalCode = normalizeCanonicalFeeCode(rawItemCode, safeParticular);
     const safeItemCode = !rawItemCode.includes('-') && canonicalCode !== 'FEE' ? canonicalCode : rawItemCode;
 
-    const dedupKey = resolveDedupFeeKey(safeItemCode, safeParticular);
+    const dedupKey = resolveDedupFeeKey(safeItemCode, safeParticular, colIdx);
     if (seenKeys.has(dedupKey)) {
       return;
     }
@@ -628,7 +664,7 @@ export const mapExistingSoaItemsToEditableItems = (
       : undefined;
 
     result.push({
-      id: `existing-${idx}-${Date.now()}`,
+      id: `existing-${colIdx}-${idx}-${Date.now()}`,
       particular: safeParticular,
       itemCode: safeItemCode,
       description: customDescription,
@@ -638,6 +674,13 @@ export const mapExistingSoaItemsToEditableItems = (
       amount: safeAmount,
       isTax,
       isSurcharge,
+      particularColumnIndex: colIdx,
+      particularGroupHeader: typeof item?.particularGroupHeader === 'string' && item.particularGroupHeader.trim().length > 0
+        ? item.particularGroupHeader.trim()
+        : undefined,
+      percentage: typeof item?.percentage === 'number' && item.percentage > 0 ? item.percentage : undefined,
+      periodOfCoverageStart: item?.periodOfCoverageStart,
+      periodOfCoverageEnd: item?.periodOfCoverageEnd,
     });
   });
 
@@ -742,6 +785,31 @@ export const buildLinkedParticularCatalog = (options: {
   const result: SoaStandardParticular[] = [];
   const seenKeys = new Set<string>();
 
+  // Build DB-backed Fee -> UACS account lookup so admin-configured Fee mappings override static defaults
+  const feeCodeToUacs = new Map<string, string>();
+  const feeNameToUacs = new Map<string, string>();
+  if (options.backendFees && options.backendFees.length > 0) {
+    for (const f of options.backendFees) {
+      if (f.uacsAccountCode && f.uacsAccountCode.trim().length > 0) {
+        const mappedUacs = f.uacsAccountCode.trim();
+        if (f.code) feeCodeToUacs.set(f.code.trim().toUpperCase(), mappedUacs);
+        if (f.name) feeNameToUacs.set(f.name.trim().toLowerCase(), mappedUacs);
+      }
+    }
+  }
+
+  const resolveAccountCodeWithCatalog = (rawCode?: string | null, rawName?: string | null): string => {
+    if (rawCode) {
+      const byCode = feeCodeToUacs.get(rawCode.trim().toUpperCase());
+      if (byCode !== undefined) return byCode;
+    }
+    if (rawName) {
+      const byName = feeNameToUacs.get(rawName.trim().toLowerCase());
+      if (byName !== undefined) return byName;
+    }
+    return resolveOfficialSoaAccountCode(rawCode, rawName);
+  };
+
   const pushParticular = (item: SoaStandardParticular) => {
     const key = `${item.category}::${normalizeParticularKey(item.particular)}`;
     if (seenKeys.has(key)) return;
@@ -759,7 +827,7 @@ export const buildLinkedParticularCatalog = (options: {
         particular: li.particular,
         category,
         defaultCode: canonical !== 'FEE' ? canonical : (li.itemCode || 'FEE'),
-        accountCode: resolveOfficialSoaAccountCode(li.itemCode, li.particular),
+        accountCode: resolveAccountCodeWithCatalog(li.itemCode, li.particular),
         feeRate: typeof li.feeRate === 'number' && li.feeRate >= 0 ? li.feeRate : undefined,
         displayName: `${li.particular} (${canonical !== 'FEE' ? canonical : li.itemCode})`,
       });
@@ -777,7 +845,7 @@ export const buildLinkedParticularCatalog = (options: {
         particular: name,
         category,
         defaultCode: canonical !== 'FEE' ? canonical : (sf.feeCode || 'FEE'),
-        accountCode: resolveOfficialSoaAccountCode(sf.feeCode, name),
+        accountCode: resolveAccountCodeWithCatalog(sf.feeCode, name),
         feeRate: typeof sf.amount === 'number' && sf.amount >= 0 ? sf.amount : undefined,
         displayName: `${name} (${canonical !== 'FEE' ? canonical : (sf.feeCode || 'FEE')})`,
       });
@@ -794,7 +862,10 @@ export const buildLinkedParticularCatalog = (options: {
         particular: f.name,
         category,
         defaultCode: canonical !== 'FEE' ? canonical : f.code,
-        accountCode: resolveOfficialSoaAccountCode(f.code, f.name),
+        accountCode:
+          f.uacsAccountCode && f.uacsAccountCode.trim().length > 0
+            ? f.uacsAccountCode.trim()
+            : resolveAccountCodeWithCatalog(f.code, f.name),
         displayName: `${f.name} (${canonical !== 'FEE' ? canonical : f.code})`,
       });
     }
@@ -865,25 +936,81 @@ export const normalizeParticularKey = (particular?: string | null): string => {
 
 export const isDuplicateParticular = (
   particularToTest: string,
-  existingItems: { particular: string; id?: string }[],
-  ignoreId?: string
+  existingItems: { particular: string; id?: string; particularColumnIndex?: number }[],
+  ignoreId?: string,
+  particularColumnIndex?: number
 ): boolean => {
   const normTest = normalizeParticularKey(particularToTest);
   if (!normTest) return false;
   return existingItems.some((item) => {
     if (ignoreId && item.id === ignoreId) return false;
+    if (typeof particularColumnIndex === 'number' && particularColumnIndex > 0) {
+      const itemCol = typeof item.particularColumnIndex === 'number' && item.particularColumnIndex > 0
+        ? item.particularColumnIndex
+        : 1;
+      if (itemCol !== particularColumnIndex) return false;
+    }
     return normalizeParticularKey(item.particular) === normTest;
   });
 };
 
 export const getAvailableStandardParticular = (
-  existingItems: { particular: string; id?: string }[],
-  catalog: SoaStandardParticular[] = SOA_STANDARD_PARTICULARS
+  existingItems: { particular: string; id?: string; particularColumnIndex?: number }[],
+  catalog: SoaStandardParticular[] = SOA_STANDARD_PARTICULARS,
+  particularColumnIndex?: number
 ): SoaStandardParticular | null => {
   for (const option of catalog) {
-    if (!isDuplicateParticular(option.particular, existingItems)) {
+    if (!isDuplicateParticular(option.particular, existingItems, undefined, particularColumnIndex)) {
       return option;
     }
   }
   return null;
+};
+
+export const computeSoaSheetCount = (columnCount: number): number =>
+  Math.max(1, Math.ceil(Math.max(1, columnCount) / 3));
+
+export const chunkParticularColumns = <T,>(columns: T[], chunkSize: number = 3): T[][] => {
+  const size = Math.max(1, chunkSize);
+  const result: T[][] = [];
+  for (let i = 0; i < columns.length; i += size) {
+    result.push(columns.slice(i, i + size));
+  }
+  return result;
+};
+
+export const deriveParticularColumnsFromItems = (
+  items: EditableLineItem[]
+): ParticularColumnMeta[] => {
+  const colIndices = Array.from(
+    new Set(
+      items.map((it) =>
+        typeof it.particularColumnIndex === 'number' && it.particularColumnIndex > 0
+          ? it.particularColumnIndex
+          : 1
+      )
+    )
+  ).sort((a, b) => a - b);
+
+  const effectiveCols = colIndices.length > 0 ? colIndices : [1];
+  return effectiveCols.map((colIdx) => {
+    const colItems = items.filter(
+      (it) => (typeof it.particularColumnIndex === 'number' && it.particularColumnIndex > 0 ? it.particularColumnIndex : 1) === colIdx
+    );
+    const header =
+      colItems.find((it) => typeof it.particularGroupHeader === 'string' && it.particularGroupHeader.trim().length > 0)?.particularGroupHeader?.trim() ||
+      `Particular ${colIdx}`;
+    const firstWithDates = colItems.find((it) => it.periodOfCoverageStart || it.periodOfCoverageEnd);
+    const maxYears = colItems.reduce((m, it) => Math.max(m, it.validityYears || 0), 0);
+    const firstUnits = colItems.find((it) => !it.isTax && it.noOfUnits > 0)?.noOfUnits ?? 1;
+    return {
+      columnIndex: colIdx,
+      header,
+      periodStart: normalizeYmd(firstWithDates?.periodOfCoverageStart),
+      periodEnd: normalizeYmd(firstWithDates?.periodOfCoverageEnd),
+      elementHint: '',
+      validityYears: maxYears > 0 ? maxYears : 1,
+      noOfUnits: firstUnits,
+    };
+  });
 };

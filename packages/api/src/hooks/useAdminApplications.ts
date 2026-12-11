@@ -1,21 +1,54 @@
 import useSWR, { mutate as globalMutate } from 'swr';
 import { apiClient } from '../apiClient';
-import { ApiResponse, ApplicationSummaryDto, PagedApplicationListDto, ApplicationActivityDto, PagedApplicationActivitiesDto } from '../types';
+import {
+  ApiResponse,
+  ApplicationDto,
+  ApplicationSummaryDto,
+  PagedApplicationListDto,
+  ApplicationActivityDto,
+  PagedApplicationActivitiesDto,
+} from '../types';
 import { resolveEffectiveTenantId } from '../utils/tenantUtils';
 
 /**
- * Revalidates all SWR caches matching the applications API (/api/v2/applications),
- * ensuring the queue list, activity feed, dashboard metrics, and detail views
- * immediately update when application status or review evaluation data changes.
+ * Revalidates all SWR caches matching the applications API (/api/v2/applications)
+ * and pending payments (/api/v2/receipts/pending-payments), ensuring the queue list,
+ * activity feed, dashboard metrics, cashier queue, and detail views immediately update
+ * when application status, SOA data, or review evaluation data changes.
  */
 export async function mutateApplications(applicationId?: string): Promise<void> {
+  const trimmedId = typeof applicationId === 'string' ? applicationId.trim() : '';
+  const detailKey = trimmedId.length > 0 ? `/api/v2/applications/${trimmedId}` : null;
+  let detailUpdatedDirectly = false;
+
+  if (detailKey !== null) {
+    try {
+      const freshResponse = await apiClient.get<ApiResponse<ApplicationDto>>(detailKey, {
+        headers: {
+          'Cache-Control': 'no-cache',
+          Pragma: 'no-cache',
+        },
+      });
+      if (freshResponse.data !== undefined && freshResponse.data !== null) {
+        await globalMutate(detailKey, freshResponse.data, { revalidate: false });
+        detailUpdatedDirectly = true;
+      }
+    } catch {
+      // Fall back to standard SWR revalidation below if direct refresh fails
+    }
+  }
+
   await globalMutate((key: unknown) => {
     if (typeof key !== 'string') return false;
-    return key.startsWith('/api/v2/applications');
+    if (detailUpdatedDirectly && key === detailKey) return false;
+    return (
+      key.startsWith('/api/v2/applications') ||
+      key.startsWith('/api/v2/receipts/pending-payments')
+    );
   });
 
-  if (applicationId) {
-    await globalMutate(`/api/v2/applications/${applicationId}`);
+  if (detailKey !== null && !detailUpdatedDirectly) {
+    await globalMutate(detailKey);
   }
 }
 

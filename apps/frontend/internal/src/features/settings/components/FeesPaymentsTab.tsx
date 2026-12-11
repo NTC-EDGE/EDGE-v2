@@ -329,6 +329,7 @@ const styles = StyleSheet.create({
   },
   rightControlGroup: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: SPACING[12],
   },
@@ -382,7 +383,7 @@ const styles = StyleSheet.create({
   },
   titleWrapper: {
     flex: 1,
-    minWidth: 260,
+    minWidth: 180,
   },
   itemTitle: {
     fontSize: TYPOGRAPHY.sizes.cardTitle,
@@ -493,8 +494,10 @@ const styles = StyleSheet.create({
   },
   feeTableRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: SPACING[8],
     paddingHorizontal: SPACING[12],
     paddingVertical: SPACING[8],
     borderBottomWidth: 1,
@@ -504,6 +507,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: SPACING[8],
+    flex: 1,
+    minWidth: 140,
   },
   feeDot: {
     width: 6,
@@ -525,8 +530,10 @@ const styles = StyleSheet.create({
   },
   feeTotalRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: SPACING[8],
     paddingHorizontal: SPACING[12],
     paddingVertical: SPACING[8],
     backgroundColor: COLORS.neutral[100],
@@ -665,6 +672,8 @@ const styles = StyleSheet.create({
   },
   feeNameCol: {
     gap: 3,
+    flex: 1,
+    minWidth: 0,
   },
   feeTagsRow: {
     flexDirection: 'row',

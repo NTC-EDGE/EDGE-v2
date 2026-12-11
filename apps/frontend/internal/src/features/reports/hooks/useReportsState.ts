@@ -9,6 +9,7 @@ import {
   useBankDeposits,
   useTenants,
   useAdminFieldOffices,
+  useUacsAccounts,
   reportService,
   ApplicationSummaryDto,
   TenantTransactionDto,
@@ -23,6 +24,7 @@ import {
 } from '../types/statutoryReports';
 import {
   STATUTORY_REPORTS_LIST,
+  countExpandedMisTransactions,
   generateStatutoryCsv,
   downloadCsvFile,
   getPaidTransactions,
@@ -198,6 +200,12 @@ export function useReportsState() {
     mutate: refetchDeposits,
   } = useBankDeposits({
     tenantId: user?.tenantId,
+  });
+
+  // Live UACS Chart of Accounts (dynamic revenue codes & remappings)
+  const { uacsAccounts } = useUacsAccounts({
+    activeOnly: false,
+    pageSize: 200,
   });
 
   // Live Tenants list to resolve display name accurately
@@ -929,17 +937,17 @@ export function useReportsState() {
         complianceRate = 100;
         totalAmount = stats.totalCollected;
       } else if (meta.code === 'NTC-MIS-OPS' || meta.code === 'NTC-BAR-1') {
-        recordCount = filteredApplications.length;
+        recordCount = countExpandedMisTransactions(filteredApplications);
         complianceRate = stats.approvalRate;
         totalAmount = stats.totalCollected;
       } else if (meta.code === 'NTC-APP-SUM-EVAL' || meta.code === 'NTC-APP-SUM-SVC' || meta.code === 'NTC-APP-SUM-ENT') {
         const scoped = filterApplicationsForStatutoryReport(meta.code, filteredApplications, filterOpts, user?.name);
         const scopedApproved = scoped.filter((a) => a.status === 'Approved' || a.status === 'Completed').length;
-        recordCount = scoped.length;
+        recordCount = countExpandedMisTransactions(scoped);
         complianceRate = scoped.length > 0 ? Math.round((scopedApproved / scoped.length) * 100) : 100;
         totalAmount = stats.totalCollected;
       } else if (meta.code === 'NTC-APP-VOL-01') {
-        recordCount = filteredApplications.length;
+        recordCount = countExpandedMisTransactions(filteredApplications);
         complianceRate = stats.approvalRate;
         totalAmount = stats.totalCollected;
       } else if (meta.code === 'NTC-EXAM-MST-01') {
@@ -949,9 +957,9 @@ export function useReportsState() {
         });
         recordCount = examScoped.length;
         complianceRate = 100;
-      } else if (meta.code === 'NTC-CSMR-8888') {
+      } else if (meta.code === 'NTC-CSMR-8888' || meta.code === 'ARTA-CSM-EXT') {
         recordCount = filteredFeedback.length;
-        complianceRate = Math.round((Number(stats.avgCsat) / 5) * 100);
+        complianceRate = filteredFeedback.length > 0 ? Math.round((Number(stats.avgCsat) / 5) * 100) : 0;
       } else if (meta.code === 'ARTA-RA-11032') {
         complianceRate = stats.approvalRate;
       } else if (meta.code === 'NTC-NOV-ENF') {
@@ -1014,6 +1022,8 @@ export function useReportsState() {
         serviceFilter: selectedServiceId,
         entityFilter: selectedApplicantId,
         scheduleFilter: selectedScheduleId,
+        officialReceipts,
+        uacsAccounts,
       }
     );
     downloadCsvFile(content, filename);
@@ -1030,6 +1040,8 @@ export function useReportsState() {
     filteredApplications,
     filteredTransactions,
     filteredFeedback,
+    officialReceipts,
+    uacsAccounts,
   ]);
 
   const handlePrintStatutoryReport = useCallback(async (reportMeta: StatutoryReportMetadata) => {
@@ -1311,6 +1323,8 @@ export function useReportsState() {
     paginatedApplications,
     filteredTransactions,
     paginatedTransactions,
+    officialReceipts,
+    uacsAccounts,
     filteredFeedback,
     paginatedFeedback,
     categoryBreakdown,

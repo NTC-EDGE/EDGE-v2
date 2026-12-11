@@ -7,7 +7,11 @@ import {
   Platform,
 } from "react-native";
 import { Icon, TYPOGRAPHY, SPACING } from "@edge/ui";
-import { useAdminAnnouncements, SystemAnnouncementDto } from "@edge/api";
+import {
+  useClientAnnouncements,
+  SystemAnnouncementDto,
+  normalizeAnnouncementType,
+} from "@edge/api";
 import { ClientAnnouncementModal } from "./ClientAnnouncementModal";
 
 const CLIENT_DISMISSED_ANNOUNCEMENTS_KEY = "edge_client_dismissed_announcements";
@@ -50,6 +54,7 @@ function saveDismissedAnnouncementIds(set: Set<string>, userId?: string): void {
 
 interface ClientAnnouncementBannerProps {
   userId?: string;
+  isAuthenticated?: boolean;
   isMobile?: boolean;
 }
 
@@ -61,7 +66,7 @@ const TYPE_STYLES: Record<
     text: string;
     badgeBg: string;
     badgeText: string;
-    icon: "info" | "alert-triangle" | "alert-circle" | "tool";
+    icon: "info" | "bell" | "alert-triangle" | "alert-circle" | "tool";
     iconColor: string;
   }
 > = {
@@ -101,6 +106,15 @@ const TYPE_STYLES: Record<
     icon: "tool",
     iconColor: "#7C3AED",
   },
+  Reminder: {
+    bg: "#F0FDFA",
+    border: "#5EEAD4",
+    text: "#115E59",
+    badgeBg: "#CCFBF1",
+    badgeText: "#115E59",
+    icon: "bell",
+    iconColor: "#0D9488",
+  },
   Info: {
     bg: "#EFF6FF",
     border: "#BFDBFE",
@@ -112,9 +126,16 @@ const TYPE_STYLES: Record<
   },
 };
 
-export function ClientAnnouncementBanner({ userId, isMobile = false }: ClientAnnouncementBannerProps) {
-  const { announcements } = useAdminAnnouncements({
-    isActive: true,
+export function ClientAnnouncementBanner({
+  userId,
+  isAuthenticated,
+  isMobile = false,
+}: ClientAnnouncementBannerProps) {
+  const effectiveAuthenticated =
+    isAuthenticated !== undefined ? isAuthenticated : userId !== undefined && userId.length > 0;
+
+  const { announcements } = useClientAnnouncements({
+    portal: effectiveAuthenticated ? "client" : "public",
     revalidateOnFocus: true,
     refreshInterval: 60000,
   });
@@ -175,14 +196,15 @@ export function ClientAnnouncementBanner({ userId, isMobile = false }: ClientAnn
     return null;
   }
 
-  const styleCfg = TYPE_STYLES[currentAnnouncement.type] ?? TYPE_STYLES.Info;
+  const normType = normalizeAnnouncementType(currentAnnouncement.type);
+  const styleCfg = TYPE_STYLES[normType] ?? TYPE_STYLES.Info;
 
   return (
     <>
       <View
         accessibilityRole="alert"
         accessible={true}
-        accessibilityLabel={`System Announcement: ${currentAnnouncement.title ?? ""}`}
+        accessibilityLabel={`Announcement: ${currentAnnouncement.title ?? ""}`}
         style={[
           styles.bannerContainer,
           { backgroundColor: styleCfg.bg, borderColor: styleCfg.border },
@@ -198,7 +220,7 @@ export function ClientAnnouncementBanner({ userId, isMobile = false }: ClientAnn
               <View style={styles.titleRow}>
                 <View style={[styles.badge, { backgroundColor: styleCfg.badgeBg, borderColor: styleCfg.border }]}>
                   <Text style={[styles.badgeText, { color: styleCfg.badgeText }]}>
-                    {currentAnnouncement.type.toUpperCase()}
+                    {normType.toUpperCase()}
                   </Text>
                 </View>
                 <Text style={[styles.title, { color: styleCfg.text }]} numberOfLines={1}>
@@ -284,8 +306,6 @@ const styles = StyleSheet.create({
   },
   bannerInner: {
     width: "100%",
-    maxWidth: 1200,
-    alignSelf: "center",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
@@ -296,10 +316,11 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "flex-start",
     flex: 1,
-    minWidth: 260,
+    minWidth: 0,
   },
   textColumn: {
     flex: 1,
+    minWidth: 0,
     gap: 2,
   },
   titleRow: {
@@ -319,10 +340,25 @@ const styles = StyleSheet.create({
     fontWeight: TYPOGRAPHY.weights.bold,
     letterSpacing: 0.5,
   },
+  scopeChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+    backgroundColor: "rgba(255,255,255,0.7)",
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: 4,
+    maxWidth: 180,
+  },
+  scopeChipText: {
+    fontSize: 10,
+    fontWeight: TYPOGRAPHY.weights.semibold,
+  },
   title: {
     fontSize: 13,
     fontWeight: TYPOGRAPHY.weights.bold,
     fontFamily: TYPOGRAPHY.fonts.primary,
+    flexShrink: 1,
   },
   message: {
     fontSize: 12,
@@ -332,6 +368,7 @@ const styles = StyleSheet.create({
   },
   actionsRow: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     gap: 8,
   },

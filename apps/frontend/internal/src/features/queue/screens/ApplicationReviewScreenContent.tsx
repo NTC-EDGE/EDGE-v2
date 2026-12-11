@@ -27,6 +27,7 @@ import { useAuthContext } from "../../auth/context/AuthContext";
 import {
   applicationService,
   useAdminApplicationDetails,
+  useTenantConfig,
   mutateApplications,
   useNextAvailableOrNumber,
   PendingPaymentDto,
@@ -35,6 +36,7 @@ import {
   parsePaymentBreakdown,
 } from "@edge/api";
 import { mapApplicationDtoToUI, isEvaluatorOrSupervisorRole } from "../data/applicationMapper";
+import { hasClientSubmittedPayment } from "../data/paymentSubmissionHelpers";
 import { ApproveModal } from "../components/modals/ApproveModal";
 import { DeclineModal } from "../components/modals/DeclineModal";
 import { EndorseModal, EndorsementSubmission } from "../components/modals/EndorseModal";
@@ -66,6 +68,11 @@ import {
   getApprovingEvaluator,
   canEvaluatorEditAttachment,
 } from "../utils/officerEvaluationHelper";
+import {
+  canSelfTakeEvaluation,
+  isComplaintOrRequestApp,
+  isRoleEndorsementOnlyForEvaluation,
+} from "../utils/evaluationTakePolicy";
 
 export interface ApplicationReviewScreenProps {
   applicationId?: string | null;
@@ -86,8 +93,19 @@ export function ApplicationReviewScreenContent({
   const { applicationDto, isLoading: isDetailsLoading, refetch } = useAdminApplicationDetails(propApplicationId);
   const { user, clerkUser } = useAuthContext();
   const { currentRole } = useRole();
-  const { canApprove, canDecline, canEndorse, canForwardToAccountant, canApproveAsAccountant, canVerifyCashier } = usePermissions();
+  const { canEvaluate, canApprove, canDecline, canEndorse, canForwardToAccountant, canApproveAsAccountant, canVerifyCashier, canIssueDocument } = usePermissions();
   const isAdmin = currentRole === 'Admin';
+  const { config: tenantConfig } = useTenantConfig(applicationDto?.tenantId ?? user?.tenantId);
+  const isEndorsementOnlyRole = useMemo(
+    () =>
+      isRoleEndorsementOnlyForEvaluation({
+        currentRole,
+        userRoles: user?.roles,
+        configuredRoles: tenantConfig.endorsementOnlyEvaluationRoles,
+        isAdmin,
+      }),
+    [currentRole, user?.roles, tenantConfig.endorsementOnlyEvaluationRoles, isAdmin]
+  );
   const rawUserName = user?.name?.trim();
   const nonGenericUserName = rawUserName && rawUserName.toLowerCase() !== 'user' ? rawUserName : '';
   const officerName = (
@@ -102,8 +120,8 @@ export function ApplicationReviewScreenContent({
   );
 
   const currentUserIdentifiers = useMemo(
-    () => resolveUserIdentifiers(user, clerkUser),
-    [user, clerkUser]
+    () => resolveUserIdentifiers(user, clerkUser, officerName),
+    [user, clerkUser, officerName]
   );
 
   const matchesCurrentUser = useCallback(
@@ -111,17 +129,29 @@ export function ApplicationReviewScreenContent({
     [currentUserIdentifiers]
   );
 
+  const workflowCapabilities = useMemo(
+    () => ({
+      canEvaluate,
+      canAccountant: canApproveAsAccountant,
+      canCashier: canVerifyCashier,
+      canIssue: canIssueDocument,
+    }),
+    [canEvaluate, canApproveAsAccountant, canVerifyCashier, canIssueDocument]
+  );
+
   const selectedApplication = useMemo(() => {
-    return applicationDto ? mapApplicationDtoToUI(applicationDto, currentRole) : null;
-  }, [applicationDto, currentRole]);
+    return applicationDto ? mapApplicationDtoToUI(applicationDto, currentRole, workflowCapabilities) : null;
+  }, [applicationDto, currentRole, workflowCapabilities]);
 
   const updateApplication = useCallback(async (id: string, patch: Partial<ApplicationData>) => {
     try {
       if (typeof patch.status === 'string' && patch.status.length > 0) {
         const [, err] = await applicationService.updateStatus(id, {
           status: patch.status,
+          action: `Status updated to ${patch.status}`,
           remarks: typeof patch.note === 'string' ? patch.note : undefined,
           staffName: officerName,
+          staffRole: currentRole || 'Officer',
         });
         if (err !== null) {
           const errMsg = typeof err === 'object' && err !== null && Reflect.has(err, 'message')
@@ -146,7 +176,6 @@ export function ApplicationReviewScreenContent({
 
         if (Object.keys(payload).length === 0) {
           await mutateApplications(id);
-          await refetch();
           return;
         }
 
@@ -345,6 +374,11 @@ export function ApplicationReviewScreenContent({
       checkDate: itemApp.payment?.checkDate || undefined,
       isBulkApplication: isBulkApp,
       bulkOpItems,
+      serviceVariantName: selectedApplicant?.serviceVariantName ?? itemApp.serviceVariantName ?? null,
+      combinationLabel: selectedApplicant?.combinationLabel ?? itemApp.combinationLabel ?? null,
+      includeModification: Boolean(selectedApplicant?.includeModification ?? itemApp.includeModification),
+      includeDuplicate: Boolean(selectedApplicant?.includeDuplicate ?? itemApp.includeDuplicate),
+      artaProcessingTier: selectedApplicant?.artaProcessingTier ?? itemApp.artaProcessingTier ?? null,
     };
   }, [selectedApplication, user?.tenantId, selectedApplicantIndex]);
 
@@ -538,15 +572,17 @@ export function ApplicationReviewScreenContent({
     isStageUnclaimed,
   } = evaluationState;
 
-  const isComplaintOrRequest =
-    app.category === 'Complaints and Request' ||
-    (typeof app.permitTitle === 'string' &&
-      (app.permitTitle.includes('1-24') ||
-       app.permitTitle.includes('1-25') ||
-       app.permitTitle.toLowerCase().includes('complaint') ||
-       app.permitTitle.toLowerCase().includes('blocking')));
+  const isComplaintOrRequest = isComplaintOrRequestApp(app);
   const canActAsLegal = currentRole === 'Legal' || isAdmin;
-  const canEvaluateApplication = isEvaluatorOrSupervisorRole(currentRole) || (isComplaintOrRequest && canActAsLegal) || isAdmin;
+  const canSelfTakeEval = canSelfTakeEvaluation({
+    isEndorsementOnlyRole,
+    isEndorsedToMe,
+    isComplaintOrRequest,
+    currentRole,
+    userRoles: user?.roles,
+    requestAndComplaintRouting: tenantConfig.requestAndComplaintRouting,
+  });
+  const canEvaluateApplication = canEvaluate || isEvaluatorOrSupervisorRole(currentRole) || (isComplaintOrRequest && canActAsLegal) || isAdmin;
 
   // An evaluator is only actively evaluating (and allowed to edit details/requirements/crop attachments)
   // AFTER they have explicitly taken/claimed the application in the Evaluating stage.
@@ -580,7 +616,7 @@ export function ApplicationReviewScreenContent({
         ? (isReturning ? 'Legal Review Resumed' : 'Legal Review Started')
         : (isReturning ? 'Evaluation Resumed' : 'Evaluating'),
       staffName: officerName,
-      staffRole: currentRole || (isComplaintOrRequest ? 'Legal Officer' : 'Evaluator'),
+      staffRole: isComplaintOrRequest && canActAsLegal && !canEvaluate ? 'Legal Officer' : 'Evaluator',
       remarks: isComplaintOrRequest
         ? (isReturning ? `Legal review resumed by ${officerName}.` : `Legal review started by ${officerName}.`)
         : (isReturning ? `Evaluation resumed by ${officerName}.` : `Evaluation started by ${officerName}.`),
@@ -589,11 +625,6 @@ export function ApplicationReviewScreenContent({
       toast.error(isReturning ? 'Failed to resume review.' : 'Failed to start review.');
       return;
     }
-    await updateApplication(app.id, {
-      assignedTo: officerName,
-      evaluatingOfficer: officerName,
-      office: app.office || undefined,
-    });
     toast.success(
       isComplaintOrRequest
         ? (isReturning ? 'Review resumed. Application under legal review.' : 'Review started. Application under legal review.')
@@ -644,12 +675,6 @@ export function ApplicationReviewScreenContent({
       toast.error(errMsg);
       return;
     }
-    await updateApplication(app.id, {
-      assignedTo: officerName,
-      ...(isForAccountant ? { accountingOfficer: officerName } : {}),
-      ...(isPendingPayment ? { cashierOfficer: officerName } : {}),
-      ...(isForIssuance ? { issuingOfficer: officerName } : {}),
-    });
     toast.success(`Application authority claimed by ${officerName}. Actions unlocked.`);
     await mutateApplications(app.id);
     await refetch();
@@ -681,7 +706,7 @@ export function ApplicationReviewScreenContent({
       targetStatus = 'ForIssuance';
     } else if (isEvaluating || isReturned) {
       actionTitle = 'Evaluation Released';
-      roleLabel = currentRole || 'Evaluating Officer';
+      roleLabel = 'Evaluator';
       remarks = `Evaluation released by ${officerName}. Returned to queue for reassignment.`;
       targetStatus = isReturned ? 'Returned' : 'Submitted';
     }
@@ -1040,27 +1065,16 @@ export function ApplicationReviewScreenContent({
     : false;
 
   /** Start evaluation button for Submitted applications */
-  const showStartEvalBtn = isSubmitted && !isEndorsedAwayFromMe && canEvaluateApplication;
-  const isPaymentSubmitted = Boolean(
-    (app.payment && (app.payment.amountReceived > 0 || app.payment.orNumber.trim().length > 0 || (app.payment.checkNumber && app.payment.checkNumber.trim().length > 0))) ||
-    (app.note && (app.note.toLowerCase().includes('payment submitted') || app.note.toLowerCase().includes('ref:'))) ||
-    (() => {
-      if (!app.history || app.history.length === 0) return false;
-      const paymentIdx = app.history.findIndex(h => h.action.toLowerCase().includes('payment submitted') || h.action.toLowerCase().includes('submit payment'));
-      if (paymentIdx === -1) return false;
-      const resetIdx = app.history.findIndex(h => h.action.toLowerCase().includes('returned') || h.action.toLowerCase().includes('soa approved by accountant'));
-      if (resetIdx !== -1 && resetIdx < paymentIdx) return false;
-      return true;
-    })()
-  );
+  const showStartEvalBtn = isSubmitted && !isEndorsedAwayFromMe && canEvaluateApplication && canSelfTakeEval;
+  const isPaymentSubmitted = hasClientSubmittedPayment(app);
   const canActAsAccountant = currentRole === 'Accountant' || canApproveAsAccountant || isAdmin;
   const canActAsCashier = currentRole === 'Cashier' || canVerifyCashier || isAdmin;
-  const canActAsReleasing = isEvaluatorOrSupervisorRole(currentRole) || isAdmin;
+  const canActAsReleasing = canIssueDocument || isEvaluatorOrSupervisorRole(currentRole) || isAdmin;
 
   /** Claim button for unclaimed stages */
   const showClaimBtn = !isEndorsedAwayFromMe && !isStageClaimedByOther && (
     showStartEvalBtn ||
-    ((isEvaluating || isReturned) && isStageUnclaimed && canEvaluateApplication) ||
+    ((isEvaluating || isReturned) && isStageUnclaimed && canEvaluateApplication && canSelfTakeEval) ||
     (isForAccountant && isStageUnclaimed && canActAsAccountant) ||
     (isPendingPayment && isStageUnclaimed && canActAsCashier)
   );
@@ -1135,9 +1149,12 @@ export function ApplicationReviewScreenContent({
     ))
   );
 
-  const showReturnBtn = canDecline && !isEndorsedAwayFromMe && app.queueTab !== "history" && (
-    (isForIssuance && canActAsReleasing) || !isStageClaimedByOther
-  );
+  const showReturnBtn =
+    canDecline &&
+    !isEndorsedAwayFromMe &&
+    app.queueTab !== "history" &&
+    (canDeclineAction || showClaimBtn) &&
+    ((isForIssuance && canActAsReleasing) || !isStageClaimedByOther);
   const isReturnDisabled = !canDeclineAction;
 
   // Endorse button: Available when actively evaluating, or when Cashier is reviewing in PendingPayment
@@ -1172,10 +1189,6 @@ export function ApplicationReviewScreenContent({
     } else if (showLegalResolveBtn) {
       setShowApprove(true);
     } else if (showCashierBtn) {
-      if (!isPaymentSubmitted) {
-        toast.warning("Awaiting client payment. Cannot issue OR until payment is made.");
-        return;
-      }
       setShowCashier(true);
     } else if (showIssueBtn) {
       setShowIssueDoc(true);
@@ -1274,7 +1287,7 @@ export function ApplicationReviewScreenContent({
         <View style={[sc.endorsedBanner, { backgroundColor: isDark ? '#1E1B4B' : '#EEF2FF', borderBottomColor: isDark ? '#4338CA' : '#C7D2FE' }]}>
           <Lucide name="share-2" size={14} color={isDark ? '#A5B4FC' : '#4F46E5'} />
           <Text style={[sc.endorsedText, { color: isDark ? '#E0E7FF' : '#3730A3' }]}>
-            Endorsed to <Text style={{ fontWeight: '700' }}>{app.endorsedTo}</Text>{app.endorsedBy ? ` by ${app.endorsedBy}` : ''}. Actions restricted to endorsed officer.
+            Endorsed to <Text style={{ fontWeight: '700' }}>{app.endorsedTo}</Text>{app.endorsedBy ? ` by ${app.endorsedBy}` : ''}.
           </Text>
         </View>
       )}
@@ -1299,13 +1312,13 @@ export function ApplicationReviewScreenContent({
         </View>
       )}
 
-      {/* Locked / Under Review by another officer banner */}
+      {/* Under Review by another officer banner */}
       {!isEndorsedAwayFromMe && !isEndorsedToMe && !isForIssuance && (isEvaluatedByOther || isStageClaimedByOther) && (
-        <View style={[sc.lockedBanner, { backgroundColor: isDark ? '#3E2415' : '#FEF3C7', borderBottomColor: isDark ? '#B45309' : '#F59E0B', flexDirection: 'row', alignItems: 'center' }]}>
-          <Lucide name="lock" size={14} color={isDark ? '#FBBF24' : '#D97706'} />
-          <Text style={[sc.lockedText, { color: isDark ? '#FDE68A' : '#92400E', flex: 1 }]}>
+        <View style={[sc.lockedBanner, { backgroundColor: isDark ? '#3E2415' : '#FEF3C7', borderBottomColor: isDark ? '#B45309' : '#F59E0B', flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' }]}>
+          <Lucide name="user-check" size={14} color={isDark ? '#FBBF24' : '#D97706'} />
+          <Text style={[sc.lockedText, { color: isDark ? '#FDE68A' : '#92400E', flex: 1, minWidth: 160 }]}>
             Under {isForAccountant ? 'financial review' : isPendingPayment ? 'payment processing' : 'evaluation'} by{' '}
-            <Text style={{ fontWeight: '700' }}>{currentStageOfficer || evaluatingOfficer || 'another officer'}</Text>. Actions locked.
+            <Text style={{ fontWeight: '700' }}>{currentStageOfficer || evaluatingOfficer || 'another officer'}</Text>.
           </Text>
           {isAdmin && (
             <Pressable
@@ -1333,9 +1346,9 @@ export function ApplicationReviewScreenContent({
 
       {/* Claimed by me banner */}
       {!isEndorsedAwayFromMe && isStageClaimedByMe && !isForIssuance && app.queueTab !== 'history' && (
-        <View style={[sc.endorsedBanner, { backgroundColor: isDark ? '#064E3B' : '#ECFDF5', borderBottomColor: isDark ? '#047857' : '#A7F3D0', flexDirection: 'row', alignItems: 'center' }]}>
+        <View style={[sc.endorsedBanner, { backgroundColor: isDark ? '#064E3B' : '#ECFDF5', borderBottomColor: isDark ? '#047857' : '#A7F3D0', flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' }]}>
           <Lucide name="check-circle" size={14} color={isDark ? '#6EE7B7' : '#059669'} />
-          <Text style={[sc.endorsedText, { color: isDark ? '#D1FAE5' : '#065F46', flex: 1 }]}>
+          <Text style={[sc.endorsedText, { color: isDark ? '#D1FAE5' : '#065F46', flex: 1, minWidth: 160 }]}>
             You have claimed authority for {isForAccountant ? 'financial review' : isPendingPayment ? 'payment verification' : 'evaluation'}.
           </Text>
           {canReleaseApplication && (
@@ -1363,7 +1376,7 @@ export function ApplicationReviewScreenContent({
       )}
 
       {/* Awaiting evaluation or authority claim banner for applications in queue */}
-      {!isEndorsedAwayFromMe && isStageUnclaimed && !isForIssuance && (
+      {!isEndorsedAwayFromMe && isStageUnclaimed && !isForIssuance && (showClaimBtn || !isEndorsementOnlyRole) && (
         <View style={[sc.endorsedBanner, { backgroundColor: isDark ? '#1E293B' : '#EFF6FF', borderBottomColor: isDark ? '#334155' : '#BFDBFE' }]}>
           <Lucide name="play-circle" size={14} color={isDark ? '#93C5FD' : '#2563EB'} />
           <Text style={[sc.endorsedText, { color: isDark ? '#DBEAFE' : '#1E40AF' }]}>
@@ -1381,7 +1394,7 @@ export function ApplicationReviewScreenContent({
       )}
 
       {/* Read-only banner */}
-      {!isEditable && !isEndorsedAwayFromMe && !isStageUnclaimed && !isEvaluatedByOther && !isStageClaimedByOther && app.queueTab === 'history' && (
+      {!isEndorsementOnlyRole && !isEditable && !isEndorsedAwayFromMe && !isStageUnclaimed && !isEvaluatedByOther && !isStageClaimedByOther && app.queueTab === 'history' && (
         <View style={[sc.readOnlyBanner, { backgroundColor: colors.brand.yellowLight }]}>
           <Lucide name="lock" size={12} color={isDark ? colors.neutral[400] : colors.neutral[500]} />
           <Text style={[sc.readOnlyText, { color: COLORS.semantic.warningText }]}>
@@ -1595,10 +1608,8 @@ export function ApplicationReviewScreenContent({
         visible={showGenerateSoa}
         app={app}
         onClose={() => setShowGenerateSoa(false)}
-        onSuccess={async () => {
+        onSuccess={() => {
           setInnerTab("soa");
-          await mutateApplications(app.id);
-          await refetch();
         }}
       />
       <SoaReportPreviewModal
@@ -1679,6 +1690,8 @@ function WorkflowActionBar({
   onPreviewOp,
   onPreviewOr,
 }: WorkflowActionBarProps) {
+  const { width } = useWindowDimensions();
+  const isCompactMobile = width < 520;
   const primaryGreen = isDark ? '#166534' : '#15803D';
   const primaryBlue = isDark ? colors.brand[600] : colors.brand[700];
   const primaryColor = approveIcon === 'credit-card' ? primaryBlue : primaryGreen;
@@ -1709,6 +1722,7 @@ function WorkflowActionBar({
         <View
           style={[
             sc.actionBar,
+            isCompactMobile && sc.actionBarMobile,
             {
               borderTopColor: isDark ? colors.neutral[700] : colors.neutral[200],
               backgroundColor: isDark ? colors.neutral[800] : COLORS.neutral.white,
@@ -1719,17 +1733,18 @@ function WorkflowActionBar({
             <Pressable
               style={[
                 sc.actionBtnOutline,
+                isCompactMobile && sc.actionBtnCompact,
                 {
                   backgroundColor: outlineBg,
                   borderColor: isDark ? colors.neutral[600] : colors.neutral[300],
                   borderWidth: 1.5,
                 },
-                Platform.select({ web: { cursor: 'pointer' } as object }),
+                Platform.select({ web: { cursor: 'pointer' } }),
               ]}
               onPress={onPrintSoa}
             >
               <Lucide name="file-text" size={14} color={isDark ? colors.neutral[300] : colors.neutral[700]} />
-              <Text style={[sc.actionBtnOutlineText, { color: isDark ? colors.neutral[300] : colors.neutral[700] }]}>
+              <Text style={[sc.actionBtnOutlineText, isCompactMobile && sc.actionBtnTextCompact, { color: isDark ? colors.neutral[300] : colors.neutral[700] }]}>
                 View Application Reports
               </Text>
             </Pressable>
@@ -1739,17 +1754,18 @@ function WorkflowActionBar({
             <Pressable
               style={[
                 sc.actionBtnPrimary,
+                isCompactMobile && sc.actionBtnCompact,
                 {
                   backgroundColor: isDark ? colors.brand[600] : colors.brand[700],
                   borderColor: 'transparent',
                   borderWidth: 1,
                 },
-                Platform.select({ web: { cursor: 'pointer' } as object }),
+                Platform.select({ web: { cursor: 'pointer' } }),
               ]}
               onPress={onPrintAccountableForm}
             >
               <Lucide name="printer" size={15} color={COLORS.neutral.white} />
-              <Text style={[sc.actionBtnPrimaryText, { color: COLORS.neutral.white }]}>
+              <Text style={[sc.actionBtnPrimaryText, isCompactMobile && sc.actionBtnTextCompact, { color: COLORS.neutral.white }]}>
                 Re-print Accountable Form
               </Text>
             </Pressable>
@@ -1764,6 +1780,7 @@ function WorkflowActionBar({
     <View
       style={[
         sc.actionBar,
+        isCompactMobile && sc.actionBarMobile,
         {
           borderTopColor: isDark ? colors.neutral[700] : colors.neutral[200],
           backgroundColor: isDark ? colors.neutral[800] : COLORS.neutral.white,
@@ -1775,6 +1792,7 @@ function WorkflowActionBar({
         <Pressable
           style={[
             sc.actionBtnOutline,
+            isCompactMobile && sc.actionBtnCompact,
             {
               backgroundColor: returnEnabled ? outlineBg : disabledBg,
               borderColor: returnEnabled ? outlineBorder : disabledBorder,
@@ -1782,13 +1800,13 @@ function WorkflowActionBar({
               opacity: returnEnabled ? 1 : 0.5,
             },
             !returnEnabled && sc.actionBtnDisabled,
-            Platform.select({ web: { cursor: returnEnabled ? 'pointer' : 'not-allowed' } as object }),
+            Platform.select({ web: { cursor: returnEnabled ? 'pointer' : 'auto' } }),
           ]}
           onPress={returnEnabled ? onReturn : undefined}
           disabled={!returnEnabled}
         >
           <Lucide name="rotate-ccw" size={14} color={returnEnabled ? outlineText : disabledText} />
-          <Text style={[sc.actionBtnOutlineText, { color: returnEnabled ? outlineText : disabledText }]}>Return</Text>
+          <Text style={[sc.actionBtnOutlineText, isCompactMobile && sc.actionBtnTextCompact, { color: returnEnabled ? outlineText : disabledText }]}>Return</Text>
         </Pressable>
       )}
 
@@ -1797,12 +1815,13 @@ function WorkflowActionBar({
         <Pressable
           style={[
             sc.actionBtnOutline,
+            isCompactMobile && sc.actionBtnCompact,
             {
               backgroundColor: outlineBg,
               borderColor: isDark ? '#F59E0B' : '#D97706',
               borderWidth: 1.5,
             },
-            Platform.select({ web: { cursor: 'pointer' } as object }),
+            Platform.select({ web: { cursor: 'pointer' } }),
           ]}
           onPress={onRelease}
         >
@@ -1810,6 +1829,7 @@ function WorkflowActionBar({
           <Text
             style={[
               sc.actionBtnOutlineText,
+              isCompactMobile && sc.actionBtnTextCompact,
               { color: isDark ? '#FBBF24' : '#B45309' },
             ]}
           >
@@ -1823,12 +1843,13 @@ function WorkflowActionBar({
         <Pressable
           style={[
             sc.actionBtnOutline,
+            isCompactMobile && sc.actionBtnCompact,
             {
               backgroundColor: outlineBg,
               borderColor: isDark ? colors.brand[400] : colors.brand[600],
               borderWidth: 1.5,
             },
-            Platform.select({ web: { cursor: 'pointer' } as object }),
+            Platform.select({ web: { cursor: 'pointer' } }),
           ]}
           onPress={onEndorse}
         >
@@ -1836,6 +1857,7 @@ function WorkflowActionBar({
           <Text
             style={[
               sc.actionBtnOutlineText,
+              isCompactMobile && sc.actionBtnTextCompact,
               { color: isDark ? colors.brand[400] : colors.brand[600] },
             ]}
           >
@@ -1849,12 +1871,13 @@ function WorkflowActionBar({
         <Pressable
           style={[
             sc.actionBtnOutline,
+            isCompactMobile && sc.actionBtnCompact,
             {
               backgroundColor: outlineBg,
               borderColor: isDark ? colors.brand[400] : colors.brand[600],
               borderWidth: 1.5,
             },
-            Platform.select({ web: { cursor: 'pointer' } as object }),
+            Platform.select({ web: { cursor: 'pointer' } }),
           ]}
           onPress={onPreviewOp}
         >
@@ -1862,6 +1885,7 @@ function WorkflowActionBar({
           <Text
             style={[
               sc.actionBtnOutlineText,
+              isCompactMobile && sc.actionBtnTextCompact,
               { color: isDark ? colors.brand[400] : colors.brand[600] },
             ]}
           >
@@ -1875,12 +1899,13 @@ function WorkflowActionBar({
         <Pressable
           style={[
             sc.actionBtnOutline,
+            isCompactMobile && sc.actionBtnCompact,
             {
               backgroundColor: outlineBg,
               borderColor: isDark ? colors.brand[400] : colors.brand[600],
               borderWidth: 1.5,
             },
-            Platform.select({ web: { cursor: 'pointer' } as object }),
+            Platform.select({ web: { cursor: 'pointer' } }),
           ]}
           onPress={onPreviewOr}
         >
@@ -1888,6 +1913,7 @@ function WorkflowActionBar({
           <Text
             style={[
               sc.actionBtnOutlineText,
+              isCompactMobile && sc.actionBtnTextCompact,
               { color: isDark ? colors.brand[400] : colors.brand[600] },
             ]}
           >
@@ -1901,6 +1927,7 @@ function WorkflowActionBar({
         <Pressable
           style={[
             sc.actionBtnPrimary,
+            isCompactMobile && sc.actionBtnCompact,
             {
               backgroundColor: approveEnabled ? primaryColor : disabledBg,
               borderColor: approveEnabled ? 'transparent' : disabledBorder,
@@ -1908,7 +1935,7 @@ function WorkflowActionBar({
             },
             !approveEnabled && sc.actionBtnDisabled,
             Platform.select({
-              web: { cursor: approveEnabled ? 'pointer' : 'not-allowed' } as object,
+              web: { cursor: approveEnabled ? 'pointer' : 'auto' },
             }),
           ]}
           onPress={onApprove}
@@ -1922,6 +1949,7 @@ function WorkflowActionBar({
           <Text
             style={[
               sc.actionBtnPrimaryText,
+              isCompactMobile && sc.actionBtnTextCompact,
               { color: approveEnabled ? COLORS.neutral.white : disabledText },
             ]}
           >
@@ -1955,16 +1983,19 @@ const sc = StyleSheet.create({
   tabUnderline: { position: 'absolute', bottom: 0, left: 0, right: 0, height: 2, borderRadius: 1 },
   tabSpacer: { flex: 1 },
   iconBtn: { padding: SPACING[8], borderRadius: RADIUS.button },
-  endorsedBanner: { flexDirection: 'row', alignItems: 'center', gap: SPACING[8], paddingHorizontal: SPACING[16], paddingVertical: SPACING[10], borderBottomWidth: 1 },
-  endorsedText: { fontFamily: TYPOGRAPHY.fonts.primary, fontSize: TYPOGRAPHY.sizes.label, flex: 1 },
-  lockedBanner: { flexDirection: 'row', alignItems: 'center', gap: SPACING[8], paddingHorizontal: SPACING[16], paddingVertical: SPACING[10], borderBottomWidth: 1 },
-  lockedText: { fontFamily: TYPOGRAPHY.fonts.primary, fontSize: TYPOGRAPHY.sizes.label, flex: 1 },
-  readOnlyBanner: { flexDirection: 'row', alignItems: 'center', gap: SPACING[8], paddingHorizontal: SPACING[16], paddingVertical: SPACING[8] },
-  readOnlyText: { fontFamily: TYPOGRAPHY.fonts.primary, fontSize: TYPOGRAPHY.sizes.label, flex: 1 },
+  endorsedBanner: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: SPACING[8], paddingHorizontal: SPACING[16], paddingVertical: SPACING[10], borderBottomWidth: 1 },
+  endorsedText: { fontFamily: TYPOGRAPHY.fonts.primary, fontSize: TYPOGRAPHY.sizes.label, flex: 1, minWidth: 0 },
+  lockedBanner: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: SPACING[8], paddingHorizontal: SPACING[16], paddingVertical: SPACING[10], borderBottomWidth: 1 },
+  lockedText: { fontFamily: TYPOGRAPHY.fonts.primary, fontSize: TYPOGRAPHY.sizes.label, flex: 1, minWidth: 0 },
+  readOnlyBanner: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: SPACING[8], paddingHorizontal: SPACING[16], paddingVertical: SPACING[8] },
+  readOnlyText: { fontFamily: TYPOGRAPHY.fonts.primary, fontSize: TYPOGRAPHY.sizes.label, flex: 1, minWidth: 0 },
   actionBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: SPACING[8], paddingHorizontal: SPACING[16], paddingVertical: SPACING[12], borderTopWidth: 1, flexWrap: 'wrap' },
+  actionBarMobile: { paddingHorizontal: SPACING[10], paddingVertical: SPACING[8], gap: SPACING[6] },
   actionBtnPrimary: { flexDirection: 'row', alignItems: 'center', gap: SPACING[6], paddingHorizontal: SPACING[16], paddingVertical: SPACING[8], borderRadius: RADIUS.button },
   actionBtnPrimaryText: { fontFamily: TYPOGRAPHY.fonts.primary, fontSize: TYPOGRAPHY.sizes.body, fontWeight: TYPOGRAPHY.weights.semibold },
   actionBtnOutline: { flexDirection: 'row', alignItems: 'center', gap: SPACING[6], paddingHorizontal: SPACING[16], paddingVertical: SPACING[8], borderRadius: RADIUS.button },
   actionBtnOutlineText: { fontFamily: TYPOGRAPHY.fonts.primary, fontSize: TYPOGRAPHY.sizes.body, fontWeight: TYPOGRAPHY.weights.semibold },
+  actionBtnCompact: { paddingHorizontal: SPACING[10], paddingVertical: 6, gap: 4 },
+  actionBtnTextCompact: { fontSize: 12 },
   actionBtnDisabled: { opacity: 0.5 },
 });

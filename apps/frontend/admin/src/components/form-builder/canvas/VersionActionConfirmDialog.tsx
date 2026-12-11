@@ -60,7 +60,7 @@ export function VersionActionConfirmDialog({
       }}
     >
       <div
-        className="w-full bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 flex flex-col overflow-hidden"
+        className="w-full max-h-[90vh] bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 flex flex-col overflow-hidden"
         style={{ maxWidth: 520 }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -121,9 +121,9 @@ export function VersionActionConfirmDialog({
         </div>
 
         {/* Body */}
-        <div className="p-5 space-y-4">
+        <div className="p-4 sm:p-5 space-y-4 flex-1 overflow-y-auto">
           {/* Version Transition Pill Row */}
-          <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 text-xs">
+          <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
             {action.kind === "activate" ? (
               <>
                 <div className="flex flex-col">
@@ -257,7 +257,7 @@ export function VersionActionConfirmDialog({
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/50 flex items-center justify-end gap-2.5">
+        <div className="px-4 sm:px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/50 flex flex-wrap items-center justify-end gap-2.5 shrink-0">
           <button
             type="button"
             disabled={isProcessing}

@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using EDGE.Application.Common.Interfaces;
 using EDGE.Infrastructure.Printing.Models;
 using iText.Barcodes;
 using iText.Forms;
@@ -23,7 +25,11 @@ namespace EDGE.Infrastructure.Printing.Services.AcroForm;
 /// </summary>
 public static class IssuedDocumentAcroFormFiller
 {
-    public static byte[] Fill(byte[] templateBytes, IssuedDocumentModel model)
+    public static byte[] Fill(
+        byte[] templateBytes,
+        IssuedDocumentModel model,
+        string? verificationPortalBaseUrl = null,
+        ReportLogoBundle? logos = null)
     {
         if (templateBytes == null || templateBytes.Length == 0)
         {
@@ -158,8 +164,22 @@ public static class IssuedDocumentAcroFormFiller
                 // Flatten all form fields to bake values into the statutory template
                 form.FlattenFields();
 
+                // 12B. Over-stamp custom header logos (e.g., Bagong Pilipinas replacing PH Seal) when configured
+                if (PdfHeaderLogoOverStamper.HasAnyCustomLogo(logos))
+                {
+                    var exclusions = new List<iText.Kernel.Geom.Rectangle>();
+                    if (qrRect != null) exclusions.Add(qrRect);
+                    if (photoRect != null) exclusions.Add(photoRect);
+                    if (string.Equals(model.DocumentType, "Admission Slip", StringComparison.OrdinalIgnoreCase))
+                    {
+                        exclusions.Add(new iText.Kernel.Geom.Rectangle(697.998f, 471.851f, 107.687f, 102.519f));
+                        exclusions.Add(new iText.Kernel.Geom.Rectangle(43.328f, 473.966f, 104.606f, 100.988f));
+                    }
+                    PdfHeaderLogoOverStamper.ApplyToPdfDocument(pdfDoc, logos, exclusions);
+                }
+
                 // 13. Stamp Vector QR Code on top layer after flattening
-                StampQrCode(pdfDoc, qrPage, qrRect, model);
+                StampQrCode(pdfDoc, qrPage, qrRect, model, verificationPortalBaseUrl);
 
                 // 14. Stamp Applicant 1" x 1" Photo (or clean 1x1 frame) on top layer after flattening
                 StampApplicantPhoto(pdfDoc, photoPage, photoRect, model);
@@ -240,7 +260,8 @@ public static class IssuedDocumentAcroFormFiller
         PdfDocument pdfDoc,
         PdfPage page,
         iText.Kernel.Geom.Rectangle? rect,
-        IssuedDocumentModel model)
+        IssuedDocumentModel model,
+        string? verificationPortalBaseUrl = null)
     {
         if (rect == null && string.Equals(model.DocumentType, "Admission Slip", StringComparison.OrdinalIgnoreCase))
         {
@@ -248,41 +269,22 @@ public static class IssuedDocumentAcroFormFiller
             rect = new iText.Kernel.Geom.Rectangle(697.998f, 471.851f, 107.687f, 102.519f);
         }
 
-        if (rect == null || rect.GetWidth() <= 5 || rect.GetHeight() <= 5) return;
+        if (rect == null)
+        {
+            // Fallback QR placement for templates lacking a QRCode AcroForm widget (e.g., Service-19-TVRO-Certificate-of-Registration.pdf)
+            var pageSize = page.GetPageSize();
+            const float fallbackSize = 72f;
+            var fallbackX = Math.Max(24f, pageSize.GetWidth() - fallbackSize - 36f);
+            const float fallbackY = 44f;
+            rect = new iText.Kernel.Geom.Rectangle(fallbackX, fallbackY, fallbackSize, fallbackSize);
+        }
 
-        var qrValue = !string.IsNullOrWhiteSpace(model.QrVerificationCode)
+        var rawCode = !string.IsNullOrWhiteSpace(model.QrVerificationCode)
             ? model.QrVerificationCode.Trim()
             : $"NTC-VERIFY-{model.FormNumber ?? model.LicenseNumber ?? model.ReferenceNumber ?? "OFFICIAL"}";
 
-        try
-        {
-            var canvas = new PdfCanvas(page.NewContentStreamAfter(), page.GetResources(), pdfDoc);
-            canvas.SaveState();
-
-            // Clean white background + subtle frame border so underlying placeholder never bleeds through
-            canvas.SetFillColor(ColorConstants.WHITE);
-            canvas.SetStrokeColor(new DeviceRgb(148, 163, 184));
-            canvas.SetLineWidth(0.75f);
-            canvas.Rectangle(rect);
-            canvas.FillStroke();
-
-            var qr = new BarcodeQRCode(qrValue);
-            var formXObject = qr.CreateFormXObject(ColorConstants.BLACK, pdfDoc);
-
-            const float pad = 3.0f;
-            var innerRect = new iText.Kernel.Geom.Rectangle(
-                rect.GetX() + pad,
-                rect.GetY() + pad,
-                Math.Max(10f, rect.GetWidth() - (pad * 2f)),
-                Math.Max(10f, rect.GetHeight() - (pad * 2f)));
-
-            canvas.AddXObjectFittedIntoRectangle(formXObject, innerRect);
-            canvas.RestoreState();
-        }
-        catch
-        {
-            // Fail gracefully if QR rendering fails
-        }
+        var qrPayload = QrCodeRenderHelper.BuildPayload(rawCode, verificationPortalBaseUrl);
+        QrCodeRenderHelper.StampQrOnPdfPage(pdfDoc, page, rect, qrPayload);
     }
 
     private static void StampApplicantPhoto(

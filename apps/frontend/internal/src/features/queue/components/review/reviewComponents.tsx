@@ -1,5 +1,5 @@
 import React from "react";
-import { StyleSheet, View, Text, TextInput, Pressable } from "react-native";
+import { StyleSheet, View, Text, TextInput, Pressable, useWindowDimensions } from "react-native";
 import { useTheme, COLORS, SPACING, RADIUS, TYPOGRAPHY } from "@edge/ui";
 import { SectionHeaderProps, InfoRowProps } from "./reviewTypes";
 
@@ -12,8 +12,10 @@ export function SectionHeader({ title, rightAction }: SectionHeaderProps) {
         {
           backgroundColor: isDark ? colors.neutral[800] : colors.neutral[100],
           flexDirection: 'row',
+          flexWrap: 'wrap',
           justifyContent: 'space-between',
           alignItems: 'center',
+          gap: 8,
         },
       ]}
     >
@@ -37,6 +39,9 @@ const sectionStyles = StyleSheet.create({
     fontWeight: TYPOGRAPHY.weights.bold,
     textTransform: "uppercase",
     letterSpacing: 0.5,
+    flex: 1,
+    flexShrink: 1,
+    minWidth: 160,
   },
 });
 
@@ -51,11 +56,27 @@ export function InfoRow({
   showRowSaveButton = false,
 }: InfoRowProps) {
   const { colors, isDark } = useTheme();
+  const { width } = useWindowDimensions();
+  const isStacked = width < 480;
   return (
-    <View style={[infoStyles.row, { borderBottomColor: isDark ? colors.neutral[800] : colors.neutral[100] }]}>
-      <Text style={[infoStyles.label, { color: isDark ? colors.neutral[400] : colors.neutral[500] }]}>{label}</Text>
+    <View
+      style={[
+        infoStyles.row,
+        isStacked && infoStyles.rowStacked,
+        { borderBottomColor: isDark ? colors.neutral[800] : colors.neutral[100] },
+      ]}
+    >
+      <Text
+        style={[
+          infoStyles.label,
+          isStacked && infoStyles.labelStacked,
+          { color: isDark ? colors.neutral[400] : colors.neutral[500] },
+        ]}
+      >
+        {label}
+      </Text>
       {isEditing ? (
-        <View style={infoStyles.editRow}>
+        <View style={[infoStyles.editRow, isStacked && infoStyles.stackedFullWidth]}>
           <TextInput
             style={[
               infoStyles.editInput,
@@ -81,7 +102,7 @@ export function InfoRow({
           )}
         </View>
       ) : (
-        <View style={infoStyles.valueRow}>
+        <View style={[infoStyles.valueRow, isStacked && infoStyles.stackedFullWidth]}>
           <Text style={[infoStyles.value, { color: isDark ? colors.neutral[100] : colors.neutral[900] }]}>
             {value}
           </Text>
@@ -105,11 +126,24 @@ const infoStyles = StyleSheet.create({
     paddingVertical: SPACING[8],
     borderBottomWidth: 1,
   },
+  rowStacked: {
+    flexDirection: "column",
+    alignItems: "stretch",
+    gap: SPACING[4],
+  },
   label: {
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontSize: TYPOGRAPHY.sizes.body,
     width: 160,
     flexShrink: 0,
+  },
+  labelStacked: {
+    width: "100%",
+    fontSize: TYPOGRAPHY.sizes.label,
+  },
+  stackedFullWidth: {
+    width: "100%",
+    flex: undefined,
   },
   valueRow: {
     flex: 1,

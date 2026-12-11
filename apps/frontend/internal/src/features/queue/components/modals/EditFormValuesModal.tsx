@@ -13,6 +13,15 @@ import { useTheme, COLORS, SPACING, RADIUS, TYPOGRAPHY, Icon, toast, DatePickerI
 import { applicationService, useGeographicLocations } from "@edge/api";
 import { LocationSuggestionInput } from "./LocationSuggestionInput";
 import { EvaluatorRepeaterEditor } from "./EvaluatorRepeaterEditor";
+import {
+  extractFieldDefaultValueFromRules,
+  hydrateRepeaterRowDefaults,
+} from "./evaluatorRepeaterUtils";
+import {
+  isSectionConditionVisibleForPreview,
+  isFieldConditionVisibleForPreview,
+} from "../../../../shared/formPreview/core/buildDynamicSections";
+import { BuildDynamicSectionsOptions } from "../../../../shared/formPreview/core/formPreviewTypes";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -205,6 +214,16 @@ interface EditFormValuesModalProps {
     }>;
   }>;
   flatFormValues: EditFormFieldItem[];
+  serviceTitle?: string | null;
+  serviceCode?: string | null;
+  selectedVariantName?: string | null;
+  selectedVariantId?: string | null;
+  secondaryVariantId?: string | null;
+  secondaryVariantName?: string | null;
+  includeModification?: boolean;
+  includeDuplicate?: boolean;
+  applicationType?: string | null;
+  applicantType?: "individual" | "company" | null;
   onSuccess: () => Promise<void> | void;
 }
 
@@ -217,6 +236,16 @@ export function EditFormValuesModal({
   submissionId,
   formSections,
   flatFormValues,
+  serviceTitle,
+  serviceCode,
+  selectedVariantName,
+  selectedVariantId,
+  secondaryVariantId,
+  secondaryVariantName,
+  includeModification,
+  includeDuplicate,
+  applicationType,
+  applicantType,
   onSuccess,
 }: EditFormValuesModalProps) {
   const { colors, isDark } = useTheme();
@@ -240,8 +269,22 @@ export function EditFormValuesModal({
       for (const sec of formSections) {
         for (const f of sec.fields) {
           const fid = f.fieldId || f.id;
-          if (fid && initialMap[fid] === undefined) {
-            initialMap[fid] = f.value ?? "";
+          if (!fid) continue;
+          const existing = initialMap[fid] !== undefined ? initialMap[fid] : (f.value ?? "");
+          const isRepeater = isRepeaterFormField({
+            fieldId: fid,
+            fieldLabel: f.label || "",
+            fieldType: f.type,
+            validationRules: f.validationRules,
+            value: existing,
+          });
+          if (isRepeater) {
+            initialMap[fid] = hydrateRepeaterRowDefaults(existing, f.validationRules);
+          } else if (existing.trim().length === 0) {
+            const stdVal = extractFieldDefaultValueFromRules(f.validationRules);
+            initialMap[fid] = stdVal !== undefined ? stdVal : existing;
+          } else if (initialMap[fid] === undefined) {
+            initialMap[fid] = existing;
           }
         }
       }
@@ -258,38 +301,98 @@ export function EditFormValuesModal({
     }));
   };
 
-  // Build display sections
+  // Build live visibility-filtered display sections matching the application form schema
   const displaySections: EditFormSectionItem[] = React.useMemo(() => {
     if (formSections && formSections.length > 0) {
-      return formSections.map((sec, idx) => {
+      const liveValuesMap: Record<string, string> = {};
+      for (const fv of flatFormValues) {
+        const val = editedValues[fv.fieldId] ?? fv.value ?? "";
+        if (fv.fieldId) {
+          liveValuesMap[fv.fieldId] = val;
+          liveValuesMap[fv.fieldId.toLowerCase().trim()] = val;
+        }
+        if (fv.fieldLabel) {
+          liveValuesMap[fv.fieldLabel] = val;
+          liveValuesMap[fv.fieldLabel.toLowerCase().trim()] = val;
+        }
+      }
+      for (const sec of formSections) {
+        for (const f of sec.fields) {
+          const fid = f.fieldId || f.id || "";
+          const val = (fid ? editedValues[fid] : undefined) ?? f.value ?? "";
+          if (fid) {
+            liveValuesMap[fid] = val;
+            liveValuesMap[fid.toLowerCase().trim()] = val;
+          }
+          if (f.id) {
+            liveValuesMap[f.id] = val;
+            liveValuesMap[f.id.toLowerCase().trim()] = val;
+          }
+          if (f.label) {
+            liveValuesMap[f.label] = val;
+            liveValuesMap[f.label.toLowerCase().trim()] = val;
+          }
+        }
+      }
+
+      const evalOptions: BuildDynamicSectionsOptions = {
+        actorRole: "evaluator",
+        serviceTitle,
+        serviceCode,
+        selectedVariantName,
+        selectedVariantId,
+        secondaryVariantId,
+        secondaryVariantName,
+        includeModification,
+        includeDuplicate,
+        applicationType,
+        applicantType,
+        formValuesMap: liveValuesMap,
+      };
+
+      const filtered: EditFormSectionItem[] = [];
+      formSections.forEach((sec, idx) => {
+        if (!isSectionConditionVisibleForPreview(sec, evalOptions)) {
+          return;
+        }
         const secMeta = parseJsonObj(sec.metadataJson);
         const firstRules = parseJsonObj(sec.fields?.[0]?.validationRules);
         const secPolicy =
           parseAccessPolicy(secMeta?.["accessPolicy"]) ??
           parseAccessPolicy(firstRules?.["sectionAccessPolicy"]);
 
-        return {
-          id: sec.id || `sec-${idx}`,
-          title: sec.title || `Section ${idx + 1}`,
-          description: sec.description,
-          accessPolicy: secPolicy,
-          fields: sec.fields.map((f, fIdx) => {
-            const fid = f.fieldId || f.id || `field-${idx}-${fIdx}`;
-            const rulesObj = parseJsonObj(f.validationRules);
-            const fieldPolicy = parseAccessPolicy(rulesObj?.["accessPolicy"]) ?? secPolicy;
-            return {
-              fieldId: fid,
-              fieldLabel: f.label || "Field",
-              fieldType: f.type,
-              validationRules: f.validationRules,
-              visibilityCondition: f.visibilityCondition,
-              isRequired: f.isRequired,
-              accessPolicy: fieldPolicy,
-              value: editedValues[fid] ?? f.value ?? "",
-            };
-          }),
-        };
+        const visibleFields: EditFormFieldItem[] = [];
+        sec.fields.forEach((f, fIdx) => {
+          if (!isFieldConditionVisibleForPreview(f, evalOptions)) {
+            return;
+          }
+          const fid = f.fieldId || f.id || `field-${idx}-${fIdx}`;
+          const rulesObj = parseJsonObj(f.validationRules);
+          const fieldPolicy = parseAccessPolicy(rulesObj?.["accessPolicy"]) ?? secPolicy;
+          visibleFields.push({
+            fieldId: fid,
+            fieldLabel: f.label || "Field",
+            fieldType: f.type,
+            validationRules: f.validationRules,
+            visibilityCondition: f.visibilityCondition,
+            isRequired: f.isRequired,
+            accessPolicy: fieldPolicy,
+            value: editedValues[fid] ?? f.value ?? "",
+          });
+        });
+
+        if (visibleFields.length > 0) {
+          filtered.push({
+            id: sec.id || `sec-${idx}`,
+            title: sec.title || `Section ${idx + 1}`,
+            description: sec.description,
+            accessPolicy: secPolicy,
+            fields: visibleFields,
+          });
+        }
       });
+
+      return filtered;
     }
 
     // Fallback if no schema sections: group all flatFormValues
@@ -304,7 +407,21 @@ export function EditFormValuesModal({
         })),
       },
     ];
-  }, [formSections, flatFormValues, editedValues]);
+  }, [
+    formSections,
+    flatFormValues,
+    editedValues,
+    serviceTitle,
+    serviceCode,
+    selectedVariantName,
+    selectedVariantId,
+    secondaryVariantId,
+    secondaryVariantName,
+    includeModification,
+    includeDuplicate,
+    applicationType,
+    applicantType,
+  ]);
 
   const activeGeoContext = React.useMemo(() => {
     let provinceName = "";
@@ -445,7 +562,7 @@ export function EditFormValuesModal({
               { borderBottomColor: isDark ? colors.neutral[800] : colors.neutral[200] },
             ]}
           >
-            <View style={{ flex: 1 }}>
+            <View style={{ flex: 1, minWidth: 0 }}>
               <View style={modalStyles.titleRow}>
                 <Icon name="sliders" size={18} color="#1D4ED8" />
                 <Text
@@ -884,6 +1001,7 @@ const modalStyles = StyleSheet.create({
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontSize: 17,
     fontWeight: "700",
+    flexShrink: 1,
   },
   subtitle: {
     fontFamily: TYPOGRAPHY.fonts.primary,
@@ -954,12 +1072,13 @@ const modalStyles = StyleSheet.create({
   },
   footer: {
     flexDirection: "row",
+    flexWrap: "wrap",
     justifyContent: "flex-end",
     alignItems: "center",
-    paddingHorizontal: 20,
+    paddingHorizontal: 16,
     paddingVertical: 14,
     borderTopWidth: 1,
-    gap: 10,
+    gap: 8,
   },
   btnCancel: {
     paddingHorizontal: 16,

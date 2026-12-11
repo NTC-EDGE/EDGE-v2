@@ -13,6 +13,57 @@ function getEventTheme(action: string, role?: string, status?: string) {
   const text = `${action} ${role ?? ''} ${status ?? ''}`.toLowerCase();
   const actionLower = action.toLowerCase();
 
+  // Release back to queue (check before return/approve)
+  if (
+    (actionLower.includes("released") && !actionLower.includes("soa released to client")) ||
+    actionLower.includes("returned to queue")
+  ) {
+    return {
+      nodeBg: "#FEF3C7",
+      nodeBorder: "#D97706",
+      iconName: "rotate-ccw" as const,
+      iconColor: "#D97706",
+      badgeBg: "#FFFBEB",
+      badgeText: "#B45309",
+      badgeBorder: "#FDE68A",
+      defaultRole: "Processing Officer",
+    };
+  }
+
+  // Take / Claim / Review Started
+  if (
+    actionLower.includes("started") ||
+    actionLower.includes("resumed") ||
+    actionLower.includes("claimed") ||
+    actionLower.includes("take application") ||
+    actionLower === "evaluating"
+  ) {
+    return {
+      nodeBg: "#E0E7FF",
+      nodeBorder: "#4F46E5",
+      iconName: "user-check" as const,
+      iconColor: "#4F46E5",
+      badgeBg: "#EEF2FF",
+      badgeText: "#4338CA",
+      badgeBorder: "#C7D2FE",
+      defaultRole: "Processing Officer",
+    };
+  }
+
+  // Endorse
+  if (actionLower.includes("endorse")) {
+    return {
+      nodeBg: "#E0F2FE",
+      nodeBorder: "#0284C7",
+      iconName: "send" as const,
+      iconColor: "#0284C7",
+      badgeBg: "#F0F9FF",
+      badgeText: "#0369A1",
+      badgeBorder: "#BAE6FD",
+      defaultRole: "Endorsing Officer",
+    };
+  }
+
   // Evaluator forwarding to Accountant should render as an evaluation handoff (green/approving check-circle)
   if (
     actionLower.includes("forwarded to accountant") ||
@@ -238,6 +289,30 @@ export function ApplicationHistoryTimeline({ history, title }: ApplicationHistor
                           ]}
                         >
                           {entry.timestamp}
+                        </Text>
+                      </View>
+                    ) : null}
+
+                    {entry.fromStatus && entry.status && entry.fromStatus !== entry.status ? (
+                      <View
+                        style={{
+                          paddingHorizontal: 6,
+                          paddingVertical: 1.5,
+                          borderRadius: 999,
+                          backgroundColor: isDark ? colors.neutral[800] : "#F1F5F9",
+                          borderWidth: 1,
+                          borderColor: isDark ? colors.neutral[700] : "#CBD5E1",
+                        }}
+                      >
+                        <Text
+                          style={{
+                            fontSize: 10,
+                            fontFamily: "monospace",
+                            fontWeight: "600",
+                            color: isDark ? colors.neutral[300] : "#475569",
+                          }}
+                        >
+                          {entry.fromStatus} → {entry.status}
                         </Text>
                       </View>
                     ) : null}

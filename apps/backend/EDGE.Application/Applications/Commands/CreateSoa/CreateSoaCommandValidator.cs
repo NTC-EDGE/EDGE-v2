@@ -47,8 +47,10 @@ public class CreateSoaCommandValidator : AbstractValidator<CreateSoaCommand>
                 if (items == null || items.Count <= 1) return true;
                 var particulars = items.Select(i =>
                 {
+                    var col = i.ParticularColumnIndex > 0 ? i.ParticularColumnIndex : 1;
                     var p = (i.Particular ?? string.Empty).Trim().ToLowerInvariant();
-                    return p.StartsWith("others") ? "others" : p;
+                    var norm = p.StartsWith("others") ? "others" : p;
+                    return string.IsNullOrEmpty(norm) ? string.Empty : $"col:{col}::{norm}";
                 })
                 .Where(p => !string.IsNullOrEmpty(p))
                 .ToList();
@@ -86,5 +88,19 @@ public class CreateSoaLineItemRequestValidator : AbstractValidator<CreateSoaLine
         RuleFor(x => x.ValidityYears)
             .GreaterThanOrEqualTo(0)
             .WithMessage("Line item ValidityYears cannot be negative.");
+
+        RuleFor(x => x.ParticularColumnIndex)
+            .GreaterThanOrEqualTo(1)
+            .WithMessage("ParticularColumnIndex must be at least 1.");
+
+        RuleFor(x => x.ParticularGroupHeader)
+            .MaximumLength(200)
+            .When(x => !string.IsNullOrWhiteSpace(x.ParticularGroupHeader))
+            .WithMessage("ParticularGroupHeader cannot exceed 200 characters.");
+
+        RuleFor(x => x.Percentage)
+            .GreaterThanOrEqualTo(0)
+            .When(x => x.Percentage.HasValue)
+            .WithMessage("Line item Percentage cannot be negative.");
     }
 }

@@ -6,6 +6,8 @@ export interface Employee {
   id: string;
   memberId?: string;
   userId?: string;
+  roleId?: string;
+  roleKey?: string;
   firstName: string;
   lastName: string;
   middleName: string;
@@ -26,6 +28,7 @@ export interface Employee {
   avatarColor: string;
   dateJoined: string;
   location: string;
+  fieldOfficeId?: string;
   fieldOffice?: string;
   provisioningMethod?: 'email' | 'manual';
   password?: string;

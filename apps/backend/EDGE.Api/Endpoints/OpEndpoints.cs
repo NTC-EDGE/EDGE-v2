@@ -166,6 +166,18 @@ public static class OpEndpoints
                 : activeSoas.FirstOrDefault();
         }
 
+        var accessBlock = await BillingAccessGuard.CheckPrintAccessAsync(
+            httpContext,
+            app,
+            soa,
+            op,
+            isOrderOfPayment: true,
+            cancellationToken);
+        if (accessBlock != null)
+        {
+            return accessBlock;
+        }
+
         RegionalConfigurationDto? regionalConfig = null;
         if (configService != null && app.TenantId != Guid.Empty)
         {
@@ -339,6 +351,18 @@ public static class OpEndpoints
         var app = op.Application ?? await repository.GetByIdWithDetailsAsync(op.ApplicationId, true, cancellationToken);
         var soa = op.StatementOfAccount ?? app?.StatementsOfAccount.FirstOrDefault(s => s.Id == op.StatementOfAccountId);
 
+        var accessBlock = await BillingAccessGuard.CheckPrintAccessAsync(
+            httpContext,
+            app,
+            soa,
+            op,
+            isOrderOfPayment: true,
+            cancellationToken);
+        if (accessBlock != null)
+        {
+            return accessBlock;
+        }
+
         var tenantId = app?.TenantId ?? Guid.Empty;
         var regionalConfig = configService != null && tenantId != Guid.Empty
             ? await configService.GetConfigurationAsync(tenantId, cancellationToken)
@@ -467,15 +491,8 @@ public static class OpEndpoints
         }
     }
 
-    private static string SanitizePdfFileName(string rawName)
-    {
-        if (string.IsNullOrWhiteSpace(rawName)) return "OP.pdf";
-        var safeChars = rawName
-            .Select(ch => char.IsLetterOrDigit(ch) || ch == '-' || ch == '_' || ch == '.' ? ch : '_')
-            .ToArray();
-        var cleaned = new string(safeChars).Trim('_');
-        return string.IsNullOrWhiteSpace(cleaned) ? "OP.pdf" : cleaned;
-    }
+    private static string SanitizePdfFileName(string rawName) =>
+        EDGE.Application.Common.Helpers.HttpFileNameHelper.SanitizeAsciiPdfFileName(rawName, "OP.pdf");
 }
 
 public record UpdateOpNumberRequest(

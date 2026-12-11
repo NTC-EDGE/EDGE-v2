@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using EDGE.Infrastructure.Printing.Models;
 using EDGE.Infrastructure.Printing.Services.Fields;
 
@@ -13,11 +14,15 @@ public static class Ntc121FlatPdfOverlayMapper
     {
         var items = new List<FieldOverlay>();
 
-        // 1. Applicant Details
+        // 1. Applicant Details (ntc-1-21.pdf Rev 01 has a single full-name Applicant row)
         var p = app.ApplicantPerson;
-        items.Add(new TextFieldOverlay(Ntc121Fields.Applicant.LastName, p.LastName));
-        items.Add(new TextFieldOverlay(Ntc121Fields.Applicant.FirstName, p.FirstName));
-        items.Add(new TextFieldOverlay(Ntc121Fields.Applicant.MiddleName, p.MiddleName));
+        var fullName = string.Join(" ", new[] { p.FirstName, p.MiddleName, p.LastName }
+            .Where(s => !string.IsNullOrWhiteSpace(s))).Trim();
+        if (string.IsNullOrWhiteSpace(fullName)) fullName = app.Declaration.SignatoryName;
+        if (!string.IsNullOrWhiteSpace(fullName))
+        {
+            items.Add(new TextFieldOverlay(Ntc121Fields.Applicant.FullName, fullName));
+        }
 
         items.Add(new TextFieldOverlay(Ntc121Fields.Applicant.UnitRoomBldgNo, p.Address.UnitRoomBldgNo));
         items.Add(new TextFieldOverlay(Ntc121Fields.Applicant.Street, p.Address.Street));
@@ -31,24 +36,30 @@ public static class Ntc121FlatPdfOverlayMapper
         items.Add(new TextFieldOverlay(Ntc121Fields.Applicant.ContactNumber, p.ContactNumber));
         items.Add(new TextFieldOverlay(Ntc121Fields.Applicant.Email, p.Email));
 
-        // 2. Circumstances of Loss / Mutilation
+        // 2. Permit / License / Certificate Details (row sits above Circumstances on bundled ntc-1-21.pdf)
+        var certDisplay = !string.IsNullOrWhiteSpace(app.PermitLicenseCertNo) && !string.IsNullOrWhiteSpace(app.PermitLicenseCertType)
+            ? $"{app.PermitLicenseCertNo} ({app.PermitLicenseCertType})"
+            : (!string.IsNullOrWhiteSpace(app.PermitLicenseCertNo) ? app.PermitLicenseCertNo : app.PermitLicenseCertType);
+        if (!string.IsNullOrWhiteSpace(certDisplay))
+        {
+            items.Add(new TextFieldOverlay(Ntc121Fields.PermitLicenseCert.Number, certDisplay));
+        }
+        if (app.PermitLicenseCertValidity != default)
+        {
+            items.Add(new TextFieldOverlay(Ntc121Fields.PermitLicenseCert.Validity, app.PermitLicenseCertValidity.ToString("MM/dd/yy")));
+        }
+
+        // 3. Circumstances of Loss / Mutilation (5-row wrapped area)
         if (!string.IsNullOrWhiteSpace(app.CircumstancesOfLossMutilation))
         {
             items.Add(new TextFieldOverlay(Ntc121Fields.CircumstancesOfLossMutilation, app.CircumstancesOfLossMutilation));
-        }
-
-        // 3. Permit / License / Certificate Details
-        items.Add(new TextFieldOverlay(Ntc121Fields.PermitLicenseCert.Type, app.PermitLicenseCertType));
-        items.Add(new TextFieldOverlay(Ntc121Fields.PermitLicenseCert.Number, app.PermitLicenseCertNo));
-        if (app.PermitLicenseCertValidity != default)
-        {
-            items.Add(new TextFieldOverlay(Ntc121Fields.PermitLicenseCert.Validity, app.PermitLicenseCertValidity.ToString("MM/dd/yyyy")));
         }
 
         // 4. Declaration & Signature
         if (!string.IsNullOrWhiteSpace(app.Declaration.SignatoryName))
         {
             items.Add(new TextFieldOverlay(Ntc121Fields.Declaration.SignatoryName, app.Declaration.SignatoryName));
+            OverlaySignatureHelper.AddSignatureAboveField(items, Ntc121Fields.Declaration.SignatoryName, app.Declaration.SignatureBytes);
         }
         if (app.Declaration.DateAccomplished != default)
         {
@@ -56,20 +67,14 @@ public static class Ntc121FlatPdfOverlayMapper
         }
 
         // 5. Official Receipt Box
-        if (app.Payment != null)
-        {
-            items.Add(new TextFieldOverlay(Ntc121Fields.Payment.OrNo, app.Payment.OrNo));
-            if (app.Payment.OrDate != default)
-            {
-                items.Add(new TextFieldOverlay(Ntc121Fields.Payment.OrDateMonthDay, app.Payment.OrDate.ToString("MM/dd")));
-                items.Add(new TextFieldOverlay(Ntc121Fields.Payment.OrDateYear, app.Payment.OrDate.ToString("yy")));
-            }
-            items.Add(new TextFieldOverlay(Ntc121Fields.Payment.Amount, $"PHP {app.Payment.Amount:N2}"));
-            if (!string.IsNullOrWhiteSpace(app.Payment.CollectingOfficer))
-            {
-                items.Add(new TextFieldOverlay(Ntc121Fields.Payment.CollectingOfficer, app.Payment.CollectingOfficer));
-            }
-        }
+        OverlaySignatureHelper.AddPaymentOverlays(
+            items,
+            app.Payment,
+            Ntc121Fields.Payment.OrNo,
+            Ntc121Fields.Payment.OrDateMonthDay,
+            Ntc121Fields.Payment.OrDateYear,
+            Ntc121Fields.Payment.Amount,
+            Ntc121Fields.Payment.CollectingOfficer);
 
         return items;
     }

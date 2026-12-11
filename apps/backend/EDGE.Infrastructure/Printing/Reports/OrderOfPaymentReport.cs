@@ -1,5 +1,7 @@
 using System;
+using EDGE.Application.Common.Interfaces;
 using EDGE.Infrastructure.Printing.Models;
+using EDGE.Infrastructure.Printing.Services;
 using EDGE.Infrastructure.Printing.Services.AcroForm;
 using QuestPDF.Fluent;
 using QuestPDF.Helpers;
@@ -16,10 +18,17 @@ namespace EDGE.Infrastructure.Printing.Reports;
 public class OrderOfPaymentReport : IDocument
 {
     private readonly OrderOfPaymentModel _model;
+    private readonly ReportLogoBundle? _logos;
+    private readonly string? _verificationPortalBaseUrl;
 
-    public OrderOfPaymentReport(OrderOfPaymentModel? model = null)
+    public OrderOfPaymentReport(
+        OrderOfPaymentModel? model = null,
+        ReportLogoBundle? logos = null,
+        string? verificationPortalBaseUrl = null)
     {
         _model = model ?? new OrderOfPaymentModel();
+        _logos = logos;
+        _verificationPortalBaseUrl = verificationPortalBaseUrl;
     }
 
     public DocumentMetadata GetMetadata() => DocumentMetadata.Default;
@@ -55,7 +64,9 @@ public class OrderOfPaymentReport : IDocument
             // 1. Header (NTC Seal, Agency, Serial No, Date)
             col.Item().Row(row =>
             {
-                var sealBytes = OrderOfPaymentAcroFormFiller.LoadNtcSealBytes();
+                var sealBytes = (_logos?.AgencySeal.Bytes is { Length: > 0 } configuredSeal)
+                    ? configuredSeal
+                    : OrderOfPaymentAcroFormFiller.LoadNtcSealBytes();
 
                 row.RelativeItem(0.68f).Column(c =>
                 {
@@ -195,7 +206,31 @@ public class OrderOfPaymentReport : IDocument
                 c.Item().PaddingTop(2).Row(r =>
                 {
                     r.AutoItem().Text("TOTAL").Bold().FontSize(9);
-                    r.RelativeItem();
+                    r.RelativeItem().AlignCenter().AlignBottom().Element(qrContainer =>
+                {
+                    if (!string.IsNullOrWhiteSpace(_model.SerialNo))
+                    {
+                        var payload = QrCodeRenderHelper.BuildPayload($"NTC-OP-{_model.SerialNo.Trim()}", _verificationPortalBaseUrl);
+                        byte[]? qrBytes = null;
+                        try
+                        {
+                            qrBytes = QrCodeRenderHelper.GenerateQrPngBytes(payload, 180);
+                        }
+                        catch
+                        {
+                            qrBytes = null;
+                        }
+
+                        if (qrBytes != null && qrBytes.Length > 0)
+                        {
+                            qrContainer.Column(qrCol =>
+                            {
+                                qrCol.Item().AlignCenter().Border(0.5f).BorderColor(Colors.Grey.Medium).Padding(1.5f).Height(38).Width(38).Image(qrBytes).FitArea();
+                                qrCol.Item().AlignCenter().Text("VERIFY OP").FontSize(4.8f).Bold().FontColor(Colors.Grey.Darken2);
+                            });
+                        }
+                    }
+                });
                     r.ConstantItem(90).Row(tr =>
                     {
                         tr.AutoItem().Text("PHP ").Bold().FontSize(9);
@@ -253,7 +288,31 @@ public class OrderOfPaymentReport : IDocument
                     });
                 });
 
-                r.RelativeItem();
+                r.RelativeItem().AlignCenter().AlignBottom().Element(qrContainer =>
+                {
+                    if (!string.IsNullOrWhiteSpace(_model.SerialNo))
+                    {
+                        var payload = QrCodeRenderHelper.BuildPayload($"NTC-OP-{_model.SerialNo.Trim()}", _verificationPortalBaseUrl);
+                        byte[]? qrBytes = null;
+                        try
+                        {
+                            qrBytes = QrCodeRenderHelper.GenerateQrPngBytes(payload, 180);
+                        }
+                        catch
+                        {
+                            qrBytes = null;
+                        }
+
+                        if (qrBytes != null && qrBytes.Length > 0)
+                        {
+                            qrContainer.Column(qrCol =>
+                            {
+                                qrCol.Item().AlignCenter().Border(0.5f).BorderColor(Colors.Grey.Medium).Padding(1.5f).Height(38).Width(38).Image(qrBytes).FitArea();
+                                qrCol.Item().AlignCenter().Text("VERIFY OP").FontSize(4.8f).Bold().FontColor(Colors.Grey.Darken2);
+                            });
+                        }
+                    }
+                });
 
                 // Bottom Right Collecting Officer Signature Line
                 r.ConstantItem(270).AlignBottom().Column(sigCol =>

@@ -15,7 +15,10 @@ public record CalculatedFeeLineItemDto(
     decimal Amount,
     bool IsSurcharge = false,
     bool IsTax = false,
-    string? CalculationNote = null
+    string? CalculationNote = null,
+    int ParticularColumnIndex = 1,
+    string? ParticularGroupHeader = null,
+    decimal? Percentage = null
 );
 
 public record FeeCalculationResultDto(
@@ -36,7 +39,8 @@ public record FeeCalculationResultDto(
     string? ServiceVariantName = null,
     string? StatutoryBasis = null,
     IReadOnlyDictionary<string, string>? ExtractedParameters = null,
-    IReadOnlyList<string>? Advisories = null
+    IReadOnlyList<string>? Advisories = null,
+    string? CombinationSummary = null
 );
 
 public record FeeCalculationRequest(

@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using EDGE.Infrastructure.Printing.Models;
 using EDGE.Infrastructure.Printing.Services.Fields;
 
@@ -24,10 +25,10 @@ public static class Ntc124FlatPdfOverlayMapper
         items.Add(new TextFieldOverlay(Ntc124Fields.Affiant.OfficeAddress, app.OfficeAddress.ToSingleLine()));
         items.Add(new TextFieldOverlay(Ntc124Fields.Affiant.OfficeTelephoneNumber, app.OfficeTelephoneNumber));
 
-        // 3. Mobile Particulars
-        items.Add(new TextFieldOverlay(Ntc124Fields.MobileDetails.ImeiNo, app.ImeiNo));
-        items.Add(new TextFieldOverlay(Ntc124Fields.MobileDetails.MakeModelType, app.MakeModelType));
-        items.Add(new TextFieldOverlay(Ntc124Fields.MobileDetails.SimMobileNumber, app.SimMobileNumber));
+        // 3. Mobile Particulars (2-row table with 15-box IMEI grid & 9-box SIM grid after printed "0 | 9")
+        AddMakeModels(items, app.MakeModelType);
+        AddGriddedImeis(items, app.ImeiNo);
+        AddGriddedSims(items, app.SimMobileNumber);
 
         // 4. Proof of Ownership Checkboxes
         var p = app.ProofOfOwnership;
@@ -74,6 +75,7 @@ public static class Ntc124FlatPdfOverlayMapper
         if (!string.IsNullOrWhiteSpace(app.Declaration.SignatoryName))
         {
             items.Add(new TextFieldOverlay(Ntc124Fields.Declaration.SignatoryName, app.Declaration.SignatoryName));
+            OverlaySignatureHelper.AddSignatureAboveField(items, Ntc124Fields.Declaration.SignatoryName, app.Declaration.SignatureBytes);
         }
 
         // 7. Notary Public
@@ -90,5 +92,68 @@ public static class Ntc124FlatPdfOverlayMapper
         if (!string.IsNullOrWhiteSpace(np.SeriesOf)) items.Add(new TextFieldOverlay(Ntc124Fields.NotaryPublic.SeriesOf, np.SeriesOf));
 
         return items;
+    }
+
+    private static void AddMakeModels(List<FieldOverlay> items, string? rawMakeModels)
+    {
+        if (string.IsNullOrWhiteSpace(rawMakeModels)) return;
+        var entries = rawMakeModels
+            .Split(new[] { " / ", ";", "\n" }, System.StringSplitOptions.RemoveEmptyEntries | System.StringSplitOptions.TrimEntries);
+
+        if (entries.Length > 0) items.Add(new TextFieldOverlay(Ntc124Fields.MobileDetails.MakeModelType, entries[0]));
+        if (entries.Length > 1) items.Add(new TextFieldOverlay(Ntc124Fields.MobileDetails.MakeModelTypeRow2, entries[1]));
+    }
+
+    private static void AddGriddedImeis(List<FieldOverlay> items, string? rawImeis)
+    {
+        if (string.IsNullOrWhiteSpace(rawImeis)) return;
+        var entries = rawImeis
+            .Split(new[] { "/", ",", ";", "\n" }, System.StringSplitOptions.RemoveEmptyEntries | System.StringSplitOptions.TrimEntries);
+
+        for (int row = 0; row < entries.Length && row < 2; row++)
+        {
+            var digits = new string(entries[row].Where(char.IsDigit).ToArray());
+            if (digits.Length >= 8 && digits.Length <= 15)
+            {
+                for (int col = 0; col < digits.Length; col++)
+                {
+                    items.Add(new TextFieldOverlay(Ntc124Fields.MobileDetails.ImeiDigitCell(row, col), digits[col].ToString()));
+                }
+            }
+            else
+            {
+                var fallbackField = row == 0 ? Ntc124Fields.MobileDetails.ImeiNo : Ntc124Fields.MobileDetails.ImeiNoRow2;
+                items.Add(new TextFieldOverlay(fallbackField, entries[row]));
+            }
+        }
+    }
+
+    private static void AddGriddedSims(List<FieldOverlay> items, string? rawSims)
+    {
+        if (string.IsNullOrWhiteSpace(rawSims)) return;
+        var entries = rawSims
+            .Split(new[] { "/", ",", ";", "\n" }, System.StringSplitOptions.RemoveEmptyEntries | System.StringSplitOptions.TrimEntries);
+
+        for (int row = 0; row < entries.Length && row < 2; row++)
+        {
+            var digits = new string(entries[row].Where(char.IsDigit).ToArray());
+            // Normalize Philippine mobile formats (+639xxxxxxxxx, 639xxxxxxxxx, 9xxxxxxxxx -> 09xxxxxxxxx)
+            if (digits.StartsWith("639") && digits.Length == 12) digits = "0" + digits[2..];
+            else if (digits.StartsWith("9") && digits.Length == 10) digits = "0" + digits;
+
+            if (digits.StartsWith("09") && digits.Length == 11)
+            {
+                // Printed template already contains "0 | 9" in the first 2 boxes; fill remaining 9 boxes
+                for (int col = 0; col < 9; col++)
+                {
+                    items.Add(new TextFieldOverlay(Ntc124Fields.MobileDetails.SimDigitCell(row, col), digits[col + 2].ToString()));
+                }
+            }
+            else
+            {
+                var fallbackField = row == 0 ? Ntc124Fields.MobileDetails.SimMobileNumber : Ntc124Fields.MobileDetails.SimMobileNumberRow2;
+                items.Add(new TextFieldOverlay(fallbackField, entries[row]));
+            }
+        }
     }
 }

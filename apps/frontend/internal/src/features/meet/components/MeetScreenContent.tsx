@@ -371,7 +371,7 @@ export const MeetScreenContent: React.FC = () => {
               <View style={styles.scheduledAlertPulse}>
                 <Icon name="clock" size={16} color="#FFFFFF" />
               </View>
-              <View>
+              <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={styles.scheduledAlertTitle}>
                   Starting Now: {scheduledMeetingNotification.title}
                 </Text>
@@ -405,7 +405,7 @@ export const MeetScreenContent: React.FC = () => {
         )}
 
         <View style={[styles.header, isMobile && styles.headerMobile, { borderBottomColor: colors.border }]}>
-          <View style={styles.headerInfo}>
+          <View style={[styles.headerInfo, isMobile && styles.headerInfoMobile]}>
             <Text style={[styles.title, { color: colors.text }]}>Regional Meetings</Text>
             <Text style={[styles.subtitle, { color: colors.textMuted }]}>
               Start an instant conference, call a colleague, or schedule regional meetings.
@@ -457,7 +457,7 @@ export const MeetScreenContent: React.FC = () => {
 
         {/* Search Bar & Filter Tabs */}
         <View style={styles.filterRow}>
-          <View style={[styles.searchBox, { backgroundColor: colors.cardBg, borderColor: colors.border }]}>
+          <View style={[styles.searchBox, isMobile && styles.searchBoxMobile, { backgroundColor: colors.cardBg, borderColor: colors.border }]}>
             <Icon name="search" size={14} color={colors.textMuted} />
             <TextInput
               style={[styles.searchInput, { color: colors.text }]}
@@ -633,7 +633,11 @@ const styles = StyleSheet.create({
   },
   headerInfo: {
     flex: 1,
-    minWidth: 200,
+    minWidth: 0,
+  },
+  headerInfoMobile: {
+    flex: 0,
+    width: '100%',
   },
   actionButtonsRow: {
     flexDirection: 'row',
@@ -662,7 +666,7 @@ const styles = StyleSheet.create({
   },
   searchBox: {
     flex: 1,
-    minWidth: 240,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     borderWidth: 1,
@@ -670,6 +674,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     height: 38,
     gap: 8,
+  },
+  searchBoxMobile: {
+    flex: 0,
+    width: '100%',
   },
   searchInput: {
     flex: 1,
@@ -717,7 +725,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
     flex: 1,
-    minWidth: 260,
+    minWidth: 180,
   },
   scheduledAlertPulse: {
     width: 32,
@@ -738,6 +746,7 @@ const styles = StyleSheet.create({
   },
   scheduledAlertActions: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 8,
   },

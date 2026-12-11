@@ -21,7 +21,16 @@ public record ApplicationFeeExtractOverrides(
     string? FrequencyBand = null,
     decimal? OverrideAnnualSufRate = null,
     bool? IncludeAmateurRocCoCollection = null,
-    string? PaymentStage = null
+    string? PaymentStage = null,
+    string? Element = null
+);
+
+public record ExtractedParticularGroup(
+    int ColumnIndex,
+    string HeaderLabel,
+    string ElementHint,
+    int NoOfUnits,
+    int? NoOfChannels = null
 );
 
 public record ExtractedApplicationFeeInputs(
@@ -79,8 +88,8 @@ public static class ApplicationFeeInputExtractor
             .Where(fv => fv != null && !string.IsNullOrWhiteSpace(fv.Value))
             .ToList();
 
-        // 1. Resolve selected Element from FormFieldValues before falling back to FirstOrDefault
-        var (elementId, elementCode, elementName, elementSource) = ResolveElement(primaryVariant, fieldValues);
+        // 1. Resolve selected Element from explicit override or FormFieldValues before falling back to FirstOrDefault
+        var (elementId, elementCode, elementName, elementSource) = ResolveElement(primaryVariant, fieldValues, opts.Element);
         if (!string.IsNullOrWhiteSpace(elementCode ?? elementName))
         {
             parameters["Element"] = $"{elementCode ?? elementName} ({elementSource})";
@@ -252,11 +261,35 @@ public static class ApplicationFeeInputExtractor
 
     private static (Guid? Id, string? Code, string? Name, string Source) ResolveElement(
         ServiceVariant? variant,
-        List<FormFieldValue> fieldValues)
+        List<FormFieldValue> fieldValues,
+        string? explicitElementOverride = null)
     {
         var variantElements = variant?.ServiceVariantElements?
             .Where(e => e != null && !e.IsDeleted)
             .ToList() ?? new List<ServiceVariantElement>();
+
+        if (!string.IsNullOrWhiteSpace(explicitElementOverride))
+        {
+            var trimmedOverride = explicitElementOverride.Trim();
+            var exactOverride = variantElements.FirstOrDefault(ve =>
+                (Guid.TryParse(trimmedOverride, out var gid) && ve.Id == gid) ||
+                string.Equals(ve.Code, trimmedOverride, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(ve.Description, trimmedOverride, StringComparison.OrdinalIgnoreCase));
+            if (exactOverride != null)
+            {
+                return (exactOverride.Id, exactOverride.Code, exactOverride.Description ?? exactOverride.Code, "Override");
+            }
+
+            var partialOverride = variantElements.FirstOrDefault(ve =>
+                (!string.IsNullOrWhiteSpace(ve.Code) && trimmedOverride.Contains(ve.Code, StringComparison.OrdinalIgnoreCase)) ||
+                (!string.IsNullOrWhiteSpace(ve.Description) && trimmedOverride.Contains(ve.Description, StringComparison.OrdinalIgnoreCase)));
+            if (partialOverride != null)
+            {
+                return (partialOverride.Id, partialOverride.Code, partialOverride.Description ?? partialOverride.Code, "Override");
+            }
+
+            return (null, trimmedOverride, trimmedOverride, "Override");
+        }
 
         if (variantElements.Count > 0 && fieldValues.Count > 0)
         {
@@ -726,5 +759,131 @@ public static class ApplicationFeeInputExtractor
         {
             return 0;
         }
+    }
+
+    /// <summary>
+    /// Detects distinct station/equipment particular groups from Licensing equipment repeaters
+    /// (e.g., Fixed Base, Mobile, Portable, Repeater rows) when 2+ distinct particular classes exist.
+    /// </summary>
+    public static IReadOnlyList<ExtractedParticularGroup> ExtractMultiParticularGroups(
+        Domain.Entities.Application app,
+        Guid? targetApplicantId,
+        Service? primaryService)
+    {
+        if (primaryService?.ServiceCategory?.Type != ServiceCategoryType.License)
+        {
+            return Array.Empty<ExtractedParticularGroup>();
+        }
+
+        var targetApplicant = targetApplicantId.HasValue && targetApplicantId.Value != Guid.Empty
+            ? app.ApplicationApplicants?.FirstOrDefault(aa => aa.ApplicantId == targetApplicantId.Value)?.Applicant
+            : null;
+
+        var submissions = CollectRelevantSubmissions(app, targetApplicant);
+        var fieldValues = submissions
+            .Where(s => s.FieldValues != null)
+            .SelectMany(s => s.FieldValues)
+            .Where(fv => fv != null && !string.IsNullOrWhiteSpace(fv.Value))
+            .ToList();
+
+        var groups = new List<(string Key, string Label, string ElementHint, int Units, int? Channels)>();
+        var groupIndex = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var fv in fieldValues)
+        {
+            var raw = (fv.Value ?? string.Empty).Trim();
+            if (!raw.StartsWith("[") || !raw.EndsWith("]")) continue;
+            if (!IsEquipmentRepeaterLabel(fv.Field?.Label)) continue;
+
+            try
+            {
+                using var doc = JsonDocument.Parse(raw);
+                if (doc.RootElement.ValueKind != JsonValueKind.Array) continue;
+
+                foreach (var item in doc.RootElement.EnumerateArray())
+                {
+                    if (item.ValueKind != JsonValueKind.Object) continue;
+
+                    string? stationClass = null;
+                    string? powerClass = null;
+                    string? callSign = null;
+                    int rowUnits = 1;
+                    int? rowChannels = null;
+
+                    foreach (var prop in item.EnumerateObject())
+                    {
+                        var k = prop.Name.Trim().ToLowerInvariant();
+                        var v = prop.Value.ValueKind == JsonValueKind.String
+                            ? prop.Value.GetString()?.Trim()
+                            : (prop.Value.ValueKind != JsonValueKind.Null && prop.Value.ValueKind != JsonValueKind.Undefined
+                                ? prop.Value.ToString().Trim()
+                                : null);
+                        if (string.IsNullOrWhiteSpace(v)) continue;
+
+                        if (stationClass == null && (k.Contains("stationclass") || k.Contains("station_class") || k.Contains("stationtype") || k.Contains("station_type") || k.Contains("classofstation") || k == "class" || k == "station" || k == "element" || k.Contains("type_of_station")))
+                        {
+                            stationClass = v;
+                        }
+                        else if (powerClass == null && (k.Contains("power") || k.Contains("watt") || k.Contains("erp") || k.Contains("mode")))
+                        {
+                            powerClass = v;
+                        }
+                        else if (callSign == null && (k.Contains("callsign") || k.Contains("call_sign")))
+                        {
+                            callSign = v;
+                        }
+                        else if (k.Contains("unit") || k == "qty" || k.Contains("quantity"))
+                        {
+                            var parsedU = TryParsePositiveInt(v);
+                            if (parsedU.HasValue) rowUnits = parsedU.Value;
+                        }
+                        else if (k.Contains("channel"))
+                        {
+                            var parsedCh = TryParsePositiveInt(v);
+                            if (parsedCh.HasValue) rowChannels = parsedCh.Value;
+                        }
+                    }
+
+                    if (string.IsNullOrWhiteSpace(stationClass)) continue;
+
+                    var label = !string.IsNullOrWhiteSpace(powerClass)
+                        ? $"{stationClass} ({powerClass})"
+                        : (!string.IsNullOrWhiteSpace(callSign) ? $"{stationClass} - {callSign}" : stationClass);
+                    var elementHint = !string.IsNullOrWhiteSpace(powerClass)
+                        ? $"{stationClass} {powerClass}"
+                        : stationClass;
+                    var key = label.Trim();
+
+                    if (groupIndex.TryGetValue(key, out var idx))
+                    {
+                        var cur = groups[idx];
+                        groups[idx] = (cur.Key, cur.Label, cur.ElementHint, cur.Units + rowUnits, cur.Channels ?? rowChannels);
+                    }
+                    else
+                    {
+                        groupIndex[key] = groups.Count;
+                        groups.Add((key, label, elementHint, rowUnits, rowChannels));
+                    }
+                }
+            }
+            catch
+            {
+                // Ignore malformed JSON
+            }
+        }
+
+        if (groups.Count < 2)
+        {
+            return Array.Empty<ExtractedParticularGroup>();
+        }
+
+        return groups
+            .Select((g, i) => new ExtractedParticularGroup(
+                ColumnIndex: i + 1,
+                HeaderLabel: g.Label.Length > 200 ? g.Label[..200] : g.Label,
+                ElementHint: g.ElementHint,
+                NoOfUnits: Math.Max(1, g.Units),
+                NoOfChannels: g.Channels))
+            .ToList();
     }
 }

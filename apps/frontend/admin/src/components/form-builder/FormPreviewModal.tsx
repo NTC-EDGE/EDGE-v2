@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import { Building2, Layers, CheckCircle2, Code2, Eye, Plus, Trash2, Sliders, Lock, ShieldCheck, User } from "lucide-react";
 import { parseFieldCondition } from "./utils";
+import { isRepeaterColumnVisible, pruneHiddenRepeaterRowValues } from "./utils/fieldConversions";
 import {
   isFieldApplicableForVariant as checkFieldApplicableForVariant,
   resolveFieldForVariant,
@@ -14,7 +15,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { FieldAccessPolicy, FieldCondition, FieldDependencyRule, FormSchema, FormField } from "./types";
+import { FieldAccessPolicy, FieldCondition, FieldDependencyRule, FormSchema, FormField, RepeaterColumn } from "./types";
 
 interface FormPreviewModalProps {
   open: boolean;
@@ -67,7 +68,26 @@ function evaluateDependencies(
   if (combinator === "OR") {
     return deps.some((d) => evaluateDepRule(d, formValues));
   }
-  return deps.every((d) => evaluateDepRule(d, formValues));
+  if (combinator === "AND") {
+    return deps.every((d) => evaluateDepRule(d, formValues));
+  }
+  // Unspecified combinator: group multiple `equals` rules targeting the SAME parent field with OR
+  const sameFieldEquals = new Map<string, FieldDependencyRule[]>();
+  const standalone: FieldDependencyRule[] = [];
+  for (const d of deps) {
+    if (d.operator === "equals" && d.fieldId.trim().length > 0) {
+      const k = d.fieldId.trim().toLowerCase();
+      const grp = sameFieldEquals.get(k) ?? [];
+      grp.push(d);
+      sameFieldEquals.set(k, grp);
+    } else {
+      standalone.push(d);
+    }
+  }
+  for (const grp of sameFieldEquals.values()) {
+    if (!grp.some((d) => evaluateDepRule(d, formValues))) return false;
+  }
+  return standalone.every((d) => evaluateDepRule(d, formValues));
 }
 
 function evaluatePreviewFieldState(
@@ -235,7 +255,7 @@ function PreviewField({ field, value = "", onChange, effectiveState, role }: Pre
 
   if (field.type === "section-header") {
     return (
-      <div className="col-span-2 pt-3 pb-1 border-b border-indigo-200 dark:border-indigo-800 flex items-center justify-between gap-2">
+      <div className="col-span-1 sm:col-span-2 pt-3 pb-1 border-b border-indigo-200 dark:border-indigo-800 flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-bold text-slate-900 dark:text-white uppercase tracking-wider">
           {field.sectionTitle || field.label}
         </h3>
@@ -265,10 +285,10 @@ function PreviewField({ field, value = "", onChange, effectiveState, role }: Pre
   }
 
   if (field.type === "divider") {
-    return <div className="col-span-2"><hr className="border-slate-200 dark:border-slate-800 my-2" /></div>;
+    return <div className="col-span-1 sm:col-span-2"><hr className="border-slate-200 dark:border-slate-800 my-2" /></div>;
   }
 
-  const colSpanClass = (field.cols ?? 2) === 1 ? "col-span-1" : "col-span-2";
+  const colSpanClass = (field.cols ?? 2) === 1 ? "col-span-1" : "col-span-1 sm:col-span-2";
 
   if (field.type === "textarea") {
     return (
@@ -445,9 +465,22 @@ function PreviewField({ field, value = "", onChange, effectiveState, role }: Pre
   );
 }
 
+function buildDefaultRepeaterRowValues(
+  columns: ReadonlyArray<RepeaterColumn>
+): Record<string, string> {
+  const vals: Record<string, string> = {};
+  for (const col of columns) {
+    if (typeof col.defaultValue === "string" && col.defaultValue.length > 0) {
+      vals[col.key] = col.defaultValue;
+    }
+  }
+  return vals;
+}
+
 function parsePreviewRepeaterRows(
   rawValue: string | undefined,
-  minRows: number
+  minRows: number,
+  columns: ReadonlyArray<RepeaterColumn> = []
 ): Array<{ id: string; values: Record<string, string> }> {
   const safeMin = Math.max(1, minRows);
   if (rawValue && rawValue.trim().startsWith("[")) {
@@ -479,7 +512,7 @@ function parsePreviewRepeaterRows(
   }
   return Array.from({ length: safeMin }, (_, i) => ({
     id: `row-${i + 1}`,
-    values: {},
+    values: buildDefaultRepeaterRowValues(columns),
   }));
 }
 
@@ -521,11 +554,11 @@ function RepeaterFieldPreview({
   const maxRows = field.maxRows ?? 50;
 
   const [uncontrolledRows, setUncontrolledRows] = useState<Array<{ id: string; values: Record<string, string> }>>(() =>
-    parsePreviewRepeaterRows(value, minRows)
+    parsePreviewRepeaterRows(value, minRows, columns)
   );
 
   const isControlled = Boolean(onChange);
-  const rows = isControlled ? parsePreviewRepeaterRows(value, minRows) : uncontrolledRows;
+  const rows = isControlled ? parsePreviewRepeaterRows(value, minRows, columns) : uncontrolledRows;
 
   const commitRows = (nextRows: Array<{ id: string; values: Record<string, string> }>) => {
     if (isControlled && onChange) {
@@ -541,7 +574,7 @@ function RepeaterFieldPreview({
       ...rows,
       {
         id: `row-${Date.now()}-${rows.length + 1}`,
-        values: {},
+        values: buildDefaultRepeaterRowValues(columns),
       },
     ]);
   };
@@ -553,9 +586,14 @@ function RepeaterFieldPreview({
 
   const handleCellChange = (rowId: string, colKey: string, cellValue: string) => {
     commitRows(
-      rows.map((r) =>
-        r.id === rowId ? { ...r, values: { ...r.values, [colKey]: cellValue } } : r
-      )
+      rows.map((r) => {
+        if (r.id !== rowId) return r;
+        const nextValues = pruneHiddenRepeaterRowValues(columns, {
+          ...r.values,
+          [colKey]: cellValue,
+        });
+        return { ...r, values: nextValues };
+      })
     );
   };
 
@@ -565,9 +603,113 @@ function RepeaterFieldPreview({
   const visibleColumns = columns.filter(
     (col) => !(role === "client" && col.accessPolicy?.mode === "evaluator_only")
   );
+  const hasConditionalColumns = visibleColumns.some((col) => Boolean(col.condition));
+
+  const renderColumnControl = (
+    row: { id: string; values: Record<string, string> },
+    col: (typeof visibleColumns)[number],
+    colDisabled: boolean,
+    colRequired: boolean,
+    colInputClass: string
+  ) => {
+    if (col.type === "select" || col.type === "radio") {
+      return (
+        <select
+          value={row.values[col.key] ?? ""}
+          onChange={(e) => handleCellChange(row.id, col.key, e.target.value)}
+          required={colRequired}
+          disabled={colDisabled}
+          className={colInputClass}
+        >
+          <option value="">-- Select --</option>
+          {(col.options ?? []).map((o) => (
+            <option key={o.id} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+      );
+    }
+    if (col.type === "checkbox") {
+      const selected = (row.values[col.key] ?? "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      return (
+        <div className="flex flex-wrap gap-2 pt-0.5">
+          {(col.options ?? []).map((o) => {
+            const isChecked = selected.includes(o.value);
+            return (
+              <label key={o.id} className="flex items-center gap-1.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={isChecked}
+                  disabled={colDisabled}
+                  onChange={() => {
+                    const next = isChecked
+                      ? selected.filter((v) => v !== o.value)
+                      : [...selected, o.value];
+                    handleCellChange(row.id, col.key, next.join(", "));
+                  }}
+                  className="w-3.5 h-3.5 text-indigo-600 rounded"
+                />
+                <span>{o.label}</span>
+              </label>
+            );
+          })}
+        </div>
+      );
+    }
+    if (col.type === "textarea") {
+      return (
+        <textarea
+          value={row.values[col.key] ?? ""}
+          onChange={(e) => handleCellChange(row.id, col.key, e.target.value)}
+          placeholder={colDisabled ? "NTC Evaluator only" : col.placeholder || col.label}
+          required={colRequired}
+          disabled={colDisabled}
+          className={`${colInputClass} h-16 resize-vertical`}
+        />
+      );
+    }
+    if (col.type === "file") {
+      return (
+        <input
+          type="file"
+          disabled={colDisabled}
+          onChange={(e) => handleCellChange(row.id, col.key, e.target.files?.[0]?.name ?? "")}
+          required={colRequired}
+          className={`${colInputClass} cursor-pointer file:mr-2 file:py-0.5 file:px-2 file:rounded file:border-0 file:text-[11px] file:bg-slate-100 dark:file:bg-slate-800`}
+        />
+      );
+    }
+    return (
+      <input
+        type={
+          col.type === "number"
+            ? "number"
+            : col.type === "date"
+            ? "date"
+            : col.type === "time"
+            ? "time"
+            : col.type === "email"
+            ? "email"
+            : col.type === "phone"
+            ? "tel"
+            : "text"
+        }
+        value={row.values[col.key] ?? ""}
+        onChange={(e) => handleCellChange(row.id, col.key, e.target.value)}
+        placeholder={colDisabled ? "NTC Evaluator only" : col.placeholder || col.label}
+        required={colRequired}
+        disabled={colDisabled}
+        className={colInputClass}
+      />
+    );
+  };
 
   return (
-    <div className="col-span-2 space-y-2 pt-1">
+    <div className="col-span-1 sm:col-span-2 space-y-2 pt-1">
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-2">
           <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
@@ -592,6 +734,62 @@ function RepeaterFieldPreview({
       )}
 
       <div className="border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden bg-slate-50/50 dark:bg-slate-900/30">
+        {hasConditionalColumns ? (
+          <div className="p-3 space-y-3">
+            {rows.map((row, idx) => {
+              const rowVisibleCols = visibleColumns.filter((col) =>
+                isRepeaterColumnVisible(col, columns, row.values)
+              );
+              return (
+                <div
+                  key={row.id}
+                  className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2.5"
+                >
+                  <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-800">
+                    <span className="text-[11px] font-bold text-indigo-700 dark:text-indigo-300">
+                      {field.label || "Entry"} #{idx + 1}
+                    </span>
+                    {!disabled && rows.length > minRows && (
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveRow(row.id)}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-900/20"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {rowVisibleCols.map((col) => {
+                      const colDisabled =
+                        disabled ||
+                        col.accessPolicy?.mode === "readonly_all" ||
+                        (role === "client" && col.accessPolicy?.mode === "client_readonly");
+                      const colRequired = Boolean(col.required) && !colDisabled;
+                      const colInputClass = colDisabled
+                        ? `${inputClass} bg-slate-100 dark:bg-slate-800 text-slate-400 cursor-not-allowed`
+                        : inputClass;
+
+                      return (
+                        <div
+                          key={col.id}
+                          className={col.type === "textarea" ? "sm:col-span-2" : "col-span-1"}
+                        >
+                          <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                            {col.label}
+                            {colRequired && <span className="text-rose-500 ml-0.5">*</span>}
+                          </label>
+                          {renderColumnControl(row, col, colDisabled, colRequired, colInputClass)}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-xs text-left">
             <thead className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-semibold border-b border-slate-200 dark:border-slate-700">
@@ -639,52 +837,7 @@ function RepeaterFieldPreview({
 
                     return (
                       <td key={col.id} className="px-2 py-1.5">
-                        {col.type === "select" || col.type === "radio" ? (
-                          <select
-                            value={row.values[col.key] ?? ""}
-                            onChange={(e) => handleCellChange(row.id, col.key, e.target.value)}
-                            required={colRequired}
-                            disabled={colDisabled}
-                            className={colInputClass}
-                          >
-                            <option value="">-- Select --</option>
-                            {(col.options ?? []).map((o) => (
-                              <option key={o.id} value={o.value}>
-                                {o.label}
-                              </option>
-                            ))}
-                          </select>
-                        ) : col.type === "file" ? (
-                          <input
-                            type="file"
-                            disabled={colDisabled}
-                            onChange={(e) => handleCellChange(row.id, col.key, e.target.files?.[0]?.name ?? "")}
-                            required={colRequired}
-                            className={`${colInputClass} cursor-pointer file:mr-2 file:py-0.5 file:px-2 file:rounded file:border-0 file:text-[11px] file:bg-slate-100 dark:file:bg-slate-800`}
-                          />
-                        ) : (
-                          <input
-                            type={
-                              col.type === "number"
-                                ? "number"
-                                : col.type === "date"
-                                ? "date"
-                                : col.type === "time"
-                                ? "time"
-                                : col.type === "email"
-                                ? "email"
-                                : col.type === "phone"
-                                ? "tel"
-                                : "text"
-                            }
-                            value={row.values[col.key] ?? ""}
-                            onChange={(e) => handleCellChange(row.id, col.key, e.target.value)}
-                            placeholder={colDisabled ? "NTC Evaluator only" : col.placeholder || col.label}
-                            required={colRequired}
-                            disabled={colDisabled}
-                            className={colInputClass}
-                          />
-                        )}
+                        {renderColumnControl(row, col, colDisabled, colRequired, colInputClass)}
                       </td>
                     );
                   })}
@@ -710,6 +863,7 @@ function RepeaterFieldPreview({
             </tbody>
           </table>
         </div>
+        )}
 
         {!disabled && (
           <div className="p-2.5 bg-slate-100/60 dark:bg-slate-800/50 border-t border-slate-200 dark:border-slate-700 flex items-center justify-between">
@@ -1239,11 +1393,8 @@ export function FormPreviewModal({ open, onOpenChange, form }: FormPreviewModalP
                   .filter((item) => item.state.visible);
 
                 const hadChildrenOriginally = group.fields.length > 0;
-                const hideEmptyNonEvaluator =
-                  !(selectedVariant === "ALL" && previewRole === "evaluator") &&
-                  hadChildrenOriginally &&
-                  visibleChildren.length === 0;
-                if (hideEmptyNonEvaluator) {
+                const hideEmptyFilteredSection = hadChildrenOriginally && visibleChildren.length === 0;
+                if (hideEmptyFilteredSection) {
                   return null;
                 }
 
@@ -1274,7 +1425,7 @@ export function FormPreviewModal({ open, onOpenChange, form }: FormPreviewModalP
                       <PreviewField
                         key={field.id}
                         field={field}
-                        value={formValues[field.id]}
+                        value={formValues[field.id] ?? field.defaultValue}
                         onChange={(val) => handleFieldValueChange(field.id, val)}
                         effectiveState={state}
                         role={previewRole}

@@ -226,7 +226,7 @@ export function RolesPermissionScreen() {
           {mobileView === 'permissions' && selectedRole !== null && (
             <View style={styles.mobileTabContent}>
               {/* Sticky Right Header with BACK BUTTON replacing Circled Initial */}
-              <View style={[styles.rightHeader, { backgroundColor: panelBg, borderBottomColor: borderColor }]}>
+              <View style={[styles.rightHeader, styles.rightHeaderMobile, { backgroundColor: panelBg, borderBottomColor: borderColor }]}>
                 <View style={styles.rightHeaderLeft}>
                   {/* BACK BUTTON replacing circled initial */}
                   <Pressable
@@ -237,7 +237,7 @@ export function RolesPermissionScreen() {
                     <Lucide name="arrow-left" size={18} color={textColor} />
                   </Pressable>
 
-                  <View>
+                  <View style={{ flex: 1, minWidth: 0 }}>
                     {isEditingRoleName ? (
                       <View style={styles.inlineEditRow}>
                         <TextInput
@@ -316,7 +316,7 @@ export function RolesPermissionScreen() {
               </View>
 
               {/* Body */}
-              <ScrollView style={styles.rightBody} contentContainerStyle={styles.rightBodyContent} showsVerticalScrollIndicator={false}>
+              <ScrollView style={styles.rightBody} contentContainerStyle={[styles.rightBodyContent, styles.rightBodyContentMobile]} showsVerticalScrollIndicator={false}>
                 {isCurrentRoleReadOnly && (
                   <View style={[styles.readOnlyBanner, { backgroundColor: isDark ? 'rgba(245, 158, 11, 0.12)' : '#FEF3C7', borderColor: isDark ? 'rgba(245, 158, 11, 0.3)' : '#FDE68A' }]}>
                     <Lucide name="lock" size={14} color={isDark ? '#FBBF24' : '#B45309'} />
@@ -750,16 +750,23 @@ const styles = StyleSheet.create({
   // Right Header (sticky)
   rightHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: SPACING[8],
     paddingHorizontal: SPACING[20],
     paddingVertical: SPACING[12],
     borderBottomWidth: 1,
+  },
+  rightHeaderMobile: {
+    paddingHorizontal: SPACING[12],
   },
   rightHeaderLeft: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: SPACING[12],
+    flex: 1,
+    minWidth: 0,
   },
   roleAvatar: {
     width: 40,
@@ -774,6 +781,7 @@ const styles = StyleSheet.create({
   },
   roleNameRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: SPACING[6],
   },
@@ -792,7 +800,8 @@ const styles = StyleSheet.create({
     paddingVertical: 3,
     fontSize: 14,
     fontWeight: '700',
-    minWidth: 140,
+    minWidth: 100,
+    flex: 1,
   },
   inlineEditIconBtn: {
     padding: 4,
@@ -801,6 +810,7 @@ const styles = StyleSheet.create({
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontSize: 16,
     fontWeight: '700',
+    flexShrink: 1,
   },
   unsavedDot: {
     width: 8,
@@ -825,6 +835,7 @@ const styles = StyleSheet.create({
   },
   rightHeaderActions: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: SPACING[10],
   },
@@ -873,6 +884,9 @@ const styles = StyleSheet.create({
   rightBodyContent: {
     padding: SPACING[20],
     gap: SPACING[12],
+  },
+  rightBodyContentMobile: {
+    padding: SPACING[12],
   },
   matrixToolbar: {
     flexDirection: 'row',

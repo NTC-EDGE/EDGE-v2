@@ -31,6 +31,11 @@ export interface SubmittedApplicantData {
   applicationType?: string;
   serviceVariantName?: string;
   serviceVariantId?: string;
+  secondaryServiceVariantId?: string | null;
+  secondaryServiceVariantName?: string | null;
+  includeModification?: boolean;
+  includeDuplicate?: boolean;
+  combinationLabel?: string | null;
   birthDate?: string | null;
   civilStatus?: string | null;
   companyName?: string | null;
@@ -101,6 +106,27 @@ export function SubmittedFormStructuredView({
 
   const effectiveServiceId = resolvedServiceId || serviceId || singleApplicant?.serviceId || app.serviceId || app.applicants?.[0]?.serviceId;
   const effectiveVariantId = serviceVariantId || singleApplicant?.serviceVariantId || app.serviceVariantId || app.applicants?.[0]?.serviceVariantId;
+  const effectiveSecondaryVariantId =
+    singleApplicant?.secondaryServiceVariantId ??
+    app.secondaryServiceVariantId ??
+    app.applicants?.[0]?.secondaryServiceVariantId ??
+    null;
+  const effectiveSecondaryVariantName =
+    singleApplicant?.secondaryServiceVariantName ??
+    app.secondaryServiceVariantName ??
+    app.applicants?.[0]?.secondaryServiceVariantName ??
+    null;
+  const effectiveIncludeModification = Boolean(
+    singleApplicant?.includeModification ||
+    app.includeModification ||
+    app.applicants?.[0]?.includeModification ||
+    (typeof effectiveSecondaryVariantId === 'string' && effectiveSecondaryVariantId.trim().length > 0)
+  );
+  const effectiveIncludeDuplicate = Boolean(
+    singleApplicant?.includeDuplicate ||
+    app.includeDuplicate ||
+    app.applicants?.[0]?.includeDuplicate
+  );
   const effectiveVariantName = resolvePreviewVariant({
     variantName: variantLabel,
     serviceVariantName: singleApplicant?.serviceVariantName || app.serviceVariantName,
@@ -158,6 +184,10 @@ export function SubmittedFormStructuredView({
       formFieldValues={formFieldValues}
       selectedVariantName={effectiveVariantName}
       selectedVariantId={effectiveVariantId}
+      secondaryVariantId={effectiveSecondaryVariantId}
+      secondaryVariantName={effectiveSecondaryVariantName}
+      includeModification={effectiveIncludeModification}
+      includeDuplicate={effectiveIncludeDuplicate}
       applicationType={effectiveAppType}
       elements={effectiveElements}
       resolvedFullName={applicantName}

@@ -56,13 +56,20 @@ if (typeof window !== 'undefined') {
           }
         }
 
-        const isNetworkError =
-          !error.response ||
-          error.code === 'ERR_NETWORK' ||
-          error.message?.toLowerCase().includes('network error') ||
-          (error.response?.status !== undefined && [502, 503, 504].includes(error.response.status));
+        const isRequestTimeout =
+          error.code === 'ECONNABORTED' ||
+          (typeof error.message === 'string' && error.message.toLowerCase().includes('timeout'));
+        const isCanceled = axios.isCancel(error) || error.code === 'ERR_CANCELED';
 
-        if (isNetworkError && !axios.isCancel(error)) {
+        const isNetworkError =
+          !isRequestTimeout &&
+          !isCanceled &&
+          (!error.response ||
+            error.code === 'ERR_NETWORK' ||
+            error.message?.toLowerCase().includes('network error') ||
+            (error.response?.status !== undefined && [502, 503, 504].includes(error.response.status)));
+
+        if (isNetworkError) {
           isBackendUnavailable = true;
           const now = Date.now();
           if (now - lastAlertTime > ALERT_COOLDOWN) {
@@ -128,7 +135,7 @@ export function useApi() {
       ...config,
     });
 
-    if (swr.error || isBackendUnavailable) {
+    if (config?.keepPreviousData !== true && (swr.error || isBackendUnavailable)) {
       return {
         ...swr,
         data: undefined,

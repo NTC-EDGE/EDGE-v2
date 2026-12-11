@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using System.Linq;
 using EDGE.Application.Applications.Dtos;
+using EDGE.Application.Reports.Helpers;
 using EDGE.Application.Tenants.DTOs;
 using EDGE.Domain.Enums;
 using QuestPDF.Fluent;
@@ -33,9 +34,7 @@ public partial class StatutoryReportDocument
                     ?? app.Services?.FirstOrDefault()?.ServiceName
                     ?? "Regulatory Licensing Service");
 
-            string appType = !string.IsNullOrWhiteSpace(app.ServiceVariantType)
-                ? app.ServiceVariantType!
-                : (!string.IsNullOrWhiteSpace(app.ServiceVariantName) ? app.ServiceVariantName! : app.Intent);
+            string appType = MisTransactionExpander.FormatFilingTypeDisplayLabel(app);
 
             string category = !string.IsNullOrWhiteSpace(app.ServiceCategory) ? app.ServiceCategory! : "Licensing";
 
@@ -95,6 +94,7 @@ public partial class StatutoryReportDocument
 
         decimal totalAmount = rows.Sum(r => r.Amount);
         int issuedTotal = rows.Count(r => r.IsIssued);
+        int totalTransactions = MisTransactionExpander.CountExpandedTransactions(apps);
 
         container.Column(col =>
         {
@@ -104,8 +104,8 @@ public partial class StatutoryReportDocument
                 {
                     cd.ConstantColumn(20); // #
                     cd.RelativeColumn(1.0f); // Evaluator
-                    cd.RelativeColumn(1.3f); // Service
-                    cd.ConstantColumn(45); // Type
+                    cd.RelativeColumn(1.25f); // Service
+                    cd.ConstantColumn(58); // Type
                     cd.ConstantColumn(55); // Category
                     cd.RelativeColumn(1.3f); // Client/Entity
                     cd.ConstantColumn(48); // App Date
@@ -145,7 +145,7 @@ public partial class StatutoryReportDocument
                         RenderBodyCell(t, r.Index.ToString());
                         RenderBodyCell(t, Truncate(r.Evaluator, 22), alignLeft: true);
                         RenderBodyCell(t, Truncate(r.Service, 28), alignLeft: true);
-                        RenderBodyCell(t, Truncate(r.AppType, 10));
+                        RenderBodyCell(t, Truncate(r.AppType, 22));
                         RenderBodyCell(t, Truncate(r.Category, 12));
                         RenderBodyCell(t, Truncate(r.Client, 28), alignLeft: true, bold: true);
                         RenderBodyCell(t, r.AppDate);
@@ -157,7 +157,10 @@ public partial class StatutoryReportDocument
                     }
                 }
 
-                RenderTotalCell(t, $"TOTAL ({rows.Count} APPLICATIONS • {issuedTotal} ISSUED)", colspan: 9, alignLeft: true);
+                string sumFooter = totalTransactions != rows.Count
+                    ? $"TOTAL ({rows.Count} APPLICATIONS • {totalTransactions} TRANSACTIONS • {issuedTotal} ISSUED)"
+                    : $"TOTAL ({rows.Count} APPLICATIONS • {issuedTotal} ISSUED)";
+                RenderTotalCell(t, sumFooter, colspan: 9, alignLeft: true);
                 RenderTotalCell(t, $"PHP {FormatCurrency(totalAmount)}", alignRight: true);
                 RenderTotalCell(t, string.Empty, colspan: 2);
             });
@@ -180,6 +183,7 @@ public partial class StatutoryReportDocument
     private void ComposeApplicationVolumeReport(IContainer container)
     {
         var apps = _model.Applications;
+        var expandedTx = MisTransactionExpander.ExpandAll(apps);
         var paidTx = _model.PaidTransactions;
 
         var monthBuckets = BuildVolumeMonthBuckets();
@@ -194,15 +198,12 @@ public partial class StatutoryReportDocument
             ("6. Consumer Welfare, Blocking & Administrative Services", _ => true)
         };
 
-        int ClassifyAppStream(ApplicationSummaryDto app)
+        int ClassifyCorpusStream(string corpus)
         {
-            var applicantServices = app.Applicants != null && app.Applicants.Count > 0
-                ? string.Join(" ", app.Applicants.Select(ap => $"{ap.ServiceName ?? ""} {ap.ServiceVariantName ?? ""}"))
-                : string.Empty;
-            string corpus = $"{app.ServiceCategory ?? ""} {app.ServiceName ?? ""} {app.ServiceVariantName ?? ""} {applicantServices}".ToLowerInvariant();
+            string lower = (corpus ?? string.Empty).ToLowerInvariant();
             for (int i = 0; i < streams.Length - 1; i++)
             {
-                if (streams[i].Matcher(corpus)) return i;
+                if (streams[i].Matcher(lower)) return i;
             }
             return streams.Length - 1;
         }
@@ -223,7 +224,7 @@ public partial class StatutoryReportDocument
 
         container.Column(col =>
         {
-            // Table I: Monthly Application Volume Matrix
+            // Table I: Monthly Application Volume Matrix (counts expanded transactions)
             col.Item().Table(t =>
             {
                 t.ColumnsDefinition(cd =>
@@ -231,7 +232,7 @@ public partial class StatutoryReportDocument
                     cd.RelativeColumn(2.1f);
                     foreach (var _ in monthBuckets) cd.ConstantColumn(monthColWidth);
                     cd.ConstantColumn(44); // Total Apps
-                    cd.ConstantColumn(44); // Units
+                    cd.ConstantColumn(44); // Transactions
                     cd.ConstantColumn(44); // Issued
                     cd.ConstantColumn(44); // Share %
                 });
@@ -248,40 +249,40 @@ public partial class StatutoryReportDocument
                         RenderTableHeaderCell(h, label);
                     }
                     RenderTableHeaderCell(h, "APPS");
-                    RenderTableHeaderCell(h, "UNITS");
+                    RenderTableHeaderCell(h, "TXNS");
                     RenderTableHeaderCell(h, "ISSUED");
                     RenderTableHeaderCell(h, "SHARE");
                 });
 
                 int[] colTotals = new int[monthBuckets.Count];
                 int grandTotalApps = 0;
-                int grandTotalUnits = 0;
+                int grandTotalTxns = 0;
                 int grandIssued = 0;
 
                 for (int sIdx = 0; sIdx < streams.Length; sIdx++)
                 {
-                    var streamApps = apps.Where(a => ClassifyAppStream(a) == sIdx).ToList();
+                    var streamExpanded = expandedTx.Where(tx => ClassifyCorpusStream(tx.ServiceCorpus) == sIdx).ToList();
+                    var distinctStreamApps = streamExpanded.Select(tx => tx.SourceApplication.Id).Distinct().Count();
                     RenderBodyCell(t, streams[sIdx].Name, alignLeft: true, bold: true);
 
                     for (int mIdx = 0; mIdx < monthBuckets.Count; mIdx++)
                     {
                         var mb = monthBuckets[mIdx];
-                        int c = streamApps.Count(a => a.CreatedAt.Year == mb.Year && a.CreatedAt.Month == mb.Month);
+                        int c = streamExpanded.Count(tx => tx.SourceApplication.CreatedAt.Year == mb.Year && tx.SourceApplication.CreatedAt.Month == mb.Month);
                         colTotals[mIdx] += c;
                         RenderBodyCell(t, c.ToString("N0"), bold: c > 0);
                     }
 
-                    int rowTotal = streamApps.Count;
-                    int rowUnits = streamApps.Sum(a => a.Applicants != null && a.Applicants.Count > 1 ? a.Applicants.Count : 1);
-                    int rowIssued = streamApps.Count(a => string.Equals(a.Status, "Approved", StringComparison.OrdinalIgnoreCase) || string.Equals(a.Status, "Completed", StringComparison.OrdinalIgnoreCase));
-                    double share = apps.Count > 0 ? rowTotal * 100.0 / apps.Count : 0.0;
+                    int rowTxns = streamExpanded.Count;
+                    int rowIssued = streamExpanded.Count(tx => string.Equals(tx.SourceApplication.Status, "Approved", StringComparison.OrdinalIgnoreCase) || string.Equals(tx.SourceApplication.Status, "Completed", StringComparison.OrdinalIgnoreCase));
+                    double share = expandedTx.Count > 0 ? rowTxns * 100.0 / expandedTx.Count : 0.0;
 
-                    grandTotalApps += rowTotal;
-                    grandTotalUnits += rowUnits;
+                    grandTotalApps += distinctStreamApps;
+                    grandTotalTxns += rowTxns;
                     grandIssued += rowIssued;
 
-                    RenderBodyCell(t, rowTotal.ToString("N0"), bold: true);
-                    RenderBodyCell(t, rowUnits.ToString("N0"));
+                    RenderBodyCell(t, distinctStreamApps.ToString("N0"));
+                    RenderBodyCell(t, rowTxns.ToString("N0"), bold: true);
                     RenderBodyCell(t, rowIssued.ToString("N0"), bold: true);
                     RenderBodyCell(t, $"{share:F1}%");
                 }
@@ -292,19 +293,19 @@ public partial class StatutoryReportDocument
                     RenderTotalCell(t, colTotals[mIdx].ToString("N0"));
                 }
                 RenderTotalCell(t, grandTotalApps.ToString("N0"));
-                RenderTotalCell(t, grandTotalUnits.ToString("N0"));
+                RenderTotalCell(t, grandTotalTxns.ToString("N0"));
                 RenderTotalCell(t, grandIssued.ToString("N0"));
                 RenderTotalCell(t, "100.0%");
             });
 
-            // Table II: Volume of Applications vs. Collections & Bank Deposits Summary
+            // Table II: Volume of Transactions vs. Collections & Bank Deposits Summary
             var depositMetrics = ComputeDepositMetrics(paidTx, 0m);
             col.Item().PaddingTop(6).Table(t =>
             {
                 t.ColumnsDefinition(cd =>
                 {
                     cd.RelativeColumn(2.1f);
-                    cd.ConstantColumn(48); // Apps
+                    cd.ConstantColumn(48); // Txns
                     cd.ConstantColumn(52); // In Process
                     cd.ConstantColumn(48); // Returned
                     cd.ConstantColumn(48); // ORs
@@ -316,9 +317,9 @@ public partial class StatutoryReportDocument
 
                 t.Header(h =>
                 {
-                    RenderSectionTitleRow(h, 9, "II. APPLICATION VOLUME PROCESSING STATUS, REVENUE COLLECTIONS & BANK DEPOSITS BY STREAM");
+                    RenderSectionTitleRow(h, 9, "II. TRANSACTION VOLUME PROCESSING STATUS, REVENUE COLLECTIONS & BANK DEPOSITS BY STREAM");
                     RenderTableHeaderCell(h, "REGULATORY SERVICE STREAM", alignLeft: true);
-                    RenderTableHeaderCell(h, "FILED");
+                    RenderTableHeaderCell(h, "TXNS");
                     RenderTableHeaderCell(h, "IN-PROC");
                     RenderTableHeaderCell(h, "RETURNED");
                     RenderTableHeaderCell(h, "ORs");
@@ -333,12 +334,12 @@ public partial class StatutoryReportDocument
 
                 for (int sIdx = 0; sIdx < streams.Length; sIdx++)
                 {
-                    var streamApps = apps.Where(a => ClassifyAppStream(a) == sIdx).ToList();
+                    var streamExpanded = expandedTx.Where(tx => ClassifyCorpusStream(tx.ServiceCorpus) == sIdx).ToList();
                     var streamTx = paidTx.Where(tx => ClassifyTxStream(tx) == sIdx).ToList();
 
-                    int filed = streamApps.Count;
-                    int issued = streamApps.Count(a => string.Equals(a.Status, "Approved", StringComparison.OrdinalIgnoreCase) || string.Equals(a.Status, "Completed", StringComparison.OrdinalIgnoreCase));
-                    int ret = streamApps.Count(a => string.Equals(a.Status, "Returned", StringComparison.OrdinalIgnoreCase) || string.Equals(a.Status, "Rejected", StringComparison.OrdinalIgnoreCase));
+                    int filed = streamExpanded.Count;
+                    int issued = streamExpanded.Count(tx => string.Equals(tx.SourceApplication.Status, "Approved", StringComparison.OrdinalIgnoreCase) || string.Equals(tx.SourceApplication.Status, "Completed", StringComparison.OrdinalIgnoreCase));
+                    int ret = streamExpanded.Count(tx => string.Equals(tx.SourceApplication.Status, "Returned", StringComparison.OrdinalIgnoreCase) || string.Equals(tx.SourceApplication.Status, "Rejected", StringComparison.OrdinalIgnoreCase));
                     int inProc = Math.Max(0, filed - issued - ret);
                     int ors = streamTx.Count;
 
@@ -373,7 +374,7 @@ public partial class StatutoryReportDocument
                 decimal effectiveTotalDeposited = Math.Max(totDep, depositMetrics.TotalDeposited);
                 decimal effectiveTotalUndeposited = Math.Max(0m, totColl - effectiveTotalDeposited);
                 int overallSla = totFiled > 0
-                    ? (int)Math.Round(apps.Count(a => string.Equals(a.Status, "Approved", StringComparison.OrdinalIgnoreCase) || string.Equals(a.Status, "Completed", StringComparison.OrdinalIgnoreCase)) * 100.0 / totFiled)
+                    ? (int)Math.Round(expandedTx.Count(tx => string.Equals(tx.SourceApplication.Status, "Approved", StringComparison.OrdinalIgnoreCase) || string.Equals(tx.SourceApplication.Status, "Completed", StringComparison.OrdinalIgnoreCase)) * 100.0 / totFiled)
                     : 100;
 
                 RenderTotalCell(t, "GRAND TOTAL VOLUME & COLLECTIONS", alignLeft: true);

@@ -18,6 +18,23 @@ public class UserAuthorizationService : IUserAuthorizationService
 
     private User? _cachedUser;
     private List<string>? _cachedPermissions;
+    private List<Guid>? _cachedInactiveTenantIds;
+
+    private async Task<List<Guid>> GetInactiveOrDeletedTenantIdsAsync(CancellationToken cancellationToken = default)
+    {
+        if (_cachedInactiveTenantIds != null)
+        {
+            return _cachedInactiveTenantIds;
+        }
+
+        _cachedInactiveTenantIds = await _dbContext.Tenants
+            .IgnoreQueryFilters()
+            .Where(t => !t.IsActive || t.IsDeleted)
+            .Select(t => t.Id)
+            .ToListAsync(cancellationToken);
+
+        return _cachedInactiveTenantIds;
+    }
 
     public UserAuthorizationService(
         ICurrentUserService currentUserService,
@@ -81,7 +98,7 @@ public class UserAuthorizationService : IUserAuthorizationService
             return false;
         }
 
-        if (_currentUserService.IsSuperAdminClaim || _currentUserService.IsAdminClaim || AdministrativeIdentityPolicy.IsAdministrativeEmail(_currentUserService.Email))
+        if (_currentUserService.IsSuperAdminClaim || AdministrativeIdentityPolicy.IsSuperAdminEmail(_currentUserService.Email))
         {
             return true;
         }
@@ -102,7 +119,7 @@ public class UserAuthorizationService : IUserAuthorizationService
             return false;
         }
 
-        if (_currentUserService.IsSuperAdminClaim || _currentUserService.IsAdminClaim || AdministrativeIdentityPolicy.IsAdministrativeEmail(_currentUserService.Email))
+        if (_currentUserService.IsSuperAdminClaim || AdministrativeIdentityPolicy.IsSuperAdminEmail(_currentUserService.Email))
         {
             return true;
         }
@@ -123,7 +140,7 @@ public class UserAuthorizationService : IUserAuthorizationService
             return true;
         }
 
-        if (_currentUserService.IsSuperAdminClaim || _currentUserService.IsAdminClaim || AdministrativeIdentityPolicy.IsAdministrativeEmail(_currentUserService.Email))
+        if (_currentUserService.IsSuperAdminClaim || AdministrativeIdentityPolicy.IsSuperAdminEmail(_currentUserService.Email))
         {
             return true;
         }
@@ -139,22 +156,7 @@ public class UserAuthorizationService : IUserAuthorizationService
             return false;
         }
 
-        if (_currentUserService.IsSuperAdminClaim)
-        {
-            return true;
-        }
-
-        if (_currentUserService.IsAdminClaim && AdministrativeIdentityPolicy.IsAdministrativeRole(role))
-        {
-            return true;
-        }
-
-        if (AdministrativeIdentityPolicy.IsSuperAdminEmail(_currentUserService.Email))
-        {
-            return true;
-        }
-
-        if (AdministrativeIdentityPolicy.IsAdministrativeEmail(_currentUserService.Email) && AdministrativeIdentityPolicy.IsAdministrativeRole(role))
+        if (_currentUserService.IsSuperAdminClaim || AdministrativeIdentityPolicy.IsSuperAdminEmail(_currentUserService.Email))
         {
             return true;
         }
@@ -170,42 +172,40 @@ public class UserAuthorizationService : IUserAuthorizationService
             return true;
         }
 
-        if (AdministrativeIdentityPolicy.IsAdministrativeEmail(user.Email) && AdministrativeIdentityPolicy.IsAdministrativeRole(role))
-        {
-            return true;
-        }
+        var isCheckingSuperAdminRole = AdministrativeIdentityPolicy.IsSuperAdminRole(role);
+        var isCheckingAdminRole = !isCheckingSuperAdminRole && AdministrativeIdentityPolicy.IsAdministrativeRole(role);
 
+        var inactiveTenantIds = await GetInactiveOrDeletedTenantIdsAsync(cancellationToken);
         var tenantId = _tenantContextService.TenantId;
         if (!tenantId.HasValue)
         {
             var memberships = await (
                 from tm in _dbContext.TenantMembers
                 join r in _dbContext.Roles on tm.RoleId equals r.Id
-                where tm.UserId == user.Id && !tm.IsDeleted && !r.IsDeleted
+                where tm.UserId == user.Id && !tm.IsDeleted && !tm.IsVacant && !r.IsDeleted && !inactiveTenantIds.Contains(tm.TenantId)
                 select r.Key
             ).ToListAsync(cancellationToken);
 
-            return memberships.Any(k => k.Equals(role, StringComparison.OrdinalIgnoreCase) || (AdministrativeIdentityPolicy.IsAdministrativeRole(role) && AdministrativeIdentityPolicy.IsAdministrativeRole(k)));
+            return memberships.Any(k =>
+                k.Equals(role, StringComparison.OrdinalIgnoreCase) ||
+                (isCheckingAdminRole && AdministrativeIdentityPolicy.IsAdministrativeRole(k)));
         }
 
         var memberRoles = await (
             from tm in _dbContext.TenantMembers
             join r in _dbContext.Roles on tm.RoleId equals r.Id
-            where tm.UserId == user.Id && tm.TenantId == tenantId.Value && !tm.IsDeleted && !r.IsDeleted
+            where tm.UserId == user.Id && tm.TenantId == tenantId.Value && !tm.IsDeleted && !tm.IsVacant && !r.IsDeleted && !inactiveTenantIds.Contains(tm.TenantId)
             select r.Key
         ).ToListAsync(cancellationToken);
 
-        return memberRoles.Any(k => k.Equals(role, StringComparison.OrdinalIgnoreCase) || (AdministrativeIdentityPolicy.IsAdministrativeRole(role) && AdministrativeIdentityPolicy.IsAdministrativeRole(k)));
+        return memberRoles.Any(k =>
+            k.Equals(role, StringComparison.OrdinalIgnoreCase) ||
+            (isCheckingAdminRole && AdministrativeIdentityPolicy.IsAdministrativeRole(k)));
     }
 
     public async Task<bool> IsInternalUserAsync(CancellationToken cancellationToken = default)
     {
-        if (_currentUserService.IsSuperAdminClaim || _currentUserService.IsAdminClaim)
-        {
-            return true;
-        }
-
-        if (AdministrativeIdentityPolicy.IsAdministrativeEmail(_currentUserService.Email))
+        if (_currentUserService.IsSuperAdminClaim || AdministrativeIdentityPolicy.IsSuperAdminEmail(_currentUserService.Email))
         {
             return true;
         }
@@ -216,16 +216,17 @@ public class UserAuthorizationService : IUserAuthorizationService
             return false;
         }
 
-        if (user.IsSuperAdmin || AdministrativeIdentityPolicy.IsAdministrativeEmail(user.Email))
+        if (user.IsSuperAdmin || AdministrativeIdentityPolicy.IsSuperAdminEmail(user.Email))
         {
             return true;
         }
 
-        // An internal user is an active tenant member whose role is NOT external 'client'
+        // An internal user is an active, non-vacant tenant member in an active tenant whose role is NOT external 'client'
+        var inactiveTenantIds = await GetInactiveOrDeletedTenantIdsAsync(cancellationToken);
         return await (
             from tm in _dbContext.TenantMembers
             join r in _dbContext.Roles on tm.RoleId equals r.Id
-            where tm.UserId == user.Id && !tm.IsDeleted && !r.IsDeleted
+            where tm.UserId == user.Id && !tm.IsDeleted && !tm.IsVacant && !r.IsDeleted && !inactiveTenantIds.Contains(tm.TenantId)
             where r.Key.ToLower() != "client"
             select tm.Id
         ).AnyAsync(cancellationToken);
@@ -258,14 +259,22 @@ public class UserAuthorizationService : IUserAuthorizationService
             return true;
         }
 
-        // Internal staff account: check if user holds SubmitApplication permission in any active membership
-        return await (
+        // Internal staff account: check if user holds SubmitApplication permission in an active membership
+        var inactiveTenantIds = await GetInactiveOrDeletedTenantIdsAsync(cancellationToken);
+        var activeTenantId = _tenantContextService.TenantId;
+        var submitQuery =
             from tm in _dbContext.TenantMembers
             join rp in _dbContext.RolePermissions on tm.RoleId equals rp.RoleId
-            where tm.UserId == user.Id && !tm.IsDeleted
+            where tm.UserId == user.Id && !tm.IsDeleted && !tm.IsVacant && !rp.IsDeleted && !inactiveTenantIds.Contains(tm.TenantId)
             where rp.PermissionKey == Permissions.SubmitApplication
-            select rp.Id
-        ).AnyAsync(cancellationToken);
+            select new { tm.TenantId, rp.Id };
+
+        if (activeTenantId.HasValue)
+        {
+            return await submitQuery.AnyAsync(x => x.TenantId == activeTenantId.Value, cancellationToken);
+        }
+
+        return await submitQuery.AnyAsync(cancellationToken);
     }
 
     public async Task<List<string>> GetUserPermissionsAsync(CancellationToken cancellationToken = default)
@@ -282,14 +291,8 @@ public class UserAuthorizationService : IUserAuthorizationService
             return _cachedPermissions;
         }
 
-        // Direct claim/email check for SuperAdmin or Admin
-        if (_currentUserService.IsSuperAdminClaim || _currentUserService.IsAdminClaim)
-        {
-            _cachedPermissions = Permissions.AllKeys.ToList();
-            return _cachedPermissions;
-        }
-
-        if (AdministrativeIdentityPolicy.IsAdministrativeEmail(_currentUserService.Email))
+        // Only true Super Administrators bypass DB RolePermissions and hold global Permissions.AllKeys
+        if (_currentUserService.IsSuperAdminClaim || AdministrativeIdentityPolicy.IsSuperAdminEmail(_currentUserService.Email))
         {
             _cachedPermissions = Permissions.AllKeys.ToList();
             return _cachedPermissions;
@@ -321,8 +324,8 @@ public class UserAuthorizationService : IUserAuthorizationService
             return _cachedPermissions;
         }
 
-        // SuperAdmin or Admin user has ALL permissions across the system
-        if (user.IsSuperAdmin || AdministrativeIdentityPolicy.IsAdministrativeEmail(user.Email))
+        // SuperAdmin user has ALL permissions across the system
+        if (user.IsSuperAdmin || AdministrativeIdentityPolicy.IsSuperAdminEmail(user.Email))
         {
             _cachedPermissions = Permissions.AllKeys.ToList();
             return _cachedPermissions;
@@ -356,42 +359,37 @@ public class UserAuthorizationService : IUserAuthorizationService
                 return _cachedPermissions;
             }
 
-            // Check if user holds an Admin/Administrator role in any active tenant membership
-            var memberRoleKeys = await (
+            // Strictly resolve active memberships & DB RolePermissions for the active tenant scope
+            var inactiveTenantIds = await GetInactiveOrDeletedTenantIdsAsync(cancellationToken);
+            var tenantId = _tenantContextService.TenantId;
+            var activeMembershipsQuery =
                 from tm in _dbContext.TenantMembers
                 join r in _dbContext.Roles on tm.RoleId equals r.Id
-                where tm.UserId == user.Id && !tm.IsDeleted && !r.IsDeleted
-                select r.Key
-            ).ToListAsync(cancellationToken);
+                where tm.UserId == user.Id && !tm.IsDeleted && !tm.IsVacant && !r.IsDeleted && !inactiveTenantIds.Contains(tm.TenantId)
+                select new { tm.TenantId, tm.RoleId, r.Key };
 
-            if (memberRoleKeys.Any(AdministrativeIdentityPolicy.IsAdministrativeRole))
+            if (tenantId.HasValue)
             {
-                _cachedPermissions = Permissions.AllKeys.ToList();
+                activeMembershipsQuery = activeMembershipsQuery.Where(x => x.TenantId == tenantId.Value);
+            }
+
+            var activeMemberships = await activeMembershipsQuery.ToListAsync(cancellationToken);
+            if (activeMemberships.Count == 0)
+            {
+                _cachedPermissions = [];
                 return _cachedPermissions;
             }
 
-            var tenantId = _tenantContextService.TenantId;
-            List<string> dbPermissions = new();
-            if (tenantId.HasValue)
-            {
-                var query = from tm in _dbContext.Set<TenantMember>()
-                            join rp in _dbContext.Set<RolePermission>() on tm.RoleId equals rp.RoleId
-                            where tm.UserId == user.Id && tm.TenantId == tenantId.Value && !tm.IsDeleted
-                            select rp.PermissionKey;
-                dbPermissions = await query.Distinct().ToListAsync(cancellationToken);
-            }
+            var activeRoleIds = activeMemberships.Select(m => m.RoleId).Distinct().ToList();
+            var memberRoleKeys = activeMemberships.Select(m => m.Key).Distinct().ToList();
 
-            if (dbPermissions.Count == 0 && !tenantId.HasValue)
-            {
-                // Fallback: if no active tenant specified in request context, load permissions across all active memberships
-                var query = from tm in _dbContext.Set<TenantMember>()
-                            join rp in _dbContext.Set<RolePermission>() on tm.RoleId equals rp.RoleId
-                            where tm.UserId == user.Id && !tm.IsDeleted
-                            select rp.PermissionKey;
-                dbPermissions = await query.Distinct().ToListAsync(cancellationToken);
-            }
+            var dbPermissions = await _dbContext.Set<RolePermission>()
+                .Where(rp => activeRoleIds.Contains(rp.RoleId) && !rp.IsDeleted)
+                .Select(rp => rp.PermissionKey)
+                .Distinct()
+                .ToListAsync(cancellationToken);
 
-            // Ensure foundational read permissions are always available to active staff members
+            // Ensure foundational read permissions are always available to active staff members within their authorized tenant
             var basePermissions = new[]
             {
                 Permissions.ReadTenants,
@@ -445,7 +443,7 @@ public class UserAuthorizationService : IUserAuthorizationService
                 }
             }
 
-            if (dbPermissions.Contains(Permissions.SubmitApplication) || await CanSubmitApplicationAsync(cancellationToken))
+            if (dbPermissions.Contains(Permissions.SubmitApplication))
             {
                 foreach (var filingPerm in ApplicationFilingPermissions)
                 {

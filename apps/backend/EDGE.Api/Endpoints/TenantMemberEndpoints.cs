@@ -63,7 +63,38 @@ public static class TenantMemberEndpoints
             .WithSummary("Remove user from tenant")
             .WithDescription("Removes a member's assignment from a tenant organization.")
             .Produces(StatusCodes.Status204NoContent)
-            .Produces(StatusCodes.Status404NotFound);
+            .Produces(StatusCodes.Status404NotFound)
+            .Produces(StatusCodes.Status409Conflict);
+
+        members.MapPost("/{memberId:guid}/vacate", VacateMemberPosition)
+            .WithName("VacateMemberPosition")
+            .WithTags("Tenant Members")
+            .WithSummary("Vacate an occupied tenant employee position")
+            .WithDescription("Marks an occupied tenant position (such as Regional Director) as vacant due to promotion, reassignment, transfer, or relief, immediately revoking active permissions for that seat and optionally reassigning the occupant within the tenant.")
+            .Produces<VacatePositionResultDto>(StatusCodes.Status200OK)
+            .Produces<HttpValidationProblemDetails>(StatusCodes.Status400BadRequest)
+            .Produces(StatusCodes.Status404NotFound)
+            .Produces(StatusCodes.Status409Conflict);
+
+        members.MapPost("/{memberId:guid}/fill", FillVacantPosition)
+            .WithName("FillVacantPosition")
+            .WithTags("Tenant Members")
+            .WithSummary("Fill a vacant tenant position")
+            .WithDescription("Assigns a user into an existing vacant position slot, optionally vacating their previous seat in the same tenant if promoting or reassigning internally.")
+            .Produces<FillVacantPositionResultDto>(StatusCodes.Status200OK)
+            .Produces<HttpValidationProblemDetails>(StatusCodes.Status400BadRequest)
+            .Produces(StatusCodes.Status404NotFound)
+            .Produces(StatusCodes.Status409Conflict);
+
+        members.MapPatch("/{memberId:guid}/field-office", ReassignMemberFieldOffice)
+            .WithName("ReassignMemberFieldOffice")
+            .WithTags("Tenant Members")
+            .WithSummary("Reassign tenant employee to another field office")
+            .WithDescription("Moves an active employee from their current field office to another active field office within the same regional tenant.")
+            .Produces<ReassignFieldOfficeResultDto>(StatusCodes.Status200OK)
+            .Produces<HttpValidationProblemDetails>(StatusCodes.Status400BadRequest)
+            .Produces(StatusCodes.Status404NotFound)
+            .Produces(StatusCodes.Status409Conflict);
 
         return group;
     }
@@ -102,11 +133,15 @@ public static class TenantMemberEndpoints
     }
 
     [HasPermission(Permissions.ReadTenants)]
-    public static async Task<IResult> GetTenantMembers(Guid tenantId, IMediator mediator)
+    public static async Task<IResult> GetTenantMembers(
+        Guid tenantId,
+        IMediator mediator,
+        bool includeVacant = false,
+        bool staffOnly = false)
     {
         try
         {
-            var result = await mediator.Send(new GetMembersByTenantQuery(tenantId));
+            var result = await mediator.Send(new GetMembersByTenantQuery(tenantId, includeVacant, staffOnly));
             return Results.Ok(result);
         }
         catch (KeyNotFoundException ex)
@@ -170,6 +205,100 @@ public static class TenantMemberEndpoints
         catch (KeyNotFoundException ex)
         {
             return Results.NotFound(new { message = ex.Message });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Results.Conflict(new { message = ex.Message });
+        }
+    }
+
+    [HasPermission(Permissions.ManageTenantMembers)]
+    public static async Task<IResult> VacateMemberPosition(
+        Guid tenantId,
+        Guid memberId,
+        VacateTenantMemberPositionCommand command,
+        IValidator<VacateTenantMemberPositionCommand> validator,
+        IMediator mediator)
+    {
+        var effectiveCommand = command with { TenantId = tenantId, MemberId = memberId };
+        var validationResult = await validator.ValidateAsync(effectiveCommand);
+        if (!validationResult.IsValid)
+        {
+            return Results.ValidationProblem(validationResult.ToDictionary());
+        }
+
+        try
+        {
+            var result = await mediator.Send(effectiveCommand);
+            return Results.Ok(result);
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return Results.NotFound(new { message = ex.Message });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Results.Conflict(new { message = ex.Message });
+        }
+    }
+
+    [HasPermission(Permissions.ManageTenantMembers)]
+    public static async Task<IResult> FillVacantPosition(
+        Guid tenantId,
+        Guid memberId,
+        FillVacantPositionCommand command,
+        IValidator<FillVacantPositionCommand> validator,
+        IMediator mediator)
+    {
+        var effectiveCommand = command with { TenantId = tenantId, MemberId = memberId };
+        var validationResult = await validator.ValidateAsync(effectiveCommand);
+        if (!validationResult.IsValid)
+        {
+            return Results.ValidationProblem(validationResult.ToDictionary());
+        }
+
+        try
+        {
+            var result = await mediator.Send(effectiveCommand);
+            return Results.Ok(result);
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return Results.NotFound(new { message = ex.Message });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Results.Conflict(new { message = ex.Message });
+        }
+    }
+
+    [HasPermission(Permissions.ManageTenantMembers)]
+    public static async Task<IResult> ReassignMemberFieldOffice(
+        Guid tenantId,
+        Guid memberId,
+        ReassignMemberFieldOfficeCommand command,
+        IValidator<ReassignMemberFieldOfficeCommand> validator,
+        IMediator mediator)
+    {
+        var effectiveCommand = command with { TenantId = tenantId, MemberId = memberId };
+        var validationResult = await validator.ValidateAsync(effectiveCommand);
+        if (!validationResult.IsValid)
+        {
+            return Results.ValidationProblem(validationResult.ToDictionary());
+        }
+
+        try
+        {
+            var result = await mediator.Send(effectiveCommand);
+            return Results.Ok(result);
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return Results.NotFound(new { message = ex.Message });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Results.Conflict(new { message = ex.Message });
         }
     }
 }

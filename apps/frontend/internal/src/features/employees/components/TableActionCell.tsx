@@ -10,6 +10,7 @@ interface TableActionCellProps {
   setActivePopoverId: (id: string | null) => void;
   onView: (emp: Employee) => void;
   onEdit: (emp: Employee) => void;
+  onReassignFieldOffice?: (emp: Employee) => void;
   onChangeEmail?: (emp: Employee) => void;
   onDelete: (emp: Employee) => void;
 }
@@ -20,6 +21,7 @@ export function TableActionCell({
   setActivePopoverId,
   onView,
   onEdit,
+  onReassignFieldOffice,
   onChangeEmail,
   onDelete,
 }: TableActionCellProps) {
@@ -29,12 +31,14 @@ export function TableActionCell({
   const canEdit = isSuperAdmin || isAdmin || hasPermission('tenants.members_manage') || hasPermission('users.update');
   const canDelete = isSuperAdmin || isAdmin || hasPermission('tenants.members_manage') || hasPermission('users.delete');
 
-  const handleAction = (action: 'view' | 'edit' | 'change-email' | 'delete') => {
+  const handleAction = (action: 'view' | 'edit' | 'reassign-office' | 'change-email' | 'delete') => {
     setActivePopoverId(null);
     if (action === 'view') {
       onView(employee);
     } else if (action === 'edit') {
       onEdit(employee);
+    } else if (action === 'reassign-office') {
+      onReassignFieldOffice?.(employee);
     } else if (action === 'change-email') {
       onChangeEmail?.(employee);
     } else if (action === 'delete') {
@@ -67,6 +71,11 @@ export function TableActionCell({
               <Pressable style={styles.popoverItem} onPress={() => handleAction('edit')}>
                 <Lucide name="edit-2" size={14} color={COLORS.brand[700]} style={styles.popoverIcon} />
                 <Text style={styles.popoverItemText}>Edit Employee</Text>
+              </Pressable>
+
+              <Pressable style={styles.popoverItem} onPress={() => handleAction('reassign-office')}>
+                <Lucide name="repeat" size={14} color={COLORS.brand[700]} style={styles.popoverIcon} />
+                <Text style={styles.popoverItemText}>Reassign Office</Text>
               </Pressable>
 
               <Pressable style={styles.popoverItem} onPress={() => handleAction('change-email')}>

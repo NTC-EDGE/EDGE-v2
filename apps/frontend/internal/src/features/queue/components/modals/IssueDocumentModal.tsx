@@ -33,6 +33,7 @@ import {
 } from '@edge/api';
 import { ApplicationData } from '../../../../types/application';
 import { IssuedDocumentPrintModal } from './IssuedDocumentPrintModal';
+import { ClientFeedbackStatusBanner } from '../../features/walkInFeedback/components/ClientFeedbackStatusBanner';
 import { DocumentPrintOptions } from '../../types/documentPrintTypes';
 import {
   findMatchingTemplate,
@@ -100,7 +101,20 @@ export function IssueDocumentModal({
     app.category ||
     'Statutory License / Permit';
 
+  const isCombinedApplication =
+    Boolean(activeApplicant?.includeModification) ||
+    Boolean(activeApplicant?.includeDuplicate) ||
+    Boolean(activeApplicant?.secondaryServiceVariantId) ||
+    Boolean(app.includeModification) ||
+    Boolean(app.includeDuplicate) ||
+    Boolean(app.secondaryServiceVariantId) ||
+    Boolean(activeApplicant?.combinationLabel && activeApplicant.combinationLabel.includes('+')) ||
+    Boolean(app.combinationLabel && app.combinationLabel.includes('+'));
+
   const applicationVariant =
+    (isCombinedApplication
+      ? (activeApplicant?.combinationLabel || app.combinationLabel)
+      : null) ||
     activeApplicant?.serviceVariantName ||
     app.serviceVariantName ||
     app.services?.[0]?.serviceVariantName ||
@@ -629,6 +643,42 @@ export function IssueDocumentModal({
                     {app.applicant}
                   </Text>
                 </Text>
+                {applicationVariant.length > 0 && (
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      alignSelf: 'flex-start',
+                      gap: 5,
+                      marginTop: 6,
+                      paddingHorizontal: 8,
+                      paddingVertical: 3,
+                      borderRadius: 999,
+                      backgroundColor: isCombinedApplication
+                        ? (isDark ? 'rgba(16, 185, 129, 0.2)' : '#ECFDF5')
+                        : (isDark ? colors.neutral[700] : '#F1F5F9'),
+                      borderWidth: 1,
+                      borderColor: isCombinedApplication
+                        ? (isDark ? '#059669' : '#A7F3D0')
+                        : (isDark ? colors.neutral[600] : '#CBD5E1'),
+                    }}
+                  >
+                    <Lucide
+                      name="layers"
+                      size={11}
+                      color={isCombinedApplication ? (isDark ? '#34D399' : '#047857') : (isDark ? colors.neutral[300] : '#475569')}
+                    />
+                    <Text
+                      style={{
+                        fontSize: 11,
+                        fontWeight: '700',
+                        color: isCombinedApplication ? (isDark ? '#34D399' : '#047857') : (isDark ? colors.neutral[200] : '#334155'),
+                      }}
+                    >
+                      {isCombinedApplication ? `Combined: ${applicationVariant}` : applicationVariant}
+                    </Text>
+                  </View>
+                )}
               </View>
             </View>
 
@@ -643,6 +693,18 @@ export function IssueDocumentModal({
               <Lucide name="x" size={18} color={isDark ? colors.neutral[300] : colors.neutral[600]} />
             </TouchableOpacity>
           </View>
+
+          {/* Pre-Release Client Satisfaction Measurement (CSM) Status Banner */}
+          <ClientFeedbackStatusBanner
+            visible={visible}
+            applicationId={app.id}
+            tenantId={resolveEffectiveTenantId(app.tenantId)}
+            referenceNumber={app.referenceNumber}
+            serviceName={applicationType}
+            applicantName={app.applicant}
+            applicantEmail={activeApplicant?.email ?? app.applicantsList?.[0]?.email ?? app.companyDetails?.email}
+            defaultClientType={isBulkApp ? 'Business' : 'Citizen'}
+          />
 
           {/* Alternate Evaluator Disclaimer Banner */}
           {isAlternateIssuer && (
@@ -991,6 +1053,7 @@ export function IssueDocumentModal({
                         <View
                           style={{
                             flexDirection: 'row',
+                            flexWrap: 'wrap',
                             alignItems: 'center',
                             justifyContent: 'space-between',
                             backgroundColor: isDark ? 'rgba(217, 119, 6, 0.15)' : '#FFFBEB',
@@ -1084,8 +1147,8 @@ export function IssueDocumentModal({
                       )}
 
                       {/* Control Numbers: Form Control Number & License/Permit Number */}
-                      <View style={styles.row}>
-                        <View style={[styles.fieldGroup, { flex: 1 }]}>
+                      <View style={[styles.row, !isDesktop && styles.rowStacked]}>
+                        <View style={[styles.fieldGroup, isDesktop && { flex: 1 }]}>
                           <Text
                             style={[
                               styles.label,
@@ -1112,7 +1175,7 @@ export function IssueDocumentModal({
                           />
                         </View>
 
-                        <View style={[styles.fieldGroup, { flex: 1 }]}>
+                        <View style={[styles.fieldGroup, isDesktop && { flex: 1 }]}>
                           <Text
                             style={[
                               styles.label,
@@ -1142,8 +1205,8 @@ export function IssueDocumentModal({
 
                       {/* Station Class & Frequency Band (if applicable) */}
                       {isLicenseCategory && (
-                        <View style={styles.row}>
-                          <View style={[styles.fieldGroup, { flex: 1 }]}>
+                        <View style={[styles.row, !isDesktop && styles.rowStacked]}>
+                          <View style={[styles.fieldGroup, isDesktop && { flex: 1 }]}>
                             <Text
                               style={[
                                 styles.label,
@@ -1168,7 +1231,7 @@ export function IssueDocumentModal({
                             />
                           </View>
 
-                          <View style={[styles.fieldGroup, { flex: 1 }]}>
+                          <View style={[styles.fieldGroup, isDesktop && { flex: 1 }]}>
                             <Text
                               style={[
                                 styles.label,
@@ -1196,8 +1259,8 @@ export function IssueDocumentModal({
                       )}
 
                       {/* Dates: Issue Date & Validity Date with DatePickerInput */}
-                      <View style={styles.row}>
-                        <View style={[styles.fieldGroup, { flex: 1 }]}>
+                      <View style={[styles.row, !isDesktop && styles.rowStacked]}>
+                        <View style={[styles.fieldGroup, isDesktop && { flex: 1 }]}>
                           <DatePickerInput
                             label="Issue Date"
                             required
@@ -1207,7 +1270,7 @@ export function IssueDocumentModal({
                           />
                         </View>
 
-                        <View style={[styles.fieldGroup, { flex: 1 }]}>
+                        <View style={[styles.fieldGroup, isDesktop && { flex: 1 }]}>
                           <DatePickerInput
                             label="Validity Date"
                             value={expiryDate}
@@ -1614,6 +1677,7 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
     gap: SPACING[12],
     flex: 1,
+    minWidth: 0,
   },
   closeButton: {
     width: 32,
@@ -1633,6 +1697,7 @@ const styles = StyleSheet.create({
   },
   headerText: {
     flex: 1,
+    minWidth: 0,
   },
   title: {
     fontFamily: TYPOGRAPHY.fonts.primary,
@@ -1800,6 +1865,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: SPACING[12],
   },
+  rowStacked: {
+    flexDirection: 'column',
+  },
   fieldGroup: {
     gap: SPACING[4],
   },
@@ -1829,11 +1897,14 @@ const styles = StyleSheet.create({
   },
   actions: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: SPACING[10],
     marginTop: SPACING[4],
   },
   cancelBtn: {
     flex: 1,
+    minWidth: 96,
+    paddingHorizontal: SPACING[12],
     paddingVertical: SPACING[10],
     borderRadius: RADIUS.button,
     borderWidth: 1,
@@ -1847,6 +1918,8 @@ const styles = StyleSheet.create({
   },
   confirmBtn: {
     flex: 1.8,
+    minWidth: 130,
+    paddingHorizontal: SPACING[12],
     paddingVertical: SPACING[10],
     borderRadius: RADIUS.button,
     flexDirection: 'row',
@@ -1902,6 +1975,7 @@ const styles = StyleSheet.create({
   },
   previewFormatSwitcher: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 6,
   },

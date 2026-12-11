@@ -154,6 +154,14 @@ export const FIELD_GUID_MAP: Record<string, string> = {
   'existing license no':      'fd000000-0000-0000-0000-000000000202',
   'license expiry date':      'fd000000-0000-0000-0000-000000000203',
   'modification due to':      'fd000000-0000-0000-0000-000000000204',
+  'modificationdueto':        'fd000000-0000-0000-0000-000000000204',
+  'modification reason':      'fd000000-0000-0000-0000-000000000204',
+  'modification reason / particulars': 'fd000000-0000-0000-0000-000000000204',
+  'circumstances':            'fd000000-0000-0000-0000-000000000037',
+  'circumstances of loss':    'fd000000-0000-0000-0000-000000000037',
+  'circumstances of loss or mutilation': 'fd000000-0000-0000-0000-000000000037',
+  'circumstances relating to lost/mutilation of permit/license/certificate': 'fd000000-0000-0000-0000-000000000037',
+  'circumstancesofloss':      'fd000000-0000-0000-0000-000000000037',
   'place of exam / seminar':  'fd000000-0000-0000-0000-000000000205',
   'date of exam / seminar':   'fd000000-0000-0000-0000-000000000206',
   'ratings / exam score details': 'fd000000-0000-0000-0000-000000000207',
@@ -649,15 +657,27 @@ export function synthesizeAllApplicantFieldValues(
 
   // ── 0. Pre-synthesize locked / auto-determined fields ─────────────────────
   // NTC 1-24 Blocking / Unblocking: "Action Requested" is locked by application type / variant
+  const hasSchemaFields = flatFormFields.length > 0;
+  const schemaHasActionRequested =
+    !hasSchemaFields ||
+    flatFormFields.some((f) => {
+      const fid = (f.fieldId || f.id || '').toLowerCase().trim();
+      const lbl = (f.label || '').toLowerCase().trim();
+      return (
+        fid === 'action_requested' ||
+        fid === 'fd000000-0000-0000-0000-000000000307' ||
+        lbl.includes('action requested')
+      );
+    });
+
   const varDesc = (applicant.selectedVariantName || "").toLowerCase();
   const varId = (applicant.selectedVariantId || "").toLowerCase();
   const isReqUnblocking = varDesc.includes("unblock") || varId.includes("402");
   const isReqBlocking = (varDesc.includes("block") || varId.includes("401")) && !isReqUnblocking;
 
-  if (isReqBlocking || isReqUnblocking) {
+  if ((isReqBlocking || isReqUnblocking) && schemaHasActionRequested) {
     const actionRequestedVal = isReqUnblocking ? "UNBLOCK GSM Handset" : "BLOCK GSM Handset";
     addField("fd000000-0000-0000-0000-000000000307", "Action Requested", actionRequestedVal);
-    addField("action_requested", "Action Requested", actionRequestedVal);
   }
 
   // ── 1. Ingest existing dynamic formFieldValues ──────────────────────────────
@@ -669,12 +689,12 @@ export function synthesizeAllApplicantFieldValues(
     });
   }
 
-  // ── 2. Specialized Models ──────────────────────────────────────────────────
-  // 2a. Permit Data (NTC 1-09)
+  // ── 2. Specialized Models (Legacy fallback ONLY when no Form Builder schema is loaded) ──
   const hasDynamicFieldValues = Boolean(
-    applicant.formFieldValues &&
-    applicant.formFieldValues.length > 0 &&
-    applicant.formFieldValues.some((fv) => fv.value && !isSuppressedValue(fv.value))
+    hasSchemaFields ||
+      (applicant.formFieldValues &&
+        applicant.formFieldValues.length > 0 &&
+        applicant.formFieldValues.some((fv) => fv.value && !isSuppressedValue(fv.value)))
   );
   const pData = hasDynamicFieldValues ? null : applicant.permitData;
   if (pData) {
@@ -747,7 +767,7 @@ export function synthesizeAllApplicantFieldValues(
   }
 
   // 2b. Radio Operator Cert Data (NTC 1-02 / 1-03)
-  const rData = applicant.radioCertData;
+  const rData = hasDynamicFieldValues ? null : applicant.radioCertData;
   if (rData) {
     addField(undefined, 'Application Type', rData.appType);
     addField(undefined, 'Number of Years', rData.years);
@@ -766,7 +786,7 @@ export function synthesizeAllApplicantFieldValues(
   }
 
   // 2c. Amateur License Data (NTC_AMA_STATION_LICENSE)
-  const aData = applicant.amateurLicenseData;
+  const aData = hasDynamicFieldValues ? null : applicant.amateurLicenseData;
   if (aData) {
     addField(undefined, 'Application Type', aData.appType);
     addField(undefined, 'Class of Station', aData.classOfStation);
@@ -794,7 +814,7 @@ export function synthesizeAllApplicantFieldValues(
   }
 
   // 2d. Lifetime Amateur License Data
-  const lData = applicant.lifetimeLicenseData;
+  const lData = hasDynamicFieldValues ? null : applicant.lifetimeLicenseData;
   if (lData) {
     addField(undefined, 'Application Type', 'LIFETIME');
     addField(undefined, 'Call Sign', lData.callSign);
@@ -807,7 +827,7 @@ export function synthesizeAllApplicantFieldValues(
   }
 
   // 2e. Device Registration Data (NTC 1-19)
-  const dData = applicant.deviceRegData;
+  const dData = hasDynamicFieldValues ? null : applicant.deviceRegData;
   if (dData) {
     addField(undefined, 'Registration Type', dData.registrationType);
     addField(undefined, 'Invoice Number', dData.invoiceNo);
@@ -828,7 +848,7 @@ export function synthesizeAllApplicantFieldValues(
   }
 
   // 2f. TVRO Registration Data (NTC 1-22)
-  const tData = applicant.tvroRegData;
+  const tData = hasDynamicFieldValues ? null : applicant.tvroRegData;
   if (tData) {
     addField(undefined, 'Classification', tData.classification);
     addField(undefined, 'Service Area', tData.serviceArea);
@@ -848,7 +868,7 @@ export function synthesizeAllApplicantFieldValues(
 
 
   // 2g. VAS Provider Data (NTC 1-20)
-  const vData = applicant.vasData;
+  const vData = hasDynamicFieldValues ? null : applicant.vasData;
   if (vData) {
     addField(undefined, 'Application Type', vData.appType);
     addField(undefined, 'Number of Years', vData.years);
@@ -864,7 +884,7 @@ export function synthesizeAllApplicantFieldValues(
   }
 
   // 2h. Copy of Certificate Data (NTC 1-21)
-  const cData = applicant.copyOfCertData;
+  const cData = hasDynamicFieldValues ? null : applicant.copyOfCertData;
   if (cData) {
     addField(undefined, 'Copy Type', cData.copyType);
     addField(undefined, 'Target Service', cData.targetService);
@@ -874,7 +894,7 @@ export function synthesizeAllApplicantFieldValues(
   }
 
   // 2i. Copy of Permit Data
-  const cpData = applicant.copyOfPermitData;
+  const cpData = hasDynamicFieldValues ? null : applicant.copyOfPermitData;
   if (cpData) {
     addField('copyType', 'Copy Type', cpData.copyType);
     addField('detailsService', 'DetailsService', cpData.detailsService);
@@ -948,30 +968,55 @@ export function synthesizeAllApplicantFieldValues(
   if (compositeAddress) addField(undefined, 'Complete Address', compositeAddress);
 
   const schoolVal = applicant.schoolName || applicant.schoolAttended;
-  if (schoolVal) addField(undefined, 'School / University Attended', schoolVal);
   const courseVal = applicant.courseDegree || applicant.courseTaken;
-  if (courseVal) addField(undefined, 'Course / Degree Program', courseVal);
-  if (applicant.yearGraduated) addField(undefined, 'Year Graduated', applicant.yearGraduated);
-  if (applicant.specialOrderNo) addField(undefined, 'Special Order No', applicant.specialOrderNo);
-  if (applicant.examineeType) addField(undefined, 'Examinee Type', applicant.examineeType);
-  if (applicant.examType) addField(undefined, 'Exam Category', applicant.examType);
-  if (applicant.notes) addField(undefined, 'Special Notes / Remarks', applicant.notes);
-
-  // 3a. Exam / Service Variant & Element selections
   const elemVal = applicant.selectedElementTitle || applicant.selectedOption || applicant.element || applicant.elements;
-  if (elemVal) {
-    addField('fd000000-0000-0000-0000-000000000009', 'Selected Exam Elements', elemVal);
-    addField('fd000000-0000-0000-0000-000000000025', 'Class of Station', elemVal);
-    addField('fd000000-0000-0000-0000-000000000101', 'Station Class', elemVal);
-    addField(undefined, 'Elements', elemVal);
+  const variantVal = applicant.selectedVariantName || applicant.examineeType || applicant.applicantType;
+
+  if (!hasSchemaFields) {
+    if (schoolVal) addField(undefined, 'School / University Attended', schoolVal);
+    if (courseVal) addField(undefined, 'Course / Degree Program', courseVal);
+    if (applicant.yearGraduated) addField(undefined, 'Year Graduated', applicant.yearGraduated);
+    if (applicant.specialOrderNo) addField(undefined, 'Special Order No', applicant.specialOrderNo);
+    if (applicant.examineeType) addField(undefined, 'Examinee Type', applicant.examineeType);
+    if (applicant.examType) addField(undefined, 'Exam Category', applicant.examType);
+    if (applicant.notes) addField(undefined, 'Special Notes / Remarks', applicant.notes);
+
+    // 3a. Exam / Service Variant & Element selections (legacy schema-less fallback only)
+    if (elemVal) {
+      addField('fd000000-0000-0000-0000-000000000009', 'Selected Exam Elements', elemVal);
+      addField('fd000000-0000-0000-0000-000000000025', 'Class of Station', elemVal);
+      addField('fd000000-0000-0000-0000-000000000101', 'Station Class', elemVal);
+      addField(undefined, 'Elements', elemVal);
+    }
+
+    if (variantVal) {
+      addField('fd000000-0000-0000-0000-000000000008', 'Examinee Type', variantVal);
+      addField('fd000000-0000-0000-0000-000000000024', 'Permit / License Type', variantVal);
+      addField('fd000000-0000-0000-0000-000000000014', 'Type of Certificate', variantVal);
+      addField(undefined, 'Service Variant', variantVal);
+    }
   }
 
-  const variantVal = applicant.selectedVariantName || applicant.examineeType || applicant.applicantType;
-  if (variantVal) {
-    addField('fd000000-0000-0000-0000-000000000008', 'Examinee Type', variantVal);
-    addField('fd000000-0000-0000-0000-000000000024', 'Permit / License Type', variantVal);
-    addField('fd000000-0000-0000-0000-000000000014', 'Type of Certificate', variantVal);
-    addField(undefined, 'Service Variant', variantVal);
+  // ── 3b. Synthesize Combination Fallback Particulars (if filled outside schema) ──
+  if (
+    typeof applicant.combinationModificationReason === 'string' &&
+    applicant.combinationModificationReason.trim().length > 0
+  ) {
+    addField(
+      'fd000000-0000-0000-0000-000000000204',
+      'Modification Due To',
+      applicant.combinationModificationReason.trim()
+    );
+  }
+  if (
+    typeof applicant.combinationCircumstancesOfLoss === 'string' &&
+    applicant.combinationCircumstancesOfLoss.trim().length > 0
+  ) {
+    addField(
+      'fd000000-0000-0000-0000-000000000037',
+      'Circumstances of Loss or Mutilation',
+      applicant.combinationCircumstancesOfLoss.trim()
+    );
   }
 
   // ── 4. Align with DB Schema Fields if schema fields exist ───────────────────

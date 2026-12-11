@@ -118,7 +118,7 @@ public static class Permissions
     public const string DeleteSchedules = "schedules.delete";
     public const string PublishSchedules = "schedules.publish";
 
-    // Communication & Collaboration (Chat & Meetings)
+    // Communication & Collaboration (Chat, Meetings & Announcements)
     public const string ReadChat = "chat.read";
     public const string CreateChat = "chat.create";
     public const string ManageChatParticipants = "chat.participants_manage";
@@ -129,7 +129,10 @@ public static class Permissions
     public const string ManageMeetingParticipants = "meetings.participants_manage";
     public const string ManageMeetingHostControls = "meetings.host_controls";
 
-    // System
+    public const string ManageAnnouncements = "announcements.manage";
+
+    // System & Compliance
+    public const string ViewAuditLogs = "audit_logs.read";
     public const string SystemAdmin = "system.admin";
 
     // Strongly-Typed Definitions Array
@@ -168,7 +171,7 @@ public static class Permissions
         new(CreateUsers, "Users Management", "Create Users", PermissionScope.Internal, "Allows creating new staff and system user accounts via Clerk"),
         new(UpdateUsers, "Users Management", "Update Users", PermissionScope.Internal, "Allows updating user profile information"),
         new(DeleteUsers, "Users Management", "Delete Users", PermissionScope.Internal, "Allows deactivating or removing user accounts"),
-        new(ManageUsers, "Users Management", "Manage Users", PermissionScope.SystemAdmin, "Allows full administrative user management"),
+        new(ManageUsers, "Users Management", "Manage Users", PermissionScope.Internal, "Allows full administrative user management within the regional office"),
         new(SupportDiagnostics, "Users Management", "Support Diagnostics", PermissionScope.SystemAdmin, "Allows accessing system diagnostic tools"),
 
         // Roles & Permissions
@@ -182,9 +185,9 @@ public static class Permissions
         // Tenants & Members
         new(ReadTenants, "Tenants Management", "Read Tenants", PermissionScope.Internal, "Allows viewing organization tenants"),
         new(CreateTenants, "Tenants Management", "Create Tenants", PermissionScope.SystemAdmin, "Allows provisioning new tenants"),
-        new(UpdateTenants, "Tenants Management", "Update Tenants", PermissionScope.Internal, "Allows updating tenant settings"),
+        new(UpdateTenants, "Tenants Management", "Update Tenants", PermissionScope.Internal, "Allows updating tenant settings and regional field offices"),
         new(DeleteTenants, "Tenants Management", "Delete Tenants", PermissionScope.SystemAdmin, "Allows removing organization tenants"),
-        new(ManageTenantMembers, "Tenants Management", "Manage Members", PermissionScope.SystemAdmin, "Allows managing tenant membership"),
+        new(ManageTenantMembers, "Tenants Management", "Manage Members", PermissionScope.Internal, "Allows managing regional office employees and tenant membership"),
 
         // Storage
         new(UploadStorage, "Storage", "Upload Attachments", PermissionScope.Internal, "Allows uploading document attachments"),
@@ -237,8 +240,10 @@ public static class Permissions
         new(CreateMeetings, "Communication", "Create Meetings", PermissionScope.Internal, "Allows scheduling and hosting video meetings"),
         new(ManageMeetingParticipants, "Communication", "Manage Meeting Participants", PermissionScope.Internal, "Allows inviting and removing participants in meetings"),
         new(ManageMeetingHostControls, "Communication", "Meeting Host Controls", PermissionScope.Internal, "Allows host controls such as muting, spotlighting, and creating polls in meetings"),
+        new(ManageAnnouncements, "Communication", "Manage Announcements", PermissionScope.Internal, "Allows creating, editing, publishing, and deleting operational announcements"),
 
-        // System
+        // System & Compliance
+        new(ViewAuditLogs, "Compliance & Audit", "View Audit Logs", PermissionScope.Internal, "Allows viewing tenant-scoped workflow and system audit logs"),
         new(SystemAdmin, "System", "System Administrator", PermissionScope.SystemAdmin, "Full system administration access")
     };
 

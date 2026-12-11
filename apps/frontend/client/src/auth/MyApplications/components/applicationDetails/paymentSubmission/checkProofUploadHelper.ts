@@ -69,3 +69,33 @@ export async function uploadCheckProof(
     fileId: storageRes.data.id,
   };
 }
+
+/**
+ * Deletes previously uploaded check/payment proof files from storage when a subsequent
+ * upload or payment submission fails, preventing orphaned files.
+ * Returns any file IDs that could not be deleted (best-effort cleanup).
+ */
+export async function rollbackUploadedCheckProofs(
+  fileIds: string[],
+  tenantId: string
+): Promise<string[]> {
+  const uniqueIds = Array.from(
+    new Set(fileIds.map((id) => id.trim()).filter((id) => id.length > 0))
+  );
+  if (uniqueIds.length === 0) {
+    return [];
+  }
+
+  const results = await Promise.all(
+    uniqueIds.map(async (fileId) => {
+      const [res, err] = await storageService.deleteFile(fileId, tenantId);
+      if (err !== null || res === null || res.succeeded === false) {
+        console.warn(`Rollback delete failed for proof file ${fileId}:`, err ?? res?.message);
+        return fileId;
+      }
+      return null;
+    })
+  );
+
+  return results.filter((id): id is string => id !== null);
+}

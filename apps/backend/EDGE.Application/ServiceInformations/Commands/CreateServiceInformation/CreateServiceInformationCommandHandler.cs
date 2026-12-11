@@ -15,11 +15,17 @@ public class CreateServiceInformationCommandHandler(
 {
     public async Task<ApiResponse<Guid>> Handle(CreateServiceInformationCommand request, CancellationToken cancellationToken)
     {
+        var existing = await repository.GetByServiceIdAsync(request.ServiceId, cancellationToken);
+        if (existing != null)
+        {
+            return ApiResponse<Guid>.Fail("Service information already exists for the selected service. Please edit the existing entry instead.");
+        }
+
         var entity = new ServiceInformation
         {
             ServiceId = request.ServiceId,
-            Information = request.Information,
-            WhoMayAvail = request.WhoMayAvail,
+            Information = request.Information.Trim(),
+            WhoMayAvail = request.WhoMayAvail.Trim(),
         };
 
         await repository.AddAsync(entity, cancellationToken);

@@ -19,18 +19,25 @@ export function GeneralWizardNavigation({
 }: GeneralWizardNavigationProps) {
   const { width } = useWindowDimensions();
   const isMobile = width < 640;
+  const isNarrowMobile = width < 400;
   const getNextButtonLabel = () => {
-    if (step === 5) return "Submit Application";
-    if (step === 4) return "Proceed to Review";
+    if (step === 5) return isNarrowMobile ? "Submit" : "Submit Application";
+    if (step === 4) return isNarrowMobile ? "Review" : "Proceed to Review";
     return "Continue";
   };
 
   return (
     <View style={[styles.fixedBottomBar, isMobile && { paddingHorizontal: 12, paddingVertical: 10 }]}>
-      <View style={[styles.innerContainer, isMobile && { gap: 8 }]}>
+      <View
+        style={[
+          styles.innerContainer,
+          isMobile && { gap: 8 },
+          isNarrowMobile && { flexDirection: "column", alignItems: "stretch", gap: 8 },
+        ]}
+      >
         {/* Step Indicator Pill */}
         <View style={styles.stepInfoContainer}>
-          <View style={[styles.stepBadge, isMobile && { paddingHorizontal: 8, paddingVertical: 6 }]}>
+          <View style={[styles.stepBadge, isMobile && { paddingHorizontal: 8, paddingVertical: isNarrowMobile ? 4 : 6 }]}>
             <Text style={styles.stepBadgeText}>
               {isMobile ? `STEP ${step}/${totalSteps}` : `STEP ${step} OF ${totalSteps}`}
             </Text>
@@ -38,14 +45,14 @@ export function GeneralWizardNavigation({
         </View>
 
         {/* Action Buttons */}
-        <View style={[styles.actionsContainer, isMobile && { flex: 1, gap: 8 }]}>
+        <View style={[styles.actionsContainer, isMobile && { flex: isNarrowMobile ? undefined : 1, width: isNarrowMobile ? "100%" : undefined, gap: 8 }]}>
           <TouchableOpacity
             onPress={onBack}
             activeOpacity={0.7}
             style={[styles.backButton, isMobile && { flex: 1, minWidth: 0, paddingHorizontal: 10 }]}
           >
             <Icon name="arrow-left" size={15} color={COLORS.neutral[700]} />
-            <Text style={styles.backButtonText}>
+            <Text style={styles.backButtonText} numberOfLines={1}>
               {step === 1 ? "Cancel" : "Back"}
             </Text>
           </TouchableOpacity>
@@ -60,7 +67,7 @@ export function GeneralWizardNavigation({
               isMobile && { flex: 1.4, minWidth: 0, paddingHorizontal: 12 },
             ]}
           >
-            <Text style={styles.nextButtonText}>
+            <Text style={styles.nextButtonText} numberOfLines={1}>
               {getNextButtonLabel()}
             </Text>
             <Icon

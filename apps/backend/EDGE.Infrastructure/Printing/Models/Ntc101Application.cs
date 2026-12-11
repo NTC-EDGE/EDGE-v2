@@ -87,6 +87,7 @@ public class AdmissionSlip
     public string TimeOfExam { get; set; } = "";
     /// <summary>Filled in by NTC staff, not the applicant — usually left blank at submission time.</summary>
     public string? AuthorizedOfficer { get; set; }
+    public byte[]? AuthorizedOfficerSignatureBytes { get; set; }
 }
 
 /// <summary>
@@ -106,6 +107,7 @@ public class Ntc101Application
     public DateOnly DateOfExam { get; set; }
 
     public ApplicantPerson ApplicantPerson { get; set; } = new();
+    public byte[]? ApplicantPhotoBytes { get; set; }
     public AssistanceRequest AssistanceRequest { get; set; } = new();
     public AdmissionSlip AdmissionSlip { get; set; } = new();
 

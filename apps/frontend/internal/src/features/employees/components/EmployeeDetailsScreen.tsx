@@ -10,12 +10,14 @@ import {
   Modal,
 } from 'react-native';
 import { COLORS, SPACING, RADIUS, SHADOWS, TYPOGRAPHY, Icon as Lucide } from '@edge/ui';
+import { usePermissions } from '../../shell/context/PermissionContext';
 import { Employee } from '../types/employeeTypes';
 
 interface EmployeeDetailsScreenProps {
   employee: Employee;
   onBack: () => void;
   onEdit: (employee: Employee) => void;
+  onReassignFieldOffice?: (employee: Employee) => void;
   onDelete: (employee: Employee) => void;
 }
 
@@ -23,10 +25,13 @@ export function EmployeeDetailsScreen({
   employee,
   onBack,
   onEdit,
+  onReassignFieldOffice,
   onDelete,
 }: EmployeeDetailsScreenProps) {
   const { width } = useWindowDimensions();
   const isMobile = width < 768;
+  const { hasPermission, isSuperAdmin, isAdmin } = usePermissions();
+  const canEdit = isSuperAdmin || isAdmin || hasPermission('tenants.members_manage') || hasPermission('users.update');
 
   const [isSignaturePreviewOpen, setIsSignaturePreviewOpen] = useState(false);
 
@@ -98,6 +103,16 @@ export function EmployeeDetailsScreen({
 
             {/* Right Action Buttons */}
             <View style={[styles.heroActions, isMobile && styles.heroActionsMobile]}>
+              {canEdit && onReassignFieldOffice !== undefined && (
+                <Pressable
+                  style={[styles.editBtn, { backgroundColor: COLORS.brand[500] }]}
+                  onPress={() => onReassignFieldOffice(employee)}
+                >
+                  <Lucide name="repeat" size={15} color={COLORS.neutral.white} style={{ marginRight: 6 }} />
+                  <Text style={styles.editBtnText}>Reassign Office</Text>
+                </Pressable>
+              )}
+
               <Pressable style={styles.editBtn} onPress={() => onEdit(employee)}>
                 <Lucide name="edit-2" size={15} color={COLORS.neutral.white} style={{ marginRight: 6 }} />
                 <Text style={styles.editBtnText}>Edit Profile</Text>
@@ -219,8 +234,10 @@ export function EmployeeDetailsScreen({
                 </View>
 
                 <View style={styles.infoFieldRow}>
-                  <Text style={styles.fieldLabel}>Station Location:</Text>
-                  <Text style={styles.fieldValue}>{employee.location}</Text>
+                  <Text style={styles.fieldLabel}>Assigned Field Office:</Text>
+                  <Text style={styles.fieldValueAccent}>
+                    {employee.fieldOffice || employee.location || 'Regional Main Office'}
+                  </Text>
                 </View>
               </View>
             </View>

@@ -83,8 +83,10 @@ interface StagedAuditTrailEntry {
   id: string;
   action: string;
   staff: string;
+  performedByUserId?: string;
   role: string;
   remarks?: string;
+  fromStatus?: string;
   status?: string;
   isoDate: string;
 }
@@ -127,8 +129,10 @@ export function buildAuditTrailList(
         id: h.id,
         action: rawAction,
         staff: h.staffName || 'Authorized Officer',
+        performedByUserId: typeof h.performedByUserId === 'string' && h.performedByUserId.trim().length > 0 ? h.performedByUserId.trim() : undefined,
         role: derivedRole,
         remarks: h.remarks || undefined,
+        fromStatus: h.fromStatus || undefined,
         status: h.toStatus || undefined,
         isoDate: h.timestamp || '',
       });
@@ -186,8 +190,10 @@ export function buildAuditTrailList(
     id: e.id,
     action: e.action,
     staff: e.staff,
+    performedByUserId: e.performedByUserId,
     role: e.role,
     remarks: e.remarks,
+    fromStatus: e.fromStatus,
     status: e.status,
     timestamp: formatAuditTimestamp(e.isoDate),
   }));

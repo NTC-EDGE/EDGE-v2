@@ -14,10 +14,14 @@ public record GetOfficialReceiptByIdQuery(Guid Id) : IRequest<ApiResponse<Offici
 public class GetOfficialReceiptByIdQueryHandler : IRequestHandler<GetOfficialReceiptByIdQuery, ApiResponse<OfficialReceiptDto>>
 {
     private readonly IOfficialReceiptRepository _receiptRepository;
+    private readonly ITenantDataVisibilityService? _tenantDataVisibilityService;
 
-    public GetOfficialReceiptByIdQueryHandler(IOfficialReceiptRepository receiptRepository)
+    public GetOfficialReceiptByIdQueryHandler(
+        IOfficialReceiptRepository receiptRepository,
+        ITenantDataVisibilityService? tenantDataVisibilityService = null)
     {
         _receiptRepository = receiptRepository;
+        _tenantDataVisibilityService = tenantDataVisibilityService;
     }
 
     public async Task<ApiResponse<OfficialReceiptDto>> Handle(GetOfficialReceiptByIdQuery request, CancellationToken cancellationToken)
@@ -26,6 +30,13 @@ public class GetOfficialReceiptByIdQueryHandler : IRequestHandler<GetOfficialRec
         if (r == null)
         {
             return ApiResponse<OfficialReceiptDto>.Fail("Official Receipt not found.");
+        }
+
+        if (r.TenantId != Guid.Empty &&
+            _tenantDataVisibilityService != null &&
+            !await _tenantDataVisibilityService.CanCurrentUserViewTenantOperationalDataAsync(r.TenantId, cancellationToken))
+        {
+            return ApiResponse<OfficialReceiptDto>.Fail("403 Forbidden: This regional office has restricted System Admin access to its operational and transaction data.");
         }
 
         var dto = new OfficialReceiptDto(

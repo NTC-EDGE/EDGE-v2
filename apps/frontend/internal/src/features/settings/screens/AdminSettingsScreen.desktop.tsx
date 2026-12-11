@@ -22,6 +22,8 @@ import {
 import {
   useRegions,
   useTenants,
+  useTenantById,
+  updateTenant,
   useTenantConfig,
   updateTenantConfig,
   useAdminFieldOffices,
@@ -156,9 +158,11 @@ export function AdminSettingsScreen(): React.ReactElement {
   // Live API Hooks
   const { user } = useAuthContext();
   const { regions } = useRegions();
-  const { tenants } = useTenants();
-  const activeTenant = (user?.tenantId ? tenants.find((t) => t.id === user.tenantId) : undefined) ?? (tenants.length > 0 ? tenants[0] : null);
-  const effectiveTenantId = user?.tenantId ?? activeTenant?.id;
+  const { tenants, refetch: refetchTenants } = useTenants();
+  const effectiveTenantId = user?.tenantId;
+  const { tenant: fetchedTenant, refetch: refetchTenant } = useTenantById(effectiveTenantId);
+  const activeTenant =
+    fetchedTenant ?? (effectiveTenantId ? (tenants.find((t) => t.id === effectiveTenantId) ?? null) : null);
   const { config: tenantConfig, refetch: refetchTenantConfig } = useTenantConfig(effectiveTenantId);
   const { fieldOffices, refetch } = useAdminFieldOffices(effectiveTenantId);
 
@@ -186,14 +190,33 @@ export function AdminSettingsScreen(): React.ReactElement {
     onConfirm: () => {},
   });
 
-  const branchOffices: BranchOffice[] = fieldOffices.map((fo) => ({
-    id: fo.id,
-    name: fo.name,
-    code: fo.code,
-    type: fo.category === 'Extension' ? 'Field Office' : (fo.code.includes('MAIN') || fo.code.includes('001') ? 'Main Office' : 'Field Office'),
-    address: fo.address,
-    contactNumber: fo.contactPhone || '(088) 123-4567',
-  }));
+  const branchOffices: BranchOffice[] = fieldOffices.map((fo) => {
+    const category: 'Main' | 'Extension' =
+      fo.category === 'Extension' ? 'Extension' : 'Main';
+    return {
+      id: fo.id,
+      tenantId: fo.tenantId,
+      name: fo.name,
+      code: fo.code,
+      category,
+      type: category === 'Extension' ? 'Field Office' : 'Main Office',
+      description: fo.description ?? '',
+      regionId: fo.regionId,
+      regionName: fo.regionName ?? '',
+      provinceId: fo.provinceId ?? null,
+      provinceName: fo.provinceName ?? null,
+      address: fo.address ?? '',
+      contactNumber: fo.contactPhone ?? '',
+      contactEmail: fo.contactEmail ?? '',
+      officerInChargeId: fo.officerInChargeId ?? '',
+      officerInChargeName: fo.officerInChargeName ?? fo.officerName ?? '',
+      officerInChargeEmail: fo.officerInChargeEmail ?? fo.officerEmail ?? '',
+      isActive: fo.isActive,
+      allowSpectrumInspection: fo.allowSpectrumInspection,
+      allowPermitIssuance: fo.allowPermitIssuance,
+      allowComplaintReception: fo.allowComplaintReception,
+    };
+  });
 
   const stats = {
     total: branchOffices.length,
@@ -201,14 +224,21 @@ export function AdminSettingsScreen(): React.ReactElement {
     fieldOffice: branchOffices.filter((b) => b.type === 'Field Office').length,
   };
 
-  const targetRegionId = activeTenant?.regionId ?? user?.region;
+  const targetRegionId = activeTenant?.regionId ?? tenantConfig.regionId ?? user?.region;
   const activeRegion = (targetRegionId ? regions.find((r) => r.id === targetRegionId || r.name === targetRegionId || r.code === targetRegionId) : undefined) ?? (regions.length > 0 ? regions[0] : null);
+  const tenantIsActive = activeTenant ? activeTenant.isActive : (activeRegion?.isActive !== false);
   const regionalConfigs: RegionalConfigCard[] = [
     {
-      id: activeRegion ? activeRegion.id : (activeTenant?.id ?? 'regional-config'),
+      id: activeTenant?.id ?? (activeRegion ? activeRegion.id : 'regional-config'),
+      tenantId: activeTenant?.id ?? effectiveTenantId,
+      tenantCode: activeTenant?.code || tenantConfig.tenantCode || '',
+      description: activeTenant?.description ?? '',
+      isActive: tenantIsActive,
+      regionId: activeRegion?.id ?? activeTenant?.regionId ?? tenantConfig.regionId,
+      regionName: activeRegion?.name ?? '',
       category: activeTenant?.name || activeRegion?.name || 'Regional Office Configuration',
       subtitle: activeTenant?.name || (activeRegion ? `${activeRegion.name} Regional Office` : 'Regional Office Configuration'),
-      name: activeTenant?.name || activeRegion?.name || tenantConfig.tenantName || 'Regional Office',
+      name: activeTenant?.name || tenantConfig.tenantName || activeRegion?.name || 'Regional Office',
       rcCode: tenantConfig.rcCodeSoa || (activeRegion?.code ? `RC-${activeRegion.code}` : ''),
       officeCode: activeTenant?.code ? `${activeTenant.code}-MAIN` : '',
       rcCodeSoa: tenantConfig.rcCodeSoa,
@@ -222,7 +252,7 @@ export function AdminSettingsScreen(): React.ReactElement {
       supportEmail: tenantConfig.supportEmail ?? '',
       supportPhone: tenantConfig.supportPhone ?? '',
       badge: {
-        text: activeRegion?.isActive !== false ? 'Active Region' : 'Inactive',
+        text: tenantIsActive ? 'Active Region' : 'Inactive',
         type: 'active',
       },
       icon: 'shield',
@@ -235,6 +265,11 @@ export function AdminSettingsScreen(): React.ReactElement {
     setSelectedItem({
       id: config.id,
       name: config.name,
+      code: config.tenantCode ?? '',
+      description: config.description ?? '',
+      isActive: config.isActive !== false,
+      regionId: config.regionId,
+      regionName: config.regionName,
       subLabel: config.commissionerName || config.subLabel,
       category: config.category,
       rcCodeSoa: config.rcCodeSoa,
@@ -270,9 +305,22 @@ export function AdminSettingsScreen(): React.ReactElement {
       name: office.name,
       code: office.code,
       branchType: office.type,
-      branchCategory: office.type === 'Field Office' ? 'Extension' : 'Main',
+      branchCategory: office.category,
+      regionId: office.regionId,
+      regionName: office.regionName,
+      provinceId: office.provinceId ?? null,
+      provinceName: office.provinceName ?? null,
       address: office.address,
       contactPhone: office.contactNumber,
+      contactEmail: office.contactEmail ?? '',
+      officerInChargeId: office.officerInChargeId ?? '',
+      officerInChargeName: office.officerInChargeName ?? '',
+      officerInChargeEmail: office.officerInChargeEmail ?? '',
+      description: office.description ?? '',
+      isActive: office.isActive,
+      allowSpectrumInspection: office.allowSpectrumInspection,
+      allowPermitIssuance: office.allowPermitIssuance,
+      allowComplaintReception: office.allowComplaintReception,
     });
     setModalType('add-branch');
   };
@@ -383,8 +431,165 @@ export function AdminSettingsScreen(): React.ReactElement {
               branchOffices={branchOffices}
               stats={stats}
               enableInternalEmailNotifications={tenantConfig.enableInternalEmailNotifications !== false}
+              allowCrossFieldOfficeCashier={tenantConfig.allowCrossFieldOfficeCashier === true}
+              allowCrossFieldOfficeAccountant={tenantConfig.allowCrossFieldOfficeAccountant === true}
+              requireFeedbackBeforeRelease={tenantConfig.requireFeedbackBeforeRelease !== false}
+              onToggleRequireFeedbackBeforeRelease={async (enabled) => {
+                if (effectiveTenantId === undefined || effectiveTenantId.length === 0) {
+                  showToast('Active regional office context is required to update settings.', 'error');
+                  return;
+                }
+                const targetTenantId = effectiveTenantId;
+                const [res, err] = await safeAsync(
+                  updateTenantConfig({
+                    ...tenantConfig,
+                    tenantId: targetTenantId,
+                    requireFeedbackBeforeRelease: enabled,
+                  })
+                );
+                if (err || !res) {
+                  showToast(err || 'Failed to update pre-release CSM feedback setting.', 'error');
+                  return;
+                }
+                showToast(
+                  `Pre-release NTC CSM feedback ${enabled ? 'required before releasing accountable forms' : 'set to optional'}.`,
+                  'success'
+                );
+                void refetchTenantConfig();
+              }}
+              allowSystemAdminDataVisibility={tenantConfig.allowSystemAdminDataVisibility !== false}
+              onToggleAllowSystemAdminDataVisibility={async (enabled) => {
+                if (effectiveTenantId === undefined || effectiveTenantId.length === 0) {
+                  showToast('Active regional office context is required to update settings.', 'error');
+                  return false;
+                }
+                const targetTenantId = effectiveTenantId;
+                const [res, err] = await safeAsync(
+                  updateTenantConfig({
+                    ...tenantConfig,
+                    tenantId: targetTenantId,
+                    allowSystemAdminDataVisibility: enabled,
+                  })
+                );
+                if (err || !res) {
+                  showToast(err || 'Failed to update System Admin data visibility setting.', 'error');
+                  return false;
+                }
+                showToast(
+                  `System Admin data visibility ${enabled ? 'allowed' : 'restricted'} for this regional office.`,
+                  'success'
+                );
+                void refetchTenantConfig();
+                return true;
+              }}
+              endorsementOnlyEvaluationRoles={tenantConfig.endorsementOnlyEvaluationRoles}
+              onUpdateEndorsementOnlyEvaluationRoles={async (roles) => {
+                if (effectiveTenantId === undefined || effectiveTenantId.length === 0) {
+                  showToast('Active regional office context is required to update settings.', 'error');
+                  return false;
+                }
+                const targetTenantId = effectiveTenantId;
+                const [res, err] = await safeAsync(
+                  updateTenantConfig({
+                    ...tenantConfig,
+                    tenantId: targetTenantId,
+                    endorsementOnlyEvaluationRoles: roles,
+                  })
+                );
+                if (err || !res) {
+                  showToast(err || 'Failed to update endorsement-only evaluation roles.', 'error');
+                  return false;
+                }
+                showToast('Endorsement-only evaluation roles updated.', 'success');
+                void refetchTenantConfig();
+                return true;
+              }}
+              allowCombinationApplications={tenantConfig.allowCombinationApplications ?? false}
+              onToggleAllowCombinationApplications={async (enabled) => {
+                if (effectiveTenantId === undefined || effectiveTenantId.length === 0) {
+                  showToast('Active regional office context is required to update settings.', 'error');
+                  return false;
+                }
+                const targetTenantId = effectiveTenantId;
+                const [res, err] = await safeAsync(
+                  updateTenantConfig({
+                    ...tenantConfig,
+                    tenantId: targetTenantId,
+                    allowCombinationApplications: enabled,
+                  })
+                );
+                if (err || !res) {
+                  showToast(err || 'Failed to update combination applications setting.', 'error');
+                  return false;
+                }
+                showToast(
+                  enabled
+                    ? 'Combination applications enabled for this regional office.'
+                    : 'Combination applications disabled — separate application per form is now enforced.',
+                  'success'
+                );
+                void refetchTenantConfig();
+                return true;
+              }}
+              chargeDuplicateFeeOnCombinedRenewal={tenantConfig.chargeDuplicateFeeOnCombinedRenewal ?? true}
+              onToggleChargeDuplicateFeeOnCombinedRenewal={async (enabled) => {
+                if (effectiveTenantId === undefined || effectiveTenantId.length === 0) {
+                  showToast('Active regional office context is required to update settings.', 'error');
+                  return false;
+                }
+                const targetTenantId = effectiveTenantId;
+                const [res, err] = await safeAsync(
+                  updateTenantConfig({
+                    ...tenantConfig,
+                    tenantId: targetTenantId,
+                    chargeDuplicateFeeOnCombinedRenewal: enabled,
+                  })
+                );
+                if (err || !res) {
+                  showToast(err || 'Failed to update combined Renewal + Duplicate fee policy.', 'error');
+                  return false;
+                }
+                showToast(
+                  `Combined Renewal + Duplicate fee ${enabled ? 'enabled (₱120 charged)' : 'waived (Affidavit of Loss only)'}.`,
+                  'success'
+                );
+                void refetchTenantConfig();
+                return true;
+              }}
+              onToggleCrossFieldOfficeAccess={async (role, enabled) => {
+                if (effectiveTenantId === undefined || effectiveTenantId.length === 0) {
+                  showToast('Active regional office context is required to update settings.', 'error');
+                  return;
+                }
+                const targetTenantId = effectiveTenantId;
+                const patch =
+                  role === 'cashier'
+                    ? { allowCrossFieldOfficeCashier: enabled }
+                    : { allowCrossFieldOfficeAccountant: enabled };
+                const [res, err] = await safeAsync(
+                  updateTenantConfig({
+                    ...tenantConfig,
+                    tenantId: targetTenantId,
+                    ...patch,
+                  })
+                );
+                if (err || !res) {
+                  showToast(err || 'Failed to update cross-field office access setting.', 'error');
+                  return;
+                }
+                const roleLabel = role === 'cashier' ? 'Cashiers' : 'Accountants';
+                showToast(
+                  `${roleLabel} cross-field office access ${enabled ? 'enabled for all regional field offices' : 'restricted to assigned field office'}.`,
+                  'success'
+                );
+                void refetchTenantConfig();
+              }}
               onToggleInternalEmailNotifications={async (enabled) => {
-                const targetTenantId = effectiveTenantId || '00000000-0000-0000-0000-000000000001';
+                if (effectiveTenantId === undefined || effectiveTenantId.length === 0) {
+                  showToast('Active regional office context is required to update settings.', 'error');
+                  return;
+                }
+                const targetTenantId = effectiveTenantId;
                 const [res, err] = await safeAsync(
                   updateTenantConfig({
                     ...tenantConfig,
@@ -401,7 +606,11 @@ export function AdminSettingsScreen(): React.ReactElement {
               }}
               reportSignatories={tenantConfig.reportSignatories}
               onSaveReportSignatories={async (signatories) => {
-                const targetTenantId = effectiveTenantId || '00000000-0000-0000-0000-000000000001';
+                if (effectiveTenantId === undefined || effectiveTenantId.length === 0) {
+                  showToast('Active regional office context is required to save report signatories.', 'error');
+                  return;
+                }
+                const targetTenantId = effectiveTenantId;
                 const [res, err] = await safeAsync(
                   updateTenantConfig({
                     ...tenantConfig,
@@ -429,6 +638,7 @@ export function AdminSettingsScreen(): React.ReactElement {
           <AnimatedCard delay={0} padding={0} style={styles.tabContentCard}>
             <RegionalConfigTab
               mode="branches"
+              tenantId={effectiveTenantId}
               configs={regionalConfigs}
               branchOffices={branchOffices}
               stats={stats}
@@ -443,7 +653,10 @@ export function AdminSettingsScreen(): React.ReactElement {
 
         {activeTab === 'services-studio' && (
           <AnimatedCard delay={0} padding={0} style={styles.tabContentCard}>
-            <ServiceTreeConfigTab />
+            <ServiceTreeConfigTab
+              tenantId={effectiveTenantId}
+              tenantName={user?.tenantName ?? activeTenant?.name}
+            />
           </AnimatedCard>
         )}
 
@@ -464,15 +677,45 @@ export function AdminSettingsScreen(): React.ReactElement {
         visible={modalType !== 'none'}
         type={modalType}
         initialData={selectedItem}
+        tenantId={effectiveTenantId}
+        regionId={activeRegion?.id ?? activeTenant?.regionId ?? tenantConfig.regionId}
         onClose={() => setModalType('none')}
         onSave={async (savedData) => {
           if (modalType === 'edit-config') {
-            const targetTenantId = effectiveTenantId || selectedItem?.id || '00000000-0000-0000-0000-000000000000';
+            if (effectiveTenantId === undefined || effectiveTenantId.length === 0) {
+              const errorMsg = 'Active regional office context is required to update regional configuration.';
+              showToast(errorMsg, 'error');
+              throw new Error(errorMsg);
+            }
+            const targetTenantId = effectiveTenantId;
+            const resolvedTenantName = savedData.name.trim() || activeTenant?.name || tenantConfig.tenantName || '';
+            const resolvedTenantCode = savedData.code.trim() || activeTenant?.code || tenantConfig.tenantCode || '';
+            const resolvedRegionId = activeTenant?.regionId || activeRegion?.id || tenantConfig.regionId || '';
+
+            if (resolvedRegionId.length > 0 && resolvedTenantCode.length > 0 && resolvedTenantName.length > 0) {
+              const [tenantRes, tenantErr] = await safeAsync(
+                updateTenant({
+                  id: targetTenantId,
+                  name: resolvedTenantName,
+                  code: resolvedTenantCode,
+                  description: savedData.description ?? null,
+                  isActive: savedData.isActive !== false,
+                  regionId: resolvedRegionId,
+                })
+              );
+              if (tenantErr || !tenantRes) {
+                const errorMsg = tenantErr || 'Failed to update tenant details.';
+                showToast(errorMsg, 'error');
+                throw new Error(errorMsg);
+              }
+            }
+
             const [res, err] = await safeAsync(
               updateTenantConfig({
+                ...tenantConfig,
                 tenantId: targetTenantId,
-                tenantCode: activeTenant?.code || tenantConfig.tenantCode || '',
-                tenantName: activeTenant?.name || savedData.name || tenantConfig.tenantName || '',
+                tenantCode: resolvedTenantCode,
+                tenantName: resolvedTenantName,
                 rcCodeSoa: savedData.rcCodeSoa,
                 rcCodeOp: savedData.rcCodeOp,
                 fundCluster: savedData.fundCluster,
@@ -481,8 +724,8 @@ export function AdminSettingsScreen(): React.ReactElement {
                 allowManualSoaNumber: savedData.allowManualSoaNumber,
                 allowManualOpNumber: savedData.allowManualOpNumber,
                 enableInternalEmailNotifications: tenantConfig.enableInternalEmailNotifications !== false,
-                supportEmail: savedData.contactEmail,
-                supportPhone: savedData.contactPhone,
+                supportEmail: savedData.contactEmail ?? '',
+                supportPhone: savedData.contactPhone ?? '',
                 reportSignatories: tenantConfig.reportSignatories,
               })
             );
@@ -492,11 +735,13 @@ export function AdminSettingsScreen(): React.ReactElement {
               throw new Error(errorMsg);
             }
             showToast('Regional Configuration saved successfully!', 'success');
+            void refetchTenant();
+            void refetchTenants();
             void refetchTenantConfig();
           }
 
           if (modalType === 'add-branch') {
-            const selectedRegionId = activeRegion?.id || (regions.length > 0 ? regions[0].id : '00000000-0000-0000-0000-000000000000');
+            const selectedRegionId = activeRegion?.id || activeTenant?.regionId || (regions.length > 0 ? regions[0].id : '00000000-0000-0000-0000-000000000000');
             if (selectedItem?.id) {
               const [res, err] = await safeAsync(
                 updateFieldOffice(selectedItem.id, {
@@ -506,10 +751,16 @@ export function AdminSettingsScreen(): React.ReactElement {
                   code: savedData.code,
                   category: savedData.branchCategory || (savedData.branchType === 'Field Office' ? 'Extension' : 'Main'),
                   address: savedData.address,
+                  provinceId: savedData.provinceId ?? '',
                   contactPhone: savedData.contactPhone,
                   contactEmail: savedData.contactEmail,
+                  officerInChargeId: savedData.officerInChargeId,
                   description: savedData.description,
                   regionId: selectedRegionId,
+                  isActive: savedData.isActive,
+                  allowSpectrumInspection: savedData.allowSpectrumInspection,
+                  allowPermitIssuance: savedData.allowPermitIssuance,
+                  allowComplaintReception: savedData.allowComplaintReception,
                 })
               );
               if (err || !res) {
@@ -526,10 +777,15 @@ export function AdminSettingsScreen(): React.ReactElement {
                   code: savedData.code,
                   category: savedData.branchCategory || (savedData.branchType === 'Field Office' ? 'Extension' : 'Main'),
                   address: savedData.address,
+                  provinceId: savedData.provinceId && savedData.provinceId.length > 0 ? savedData.provinceId : null,
                   contactPhone: savedData.contactPhone,
                   contactEmail: savedData.contactEmail,
+                  officerInChargeId: savedData.officerInChargeId,
                   description: savedData.description,
                   regionId: selectedRegionId,
+                  allowSpectrumInspection: savedData.allowSpectrumInspection,
+                  allowPermitIssuance: savedData.allowPermitIssuance,
+                  allowComplaintReception: savedData.allowComplaintReception,
                 })
               );
               if (err || !res) {

@@ -358,6 +358,7 @@ export const styles = StyleSheet.create({
   },
   docInfoCol: {
     flex: 1,
+    minWidth: 0,
   },
   docNameText: {
     fontFamily: TYPOGRAPHY.fonts.primary,
@@ -455,6 +456,7 @@ export const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 12,
     flex: 1,
+    minWidth: 0,
   },
   modalTitle: {
     fontFamily: TYPOGRAPHY.fonts.primary,
@@ -586,6 +588,7 @@ export const styles = StyleSheet.create({
   },
   modalFooter: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'flex-end',
     paddingHorizontal: 20,
@@ -625,6 +628,8 @@ export const styles = StyleSheet.create({
 
   // â”€â”€ Redesigned Bulk Application Details Styles â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   appSubtitleCompany: {
+    flex: 1,
+    minWidth: 0,
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontSize: 14,
     color: '#64748B',

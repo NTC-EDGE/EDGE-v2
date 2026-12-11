@@ -13,14 +13,23 @@ import { COLORS, SPACING, RADIUS, SHADOWS, TYPOGRAPHY, Icon as Lucide, SkeletonL
 import { useAdminAuditLogs } from '@edge/api';
 import { useAuthContext } from '../../auth/context/AuthContext';
 
+const AUDIT_TYPE_FILTERS = ['All', 'Workflow', 'Data', 'Security', 'User', 'System'] as const;
+
 export function AuditLogsTab() {
   const { width } = useWindowDimensions();
   const isMobile = width < 768;
   const { user } = useAuthContext();
   const [searchTerm, setSearchTerm] = useState('');
+  const [typeFilter, setTypeFilter] = useState<string>('All');
   const [page, setPage] = useState(1);
 
-  const { logs, totalCount, isLoading, isError, refetch } = useAdminAuditLogs(page, 15, searchTerm, user?.tenantId);
+  const { logs, totalCount, isLoading, isError, refetch } = useAdminAuditLogs(
+    page,
+    15,
+    searchTerm,
+    user?.tenantId,
+    typeFilter
+  );
 
   return (
     <View style={styles.container}>
@@ -39,12 +48,12 @@ export function AuditLogsTab() {
         </Pressable>
       </View>
 
-      {/* Search Input */}
+      {/* Search Input & Type Filter */}
       <View style={styles.searchBar}>
         <Lucide name="search" size={18} color={COLORS.neutral[400]} />
         <TextInput
           style={styles.searchInput}
-          placeholder="Search by action, entity, or user ID..."
+          placeholder="Search by app #, officer, role, Take, Release, Return, Approve..."
           placeholderTextColor={COLORS.neutral[400]}
           value={searchTerm}
           onChangeText={(text) => {
@@ -57,6 +66,39 @@ export function AuditLogsTab() {
             <Lucide name="x" size={16} color={COLORS.neutral[400]} />
           </Pressable>
         )}
+      </View>
+
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+        {AUDIT_TYPE_FILTERS.map((t) => {
+          const active = typeFilter === t;
+          return (
+            <Pressable
+              key={t}
+              onPress={() => {
+                setTypeFilter(t);
+                setPage(1);
+              }}
+              style={{
+                paddingHorizontal: 10,
+                paddingVertical: 5,
+                borderRadius: RADIUS.sm,
+                borderWidth: 1,
+                backgroundColor: active ? COLORS.brand[700] : COLORS.neutral.white,
+                borderColor: active ? COLORS.brand[700] : COLORS.neutral[200],
+              }}
+            >
+              <Text
+                style={{
+                  fontSize: 12,
+                  fontWeight: active ? '700' : '500',
+                  color: active ? COLORS.neutral.white : COLORS.neutral[600],
+                }}
+              >
+                {t}
+              </Text>
+            </Pressable>
+          );
+        })}
       </View>
 
       {/* Loading state */}
@@ -97,18 +139,24 @@ export function AuditLogsTab() {
           ) : (
             logs.map((log) => (
               <View key={log.id} style={styles.tableRow}>
-                <View style={{ flex: 2, gap: 2 }}>
-                  <Text style={styles.actionBadge}>{log.action}</Text>
-                  <Text style={styles.entityName}>{log.entityName} ({log.entityId || 'N/A'})</Text>
+                <View style={{ flex: 2.4, gap: 2 }}>
+                  <Text style={styles.actionBadge}>
+                    {log.type ? `[${log.type}] ` : ''}{log.action}
+                  </Text>
+                  <Text style={styles.entityName} numberOfLines={2}>
+                    {log.event || `${log.entityName} (${log.resource || log.entityId || 'N/A'})`}
+                  </Text>
                 </View>
 
                 <View style={{ flex: 2, gap: 2 }}>
-                  <Text style={styles.userId}>{log.userId || 'System Automatic'}</Text>
+                  <Text style={styles.userId} numberOfLines={2}>
+                    {log.actor || log.userId || 'System Automatic'}
+                  </Text>
                 </View>
 
-                <View style={{ flex: 3 }}>
+                <View style={{ flex: 2.6 }}>
                   <Text style={styles.changesText} numberOfLines={2}>
-                    {log.changes || 'No property diff data recorded'}
+                    {log.resource || log.changes || 'No details recorded'}
                   </Text>
                 </View>
 

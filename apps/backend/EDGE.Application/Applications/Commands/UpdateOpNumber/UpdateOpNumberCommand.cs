@@ -156,6 +156,20 @@ public class UpdateOpNumberCommandHandler : IRequestHandler<UpdateOpNumberComman
                 Timestamp = DateTime.UtcNow
             }, cancellationToken);
 
+            await _repository.AddApplicationHistoryAsync(new ApplicationHistory
+            {
+                Id = Guid.NewGuid(),
+                ApplicationId = app.Id,
+                Action = "OP Number Set",
+                FromStatus = app.Status,
+                ToStatus = app.Status,
+                PerformedByUserId = newValidUserId,
+                StaffName = newStaffName,
+                StaffRole = newStaffRole,
+                Remarks = $"Order of Payment number manually set to '{cleanOpNumber}'.",
+                Timestamp = DateTime.UtcNow
+            }, cancellationToken);
+
             await _unitOfWork.SaveChangesAsync(cancellationToken);
             return ApiResponse<string>.Success(op.OpNumber, "Order of Payment number saved successfully.");
         }

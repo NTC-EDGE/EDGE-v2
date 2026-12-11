@@ -36,6 +36,11 @@ import {
 } from "./spreadsheet";
 import { useServiceForm } from "./hooks/useServiceForm";
 import { FormEvaluationContext } from "../../../shared/components/dynamic-form/dynamicFormUtils";
+import {
+  filterVisibleRequirementsForTenant,
+  filterVisibleVariantsForTenant,
+  parseClientServiceVisibility,
+} from "./helpers/serviceVisibilityHelper";
 
 function isRecord(val: unknown): val is Record<string, unknown> {
   return typeof val === "object" && val !== null && !Array.isArray(val);
@@ -54,6 +59,7 @@ interface GeneralBulkApplicantsPanelProps {
   onApplicantsImported?: (applicants: GeneralApplicantData[], mode?: BulkImportMode) => void;
   onSubmitAll?: () => void;
   service: NTCService;
+  selectedRegionId?: string;
   variantRequirements?: Array<ServiceRequirementItem | string>;
   variants?: ServiceVariantInfo[];
   variantElements?: ServiceVariantElementInfo[];
@@ -71,6 +77,7 @@ export function GeneralBulkApplicantsPanel({
   onApplicantsImported,
   onSubmitAll,
   service,
+  selectedRegionId,
   variantRequirements = [],
   variants = [],
   variantElements = [],
@@ -97,6 +104,12 @@ export function GeneralBulkApplicantsPanel({
   const [fetchedRequirements, setFetchedRequirements] = useState<Array<ServiceRequirementItem | string>>([]);
   const toast = useToast();
   const api = useApi();
+
+  const { data: clientVisibilityRaw } = api.useQuery<unknown>("/api/v2/services/client-visibility");
+  const clientVisibility = useMemo(
+    () => parseClientServiceVisibility(clientVisibilityRaw),
+    [clientVisibilityRaw]
+  );
 
   useEffect(() => {
     let active = true;
@@ -128,15 +141,23 @@ export function GeneralBulkApplicantsPanel({
             description: typeof v.description === "string" ? v.description : undefined,
           }));
         }
-        setFetchedVariants(list);
+        setFetchedVariants(filterVisibleVariantsForTenant(list, selectedRegionId, clientVisibility));
       })
       .catch(() => {});
     return () => {
       active = false;
     };
-  }, [service?.id, variants.length]);
+  }, [service?.id, variants.length, selectedRegionId, clientVisibility]);
 
-  const effectiveVariants = variants.length > 0 ? variants : fetchedVariants;
+  const effectiveVariants = useMemo(
+    () =>
+      filterVisibleVariantsForTenant(
+        variants.length > 0 ? variants : fetchedVariants,
+        selectedRegionId,
+        clientVisibility
+      ),
+    [variants, fetchedVariants, selectedRegionId, clientVisibility]
+  );
 
   const activeApplicant = applicants[currentApplicantIndex] || applicants[0];
   const selectedVariantId =
@@ -165,8 +186,13 @@ export function GeneralBulkApplicantsPanel({
           if (Array.isArray(reqRes.data)) rawItems = reqRes.data;
           else if (Array.isArray(reqRes.items)) rawItems = reqRes.items;
         }
-        if (rawItems.length > 0) {
-          const list: Array<ServiceRequirementItem | string> = rawItems.map((r) => {
+        const visibleRawItems = filterVisibleRequirementsForTenant(
+          rawItems,
+          selectedRegionId,
+          clientVisibility
+        );
+        if (visibleRawItems.length > 0) {
+          const list: Array<ServiceRequirementItem | string> = visibleRawItems.map((r) => {
             if (typeof r === "string") return r;
             const rObj = isRecord(r) ? r : {};
             const idStr =
@@ -174,6 +200,10 @@ export function GeneralBulkApplicantsPanel({
                 ? rObj.id
                 : typeof rObj.requirementId === "string"
                 ? rObj.requirementId
+                : undefined;
+            const svrIdStr =
+              typeof rObj.serviceVariantRequirementId === "string"
+                ? rObj.serviceVariantRequirementId
                 : undefined;
             const nameStr =
               typeof rObj.name === "string"
@@ -187,19 +217,22 @@ export function GeneralBulkApplicantsPanel({
             const isReqBool = typeof rObj.isRequired === "boolean" ? rObj.isRequired : true;
             return {
               id: idStr,
+              serviceVariantRequirementId: svrIdStr,
               name: nameStr,
               description: descStr,
               isRequired: isReqBool,
             };
           });
           setFetchedRequirements(list);
+        } else if (rawItems.length > 0) {
+          setFetchedRequirements([]);
         }
       })
       .catch(() => {});
     return () => {
       active = false;
     };
-  }, [selectedVariantId, service?.id]);
+  }, [selectedVariantId, service?.id, selectedRegionId, clientVisibility]);
 
   const effectiveRequirements =
     fetchedRequirements.length > 0 ? fetchedRequirements : variantRequirements;

@@ -12,7 +12,7 @@ export const styles = StyleSheet.create({
   },
   statBox: {
     flex: 1.5,
-    minWidth: 240,
+    minWidth: 160,
     borderRadius: 8,
     padding: 14,
     borderWidth: 1,
@@ -43,7 +43,7 @@ export const styles = StyleSheet.create({
   },
   bookletStatusCard: {
     flex: 1.5,
-    minWidth: 240,
+    minWidth: 160,
     borderRadius: 8,
     padding: 12,
     borderWidth: 1,
@@ -79,7 +79,7 @@ export const styles = StyleSheet.create({
   },
   issueOrBtn: {
     flex: 1,
-    minWidth: 200,
+    minWidth: 160,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
@@ -111,6 +111,7 @@ export const styles = StyleSheet.create({
   },
   subViewSwitcher: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     padding: 4,
     borderRadius: 8,
     borderWidth: 1,
@@ -118,10 +119,12 @@ export const styles = StyleSheet.create({
   },
   subViewBtn: {
     flex: 1,
+    minWidth: 140,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
+    gap: 6,
+    paddingHorizontal: 10,
     paddingVertical: 8,
     borderRadius: 6,
   },
@@ -150,7 +153,7 @@ export const styles = StyleSheet.create({
   },
   searchContainer: {
     flex: 1,
-    minWidth: 220,
+    minWidth: 180,
     flexDirection: 'row',
     alignItems: 'center',
     borderWidth: 1,
@@ -232,16 +235,20 @@ export const styles = StyleSheet.create({
   },
   cardHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 6,
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderBottomWidth: 1,
   },
   headerLeft: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
+    flexShrink: 1,
   },
   statusBadgePending: {
     flexDirection: 'row',
@@ -251,6 +258,7 @@ export const styles = StyleSheet.create({
     paddingVertical: 2,
     borderRadius: 4,
     borderWidth: 1,
+    flexShrink: 1,
   },
   statusDot: {
     width: 6,
@@ -270,6 +278,7 @@ export const styles = StyleSheet.create({
   },
   headerRightBox: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 6,
   },
@@ -292,6 +301,7 @@ export const styles = StyleSheet.create({
   },
   detailsRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
     gap: 12,
@@ -326,13 +336,15 @@ export const styles = StyleSheet.create({
   },
   metaGrid: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     borderRadius: 6,
     padding: 8,
-    gap: 12,
+    gap: 8,
     marginBottom: 8,
   },
   metaItem: {
     flex: 1,
+    minWidth: 120,
   },
   metaLabel: {
     fontSize: 9,

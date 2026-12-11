@@ -60,8 +60,9 @@ export function CanvasFieldPreview({
     return (
       <textarea
         readOnly
+        value={field.defaultValue ?? ""}
         placeholder={field.placeholder || "Text area response preview..."}
-        className={`${previewInputClass} h-16 resize-none`}
+        className={`${previewInputClass} ${field.defaultValue ? "text-slate-700 dark:text-slate-200 font-medium" : ""} h-16 resize-none`}
       />
     );
   }
@@ -69,8 +70,12 @@ export function CanvasFieldPreview({
   if (field.type === "select") {
     return (
       <div>
-        <select disabled className={previewInputClass}>
-          <option>{field.placeholder || "Select an option..."}</option>
+        <select
+          disabled
+          value={field.defaultValue ?? ""}
+          className={`${previewInputClass} ${field.defaultValue ? "text-slate-700 dark:text-slate-200 font-medium" : ""}`}
+        >
+          <option value="">{field.placeholder || "Select an option..."}</option>
           {(field.options ?? []).map((opt) => (
             <option key={opt.id} value={opt.value}>
               {opt.label}
@@ -146,8 +151,22 @@ export function CanvasFieldPreview({
                 <th className="px-2.5 py-1.5 w-8 text-center text-slate-400">#</th>
                 {cols.map((col, colIdx) => (
                   <th key={`${col.id || col.key}-${colIdx}`} className="px-2.5 py-1.5">
-                    {col.label}
-                    {col.required && <span className="text-red-500 ml-0.5">*</span>}
+                    <div className="flex flex-col gap-0.5">
+                      <span>
+                        {col.label}
+                        {col.required && <span className="text-red-500 ml-0.5">*</span>}
+                      </span>
+                      {col.condition && (
+                        <span className="inline-flex items-center gap-0.5 text-[9px] font-semibold text-indigo-600 dark:text-indigo-400">
+                          <GitBranch className="w-2.5 h-2.5 shrink-0" />
+                          <span>
+                            {col.condition.operator === "equals" && col.condition.value
+                              ? `When "${col.condition.value}"`
+                              : col.condition.columnKey}
+                          </span>
+                        </span>
+                      )}
+                    </div>
                   </th>
                 ))}
                 <th className="px-2 py-1.5 w-10 text-center text-slate-400">Action</th>
@@ -158,8 +177,14 @@ export function CanvasFieldPreview({
                 <td className="px-2.5 py-2 text-center text-slate-400 font-mono">1</td>
                 {cols.map((col, colIdx) => (
                   <td key={`${col.id || col.key}-${colIdx}`} className="px-2.5 py-2">
-                    <div className="h-6 bg-slate-100 dark:bg-slate-800 rounded border border-slate-200 dark:border-slate-700 px-2 flex items-center text-[10px] text-slate-400">
-                      {col.placeholder || col.label}
+                    <div
+                      className={`h-6 bg-slate-100 dark:bg-slate-800 rounded border border-slate-200 dark:border-slate-700 px-2 flex items-center text-[10px] truncate ${
+                        col.defaultValue
+                          ? "text-slate-700 dark:text-slate-200 font-medium"
+                          : "text-slate-400"
+                      }`}
+                    >
+                      {col.defaultValue || col.placeholder || col.label}
                     </div>
                   </td>
                 ))}
@@ -205,8 +230,9 @@ export function CanvasFieldPreview({
     <input
       type={typeMap[field.type] ?? "text"}
       readOnly
+      value={field.defaultValue ?? ""}
       placeholder={field.placeholder || `${getFieldLabel(field.type)} preview...`}
-      className={previewInputClass}
+      className={`${previewInputClass} ${field.defaultValue ? "text-slate-700 dark:text-slate-200 font-medium" : ""}`}
     />
   );
 }

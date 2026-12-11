@@ -12,6 +12,9 @@ export function ClientSoaOpHeader({
   activeTab,
   refNum,
   applicantName,
+  canonicalFormNumber,
+  issuedDocLabel,
+  supportsGridView,
   viewFormat,
   showActionMenu,
   onToggleActionMenu,
@@ -23,26 +26,59 @@ export function ClientSoaOpHeader({
 }: Props) {
   const { width } = useWindowDimensions();
   const isMobile = width < 640;
-  const iconBg = activeTab === 'or'
-    ? { backgroundColor: '#ECFDF5' }
-    : activeTab === 'op'
-    ? { backgroundColor: '#F0FDF4' }
-    : { backgroundColor: '#E0F2FE' };
 
-  const iconName = activeTab === 'or' ? 'check-circle' : activeTab === 'op' ? 'credit-card' : 'file-text';
-  const iconColor = activeTab === 'or' ? '#059669' : activeTab === 'op' ? '#047857' : '#0284C7';
+  const iconBg =
+    activeTab === 'form'
+      ? { backgroundColor: '#EFF6FF' }
+      : activeTab === 'issued'
+        ? { backgroundColor: '#F5F3FF' }
+        : activeTab === 'or'
+          ? { backgroundColor: '#ECFDF5' }
+          : activeTab === 'op'
+            ? { backgroundColor: '#F0FDF4' }
+            : { backgroundColor: '#E0F2FE' };
 
-  const tabTitle = activeTab === 'or'
-    ? 'Official Receipt (OR)'
-    : activeTab === 'op'
-    ? 'Order of Payment (OP)'
-    : 'Statement of Account (SOA)';
+  const iconName =
+    activeTab === 'issued'
+      ? 'award'
+      : activeTab === 'or'
+        ? 'check-circle'
+        : activeTab === 'op'
+          ? 'credit-card'
+          : 'file-text';
 
-  const printBg = activeTab === 'or'
-    ? { backgroundColor: '#10B981' }
-    : activeTab === 'op'
-    ? { backgroundColor: '#059669' }
-    : { backgroundColor: '#0284C7' };
+  const iconColor =
+    activeTab === 'form'
+      ? '#1D4ED8'
+      : activeTab === 'issued'
+        ? '#6D28D9'
+        : activeTab === 'or'
+          ? '#059669'
+          : activeTab === 'op'
+            ? '#047857'
+            : '#0284C7';
+
+  const tabTitle =
+    activeTab === 'form'
+      ? `Application Form (${canonicalFormNumber})`
+      : activeTab === 'issued'
+        ? issuedDocLabel
+        : activeTab === 'or'
+          ? 'Official Receipt (OR)'
+          : activeTab === 'op'
+            ? 'Order of Payment (OP)'
+            : 'Statement of Account (SOA)';
+
+  const printBg =
+    activeTab === 'form'
+      ? { backgroundColor: '#1D4ED8' }
+      : activeTab === 'issued'
+        ? { backgroundColor: '#6D28D9' }
+        : activeTab === 'or'
+          ? { backgroundColor: '#10B981' }
+          : activeTab === 'op'
+            ? { backgroundColor: '#059669' }
+            : { backgroundColor: '#0284C7' };
 
   const handleMenuTriggerPress = (e: GestureResponderEvent) => {
     if ('stopPropagation' in e && typeof e.stopPropagation === 'function') {
@@ -58,7 +94,9 @@ export function ClientSoaOpHeader({
           <Icon name={iconName} size={20} color={iconColor} />
         </View>
         <View style={{ flex: 1, minWidth: 0 }}>
-          <Text style={headerStyles.modalTitle} numberOfLines={1}>Application Reports • {tabTitle}</Text>
+          <Text style={headerStyles.modalTitle} numberOfLines={isMobile ? 2 : 1}>
+            {isMobile ? tabTitle : `Official Documents • ${tabTitle}`}
+          </Text>
           <Text style={headerStyles.modalSubtitle} numberOfLines={1}>
             Ref #{refNum} • {applicantName}
           </Text>
@@ -66,7 +104,7 @@ export function ClientSoaOpHeader({
       </View>
 
       <View style={headerStyles.headerActions}>
-        {Platform.OS === 'web' && !isMobile && (
+        {Platform.OS === 'web' && !isMobile && supportsGridView && (
           <View style={headerStyles.formatSwitcher}>
             <TouchableOpacity
               style={[headerStyles.formatBtn, viewFormat === 'pdf' && headerStyles.formatBtnActive]}

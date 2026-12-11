@@ -22,6 +22,7 @@ using EDGE.Application.Tenants.Queries.GetTenantClientDetails;
 using EDGE.Application.Tenants.Queries.GetTenantTransactions;
 using EDGE.Application.Tenants.Queries.GetPublicTenantDirectory;
 using EDGE.Application.Tenants.Commands.UpdateTenantNumberingMode;
+using EDGE.Application.Tenants.Commands.UpdateTenantServiceVisibility;
 
 namespace EDGE.Api.Endpoints;
 
@@ -173,6 +174,22 @@ public static class TenantEndpoints
             .WithSummary("Configure manual SOA and OP numbering mode for current regional tenant")
             .WithDescription("Allows Regional Administrators to enable or disable manual SOA and OP number entry and editing for the current regional office.")
             .Produces<ApiResponse<RegionalConfigurationDto>>(StatusCodes.Status200OK)
+            .Produces<HttpValidationProblemDetails>(StatusCodes.Status400BadRequest);
+
+        tenants.MapGet("/{id:guid}/service-visibility", GetTenantServiceVisibility)
+            .AllowAnonymous()
+            .WithName("GetTenantServiceVisibility")
+            .WithTags("Tenants")
+            .WithSummary("Get service and prerequisite visibility configuration for a tenant")
+            .WithDescription("Retrieves hidden service, variant, requirement, and guidance note IDs configured for client-side visibility in a regional office.")
+            .Produces<ApiResponse<ServicePrerequisiteVisibilityDto>>(StatusCodes.Status200OK);
+
+        tenants.MapPut("/{id:guid}/service-visibility", UpdateTenantServiceVisibility)
+            .WithName("UpdateTenantServiceVisibility")
+            .WithTags("Tenants")
+            .WithSummary("Update service and prerequisite visibility configuration for a tenant")
+            .WithDescription("Saves which services, variants, requirements, and guidance notes are hidden on the client side for a regional office.")
+            .Produces<ApiResponse<ServicePrerequisiteVisibilityDto>>(StatusCodes.Status200OK)
             .Produces<HttpValidationProblemDetails>(StatusCodes.Status400BadRequest);
 
         return group;
@@ -327,17 +344,33 @@ public static class TenantEndpoints
         }
     }
 
+    private static IResult CreateTenantDataPrivacyRestrictedResult() =>
+        Results.Json(
+            new
+            {
+                code = "TENANT_DATA_PRIVACY_RESTRICTED",
+                message = "This regional office has restricted System Admin access to its transaction and operational data."
+            },
+            statusCode: StatusCodes.Status403Forbidden);
+
     [HasPermission(Permissions.ReadTenants)]
     public static async Task<IResult> GetTenantClients(
         Guid id,
         IMediator mediator,
+        ITenantDataVisibilityService visibilityService,
+        CancellationToken cancellationToken,
         int pageNumber = 1,
         int pageSize = 10,
         string? searchTerm = null,
         string? search = null)
     {
+        if (!await visibilityService.CanCurrentUserViewTenantOperationalDataAsync(id, cancellationToken))
+        {
+            return CreateTenantDataPrivacyRestrictedResult();
+        }
+
         var term = !string.IsNullOrWhiteSpace(searchTerm) ? searchTerm : search;
-        var result = await mediator.Send(new GetTenantClientsQuery(id, term, pageNumber, pageSize));
+        var result = await mediator.Send(new GetTenantClientsQuery(id, term, pageNumber, pageSize), cancellationToken);
         return Results.Ok(result);
     }
 
@@ -345,9 +378,16 @@ public static class TenantEndpoints
     public static async Task<IResult> GetTenantClientDetails(
         Guid id,
         Guid clientId,
-        IMediator mediator)
+        IMediator mediator,
+        ITenantDataVisibilityService visibilityService,
+        CancellationToken cancellationToken)
     {
-        var result = await mediator.Send(new GetTenantClientDetailsQuery(id, clientId));
+        if (!await visibilityService.CanCurrentUserViewTenantOperationalDataAsync(id, cancellationToken))
+        {
+            return CreateTenantDataPrivacyRestrictedResult();
+        }
+
+        var result = await mediator.Send(new GetTenantClientDetailsQuery(id, clientId), cancellationToken);
         if (result == null)
         {
             return Results.NotFound(new { message = $"Client record with ID '{clientId}' not found in this tenant." });
@@ -371,6 +411,7 @@ public static class TenantEndpoints
         RegionalConfigurationDto command,
         IValidator<RegionalConfigurationDto> validator,
         IRegionalConfigurationService configService,
+        ITenantDataVisibilityService visibilityService,
         CancellationToken cancellationToken)
     {
         command.TenantId = id;
@@ -379,6 +420,21 @@ public static class TenantEndpoints
         {
             return Results.ValidationProblem(validationResult.ToDictionary());
         }
+
+        var existingConfig = await configService.GetConfigurationAsync(id, cancellationToken);
+        var resolvedTenantId = existingConfig.TenantId != Guid.Empty ? existingConfig.TenantId : id;
+        if (command.AllowSystemAdminDataVisibility != existingConfig.AllowSystemAdminDataVisibility &&
+            !await visibilityService.CanCurrentUserModifySystemAdminVisibilityAsync(resolvedTenantId, cancellationToken))
+        {
+            return Results.Json(
+                new
+                {
+                    code = "TENANT_DATA_PRIVACY_ADMIN_ONLY",
+                    message = "Only an active Regional Administrator of this regional office can change System Admin data visibility settings."
+                },
+                statusCode: StatusCodes.Status403Forbidden);
+        }
+
         var result = await configService.UpdateConfigurationAsync(command, cancellationToken);
         return Results.Ok(ApiResponse<RegionalConfigurationDto>.Success(result));
     }
@@ -403,6 +459,7 @@ public static class TenantEndpoints
         IValidator<RegionalConfigurationDto> validator,
         IRegionalConfigurationService configService,
         ITenantContextService tenantContext,
+        ITenantDataVisibilityService visibilityService,
         CancellationToken cancellationToken)
     {
         if (command.TenantId == Guid.Empty)
@@ -414,6 +471,21 @@ public static class TenantEndpoints
         {
             return Results.ValidationProblem(validationResult.ToDictionary());
         }
+
+        var existingConfig = await configService.GetConfigurationAsync(command.TenantId, cancellationToken);
+        var resolvedTenantId = existingConfig.TenantId != Guid.Empty ? existingConfig.TenantId : command.TenantId;
+        if (command.AllowSystemAdminDataVisibility != existingConfig.AllowSystemAdminDataVisibility &&
+            !await visibilityService.CanCurrentUserModifySystemAdminVisibilityAsync(resolvedTenantId, cancellationToken))
+        {
+            return Results.Json(
+                new
+                {
+                    code = "TENANT_DATA_PRIVACY_ADMIN_ONLY",
+                    message = "Only an active Regional Administrator of this regional office can change System Admin data visibility settings."
+                },
+                statusCode: StatusCodes.Status403Forbidden);
+        }
+
         var result = await configService.UpdateConfigurationAsync(command, cancellationToken);
         return Results.Ok(ApiResponse<RegionalConfigurationDto>.Success(result));
     }
@@ -472,16 +544,58 @@ public static class TenantEndpoints
         return result.Succeeded ? Results.Ok(result) : Results.BadRequest(result);
     }
 
+    public static async Task<IResult> GetTenantServiceVisibility(
+        Guid id,
+        IRegionalConfigurationService configService,
+        CancellationToken cancellationToken)
+    {
+        var result = await configService.GetServiceVisibilityAsync(id, cancellationToken);
+        return Results.Ok(ApiResponse<ServicePrerequisiteVisibilityDto>.Success(result));
+    }
+
+    [HasPermission(Permissions.UpdateTenants)]
+    public static async Task<IResult> UpdateTenantServiceVisibility(
+        Guid id,
+        [FromBody] UpdateTenantServiceVisibilityRequest request,
+        IValidator<UpdateTenantServiceVisibilityCommand> validator,
+        IMediator mediator,
+        CancellationToken cancellationToken)
+    {
+        var command = new UpdateTenantServiceVisibilityCommand(
+            TenantId: id,
+            HiddenServiceIds: request.HiddenServiceIds ?? new List<Guid>(),
+            HiddenVariantIds: request.HiddenVariantIds ?? new List<Guid>(),
+            HiddenRequirementIds: request.HiddenRequirementIds ?? new List<Guid>(),
+            HiddenNoteIds: request.HiddenNoteIds ?? new List<Guid>());
+
+        var validationResult = await validator.ValidateAsync(command, cancellationToken);
+        if (!validationResult.IsValid)
+        {
+            return Results.ValidationProblem(validationResult.ToDictionary());
+        }
+
+        var result = await mediator.Send(command, cancellationToken);
+        return result.Succeeded ? Results.Ok(result) : Results.BadRequest(result);
+    }
+
+    [HasPermission(Permissions.ReadTenants)]
     public static async Task<IResult> GetTenantTransactions(
         Guid id,
         IMediator mediator,
+        ITenantDataVisibilityService visibilityService,
+        CancellationToken cancellationToken,
         int pageNumber = 1,
         int pageSize = 10,
         string? searchTerm = null,
         string? search = null)
     {
+        if (!await visibilityService.CanCurrentUserViewTenantOperationalDataAsync(id, cancellationToken))
+        {
+            return CreateTenantDataPrivacyRestrictedResult();
+        }
+
         var term = !string.IsNullOrWhiteSpace(searchTerm) ? searchTerm : search;
-        var result = await mediator.Send(new GetTenantTransactionsQuery(id, term, pageNumber, pageSize));
+        var result = await mediator.Send(new GetTenantTransactionsQuery(id, term, pageNumber, pageSize), cancellationToken);
         return Results.Ok(result);
     }
 }
@@ -492,3 +606,9 @@ public record UpdateTenantNumberingModeRequest(
     Guid? TenantId = null,
     string? RcCodeSoa = null,
     string? RcCodeOp = null);
+
+public record UpdateTenantServiceVisibilityRequest(
+    List<Guid>? HiddenServiceIds = null,
+    List<Guid>? HiddenVariantIds = null,
+    List<Guid>? HiddenRequirementIds = null,
+    List<Guid>? HiddenNoteIds = null);

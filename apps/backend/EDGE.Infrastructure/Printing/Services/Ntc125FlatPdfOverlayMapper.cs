@@ -119,6 +119,7 @@ public static class Ntc125FlatPdfOverlayMapper
         if (!string.IsNullOrWhiteSpace(signatory))
         {
             items.Add(new TextFieldOverlay(Ntc125Fields.Declaration.SignatoryName, signatory));
+            OverlaySignatureHelper.AddSignatureAboveField(items, Ntc125Fields.Declaration.SignatoryName, decl.SignatureBytes);
         }
 
         var declDate = decl.DateAccomplished != default ? decl.DateAccomplished.ToString("MM/dd/yyyy") : DateTime.Now.ToString("MM/dd/yyyy");

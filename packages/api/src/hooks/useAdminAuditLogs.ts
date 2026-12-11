@@ -8,16 +8,25 @@ export interface UseAdminAuditLogsReturn {
   totalCount: number;
   isLoading: boolean;
   isError: boolean;
-  refetch: () => Promise<any>;
+  refetch: () => Promise<unknown>;
 }
 
-export function useAdminAuditLogs(pageNumber = 1, pageSize = 20, searchTerm = "", tenantId?: string): UseAdminAuditLogsReturn {
+export function useAdminAuditLogs(
+  pageNumber = 1,
+  pageSize = 20,
+  searchTerm = "",
+  tenantId?: string,
+  typeFilter?: string,
+  actionFilter?: string
+): UseAdminAuditLogsReturn {
   const effectiveTenantId = resolveEffectiveTenantId(tenantId);
   const queryParams = new URLSearchParams();
   queryParams.set('pageNumber', String(pageNumber));
   queryParams.set('pageSize', String(pageSize));
   if (searchTerm) queryParams.set('searchTerm', searchTerm);
   if (effectiveTenantId) queryParams.set('tenantId', effectiveTenantId);
+  if (typeFilter && typeFilter !== 'All') queryParams.set('type', typeFilter);
+  if (actionFilter && actionFilter !== 'All') queryParams.set('action', actionFilter);
 
   const queryUrl = `/api/v2/audit-logs?${queryParams.toString()}`;
 

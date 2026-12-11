@@ -2,12 +2,14 @@
 
 import React, { useState, useMemo, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
-import { Loader2 } from "lucide-react";
+import { Loader2, Users, Ticket } from "lucide-react";
 import {
   GlobalSupportUser,
   UserDiagnosticDetails,
   AccountStatus,
   SupportDiagnosticNote,
+  SupportTicketDto,
+  SupportTicketStatus,
   Region,
 } from "@edge/api";
 import { toast } from "sonner";
@@ -20,6 +22,7 @@ import { MOCK_SUPPORT_USERS, generateMockDiagnostics } from "@/components/suppor
 import { SupportHeaderBanner } from "@/components/support-users/SupportHeaderBanner";
 import { SupportFilterToolbar } from "@/components/support-users/SupportFilterToolbar";
 import { SupportUserTable } from "@/components/support-users/SupportUserTable";
+import { SupportTicketsPanel } from "@/components/support-users/SupportTicketsPanel";
 import { TroubleshootingWorkbenchModal } from "@/components/support-users/TroubleshootingWorkbenchModal";
 import { StatusOverrideModal } from "@/components/support-users/StatusOverrideModal";
 import { isForbiddenError, PageForbiddenState } from "@/components/PageForbiddenState";
@@ -66,6 +69,8 @@ function GlobalUserDirectoryContent() {
   const {
     useGlobalUsers,
     useUserDiagnostics,
+    useSupportTickets,
+    updateSupportTicketStatus,
     unlockAccount,
     resetPassword,
     revokeAllSessions,
@@ -74,6 +79,37 @@ function GlobalUserDirectoryContent() {
     addSupportNote,
     revokeSession,
   } = useSupportService();
+
+  const [pageView, setPageView] = useState<"users" | "tickets">("users");
+  const {
+    data: supportTicketsResponse,
+    isLoading: loadingTickets,
+    mutate: mutateTickets,
+  } = useSupportTickets();
+
+  const allSupportTickets: SupportTicketDto[] = useMemo(() => {
+    if (Array.isArray(supportTicketsResponse)) {
+      return supportTicketsResponse;
+    }
+    if (supportTicketsResponse && Array.isArray(supportTicketsResponse.data)) {
+      return supportTicketsResponse.data;
+    }
+    return [];
+  }, [supportTicketsResponse]);
+
+  const openTicketsCount = useMemo(
+    () => allSupportTickets.filter((t) => t.status === "Open" || t.status === "In Progress").length,
+    [allSupportTickets]
+  );
+
+  const handleUpdateTicketStatus = async (
+    ticketId: string,
+    status: SupportTicketStatus,
+    resolutionNotes: string
+  ) => {
+    await updateSupportTicketStatus(ticketId, { status, resolutionNotes });
+    await mutateTickets();
+  };
 
   const [searchTerm, setSearchTerm] = useState("");
   const [regionFilter, setRegionFilter] = useState<string>(
@@ -397,54 +433,101 @@ function GlobalUserDirectoryContent() {
         syncLoading={syncLoading}
       />
 
-      <SupportFilterToolbar
-        searchTerm={searchTerm}
-        onSearchChange={setSearchTerm}
-        regionFilter={regionFilter}
-        onRegionChange={setRegionFilter}
-        statusFilter={statusFilter}
-        onStatusChange={setStatusFilter}
-        roleFilter={roleFilter}
-        onRoleChange={setRoleFilter}
-        regions={regions}
-      />
+      {/* Directory vs. Support Tickets Triage Switcher */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-2">
+        <button
+          type="button"
+          onClick={() => setPageView("users")}
+          className={`px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition-colors ${
+            pageView === "users"
+              ? "bg-cyan-600 text-white shadow-sm"
+              : "bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800"
+          }`}
+        >
+          <Users className="w-4 h-4" />
+          <span>Global Support Users</span>
+        </button>
 
-      {!!error && isForbiddenError(error) && <PageForbiddenState />}
-      {!!error && !isForbiddenError(error) && (
-        <div className="p-12 text-center bg-slate-900 border border-slate-800 rounded-2xl shadow-xl">
-          <p className="text-red-500 font-medium text-base">Failed to load support users</p>
-          <button
-            onClick={() => mutateUsers()}
-            className="mt-4 px-4 py-2 bg-slate-800 text-slate-300 rounded-xl text-sm hover:bg-slate-700 font-medium"
-          >
-            Retry
-          </button>
-        </div>
-      )}
-      {!error && (
-        <SupportUserTable
-          users={paginatedUsers}
-          loading={loadingUsers && fetchedUsers === undefined}
-          onOpenWorkbench={handleOpenWorkbench}
-          onUnlockAccount={handleUnlockAccount}
-          onResetPassword={handleResetPassword}
-          onRevokeSessions={handleRevokeSessions}
-          onOpenStatusModal={handleOpenStatusModal}
-          pagination={
-            filteredUsers.length > 0
-              ? {
-                  currentPage,
-                  totalItems: filteredUsers.length,
-                  pageSize,
-                  onPageChange: setCurrentPage,
-                  onPageSizeChange: (newSize) => {
-                    setPageSize(newSize);
-                    setCurrentPage(1);
-                  },
-                }
-              : undefined
-          }
+        <button
+          type="button"
+          onClick={() => setPageView("tickets")}
+          className={`px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition-colors ${
+            pageView === "tickets"
+              ? "bg-purple-600 text-white shadow-sm"
+              : "bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800"
+          }`}
+        >
+          <Ticket className="w-4 h-4" />
+          <span>Support Tickets</span>
+          {openTicketsCount > 0 && (
+            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white/20">
+              {openTicketsCount} Active
+            </span>
+          )}
+        </button>
+      </div>
+
+      {pageView === "tickets" ? (
+        <SupportTicketsPanel
+          tickets={allSupportTickets}
+          loading={loadingTickets}
+          onRefresh={() => {
+            void mutateTickets();
+          }}
+          onUpdateTicketStatus={handleUpdateTicketStatus}
         />
+      ) : (
+        <>
+          <SupportFilterToolbar
+            searchTerm={searchTerm}
+            onSearchChange={setSearchTerm}
+            regionFilter={regionFilter}
+            onRegionChange={setRegionFilter}
+            statusFilter={statusFilter}
+            onStatusChange={setStatusFilter}
+            roleFilter={roleFilter}
+            onRoleChange={setRoleFilter}
+            regions={regions}
+          />
+
+          {!!error && isForbiddenError(error) && <PageForbiddenState />}
+          {!!error && !isForbiddenError(error) && (
+            <div className="p-12 text-center bg-slate-900 border border-slate-800 rounded-2xl shadow-xl">
+              <p className="text-red-500 font-medium text-base">Failed to load support users</p>
+              <button
+                onClick={() => mutateUsers()}
+                className="mt-4 px-4 py-2 bg-slate-800 text-slate-300 rounded-xl text-sm hover:bg-slate-700 font-medium"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+          {!error && (
+            <SupportUserTable
+              users={paginatedUsers}
+              loading={loadingUsers && fetchedUsers === undefined}
+              onOpenWorkbench={handleOpenWorkbench}
+              onUnlockAccount={handleUnlockAccount}
+              onResetPassword={handleResetPassword}
+              onRevokeSessions={handleRevokeSessions}
+              onOpenStatusModal={handleOpenStatusModal}
+              pagination={
+                filteredUsers.length > 0
+                  ? {
+                      currentPage,
+                      totalItems: filteredUsers.length,
+                      pageSize,
+                      onPageChange: setCurrentPage,
+                      onPageSizeChange: (newSize) => {
+                        setPageSize(newSize);
+                        setCurrentPage(1);
+                      },
+                    }
+                  : undefined
+              }
+            />
+          )}
+        </>
       )}
 
       <TroubleshootingWorkbenchModal

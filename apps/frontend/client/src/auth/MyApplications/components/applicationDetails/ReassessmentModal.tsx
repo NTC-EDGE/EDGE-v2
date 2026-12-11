@@ -3,6 +3,7 @@ import {
   View,
   Text,
   Modal,
+  ScrollView,
   TouchableOpacity,
   TextInput,
   ActivityIndicator,
@@ -90,36 +91,31 @@ export function ReassessmentModal({
           <View style={styles.divider} />
 
           {/* Body */}
-          <View style={styles.modalBody}>
-            <Text style={styles.inputLabel}>Reason / Remarks for Re-evaluation *</Text>
-            <TextInput
-              placeholder="e.g., Updated unit count, requesting rate clarification, or amended documents uploaded..."
-              placeholderTextColor="#94A3B8"
-              value={remarks}
-              onChangeText={(txt) => {
-                setRemarks(txt);
-                if (error) setError(null);
-              }}
-              multiline
-              numberOfLines={4}
-              style={styles.textArea}
-              editable={!isLoading}
-            />
+          <ScrollView style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false}>
+            <View style={styles.modalBody}>
+              <Text style={styles.inputLabel}>Reason *</Text>
+              <TextInput
+                placeholder="Enter reason for reassessment..."
+                placeholderTextColor="#94A3B8"
+                value={remarks}
+                onChangeText={(txt) => {
+                  setRemarks(txt);
+                  if (error) setError(null);
+                }}
+                multiline
+                numberOfLines={4}
+                style={styles.textArea}
+                editable={!isLoading}
+              />
 
-            {error ? (
-              <View style={styles.errorRow}>
-                <Icon name="alert-circle" size={14} color="#DC2626" />
-                <Text style={styles.errorText}>{error}</Text>
-              </View>
-            ) : null}
-
-            <View style={styles.noticeBox}>
-              <Icon name="info" size={14} color="#7C3AED" />
-              <Text style={styles.noticeText}>
-                The evaluating officer will be notified to review your remarks and update your Statement of Account.
-              </Text>
+              {error ? (
+                <View style={styles.errorRow}>
+                  <Icon name="alert-circle" size={14} color="#DC2626" />
+                  <Text style={styles.errorText}>{error}</Text>
+                </View>
+              ) : null}
             </View>
-          </View>
+          </ScrollView>
 
           <View style={styles.divider} />
 
@@ -175,6 +171,7 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     borderWidth: 1,
     borderColor: '#E2E8F0',
+    maxHeight: '90%',
     overflow: 'hidden',
     ...Platform.select({
       web: {
@@ -198,6 +195,7 @@ const styles = StyleSheet.create({
   },
   headerTexts: {
     flex: 1,
+    minWidth: 0,
   },
   modalTitle: {
     fontFamily: TYPOGRAPHY.fonts.primary,
@@ -271,6 +269,7 @@ const styles = StyleSheet.create({
   },
   modalFooter: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'flex-end',
     alignItems: 'center',
     padding: 16,

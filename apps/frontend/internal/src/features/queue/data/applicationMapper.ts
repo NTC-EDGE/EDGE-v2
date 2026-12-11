@@ -16,11 +16,16 @@ import {
   isCashierRole,
   isEvaluatorOrSupervisorRole,
   deriveQueueTab,
+  WorkflowCapabilities,
   parseEndorsementState,
   resolveEvaluatingOfficer,
+  resolveEvaluatingOfficerId,
   resolveAccountingOfficer,
+  resolveAccountingOfficerId,
   resolveCashierOfficer,
+  resolveCashierOfficerId,
   resolveIssuingOfficer,
+  resolveIssuingOfficerId,
   resolveAssignedTo,
   hasExplicitAccountantClaim,
   hasExplicitCashierClaim,
@@ -42,6 +47,7 @@ export {
   hasExplicitAccountantClaim,
   hasExplicitCashierClaim,
 };
+export type { WorkflowCapabilities };
 
 const GENERIC_NAMES = new Set([
   'applicant details',
@@ -203,7 +209,8 @@ function parseAddressSegments(rawAddress?: string | null): {
 
 export function mapApplicationDtoToUI(
   dto: ApplicationDto | ApplicationSummaryDto,
-  role?: string
+  role?: string,
+  capabilities?: WorkflowCapabilities
 ): ApplicationData {
   const rawFilingUser = dto.filingUser;
 
@@ -640,6 +647,15 @@ export function mapApplicationDtoToUI(
       serviceId: appItem.serviceId,
       serviceVariantId: appItem.serviceVariantId,
       serviceVariantName: resolvedItemVariantName,
+      secondaryServiceVariantId: appItem.secondaryServiceVariantId ?? null,
+      secondaryServiceVariantName: appItem.secondaryServiceVariantName ?? null,
+      includeModification: Boolean(appItem.includeModification),
+      includeDuplicate: Boolean(appItem.includeDuplicate),
+      combinationLabel: appItem.combinationLabel ?? null,
+      artaProcessingTier:
+        'artaProcessingTier' in appItem && typeof appItem.artaProcessingTier === 'string'
+          ? appItem.artaProcessingTier
+          : null,
       element: resolvedElement,
       elements: resolvedElement,
       applicationType: resolvedItemAppType,
@@ -777,6 +793,9 @@ export function mapApplicationDtoToUI(
     if (!rawItems || rawItems.length === 0) return [];
     const seen = new Set<string>();
     return rawItems.filter((item) => {
+      const colIdx = typeof item.particularColumnIndex === 'number' && item.particularColumnIndex > 0
+        ? item.particularColumnIndex
+        : 1;
       const code = (item.itemCode || '').trim().toUpperCase();
       const part = (item.particular || '').trim().toLowerCase();
       let canonical = code;
@@ -793,25 +812,32 @@ export function mapApplicationDtoToUI(
       else if (code === 'DST' || code === 'DOC_STAMP_TAX' || part.includes('documentary stamp tax')) canonical = 'DST';
       else if (code === 'MOD' || code === 'MOD_FEE' || part === 'modification fee') canonical = 'MOD';
 
-      const key = !part.startsWith('others') && canonical.length > 0 && !canonical.includes('-')
+      const baseKey = !part.startsWith('others') && canonical.length > 0 && !canonical.includes('-')
         ? canonical
         : `${canonical}::${part}`;
+      const key = `col:${colIdx}::${baseKey}`;
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
     });
   };
 
+  const mapRawLineItemToSoaItem = (item: NonNullable<(typeof sortedSoas)[number]['lineItems']>[number]) => ({
+    particular: item.particular,
+    validityYears: typeof item.validityYears === 'number' && item.validityYears > 0 ? item.validityYears : 0,
+    percentage: typeof item.percentage === 'number' && item.percentage > 0 ? item.percentage : 0,
+    noOfUnits: item.noOfUnits || 1,
+    fees: item.feeRate,
+    amount: item.amount,
+    code: item.itemCode,
+    particularColumnIndex: typeof item.particularColumnIndex === 'number' && item.particularColumnIndex > 0 ? item.particularColumnIndex : 1,
+    particularGroupHeader: typeof item.particularGroupHeader === 'string' && item.particularGroupHeader.trim().length > 0 ? item.particularGroupHeader.trim() : undefined,
+    periodOfCoverageStart: typeof item.periodOfCoverageStart === 'string' ? item.periodOfCoverageStart : undefined,
+    periodOfCoverageEnd: typeof item.periodOfCoverageEnd === 'string' ? item.periodOfCoverageEnd : undefined,
+  });
+
   const soasList: SoaRecordSummary[] = Array.from(deduplicatedSoasMap.values()).map((s) => {
-    const dedupedItems = deduplicateSoaLineItems(s.lineItems).map((item) => ({
-      particular: item.particular,
-      validityYears: typeof item.validityYears === 'number' && item.validityYears > 0 ? item.validityYears : 0,
-      percentage: 0,
-      noOfUnits: item.noOfUnits || 1,
-      fees: item.feeRate,
-      amount: item.amount,
-      code: item.itemCode,
-    }));
+    const dedupedItems = deduplicateSoaLineItems(s.lineItems).map(mapRawLineItemToSoaItem);
     const computedTotal = dedupedItems.length > 0
       ? dedupedItems.reduce((sum, li) => sum + (li.amount || 0), 0)
       : s.totalAmount;
@@ -853,6 +879,15 @@ export function mapApplicationDtoToUI(
 
   const evaluatingOfficer = isEvalReleased ? undefined : rawEvaluatingOfficer;
 
+  const rawEvaluatingOfficerId =
+    ('evaluatingOfficerId' in dto &&
+     typeof dto.evaluatingOfficerId === 'string' &&
+     dto.evaluatingOfficerId.trim().length > 0)
+      ? dto.evaluatingOfficerId.trim()
+      : resolveEvaluatingOfficerId(dto, reversedHistories, endorsementState);
+
+  const evaluatingOfficerId = isEvalReleased ? undefined : rawEvaluatingOfficerId;
+
   const rawAccountingOfficer =
     ('accountingOfficer' in dto && typeof dto.accountingOfficer === 'string' && dto.accountingOfficer.trim().length > 0)
       ? dto.accountingOfficer.trim()
@@ -868,6 +903,13 @@ export function mapApplicationDtoToUI(
           ? undefined
           : rawAccountingOfficer);
 
+  const rawAccountingOfficerId =
+    ('accountingOfficerId' in dto && typeof dto.accountingOfficerId === 'string' && dto.accountingOfficerId.trim().length > 0)
+      ? dto.accountingOfficerId.trim()
+      : resolveAccountingOfficerId(reversedHistories);
+
+  const accountingOfficerId = accountingOfficer !== undefined ? rawAccountingOfficerId : undefined;
+
   const rawCashierOfficer =
     ('cashierOfficer' in dto && typeof dto.cashierOfficer === 'string' && dto.cashierOfficer.trim().length > 0)
       ? dto.cashierOfficer.trim()
@@ -878,10 +920,22 @@ export function mapApplicationDtoToUI(
       ? undefined
       : rawCashierOfficer;
 
+  const rawCashierOfficerId =
+    ('cashierOfficerId' in dto && typeof dto.cashierOfficerId === 'string' && dto.cashierOfficerId.trim().length > 0)
+      ? dto.cashierOfficerId.trim()
+      : resolveCashierOfficerId(reversedHistories);
+
+  const cashierOfficerId = cashierOfficer !== undefined ? rawCashierOfficerId : undefined;
+
   const issuingOfficer =
     ('issuingOfficer' in dto && typeof dto.issuingOfficer === 'string' && dto.issuingOfficer.trim().length > 0)
       ? dto.issuingOfficer.trim()
       : resolveIssuingOfficer(reversedHistories);
+
+  const issuingOfficerId =
+    ('issuingOfficerId' in dto && typeof dto.issuingOfficerId === 'string' && dto.issuingOfficerId.trim().length > 0)
+      ? dto.issuingOfficerId.trim()
+      : resolveIssuingOfficerId(reversedHistories);
 
   const assignedTo = resolveAssignedTo(
     feStatus,
@@ -1000,8 +1054,13 @@ export function mapApplicationDtoToUI(
     category: resolvedCategory,
     status: feStatus,
     queueTab:
-      (hasUnpaidOpInDto && dto.queueTab === 'issuance' ? undefined : parseBackendQueueTab(dto.queueTab)) ??
+      (capabilities !== undefined
+        ? undefined
+        : hasUnpaidOpInDto && dto.queueTab === 'issuance'
+          ? undefined
+          : parseBackendQueueTab(dto.queueTab)) ??
       deriveQueueTab(feStatus, role, {
+      capabilities,
       hasSoa: Boolean(activeSoa || (dto.statementsOfAccount && dto.statementsOfAccount.length > 0)),
       hasOp: Boolean(dto.ordersOfPayment && dto.ordersOfPayment.length > 0),
       hasAccountantHistory: histories.some((h) => {
@@ -1035,6 +1094,12 @@ export function mapApplicationDtoToUI(
     serviceCategory: resolvedCategory,
     serviceVariantName: dto.serviceVariantName ?? dto.services?.[0]?.serviceVariantName ?? applicantsList[0]?.serviceVariantName ?? '',
     serviceVariantType: dto.serviceVariantType ?? dto.services?.[0]?.applicationType ?? applicantsList[0]?.applicationType ?? undefined,
+    secondaryServiceVariantId: dto.secondaryServiceVariantId ?? dto.services?.[0]?.secondaryServiceVariantId ?? applicantsList[0]?.secondaryServiceVariantId ?? null,
+    secondaryServiceVariantName: dto.secondaryServiceVariantName ?? dto.services?.[0]?.secondaryServiceVariantName ?? applicantsList[0]?.secondaryServiceVariantName ?? null,
+    includeModification: Boolean(dto.includeModification || dto.services?.[0]?.includeModification || applicantsList[0]?.includeModification),
+    includeDuplicate: Boolean(dto.includeDuplicate || dto.services?.[0]?.includeDuplicate || applicantsList[0]?.includeDuplicate),
+    combinationLabel: dto.combinationLabel ?? dto.services?.[0]?.combinationLabel ?? applicantsList[0]?.combinationLabel ?? null,
+    artaProcessingTier: dto.artaProcessingTier ?? dto.services?.[0]?.artaProcessingTier ?? applicantsList[0]?.artaProcessingTier ?? null,
     element: dto.element ?? dto.elements ?? applicantsList[0]?.element ?? applicantsList[0]?.elements ?? dto.services?.[0]?.element ?? undefined,
     elements: dto.elements ?? dto.element ?? applicantsList[0]?.elements ?? applicantsList[0]?.element ?? dto.services?.[0]?.elements ?? undefined,
     office: dto.office ?? '',
@@ -1081,10 +1146,14 @@ export function mapApplicationDtoToUI(
     lastModifiedAt: dto.lastModifiedAt,
     dateLabel: formatDateLabel(dto.updatedAt || dto.lastModifiedAt || dto.createdAt),
     assignedTo,
-    evaluatingOfficer: evaluatingOfficer || dto.evaluatingOfficer,
+    evaluatingOfficer: isEvalReleased ? undefined : (evaluatingOfficer || dto.evaluatingOfficer),
+    evaluatingOfficerId,
     accountingOfficer,
+    accountingOfficerId,
     cashierOfficer,
+    cashierOfficerId,
     issuingOfficer: issuingOfficer || dto.issuingOfficer,
+    issuingOfficerId,
     soaId: activeSoa?.id,
     statementOfAccountId: activeSoa?.id,
     soaNumber: activeSoa?.soaNumber ?? ('soaNumber' in dto && typeof dto.soaNumber === 'string' ? dto.soaNumber : undefined),
@@ -1156,15 +1225,7 @@ export function mapApplicationDtoToUI(
     },
     requirements: mappedRequirements,
     forms: [],
-    soaItems: deduplicateSoaLineItems(activeSoa?.lineItems).map((item) => ({
-      particular: item.particular,
-      validityYears: typeof item.validityYears === 'number' && item.validityYears > 0 ? item.validityYears : 0,
-      percentage: 0,
-      noOfUnits: item.noOfUnits || 1,
-      fees: item.feeRate,
-      amount: item.amount,
-      code: item.itemCode,
-    })),
+    soaItems: deduplicateSoaLineItems(activeSoa?.lineItems).map(mapRawLineItemToSoaItem),
     totalAmountDue: soaBillingMode === 'INDIVIDUAL' && soasList.length > 0
       ? soasList.reduce((sum, s) => sum + (s.totalAmount || 0), 0)
       : (soasList[0]?.totalAmount ?? activeSoa?.totalAmount ?? (('totalAmountDue' in dto && typeof dto.totalAmountDue === 'number') ? dto.totalAmountDue : 0)),
@@ -1230,7 +1291,8 @@ export function mapApplicationDtoToUI(
 
 export function mapActivityDtoToUI(
   dto: ApplicationActivityDto,
-  role?: string
+  role?: string,
+  capabilities?: WorkflowCapabilities
 ): ApplicationData {
   const feStatus = mapBEStatusToFE(dto.status);
   const applicantType: 'Individual' | 'Company' = dto.applicantType === 'Company' ? 'Company' : 'Individual';
@@ -1241,7 +1303,9 @@ export function mapActivityDtoToUI(
     ? `${dto.serviceName} - ${dto.serviceVariantName}`
     : dto.serviceName;
 
-  const queueTab = parseBackendQueueTab(dto.queueTab) ?? deriveQueueTab(feStatus, role);
+  const queueTab =
+    (capabilities !== undefined ? undefined : parseBackendQueueTab(dto.queueTab)) ??
+    deriveQueueTab(feStatus, role, { capabilities });
 
   return {
     id: dto.id,
@@ -1256,12 +1320,16 @@ export function mapActivityDtoToUI(
     createdAt: dto.submittedAt,
     updatedAt: dto.updatedAt ?? dto.submittedAt,
     lastModifiedAt: dto.updatedAt,
-    dateLabel: formatDateLabel(dto.submittedAt),
+    dateLabel: formatDateLabel(dto.updatedAt ?? dto.submittedAt),
     assignedTo: dto.assignedTo || dto.officerInCharge || '',
     evaluatingOfficer: dto.evaluatingOfficer && dto.evaluatingOfficer.trim().length > 0 ? dto.evaluatingOfficer.trim() : undefined,
+    evaluatingOfficerId: dto.evaluatingOfficerId && dto.evaluatingOfficerId.trim().length > 0 ? dto.evaluatingOfficerId.trim() : undefined,
     accountingOfficer: dto.accountingOfficer && dto.accountingOfficer.trim().length > 0 ? dto.accountingOfficer.trim() : undefined,
+    accountingOfficerId: dto.accountingOfficerId && dto.accountingOfficerId.trim().length > 0 ? dto.accountingOfficerId.trim() : undefined,
     cashierOfficer: dto.cashierOfficer && dto.cashierOfficer.trim().length > 0 ? dto.cashierOfficer.trim() : undefined,
+    cashierOfficerId: dto.cashierOfficerId && dto.cashierOfficerId.trim().length > 0 ? dto.cashierOfficerId.trim() : undefined,
     issuingOfficer: dto.issuingOfficer && dto.issuingOfficer.trim().length > 0 ? dto.issuingOfficer.trim() : undefined,
+    issuingOfficerId: dto.issuingOfficerId && dto.issuingOfficerId.trim().length > 0 ? dto.issuingOfficerId.trim() : undefined,
     endorsedTo: dto.endorsedTo && dto.endorsedTo.trim().length > 0 ? dto.endorsedTo.trim() : undefined,
     applicationType,
     isBeingViewed: false,
@@ -1271,6 +1339,12 @@ export function mapActivityDtoToUI(
     serviceName: dto.serviceName,
     serviceCategory: dto.serviceCategory && dto.serviceCategory.trim().length > 0 ? dto.serviceCategory.trim() : undefined,
     serviceVariantName: dto.serviceVariantName && dto.serviceVariantName.trim().length > 0 ? dto.serviceVariantName.trim() : undefined,
+    secondaryServiceVariantId: dto.secondaryServiceVariantId ?? null,
+    secondaryServiceVariantName: dto.secondaryServiceVariantName ?? null,
+    includeModification: Boolean(dto.includeModification),
+    includeDuplicate: Boolean(dto.includeDuplicate),
+    combinationLabel: dto.combinationLabel ?? null,
+    artaProcessingTier: dto.artaProcessingTier ?? null,
     element: dto.element && dto.element.trim().length > 0 ? dto.element.trim() : undefined,
     elements: dto.element && dto.element.trim().length > 0 ? dto.element.trim() : undefined,
     office: dto.fieldOffice || '',

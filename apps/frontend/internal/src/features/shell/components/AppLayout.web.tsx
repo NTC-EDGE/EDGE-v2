@@ -6,6 +6,7 @@ import { getAuthorizedNavigationLinks } from "../context/RoleContext";
 import { usePermissions } from "../context/PermissionContext";
 import { Sidebar } from "./Sidebar";
 import { Header } from "./Header";
+import { InternalAnnouncementBanner } from "../../announcements/components/InternalAnnouncementBanner";
 import { MobileBottomTabBar } from "./MobileBottomTabBar";
 import { StandardScreenWrapper } from "./StandardScreenWrapper";
 import { SignOutConfirmModal } from "../../auth/components/SignOutConfirmModal";
@@ -103,7 +104,7 @@ export function AppLayout({
 
   const sidebarTranslateX = sidebarAnim.interpolate({
     inputRange: [0, 1],
-    outputRange: [-280, 0],
+    outputRange: [-240, 0],
   });
 
   const backdropOpacity = sidebarAnim.interpolate({
@@ -131,6 +132,12 @@ export function AppLayout({
           isMobile={isMobile}
           onMenuPress={toggleSidebar}
           onNavigate={handleLinkPress}
+        />
+
+        <InternalAnnouncementBanner
+          userId={user?.id ?? user?.email}
+          tenantId={user?.tenantId}
+          isMobile={isMobile}
         />
 
         <View style={styles.bodyWrapper}>
@@ -206,6 +213,7 @@ export function AppLayout({
             activeScreen={activeScreen}
             onNavigate={handleLinkPress}
             onMenuPress={toggleSidebar}
+            links={links}
           />
         )}
       </View>
@@ -227,6 +235,7 @@ const styles = StyleSheet.create({
   },
   mainContentArea: {
     flex: 1,
+    minWidth: 0,
     height: "100%",
   },
   backdrop: {
@@ -248,7 +257,7 @@ const styles = StyleSheet.create({
     left: 0,
     top: 0,
     bottom: 0,
-    width: 280,
+    width: 240,
     height: "100%",
     zIndex: 95,
   },

@@ -64,7 +64,8 @@ export function GeneralWizardModals({
         "Application Submitted",
         "Your application has been received and is now under review by NTC officers."
       );
-      setIsFeedbackModalOpen(true);
+      setIsFeedbackModalOpen(false);
+      setIsPostSubmissionModalOpen(true);
     } catch (err: unknown) {
       const message =
         err instanceof Error && err.message.length > 0

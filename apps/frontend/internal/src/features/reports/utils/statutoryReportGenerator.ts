@@ -3,7 +3,34 @@ import {
   StatutoryReportFormatId,
   StatutoryReportMetadata,
 } from '../types/statutoryReports';
-import { ApplicationSummaryDto, TenantTransactionDto, FeedbackDto } from '@edge/api';
+import {
+  ApplicationSummaryDto,
+  buildReportLogoConfig,
+  Fee,
+  FeedbackDto,
+  OfficialReceiptDto,
+  parseNtcCsmSurveyRatings,
+  ReportLogoConfig,
+  TenantTransactionDto,
+  UacsAccountDto,
+} from '@edge/api';
+
+function renderReportSealBannerHtml(logos: ReportLogoConfig, centerContentHtml: string): string {
+  return `
+  <table style="width: 100%; border-collapse: collapse; margin-bottom: 10px;">
+    <tr>
+      <td style="width: 64px; text-align: center; vertical-align: middle;">
+        <img src="${logos.leftSealUrl}" alt="Government Seal" style="width: 54px; height: 54px; object-fit: contain;" onerror="this.style.display='none'" />
+      </td>
+      <td style="text-align: center; vertical-align: middle; padding: 0 10px;">
+        ${centerContentHtml}
+      </td>
+      <td style="width: 64px; text-align: center; vertical-align: middle;">
+        <img src="${logos.agencySealUrl}" alt="NTC Official Seal" style="width: 54px; height: 54px; object-fit: contain;" onerror="this.style.display='none'" />
+      </td>
+    </tr>
+  </table>`;
+}
 
 export const STATUTORY_REPORTS_LIST: StatutoryReportMetadata[] = [
   // Rows 12-22 Drive Reports
@@ -287,6 +314,20 @@ export const STATUTORY_REPORTS_LIST: StatutoryReportMetadata[] = [
       },
     ],
   },
+  {
+    code: 'ARTA-CSM-EXT',
+    title: 'Client Satisfaction Measurement (CSM) Report — External Services',
+    subTitle: 'Official ARTA Harmonized Client Satisfaction Survey Summary',
+    agency: 'Anti-Red Tape Authority (ARTA)',
+    frequency: 'Monthly',
+    legalBasis: 'RA 11032 & ARTA MC No. 2022-05 (Harmonized CSM Guidelines)',
+    description:
+      'Official ARTA CSM summary covering Demographic Profile, 22 NTC External Services Availed, Citizen\'s Charter (CC1–CC3) awareness, Service Quality Dimensions (SQD0–SQD8), Overall Score per Service, and client suggestions.',
+    category: 'CSAT',
+    badgeColor: '#0D9488',
+    requiresDateRange: true,
+    filterType: 'csmScope',
+  },
 
 ];
 
@@ -307,11 +348,17 @@ export interface StatutoryReportGeneratorOptions {
   scheduleFilter?: string;
   fieldOfficeFilter?: string;
   format?: StatutoryReportFormatId;
+  reportLogos?: ReportLogoConfig;
+  officialReceipts?: OfficialReceiptDto[];
+  uacsAccounts?: UacsAccountDto[];
+  fees?: Fee[];
 }
 
 export interface UacsBreakdown {
   dst: number;
   lic: number;
+  reg: number;
+  clr: number;
   sur: number;
   pmt: number;
   exm: number;
@@ -319,9 +366,14 @@ export interface UacsBreakdown {
   apf: number;
   srf: number;
   suf: number;
+  sem: number;
+  nonOp: number;
+  misc: number;
   oth: number;
   total: number;
   btrCode: string;
+  hasExplicitLineItems?: boolean;
+  amountByUacsCode?: Record<string, number>;
 }
 
 export function getPaidTransactions(
@@ -385,12 +437,314 @@ export function getPaidTransactions(
   return paidList.sort((a, b) => (a.date ?? '').localeCompare(b.date ?? ''));
 }
 
-export function classifyUacsBreakdown(tx: TenantTransactionDto): UacsBreakdown {
+export const OFFICIAL_UACS_NG_ACCOUNTS: ReadonlyArray<{ title: string; code: string }> = [
+  { title: 'Permit Fees', code: '4-02-01-010' },
+  { title: 'Registration Fees', code: '4-02-01-020' },
+  { title: 'Examination Fees', code: '4-02-01-030' },
+  { title: 'Clearance and Certification Fees', code: '4-02-01-040' },
+  { title: 'Licensing Fees', code: '4-02-01-060' },
+  { title: 'Supervision & Regulation Enforcement Fees', code: '4-02-01-070' },
+  { title: 'Spectrum Usage Fees (SUF)', code: '4-02-01-080' },
+  { title: 'Inspection Fees', code: '4-02-01-100' },
+  { title: 'Processing / Filing Fees', code: '4-02-01-130' },
+  { title: 'Fines and Penalties - Service Income', code: '4-02-01-140' },
+  { title: 'Seminar / Training Fees', code: '4-02-02-040' },
+  { title: 'Other Service Income', code: '4-02-01-990' },
+  { title: 'Other Non-Operating Income', code: '4-06-01-010' },
+  { title: 'Miscellaneous Income', code: '4-06-09-990' },
+];
+
+export function resolveSoaUacsAccountCode(feeCode?: string | null, description?: string | null): string {
+  const raw = (feeCode ?? '').trim().toUpperCase();
+  const digits = raw.replace(/\D/g, '');
+
+  if (digits.length === 8) {
+    switch (digits) {
+      case '40104010':
+      case '20201050':
+      case '40101010':
+        return '2-02-01-050';
+      case '40201010':
+        return '4-02-01-010';
+      case '40201020':
+        return '4-02-01-020';
+      case '40201030':
+        return '4-02-01-030';
+      case '40201040':
+        return '4-02-01-040';
+      case '40201060':
+        return '4-02-01-060';
+      case '40201070':
+        return '4-02-01-070';
+      case '40201080':
+        return '4-02-01-080';
+      case '40201100':
+      case '40202100':
+        return '4-02-01-100';
+      case '40201130':
+        return '4-02-01-130';
+      case '40201140':
+        return '4-02-01-140';
+      case '40202040':
+        return '4-02-02-040';
+      case '40201990':
+        return '4-02-01-990';
+      case '40601010':
+        return '4-06-01-010';
+      case '40609990':
+        return '4-06-09-990';
+    }
+  }
+
+  switch (raw) {
+    case 'DST':
+    case 'DOC_STAMP':
+    case 'DOCSTAMP':
+    case 'DOC_STAMP_TAX':
+    case 'DST_FEE':
+      return '2-02-01-050';
+    case 'PUR':
+    case 'PURCHASE_PERMIT':
+    case 'POS':
+    case 'POSS_PERMIT':
+    case 'CPF':
+    case 'CP':
+    case 'PF':
+    case 'PERMIT':
+    case 'PERMIT_FEE':
+    case 'STF':
+    case 'PTR':
+    case 'DEMO':
+    case 'SP':
+    case 'IMP':
+      return '4-02-01-010';
+    case 'REG':
+    case 'REG_FEE':
+    case 'ARF1':
+    case 'ARF2':
+      return '4-02-01-020';
+    case 'EXAM':
+    case 'EXF':
+    case 'EXAM_FEE':
+    case 'EXAM_REG_FEE':
+      return '4-02-01-030';
+    case 'FC':
+    case 'SC':
+    case 'DUP':
+    case 'CERT':
+    case 'EXEMPT':
+    case 'STATUS':
+    case 'ACCRED':
+    case 'REQ_FEE':
+      return '4-02-01-040';
+    case 'LF':
+    case 'LIC':
+    case 'LICENSE_FEE':
+    case 'ROC':
+    case 'MOD':
+      return '4-02-01-060';
+    case 'SRF':
+      return '4-02-01-070';
+    case 'SUF':
+    case 'SUF_FEE':
+    case 'SPECTRUM_FEE':
+      return '4-02-01-080';
+    case 'IF':
+    case 'INSP':
+    case 'INSP_FEE':
+    case 'INSPECTION_FEE':
+      return '4-02-01-100';
+    case 'FF':
+    case 'AF':
+    case 'APF':
+    case 'FILING_FEE':
+    case 'APPLICATION_FEE':
+      return '4-02-01-130';
+    case 'SUR':
+    case 'SUR_SUF':
+    case 'SUR_RSL':
+    case 'SURCHARGE':
+      return '4-02-01-140';
+    case 'SEM':
+    case 'SEMINAR_FEE':
+      return '4-02-02-040';
+  }
+
+  const desc = (description ?? '').trim().toLowerCase();
+  if (desc.includes('documentary stamp') || /\bdst\b/.test(desc)) return '2-02-01-050';
+  if (desc.includes('supervis') || desc.includes('regulation enforcement') || /\bsrf\b/.test(desc)) return '4-02-01-070';
+  if (desc.includes('surcharg') || desc.includes('penalt') || desc.includes('fine')) return '4-02-01-140';
+  if (desc.includes('spectrum user') || desc.includes('spectrum usage') || /\bsuf\b/.test(desc)) return '4-02-01-080';
+  if (desc.includes('inspection')) return '4-02-01-100';
+  if (desc.includes('filing') || desc.includes('filling') || desc.includes('application fee') || desc.includes('processing fee')) return '4-02-01-130';
+  if (desc.includes('exam') || desc.includes('roce')) return '4-02-01-030';
+  if (desc.includes('seminar')) return '4-02-02-040';
+  if (desc.includes('clear') || desc.includes('certif') || desc.includes('verif') || desc.includes('authent') || desc.includes('duplicate')) return '4-02-01-040';
+  if (desc.includes('regist') || /\bcor\b/.test(desc)) return '4-02-01-020';
+  if (desc.includes('permit') || desc.includes('purchase') || desc.includes('possess') || desc.includes('storage') || desc.includes('construct') || desc.includes('dealer') || desc.includes('import') || desc.includes('transport') || desc.includes('transfer')) return '4-02-01-010';
+  if (desc.includes('license') || desc.includes('radio station') || /\brsl\b/.test(desc) || desc.includes('operator') || desc.includes('amateur') || desc.includes('modification')) return '4-02-01-060';
+  if (desc.includes('non-operating') || desc.includes('non operating')) return '4-06-01-010';
+  if (desc.includes('miscellaneous income')) return '4-06-09-990';
+  return '4-02-01-990';
+}
+
+function findMatchingReceiptForTx(
+  tx: TenantTransactionDto,
+  officialReceipts?: OfficialReceiptDto[]
+): OfficialReceiptDto | undefined {
+  if (!officialReceipts || officialReceipts.length === 0) return undefined;
+  const ref = (tx.refNo ?? '').trim().toUpperCase();
+  return officialReceipts.find((r) => {
+    if (r.id === tx.id) return true;
+    if (ref.length > 0 && (r.officialReceiptNumber ?? '').trim().toUpperCase() === ref) return true;
+    return false;
+  });
+}
+
+interface DynamicUacsLookup {
+  activeNgAccounts: ReadonlyArray<{ title: string; code: string }>;
+  resolveCode: (feeCode?: string | null, description?: string | null) => string;
+  isTaxCode: (code: string) => boolean;
+}
+
+function buildDynamicUacsLookup(
+  uacsAccounts?: UacsAccountDto[],
+  fees?: Fee[]
+): DynamicUacsLookup {
+  if (!uacsAccounts || uacsAccounts.length === 0) {
+    return {
+      activeNgAccounts: OFFICIAL_UACS_NG_ACCOUNTS,
+      resolveCode: (feeCode, description) => resolveSoaUacsAccountCode(feeCode, description),
+      isTaxCode: (code) => code === '2-02-01-050',
+    };
+  }
+
+  const byId = new Map<string, UacsAccountDto>();
+  const byCodeOrAlias = new Map<string, UacsAccountDto>();
+  const byDigits = new Map<string, UacsAccountDto>();
+
+  for (const acc of uacsAccounts) {
+    if (!acc || !acc.code) continue;
+    byId.set(acc.id, acc);
+  }
+
+  const registerKey = (rawKey: string | null | undefined, acc: UacsAccountDto, overwrite: boolean) => {
+    if (!rawKey) return;
+    const key = rawKey.trim().toUpperCase();
+    if (key.length === 0) return;
+    if (overwrite || !byCodeOrAlias.has(key)) {
+      byCodeOrAlias.set(key, acc);
+    }
+    const digits = key.replace(/\D/g, '');
+    if (digits.length === 8 && (overwrite || !byDigits.has(digits))) {
+      byDigits.set(digits, acc);
+    }
+  };
+
+  for (const acc of uacsAccounts) {
+    if (!acc || !acc.code) continue;
+    registerKey(acc.code, acc, true);
+    registerKey(acc.soaDisplayCode, acc, false);
+    if (acc.legacyAliasCodes) {
+      for (const alias of acc.legacyAliasCodes.split(',')) {
+        registerKey(alias, acc, false);
+      }
+    }
+  }
+
+  const resolveEffective = (account: UacsAccountDto): UacsAccountDto => {
+    let current = account;
+    const visited = new Set<string>([current.id]);
+    while (current.mappedToUacsAccountId) {
+      const nextId = current.mappedToUacsAccountId;
+      if (visited.has(nextId)) break;
+      visited.add(nextId);
+      const next = byId.get(nextId);
+      if (next === undefined) break;
+      current = next;
+    }
+    return current;
+  };
+
+  const findByCode = (rawCode?: string | null): UacsAccountDto | undefined => {
+    if (!rawCode) return undefined;
+    const key = rawCode.trim().toUpperCase();
+    if (key.length === 0) return undefined;
+    const exact = byCodeOrAlias.get(key);
+    if (exact !== undefined) return resolveEffective(exact);
+    const digits = key.replace(/\D/g, '');
+    if (digits.length === 8) {
+      const matched = byDigits.get(digits);
+      if (matched !== undefined) return resolveEffective(matched);
+    }
+    return undefined;
+  };
+
+  const byFeeCode = new Map<string, UacsAccountDto>();
+  const byFeeName = new Map<string, UacsAccountDto>();
+  if (fees && fees.length > 0) {
+    for (const f of fees) {
+      let linked: UacsAccountDto | undefined;
+      if (f.uacsAccountId) {
+        linked = byId.get(f.uacsAccountId);
+      }
+      if (linked === undefined && f.uacsAccountCode) {
+        linked = findByCode(f.uacsAccountCode);
+      }
+      if (linked === undefined) continue;
+      const effective = resolveEffective(linked);
+      if (f.code) byFeeCode.set(f.code.trim().toUpperCase(), effective);
+      if (f.name) byFeeName.set(f.name.trim().toLowerCase(), effective);
+    }
+  }
+
+  const activeNg = uacsAccounts
+    .filter((a) => a.isActive && !a.isTax && !a.mappedToUacsAccountId)
+    .slice()
+    .sort((a, b) => (a.displayOrder - b.displayOrder) || a.code.localeCompare(b.code))
+    .map((a) => ({ title: a.title, code: a.code }));
+
+  return {
+    activeNgAccounts: activeNg.length > 0 ? activeNg : OFFICIAL_UACS_NG_ACCOUNTS,
+    resolveCode: (feeCode, description) => {
+      const byCode = findByCode(feeCode);
+      if (byCode !== undefined) return byCode.code;
+
+      if (feeCode) {
+        const feeMatch = byFeeCode.get(feeCode.trim().toUpperCase());
+        if (feeMatch !== undefined) return feeMatch.code;
+      }
+      if (description) {
+        const nameMatch = byFeeName.get(description.trim().toLowerCase());
+        if (nameMatch !== undefined) return nameMatch.code;
+      }
+
+      const fallbackCode = resolveSoaUacsAccountCode(feeCode, description);
+      const remappedFallback = findByCode(fallbackCode);
+      return remappedFallback !== undefined ? remappedFallback.code : fallbackCode;
+    },
+    isTaxCode: (code) => {
+      if (code === '2-02-01-050') return true;
+      const matched = findByCode(code);
+      return matched !== undefined && matched.isTax;
+    },
+  };
+}
+
+export function classifyUacsBreakdown(
+  tx: TenantTransactionDto,
+  matchedReceipt?: OfficialReceiptDto,
+  uacsAccounts?: UacsAccountDto[],
+  fees?: Fee[]
+): UacsBreakdown {
+  const lookup = buildDynamicUacsLookup(uacsAccounts, fees);
   const total = tx.amount ?? 0;
-  const sType = (tx.serviceType ?? '').toLowerCase();
+  const amountByUacsCode: Record<string, number> = {};
 
   let dst = 0;
   let lic = 0;
+  let reg = 0;
+  let clr = 0;
   let sur = 0;
   let pmt = 0;
   let exm = 0;
@@ -398,63 +752,250 @@ export function classifyUacsBreakdown(tx: TenantTransactionDto): UacsBreakdown {
   let apf = 0;
   let srf = 0;
   let suf = 0;
+  let sem = 0;
+  let nonOp = 0;
+  let misc = 0;
   let oth = 0;
-  let btrCode = '4-02-01-990';
 
-  if (sType.includes('stamp') || sType.includes('dst')) {
-    if (total <= 60) {
-      dst = total;
-      btrCode = '4-02-01-060';
-    } else {
-      dst = 30;
-      const rem = total - 30;
-      if (sType.includes('license') || sType.includes('rsl')) {
-        lic = rem;
-        btrCode = '4-02-01-060';
-      } else if (sType.includes('permit') || sType.includes('cp')) {
-        pmt = rem;
-        btrCode = '4-02-01-010';
-      } else if (sType.includes('cert') || sType.includes('exam') || sType.includes('clearance')) {
-        exm = rem;
-        btrCode = '4-02-01-040';
-      } else {
-        pmt = rem;
-        btrCode = '4-02-01-010';
-      }
+  const receiptItems = (matchedReceipt?.lineItems ?? []).filter((li) => li.amount > 0);
+  const isGenericOnly =
+    receiptItems.length === 1 &&
+    (receiptItems[0]?.feeCode ?? '').trim().toUpperCase() === 'PAYMENT' &&
+    (receiptItems[0]?.description ?? '').trim().toLowerCase().startsWith('payment for op');
+
+  const recordAmount = (code: string, amt: number) => {
+    if (amt <= 0) return;
+    amountByUacsCode[code] = (amountByUacsCode[code] ?? 0) + amt;
+    if (lookup.isTaxCode(code)) {
+      dst += amt;
+      return;
     }
-  } else if (sType.includes('surcharge') || sType.includes('penalty') || sType.includes('fine')) {
-    sur = total;
-    btrCode = '4-02-01-140';
-  } else if (sType.includes('inspection')) {
-    ins = total;
-    btrCode = '4-02-02-100';
-  } else if (sType.includes('supervision') || sType.includes('srf') || sType.includes('regulation')) {
-    srf = total;
-    btrCode = '4-02-01-070';
-  } else if (sType.includes('spectrum') || sType.includes('suf')) {
-    suf = total;
-    btrCode = '4-02-01-080';
-  } else if (sType.includes('exam') || sType.includes('roce') || sType.includes('clearance') || sType.includes('cert')) {
-    exm = total;
-    btrCode = '4-02-01-040';
-  } else if (sType.includes('registration') || sType.includes('cor')) {
-    lic = total;
-    btrCode = '4-02-01-020';
-  } else if (sType.includes('license') || sType.includes('rsl') || sType.includes('station')) {
-    lic = total;
-    btrCode = '4-02-01-060';
-  } else if (sType.includes('application') || sType.includes('filing') || sType.includes('processing')) {
-    apf = total;
-    btrCode = '4-02-01-130';
-  } else if (sType.includes('permit') || sType.includes('possess') || sType.includes('purchase') || sType.includes('dealer') || sType.includes('accredit')) {
-    pmt = total;
-    btrCode = '4-02-01-010';
-  } else {
-    oth = total;
-    btrCode = '4-02-01-990';
+    switch (code) {
+      case '2-02-01-050':
+        dst += amt;
+        break;
+      case '4-02-01-010':
+        pmt += amt;
+        break;
+      case '4-02-01-020':
+        reg += amt;
+        break;
+      case '4-02-01-030':
+        exm += amt;
+        break;
+      case '4-02-01-040':
+        clr += amt;
+        break;
+      case '4-02-01-060':
+        lic += amt;
+        break;
+      case '4-02-01-070':
+        srf += amt;
+        break;
+      case '4-02-01-080':
+        suf += amt;
+        break;
+      case '4-02-01-100':
+        ins += amt;
+        break;
+      case '4-02-01-130':
+        apf += amt;
+        break;
+      case '4-02-01-140':
+        sur += amt;
+        break;
+      case '4-02-02-040':
+        sem += amt;
+        break;
+      case '4-06-01-010':
+        nonOp += amt;
+        break;
+      case '4-06-09-990':
+        misc += amt;
+        break;
+      default:
+        oth += amt;
+        break;
+    }
+  };
+
+  let hasExplicitLineItems = false;
+
+  if (receiptItems.length > 0 && !isGenericOnly) {
+    hasExplicitLineItems = true;
+    for (const li of receiptItems) {
+      const code = lookup.resolveCode(li.feeCode, li.description);
+      recordAmount(code, li.amount);
+    }
+  } else if (total > 0) {
+    const sType = (tx.serviceType ?? '').toLowerCase();
+    const isExam = sType.includes('exam') || sType.includes('roce') || sType.includes('1-01');
+    const estDst = !isExam && total >= 60 ? 30 : (sType.includes('stamp') || sType.includes('dst') ? Math.min(total, 30) : 0);
+    const net = Math.max(0, total - estDst);
+    if (estDst > 0) recordAmount(lookup.resolveCode('DST', 'Documentary Stamp Tax'), estDst);
+    if (net > 0) {
+      const code = lookup.resolveCode(null, tx.serviceType);
+      recordAmount(code, net);
+    }
   }
 
-  return { dst, lic, sur, pmt, exm, ins, apf, srf, suf, oth, total, btrCode };
+  let primaryCode = '4-02-01-990';
+  let maxNonDst = -1;
+  for (const [code, amt] of Object.entries(amountByUacsCode)) {
+    if (lookup.isTaxCode(code)) continue;
+    if (amt > maxNonDst) {
+      maxNonDst = amt;
+      primaryCode = code;
+    }
+  }
+
+  const effectiveTotal = hasExplicitLineItems
+    ? Object.values(amountByUacsCode).reduce((sum, v) => sum + v, 0)
+    : total;
+
+  return {
+    dst,
+    lic,
+    reg,
+    clr,
+    sur,
+    pmt,
+    exm,
+    ins,
+    apf,
+    srf,
+    suf,
+    sem,
+    nonOp,
+    misc,
+    oth,
+    total: effectiveTotal,
+    btrCode: primaryCode,
+    hasExplicitLineItems,
+    amountByUacsCode,
+  };
+}
+
+export type MisActionKind = 'NEW' | 'REN' | 'MOD' | 'DUP';
+
+export interface ExpandedMisTransaction {
+  sourceApplication: ApplicationSummaryDto;
+  actionKind: MisActionKind;
+  isCombinedModifier: boolean;
+}
+
+function resolvePrimaryMisActionKind(primaryHint: string, serviceText: string): MisActionKind {
+  const lower = primaryHint.toLowerCase();
+  if (lower.includes('dup')) return 'DUP';
+  if (lower.includes('mod')) return 'MOD';
+  if (lower.includes('renew')) return 'REN';
+  if (
+    serviceText.includes('1-21') ||
+    serviceText.includes('duplicate') ||
+    serviceText.includes('certified true copy')
+  ) {
+    return 'DUP';
+  }
+  return 'NEW';
+}
+
+function extractPrimaryHint(candidates: Array<string | null | undefined>, hasRenewedFrom: boolean): string {
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string' && candidate.trim().length > 0) {
+      const trimmed = candidate.trim();
+      const plusIdx = trimmed.indexOf('+');
+      return plusIdx > 0 ? trimmed.slice(0, plusIdx).trim() : trimmed;
+    }
+  }
+  return hasRenewedFrom ? 'Renewal' : 'New';
+}
+
+function hasCombinedKeyword(combinationText: string | null | undefined, keyword: string): boolean {
+  if (typeof combinationText !== 'string' || !combinationText.includes('+')) return false;
+  return combinationText.toLowerCase().includes(keyword.toLowerCase());
+}
+
+/**
+ * Expands single and combination applications (e.g., Renewal + Modification -> 2 transactions)
+ * into individual regulatory transactions for MIS, Volume, and Summary counts.
+ * Financial collections and Official Receipts remain 1:1 per receipt and are never expanded here.
+ */
+export function expandMisTransactions(applications: ApplicationSummaryDto[]): ExpandedMisTransaction[] {
+  const results: ExpandedMisTransaction[] = [];
+
+  for (const app of applications) {
+    const serviceText = `${app.serviceCategory ?? ''} ${app.serviceName ?? ''}`.toLowerCase();
+
+    if (Array.isArray(app.applicants) && app.applicants.length > 0) {
+      const singleApplicant = app.applicants.length === 1;
+      for (const applicant of app.applicants) {
+        const primaryHint = extractPrimaryHint(
+          [
+            applicant.applicationType,
+            applicant.serviceVariantName,
+            singleApplicant ? app.serviceVariantType : undefined,
+            singleApplicant ? app.serviceVariantName : undefined,
+          ],
+          Boolean(app.renewedFromApplicationId)
+        );
+        const primaryKind = resolvePrimaryMisActionKind(primaryHint, serviceText);
+        results.push({ sourceApplication: app, actionKind: primaryKind, isCombinedModifier: false });
+
+        const comboText = `${applicant.combinationLabel ?? ''} ${singleApplicant ? (app.combinationLabel ?? '') : ''}`;
+        const hasMod =
+          applicant.includeModification === true ||
+          (typeof applicant.secondaryServiceVariantId === 'string' && applicant.secondaryServiceVariantId.trim().length > 0) ||
+          (typeof applicant.secondaryServiceVariantName === 'string' && applicant.secondaryServiceVariantName.toLowerCase().includes('mod')) ||
+          (singleApplicant &&
+            (app.includeModification === true ||
+              (typeof app.secondaryServiceVariantId === 'string' && app.secondaryServiceVariantId.trim().length > 0) ||
+              (typeof app.secondaryServiceVariantName === 'string' && app.secondaryServiceVariantName.toLowerCase().includes('mod')))) ||
+          hasCombinedKeyword(comboText, 'mod');
+
+        if (hasMod && primaryKind !== 'MOD') {
+          results.push({ sourceApplication: app, actionKind: 'MOD', isCombinedModifier: true });
+        }
+
+        const hasDup =
+          applicant.includeDuplicate === true ||
+          (singleApplicant && app.includeDuplicate === true) ||
+          hasCombinedKeyword(comboText, 'dup');
+
+        if (hasDup && primaryKind !== 'DUP') {
+          results.push({ sourceApplication: app, actionKind: 'DUP', isCombinedModifier: true });
+        }
+      }
+      continue;
+    }
+
+    const appPrimaryHint = extractPrimaryHint(
+      [app.serviceVariantType, app.serviceVariantName, app.services?.[0]?.applicationType],
+      Boolean(app.renewedFromApplicationId)
+    );
+    const appPrimaryKind = resolvePrimaryMisActionKind(appPrimaryHint, serviceText);
+    results.push({ sourceApplication: app, actionKind: appPrimaryKind, isCombinedModifier: false });
+
+    const appHasMod =
+      app.includeModification === true ||
+      (typeof app.secondaryServiceVariantId === 'string' && app.secondaryServiceVariantId.trim().length > 0) ||
+      (typeof app.secondaryServiceVariantName === 'string' && app.secondaryServiceVariantName.toLowerCase().includes('mod')) ||
+      hasCombinedKeyword(app.combinationLabel, 'mod');
+
+    if (appHasMod && appPrimaryKind !== 'MOD') {
+      results.push({ sourceApplication: app, actionKind: 'MOD', isCombinedModifier: true });
+    }
+
+    const appHasDup = app.includeDuplicate === true || hasCombinedKeyword(app.combinationLabel, 'dup');
+    if (appHasDup && appPrimaryKind !== 'DUP') {
+      results.push({ sourceApplication: app, actionKind: 'DUP', isCombinedModifier: true });
+    }
+  }
+
+  return results;
+}
+
+export function countExpandedMisTransactions(applications: ApplicationSummaryDto[]): number {
+  return expandMisTransactions(applications).length;
 }
 
 export function classifyMfoIndex(app: ApplicationSummaryDto): number {
@@ -575,12 +1116,7 @@ export function resolveApplicationSummaryRow(
 ): ResolvedApplicationSummaryRow {
   const appType = resolveServiceName(app);
   const companyName = resolveEntityName(app);
-  const rawFilingType =
-    app.services?.[0]?.applicationType ??
-    app.applicants?.[0]?.applicationType ??
-    app.serviceVariantType ??
-    (app.renewedFromApplicationId ? 'RENEWAL' : 'NEW');
-  const filingType = rawFilingType.toUpperCase();
+  const filingType = resolveApplicationFilingType(app);
   const workflowStatus = app.status || 'Submitted';
   const address = app.filingUser?.company?.address ?? app.office ?? tenantName;
   const issuedDoc = app.issuedDocumentDetails?.[0];
@@ -645,6 +1181,32 @@ export function resolveApplicationSummaryRow(
 }
 
 export function resolveApplicationFilingType(app: ApplicationSummaryDto): string {
+  if (typeof app.combinationLabel === 'string' && app.combinationLabel.trim().length > 0) {
+    return app.combinationLabel.trim().toUpperCase();
+  }
+
+  const expanded = expandMisTransactions([app]);
+  if (expanded.length > 1) {
+    const labels: string[] = [];
+    const seen = new Set<MisActionKind>();
+    for (const tx of expanded) {
+      if (seen.has(tx.actionKind)) continue;
+      seen.add(tx.actionKind);
+      labels.push(
+        tx.actionKind === 'REN'
+          ? 'RENEWAL'
+          : tx.actionKind === 'MOD'
+          ? 'MODIFICATION'
+          : tx.actionKind === 'DUP'
+          ? 'DUPLICATE'
+          : 'NEW'
+      );
+    }
+    if (labels.length > 0) {
+      return labels.join(' + ');
+    }
+  }
+
   const rawFilingType =
     app.services?.[0]?.applicationType ??
     app.applicants?.[0]?.applicationType ??
@@ -679,7 +1241,17 @@ export function filterApplicationsForStatutoryReport(
       result = result.filter((app) => {
         const filingType = resolveApplicationFilingType(app).toLowerCase();
         const variantName = (app.serviceVariantName ?? '').trim().toLowerCase();
-        return filingType === typeTarget || filingType.includes(typeTarget) || variantName.includes(typeTarget);
+        if (filingType === typeTarget || filingType.includes(typeTarget) || variantName.includes(typeTarget)) {
+          return true;
+        }
+        const expanded = expandMisTransactions([app]);
+        return expanded.some((tx) => {
+          if (typeTarget.includes('renew') || typeTarget === 'ren') return tx.actionKind === 'REN';
+          if (typeTarget.includes('mod')) return tx.actionKind === 'MOD';
+          if (typeTarget.includes('dup')) return tx.actionKind === 'DUP';
+          if (typeTarget === 'new') return tx.actionKind === 'NEW';
+          return false;
+        });
       });
     }
     return result;
@@ -763,12 +1335,13 @@ function computeVolumeMonthBuckets(
   return buckets;
 }
 
-function countAppsByVolumeBuckets(
-  streamApps: ApplicationSummaryDto[],
+function countTransactionsByVolumeBuckets(
+  streamTransactions: ExpandedMisTransaction[],
   buckets: VolumeMonthBucket[]
 ): number[] {
   const counts = new Array<number>(buckets.length).fill(0);
-  for (const app of streamApps) {
+  for (const tx of streamTransactions) {
+    const app = tx.sourceApplication;
     const d = app.createdAt ? new Date(app.createdAt) : null;
     if (d === null || isNaN(d.getTime())) continue;
     const m = d.getMonth();
@@ -821,20 +1394,33 @@ export function generateStatutoryCsv(
         'Radio Operator Examination (ROCE)',
         'Radio Station Inspections & Investigations',
       ];
+      const expandedMisTx = expandMisTransactions(scopedApplications);
       for (let i = 0; i < categories.length; i++) {
         const cat = categories[i] ?? 'Regulatory Category';
-        const catApps = scopedApplications.filter((a) => classifyMfoIndex(a) === i);
-        const total = catApps.length;
-        const approved = catApps.filter((a) => a.status === 'Approved' || a.status === 'Completed').length;
-        const evaluating = catApps.filter((a) => a.status === 'Evaluating' || a.status === 'Submitted' || a.status === 'ForAccountant' || a.status === 'PendingPayment').length;
-        const returned = catApps.filter((a) => a.status === 'Returned').length;
+        const catTx = expandedMisTx.filter((tx) => classifyMfoIndex(tx.sourceApplication) === i);
+        const total = catTx.length;
+        const approved = catTx.filter((tx) => tx.sourceApplication.status === 'Approved' || tx.sourceApplication.status === 'Completed').length;
+        const evaluating = catTx.filter(
+          (tx) =>
+            tx.sourceApplication.status === 'Evaluating' ||
+            tx.sourceApplication.status === 'Submitted' ||
+            tx.sourceApplication.status === 'ForAccountant' ||
+            tx.sourceApplication.status === 'PendingPayment'
+        ).length;
+        const returned = catTx.filter((tx) => tx.sourceApplication.status === 'Returned').length;
         const slaRate = total > 0 ? Math.round((approved / total) * 100) : 100;
         content += `${q(cat)},${total},${approved},${evaluating},${returned},${slaRate}%\n`;
       }
-      const grandTotal = scopedApplications.length;
-      const grandApproved = scopedApplications.filter((a) => a.status === 'Approved' || a.status === 'Completed').length;
-      const grandEval = scopedApplications.filter((a) => a.status === 'Evaluating' || a.status === 'Submitted' || a.status === 'ForAccountant' || a.status === 'PendingPayment').length;
-      const grandRet = scopedApplications.filter((a) => a.status === 'Returned').length;
+      const grandTotal = expandedMisTx.length;
+      const grandApproved = expandedMisTx.filter((tx) => tx.sourceApplication.status === 'Approved' || tx.sourceApplication.status === 'Completed').length;
+      const grandEval = expandedMisTx.filter(
+        (tx) =>
+          tx.sourceApplication.status === 'Evaluating' ||
+          tx.sourceApplication.status === 'Submitted' ||
+          tx.sourceApplication.status === 'ForAccountant' ||
+          tx.sourceApplication.status === 'PendingPayment'
+      ).length;
+      const grandRet = expandedMisTx.filter((tx) => tx.sourceApplication.status === 'Returned').length;
       const grandSla = grandTotal > 0 ? Math.round((grandApproved / grandTotal) * 100) : 100;
       content += `"TOTAL",${grandTotal},${grandApproved},${grandEval},${grandRet},${grandSla}%\n`;
       break;
@@ -862,7 +1448,8 @@ export function generateStatutoryCsv(
         let sumTaxes = 0;
         let sumFees = 0;
         for (const tx of paidTransactions) {
-          const b = classifyUacsBreakdown(tx);
+          const matchedOr = findMatchingReceiptForTx(tx, dateRange?.officialReceipts);
+          const b = classifyUacsBreakdown(tx, matchedOr, dateRange?.uacsAccounts, dateRange?.fees);
           const taxes = b.dst;
           const fees = Math.max(0, b.total - taxes);
           sumOr += b.total;
@@ -874,13 +1461,15 @@ export function generateStatutoryCsv(
         break;
       }
 
-      content += 'Date,Official Receipt No,Payor Name,4-02-01-060 Doc Stamps,4-02-01-020 Licensing Fees,4-02-01-140 Surcharges,4-02-01-010 Permit Fees,4-02-01-040 Exam Fees,4-02-02-030 Inspection Fees,4-02-01-100 Application Fees,4-02-01-130 Supervision Fees,4-02-01-990 Spectrum Users Fees,Other Service Income,Total Amount\n';
+      content += 'Date,Official Receipt No,Payor Name,2-02-01-050 Doc Stamps (SOA 4-01-04-010),4-02-01-060 Licensing Fees,4-02-01-020 Registration Fees,4-02-01-140 Surcharges,4-02-01-010 Permit Fees,4-02-01-030 Exam Fees,4-02-01-040 Clearance/Cert Fees,4-02-01-100 Inspection Fees,4-02-01-130 Filing/Application Fees,4-02-01-070 Supervision Fees,4-02-01-080 Spectrum Users Fees,4-02-01-990 Other Service Income,Total Amount\n';
 
       let sumDst = 0;
       let sumLic = 0;
+      let sumReg = 0;
       let sumSur = 0;
       let sumPmt = 0;
       let sumExm = 0;
+      let sumClr = 0;
       let sumIns = 0;
       let sumApf = 0;
       let sumSrf = 0;
@@ -892,24 +1481,28 @@ export function generateStatutoryCsv(
         const d = q((tx.date ?? '').slice(0, 10));
         const orNo = q(tx.refNo ?? '');
         const payor = q(tx.applicantName ?? '');
-        const b = classifyUacsBreakdown(tx);
+        const matchedOr = findMatchingReceiptForTx(tx, dateRange?.officialReceipts);
+        const b = classifyUacsBreakdown(tx, matchedOr, dateRange?.uacsAccounts, dateRange?.fees);
+        const otherTotal = b.oth + b.sem + b.nonOp + b.misc;
 
         sumDst += b.dst;
         sumLic += b.lic;
+        sumReg += b.reg;
         sumSur += b.sur;
         sumPmt += b.pmt;
         sumExm += b.exm;
+        sumClr += b.clr;
         sumIns += b.ins;
         sumApf += b.apf;
         sumSrf += b.srf;
         sumSuf += b.suf;
-        sumOth += b.oth;
+        sumOth += otherTotal;
         sumTotal += b.total;
 
-        content += `${d},${orNo},${payor},${b.dst},${b.lic},${b.sur},${b.pmt},${b.exm},${b.ins},${b.apf},${b.srf},${b.suf},${b.oth},${b.total}\n`;
+        content += `${d},${orNo},${payor},${b.dst.toFixed(2)},${b.lic.toFixed(2)},${b.reg.toFixed(2)},${b.sur.toFixed(2)},${b.pmt.toFixed(2)},${b.exm.toFixed(2)},${b.clr.toFixed(2)},${b.ins.toFixed(2)},${b.apf.toFixed(2)},${b.srf.toFixed(2)},${b.suf.toFixed(2)},${otherTotal.toFixed(2)},${b.total.toFixed(2)}\n`;
       }
 
-      content += `"TOTAL","","",${sumDst},${sumLic},${sumSur},${sumPmt},${sumExm},${sumIns},${sumApf},${sumSrf},${sumSuf},${sumOth},${sumTotal}\n`;
+      content += `"TOTAL","","",${sumDst.toFixed(2)},${sumLic.toFixed(2)},${sumReg.toFixed(2)},${sumSur.toFixed(2)},${sumPmt.toFixed(2)},${sumExm.toFixed(2)},${sumClr.toFixed(2)},${sumIns.toFixed(2)},${sumApf.toFixed(2)},${sumSrf.toFixed(2)},${sumSuf.toFixed(2)},${sumOth.toFixed(2)},${sumTotal.toFixed(2)}\n`;
       break;
     }
 
@@ -940,7 +1533,11 @@ export function generateStatutoryCsv(
         const fromRef = refs.length > 0 ? refs[0] : 'N/A';
         const toRef = refs.length > 0 ? refs[refs.length - 1] : 'N/A';
         const certCount = dayTx.length;
-        const dstAmount = certCount * 30.0;
+        const dstAmount = dayTx.reduce((sum, t) => {
+          const matchedOr = findMatchingReceiptForTx(t, dateRange?.officialReceipts);
+          const b = classifyUacsBreakdown(t, matchedOr, dateRange?.uacsAccounts, dateRange?.fees);
+          return sum + (b.hasExplicitLineItems ? b.dst : (b.dst > 0 ? b.dst : ((t.amount ?? 0) >= 30 ? 30 : 0)));
+        }, 0);
         grandTotalCerts += certCount;
         grandTotalDst += dstAmount;
 
@@ -966,52 +1563,71 @@ export function generateStatutoryCsv(
       content += `For the Month of: ${q(period)}\n\n`;
       content += 'ACCOUNT TITLE / DESCRIPTION,ACCOUNT CODE,THIS MONTH INCOME COLLECTED,THIS MONTH DST COLLECTED,REMITTED DST TO BIR,INCOME DEPOSITED WITH BTR,YTD INCOME COLLECTED,YTD DEPOSITED WITH BTR,UNDEPOSITED COLLECTION\n';
 
-      const accounts = [
-        { title: 'Permit Fees', code: '4-02-01-010' },
-        { title: 'Registration Fees', code: '4-02-01-020' },
-        { title: 'Clearance and Certification Fees', code: '4-02-01-040' },
-        { title: 'Licensing Fees', code: '4-02-01-060' },
-        { title: 'Supervision & Regulation Enforcement Fees', code: '4-02-01-070' },
-        { title: 'Spectrum Usage Fees', code: '4-02-01-080' },
-        { title: 'Inspection Fees', code: '4-02-02-100' },
-        { title: 'Processing Fees', code: '4-02-01-130' },
-        { title: 'Fines and Penalties - Service Income', code: '4-02-01-140' },
-        { title: 'Other Service Income', code: '4-02-01-990' },
-        ...(isNtcSheet
-          ? [
-              { title: 'Other Non-Operating Income', code: '4-06-01-010' },
-              { title: 'Miscellaneous Income', code: '4-06-09-990' },
-            ]
-          : []),
-      ];
+      const uacsLookup = buildDynamicUacsLookup(dateRange?.uacsAccounts, dateRange?.fees);
+      const accounts = uacsLookup.activeNgAccounts;
+      const fallbackCode = accounts.some((a) => a.code === '4-02-01-990')
+        ? '4-02-01-990'
+        : (accounts[accounts.length - 1]?.code ?? '4-02-01-990');
+      const metricsByCode = new Map<
+        string,
+        { income: number; dst: number; remittedDst: number; deposited: number; undeposited: number }
+      >();
+      for (const acc of accounts) {
+        metricsByCode.set(acc.code, { income: 0, dst: 0, remittedDst: 0, deposited: 0, undeposited: 0 });
+      }
+
+      for (const tx of paidTransactions) {
+        const matchedOr = findMatchingReceiptForTx(tx, dateRange?.officialReceipts);
+        const b = classifyUacsBreakdown(tx, matchedOr, dateRange?.uacsAccounts, dateRange?.fees);
+        const isUndeposited =
+          matchedOr !== undefined &&
+          matchedOr.status === 'Issued' &&
+          (matchedOr.depositId === null || matchedOr.depositId === undefined);
+
+        const byCode = b.amountByUacsCode ?? {};
+        for (const [code, amt] of Object.entries(byCode)) {
+          if (uacsLookup.isTaxCode(code) || amt <= 0) continue;
+          const bucket = metricsByCode.get(code) ?? metricsByCode.get(fallbackCode);
+          if (bucket === undefined) continue;
+          bucket.income += amt;
+          if (isUndeposited) {
+            bucket.undeposited += amt;
+          } else {
+            bucket.deposited += amt;
+          }
+        }
+
+        if (b.dst > 0) {
+          const dstBucket = metricsByCode.get(b.btrCode) ?? metricsByCode.get(fallbackCode);
+          if (dstBucket !== undefined) {
+            dstBucket.dst += b.dst;
+            if (isUndeposited) {
+              dstBucket.undeposited += b.dst;
+            } else {
+              dstBucket.remittedDst += b.dst;
+            }
+          }
+        }
+      }
 
       let sumMonthCollected = 0;
       let sumDst = 0;
+      let sumRemittedDst = 0;
       let sumDeposited = 0;
       let sumUndeposited = 0;
 
       for (const acc of accounts) {
-        const matchingTx = paidTransactions.filter((tx) => classifyUacsBreakdown(tx).btrCode === acc.code);
-        const thisMonthCollected = matchingTx.reduce((sum, t) => sum + (t.amount ?? 0), 0);
-        const dstCollected = matchingTx.reduce((sum, t) => {
-          const amt = t.amount ?? 0;
-          return sum + (amt >= 30 ? 30 : 0);
-        }, 0);
-        const remittedDst = dstCollected;
-        const depositedBtr = Math.max(0, thisMonthCollected - remittedDst);
-        const ytdCollected = thisMonthCollected;
-        const ytdDeposited = depositedBtr;
-        const undeposited = Math.max(0, thisMonthCollected - remittedDst - depositedBtr);
+        const m = metricsByCode.get(acc.code) ?? { income: 0, dst: 0, remittedDst: 0, deposited: 0, undeposited: 0 };
+        sumMonthCollected += m.income;
+        sumDst += m.dst;
+        sumRemittedDst += m.remittedDst;
+        sumDeposited += m.deposited;
+        sumUndeposited += m.undeposited;
 
-        sumMonthCollected += thisMonthCollected;
-        sumDst += dstCollected;
-        sumDeposited += depositedBtr;
-        sumUndeposited += undeposited;
-
-        content += `${q(acc.title)},${q(acc.code)},${thisMonthCollected.toFixed(2)},${dstCollected.toFixed(2)},${remittedDst.toFixed(2)},${depositedBtr.toFixed(2)},${ytdCollected.toFixed(2)},${ytdDeposited.toFixed(2)},${undeposited.toFixed(2)}\n`;
+        content += `${q(acc.title)},${q(acc.code)},${m.income.toFixed(2)},${m.dst.toFixed(2)},${m.remittedDst.toFixed(2)},${m.deposited.toFixed(2)},${m.income.toFixed(2)},${m.deposited.toFixed(2)},${m.undeposited.toFixed(2)}\n`;
       }
 
-      content += `"TOTAL","",${sumMonthCollected.toFixed(2)},${sumDst.toFixed(2)},${sumDst.toFixed(2)},${sumDeposited.toFixed(2)},${sumMonthCollected.toFixed(2)},${sumDeposited.toFixed(2)},${sumUndeposited.toFixed(2)}\n`;
+      content += `"TOTAL","",${sumMonthCollected.toFixed(2)},${sumDst.toFixed(2)},${sumRemittedDst.toFixed(2)},${sumDeposited.toFixed(2)},${sumMonthCollected.toFixed(2)},${sumDeposited.toFixed(2)},${sumUndeposited.toFixed(2)}\n`;
       break;
     }
 
@@ -1039,6 +1655,7 @@ export function generateStatutoryCsv(
 
       const groupCounter = new Map<string, { count: number; totalAmount: number }>();
       let grandTotalAmount = 0;
+      let grandTotalTransactions = 0;
 
       for (const app of scopedApplications) {
         const row = resolveApplicationSummaryRow(app, paidTransactions, tenantName);
@@ -1050,18 +1667,33 @@ export function generateStatutoryCsv(
           content += `${q(row.appType)},${q(row.companyName)},${q(`${row.filingType} (${row.workflowStatus})`)},${q(row.address)},${q(row.permitNo)},${q(row.refNo)},${q(row.dateFiling)},${q(row.expDate)},${q(row.orNo)},${row.amount.toFixed(2)},${q(row.datePaid)},${q(row.staffBy)}\n`;
         }
 
-        const groupKey = isNtcSheet
-          ? `${row.appType} (${row.filingType})`
-          : reportCode === 'NTC-APP-SUM-EVAL'
-          ? row.staffBy
-          : reportCode === 'NTC-APP-SUM-ENT'
-          ? row.companyName
-          : row.appType;
-        const prev = groupCounter.get(groupKey) ?? { count: 0, totalAmount: 0 };
-        groupCounter.set(groupKey, {
-          count: prev.count + 1,
-          totalAmount: prev.totalAmount + row.amount,
-        });
+        const expanded = expandMisTransactions([app]);
+        const txCountForApp = expanded.length > 0 ? expanded.length : 1;
+        grandTotalTransactions += txCountForApp;
+
+        if (isNtcSheet) {
+          const actions = expanded.length > 0 ? expanded.map((tx) => tx.actionKind) : [row.filingType];
+          for (const action of actions) {
+            const groupKey = `${row.appType} (${action})`;
+            const prev = groupCounter.get(groupKey) ?? { count: 0, totalAmount: 0 };
+            groupCounter.set(groupKey, {
+              count: prev.count + 1,
+              totalAmount: prev.totalAmount,
+            });
+          }
+        } else {
+          const groupKey =
+            reportCode === 'NTC-APP-SUM-EVAL'
+              ? row.staffBy
+              : reportCode === 'NTC-APP-SUM-ENT'
+              ? row.companyName
+              : row.appType;
+          const prev = groupCounter.get(groupKey) ?? { count: 0, totalAmount: 0 };
+          groupCounter.set(groupKey, {
+            count: prev.count + txCountForApp,
+            totalAmount: prev.totalAmount + row.amount,
+          });
+        }
       }
 
       content += isNtcSheet
@@ -1073,8 +1705,8 @@ export function generateStatutoryCsv(
           : `${q(gName)},${statsObj.count},${statsObj.totalAmount.toFixed(2)}\n`;
       }
       content += isNtcSheet
-        ? `TOTAL,${scopedApplications.length}\n`
-        : `TOTAL,${scopedApplications.length},${grandTotalAmount.toFixed(2)}\n`;
+        ? `TOTAL,${grandTotalTransactions}\n`
+        : `TOTAL,${grandTotalTransactions},${grandTotalAmount.toFixed(2)}\n`;
       break;
     }
 
@@ -1110,15 +1742,16 @@ export function generateStatutoryCsv(
       let grandCollected = 0;
       let grandDeposited = 0;
 
+      const expandedVolumeTx = expandMisTransactions(scopedApplications);
       for (const s of streams) {
-        const streamApps = scopedApplications.filter((a) => classifyVolumeStream(a) === s);
-        const mCounts = countAppsByVolumeBuckets(streamApps, buckets);
-        const rowSum = streamApps.length;
-        const issued = streamApps.filter((a) => a.status === 'Approved' || a.status === 'Completed').length;
-        const returned = streamApps.filter((a) => a.status === 'Returned').length;
+        const streamExpanded = expandedVolumeTx.filter((tx) => classifyVolumeStream(tx.sourceApplication) === s);
+        const mCounts = countTransactionsByVolumeBuckets(streamExpanded, buckets);
+        const rowSum = streamExpanded.length;
+        const issued = streamExpanded.filter((tx) => tx.sourceApplication.status === 'Approved' || tx.sourceApplication.status === 'Completed').length;
+        const returned = streamExpanded.filter((tx) => tx.sourceApplication.status === 'Returned').length;
         const inProc = Math.max(0, rowSum - issued - returned);
 
-        const streamAppIds = new Set(streamApps.map((a) => a.id));
+        const streamAppIds = new Set(streamExpanded.map((tx) => tx.sourceApplication.id));
         const streamTx = paidTransactions.filter((t) => streamAppIds.has(t.id));
         const collected = streamTx.reduce((sum, t) => sum + (t.amount ?? 0), 0);
         const deposited = streamTx
@@ -1249,6 +1882,136 @@ export function generateStatutoryCsv(
       break;
     }
 
+    case 'ARTA-CSM-EXT': {
+      filename = `ARTA_CSM_External_${cleanTenant}_${dateStamp}.csv`;
+      const scope = (dateRange?.evaluatorFilter ?? 'all').trim().toLowerCase();
+      const scopedFb = feedback.filter((fb) => {
+        const parsed = parseNtcCsmSurveyRatings(fb.surveyRatingsJson);
+        if (scope === 'csm-only') return parsed !== null || fb.feedbackContext === 'PreRelease';
+        if (scope === 'online') return parsed?.channel === 'Online';
+        if (scope === 'walk-in') return parsed?.channel === 'WalkIn';
+        return true;
+      });
+
+      const ageCounts = [0, 0, 0, 0, 0, 0];
+      const sexCounts = [0, 0, 0];
+      const typeCounts = [0, 0, 0, 0];
+      const sqdKeys: ReadonlyArray<{
+        code: string;
+        label: string;
+        key: 'sqd0' | 'sqd1' | 'sqd2' | 'sqd3' | 'sqd4' | 'sqd5' | 'sqd6' | 'sqd7' | 'sqd8';
+      }> = [
+        { code: 'SQD0', label: 'SQD0 (Overall Satisfaction)', key: 'sqd0' },
+        { code: 'SQD1', label: '1. Responsiveness', key: 'sqd1' },
+        { code: 'SQD2', label: '2. Reliability', key: 'sqd2' },
+        { code: 'SQD3', label: '3. Access and Facilities', key: 'sqd3' },
+        { code: 'SQD4', label: '4. Communication', key: 'sqd4' },
+        { code: 'SQD5', label: '5. Costs', key: 'sqd5' },
+        { code: 'SQD6', label: '6. Integrity', key: 'sqd6' },
+        { code: 'SQD7', label: '7. Assurance', key: 'sqd7' },
+        { code: 'SQD8', label: '8. Outcome', key: 'sqd8' },
+      ];
+      const sqdTallies = sqdKeys.map(() => ({ sa: 0, a: 0, n: 0, d: 0, sd: 0, na: 0 }));
+
+      for (const fb of scopedFb) {
+        const parsed = parseNtcCsmSurveyRatings(fb.surveyRatingsJson);
+        const ageNum = parsed?.age !== undefined && /^\d+$/.test(parsed.age) ? Number(parsed.age) : null;
+        if (ageNum !== null && ageNum >= 1 && ageNum <= 120) {
+          if (ageNum <= 19) ageCounts[0]++;
+          else if (ageNum <= 34) ageCounts[1]++;
+          else if (ageNum <= 49) ageCounts[2]++;
+          else if (ageNum <= 64) ageCounts[3]++;
+          else ageCounts[4]++;
+        } else {
+          ageCounts[5]++;
+        }
+
+        if (parsed?.sex === 'Male') sexCounts[0]++;
+        else if (parsed?.sex === 'Female') sexCounts[1]++;
+        else sexCounts[2]++;
+
+        if (parsed?.clientType === 'Citizen') typeCounts[0]++;
+        else if (parsed?.clientType === 'Business') typeCounts[1]++;
+        else if (parsed?.clientType === 'Government') typeCounts[2]++;
+        else typeCounts[3]++;
+
+        sqdKeys.forEach((def, idx) => {
+          const tally = sqdTallies[idx];
+          if (tally === undefined) return;
+          const val =
+            def.key === 'sqd0'
+              ? (parsed?.sqd0 ?? Math.min(5, Math.max(1, Math.round(fb.rating))))
+              : (parsed !== null ? parsed[def.key] : 'NA');
+          if (val === 5) tally.sa++;
+          else if (val === 4) tally.a++;
+          else if (val === 3) tally.n++;
+          else if (val === 2) tally.d++;
+          else if (val === 1) tally.sd++;
+          else tally.na++;
+        });
+      }
+
+      content = `CLIENT SATISFACTION SURVEY (ARTA CSM — EXTERNAL SERVICES)\n`;
+      content += `Branch / Regional Office,${q(tenantName)}\n`;
+      content += `Period Covered,${q(period)}\n`;
+      content += `Total Respondents,${scopedFb.length}\n\n`;
+
+      content += 'DEMOGRAPHIC PROFILE\nCategory,Group,Total\n';
+      const ageLabels = ['1. 19 or lower', '2. 20-34', '3. 35-49', '4. 50-64', '5. 65 or higher', '6. Did not specify'];
+      ageLabels.forEach((lbl, i) => {
+        content += `Age,${q(lbl)},${ageCounts[i] ?? 0}\n`;
+      });
+      const sexLabels = ['1. Male', '2. Female', '3. Did not specify'];
+      sexLabels.forEach((lbl, i) => {
+        content += `Sex,${q(lbl)},${sexCounts[i] ?? 0}\n`;
+      });
+      const typeLabels = ['Citizen', 'Business', 'Government', 'Did not specify'];
+      typeLabels.forEach((lbl, i) => {
+        content += `Customer Type,${q(lbl)},${typeCounts[i] ?? 0}\n`;
+      });
+
+      content += '\nSERVICE QUALITY DIMENSIONS (SQD0 & SQD1-SQD8)\n';
+      content += 'Dimension,Strongly Agree,Agree,Neither Agree nor Disagree,Disagree,Strongly Disagree,N/A,Total Responses,Overall (%)\n';
+      let sumSa = 0;
+      let sumA = 0;
+      let sumN = 0;
+      let sumD = 0;
+      let sumSd = 0;
+      let sumNa = 0;
+
+      sqdKeys.forEach((def, idx) => {
+        const t = sqdTallies[idx];
+        if (t === undefined) return;
+        const total = t.sa + t.a + t.n + t.d + t.sd + t.na;
+        const valid = total - t.na;
+        const pct = valid > 0 ? `${(((t.sa + t.a) / valid) * 100).toFixed(2)}%` : 'N/A';
+        content += `${q(def.label)},${t.sa},${t.a},${t.n},${t.d},${t.sd},${t.na},${total},${q(pct)}\n`;
+        if (idx > 0) {
+          sumSa += t.sa;
+          sumA += t.a;
+          sumN += t.n;
+          sumD += t.d;
+          sumSd += t.sd;
+          sumNa += t.na;
+        }
+      });
+
+      const overallTotal = sumSa + sumA + sumN + sumD + sumSd + sumNa;
+      const overallValid = overallTotal - sumNa;
+      const overallPct = overallValid > 0 ? `${(((sumSa + sumA) / overallValid) * 100).toFixed(2)}%` : 'N/A';
+      content += `"Overall",${sumSa},${sumA},${sumN},${sumD},${sumSd},${sumNa},${overallTotal},${q(overallPct)}\n\n`;
+
+      content += 'CLIENT RESPONSES & COMMENTS\n';
+      content += 'Submission Date,Client,Service Availed,Channel,Client Type,Sex,Age,CC1,CC2,CC3,SQD0 Rating,Comment / Suggestion\n';
+      for (const fb of scopedFb) {
+        const parsed = parseNtcCsmSurveyRatings(fb.surveyRatingsJson);
+        const clientName = fb.isAnonymous ? 'Anonymous' : (fb.senderName || 'Client');
+        const channel = parsed?.channel ?? fb.feedbackContext;
+        content += `${q(fb.createdAt ?? '')},${q(clientName)},${q(fb.serviceName ?? '')},${q(channel)},${q(parsed?.clientType ?? 'Did not specify')},${q(parsed?.sex || 'Did not specify')},${q(parsed?.age ?? 'Did not specify')},${q(parsed?.cc1 ?? 'No response')},${q(parsed?.cc2 ?? 'N/A')},${q(parsed?.cc3 ?? 'N/A')},${parsed?.sqd0 ?? fb.rating},${q(fb.message ?? '')}\n`;
+      }
+      break;
+    }
+
     case 'NTC-CSMR-8888': {
       filename = `NTC_CSMR_Feedback_${cleanTenant}_${dateStamp}.csv`;
       content = 'Client / Citizen Name,Contact Email,Service Evaluated,CSAT Rating (1-5),Anonymous,Subject / Concern,Feedback Content,Resolution Status,Submission Date\n';
@@ -1321,8 +2084,10 @@ function renderMisOpsHtml(
   applications: ApplicationSummaryDto[],
   transactions: TenantTransactionDto[],
   feedback: FeedbackDto[],
-  userName?: string | null
+  userName?: string | null,
+  reportLogos?: ReportLogoConfig
 ): string {
+  const activeLogos = reportLogos ?? buildReportLogoConfig();
   const currentDateStr = new Date().toLocaleDateString('en-US', {
     month: 'long',
     day: 'numeric',
@@ -1338,16 +2103,18 @@ function renderMisOpsHtml(
     { name: 'Radio Station Inspections & Investigations', target: 80 },
   ];
 
-  const totalApps = applications.length;
-  const totalApproved = applications.filter((a) => a.status === 'Approved' || a.status === 'Completed').length;
-  const totalEvaluating = applications.filter(
-    (a) =>
-      a.status === 'Evaluating' ||
-      a.status === 'Submitted' ||
-      a.status === 'ForAccountant' ||
-      a.status === 'PendingPayment'
+  const expandedMisTx = expandMisTransactions(applications);
+  const totalFilings = applications.length;
+  const totalApps = expandedMisTx.length;
+  const totalApproved = expandedMisTx.filter((tx) => tx.sourceApplication.status === 'Approved' || tx.sourceApplication.status === 'Completed').length;
+  const totalEvaluating = expandedMisTx.filter(
+    (tx) =>
+      tx.sourceApplication.status === 'Evaluating' ||
+      tx.sourceApplication.status === 'Submitted' ||
+      tx.sourceApplication.status === 'ForAccountant' ||
+      tx.sourceApplication.status === 'PendingPayment'
   ).length;
-  const totalReturned = applications.filter((a) => a.status === 'Returned').length;
+  const totalReturned = expandedMisTx.filter((tx) => tx.sourceApplication.status === 'Returned').length;
   const paidTransactions = getPaidTransactions(transactions, applications);
   const totalRevenue = paidTransactions.reduce((sum, tx) => sum + (tx.amount ?? 0), 0);
   const avgCsat = feedback.length > 0
@@ -1355,17 +2122,17 @@ function renderMisOpsHtml(
     : '5.0';
 
   const rows = categories.map((cat, i) => {
-    const catApps = applications.filter((a) => classifyMfoIndex(a) === i);
-    const filed = catApps.length;
-    const issued = catApps.filter((a) => a.status === 'Approved' || a.status === 'Completed').length;
-    const pending = catApps.filter(
-      (a) =>
-        a.status === 'Evaluating' ||
-        a.status === 'Submitted' ||
-        a.status === 'ForAccountant' ||
-        a.status === 'PendingPayment'
+    const catTx = expandedMisTx.filter((tx) => classifyMfoIndex(tx.sourceApplication) === i);
+    const filed = catTx.length;
+    const issued = catTx.filter((tx) => tx.sourceApplication.status === 'Approved' || tx.sourceApplication.status === 'Completed').length;
+    const pending = catTx.filter(
+      (tx) =>
+        tx.sourceApplication.status === 'Evaluating' ||
+        tx.sourceApplication.status === 'Submitted' ||
+        tx.sourceApplication.status === 'ForAccountant' ||
+        tx.sourceApplication.status === 'PendingPayment'
     ).length;
-    const returned = catApps.filter((a) => a.status === 'Returned').length;
+    const returned = catTx.filter((tx) => tx.sourceApplication.status === 'Returned').length;
     const accomplishmentRate = cat.target > 0 ? Math.min(Math.round((issued / cat.target) * 100), 100) : 100;
     const slaCompliance = filed > 0 ? Math.round((issued / filed) * 100) : 100;
 
@@ -1456,11 +2223,14 @@ function renderMisOpsHtml(
 </head>
 <body>
   <div class="header-banner">
-    <div class="rep-title">Republic of the Philippines &bull; Office of the President</div>
+    ${renderReportSealBannerHtml(
+      activeLogos,
+      `<div class="rep-title">Republic of the Philippines &bull; Office of the President</div>
     <div class="agency-title">NATIONAL TELECOMMUNICATIONS COMMISSION</div>
     <div class="region-title">${tenantName}</div>
     <div class="doc-title">MANAGEMENT INFORMATION SYSTEM (MIS) OPERATIONS ACCOMPLISHMENT REPORT</div>
-    <div class="period-title">Reporting Coverage: ${period} &bull; Generated: ${currentDateStr}</div>
+    <div class="period-title">Reporting Coverage: ${period} &bull; Generated: ${currentDateStr}</div>`
+    )}
   </div>
 
   <table class="meta-box">
@@ -1518,8 +2288,8 @@ function renderMisOpsHtml(
       <td style="width: 25%; font-weight: bold;">${avgCsat} / 5.0 (${feedback.length} respondents)</td>
     </tr>
     <tr>
-      <td><strong>Total Processed Documents:</strong></td>
-      <td style="font-weight: bold;">${totalApps} applications</td>
+      <td><strong>Total Processed Transactions:</strong></td>
+      <td style="font-weight: bold;">${totalApps !== totalFilings ? `${totalFilings} applications (${totalApps} transactions)` : `${totalApps} applications`}</td>
       <td><strong>Zero Backlog / Anti-Red Tape Rating:</strong></td>
       <td style="font-weight: bold; color: #059669;">100% Compliant (RA 11032)</td>
     </tr>
@@ -1732,8 +2502,10 @@ function renderAppendix26Html(
 function renderDstRemittanceHtml(
   tenantName: string,
   period: string,
-  transactions: TenantTransactionDto[]
+  transactions: TenantTransactionDto[],
+  reportLogos?: ReportLogoConfig
 ): string {
+  const activeLogos = reportLogos ?? buildReportLogoConfig();
   const dateMap = new Map<string, TenantTransactionDto[]>();
   for (const tx of transactions) {
     const d = (tx.date ?? '').slice(0, 10);
@@ -1785,12 +2557,15 @@ function renderDstRemittanceHtml(
 </head>
 <body>
   <div class="header">
-    <div style="font-size: 10px; text-transform: uppercase;">Republic of the Philippines • Office of the President</div>
+    ${renderReportSealBannerHtml(
+      activeLogos,
+      `<div style="font-size: 10px; text-transform: uppercase;">Republic of the Philippines • Office of the President</div>
     <div style="font-size: 14px; font-weight: bold;">NATIONAL TELECOMMUNICATIONS COMMISSION</div>
     <div style="font-size: 12px; font-weight: bold; color: #2563eb;">${tenantName}</div>
     <div style="font-size: 11px; margin-top: 4px;">For the Period: <strong>${period}</strong></div>
     <div class="title">MONTHLY REPORT OF DOCUMENTARY STAMP TAX COLLECTION AND REMITTANCE</div>
-    <div style="font-size: 10px; color: #64748b;">(Pursuant to NIRC Sec. 173-201 & TRAIN Law RA 10963 • BIR Form 2000-OT Attachment)</div>
+    <div style="font-size: 10px; color: #64748b;">(Pursuant to NIRC Sec. 173-201 & TRAIN Law RA 10963 • BIR Form 2000-OT Attachment)</div>`
+    )}
   </div>
 
   <table class="grid">
@@ -1841,8 +2616,10 @@ function renderDstRemittanceHtml(
 function renderBtrIncomeHtml(
   tenantName: string,
   period: string,
-  transactions: TenantTransactionDto[]
+  transactions: TenantTransactionDto[],
+  reportLogos?: ReportLogoConfig
 ): string {
+  const activeLogos = reportLogos ?? buildReportLogoConfig();
   const accounts = [
     { title: 'Permit Fees', code: '4-02-01-010' },
     { title: 'Registration Fees', code: '4-02-01-020' },
@@ -1912,11 +2689,14 @@ function renderBtrIncomeHtml(
 </head>
 <body>
   <div class="header">
-    <div style="font-size: 10px;">Office of the President</div>
+    ${renderReportSealBannerHtml(
+      activeLogos,
+      `<div style="font-size: 10px;">Office of the President</div>
     <div style="font-size: 13px; font-weight: bold;">NATIONAL TELECOMMUNICATIONS COMMISSION</div>
     <div style="font-size: 11px; font-weight: bold; color: #2563eb;">${tenantName}</div>
     <div style="font-size: 12px; font-weight: bold; margin-top: 4px;">MONTHLY REPORT OF INCOME COLLECTED AND INCOME DEPOSITED WITH THE BUREAU OF THE TREASURY</div>
-    <div style="font-size: 11px;">FOR THE MONTH OF <u>${period}</u></div>
+    <div style="font-size: 11px;">FOR THE MONTH OF <u>${period}</u></div>`
+    )}
   </div>
 
   <table class="grid">
@@ -1988,10 +2768,13 @@ function renderApplicationSummaryHtml(
 
   const groupCounter = new Map<string, { count: number; totalAmount: number }>();
   let grandTotalAmount = 0;
+  let grandTotalTransactions = 0;
 
   const rows = applications.map((app) => {
     const r = resolveApplicationSummaryRow(app, transactions, tenantName, userName);
     grandTotalAmount += r.amount;
+    const txCountForApp = Math.max(1, expandMisTransactions([app]).length);
+    grandTotalTransactions += txCountForApp;
 
     const groupKey = isEvaluator
       ? r.staffBy
@@ -2000,7 +2783,7 @@ function renderApplicationSummaryHtml(
       : r.appType;
     const prev = groupCounter.get(groupKey) ?? { count: 0, totalAmount: 0 };
     groupCounter.set(groupKey, {
-      count: prev.count + 1,
+      count: prev.count + txCountForApp,
       totalAmount: prev.totalAmount + r.amount,
     });
 
@@ -2093,7 +2876,7 @@ function renderApplicationSummaryHtml(
       ${summaryRows}
       <tr style="font-weight: bold; background-color: #f1f5f9;">
         <td style="border: 1px solid #000; padding: 3px 6px;">TOTAL:</td>
-        <td style="border: 1px solid #000; padding: 3px 6px; text-align: center;">${applications.length}</td>
+        <td style="border: 1px solid #000; padding: 3px 6px; text-align: center;">${grandTotalTransactions}</td>
         <td style="border: 1px solid #000; padding: 3px 6px; text-align: right;">₱${grandTotalAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
       </tr>
     </tbody>
@@ -2112,8 +2895,10 @@ function renderApplicationSummaryHtml(
 function renderExamMasterlistHtml(
   tenantName: string,
   period: string,
-  applications: ApplicationSummaryDto[]
+  applications: ApplicationSummaryDto[],
+  reportLogos?: ReportLogoConfig
 ): string {
+  const activeLogos = reportLogos ?? buildReportLogoConfig();
   const examApps = applications.filter((a) => {
     const cat = `${a.serviceCategory ?? ''} ${a.serviceName ?? ''} ${a.serviceVariantName ?? ''}`.toLowerCase();
     return cat.includes('exam') || cat.includes('operator') || cat.includes('roce') || cat.includes('amateur') || cat.includes('rroc');
@@ -2168,11 +2953,14 @@ function renderExamMasterlistHtml(
 </head>
 <body>
   <div class="header">
-    <div style="font-size: 10px;">Republic of the Philippines • Office of the President</div>
+    ${renderReportSealBannerHtml(
+      activeLogos,
+      `<div style="font-size: 10px;">Republic of the Philippines • Office of the President</div>
     <div style="font-size: 13px; font-weight: bold;">NATIONAL TELECOMMUNICATIONS COMMISSION</div>
     <div style="font-size: 11px; font-weight: bold; color: #2563eb;">${tenantName}</div>
     <div style="font-size: 12px; font-weight: bold; margin-top: 6px;">MASTERLIST FOR COMMERCIAL AND NON-COMMERCIAL RADIO OPERATOR EXAMINATION</div>
-    <div style="font-size: 11px;">Examination Schedule: <strong>${period}</strong></div>
+    <div style="font-size: 11px;">Examination Schedule: <strong>${period}</strong></div>`
+    )}
   </div>
 
   <div class="room-header">
@@ -2240,15 +3028,16 @@ function renderVolumeReportHtml(
   let grandUndeposited = 0;
   const colTotals = new Array<number>(buckets.length).fill(0);
 
+  const expandedVolumeTx = expandMisTransactions(applications);
   const rows = streams.map((s) => {
-    const streamApps = applications.filter((a) => classifyVolumeStream(a) === s);
-    const mCounts = countAppsByVolumeBuckets(streamApps, buckets);
-    const count = streamApps.length;
-    const issued = streamApps.filter((a) => a.status === 'Approved' || a.status === 'Completed').length;
-    const returned = streamApps.filter((a) => a.status === 'Returned').length;
+    const streamExpanded = expandedVolumeTx.filter((tx) => classifyVolumeStream(tx.sourceApplication) === s);
+    const mCounts = countTransactionsByVolumeBuckets(streamExpanded, buckets);
+    const count = streamExpanded.length;
+    const issued = streamExpanded.filter((tx) => tx.sourceApplication.status === 'Approved' || tx.sourceApplication.status === 'Completed').length;
+    const returned = streamExpanded.filter((tx) => tx.sourceApplication.status === 'Returned').length;
     const inProc = Math.max(0, count - issued - returned);
 
-    const streamAppIds = new Set(streamApps.map((a) => a.id));
+    const streamAppIds = new Set(streamExpanded.map((tx) => tx.sourceApplication.id));
     const streamTx = transactions.filter((t) => streamAppIds.has(t.id));
     const collected = streamTx.reduce((sum, t) => sum + (t.amount ?? 0), 0);
     const deposited = streamTx
@@ -2364,20 +3153,22 @@ export function generateStatutoryPrintableHtml(
   );
   const paidTransactions = getPaidTransactions(transactions, scopedApplications);
 
+  const activeLogos = dateRange?.reportLogos ?? buildReportLogoConfig();
+
   // Route to the exact dedicated government layout corresponding to the report
   switch (reportMetadata.code) {
     case 'NTC-MIS-OPS':
-      return renderMisOpsHtml(reportMetadata, effectiveTenantName, effectivePeriod, scopedApplications, paidTransactions, feedback, userName);
+      return renderMisOpsHtml(reportMetadata, effectiveTenantName, effectivePeriod, scopedApplications, paidTransactions, feedback, userName, activeLogos);
 
     case 'NTC-COA-APP26-M':
     case 'NTC-COA-APP26-D':
       return renderAppendix26Html(reportMetadata, effectiveTenantName, effectivePeriod, paidTransactions, userName);
 
     case 'NTC-BIR-DST-01':
-      return renderDstRemittanceHtml(effectiveTenantName, effectivePeriod, paidTransactions);
+      return renderDstRemittanceHtml(effectiveTenantName, effectivePeriod, paidTransactions, activeLogos);
 
     case 'NTC-BTR-INC-01':
-      return renderBtrIncomeHtml(effectiveTenantName, effectivePeriod, paidTransactions);
+      return renderBtrIncomeHtml(effectiveTenantName, effectivePeriod, paidTransactions, activeLogos);
 
     case 'NTC-APP-SUM-EVAL':
     case 'NTC-APP-SUM-SVC':
@@ -2385,14 +3176,14 @@ export function generateStatutoryPrintableHtml(
       return renderApplicationSummaryHtml(reportMetadata, effectiveTenantName, effectivePeriod, scopedApplications, paidTransactions, userName);
 
     case 'NTC-EXAM-MST-01':
-      return renderExamMasterlistHtml(effectiveTenantName, effectivePeriod, scopedApplications);
+      return renderExamMasterlistHtml(effectiveTenantName, effectivePeriod, scopedApplications, activeLogos);
 
     case 'NTC-APP-VOL-01':
       return renderVolumeReportHtml(effectiveTenantName, effectivePeriod, scopedApplications, paidTransactions, dateRange);
 
     default:
       // General Statutory Reports (NTC-BAR-1, ARTA, SPECTRUM, CSMR, NOV)
-      return renderGenericStatutoryHtml(reportMetadata, effectiveTenantName, effectivePeriod, scopedApplications, paidTransactions, feedback, userName);
+      return renderGenericStatutoryHtml(reportMetadata, effectiveTenantName, effectivePeriod, scopedApplications, paidTransactions, feedback, userName, activeLogos);
   }
 }
 
@@ -2403,8 +3194,10 @@ function renderGenericStatutoryHtml(
   applications: ApplicationSummaryDto[],
   transactions: TenantTransactionDto[],
   feedback: FeedbackDto[],
-  userName?: string | null
+  userName?: string | null,
+  reportLogos?: ReportLogoConfig
 ): string {
+  const activeLogos = reportLogos ?? buildReportLogoConfig();
   const currentDateStr = new Date().toLocaleDateString('en-US', {
     month: 'long',
     day: 'numeric',
@@ -2558,6 +3351,9 @@ function renderGenericStatutoryHtml(
 <body>
   <table class="header-table">
     <tr>
+      <td style="width: 60px; vertical-align: middle; text-align: center; padding-right: 10px;">
+        <img src="${activeLogos.leftSealUrl}" alt="Government Seal" style="width: 52px; height: 52px; object-fit: contain;" onerror="this.style.display='none'" />
+      </td>
       <td>
         <div class="rep-title">Republic of the Philippines • Office of the President</div>
         <div class="gov-agency">NATIONAL TELECOMMUNICATIONS COMMISSION</div>
@@ -2566,6 +3362,9 @@ function renderGenericStatutoryHtml(
       <td style="text-align: right; vertical-align: top;">
         <span class="report-code-badge">${reportMetadata.code}</span>
         <div style="font-size: 10px; color: #64748b; margin-top: 6px;">Generated: ${currentDateStr}</div>
+      </td>
+      <td style="width: 60px; vertical-align: middle; text-align: center; padding-left: 10px;">
+        <img src="${activeLogos.agencySealUrl}" alt="NTC Official Seal" style="width: 52px; height: 52px; object-fit: contain;" onerror="this.style.display='none'" />
       </td>
     </tr>
   </table>

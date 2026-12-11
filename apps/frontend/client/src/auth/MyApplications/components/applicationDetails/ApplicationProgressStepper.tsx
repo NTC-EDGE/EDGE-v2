@@ -10,6 +10,8 @@ interface ApplicationProgressStepperProps {
   status?: string;
   remarks?: string;
   isAssessmentOnly?: boolean;
+  isFeedbackPending?: boolean;
+  hasSubmittedFeedback?: boolean;
 }
 
 function getServiceDocumentType(category?: string, serviceName?: string): string {
@@ -28,6 +30,8 @@ export function ApplicationProgressStepper({
   status,
   remarks,
   isAssessmentOnly = false,
+  isFeedbackPending = false,
+  hasSubmittedFeedback = false,
 }: ApplicationProgressStepperProps) {
   const { width } = useWindowDimensions();
   const isMobile = width < 640;
@@ -75,8 +79,28 @@ export function ApplicationProgressStepper({
         { step: 1, label: 'Submitted', subLabel: 'Application received' },
         { step: 2, label: 'Evaluation', subLabel: 'Technical review' },
         { step: 3, label: 'Payment', subLabel: paymentSubLabel },
-        { step: 4, label: 'Issuance', subLabel: currentStepIndex > 4 ? `${docLabel} issued` : `${docLabel} processing` },
-        { step: 5, label: 'Complete', subLabel: `${docLabel} ready` },
+        {
+          step: 4,
+          label: 'Issuance',
+          subLabel:
+            currentStepIndex > 4
+              ? `${docLabel} issued`
+              : currentStepIndex === 4 && isFeedbackPending
+                ? 'Issuing · CSM pending'
+                : currentStepIndex === 4 && hasSubmittedFeedback
+                  ? 'Issuing · CSM done'
+                  : `${docLabel} processing`,
+        },
+        {
+          step: 5,
+          label: 'Complete',
+          subLabel:
+            currentStepIndex === 5 && isFeedbackPending
+              ? 'Complete CSM to unlock'
+              : currentStepIndex === 5 && hasSubmittedFeedback
+                ? `${docLabel} unlocked`
+                : `${docLabel} ready`,
+        },
       ];
 
   const maxStep = isAssessmentOnly ? 3 : 5;

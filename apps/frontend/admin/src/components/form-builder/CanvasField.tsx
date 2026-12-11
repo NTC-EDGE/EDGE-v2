@@ -146,7 +146,7 @@ export function CanvasField(props: CanvasFieldProps) {
           </div>
 
           {isSectionHeader && isCollapsed ? (
-            <div className="py-1 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 bg-indigo-50/60 dark:bg-indigo-950/30 px-3 py-1.5 rounded-lg border border-indigo-100 dark:border-indigo-900/40 mt-1">
+            <div className="py-1 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400 bg-indigo-50/60 dark:bg-indigo-950/30 px-3 py-1.5 rounded-lg border border-indigo-100 dark:border-indigo-900/40 mt-1">
               <span className="italic text-indigo-900 dark:text-indigo-300">
                 {childFieldCount === 0 ? "No fields in this section" : `${childFieldCount} ${childFieldCount === 1 ? "field" : "fields"} bundled inside (minimized)`}
               </span>
@@ -170,7 +170,7 @@ export function CanvasField(props: CanvasFieldProps) {
             className={`flex-shrink-0 flex items-center gap-1 transition-opacity ${
               isSelected
                 ? "opacity-100"
-                : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+                : "opacity-100 lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100"
             }`}
           >
             {canToggleRepeater && onToggleRepeater && (

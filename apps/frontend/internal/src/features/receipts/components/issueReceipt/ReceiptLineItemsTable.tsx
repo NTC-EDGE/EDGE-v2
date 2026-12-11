@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, TouchableOpacity, TextInput } from 'react-native';
+import { View, Text, TouchableOpacity, TextInput, useWindowDimensions } from 'react-native';
 import { Icon as Lucide, useTheme } from '@edge/ui';
 import { IssueReceiptLineItemInput, ReceiptFeeItemDto } from '@edge/api';
 import { FeeSuggestionsDropdown } from '../FeeSuggestionsDropdown';
@@ -33,6 +33,8 @@ export function ReceiptLineItemsTable({
   handleSelectFee,
 }: ReceiptLineItemsTableProps) {
   const { colors } = useTheme();
+  const { width } = useWindowDimensions();
+  const isNarrowLine = width < 520;
 
   return (
     <View
@@ -128,8 +130,8 @@ export function ReceiptLineItemsTable({
               },
             ]}
           >
-            <View style={styles.lineItemRow}>
-              <View style={{ flex: 3, marginRight: 8, position: 'relative' }}>
+            <View style={[styles.lineItemRow, isNarrowLine && styles.lineItemRowStacked]}>
+              <View style={isNarrowLine ? styles.lineItemDescStacked : { flex: 3, marginRight: 8, position: 'relative' }}>
                 <View style={[styles.searchInputWrapper, { borderColor: colors.neutral[300] }]}>
                   <Lucide name="search" size={14} color={colors.neutral[400]} style={{ marginRight: 6 }} />
                   <TextInput
@@ -146,29 +148,31 @@ export function ReceiptLineItemsTable({
                 </View>
               </View>
 
-              <View style={{ width: 140, marginRight: 6 }}>
-                <View style={[styles.amountInputWrapper, { borderColor: colors.neutral[300] }]}>
-                  <Text style={[styles.currencyPrefix, { color: colors.neutral[500] }]}>₱</Text>
-                  <TextInput
-                    style={[styles.amountInput, { color: colors.text }]}
-                    keyboardType="numeric"
-                    placeholder="0.00"
-                    placeholderTextColor={colors.neutral[400]}
-                    value={item.amount > 0 ? item.amount.toString() : ''}
-                    onChangeText={(val) => handleUpdateLineItem(idx, 'amount', val)}
-                  />
+              <View style={isNarrowLine ? styles.lineItemAmountActionRow : styles.lineItemAmountInlineRow}>
+                <View style={isNarrowLine ? { flex: 1 } : { width: 140, marginRight: 6 }}>
+                  <View style={[styles.amountInputWrapper, { borderColor: colors.neutral[300] }]}>
+                    <Text style={[styles.currencyPrefix, { color: colors.neutral[500] }]}>₱</Text>
+                    <TextInput
+                      style={[styles.amountInput, { color: colors.text }]}
+                      keyboardType="numeric"
+                      placeholder="0.00"
+                      placeholderTextColor={colors.neutral[400]}
+                      value={item.amount > 0 ? item.amount.toString() : ''}
+                      onChangeText={(val) => handleUpdateLineItem(idx, 'amount', val)}
+                    />
+                  </View>
                 </View>
-              </View>
 
-              {lineItems.length > 1 && (
-                <TouchableOpacity
-                  onPress={() => handleRemoveLineItem(idx)}
-                  style={styles.removeItemBtn}
-                  accessibilityLabel="Remove Line Item"
-                >
-                  <Lucide name="trash-2" size={15} color={colors.semantic.error} />
-                </TouchableOpacity>
-              )}
+                {lineItems.length > 1 && (
+                  <TouchableOpacity
+                    onPress={() => handleRemoveLineItem(idx)}
+                    style={styles.removeItemBtn}
+                    accessibilityLabel="Remove Line Item"
+                  >
+                    <Lucide name="trash-2" size={15} color={colors.semantic.error} />
+                  </TouchableOpacity>
+                )}
+              </View>
             </View>
 
             {activeSuggestionIndex === idx && (

@@ -49,7 +49,7 @@ export function SupportFilterToolbar({
         <select
           value={regionFilter}
           onChange={(e) => onRegionChange(e.target.value)}
-          className="bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-cyan-500 cursor-pointer max-w-[200px] truncate"
+          className="w-full sm:w-auto max-w-full sm:max-w-[200px] min-w-0 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-cyan-500 cursor-pointer truncate"
         >
           <option value="ALL">All Regions (Global Directory)</option>
           {regions.map((reg) => (
@@ -60,14 +60,14 @@ export function SupportFilterToolbar({
         </select>
 
         {/* Account Status Filter */}
-        <div className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400 shrink-0 ml-1">
+        <div className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400 shrink-0 sm:ml-1">
           <Filter className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
           <span>Status:</span>
         </div>
         <select
           value={statusFilter}
           onChange={(e) => onStatusChange(e.target.value)}
-          className="bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-cyan-500 cursor-pointer"
+          className="w-full sm:w-auto max-w-full min-w-0 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-cyan-500 cursor-pointer"
         >
           <option value="ALL">All Statuses</option>
           <option value="active">Active</option>
@@ -80,7 +80,7 @@ export function SupportFilterToolbar({
         <select
           value={roleFilter}
           onChange={(e) => onRoleChange(e.target.value)}
-          className="bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-cyan-500 cursor-pointer"
+          className="w-full sm:w-auto max-w-full min-w-0 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-cyan-500 cursor-pointer"
         >
           <option value="ALL">All Assigned Roles</option>
           <option value="System Administrator">System Administrator</option>

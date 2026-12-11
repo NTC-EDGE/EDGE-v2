@@ -51,48 +51,48 @@ public static class Ntc109Fields
 
     public static class Applicant
     {
-        public static readonly PdfField Name = new("Applicant.Name", 153.0, 377.0, FontSize: 8.0, IsBold: true);
-        public static readonly PdfField CpcCpcnPaRslNo = new("Applicant.CpcCpcnPaRslNo", 153.0, 392.0, FontSize: 8.0);
-        public static readonly PdfField Validity = new("Applicant.Validity", 430.0, 392.0, FontSize: 8.0);
+        public static readonly PdfField Name = new("Applicant.Name", 153.0, 377.0, Width: 415.0, FontSize: 8.0, IsBold: true, MinFontSize: 5.5);
+        public static readonly PdfField CpcCpcnPaRslNo = new("Applicant.CpcCpcnPaRslNo", 153.0, 392.0, Width: 185.0, FontSize: 8.0, MinFontSize: 5.5);
+        public static readonly PdfField Validity = new("Applicant.Validity", 430.0, 392.0, Width: 140.0, FontSize: 8.0, MinFontSize: 5.5);
 
-        public static readonly PdfField UnitRoomBldgNo = new("Applicant.UnitRoomBldgNo", 153.0, 407.0, FontSize: 8.0);
-        public static readonly PdfField Street = new("Applicant.Street", 430.0, 407.0, FontSize: 8.0);
+        public static readonly PdfField UnitRoomBldgNo = new("Applicant.UnitRoomBldgNo", 153.0, 407.0, Width: 185.0, FontSize: 8.0, MinFontSize: 5.5);
+        public static readonly PdfField Street = new("Applicant.Street", 430.0, 407.0, Width: 140.0, FontSize: 8.0, MinFontSize: 5.5);
 
-        public static readonly PdfField Barangay = new("Applicant.Barangay", 153.0, 422.0, FontSize: 8.0);
-        public static readonly PdfField CityMunicipality = new("Applicant.CityMunicipality", 430.0, 422.0, FontSize: 8.0);
+        public static readonly PdfField Barangay = new("Applicant.Barangay", 153.0, 422.0, Width: 185.0, FontSize: 8.0, MinFontSize: 5.5);
+        public static readonly PdfField CityMunicipality = new("Applicant.CityMunicipality", 430.0, 422.0, Width: 140.0, FontSize: 8.0, MinFontSize: 5.5);
 
-        public static readonly PdfField Province = new("Applicant.Province", 153.0, 437.0, FontSize: 8.0);
-        public static readonly PdfField ZipCode = new("Applicant.ZipCode", 430.0, 437.0, FontSize: 8.0);
+        public static readonly PdfField Province = new("Applicant.Province", 153.0, 437.0, Width: 185.0, FontSize: 8.0, MinFontSize: 5.5);
+        public static readonly PdfField ZipCode = new("Applicant.ZipCode", 430.0, 437.0, Width: 140.0, FontSize: 8.0, MinFontSize: 5.5);
 
-        public static readonly PdfField ContactNumber = new("Applicant.ContactNumber", 153.0, 452.0, FontSize: 8.0);
-        public static readonly PdfField Email = new("Applicant.Email", 430.0, 452.0, FontSize: 8.0);
+        public static readonly PdfField ContactNumber = new("Applicant.ContactNumber", 153.0, 452.0, Width: 185.0, FontSize: 8.0, MinFontSize: 5.5);
+        public static readonly PdfField Email = new("Applicant.Email", 430.0, 452.0, Width: 140.0, FontSize: 8.0, MinFontSize: 5.5);
     }
 
     public static class ProposedStation
     {
-        public static readonly PdfField ExactLocation = new("ProposedStation.ExactLocation", 176.0, 482.0, FontSize: 8.0);
-        public static readonly PdfField MakeModel = new("ProposedStation.MakeModel", 458.0, 482.0, FontSize: 8.0);
+        public static readonly PdfField ExactLocation = new("ProposedStation.ExactLocation", 176.0, 482.0, Width: 180.0, FontSize: 8.0, MinFontSize: 5.5);
+        public static readonly PdfField MakeModel = new("ProposedStation.MakeModel", 458.0, 482.0, Width: 112.0, FontSize: 8.0, MinFontSize: 5.5);
 
-        public static readonly PdfField Longitude = new("ProposedStation.Longitude", 176.0, 497.0, FontSize: 8.0);
-        public static readonly PdfField SerialNumber = new("ProposedStation.SerialNumber", 458.0, 497.0, FontSize: 8.0);
+        public static readonly PdfField Longitude = new("ProposedStation.Longitude", 176.0, 497.0, Width: 180.0, FontSize: 8.0, MinFontSize: 5.5);
+        public static readonly PdfField SerialNumber = new("ProposedStation.SerialNumber", 458.0, 497.0, Width: 112.0, FontSize: 8.0, MinFontSize: 5.5);
 
-        public static readonly PdfField Latitude = new("ProposedStation.Latitude", 176.0, 512.0, FontSize: 8.0);
-        public static readonly PdfField BwEmission = new("ProposedStation.BwEmission", 458.0, 512.0, FontSize: 8.0);
+        public static readonly PdfField Latitude = new("ProposedStation.Latitude", 176.0, 512.0, Width: 180.0, FontSize: 8.0, MinFontSize: 5.5);
+        public static readonly PdfField BwEmission = new("ProposedStation.BwEmission", 458.0, 512.0, Width: 112.0, FontSize: 8.0, MinFontSize: 5.5);
 
-        public static readonly PdfField PointsOfCommServiceArea = new("ProposedStation.PointsOfCommServiceArea", 176.0, 527.0, FontSize: 8.0);
-        public static readonly PdfField PowerOutput = new("ProposedStation.PowerOutput", 458.0, 527.0, FontSize: 8.0);
+        public static readonly PdfField PointsOfCommServiceArea = new("ProposedStation.PointsOfCommServiceArea", 176.0, 527.0, Width: 180.0, FontSize: 8.0, MinFontSize: 5.5);
+        public static readonly PdfField PowerOutput = new("ProposedStation.PowerOutput", 458.0, 527.0, Width: 112.0, FontSize: 8.0, MinFontSize: 5.5);
 
-        public static readonly PdfField AssignedFreq = new("ProposedStation.AssignedFreq", 176.0, 542.0, FontSize: 8.0);
-        public static readonly PdfField FrequencyRange = new("ProposedStation.FrequencyRange", 458.0, 542.0, FontSize: 8.0);
+        public static readonly PdfField AssignedFreq = new("ProposedStation.AssignedFreq", 176.0, 542.0, Width: 180.0, FontSize: 8.0, MinFontSize: 5.5);
+        public static readonly PdfField FrequencyRange = new("ProposedStation.FrequencyRange", 458.0, 542.0, Width: 112.0, FontSize: 8.0, MinFontSize: 5.5);
     }
 
     public static class SourceOfEquipment
     {
-        public static readonly PdfField NameOfDealer = new("SourceOfEquipment.Dealer", 153.0, 572.0, FontSize: 8.0);
-        public static readonly PdfField OrInvoiceNo = new("SourceOfEquipment.OrInvoiceNo", 458.0, 572.0, FontSize: 8.0);
+        public static readonly PdfField NameOfDealer = new("SourceOfEquipment.Dealer", 153.0, 572.0, Width: 205.0, FontSize: 8.0, MinFontSize: 5.5);
+        public static readonly PdfField OrInvoiceNo = new("SourceOfEquipment.OrInvoiceNo", 458.0, 572.0, Width: 112.0, FontSize: 8.0, MinFontSize: 5.5);
 
-        public static readonly PdfField AuthorizedSellerBuyer = new("SourceOfEquipment.AuthorizedSellerBuyer", 153.0, 587.0, FontSize: 8.0);
-        public static readonly PdfField PermitRslNo = new("SourceOfEquipment.PermitRslNo", 458.0, 587.0, FontSize: 8.0);
+        public static readonly PdfField AuthorizedSellerBuyer = new("SourceOfEquipment.AuthorizedSellerBuyer", 153.0, 587.0, Width: 205.0, FontSize: 8.0, MinFontSize: 5.5);
+        public static readonly PdfField PermitRslNo = new("SourceOfEquipment.PermitRslNo", 458.0, 587.0, Width: 112.0, FontSize: 8.0, MinFontSize: 5.5);
     }
 
     public static class IntendedUse
@@ -104,8 +104,8 @@ public static class Ntc109Fields
         public static readonly PdfField ChangeOfEquipment = new("IntendedUse.ChangeEquipment", 69.43, 645.15);
         public static readonly PdfField Other = new("IntendedUse.Other", 253.50, 645.15);
 
-        public static readonly PdfField StorageLocation = new("IntendedUse.StorageLocation", 338.0, 635.0, FontSize: 8.0);
-        public static readonly PdfField OtherDetails = new("IntendedUse.OtherDetails", 338.0, 650.0, FontSize: 8.0);
+        public static readonly PdfField StorageLocation = new("IntendedUse.StorageLocation", 338.0, 635.0, Width: 230.0, FontSize: 8.0, MinFontSize: 5.5);
+        public static readonly PdfField OtherDetails = new("IntendedUse.OtherDetails", 338.0, 650.0, Width: 230.0, FontSize: 8.0, MinFontSize: 5.5);
     }
 
     public static class Declaration
@@ -132,10 +132,10 @@ public static class Ntc109Fields
 
     public static class Payment
     {
-        public static readonly PdfField OrNo = new("Payment.OrNo", 460.0, 730.0, FontSize: 8.0);
-        public static readonly PdfField OrDateMonthDay = new("Payment.OrDateMonthDay", 460.0, 741, FontSize: 8.0);
-        public static readonly PdfField OrDateYear = new("Payment.OrDateYear", 514.0, 741.0, FontSize: 8.0);
-        public static readonly PdfField Amount = new("Payment.Amount", 435.0, 755.0, FontSize: 8.0);
+        public static readonly PdfField OrNo = new("Payment.OrNo", 460.0, 730.0, Width: 98.0, FontSize: 8.0, MinFontSize: 5.5);
+        public static readonly PdfField OrDateMonthDay = new("Payment.OrDateMonthDay", 460.0, 741, Width: 45.0, FontSize: 8.0, MinFontSize: 5.5);
+        public static readonly PdfField OrDateYear = new("Payment.OrDateYear", 514.0, 741.0, Width: 30.0, FontSize: 8.0, MinFontSize: 5.5);
+        public static readonly PdfField Amount = new("Payment.Amount", 435.0, 755.0, Width: 120.0, FontSize: 8.0, MinFontSize: 5.5);
         public static readonly PdfField CollectingOfficer = new(
             "Payment.CollectingOfficer",
             X: 458.6,
@@ -143,6 +143,7 @@ public static class Ntc109Fields
             Width: 120.0,
             HorizontalAlignment: HorizontalAlignment.Center,
             Anchor: PdfAnchor.BaselineCenter,
-            FontSize: 8.0);
+            FontSize: 8.0,
+            MinFontSize: 5.5);
     }
 }

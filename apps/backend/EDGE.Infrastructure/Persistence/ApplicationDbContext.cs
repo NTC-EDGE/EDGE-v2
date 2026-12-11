@@ -52,9 +52,11 @@ public class ApplicationDbContext : DbContext, IUnitOfWork
     public DbSet<FieldOffice> FieldOffices => Set<FieldOffice>();
     public DbSet<ServiceNote> ServiceNotes => Set<ServiceNote>();
     public DbSet<Feedback> Feedbacks => Set<Feedback>();
+    public DbSet<SupportTicket> SupportTickets => Set<SupportTicket>();
     public DbSet<SystemAnnouncement> SystemAnnouncements => Set<SystemAnnouncement>();
 
     public DbSet<Fee> Fees => Set<Fee>();
+    public DbSet<UacsAccount> UacsAccounts => Set<UacsAccount>();
     public DbSet<SystemConfig> SystemConfigs => Set<SystemConfig>();
     public DbSet<NotificationTemplate> NotificationTemplates => Set<NotificationTemplate>();
     public DbSet<SystemErrorLog> SystemErrorLogs => Set<SystemErrorLog>();
@@ -151,6 +153,11 @@ public class ApplicationDbContext : DbContext, IUnitOfWork
             entity.Property(e => e.Division).IsRequired().HasMaxLength(100);
             entity.Property(e => e.Position).IsRequired().HasMaxLength(100);
             entity.Property(e => e.Designation).HasMaxLength(100);
+            entity.Property(e => e.IsVacant).HasDefaultValue(false);
+            entity.Property(e => e.VacatedReason).HasMaxLength(100);
+            entity.Property(e => e.VacatedRemarks).HasMaxLength(500);
+            entity.Property(e => e.PreviousOccupantName).HasMaxLength(200);
+            entity.Property(e => e.PreviousOccupantEmail).HasMaxLength(200);
 
             entity.HasOne(e => e.Tenant)
                   .WithMany(t => t.Members)
@@ -160,6 +167,7 @@ public class ApplicationDbContext : DbContext, IUnitOfWork
             entity.HasOne(e => e.User)
                   .WithMany(u => u.TenantMemberships)
                   .HasForeignKey(e => e.UserId)
+                  .IsRequired(false)
                   .OnDelete(DeleteBehavior.Cascade);
 
             entity.HasOne(e => e.Role)
@@ -172,9 +180,12 @@ public class ApplicationDbContext : DbContext, IUnitOfWork
                   .HasForeignKey(e => e.FieldOfficeId)
                   .OnDelete(DeleteBehavior.SetNull);
 
-            entity.HasIndex(e => new { e.TenantId, e.UserId }).IsUnique();
+            entity.HasIndex(e => new { e.TenantId, e.UserId })
+                  .IsUnique()
+                  .HasFilter("\"UserId\" IS NOT NULL AND \"IsDeleted\" = false");
             entity.HasIndex(e => new { e.TenantId, e.RoleId });
             entity.HasIndex(e => new { e.TenantId, e.FieldOfficeId });
+            entity.HasIndex(e => new { e.TenantId, e.IsVacant });
         });
 
         // Role Configuration
@@ -423,6 +434,7 @@ public class ApplicationDbContext : DbContext, IUnitOfWork
             entity.HasIndex(e => e.UserId);
             entity.HasIndex(e => e.ServiceId);
             entity.HasIndex(e => e.ServiceVariantId);
+            entity.HasIndex(e => e.SecondaryServiceVariantId);
             entity.HasIndex(e => e.ApplicantDetailId);
             entity.HasIndex(e => e.CompanyDetailId);
             entity.HasOne(d => d.ApplicantDetail)
@@ -449,6 +461,10 @@ public class ApplicationDbContext : DbContext, IUnitOfWork
                   .WithMany()
                   .HasForeignKey(e => e.ServiceVariantId)
                   .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(e => e.SecondaryServiceVariant)
+                  .WithMany()
+                  .HasForeignKey(e => e.SecondaryServiceVariantId)
+                  .OnDelete(DeleteBehavior.SetNull);
         });
 
         modelBuilder.Entity<EDGE.Domain.Entities.Application>(entity =>
@@ -579,6 +595,28 @@ public class ApplicationDbContext : DbContext, IUnitOfWork
                   .OnDelete(DeleteBehavior.Cascade);
         });
 
+        // UacsAccount entity configuration
+        modelBuilder.Entity<UacsAccount>(entity =>
+        {
+            entity.HasIndex(e => e.Code).IsUnique();
+            entity.Property(e => e.Code).IsRequired().HasMaxLength(30);
+            entity.Property(e => e.Title).IsRequired().HasMaxLength(200);
+            entity.Property(e => e.Description).HasMaxLength(500);
+            entity.Property(e => e.LegalBasis).HasMaxLength(200);
+            entity.Property(e => e.FundClusterLabel).IsRequired().HasMaxLength(150);
+            entity.Property(e => e.NgcdsBucket).IsRequired().HasMaxLength(30);
+            entity.Property(e => e.DailyReportColumn).IsRequired().HasMaxLength(30);
+            entity.Property(e => e.SoaDisplayCode).HasMaxLength(30);
+            entity.Property(e => e.LegacyAliasCodes).HasMaxLength(500);
+            entity.Property(e => e.DisplayOrder).HasDefaultValue(100);
+            entity.Property(e => e.IsActive).HasDefaultValue(true);
+
+            entity.HasOne(e => e.MappedToUacsAccount)
+                .WithMany(e => e.SupersededAccounts)
+                .HasForeignKey(e => e.MappedToUacsAccountId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
         // Fee entity configuration
         modelBuilder.Entity<Fee>(entity =>
         {
@@ -586,6 +624,11 @@ public class ApplicationDbContext : DbContext, IUnitOfWork
             entity.Property(e => e.Code).IsRequired().HasMaxLength(50);
             entity.Property(e => e.Name).IsRequired().HasMaxLength(500);
             entity.Property(e => e.Description).HasMaxLength(500);
+
+            entity.HasOne(e => e.UacsAccount)
+                .WithMany(u => u.Fees)
+                .HasForeignKey(e => e.UacsAccountId)
+                .OnDelete(DeleteBehavior.SetNull);
         });
 
         // ServiceFee entity configuration
@@ -754,6 +797,9 @@ public class ApplicationDbContext : DbContext, IUnitOfWork
         {
             entity.Property(e => e.FeeRate).HasColumnType("decimal(18,2)");
             entity.Property(e => e.Amount).HasColumnType("decimal(18,2)");
+            entity.Property(e => e.ParticularColumnIndex).HasDefaultValue(1);
+            entity.Property(e => e.ParticularGroupHeader).HasMaxLength(200);
+            entity.Property(e => e.Percentage).HasColumnType("decimal(10,4)");
         });
 
         modelBuilder.Entity<SoaNote>(entity =>
@@ -782,9 +828,17 @@ public class ApplicationDbContext : DbContext, IUnitOfWork
 
         modelBuilder.Entity<Feedback>(entity =>
         {
+            entity.Property(e => e.FeedbackContext).HasMaxLength(50).HasDefaultValue("General");
+            entity.Property(e => e.ReferenceNumber).HasMaxLength(100);
+            entity.Property(e => e.ServiceName).HasMaxLength(250);
+            entity.HasOne(e => e.Application)
+                .WithMany()
+                .HasForeignKey(e => e.ApplicationId)
+                .OnDelete(DeleteBehavior.SetNull);
             entity.HasIndex(e => e.CreatedAt);
             entity.HasIndex(e => e.Status);
             entity.HasIndex(e => new { e.TenantId, e.CreatedAt });
+            entity.HasIndex(e => new { e.ApplicationId, e.FeedbackContext });
         });
 
         modelBuilder.Entity<ApplicationHistory>(entity =>
@@ -1081,6 +1135,56 @@ public class ApplicationDbContext : DbContext, IUnitOfWork
                   .WithMany()
                   .HasForeignKey(e => e.TenantId)
                   .OnDelete(DeleteBehavior.SetNull);
+        });
+
+        modelBuilder.Entity<SupportTicket>(entity =>
+        {
+            entity.Property(e => e.TicketNumber).IsRequired().HasMaxLength(40);
+            entity.Property(e => e.ReporterName).IsRequired().HasMaxLength(150);
+            entity.Property(e => e.ReporterEmail).IsRequired().HasMaxLength(200);
+            entity.Property(e => e.ReporterRole).HasMaxLength(100);
+            entity.Property(e => e.Category).IsRequired().HasMaxLength(80);
+            entity.Property(e => e.Priority).IsRequired().HasMaxLength(30);
+            entity.Property(e => e.AffectedModule).HasMaxLength(100);
+            entity.Property(e => e.Subject).IsRequired().HasMaxLength(200);
+            entity.Property(e => e.Description).IsRequired().HasMaxLength(4000);
+            entity.Property(e => e.Status).IsRequired().HasMaxLength(30);
+            entity.Property(e => e.ResolutionNotes).HasMaxLength(2000);
+
+            entity.HasIndex(e => e.TicketNumber).IsUnique();
+            entity.HasIndex(e => e.UserId);
+            entity.HasIndex(e => e.TenantId);
+            entity.HasIndex(e => e.Status);
+            entity.HasIndex(e => e.CreatedAt);
+
+            entity.HasOne(e => e.User)
+                  .WithMany()
+                  .HasForeignKey(e => e.UserId)
+                  .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(e => e.Tenant)
+                  .WithMany()
+                  .HasForeignKey(e => e.TenantId)
+                  .OnDelete(DeleteBehavior.SetNull);
+        });
+
+        modelBuilder.Entity<SystemAnnouncement>(entity =>
+        {
+            entity.Property(e => e.Title).IsRequired().HasMaxLength(200);
+            entity.Property(e => e.Message).IsRequired();
+            entity.Property(e => e.Type).IsRequired().HasMaxLength(30).HasDefaultValue(AnnouncementTypes.Info);
+            entity.Property(e => e.TargetAudience).IsRequired().HasMaxLength(30).HasDefaultValue(AnnouncementAudiences.All);
+            entity.Property(e => e.Scope).IsRequired().HasMaxLength(30).HasDefaultValue(AnnouncementScopes.SystemWide);
+            entity.Property(e => e.CreatedBySystemAdmin).HasDefaultValue(false);
+
+            entity.HasIndex(e => e.TenantId);
+            entity.HasIndex(e => new { e.Scope, e.TenantId, e.IsActive });
+            entity.HasIndex(e => new { e.IsActive, e.StartDate, e.EndDate });
+
+            entity.HasOne(e => e.Tenant)
+                  .WithMany()
+                  .HasForeignKey(e => e.TenantId)
+                  .OnDelete(DeleteBehavior.Cascade);
         });
     }
 

@@ -156,10 +156,29 @@ public static class StorageEndpoints
         );
     }
 
-    [HasPermission(Permissions.DeleteStorage)]
-    public static async Task<IResult> DeleteTenantFile(Guid tenantId, Guid fileId, IMediator mediator)
+    public static async Task<IResult> DeleteTenantFile(
+        Guid tenantId,
+        Guid fileId,
+        IMediator mediator,
+        IUserAuthorizationService userAuthService,
+        ICurrentUserService currentUserService)
     {
-        var command = new DeleteFileCommand(fileId, tenantId);
+        var canDeleteAny = await userAuthService.HasPermissionAsync(Permissions.DeleteStorage);
+        string? requiredOwnerUserId = null;
+
+        if (!canDeleteAny)
+        {
+            var canUpload = await userAuthService.HasPermissionAsync(Permissions.UploadStorage);
+            if (!canUpload || string.IsNullOrWhiteSpace(currentUserService.UserId))
+            {
+                return Results.Forbid();
+            }
+
+            // Uploaders (e.g., Clients rolling back a failed payment submission) may delete only their own uploaded files.
+            requiredOwnerUserId = currentUserService.UserId;
+        }
+
+        var command = new DeleteFileCommand(fileId, tenantId, requiredOwnerUserId);
         var result = await mediator.Send(command);
 
         if (!result.Succeeded)

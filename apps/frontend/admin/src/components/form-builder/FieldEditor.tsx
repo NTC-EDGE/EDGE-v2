@@ -18,6 +18,7 @@ import { FieldType, FormField, FormSchema, ServiceVariantToolbarItem } from "./t
 import { ConditionBuilder } from "./ConditionBuilder";
 import { getFieldLabel, getFieldIcon } from "./utils";
 import { findParentChoiceBranch } from "./utils/optionBranchUtils";
+import { analyzeFieldRepeaterConversion } from "./utils/fieldConversions";
 import { LabeledSection, inputClass, FIELDS_WITH_PLACEHOLDER, FIELDS_WITH_OPTIONS } from "./field-editor/FieldEditorPrimitives";
 import { FormOverviewPanel } from "./field-editor/FormOverviewPanel";
 import { FieldConstraintsEditor } from "./field-editor/FieldConstraintsEditor";
@@ -85,6 +86,13 @@ export function FieldEditor({
   const parentChoiceBranch = useMemo(() => {
     if (!field || !form?.fields) return null;
     return findParentChoiceBranch(form.fields, field);
+  }, [field, form?.fields]);
+
+  const repeaterBranchAnalysis = useMemo(() => {
+    if (!field || !form?.fields || field.type === "repeater" || field.type === "section-header" || field.type === "divider") {
+      return null;
+    }
+    return analyzeFieldRepeaterConversion(form.fields, field.id);
   }, [field, form?.fields]);
 
   if (!field) {
@@ -395,9 +403,39 @@ export function FieldEditor({
                       </button>
                     ) : (
                       <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 space-y-2">
-                        <p className="text-[10px] text-amber-900 dark:text-amber-200 leading-snug">
-                          Converting to a Repeater Field generates a new Field ID (auto-remapping intra-form dependencies) so existing client submissions remain safe.
-                        </p>
+                        {repeaterBranchAnalysis?.hasBranches ? (
+                          <div className="space-y-1.5">
+                            <p className="text-[10px] font-bold text-indigo-800 dark:text-indigo-200 flex items-center gap-1">
+                              <GitBranch className="w-3 h-3 shrink-0" />
+                              <span>
+                                Includes {repeaterBranchAnalysis.branchFieldCount} conditional branch{" "}
+                                {repeaterBranchAnalysis.branchFieldCount === 1 ? "field" : "fields"}
+                                {repeaterBranchAnalysis.branchSectionCount > 0
+                                  ? ` (${repeaterBranchAnalysis.branchSectionCount} branch ${
+                                      repeaterBranchAnalysis.branchSectionCount === 1 ? "section" : "sections"
+                                    })`
+                                  : ""}
+                              </span>
+                            </p>
+                            <p className="text-[10px] text-amber-900 dark:text-amber-200 leading-snug">
+                              All child branch fields will move inside this Repeater with their option-branch visibility preserved per row.
+                            </p>
+                            <div className="flex flex-wrap gap-1 pt-0.5">
+                              {repeaterBranchAnalysis.optionSummaries.map((sum) => (
+                                <span
+                                  key={sum.optionValue}
+                                  className="px-1.5 py-0.5 rounded bg-white/80 dark:bg-slate-900/70 border border-indigo-200 dark:border-indigo-800 text-[9px] font-semibold text-indigo-700 dark:text-indigo-300"
+                                >
+                                  &ldquo;{sum.optionValue}&rdquo; → {sum.labels.join(", ")}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        ) : (
+                          <p className="text-[10px] text-amber-900 dark:text-amber-200 leading-snug">
+                            Converting to a Repeater Field generates a new Field ID (auto-remapping intra-form dependencies) so existing client submissions remain safe.
+                          </p>
+                        )}
                         <div className="flex items-center gap-2">
                           <button
                             type="button"
@@ -477,6 +515,48 @@ export function FieldEditor({
             />
           </LabeledSection>
         )}
+
+        {field.type !== "section-header" &&
+          field.type !== "divider" &&
+          field.type !== "repeater" &&
+          field.type !== "file" && (
+            <LabeledSection
+              title="Standard Value (Default)"
+              description="Pre-filled value shown on client and evaluator forms (editable by evaluator when set to Evaluator Edit Only)."
+            >
+              {(field.type === "select" || field.type === "radio") &&
+              (field.options?.length ?? 0) > 0 ? (
+                <select
+                  value={field.defaultValue ?? ""}
+                  onChange={(e) =>
+                    onUpdateField({
+                      defaultValue: e.target.value.length > 0 ? e.target.value : undefined,
+                    })
+                  }
+                  className={inputClass}
+                >
+                  <option value="">None</option>
+                  {(field.options ?? []).map((opt) => (
+                    <option key={opt.id} value={opt.value || opt.label}>
+                      {opt.label || opt.value}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  type="text"
+                  value={field.defaultValue ?? ""}
+                  onChange={(e) =>
+                    onUpdateField({
+                      defaultValue: e.target.value.length > 0 ? e.target.value : undefined,
+                    })
+                  }
+                  className={inputClass}
+                  placeholder="Optional pre-filled standard value..."
+                />
+              )}
+            </LabeledSection>
+          )}
 
         {field.type !== "section-header" && field.type !== "divider" && (
           <LabeledSection

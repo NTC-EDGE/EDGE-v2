@@ -345,6 +345,22 @@ describe('SOA and OP Report Generator', () => {
       expect(html).toContain('[✓]</strong> For Assessment Only');
       expect(html).toContain('[ ]</strong> Official Application');
     });
+
+    it('should check Ren, Mod, and Dup simultaneously on combined applications', () => {
+      const combinedApp: ApplicationData = {
+        ...mockApplication,
+        serviceVariantName: 'Renewal',
+        secondaryServiceVariantId: 'var-mod-01',
+        includeModification: true,
+        includeDuplicate: true,
+        combinationLabel: 'Renewal + Modification + Duplicate',
+      };
+      const html = generateSoaPrintableHtml(combinedApp);
+      expect(html).toContain('<span class="cb-mark">[ ]</span> <span class="cb-label">New</span>');
+      expect(html).toContain('<span class="cb-mark">[✓]</span> <span class="cb-label">Ren</span>');
+      expect(html).toContain('<span class="cb-mark">[✓]</span> <span class="cb-label">Mod</span>');
+      expect(html).toContain('<span class="cb-mark">[✓]</span> <span class="cb-label">Dup</span>');
+    });
   });
 
   describe('generateOpPrintableHtml', () => {
@@ -383,6 +399,54 @@ describe('SOA and OP Report Generator', () => {
       expect(html).toContain('No audit history recorded.');
       expect(html).toContain('Address:</strong> N/A');
       expect(html).not.toContain('undefined');
+    });
+  });
+
+  describe('Multi-Particular SOA HTML Pagination (4-6 Particulars -> 2 Sheets Same SOA No.)', () => {
+    it('generates 2 printable SOA sheets with the exact same SOA number when 6 particular columns exist', () => {
+      const sixColItems = [1, 2, 3, 4, 5, 6].flatMap((col) => [
+        {
+          particular: 'Filing Fee',
+          validityYears: 0,
+          percentage: 0,
+          noOfUnits: 1,
+          fees: 180,
+          amount: 180,
+          code: 'FF',
+          particularColumnIndex: col,
+          particularGroupHeader: `Station-${col}`,
+        },
+        {
+          particular: 'Radio Station License',
+          validityYears: 1,
+          percentage: 0,
+          noOfUnits: 1,
+          fees: 600 + col * 100,
+          amount: 600 + col * 100,
+          code: 'LF',
+          particularColumnIndex: col,
+          particularGroupHeader: `Station-${col}`,
+        },
+      ]);
+
+      const multiApp: ApplicationData = {
+        ...mockApplication,
+        soaNumber: '61-2026-12-0099',
+        soaItems: sixColItems,
+        totalAmountDue: 6780,
+      };
+
+      const html = generateSoaPrintableHtml(multiApp, { outputMode: 'plain_paper' });
+      expect(html).toContain('Page 1 of 2');
+      expect(html).toContain('Page 2 of 2');
+      expect(html).toContain('61-2026-12-0099');
+      expect(html).toContain('Station-1');
+      expect(html).toContain('Station-3');
+      expect(html).toContain('Station-4');
+      expect(html).toContain('Station-6');
+      expect(html).toContain('GRAND TOTAL (ALL 2 SHEETS');
+      expect(html).toContain('6,780.00');
+      expect(html).toContain('page-break-sheet');
     });
   });
 });

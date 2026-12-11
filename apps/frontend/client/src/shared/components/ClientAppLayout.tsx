@@ -5,6 +5,7 @@ import {
   TouchableOpacity,
   Image,
   Modal,
+  ScrollView,
   useWindowDimensions,
   Platform,
   StyleSheet,
@@ -15,9 +16,13 @@ import {
   PagedApplicationListDto,
   ApplicationSummaryDto,
   StatementOfAccountDto,
-  useAdminAnnouncements,
+  useClientAnnouncements,
   usePublicSystemConfig,
   SystemAnnouncementDto,
+  getAnnouncementScopeLabel,
+  getSharedLastActivityTs,
+  recordSharedActivity,
+  subscribeSharedActivity,
 } from "@edge/api";
 import { useUser, useAuth } from "@clerk/expo";
 import { useApi } from "../hooks/useApi";
@@ -90,6 +95,8 @@ export function ClientAppLayout({
 }: ClientAppLayoutProps) {
   const { width } = useWindowDimensions();
   const isMobile = width < 640;
+  const isNarrowMobile = width < 400;
+  const isMobileNotif = width < 768;
   const showBottomNav = width < 1024;
   const showSidebar = width >= 1024;
   const insets = useSafeAreaInsets();
@@ -108,9 +115,9 @@ export function ClientAppLayout({
     { revalidateOnFocus: true, refreshInterval: 30000 }
   );
 
-  // Active System Announcements published for clients
-  const { announcements } = useAdminAnnouncements({
-    isActive: true,
+  // Active Announcements published for clients (System-Wide + regions where client has transactions)
+  const { announcements } = useClientAnnouncements({
+    portal: clerkUser !== null && clerkUser !== undefined ? "client" : "public",
     revalidateOnFocus: true,
     refreshInterval: 60000,
   });
@@ -125,7 +132,7 @@ export function ClientAppLayout({
     setConfiguredRenewalWindowDays(publicConfig.renewalMaxDaysBeforeExpiration);
   }, [publicConfig.renewalMaxDaysBeforeExpiration]);
 
-  // Enforce configured SESSION_TIMEOUT_MINS idle session timeout on web
+  // Enforce configured SESSION_TIMEOUT_MINS idle session timeout on web with cross-tab activity sync
   useEffect(() => {
     if (
       Platform.OS !== "web" ||
@@ -138,29 +145,45 @@ export function ClientAppLayout({
     }
 
     const timeoutMs = publicConfig.sessionTimeoutMins * 60 * 1000;
-    let idleTimerId: ReturnType<typeof setTimeout> | null = null;
+    let localLastActivityMs = Date.now();
+    recordSharedActivity(localLastActivityMs, { force: true });
 
-    const resetIdleTimer = () => {
-      if (idleTimerId !== null) {
-        clearTimeout(idleTimerId);
-      }
-      idleTimerId = setTimeout(() => {
-        void signOut();
-      }, timeoutMs);
+    const markActive = () => {
+      const now = Date.now();
+      localLastActivityMs = now;
+      recordSharedActivity(now);
     };
 
-    const activityEvents = ["mousemove", "keydown", "click", "touchstart", "scroll"];
-    for (const evt of activityEvents) {
-      window.addEventListener(evt, resetIdleTimer, { passive: true });
+    const windowEvents = ["mousemove", "keydown", "pointerdown", "touchstart", "input", "focus"];
+    for (const evt of windowEvents) {
+      window.addEventListener(evt, markActive, { passive: true });
     }
-    resetIdleTimer();
+    if (typeof document !== "undefined") {
+      document.addEventListener("scroll", markActive, { capture: true, passive: true });
+    }
+
+    const unsubscribeCrossTab = subscribeSharedActivity((sharedTs) => {
+      if (sharedTs > localLastActivityMs) {
+        localLastActivityMs = sharedTs;
+      }
+    });
+
+    const intervalId = setInterval(() => {
+      const lastActivity = Math.max(localLastActivityMs, getSharedLastActivityTs());
+      if (Date.now() - lastActivity >= timeoutMs) {
+        clearInterval(intervalId);
+        void signOut();
+      }
+    }, 5000);
 
     return () => {
-      if (idleTimerId !== null) {
-        clearTimeout(idleTimerId);
+      clearInterval(intervalId);
+      unsubscribeCrossTab();
+      for (const evt of windowEvents) {
+        window.removeEventListener(evt, markActive);
       }
-      for (const evt of activityEvents) {
-        window.removeEventListener(evt, resetIdleTimer);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("scroll", markActive, { capture: true });
       }
     };
   }, [clerkUser, publicConfig.sessionTimeoutMins, signOut]);
@@ -212,9 +235,10 @@ export function ClientAppLayout({
         }
 
         const notifId = `client_ann_${ann.id}`;
+        const scopeLabel = getAnnouncementScopeLabel(ann);
         list.push({
           id: notifId,
-          title: `Announcement: ${ann.title}`,
+          title: `[${scopeLabel}] ${ann.title}`,
           description: ann.message,
           timestamp: ann.createdAt,
           type: "announcement",
@@ -325,7 +349,7 @@ export function ClientAppLayout({
     }
 
     return list;
-  }, [myAppsData, readNotifIds]);
+  }, [myAppsData, readNotifIds, announcements, activeTab, publicConfig.renewalMaxDaysBeforeExpiration]);
 
   const unreadCount = useMemo(() => {
     return clientNotifications.filter((n) => !n.isRead).length;
@@ -396,37 +420,164 @@ export function ClientAppLayout({
     }
   };
 
+  const renderNotifPanelContent = () => (
+    <>
+      <View style={styles.clientNotifHeader}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 1 }}>
+          <Text style={styles.clientNotifTitle}>Notifications</Text>
+          {unreadCount > 0 && (
+            <View style={styles.clientUnreadBadge}>
+              <Text style={styles.clientUnreadBadgeText}>{unreadCount} new</Text>
+            </View>
+          )}
+        </View>
+        {unreadCount > 0 && (
+          <TouchableOpacity onPress={markAllAsRead}>
+            <Text style={styles.clientMarkAllText}>Mark all as read</Text>
+          </TouchableOpacity>
+        )}
+      </View>
+
+      <ScrollView
+        style={{ maxHeight: 320 }}
+        nestedScrollEnabled
+        showsVerticalScrollIndicator
+      >
+        {clientNotifications.length === 0 ? (
+          <View style={styles.clientNotifEmpty}>
+            <Icon name="bell-off" size={24} color="#94A3B8" />
+            <Text style={styles.clientNotifEmptyText}>
+              No notifications right now
+            </Text>
+          </View>
+        ) : (
+          clientNotifications.map((item) => (
+            <TouchableOpacity
+              key={item.id}
+              onPress={() => {
+                markAsRead(item.id);
+                setIsNotifOpen(false);
+                if (item.rawAnnouncement !== undefined) {
+                  setSelectedModalAnnouncement(item.rawAnnouncement);
+                  return;
+                }
+                if (item.appId !== undefined && item.appId !== null) {
+                  openApplicationDetail(item.appId);
+                }
+                handleTabClick(item.targetTab);
+              }}
+              style={[
+                styles.clientNotifItem,
+                !item.isRead && styles.clientNotifItemUnread,
+              ]}
+              activeOpacity={0.7}
+            >
+              <View style={styles.clientNotifIconWrap}>
+                <Icon
+                  name={
+                    item.type === "announcement"
+                      ? "volume-2"
+                      : item.type === "returned"
+                      ? "alert-circle"
+                      : item.type === "renewal"
+                      ? "refresh-cw"
+                      : item.type === "payment"
+                      ? "credit-card"
+                      : "file-text"
+                  }
+                  size={14}
+                  color={
+                    item.isRead
+                      ? "#94A3B8"
+                      : item.type === "announcement"
+                      ? "#7C3AED"
+                      : item.type === "renewal"
+                      ? "#D97706"
+                      : item.type === "returned"
+                      ? "#EF4444"
+                      : "#2563EB"
+                  }
+                />
+              </View>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+                  <Text
+                    style={[
+                      styles.clientNotifItemTitle,
+                      { fontWeight: item.isRead ? "500" : "700" },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {item.title}
+                  </Text>
+                  {!item.isRead && <View style={styles.clientUnreadDot} />}
+                </View>
+                <Text style={styles.clientNotifItemDesc} numberOfLines={2}>
+                  {item.description}
+                </Text>
+                {item.timestamp !== undefined && (
+                  <Text style={styles.clientNotifItemTime}>
+                    {formatClientTimeAgo(item.timestamp)}
+                  </Text>
+                )}
+              </View>
+            </TouchableOpacity>
+          ))
+        )}
+      </ScrollView>
+    </>
+  );
+
   return (
     <View style={styles.rootContainer}>
       {/* ── 1. Top Header ──────────────────────────────────────────────── */}
-      <View style={[styles.topHeader, isMobile && { paddingHorizontal: 12 }]}>
-        <View style={styles.logoWrapper}>
+      <View
+        style={[
+          styles.topHeader,
+          isMobile && { paddingHorizontal: isNarrowMobile ? 10 : 12 },
+        ]}
+      >
+        <View style={[styles.logoWrapper, { flexShrink: 1, minWidth: 0 }]}>
           <Image
             source={ntcLogo}
-            style={{ width: isMobile ? 102 : 118, height: isMobile ? 30 : 34, marginRight: 6 }}
+            style={{
+              width: isNarrowMobile ? 88 : isMobile ? 102 : 118,
+              height: isNarrowMobile ? 26 : isMobile ? 30 : 34,
+              marginRight: isNarrowMobile ? 4 : 6,
+            }}
             resizeMode="contain"
           />
-          <View style={{ flexDirection: "column" }}>
-            <View style={{ flexDirection: "row", alignItems: "center" }}>
-              <View style={styles.goldBadgePill}>
-                <Text style={styles.goldBadgeText}>PORTAL</Text>
+          {!isNarrowMobile && (
+            <View style={{ flexDirection: "column", flexShrink: 1, minWidth: 0 }}>
+              <View style={{ flexDirection: "row", alignItems: "center" }}>
+                <View style={styles.goldBadgePill}>
+                  <Text style={styles.goldBadgeText}>PORTAL</Text>
+                </View>
               </View>
+              {!isMobile && (
+                <Text style={styles.brandAgencySubtext}>
+                  National Telecommunications Commission · Republic of the Philippines
+                </Text>
+              )}
             </View>
-            {!isMobile && (
-              <Text style={styles.brandAgencySubtext}>
-                National Telecommunications Commission · Republic of the Philippines
-              </Text>
-            )}
-          </View>
+          )}
         </View>
 
         {userProfile !== null && (
-          <View style={styles.headerRight}>
+          <View
+            style={[
+              styles.headerRight,
+              isNarrowMobile && { gap: 6 },
+            ]}
+          >
             {/* Notification Bell */}
             <View style={{ position: "relative" }}>
               <TouchableOpacity
                 onPress={() => setIsNotifOpen((prev) => !prev)}
-                style={styles.bellBtn}
+                style={[
+                  styles.bellBtn,
+                  isNarrowMobile && { width: 32, height: 32 },
+                ]}
                 activeOpacity={0.7}
               >
                 <Icon name="bell" size={16} color="#FFFFFF" />
@@ -439,114 +590,21 @@ export function ClientAppLayout({
                 )}
               </TouchableOpacity>
 
-              {/* Client Notifications Dropdown */}
-              {isNotifOpen && (
+              {/* Desktop Notifications Dropdown (>= 768px) */}
+              {isNotifOpen && !isMobileNotif && (
                 <>
                   <TouchableOpacity
                     style={styles.dropdownBackdrop}
                     onPress={() => setIsNotifOpen(false)}
                     activeOpacity={1}
                   />
-                  <View style={[styles.clientNotifDropdown, { width: notifDropdownWidth, right: isMobile ? -8 : 0, maxWidth: width - 24 }]}>
-                    <View style={styles.clientNotifHeader}>
-                      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                        <Text style={styles.clientNotifTitle}>Notifications</Text>
-                        {unreadCount > 0 && (
-                          <View style={styles.clientUnreadBadge}>
-                            <Text style={styles.clientUnreadBadgeText}>{unreadCount} new</Text>
-                          </View>
-                        )}
-                      </View>
-                      {unreadCount > 0 && (
-                        <TouchableOpacity onPress={markAllAsRead}>
-                          <Text style={styles.clientMarkAllText}>Mark all as read</Text>
-                        </TouchableOpacity>
-                      )}
-                    </View>
-
-                    <View style={{ maxHeight: 320 }}>
-                      {clientNotifications.length === 0 ? (
-                        <View style={styles.clientNotifEmpty}>
-                          <Icon name="bell-off" size={24} color="#94A3B8" />
-                          <Text style={styles.clientNotifEmptyText}>
-                            No notifications right now
-                          </Text>
-                        </View>
-                      ) : (
-                        clientNotifications.map((item) => (
-                          <TouchableOpacity
-                            key={item.id}
-                            onPress={() => {
-                              markAsRead(item.id);
-                              setIsNotifOpen(false);
-                              if (item.rawAnnouncement !== undefined) {
-                                setSelectedModalAnnouncement(item.rawAnnouncement);
-                                return;
-                              }
-                              if (item.appId !== undefined && item.appId !== null) {
-                                openApplicationDetail(item.appId);
-                              }
-                              handleTabClick(item.targetTab);
-                            }}
-                            style={[
-                              styles.clientNotifItem,
-                              !item.isRead && styles.clientNotifItemUnread,
-                            ]}
-                            activeOpacity={0.7}
-                          >
-                            <View style={styles.clientNotifIconWrap}>
-                              <Icon
-                                name={
-                                  item.type === "announcement"
-                                    ? "volume-2"
-                                    : item.type === "returned"
-                                    ? "alert-circle"
-                                    : item.type === "renewal"
-                                    ? "refresh-cw"
-                                    : item.type === "payment"
-                                    ? "credit-card"
-                                    : "file-text"
-                                }
-                                size={14}
-                                color={
-                                  item.isRead
-                                    ? "#94A3B8"
-                                    : item.type === "announcement"
-                                    ? "#7C3AED"
-                                    : item.type === "renewal"
-                                    ? "#D97706"
-                                    : item.type === "returned"
-                                    ? "#EF4444"
-                                    : "#2563EB"
-                                }
-                              />
-                            </View>
-                            <View style={{ flex: 1 }}>
-                              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-                                <Text
-                                  style={[
-                                    styles.clientNotifItemTitle,
-                                    { fontWeight: item.isRead ? "500" : "700" },
-                                  ]}
-                                  numberOfLines={1}
-                                >
-                                  {item.title}
-                                </Text>
-                                {!item.isRead && <View style={styles.clientUnreadDot} />}
-                              </View>
-                              <Text style={styles.clientNotifItemDesc} numberOfLines={2}>
-                                {item.description}
-                              </Text>
-                              {item.timestamp !== undefined && (
-                                <Text style={styles.clientNotifItemTime}>
-                                  {formatClientTimeAgo(item.timestamp)}
-                                </Text>
-                              )}
-                            </View>
-                          </TouchableOpacity>
-                        ))
-                      )}
-                    </View>
+                  <View
+                    style={[
+                      styles.clientNotifDropdown,
+                      { width: notifDropdownWidth, right: 0, maxWidth: width - 24 },
+                    ]}
+                  >
+                    {renderNotifPanelContent()}
                   </View>
                 </>
               )}
@@ -554,11 +612,19 @@ export function ClientAppLayout({
 
             <TouchableOpacity
               onPress={() => setIsProfileVisible(true)}
-              style={styles.profileAvatarBtn}
+              style={[
+                styles.profileAvatarBtn,
+                isMobile && { paddingHorizontal: isNarrowMobile ? 3 : 5, paddingVertical: 3 },
+              ]}
               activeOpacity={0.7}
             >
-              <View style={styles.avatarCircle}>
-                <Text style={styles.avatarText}>
+              <View
+                style={[
+                  styles.avatarCircle,
+                  isNarrowMobile && { width: 30, height: 30, borderRadius: 15 },
+                ]}
+              >
+                <Text style={[styles.avatarText, isNarrowMobile && { fontSize: 13 }]}>
                   {userProfile.name.charAt(0).toUpperCase()}
                 </Text>
               </View>
@@ -571,20 +637,53 @@ export function ClientAppLayout({
 
             <TouchableOpacity
               onPress={handleSignOutPress}
-              style={styles.topLogoutBtn}
+              style={[
+                styles.topLogoutBtn,
+                isMobile && {
+                  paddingHorizontal: isNarrowMobile ? 8 : 10,
+                  paddingVertical: 0,
+                  height: isNarrowMobile ? 32 : 34,
+                  minWidth: isNarrowMobile ? 32 : 34,
+                  justifyContent: "center",
+                },
+              ]}
               activeOpacity={0.8}
             >
               <Icon
                 name="log-out"
                 size={14}
                 color="#FFFFFF"
-                style={{ marginRight: 6 }}
+                style={isMobile ? undefined : { marginRight: 6 }}
               />
               {!isMobile && <Text style={styles.topLogoutText}>Sign Out</Text>}
             </TouchableOpacity>
           </View>
         )}
       </View>
+
+      {/* Mobile Notifications Modal Overlay (< 768px) */}
+      <Modal
+        visible={isNotifOpen && isMobileNotif}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setIsNotifOpen(false)}
+      >
+        <View style={styles.mobileNotifOverlay}>
+          <TouchableOpacity
+            style={StyleSheet.absoluteFill}
+            onPress={() => setIsNotifOpen(false)}
+            activeOpacity={1}
+          />
+          <View
+            style={[
+              styles.mobileNotifPanel,
+              { top: 64 + (insets.top > 0 ? insets.top : 0) },
+            ]}
+          >
+            {renderNotifPanelContent()}
+          </View>
+        </View>
+      </Modal>
 
       {/* ── 2. Portal Maintenance Mode Banner (from System Configuration) ─ */}
       {publicConfig.clientMaintenanceMode && (
@@ -622,7 +721,11 @@ export function ClientAppLayout({
       )}
 
       {/* ── 2b. Active Published Announcement Banner (from API) ──────────── */}
-      <ClientAnnouncementBanner userId={clerkUser?.id} isMobile={isMobile} />
+      <ClientAnnouncementBanner
+        userId={clerkUser?.id}
+        isAuthenticated={clerkUser !== null && clerkUser !== undefined}
+        isMobile={isMobile}
+      />
 
       {/* ── 3. Dismissable Processing Hours Notice ────────────────────────── */}
       {!isNoticeDismissed && (
@@ -723,7 +826,7 @@ export function ClientAppLayout({
         )}
 
         {/* Dynamic Content Body (Blocked during Maintenance Mode) */}
-        <View style={{ flex: 1 }}>
+        <View style={{ flex: 1, minWidth: 0 }}>
           {publicConfig.clientMaintenanceMode ? (
             <View
               style={{
@@ -1079,6 +1182,28 @@ const styles = StyleSheet.create({
     ...Platform.select({
       web: {
         boxShadow: "0 20px 25px -5px rgba(0, 0, 0, 0.2), 0 10px 10px -5px rgba(0, 0, 0, 0.1)",
+      },
+    }),
+  },
+  mobileNotifOverlay: {
+    flex: 1,
+    backgroundColor: "rgba(15, 23, 42, 0.35)",
+  },
+  mobileNotifPanel: {
+    position: "absolute",
+    left: 12,
+    right: 12,
+    top: 64,
+    maxHeight: 400,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "#CBD5E1",
+    backgroundColor: "#FFFFFF",
+    overflow: "hidden",
+    elevation: 25,
+    ...Platform.select({
+      web: {
+        boxShadow: "0 20px 25px -5px rgba(0, 0, 0, 0.25), 0 10px 10px -5px rgba(0, 0, 0, 0.12)",
       },
     }),
   },

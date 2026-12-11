@@ -3,7 +3,7 @@ import { View, Text, TouchableOpacity } from "react-native";
 import { COLORS, TYPOGRAPHY } from "@edge/ui";
 import { FieldDto } from "./dynamicFormTypes";
 import { parseAccessPolicyFromUnknown } from "./dynamicFormUtils";
-import { FormRepeaterColumnType } from "../form-repeater/formRepeaterTypes";
+import { FormRepeaterColumnCondition, FormRepeaterColumnType } from "../form-repeater/formRepeaterTypes";
 import { FormCol } from "../FormGrid";
 import { ValidatedInput } from "../ValidatedInput";
 import { Select } from "../Select";
@@ -63,6 +63,13 @@ function normalizeRepeaterColumn(value: unknown, index: number): FormRepeaterCol
 
   const type = normalizeColumnType(value.type);
   const placeholder = typeof value.placeholder === "string" ? value.placeholder : undefined;
+  const rawDefaultVal =
+    typeof value.defaultValue === "string"
+      ? value.defaultValue
+      : typeof value.standardValue === "string"
+      ? value.standardValue
+      : undefined;
+  const defaultValue = rawDefaultVal !== undefined && rawDefaultVal.length > 0 ? rawDefaultVal : undefined;
   const required = typeof value.required === "boolean" ? value.required : undefined;
 
   let options: Array<{ label: string; value: string }> | undefined;
@@ -86,14 +93,42 @@ function normalizeRepeaterColumn(value: unknown, index: number): FormRepeaterCol
 
   const accessPolicy = parseAccessPolicyFromUnknown(value.accessPolicy);
 
+  let condition: FormRepeaterColumnCondition | undefined;
+  if (isRecord(value.condition)) {
+    const columnKey = typeof value.condition.columnKey === "string" ? value.condition.columnKey.trim() : "";
+    if (columnKey.length > 0) {
+      const rawOp = typeof value.condition.operator === "string" ? value.condition.operator.toLowerCase().trim() : "equals";
+      const operator: FormRepeaterColumnCondition["operator"] =
+        rawOp === "not_equals" || rawOp === "notequals"
+          ? "not_equals"
+          : rawOp === "contains"
+          ? "contains"
+          : rawOp === "is_empty" || rawOp === "isempty"
+          ? "is_empty"
+          : rawOp === "is_not_empty" || rawOp === "notempty"
+          ? "is_not_empty"
+          : "equals";
+      const condValue = typeof value.condition.value === "string" ? value.condition.value : undefined;
+      condition = { columnKey, operator, value: condValue };
+    }
+  }
+
+  const branchSectionTitle =
+    typeof value.branchSectionTitle === "string" && value.branchSectionTitle.trim().length > 0
+      ? value.branchSectionTitle.trim()
+      : undefined;
+
   return {
     key: rawKey,
     label: rawLabel,
     type,
     placeholder,
+    defaultValue,
     required,
     options,
     accessPolicy,
+    condition,
+    branchSectionTitle,
   };
 }
 

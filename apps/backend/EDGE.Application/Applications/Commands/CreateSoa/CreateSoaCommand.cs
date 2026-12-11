@@ -14,7 +14,10 @@ public record CreateSoaLineItemRequest(
     int ValidityYears,
     int NoOfUnits,
     decimal FeeRate,
-    decimal Amount
+    decimal Amount,
+    int ParticularColumnIndex = 1,
+    string? ParticularGroupHeader = null,
+    decimal? Percentage = null
 );
 
 public record CreateSoaCommand(

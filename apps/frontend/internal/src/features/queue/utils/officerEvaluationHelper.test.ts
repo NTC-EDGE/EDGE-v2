@@ -1157,5 +1157,144 @@ describe("officerEvaluationHelper", () => {
       expect(otherEvaluatorState.isStageClaimedByMe).toBe(false);
       expect(otherEvaluatorState.isStageClaimedByOther).toBe(true);
     });
+
+    it("prevents self-lockout when Clerk display name differs from DB full name by matching authoritative evaluatingOfficerId", () => {
+      const evaluatorGuid = "11111111-2222-3333-4444-555555555555";
+      const otherGuid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+
+      const app = createMockApp({
+        status: "Evaluating",
+        evaluatingOfficer: "Juan Santos Dela Cruz Jr.",
+        evaluatingOfficerId: evaluatorGuid,
+        assignedTo: "Juan Santos Dela Cruz Jr.",
+      });
+
+      // Clerk profile only has email (no firstName/lastName), while backend userId is the DB GUID
+      const sameEvaluatorIdentifiers = resolveUserIdentifiers(
+        { id: evaluatorGuid, email: "juan@ntc.gov.ph", name: "juan@ntc.gov.ph" },
+        { id: "user_clerk_juan", primaryEmailAddress: { emailAddress: "juan@ntc.gov.ph" }, fullName: null }
+      );
+
+      const sameState = computeOfficerEvaluationState({
+        application: app,
+        identifiers: sameEvaluatorIdentifiers,
+      });
+
+      expect(sameState.isEvaluatedByMe).toBe(true);
+      expect(sameState.isEvaluatedByOther).toBe(false);
+      expect(sameState.isStageClaimedByMe).toBe(true);
+      expect(sameState.isStageClaimedByOther).toBe(false);
+
+      // Different evaluator with a different DB GUID must remain locked out even with identical display name
+      const differentEvaluatorIdentifiers = resolveUserIdentifiers(
+        { id: otherGuid, email: "other@ntc.gov.ph", name: "Juan Santos Dela Cruz Jr." },
+        { id: "user_clerk_other", fullName: "Juan Santos Dela Cruz Jr." }
+      );
+
+      const differentState = computeOfficerEvaluationState({
+        application: app,
+        identifiers: differentEvaluatorIdentifiers,
+      });
+
+      expect(differentState.isEvaluatedByMe).toBe(false);
+      expect(differentState.isEvaluatedByOther).toBe(true);
+      expect(differentState.isStageClaimedByMe).toBe(false);
+      expect(differentState.isStageClaimedByOther).toBe(true);
+    });
+
+    it("matches multi-word names when DB full name includes middle name/initial/suffix while blocking surname-only collisions", () => {
+      const app = createMockApp({
+        status: "Evaluating",
+        evaluatingOfficer: "Engr. Juan Santos Dela Cruz Jr.",
+        assignedTo: "Engr. Juan Santos Dela Cruz Jr.",
+      });
+
+      const clerkNoMiddleIds = resolveUserIdentifiers(
+        { id: "user_clerk_1", name: "Juan Dela Cruz", firstName: "Juan", lastName: "Dela Cruz" },
+        { id: "user_clerk_1", fullName: "Juan Dela Cruz" }
+      );
+      const sameNameState = computeOfficerEvaluationState({
+        application: app,
+        identifiers: clerkNoMiddleIds,
+      });
+      expect(sameNameState.isEvaluatedByMe).toBe(true);
+      expect(sameNameState.isEvaluatedByOther).toBe(false);
+      expect(sameNameState.isStageClaimedByMe).toBe(true);
+
+      // Different officer sharing surname must NOT match
+      const differentOfficerIds = resolveUserIdentifiers(
+        { id: "user_clerk_2", name: "Maria Dela Cruz", firstName: "Maria", lastName: "Dela Cruz" },
+        { id: "user_clerk_2", fullName: "Maria Dela Cruz" }
+      );
+      const differentNameState = computeOfficerEvaluationState({
+        application: app,
+        identifiers: differentOfficerIds,
+      });
+      expect(differentNameState.isEvaluatedByMe).toBe(false);
+      expect(differentNameState.isEvaluatedByOther).toBe(true);
+      expect(differentNameState.isStageClaimedByOther).toBe(true);
+    });
+
+    it("supports authoritative User ID matching across Accountant, Cashier, and Issuing stages", () => {
+      const accountantGuid = "22222222-2222-2222-2222-222222222222";
+      const cashierGuid = "33333333-3333-3333-3333-333333333333";
+      const issuingGuid = "44444444-4444-4444-4444-444444444444";
+
+      const accApp = createMockApp({
+        status: "ForAccountant",
+        accountingOfficer: "Maria Luisa Santos",
+        accountingOfficerId: accountantGuid,
+        history: [
+          {
+            id: "h-acc",
+            action: "Financial Review Started",
+            staff: "Maria Luisa Santos",
+            role: "Accountant",
+            status: "ForAccountant",
+            timestamp: "Sep 20, 2026, 11:00 AM",
+          },
+        ],
+      });
+      const accState = computeOfficerEvaluationState({
+        application: accApp,
+        identifiers: resolveUserIdentifiers({ id: accountantGuid, email: "acc@ntc.gov.ph" }),
+      });
+      expect(accState.isStageClaimedByMe).toBe(true);
+      expect(accState.isStageClaimedByOther).toBe(false);
+
+      const cashierApp = createMockApp({
+        status: "PendingPayment",
+        cashierOfficer: "Carlos Miguel Reyes",
+        cashierOfficerId: cashierGuid,
+        history: [
+          {
+            id: "h-cash",
+            action: "Payment Verification Started",
+            staff: "Carlos Miguel Reyes",
+            role: "Cashier",
+            status: "PendingPayment",
+            timestamp: "Sep 20, 2026, 12:00 PM",
+          },
+        ],
+      });
+      const cashierState = computeOfficerEvaluationState({
+        application: cashierApp,
+        identifiers: resolveUserIdentifiers({ id: cashierGuid, email: "cashier@ntc.gov.ph" }),
+      });
+      expect(cashierState.isStageClaimedByMe).toBe(true);
+      expect(cashierState.isStageClaimedByOther).toBe(false);
+
+      const issuingApp = createMockApp({
+        status: "ForIssuance",
+        issuingOfficer: "Elena Grace Navarro",
+        issuingOfficerId: issuingGuid,
+      });
+      const issuingState = computeOfficerEvaluationState({
+        application: issuingApp,
+        identifiers: resolveUserIdentifiers({ id: issuingGuid, email: "issuer@ntc.gov.ph" }),
+      });
+      expect(issuingState.isStageClaimedByMe).toBe(true);
+      expect(issuingState.isStageClaimedByOther).toBe(false);
+    });
   });
 });

@@ -6,6 +6,46 @@ namespace EDGE.Application.Applications.Helpers;
 
 public static class ApplicationStatusHelper
 {
+    public const string MultiStageRolePrefix = "multi:";
+
+    public static string? BuildMultiStageRoleToken(bool canEvaluate, bool canAccountant, bool canCashier)
+    {
+        var stages = new System.Collections.Generic.List<string>(3);
+        if (canEvaluate) stages.Add("evaluator");
+        if (canAccountant) stages.Add("accountant");
+        if (canCashier) stages.Add("cashier");
+        return stages.Count > 0 ? MultiStageRolePrefix + string.Join(",", stages) : null;
+    }
+
+    public static bool TryParseMultiStageRole(
+        string? role,
+        out bool canEvaluate,
+        out bool canAccountant,
+        out bool canCashier)
+    {
+        canEvaluate = false;
+        canAccountant = false;
+        canCashier = false;
+
+        if (string.IsNullOrWhiteSpace(role) ||
+            !role.StartsWith(MultiStageRolePrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var parts = role[MultiStageRolePrefix.Length..]
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+        foreach (var part in parts)
+        {
+            if (part.Equals("evaluator", StringComparison.OrdinalIgnoreCase)) canEvaluate = true;
+            else if (part.Equals("accountant", StringComparison.OrdinalIgnoreCase)) canAccountant = true;
+            else if (part.Equals("cashier", StringComparison.OrdinalIgnoreCase)) canCashier = true;
+        }
+
+        return canEvaluate || canAccountant || canCashier;
+    }
+
     public static string DetermineQueueTab(
         ApplicationStatus status,
         string? role = null,
@@ -18,6 +58,34 @@ public static class ApplicationStatusHelper
         if (status == ApplicationStatus.ForIssuance)
         {
             return "issuance";
+        }
+
+        if (TryParseMultiStageRole(role, out var canEval, out var canAcc, out var canCash))
+        {
+            if (canEval && (status == ApplicationStatus.Submitted || status == ApplicationStatus.Evaluating || status == ApplicationStatus.Returned))
+            {
+                return "pending";
+            }
+            if (canAcc && status == ApplicationStatus.ForAccountant)
+            {
+                return "pending";
+            }
+            if (canCash && status == ApplicationStatus.PendingPayment)
+            {
+                return "pending";
+            }
+
+            if (status == ApplicationStatus.Approved ||
+                status == ApplicationStatus.Completed ||
+                status == ApplicationStatus.ForIssuance ||
+                (canEval && (status == ApplicationStatus.ForAccountant || status == ApplicationStatus.PendingPayment)) ||
+                (canAcc && (hasSoa || hasAccountantHistory || status == ApplicationStatus.PendingPayment || status == ApplicationStatus.Returned)) ||
+                (canCash && (hasOp || hasCashierHistory || status == ApplicationStatus.Returned)))
+            {
+                return "history";
+            }
+
+            return "activity";
         }
 
         if (IsAccountantRole(role))

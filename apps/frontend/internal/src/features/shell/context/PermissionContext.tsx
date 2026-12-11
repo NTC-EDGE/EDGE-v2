@@ -6,6 +6,8 @@ export type QueueTab = 'activity' | 'pending' | 'issuance' | 'history';
 
 export interface RolePermissionConfig {
   visibleTabs: QueueTab[];
+  /** Evaluator: claim and evaluate submitted applications */
+  canEvaluate: boolean;
   /** Evaluator: forward to Accountant after evaluation is complete */
   canForwardToAccountant: boolean;
   /** Accountant: approve the SOA and forward to Cashier for payment */
@@ -116,6 +118,10 @@ const DEFAULT_PERMISSIONS: PermissionMap = {
 export function checkIsSuperAdmin(user?: UserProfile | null): boolean {
   if (user === null || user === undefined) return false;
 
+  if (user.isSuperAdmin === true) {
+    return true;
+  }
+
   if (user.roles !== undefined && user.roles !== null && Array.isArray(user.roles)) {
     const hasSuperRole = user.roles.some((r) => {
       const lower = r.toLowerCase().trim();
@@ -124,24 +130,10 @@ export function checkIsSuperAdmin(user?: UserProfile | null): boolean {
         lower === 'super_admin' ||
         lower === 'super-admin' ||
         lower === 'super administrator' ||
-        lower === 'superadministrator' ||
-        lower.includes('super')
+        lower === 'superadministrator'
       );
     });
     if (hasSuperRole) return true;
-  }
-
-  if (typeof user.email === 'string' && user.email.trim().length > 0) {
-    const lowerEmail = user.email.toLowerCase().trim();
-    if (lowerEmail.startsWith('admin@') || lowerEmail.includes('superadmin')) {
-      return true;
-    }
-  }
-
-  if (user.permissions !== undefined && user.permissions !== null && Array.isArray(user.permissions)) {
-    if (user.permissions.includes('*') || user.permissions.includes('system.admin')) {
-      return true;
-    }
   }
 
   return false;
@@ -149,6 +141,22 @@ export function checkIsSuperAdmin(user?: UserProfile | null): boolean {
 
 export function checkIsAdmin(user?: UserProfile | null, currentRole?: UserRole): boolean {
   if (checkIsSuperAdmin(user)) return true;
+
+  // When live DB permissions are loaded from backend, check authoritative role permissions
+  if (user?.permissions !== undefined && user.permissions !== null && Array.isArray(user.permissions) && user.permissions.length > 0) {
+    if (user.permissions.includes('*') || user.permissions.includes('system.admin')) {
+      return true;
+    }
+    const hasCoreAdminCapabilities =
+      user.permissions.includes('tenants.update') &&
+      (user.permissions.includes('tenants.members_manage') || user.permissions.includes('users.manage')) &&
+      (user.permissions.includes('roles.create') || user.permissions.includes('roles.permissions_assign'));
+    if (hasCoreAdminCapabilities) {
+      return true;
+    }
+    return false;
+  }
+
   if (currentRole === 'Admin') return true;
 
   if (user?.roles !== undefined && user.roles !== null && Array.isArray(user.roles)) {
@@ -240,7 +248,12 @@ export function PermissionProvider({ children }: { children: ReactNode }) {
         user.permissions !== null &&
         Array.isArray(user.permissions) &&
         user.permissions.length > 0;
-      const isFullAdmin = isSuperAdmin || isAdmin || role === 'Admin';
+      const isFullAdmin = isSuperAdmin || (!hasLoadedPermissions && (isAdmin || role === 'Admin'));
+
+      const canEvaluate =
+        isFullAdmin ||
+        hasPermission('applications.evaluate') ||
+        (!hasLoadedPermissions && (role === 'Evaluator' || role === 'Chief of EOD' || role === 'Regional Director'));
 
       const canForwardToAccountant =
         isFullAdmin ||
@@ -255,10 +268,9 @@ export function PermissionProvider({ children }: { children: ReactNode }) {
 
       const canVerifyCashier =
         isFullAdmin ||
-        role === 'Cashier' ||
         hasPermission('billing.collect') ||
         hasPermission('receipts.issue') ||
-        (!hasLoadedPermissions && base.canVerifyCashier);
+        (!hasLoadedPermissions && (role === 'Cashier' || base.canVerifyCashier));
 
       const canIssueDocument =
         isFullAdmin ||
@@ -294,6 +306,7 @@ export function PermissionProvider({ children }: { children: ReactNode }) {
 
       return {
         visibleTabs: hasLoadedPermissions ? computedTabs : base.visibleTabs,
+        canEvaluate,
         canForwardToAccountant,
         canApproveAsAccountant,
         canVerifyCashier,

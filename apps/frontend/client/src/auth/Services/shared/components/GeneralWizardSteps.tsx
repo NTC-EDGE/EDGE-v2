@@ -24,6 +24,7 @@ interface GeneralWizardStepsProps {
   variants?: ServiceVariantInfo[];
   variantElements?: ServiceVariantElementInfo[];
   variantRequirements?: Array<ServiceRequirementItem | string>;
+  allowCombinationApplications?: boolean;
   selectedVariantId?: string;
   onSelectVariant?: (variantId: string, variantName: string) => void;
   selectedRegionId: string;
@@ -68,6 +69,7 @@ export function GeneralWizardSteps({
   variants = [],
   variantElements = [],
   variantRequirements = [],
+  allowCombinationApplications = false,
   selectedVariantId,
   onSelectVariant,
   selectedRegionId,
@@ -131,6 +133,7 @@ export function GeneralWizardSteps({
           variants={variants}
           variantElements={variantElements}
           variantRequirements={variantRequirements}
+          allowCombinationApplications={allowCombinationApplications}
           selectedVariantId={selectedVariantId}
           onSelectVariant={onSelectVariant}
           selectedElementId={activeApplicant.selectedElementId}
@@ -205,9 +208,8 @@ export function GeneralWizardSteps({
           }}
           activeApplicant={activeApplicant}
           updateActiveApplicant={(fields) => {
-            if (typeof fields === "function") {
-              updateActiveApplicant(fields);
-            } else {
+            updateActiveApplicant(fields);
+            if (typeof fields !== "function" && applicants.length > 1) {
               setApplicants((prev) =>
                 prev.map((app) => ({
                   ...app,
@@ -236,6 +238,10 @@ export function GeneralWizardSteps({
                     ...initialGeneralApplicant(1),
                     selectedVariantId: base.selectedVariantId,
                     selectedVariantName: base.selectedVariantName,
+                    secondaryServiceVariantId: base.secondaryServiceVariantId,
+                    secondaryServiceVariantName: base.secondaryServiceVariantName,
+                    includeModification: base.includeModification,
+                    includeDuplicate: base.includeDuplicate,
                     selectedElementId: base.selectedElementId,
                     selectedElementTitle: base.selectedElementTitle,
                     element: base.element,
@@ -283,6 +289,10 @@ export function GeneralWizardSteps({
               ...app,
               selectedVariantId: activeApplicant.selectedVariantId || app.selectedVariantId,
               selectedVariantName: activeApplicant.selectedVariantName || app.selectedVariantName,
+              secondaryServiceVariantId: activeApplicant.secondaryServiceVariantId || app.secondaryServiceVariantId,
+              secondaryServiceVariantName: activeApplicant.secondaryServiceVariantName || app.secondaryServiceVariantName,
+              includeModification: activeApplicant.includeModification ?? app.includeModification,
+              includeDuplicate: activeApplicant.includeDuplicate ?? app.includeDuplicate,
               selectedElementId: activeApplicant.selectedElementId || app.selectedElementId,
               selectedElementTitle: activeApplicant.selectedElementTitle || app.selectedElementTitle,
               applicantType: isIndiv ? ("individual" as const) : (app.applicantType || ("company" as const)),

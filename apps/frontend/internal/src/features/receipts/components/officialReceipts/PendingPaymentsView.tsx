@@ -91,6 +91,14 @@ export function PendingPaymentsView({
                 Boolean(payment.paymentReferenceNumber) ||
                 Boolean(payment.checkNumber) ||
                 Boolean(payment.checkBank);
+              const isCombinedPayment =
+                Boolean(payment.includeModification) ||
+                Boolean(payment.includeDuplicate) ||
+                Boolean(payment.combinationLabel && payment.combinationLabel.includes('+'));
+              const paymentAppTypeLabel =
+                (isCombinedPayment && payment.combinationLabel ? payment.combinationLabel : undefined) ||
+                payment.serviceVariantName ||
+                null;
 
               return (
                 <View
@@ -131,7 +139,7 @@ export function PendingPaymentsView({
                   {/* Card Body */}
                   <View style={styles.cardBody}>
                     <View style={styles.detailsRow}>
-                      <View style={{ flex: 1 }}>
+                      <View style={{ flex: 1, minWidth: 140 }}>
                         <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>APPLICANT / PAYEE</Text>
                         <Text style={[styles.applicantName, { color: colors.text }]}>{payment.applicantName}</Text>
                         <Text style={[styles.applicantType, { color: colors.textMuted }]}>{payment.applicantType}</Text>
@@ -157,6 +165,20 @@ export function PendingPaymentsView({
                           {payment.serviceName}
                         </Text>
                       </View>
+                      {paymentAppTypeLabel ? (
+                        <View style={styles.metaItem}>
+                          <Text style={[styles.metaLabel, { color: colors.textMuted }]}>Application Type</Text>
+                          <Text
+                            style={[
+                              styles.metaValue,
+                              { color: isCombinedPayment ? '#047857' : colors.text, fontWeight: isCombinedPayment ? '700' : '600' },
+                            ]}
+                            numberOfLines={1}
+                          >
+                            {paymentAppTypeLabel}
+                          </Text>
+                        </View>
+                      ) : null}
                       <View style={styles.metaItem}>
                         <Text style={[styles.metaLabel, { color: colors.textMuted }]}>SOA Ref</Text>
                         <Text style={[styles.metaValue, { color: colors.text }]}>{payment.soaNumber || 'N/A'}</Text>

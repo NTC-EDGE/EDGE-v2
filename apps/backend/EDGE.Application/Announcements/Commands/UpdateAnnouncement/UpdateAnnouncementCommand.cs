@@ -12,5 +12,7 @@ public record UpdateAnnouncementCommand(
     bool IsActive,
     DateTime? StartDate,
     DateTime? EndDate,
-    string TargetAudience
-) : IRequest<SystemAnnouncementDto?>;
+    string TargetAudience,
+    string? Scope = null,
+    Guid? TenantId = null
+) : IRequest<SystemAnnouncementDto>;

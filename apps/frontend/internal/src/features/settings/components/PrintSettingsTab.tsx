@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   StyleSheet,
   View,
@@ -6,7 +6,7 @@ import {
   TouchableOpacity,
   ScrollView,
   TextInput,
-  Platform,
+  useWindowDimensions,
 } from 'react-native';
 import {
   COLORS,
@@ -16,7 +16,6 @@ import {
   RADIUS,
   SHADOWS,
   TYPOGRAPHY,
-  toast,
 } from '@edge/ui';
 import { useAuthContext } from '../../auth/context/AuthContext';
 import {
@@ -28,16 +27,21 @@ import {
   AccountableFormTemplate,
   REPORT_PRINT_PROFILES,
   ReportPrintProfile,
-  loadUserReportPrintConfig,
-  saveUserReportPrintConfig,
 } from '../../queue/types/documentPrintTypes';
 import {
   generateAlignmentTestSheetHtml,
   openDocumentPrintWindow,
 } from '../../queue/utils/documentPrintGenerator';
+import { usePrinterCalibration } from '../../queue/hooks/usePrinterCalibration';
+import { AccountableFormCalibrationCanvas } from '../../queue/components/calibration/AccountableFormCalibrationCanvas';
+import { CalibrationInspectorPanel } from '../../queue/components/calibration/CalibrationInspectorPanel';
+import { roundMm } from '../../queue/utils/calibrationGeometry';
 
 export function PrintSettingsTab() {
   const { colors, isDark } = useTheme();
+  const { width: viewportWidth } = useWindowDimensions();
+  const isDesktop = viewportWidth >= 1024;
+  const isMobile = viewportWidth < 768;
   const { user, clerkUser } = useAuthContext();
   const activeUserId = user?.id ?? clerkUser?.id ?? null;
   const activeUserName = user?.name || clerkUser?.fullName || user?.email || 'Officer';
@@ -60,30 +64,6 @@ export function PrintSettingsTab() {
   const [orientation, setOrientation] = useState<PageOrientation>(activeProfile.defaultOrientation);
   const [customWidthMm, setCustomWidthMm] = useState<string>('215.9');
   const [customHeightMm, setCustomHeightMm] = useState<string>('279.4');
-  const [offsetXmm, setOffsetXmm] = useState<number>(0);
-  const [offsetYmm, setOffsetYmm] = useState<number>(0);
-
-  // Load saved configuration whenever selectedProfileId or activeUserId changes
-  useEffect(() => {
-    const saved = loadUserReportPrintConfig(selectedProfileId, activeUserId);
-    if (saved) {
-      if (saved.paperSize) setPaperSize(saved.paperSize);
-      if (saved.outputMode) setOutputMode(saved.outputMode);
-      if (saved.orientation) setOrientation(saved.orientation);
-      if (typeof saved.customWidthMm === 'number') setCustomWidthMm(String(saved.customWidthMm));
-      if (typeof saved.customHeightMm === 'number') setCustomHeightMm(String(saved.customHeightMm));
-      if (typeof saved.calibration?.offsetXmm === 'number') setOffsetXmm(saved.calibration.offsetXmm);
-      if (typeof saved.calibration?.offsetYmm === 'number') setOffsetYmm(saved.calibration.offsetYmm);
-    } else {
-      setPaperSize(activeProfile.defaultPaperSize);
-      setOutputMode(activeProfile.defaultOutputMode);
-      setOrientation(activeProfile.defaultOrientation);
-      setCustomWidthMm(String(activeProfile.defaultCustomWidthMm ?? 215.9));
-      setCustomHeightMm(String(activeProfile.defaultCustomHeightMm ?? 279.4));
-      setOffsetXmm(0);
-      setOffsetYmm(0);
-    }
-  }, [selectedProfileId, activeUserId, activeProfile]);
 
   const associatedTemplate = useMemo<AccountableFormTemplate | undefined>(() => {
     if (activeProfile.associatedTemplateId) {
@@ -92,43 +72,55 @@ export function PrintSettingsTab() {
     return undefined;
   }, [activeProfile.associatedTemplateId]);
 
+  const parsedCustomWidthMm = parseFloat(customWidthMm);
+  const parsedCustomHeightMm = parseFloat(customHeightMm);
+
+  const calib = usePrinterCalibration({
+    profileId: selectedProfileId,
+    template: associatedTemplate,
+    userId: activeUserId,
+    paperSize,
+    orientation,
+    customWidthMm: Number.isNaN(parsedCustomWidthMm) ? 215.9 : parsedCustomWidthMm,
+    customHeightMm: Number.isNaN(parsedCustomHeightMm) ? 279.4 : parsedCustomHeightMm,
+    enabled: true,
+    onHydratePaperOptions: (loaded) => {
+      if (loaded !== null) {
+        if (loaded.paperSize !== undefined) setPaperSize(loaded.paperSize);
+        if (loaded.outputMode !== undefined) setOutputMode(loaded.outputMode);
+        if (loaded.orientation !== undefined) setOrientation(loaded.orientation);
+        if (typeof loaded.customWidthMm === 'number') setCustomWidthMm(String(loaded.customWidthMm));
+        if (typeof loaded.customHeightMm === 'number') setCustomHeightMm(String(loaded.customHeightMm));
+      } else {
+        setPaperSize(activeProfile.defaultPaperSize);
+        setOutputMode(activeProfile.defaultOutputMode);
+        setOrientation(activeProfile.defaultOrientation);
+        setCustomWidthMm(String(activeProfile.defaultCustomWidthMm ?? 215.9));
+        setCustomHeightMm(String(activeProfile.defaultCustomHeightMm ?? 279.4));
+      }
+    },
+  });
+
   const handleSaveProfile = () => {
-    const widthNum = parseFloat(customWidthMm);
-    const heightNum = parseFloat(customHeightMm);
-
-    saveUserReportPrintConfig(
-      selectedProfileId,
-      {
-        paperSize,
-        outputMode,
-        orientation,
-        customWidthMm: Number.isNaN(widthNum) ? 215.9 : widthNum,
-        customHeightMm: Number.isNaN(heightNum) ? 279.4 : heightNum,
-        offsetXmm,
-        offsetYmm,
-      },
-      activeUserId
-    );
-
-    toast.success(`Print settings saved for ${activeProfile.name}!`);
+    calib.saveCurrentCalibration({
+      paperSize,
+      outputMode,
+      orientation,
+      customWidthMm: Number.isNaN(parsedCustomWidthMm) ? 215.9 : parsedCustomWidthMm,
+      customHeightMm: Number.isNaN(parsedCustomHeightMm) ? 279.4 : parsedCustomHeightMm,
+      displayLabel: activeProfile.name,
+    });
   };
 
   const handleTestPrint = () => {
-    const widthNum = parseFloat(customWidthMm);
-    const heightNum = parseFloat(customHeightMm);
-
     const html = generateAlignmentTestSheetHtml(
       {
         paperSize,
         outputMode: 'alignment_test',
         orientation,
-        customWidthMm: Number.isNaN(widthNum) ? undefined : widthNum,
-        customHeightMm: Number.isNaN(heightNum) ? undefined : heightNum,
-        calibration: {
-          offsetXmm,
-          offsetYmm,
-          scalePercent: 100,
-        },
+        customWidthMm: Number.isNaN(parsedCustomWidthMm) ? undefined : parsedCustomWidthMm,
+        customHeightMm: Number.isNaN(parsedCustomHeightMm) ? undefined : parsedCustomHeightMm,
+        calibration: calib.calibration,
       },
       associatedTemplate
     );
@@ -136,7 +128,7 @@ export function PrintSettingsTab() {
   };
 
   return (
-    <ScrollView style={styles.container} showsVerticalScrollIndicator={false}>
+    <ScrollView style={[styles.container, isMobile && styles.containerMobile]} showsVerticalScrollIndicator={false}>
       {/* Header Banner */}
       <View
         style={[
@@ -151,7 +143,7 @@ export function PrintSettingsTab() {
           <View style={[styles.iconWrap, { backgroundColor: isDark ? colors.brand[900] : colors.brand[50] }]}>
             <Lucide name="printer" size={24} color={isDark ? colors.brand[400] : colors.brand[600]} />
           </View>
-          <View style={{ flex: 1 }}>
+          <View style={{ flex: 1, minWidth: 0 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <Text style={[styles.headerTitle, { color: isDark ? colors.neutral[100] : colors.neutral[900] }]}>
                 Printing Sizes &amp; Accountable Forms Configuration
@@ -493,7 +485,7 @@ export function PrintSettingsTab() {
           <View style={styles.cardHeader}>
             <Lucide name="sliders" size={18} color="#059669" />
             <Text style={[styles.cardTitle, { color: isDark ? colors.neutral[100] : colors.neutral[900] }]}>
-              Workstation Feeder Tray Calibration (Millimeters)
+              Workstation Feeder Tray Calibration ({calib.activePrinterName})
             </Text>
           </View>
           <Text style={[styles.cardDesc, { color: isDark ? colors.neutral[400] : colors.neutral[500] }]}>
@@ -506,15 +498,15 @@ export function PrintSettingsTab() {
                 Horizontal Shift (X Offset):
               </Text>
               <View style={styles.calibInputWrap}>
-                <TouchableOpacity onPress={() => setOffsetXmm((x) => Math.round((x - 1) * 10) / 10)} style={styles.calibBtn}>
+                <TouchableOpacity onPress={() => calib.handleChangeOffsetX(roundMm(calib.offsetXmm - 1))} style={styles.calibBtn}>
                   <Text style={styles.calibBtnText}>-1mm</Text>
                 </TouchableOpacity>
                 <View style={[styles.calibBox, { borderColor: isDark ? colors.neutral[700] : colors.neutral[300] }]}>
                   <Text style={[styles.calibText, { color: isDark ? colors.neutral[100] : colors.neutral[900] }]}>
-                    {offsetXmm > 0 ? `+${offsetXmm.toFixed(1)}` : offsetXmm.toFixed(1)} mm
+                    {calib.offsetXmm > 0 ? `+${calib.offsetXmm.toFixed(1)}` : calib.offsetXmm.toFixed(1)} mm
                   </Text>
                 </View>
-                <TouchableOpacity onPress={() => setOffsetXmm((x) => Math.round((x + 1) * 10) / 10)} style={styles.calibBtn}>
+                <TouchableOpacity onPress={() => calib.handleChangeOffsetX(roundMm(calib.offsetXmm + 1))} style={styles.calibBtn}>
                   <Text style={styles.calibBtnText}>+1mm</Text>
                 </TouchableOpacity>
               </View>
@@ -525,15 +517,15 @@ export function PrintSettingsTab() {
                 Vertical Shift (Y Offset):
               </Text>
               <View style={styles.calibInputWrap}>
-                <TouchableOpacity onPress={() => setOffsetYmm((y) => Math.round((y - 1) * 10) / 10)} style={styles.calibBtn}>
+                <TouchableOpacity onPress={() => calib.handleChangeOffsetY(roundMm(calib.offsetYmm - 1))} style={styles.calibBtn}>
                   <Text style={styles.calibBtnText}>-1mm</Text>
                 </TouchableOpacity>
                 <View style={[styles.calibBox, { borderColor: isDark ? colors.neutral[700] : colors.neutral[300] }]}>
                   <Text style={[styles.calibText, { color: isDark ? colors.neutral[100] : colors.neutral[900] }]}>
-                    {offsetYmm > 0 ? `+${offsetYmm.toFixed(1)}` : offsetYmm.toFixed(1)} mm
+                    {calib.offsetYmm > 0 ? `+${calib.offsetYmm.toFixed(1)}` : calib.offsetYmm.toFixed(1)} mm
                   </Text>
                 </View>
-                <TouchableOpacity onPress={() => setOffsetYmm((y) => Math.round((y + 1) * 10) / 10)} style={styles.calibBtn}>
+                <TouchableOpacity onPress={() => calib.handleChangeOffsetY(roundMm(calib.offsetYmm + 1))} style={styles.calibBtn}>
                   <Text style={styles.calibBtnText}>+1mm</Text>
                 </TouchableOpacity>
               </View>
@@ -541,8 +533,8 @@ export function PrintSettingsTab() {
           </View>
         </View>
 
-        {/* Section 4: Accountable Form Template Coordinates Inspector */}
-        {associatedTemplate && (
+        {/* Section 4: Interactive Accountable Form Calibration Canvas */}
+        {associatedTemplate !== undefined && (
           <View
             style={[
               styles.card,
@@ -553,49 +545,66 @@ export function PrintSettingsTab() {
             ]}
           >
             <View style={styles.cardHeader}>
-              <Lucide name="map-pin" size={18} color="#7C3AED" />
+              <Lucide name="map-pin" size={18} color="#DC2626" />
               <Text style={[styles.cardTitle, { color: isDark ? colors.neutral[100] : colors.neutral[900] }]}>
-                Form Box Layout ({associatedTemplate.code})
+                Interactive Accountable Form Calibration ({associatedTemplate.code})
               </Text>
             </View>
             <Text style={[styles.cardDesc, { color: isDark ? colors.neutral[400] : colors.neutral[500] }]}>
-              {associatedTemplate.title} — {associatedTemplate.fields.length} dynamic field coordinates mapped.
+              Click any red-bordered section and use Arrow Keys (or drag with mouse) to match your physical pre-printed accountable form. Changes are saved per printer profile.
             </Text>
 
-            <View style={styles.coordTable}>
-              <View style={[styles.coordHeader, { backgroundColor: isDark ? colors.neutral[800] : colors.neutral[100] }]}>
-                <Text style={[styles.coordCell, { flex: 1.5, fontWeight: 'bold' }]}>Field Name</Text>
-                <Text style={[styles.coordCell, { flex: 1, fontWeight: 'bold' }]}>Top (Y)</Text>
-                <Text style={[styles.coordCell, { flex: 1, fontWeight: 'bold' }]}>Left (X)</Text>
-                <Text style={[styles.coordCell, { flex: 1, fontWeight: 'bold' }]}>Width</Text>
-                <Text style={[styles.coordCell, { flex: 1, fontWeight: 'bold' }]}>Font</Text>
-              </View>
+            <View
+              style={{
+                flexDirection: isDesktop ? 'row' : 'column',
+                gap: SPACING[12],
+                minHeight: 620,
+              }}
+            >
+              <CalibrationInspectorPanel
+                template={associatedTemplate}
+                printerProfiles={calib.printerProfiles}
+                activePrinterProfileId={calib.activePrinterProfileId}
+                onSelectPrinterProfile={calib.handleSelectPrinterProfile}
+                onCreatePrinterProfile={calib.handleCreatePrinterProfile}
+                onRenamePrinterProfile={calib.handleRenamePrinterProfile}
+                onDeletePrinterProfile={calib.handleDeletePrinterProfile}
+                onExportPrinterProfile={calib.handleExportPrinterProfile}
+                onImportPrinterProfileJson={calib.handleImportPrinterProfileJson}
+                calibration={calib.calibration}
+                selectedFieldId={calib.selectedFieldId}
+                onSelectField={calib.setSelectedFieldId}
+                onUpdateFieldOverride={calib.handleUpdateFieldOverride}
+                onNudgeField={calib.handleNudgeField}
+                onResetField={calib.handleResetField}
+                onChangeOffsetX={calib.handleChangeOffsetX}
+                onChangeOffsetY={calib.handleChangeOffsetY}
+                onChangeScalePercent={calib.handleChangeScalePercent}
+                onResetAll={calib.handleResetAll}
+                onSavePreferences={handleSaveProfile}
+                nudgeStepMm={calib.nudgeStepMm}
+                width={isDesktop ? 350 : undefined}
+              />
 
-              {associatedTemplate.fields.map((f) => (
-                <View
-                  key={f.id}
-                  style={[
-                    styles.coordRow,
-                    { borderBottomColor: isDark ? colors.neutral[800] : colors.neutral[200] },
-                  ]}
-                >
-                  <Text style={[styles.coordCell, { flex: 1.5, color: isDark ? colors.neutral[200] : colors.neutral[800], fontWeight: '600' }]}>
-                    {f.label}
-                  </Text>
-                  <Text style={[styles.coordCell, { flex: 1, color: isDark ? colors.neutral[400] : colors.neutral[600], fontFamily: 'monospace' }]}>
-                    {f.topMm + offsetYmm} mm
-                  </Text>
-                  <Text style={[styles.coordCell, { flex: 1, color: isDark ? colors.neutral[400] : colors.neutral[600], fontFamily: 'monospace' }]}>
-                    {f.leftMm + offsetXmm} mm
-                  </Text>
-                  <Text style={[styles.coordCell, { flex: 1, color: isDark ? colors.neutral[400] : colors.neutral[600] }]}>
-                    {f.widthMm ? `${f.widthMm}mm` : 'Auto'}
-                  </Text>
-                  <Text style={[styles.coordCell, { flex: 1, color: isDark ? colors.neutral[400] : colors.neutral[600] }]}>
-                    {f.fontSizePt ?? 10}pt {f.fontWeight ?? ''}
-                  </Text>
-                </View>
-              ))}
+              <AccountableFormCalibrationCanvas
+                template={associatedTemplate}
+                paperSize={paperSize}
+                orientation={orientation}
+                customWidthMm={Number.isNaN(parsedCustomWidthMm) ? 215.9 : parsedCustomWidthMm}
+                customHeightMm={Number.isNaN(parsedCustomHeightMm) ? 279.4 : parsedCustomHeightMm}
+                calibration={calib.calibration}
+                selectedFieldId={calib.selectedFieldId}
+                onSelectField={calib.setSelectedFieldId}
+                onUpdateFieldOverride={calib.handleUpdateFieldOverride}
+                onNudgeField={calib.handleNudgeField}
+                onNudgeGlobalTray={calib.handleNudgeGlobalTray}
+                onUndo={calib.handleUndo}
+                canUndo={calib.canUndo}
+                nudgeStepMm={calib.nudgeStepMm}
+                onChangeNudgeStepMm={calib.setNudgeStepMm}
+                keyboardActive
+                minCanvasHeight={600}
+              />
             </View>
           </View>
         )}
@@ -623,21 +632,26 @@ const styles = StyleSheet.create({
     flex: 1,
     padding: SPACING[20],
   },
+  containerMobile: {
+    padding: SPACING[12],
+  },
   headerCard: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
     padding: SPACING[16],
     borderRadius: RADIUS.card,
     borderWidth: 1,
     marginBottom: SPACING[20],
-    gap: SPACING[16],
+    gap: SPACING[12],
   },
   headerLeft: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: SPACING[12],
     flex: 1,
+    minWidth: 200,
   },
   iconWrap: {
     width: 48,
@@ -682,6 +696,7 @@ const styles = StyleSheet.create({
   },
   profileCardHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: SPACING[8],
     marginBottom: 4,
@@ -723,6 +738,7 @@ const styles = StyleSheet.create({
   },
   cardHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: SPACING[8],
     marginBottom: 4,
@@ -731,6 +747,7 @@ const styles = StyleSheet.create({
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontSize: 14,
     fontWeight: TYPOGRAPHY.weights.bold,
+    flexShrink: 1,
   },
   cardDesc: {
     fontFamily: TYPOGRAPHY.fonts.primary,
@@ -744,10 +761,11 @@ const styles = StyleSheet.create({
   },
   sizePill: {
     paddingVertical: SPACING[10],
-    paddingHorizontal: SPACING[16],
+    paddingHorizontal: SPACING[12],
     borderRadius: RADIUS.card,
     borderWidth: 1.5,
-    minWidth: 140,
+    minWidth: 120,
+    flexGrow: 1,
   },
   sizePillActive: {
     backgroundColor: '#FAF5FF',
@@ -764,11 +782,13 @@ const styles = StyleSheet.create({
   },
   customDimBox: {
     flexDirection: 'row',
-    gap: SPACING[16],
+    flexWrap: 'wrap',
+    gap: SPACING[12],
     marginTop: SPACING[12],
   },
   customDimCol: {
     flex: 1,
+    minWidth: 120,
   },
   dimLabel: {
     fontFamily: TYPOGRAPHY.fonts.primary,
@@ -786,6 +806,7 @@ const styles = StyleSheet.create({
   },
   orientationWrap: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: SPACING[10],
     marginTop: 4,
   },
@@ -837,7 +858,7 @@ const styles = StyleSheet.create({
   },
   calibItem: {
     flex: 1,
-    minWidth: 200,
+    minWidth: 160,
   },
   calibLabel: {
     fontFamily: TYPOGRAPHY.fonts.primary,
@@ -847,6 +868,7 @@ const styles = StyleSheet.create({
   },
   calibInputWrap: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 6,
   },
@@ -908,8 +930,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
     paddingVertical: SPACING[10],
-    paddingHorizontal: SPACING[20],
+    paddingHorizontal: SPACING[16],
     borderRadius: RADIUS.button,
+    maxWidth: '100%',
     ...SHADOWS.card,
   },
   saveBtnText: {
@@ -917,5 +940,6 @@ const styles = StyleSheet.create({
     fontSize: 13.5,
     fontWeight: TYPOGRAPHY.weights.bold,
     color: '#FFFFFF',
+    flexShrink: 1,
   },
 });

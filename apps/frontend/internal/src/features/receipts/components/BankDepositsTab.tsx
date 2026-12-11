@@ -6,6 +6,7 @@ import {
   TouchableOpacity,
   ScrollView,
   ActivityIndicator,
+  useWindowDimensions,
 } from 'react-native';
 import { Icon as Lucide, useTheme } from '@edge/ui';
 import { BankDepositDto, OfficialReceiptDto } from '@edge/api';
@@ -34,6 +35,8 @@ export function BankDepositsTab({
   onOpenDepositModal,
 }: BankDepositsTabProps) {
   const { colors } = useTheme();
+  const { width } = useWindowDimensions();
+  const isMobile = width < 768;
   const { currentRole } = useRole();
   const { isSuperAdmin, isAdmin, hasPermission } = usePermissions();
 
@@ -99,6 +102,51 @@ export function BankDepositsTab({
           <Text style={[styles.emptySub, { color: colors.textMuted }]}>
             Group collections and create validated bank deposit slip entries to reconcile collections.
           </Text>
+        </View>
+      ) : isMobile ? (
+        <View style={{ gap: 10 }}>
+          {deposits.map((d) => (
+            <View
+              key={d.id}
+              style={[
+                styles.mobileDepositCard,
+                { backgroundColor: colors.cardBg, borderColor: colors.border },
+              ]}
+            >
+              <View style={styles.mobileDepositTop}>
+                <View style={{ flex: 1, minWidth: 120 }}>
+                  <Text style={[styles.slipNum, { color: colors.text }]}>{d.depositSlipNumber}</Text>
+                  {d.depositedByUserName && (
+                    <Text style={[styles.depositedBy, { color: colors.textMuted }]}>By: {d.depositedByUserName}</Text>
+                  )}
+                </View>
+                <View style={styles.statusBadge}>
+                  <Text style={styles.statusText}>{getDepositStatusLabel(d.status)}</Text>
+                </View>
+              </View>
+
+              <View style={{ gap: 2 }}>
+                <Text style={[styles.bankName, { color: colors.text }]}>{d.bankName}</Text>
+                <Text style={[styles.bankAcct, { color: colors.textMuted }]}>
+                  Acct #{d.accountNumber} ({d.accountName})
+                </Text>
+              </View>
+
+              <View style={[styles.mobileDepositFooter, { borderTopColor: colors.neutral[100] }]}>
+                <View>
+                  <Text style={[styles.depositDate, { color: colors.neutral[700] }]}>
+                    {new Date(d.depositDate).toLocaleDateString()} • {d.linkedReceiptsCount} ORs
+                  </Text>
+                  <Text style={styles.breakdownText}>
+                    Cash: ₱{d.cashAmount.toFixed(2)} | Chk: ₱{d.checkAmount.toFixed(2)}
+                  </Text>
+                </View>
+                <Text style={styles.totalAmount}>
+                  ₱{d.totalAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </Text>
+              </View>
+            </View>
+          ))}
         </View>
       ) : (
         <ScrollView style={styles.tableScroll} showsVerticalScrollIndicator={false}>
@@ -169,7 +217,7 @@ const styles = StyleSheet.create({
   },
   statCard: {
     flex: 1,
-    minWidth: 220,
+    minWidth: 160,
     borderRadius: 8,
     padding: 14,
     borderWidth: 1,
@@ -194,7 +242,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     paddingHorizontal: 16,
     paddingVertical: 12,
-    minWidth: 220,
+    minWidth: 180,
     justifyContent: 'center',
   },
   depositBtnTitle: {
@@ -298,5 +346,27 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '800',
     color: '#15803D',
+  },
+  mobileDepositCard: {
+    borderRadius: 8,
+    borderWidth: 1,
+    padding: 12,
+    gap: 8,
+  },
+  mobileDepositTop: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  mobileDepositFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 8,
+    borderTopWidth: 1,
+    paddingTop: 8,
   },
 });

@@ -19,6 +19,7 @@ export function AccountProvisioningSection({
   onSelectMethod,
 }: AccountProvisioningSectionProps) {
   const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
   return (
     <View style={fieldStyles.cardSection}>
@@ -120,45 +121,110 @@ export function AccountProvisioningSection({
       {/* Manual Password Input (shown only when manual provisioning is selected) */}
       {provisioningMethod === 'manual' && (
         <View style={styles.manualPasswordContainer}>
-          <Text style={fieldStyles.label}>
-            Initial Password <Text style={styles.optionalNote}>(Optional - leave blank for auto-generated password)</Text>
-          </Text>
-          <Controller
-            control={control}
-            name="password"
-            render={({ field: { onChange, value } }) => (
-              <View style={fieldStyles.inputIconWrapper}>
-                <Lucide
-                  name="lock"
-                  size={15}
-                  color={COLORS.neutral[400]}
-                  style={fieldStyles.inputIcon}
-                />
-                <TextInput
-                  style={fieldStyles.inputWithIcon}
-                  placeholder="e.g. TempPass@123 (or auto-generates NtcStaff_XXXXX!)"
-                  placeholderTextColor={COLORS.neutral[400]}
-                  secureTextEntry={!showPassword}
-                  autoCapitalize="none"
-                  value={value ?? ''}
-                  onChangeText={onChange}
-                />
-                <Pressable
-                  onPress={() => setShowPassword((prev) => !prev)}
-                  style={styles.eyeButton}
-                  accessibilityLabel="Toggle password visibility"
-                >
-                  <Lucide
-                    name={showPassword ? 'eye-off' : 'eye'}
-                    size={16}
-                    color={COLORS.neutral[500]}
-                  />
-                </Pressable>
-              </View>
-            )}
-          />
+          <View style={fieldStyles.inputGroup}>
+            <Text style={fieldStyles.label}>
+              Initial Password <Text style={fieldStyles.requiredStar}>*</Text>
+            </Text>
+            <Controller
+              control={control}
+              name="password"
+              render={({ field: { onChange, value }, fieldState: { error } }) => (
+                <>
+                  <View
+                    style={[
+                      fieldStyles.inputIconWrapper,
+                      error !== undefined && fieldStyles.inputError,
+                    ]}
+                  >
+                    <Lucide
+                      name="lock"
+                      size={15}
+                      color={COLORS.neutral[400]}
+                      style={fieldStyles.inputIcon}
+                    />
+                    <TextInput
+                      style={fieldStyles.inputWithIcon}
+                      placeholder="Enter initial password (min. 8 characters)"
+                      placeholderTextColor={COLORS.neutral[400]}
+                      secureTextEntry={!showPassword}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      value={value ?? ''}
+                      onChangeText={onChange}
+                    />
+                    <Pressable
+                      onPress={() => setShowPassword((prev) => !prev)}
+                      style={styles.eyeButton}
+                      accessibilityLabel="Toggle password visibility"
+                    >
+                      <Lucide
+                        name={showPassword ? 'eye-off' : 'eye'}
+                        size={16}
+                        color={COLORS.neutral[500]}
+                      />
+                    </Pressable>
+                  </View>
+                  {error !== undefined && (
+                    <Text style={fieldStyles.errorText}>{error.message}</Text>
+                  )}
+                </>
+              )}
+            />
+          </View>
+
+          <View style={fieldStyles.inputGroup}>
+            <Text style={fieldStyles.label}>
+              Confirm Password <Text style={fieldStyles.requiredStar}>*</Text>
+            </Text>
+            <Controller
+              control={control}
+              name="confirmPassword"
+              render={({ field: { onChange, value }, fieldState: { error } }) => (
+                <>
+                  <View
+                    style={[
+                      fieldStyles.inputIconWrapper,
+                      error !== undefined && fieldStyles.inputError,
+                    ]}
+                  >
+                    <Lucide
+                      name="shield"
+                      size={15}
+                      color={COLORS.neutral[400]}
+                      style={fieldStyles.inputIcon}
+                    />
+                    <TextInput
+                      style={fieldStyles.inputWithIcon}
+                      placeholder="Re-enter password to verify"
+                      placeholderTextColor={COLORS.neutral[400]}
+                      secureTextEntry={!showConfirmPassword}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      value={value ?? ''}
+                      onChangeText={onChange}
+                    />
+                    <Pressable
+                      onPress={() => setShowConfirmPassword((prev) => !prev)}
+                      style={styles.eyeButton}
+                      accessibilityLabel="Toggle confirm password visibility"
+                    >
+                      <Lucide
+                        name={showConfirmPassword ? 'eye-off' : 'eye'}
+                        size={16}
+                        color={COLORS.neutral[500]}
+                      />
+                    </Pressable>
+                  </View>
+                  {error !== undefined && (
+                    <Text style={fieldStyles.errorText}>{error.message}</Text>
+                  )}
+                </>
+              )}
+            />
+          </View>
+
           <Text style={styles.helperText}>
-            If left blank, a secure temporary password will be generated automatically.
+            A password of at least 8 characters is required for Manual Account Setup. Re-enter the password to verify before creating the account.
           </Text>
         </View>
       )}

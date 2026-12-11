@@ -20,6 +20,7 @@ public class AdminCreateUserCommandHandler : IRequestHandler<AdminCreateUserComm
     private readonly IRoleRepository _roleRepository;
     private readonly ITenantRepository _tenantRepository;
     private readonly IFieldOfficeRepository? _fieldOfficeRepository;
+    private readonly ISystemConfigRepository? _systemConfigRepository;
     private readonly ITenantContextService _tenantContextService;
     private readonly ICurrentUserService _currentUserService;
     private readonly IUserAuthorizationService _userAuthorizationService;
@@ -37,7 +38,8 @@ public class AdminCreateUserCommandHandler : IRequestHandler<AdminCreateUserComm
         IUserAuthorizationService userAuthorizationService,
         IUnitOfWork unitOfWork,
         ILogger<AdminCreateUserCommandHandler> logger,
-        IFieldOfficeRepository? fieldOfficeRepository = null)
+        IFieldOfficeRepository? fieldOfficeRepository = null,
+        ISystemConfigRepository? systemConfigRepository = null)
     {
         _clerkUserService = clerkUserService;
         _userRepository = userRepository;
@@ -50,6 +52,7 @@ public class AdminCreateUserCommandHandler : IRequestHandler<AdminCreateUserComm
         _unitOfWork = unitOfWork;
         _logger = logger;
         _fieldOfficeRepository = fieldOfficeRepository;
+        _systemConfigRepository = systemConfigRepository;
     }
 
     public async Task<AdminCreateUserResultDto> Handle(AdminCreateUserCommand request, CancellationToken cancellationToken)
@@ -104,24 +107,50 @@ public class AdminCreateUserCommandHandler : IRequestHandler<AdminCreateUserComm
             "You are only authorized to create and assign users for your own regional tenant.",
             cancellationToken);
 
-        // 3. Resolve Role
-        var role = await _roleRepository.GetByKeyAsync(normalizedRoleKey, cancellationToken);
+        // 3. Resolve Role (prefer exact RoleId, then tenant-scoped RoleKey/Name, then standard role)
+        Role? role = null;
+        if (request.RoleId.HasValue && request.RoleId.Value != Guid.Empty)
+        {
+            role = await _roleRepository.GetByIdAsync(request.RoleId.Value, cancellationToken);
+            if (role == null || (role.TenantId.HasValue && role.TenantId.Value != targetTenantId))
+            {
+                throw new InvalidOperationException($"Specified role ID '{request.RoleId.Value}' was not found or is not valid for this regional tenant.");
+            }
+        }
+
         if (role == null)
         {
-            var tenantRoles = await _roleRepository.GetAllByTenantAsync(targetTenantId, cancellationToken);
-            role = tenantRoles.FirstOrDefault(r => r.Key.Equals(normalizedRoleKey, StringComparison.OrdinalIgnoreCase) ||
-                                                   r.Name.Equals(normalizedRoleKey, StringComparison.OrdinalIgnoreCase));
+            var tenantAndStandardRoles = (await _roleRepository.GetAllByTenantAsync(targetTenantId, cancellationToken))?.ToList() ?? [];
+            var normalizedUnderscore = normalizedRoleKey.Replace('-', '_').Replace(' ', '_');
+
+            bool MatchesRole(Role r) =>
+                r.Key.Equals(normalizedRoleKey, StringComparison.OrdinalIgnoreCase) ||
+                r.Key.Equals(normalizedUnderscore, StringComparison.OrdinalIgnoreCase) ||
+                r.Name.Equals(normalizedRoleKey, StringComparison.OrdinalIgnoreCase) ||
+                r.Name.Replace(' ', '_').Equals(normalizedUnderscore, StringComparison.OrdinalIgnoreCase);
+
+            // Prefer tenant-specific custom role matching this tenant before falling back to standard global roles
+            role = tenantAndStandardRoles.FirstOrDefault(r => r.TenantId == targetTenantId && MatchesRole(r))
+                   ?? tenantAndStandardRoles.FirstOrDefault(r => r.TenantId == null && MatchesRole(r));
+
             if (role == null)
             {
-                var allRoles = await _roleRepository.GetAllAsync(cancellationToken);
-                role = allRoles.FirstOrDefault(r => r.Key.Equals(normalizedRoleKey, StringComparison.OrdinalIgnoreCase) ||
-                                                   r.Name.Equals(normalizedRoleKey, StringComparison.OrdinalIgnoreCase));
+                var globalByKey = await _roleRepository.GetByKeyAsync(normalizedRoleKey, cancellationToken);
+                if (globalByKey != null && (!globalByKey.TenantId.HasValue || globalByKey.TenantId.Value == targetTenantId))
+                {
+                    role = globalByKey;
+                }
             }
 
             if (role == null)
             {
-                throw new InvalidOperationException($"Specified role '{request.RoleKey}' was not found in the system.");
+                throw new InvalidOperationException($"Specified role '{request.RoleKey}' was not found for this regional tenant.");
             }
+        }
+
+        if (role.IsSystemRole && !isSuperAdminCaller)
+        {
+            throw new UnauthorizedAccessException("Only Super Administrators can assign system roles.");
         }
 
         // 4. Verify One Email Per Account Rule (No duplicate email allowed across any region)
@@ -140,9 +169,18 @@ public class AdminCreateUserCommandHandler : IRequestHandler<AdminCreateUserComm
         }
 
         // 5. Dispatch Clerk Email Invitation (if enabled)
-        var redirectUrl = !string.IsNullOrWhiteSpace(request.RedirectUrl)
-            ? request.RedirectUrl
-            : "http://localhost:8081";
+        string? configuredInternalPortalUrl = null;
+        if (request.SendInvitation && string.IsNullOrWhiteSpace(request.RedirectUrl) && _systemConfigRepository != null)
+        {
+            var internalUrlConfig = await _systemConfigRepository.GetByKeyAsync("INTERNAL_PORTAL_BASE_URL", cancellationToken);
+            configuredInternalPortalUrl = internalUrlConfig?.Value;
+        }
+
+        var redirectUrl = InvitationRedirectUrlResolver.ResolveRedirectUrl(
+            request.RedirectUrl,
+            request.RequestOrigin,
+            configuredInternalPortalUrl,
+            request.IsSuperAdmin);
         var invitationSent = false;
 
         if (request.SendInvitation)
@@ -346,6 +384,7 @@ public class AdminCreateUserCommandHandler : IRequestHandler<AdminCreateUserComm
             Designation = request.Designation,
             IsSuperAdmin = user.IsSuperAdmin,
             InvitationSent = invitationSent,
+            ResolvedRedirectUrl = invitationSent ? redirectUrl : null,
             CreatedAt = user.CreatedAt
         };
     }
@@ -360,8 +399,8 @@ public class AdminCreateUserCommandHandler : IRequestHandler<AdminCreateUserComm
 
     private static string GenerateSafeClerkUsername(string firstName, string lastName, string email)
     {
-        var cleanFirst = new string(firstName.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
-        var cleanLast = new string(lastName.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
+        var cleanFirst = EDGE.Application.Common.Helpers.TextNormalizationHelper.FoldToAsciiAlphanumeric(firstName);
+        var cleanLast = EDGE.Application.Common.Helpers.TextNormalizationHelper.FoldToAsciiAlphanumeric(lastName);
 
         string baseName;
         if (!string.IsNullOrWhiteSpace(cleanFirst) && !string.IsNullOrWhiteSpace(cleanLast))
@@ -372,10 +411,14 @@ public class AdminCreateUserCommandHandler : IRequestHandler<AdminCreateUserComm
         {
             baseName = cleanFirst;
         }
+        else if (!string.IsNullOrWhiteSpace(cleanLast))
+        {
+            baseName = cleanLast;
+        }
         else
         {
             var emailPrefix = email.Split('@')[0];
-            baseName = new string(emailPrefix.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
+            baseName = EDGE.Application.Common.Helpers.TextNormalizationHelper.FoldToAsciiAlphanumeric(emailPrefix);
         }
 
         if (string.IsNullOrWhiteSpace(baseName) || baseName.Length < 3)

@@ -815,4 +815,148 @@ public class StatementOfAccountReportTests
         Assert.Contains("Julie Santos Robs", text);
         Assert.Contains("P300.00", text);
     }
+
+    [Fact]
+    public async System.Threading.Tasks.Task StatementOfAccount_SixParticulars_PaginatesIntoTwoSheetsWithSameSoaNumber_AndFills2PagePdf()
+    {
+        var appId = Guid.NewGuid();
+        var app = new Domain.Entities.Application
+        {
+            Id = appId,
+            ReferenceNumber = "REF-2026-FLM-6P",
+            Intent = ApplicationIntent.Regular,
+            Status = ApplicationStatus.Evaluating,
+            ApplicationApplicants = new List<ApplicationApplicant>
+            {
+                new()
+                {
+                    Applicant = new Domain.Entities.Applicant
+                    {
+                        Service = new Service
+                        {
+                            Name = "Fixed and Land Mobile Radio Station License",
+                            ServiceCategory = new ServiceCategory { Type = ServiceCategoryType.License, Name = "Licenses" }
+                        },
+                        ServiceVariant = new ServiceVariant { Type = ServiceVariantType.New, Description = "New" }
+                    }
+                }
+            }
+        };
+
+        var lineItems = new List<SoaLineItem>();
+        decimal expectedTotal = 0m;
+        for (int col = 1; col <= 6; col++)
+        {
+            var header = $"Station-{col}";
+            var ffAmt = 180m;
+            var lfRate = 600m + (col * 100m); // 700, 800, 900, 1000, 1100, 1200
+            lineItems.Add(new SoaLineItem
+            {
+                Id = Guid.NewGuid(),
+                Particular = "Filing Fee",
+                ItemCode = "FF",
+                ValidityYears = 0,
+                NoOfUnits = 1,
+                FeeRate = ffAmt,
+                Amount = ffAmt,
+                ParticularColumnIndex = col,
+                ParticularGroupHeader = header
+            });
+            lineItems.Add(new SoaLineItem
+            {
+                Id = Guid.NewGuid(),
+                Particular = "Radio Station License",
+                ItemCode = "LF",
+                ValidityYears = 1,
+                NoOfUnits = 1,
+                FeeRate = lfRate,
+                Amount = lfRate,
+                ParticularColumnIndex = col,
+                ParticularGroupHeader = header
+            });
+            expectedTotal += ffAmt + lfRate;
+        }
+        // Single DST on Particular 1
+        lineItems.Add(new SoaLineItem
+        {
+            Id = Guid.NewGuid(),
+            Particular = "Documentary Stamp Tax (DST)",
+            ItemCode = "DST",
+            ValidityYears = 0,
+            NoOfUnits = 1,
+            FeeRate = 30m,
+            Amount = 30m,
+            ParticularColumnIndex = 1,
+            ParticularGroupHeader = "Station-1"
+        });
+        expectedTotal += 30m;
+
+        var soa = new StatementOfAccount
+        {
+            Id = Guid.NewGuid(),
+            ApplicationId = appId,
+            SoaNumber = "61-2026-12-0042",
+            IssuedToName = "Pacific Radio Networks Corp.",
+            DueDate = DateTime.UtcNow.AddDays(30),
+            Status = SoaStatus.Pending,
+            TotalAmount = expectedTotal,
+            LineItems = lineItems
+        };
+
+        // Act: Map to multi-sheet print models (3 particulars per sheet)
+        var sheets = StatementOfAccountPrintMapper.MapToPrintModels(soa, app);
+
+        // Assert mapper pagination
+        Assert.Equal(2, sheets.Count);
+        Assert.Equal("61-2026-12-0042", sheets[0].AccountNo);
+        Assert.Equal("61-2026-12-0042", sheets[1].AccountNo);
+        Assert.Equal(1, sheets[0].PageNumber);
+        Assert.Equal(2, sheets[0].TotalPages);
+        Assert.Equal(2, sheets[1].PageNumber);
+        Assert.Equal(2, sheets[1].TotalPages);
+        Assert.Equal("Station-1", sheets[0].Particular1Header);
+        Assert.Equal("Station-2", sheets[0].Particular2Header);
+        Assert.Equal("Station-3", sheets[0].Particular3Header);
+        Assert.Equal("Station-4", sheets[1].Particular1Header);
+        Assert.Equal("Station-5", sheets[1].Particular2Header);
+        Assert.Equal("Station-6", sheets[1].Particular3Header);
+        Assert.Equal(expectedTotal, (sheets[0].TotalAmount ?? 0m) + (sheets[1].TotalAmount ?? 0m));
+        Assert.Equal(expectedTotal, sheets[1].OverallGrandTotal);
+
+        // Verify AcroForm multi-sheet 2-page PDF generation
+        var provider = new CloudflareR2PdfTemplateProvider(
+            Microsoft.Extensions.Options.Options.Create(new EDGE.Infrastructure.Options.CloudflareR2Options()),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<CloudflareR2PdfTemplateProvider>.Instance,
+            null);
+        var soaResource = await provider.GetTemplateResourceAsync("soa-report-template.pdf");
+        Assert.NotNull(soaResource);
+        using var inMs = new MemoryStream();
+        await soaResource!.Stream.CopyToAsync(inMs);
+        var templateBytes = inMs.ToArray();
+
+        var multiPagePdf = EDGE.Infrastructure.Printing.Services.AcroForm.StatementOfAccountAcroFormFiller.FillMultiSheet(templateBytes, sheets);
+        Assert.NotNull(multiPagePdf);
+
+        using var pdfReader = new iText.Kernel.Pdf.PdfReader(new MemoryStream(multiPagePdf));
+        using var pdfDoc = new iText.Kernel.Pdf.PdfDocument(pdfReader);
+        Assert.Equal(2, pdfDoc.GetNumberOfPages());
+
+        var page1Text = iText.Kernel.Pdf.Canvas.Parser.PdfTextExtractor.GetTextFromPage(pdfDoc.GetPage(1));
+        var page2Text = iText.Kernel.Pdf.Canvas.Parser.PdfTextExtractor.GetTextFromPage(pdfDoc.GetPage(2));
+        Assert.Contains("61-2026-12-0042", page1Text);
+        Assert.Contains("Page 1 of 2", page1Text);
+        Assert.Contains("Station-2", page1Text);
+        Assert.Contains("Station-3", page1Text);
+        Assert.Contains("61-2026-12-0042", page2Text);
+        Assert.Contains("Page 2 of 2", page2Text);
+        Assert.Contains("Station-5", page2Text);
+        Assert.Contains("Station-6", page2Text);
+        Assert.Contains("GRAND TOTAL", page2Text);
+
+        // Also verify QuestPDF multi-sheet fallback generates 2 pages
+        var questBytes = new StatementOfAccountReport(sheets).GeneratePdf();
+        using var questReader = new iText.Kernel.Pdf.PdfReader(new MemoryStream(questBytes));
+        using var questDoc = new iText.Kernel.Pdf.PdfDocument(questReader);
+        Assert.Equal(2, questDoc.GetNumberOfPages());
+    }
 }

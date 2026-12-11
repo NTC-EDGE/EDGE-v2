@@ -1,10 +1,18 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using EDGE.Application.Common.Interfaces;
 using EDGE.Infrastructure.Printing.Models;
 using iText.Forms;
+using iText.IO.Image;
+using iText.Kernel.Colors;
+using iText.Kernel.Geom;
 using iText.Kernel.Pdf;
 using iText.Kernel.Pdf.Canvas;
+using iText.Kernel.Pdf.Canvas.Parser;
+using iText.Kernel.Pdf.Canvas.Parser.Data;
+using iText.Kernel.Pdf.Canvas.Parser.Listener;
 using iText.Layout;
 using iText.Layout.Element;
 using iText.Layout.Properties;
@@ -14,11 +22,69 @@ namespace EDGE.Infrastructure.Printing.Services.AcroForm;
 /// <summary>
 /// Fills the official NTC Statement of Account AcroForm PDF template (soa-report-template.pdf)
 /// directly preserving the authentic Republic of the Philippines seal, NTC logo, official typography,
-/// and pre-printed accountable form grid layout.
+/// and pre-printed accountable form grid layout. When custom report logos are configured in Admin Settings,
+/// dynamically masks and over-stamps the header seal boxes with the configured seal images.
 /// </summary>
 public static class StatementOfAccountAcroFormFiller
 {
-    public static byte[] Fill(byte[] templateBytes, StatementOfAccountModel model)
+    private const float ParticularBlockWidth = 109.2f;
+    private const float Particular1Col1X = 181.3f;
+    private const float Particular1Col1W = 26.5f;
+    private const float Particular1Col2X = 208.3f;
+    private const float Particular1Col2W = 22.3f;
+    private const float Particular1Col3X = 230.9f;
+    private const float Particular1Col3W = 29.0f;
+    private const float Particular1Col4X = 260.3f;
+    private const float Particular1Col4W = 29.5f;
+
+    private sealed record CanvasDetailStamp(
+        float Y,
+        float Height,
+        int SlotIndex,
+        StatementOfAccountFeeDetail Detail);
+
+    public static byte[] FillMultiSheet(
+        byte[] templateBytes,
+        IReadOnlyList<StatementOfAccountModel> sheets,
+        ReportLogoBundle? logos = null,
+        string? verificationPortalBaseUrl = null)
+    {
+        var validSheets = (sheets ?? Array.Empty<StatementOfAccountModel>())
+            .Where(s => s != null)
+            .ToList();
+
+        if (validSheets.Count == 0)
+        {
+            return Fill(templateBytes, new StatementOfAccountModel(), logos, verificationPortalBaseUrl);
+        }
+
+        if (validSheets.Count == 1)
+        {
+            return Fill(templateBytes, validSheets[0], logos, verificationPortalBaseUrl);
+        }
+
+        using var outStream = new MemoryStream();
+        using (var writer = new PdfWriter(outStream))
+        using (var mergedPdf = new PdfDocument(writer))
+        {
+            foreach (var sheet in validSheets)
+            {
+                var pageBytes = Fill(templateBytes, sheet, logos, verificationPortalBaseUrl);
+                using var pageStream = new MemoryStream(pageBytes);
+                using var reader = new PdfReader(pageStream);
+                using var srcPdf = new PdfDocument(reader);
+                srcPdf.CopyPagesTo(1, srcPdf.GetNumberOfPages(), mergedPdf);
+            }
+        }
+
+        return outStream.ToArray();
+    }
+
+    public static byte[] Fill(
+        byte[] templateBytes,
+        StatementOfAccountModel model,
+        ReportLogoBundle? logos = null,
+        string? verificationPortalBaseUrl = null)
     {
         if (templateBytes == null || templateBytes.Length == 0)
         {
@@ -123,8 +189,11 @@ public static class StatementOfAccountAcroFormFiller
                     SetField(form, "Remarks", model.Remarks);
                 }
 
-                // 7. Line Items in Fee Matrix
-                FillLineItems(form, model);
+                // 7. Line Items in Fee Matrix (Particular 1 via AcroForm + Particular 2 & 3 geometry captured for canvas)
+                var particular1HeaderRect = TryGetFieldRect(form, "Particular1") ?? new Rectangle(206.4f, 665.8f, 83.8f, 7.5f);
+                var particular1PeriodRect = TryGetFieldRect(form, "NoYears1") ?? new Rectangle(218.1f, 659.4f, 72.1f, 6.4f);
+                var extraColumnStamps = new List<CanvasDetailStamp>();
+                FillLineItems(form, model, extraColumnStamps);
 
                 // Flatten all form fields to bake text permanently into the official template
                 form.FlattenFields();
@@ -135,6 +204,48 @@ public static class StatementOfAccountAcroFormFiller
                 foreach (var cb in drawnCheckboxes)
                 {
                     DrawCheckbox(pageCanvas, cb.X, cb.Y, cb.W, cb.H, cb.BoxSize, cb.IsChecked);
+                }
+
+                // 8A. Render Particular 2 & Particular 3 headers, periods covered, and fee cells on canvas
+                using (var layoutCanvas = new Canvas(pageCanvas, page.GetPageSize()))
+                {
+                    if (!string.IsNullOrWhiteSpace(model.Particular2Header))
+                    {
+                        DrawCellText(layoutCanvas, model.Particular2Header, particular1HeaderRect.GetX() + ParticularBlockWidth, particular1HeaderRect.GetY(), particular1HeaderRect.GetWidth(), particular1HeaderRect.GetHeight(), TextAlignment.LEFT, 5.5f, bold: true);
+                    }
+                    if (!string.IsNullOrWhiteSpace(model.Particular2PeriodCovered))
+                    {
+                        DrawCellText(layoutCanvas, model.Particular2PeriodCovered, particular1PeriodRect.GetX() + ParticularBlockWidth, particular1PeriodRect.GetY(), particular1PeriodRect.GetWidth(), particular1PeriodRect.GetHeight(), TextAlignment.LEFT, 5.0f, bold: false);
+                    }
+                    if (!string.IsNullOrWhiteSpace(model.Particular3Header))
+                    {
+                        DrawCellText(layoutCanvas, model.Particular3Header, particular1HeaderRect.GetX() + (ParticularBlockWidth * 2f), particular1HeaderRect.GetY(), particular1HeaderRect.GetWidth(), particular1HeaderRect.GetHeight(), TextAlignment.LEFT, 5.5f, bold: true);
+                    }
+                    if (!string.IsNullOrWhiteSpace(model.Particular3PeriodCovered))
+                    {
+                        DrawCellText(layoutCanvas, model.Particular3PeriodCovered, particular1PeriodRect.GetX() + (ParticularBlockWidth * 2f), particular1PeriodRect.GetY(), particular1PeriodRect.GetWidth(), particular1PeriodRect.GetHeight(), TextAlignment.LEFT, 5.0f, bold: false);
+                    }
+
+                    foreach (var stamp in extraColumnStamps)
+                    {
+                        var dx = ParticularBlockWidth * stamp.SlotIndex;
+                        DrawCellText(layoutCanvas, stamp.Detail.NoOfYrs, Particular1Col1X + dx, stamp.Y, Particular1Col1W, stamp.Height, TextAlignment.CENTER, 5.5f, bold: false);
+                        DrawCellText(layoutCanvas, stamp.Detail.Percent, Particular1Col2X + dx, stamp.Y, Particular1Col2W, stamp.Height, TextAlignment.CENTER, 5.5f, bold: false);
+                        DrawCellText(layoutCanvas, stamp.Detail.NoOfUnits, Particular1Col3X + dx, stamp.Y, Particular1Col3W, stamp.Height, TextAlignment.CENTER, 5.5f, bold: false);
+                        var feeDisplay = FormatFeeValue(stamp.Detail);
+                        DrawCellText(layoutCanvas, feeDisplay, Particular1Col4X + dx, stamp.Y, Particular1Col4W, stamp.Height, TextAlignment.RIGHT, 5.5f, bold: false);
+                    }
+
+                    // Multi-sheet pagination header stamp (e.g., "Page 1 of 2" / "Page 2 of 2")
+                    if (model.TotalPages > 1)
+                    {
+                        layoutCanvas.ShowTextAligned(
+                            new Paragraph($"Page {model.PageNumber} of {model.TotalPages}")
+                                .SetFontSize(7.5f)
+                                .SetBold(),
+                            544.6f, 755.5f,
+                            TextAlignment.RIGHT);
+                    }
                 }
 
                 // 8B. Stamp staff e-signatures cleanly above signatory names when available
@@ -165,29 +276,73 @@ public static class StatementOfAccountAcroFormFiller
                 }
             }
 
-            // 9. Render TOTAL amount in the TOTAL row (baseline y ≈ 316.5f, x ≈ 544.6f) ONLY when not already rendered by ORAmount
-            if (string.IsNullOrWhiteSpace(model.OrNo) && model.TotalAmount.HasValue && model.TotalAmount.Value > 0)
+            // 9. Render TOTAL amount in the TOTAL row (baseline y ≈ 316.5f, x ≈ 544.6f)
+            // On multi-sheet SOAs, render each sheet's subtotal in the TOTAL row, and on the final page also stamp
+            // the overall GRAND TOTAL across all sheets so Accountant/Cashier never double-count.
+            var shouldRenderTotalRow = (model.TotalPages > 1 || string.IsNullOrWhiteSpace(model.OrNo))
+                && model.TotalAmount.HasValue && model.TotalAmount.Value > 0;
+            if (shouldRenderTotalRow || (model.TotalPages > 1 && model.PageNumber == model.TotalPages && model.OverallGrandTotal.HasValue && model.OverallGrandTotal.Value > 0))
             {
                 var page = pdfDoc.GetFirstPage();
                 var canvas = new PdfCanvas(page);
                 using var layoutCanvas = new Canvas(canvas, page.GetPageSize());
-                layoutCanvas.ShowTextAligned(
-                    new Paragraph(model.TotalAmount.Value.ToString("N2"))
-                        .SetFontSize(8.5f)
-                        .SetBold(),
-                    544.6f, 316.5f,
-                    TextAlignment.RIGHT);
+                if (shouldRenderTotalRow)
+                {
+                    layoutCanvas.ShowTextAligned(
+                        new Paragraph(model.TotalAmount!.Value.ToString("N2"))
+                            .SetFontSize(8.5f)
+                            .SetBold(),
+                        544.6f, 316.5f,
+                        TextAlignment.RIGHT);
+                }
+
+                if (model.TotalPages > 1 && model.PageNumber == model.TotalPages && model.OverallGrandTotal.HasValue && model.OverallGrandTotal.Value > 0)
+                {
+                    layoutCanvas.ShowTextAligned(
+                        new Paragraph($"GRAND TOTAL (ALL {model.TotalPages} SHEETS): PHP {model.OverallGrandTotal.Value:N2}")
+                            .SetFontSize(7.5f)
+                            .SetBold(),
+                        504.0f, 316.8f,
+                        TextAlignment.RIGHT);
+                }
+            }
+
+            // 10. Over-stamp custom header logos if configured in Admin Report Branding settings
+            if (PdfHeaderLogoOverStamper.HasAnyCustomLogo(logos) && pdfDoc.GetNumberOfPages() >= 1)
+            {
+                var pageSize = pdfDoc.GetFirstPage().GetPageSize();
+                var fallbackLeft = new Rectangle(58f, pageSize.GetHeight() - 102f, 54f, 54f);
+                var fallbackRight = new Rectangle(pageSize.GetWidth() - 112f, pageSize.GetHeight() - 102f, 54f, 54f);
+                PdfHeaderLogoOverStamper.ApplyToPdfDocument(
+                    pdfDoc,
+                    logos,
+                    fallbackLeftRect: fallbackLeft,
+                    fallbackRightRect: fallbackRight);
+            }
+
+            // 11. Stamp scannable verification QR code in clear bottom-right margin
+            if (!model.IsAccountableFormOverlay && !string.IsNullOrWhiteSpace(model.AccountNo) && pdfDoc.GetNumberOfPages() >= 1)
+            {
+                var page = pdfDoc.GetFirstPage();
+                var pageSize = page.GetPageSize();
+                var rawCode = $"NTC-SOA-{model.AccountNo.Trim()}";
+                var payload = QrCodeRenderHelper.BuildPayload(rawCode, verificationPortalBaseUrl);
+                var qrRect = new Rectangle(Math.Max(24f, pageSize.GetWidth() - 92f), 28f, 52f, 52f);
+                QrCodeRenderHelper.StampQrOnPdfPage(pdfDoc, page, qrRect, payload);
             }
         }
 
         return outStream.ToArray();
     }
 
-    private static void FillLineItems(PdfAcroForm form, StatementOfAccountModel model)
+    private static void FillLineItems(PdfAcroForm form, StatementOfAccountModel model, List<CanvasDetailStamp> extraColumnStamps)
     {
         foreach (var item in model.Items)
         {
-            if (item.SubTotal == null && item.Particular1.Fees == null)
+            if (item.SubTotal == null &&
+                item.Particular1.Fees == null &&
+                item.Particular2.Fees == null &&
+                item.Particular3.Fees == null)
             {
                 continue;
             }
@@ -199,123 +354,122 @@ public static class StatementOfAccountAcroFormFiller
                     : (item.Particular1.Fees.HasValue && item.Particular1.Fees.Value > 0 ? item.Particular1.Fees.Value.ToString("N2") : string.Empty));
 
             var desc = (item.Description ?? string.Empty).ToLowerInvariant();
-            var code = (item.Code ?? string.Empty).Trim();
 
             // Match by category and description
             if (item.Category == SoaCategory.Licenses)
             {
                 if (desc.Contains("permit to purchase"))
                 {
-                    FillRow(form, 1, item.Particular1, "PermittoPurchase", feeStr);
+                    FillRow(form, 1, item, "PermittoPurchase", feeStr, extraColumnStamps);
                 }
                 else if (desc.Contains("filling") || desc.Contains("filing fee"))
                 {
-                    FillRow(form, 2, item.Particular1, "FilingFee", feeStr);
+                    FillRow(form, 2, item, "FilingFee", feeStr, extraColumnStamps);
                 }
                 else if (desc.Contains("possess") || desc.Contains("storage"))
                 {
-                    FillRow(form, 3, item.Particular1, "PermittoPossessStorage", feeStr);
+                    FillRow(form, 3, item, "PermittoPossessStorage", feeStr, extraColumnStamps);
                 }
                 else if (desc.Contains("construction"))
                 {
-                    FillRow(form, 4, item.Particular1, "ConstructionPermitFee", feeStr);
+                    FillRow(form, 4, item, "ConstructionPermitFee", feeStr, extraColumnStamps);
                 }
                 else if (desc.Contains("radio station license"))
                 {
-                    FillRow(form, 5, item.Particular1, "RadioStationLicense", feeStr);
+                    FillRow(form, 5, item, "RadioStationLicense", feeStr, extraColumnStamps);
                 }
                 else if (desc.Contains("inspection"))
                 {
-                    FillRow(form, 6, item.Particular1, "InspectionFee", feeStr);
+                    FillRow(form, 6, item, "InspectionFee", feeStr, extraColumnStamps);
                 }
                 else if (desc.Contains("spectrum") || desc.Contains("suf"))
                 {
-                    FillRow(form, 7, item.Particular1, "SpectrumUsersFeeSUF", feeStr);
+                    FillRow(form, 7, item, "SpectrumUsersFeeSUF", feeStr, extraColumnStamps);
                 }
                 else if (desc.Contains("fine") || desc.Contains("penalty") || desc.Contains("surcharge"))
                 {
-                    FillRow(form, 9, item.Particular1, "FinesPenaltiesSurchargesSURRadioStationLicenseSURSpectrumUsersFeeSUF", feeStr);
+                    FillRow(form, 9, item, "FinesPenaltiesSurchargesSURRadioStationLicenseSURSpectrumUsersFeeSUF", feeStr, extraColumnStamps);
                 }
             }
             else if (item.Category == SoaCategory.Permits)
             {
                 if (desc.Contains("permit fees") || desc.Contains("dealers"))
                 {
-                    FillRow(form, 10, item.Particular1, "PermitFeesDealersResellerServiceCenterSellTransferRECImport", feeStr);
+                    FillRow(form, 10, item, "PermitFeesDealersResellerServiceCenterSellTransferRECImport", feeStr, extraColumnStamps);
                 }
                 else if (desc.Contains("inspection"))
                 {
-                    FillRow(form, 13, item.Particular1, "InspectionFee1", feeStr);
+                    FillRow(form, 13, item, "InspectionFee1", feeStr, extraColumnStamps);
                 }
                 else if (desc.Contains("filling") || desc.Contains("filing"))
                 {
-                    FillRow(form, 14, item.Particular1, "FilingFee1", feeStr);
+                    FillRow(form, 14, item, "FilingFee1", feeStr, extraColumnStamps);
                 }
                 else if (desc.Contains("fine") || desc.Contains("penalty") || desc.Contains("surcharge"))
                 {
-                    FillRow(form, 15, item.Particular1, "FinesPenaltiesSurcharges", feeStr);
+                    FillRow(form, 15, item, "FinesPenaltiesSurcharges", feeStr, extraColumnStamps);
                 }
             }
             else if (item.Category == SoaCategory.AmateurRoc)
             {
                 if (desc.Contains("radio station license"))
                 {
-                    FillRow(form, 16, item.Particular1, "RadioOperatorsLicense", feeStr);
+                    FillRow(form, 16, item, "RadioOperatorsLicense", feeStr, extraColumnStamps);
                 }
                 else if (desc.Contains("operator's cert") || desc.Contains("operator cert"))
                 {
-                    FillRow(form, 17, item.Particular1, "RadioOperatorsCert", feeStr);
+                    FillRow(form, 17, item, "RadioOperatorsCert", feeStr, extraColumnStamps);
                 }
                 else if (desc.Contains("application") || desc.Contains("filing fee"))
                 {
-                    FillRow(form, 18, item.Particular1, "ApplicationFeeFilingFee", feeStr);
+                    FillRow(form, 19, item, "ApplicationFeeFilingFee", feeStr, extraColumnStamps);
                 }
                 else if (desc.Contains("seminar"))
                 {
-                    FillRow(form, 19, item.Particular1, "SeminarFee", feeStr);
+                    FillRow(form, 20, item, "SeminarFee", feeStr, extraColumnStamps);
                 }
                 else if (desc.Contains("fine") || desc.Contains("penalty") || desc.Contains("surcharge"))
                 {
-                    FillRow(form, 21, item.Particular1, "FinesPenaltiesSurchargesSURRadioStationLicense", feeStr);
+                    FillRow(form, 21, item, "FinesPenaltiesSurchargesSURRadioStationLicense", feeStr, extraColumnStamps);
                 }
             }
             else // OtherApplication
             {
                 if (desc.Contains("registration"))
                 {
-                    FillRow(form, 29, item.Particular1, "RegistrationFee", feeStr);
+                    FillRow(form, 29, item, "RegistrationFee", feeStr, extraColumnStamps);
                 }
                 else if (desc.Contains("supervision"))
                 {
-                    FillRow(form, 22, item.Particular1, "SupervisionRegulationFee", feeStr);
+                    FillRow(form, 22, item, "SupervisionRegulationFee", feeStr, extraColumnStamps);
                 }
                 else if (desc.Contains("verification") || desc.Contains("authentication"))
                 {
-                    FillRow(form, 23, item.Particular1, "VerificationFeeAuthenticationFees", feeStr);
+                    FillRow(form, 23, item, "VerificationFeeAuthenticationFees", feeStr, extraColumnStamps);
                 }
                 else if (desc.Contains("examination"))
                 {
-                    FillRow(form, 24, item.Particular1, "ExaminationFee", feeStr);
+                    FillRow(form, 24, item, "ExaminationFee", feeStr, extraColumnStamps);
                 }
                 else if (desc.Contains("clearance") || desc.Contains("certification"))
                 {
-                    FillRow(form, 25, item.Particular1, "ClearanceCertificationFee", feeStr);
+                    FillRow(form, 25, item, "ClearanceCertificationFee", feeStr, extraColumnStamps);
                 }
                 else if (desc.Contains("modification"))
                 {
-                    FillRow(form, 26, item.Particular1, "ModificationFee", feeStr);
+                    FillRow(form, 26, item, "ModificationFee", feeStr, extraColumnStamps);
                 }
                 else if (desc.Contains("miscellaneous"))
                 {
-                    FillRow(form, 27, item.Particular1, "MiscellaneousIncome", feeStr);
+                    FillRow(form, 27, item, "MiscellaneousIncome", feeStr, extraColumnStamps);
                 }
                 else if (desc.Contains("stamp") || desc.Contains("dst"))
                 {
-                    FillRow(form, 28, item.Particular1, "DocumentaryStampTaxDST", feeStr);
+                    FillRow(form, 28, item, "DocumentaryStampTaxDST", feeStr, extraColumnStamps);
                 }
                 else // Others
                 {
-                    FillRow(form, 30, item.Particular1, "OthersPENALTYFORLATEDELIVERY", feeStr);
+                    FillRow(form, 30, item, "OthersPENALTYFORLATEDELIVERY", feeStr, extraColumnStamps);
                     if (!string.IsNullOrWhiteSpace(item.Description) && item.Description != "Others")
                     {
                         SetField(form, "OtherText", item.Description.Replace("Others:", "").Trim());
@@ -325,13 +479,110 @@ public static class StatementOfAccountAcroFormFiller
         }
     }
 
-    private static void FillRow(PdfAcroForm form, int rowNum, StatementOfAccountFeeDetail detail, string totalField, string totalValue)
+    private static bool HasAnyDetailValue(StatementOfAccountFeeDetail d) =>
+        !string.IsNullOrWhiteSpace(d.NoOfYrs) ||
+        !string.IsNullOrWhiteSpace(d.Percent) ||
+        !string.IsNullOrWhiteSpace(d.NoOfUnits) ||
+        (d.Fees.HasValue && d.Fees.Value > 0m) ||
+        (d.Amount.HasValue && d.Amount.Value > 0m);
+
+    private static string FormatFeeValue(StatementOfAccountFeeDetail detail)
     {
-        SetField(form, $"TableRow{rowNum}Col1", detail.NoOfYrs);
-        SetField(form, $"TableRow{rowNum}Col2", detail.Percent);
-        SetField(form, $"TableRow{rowNum}Col3", detail.NoOfUnits);
-        SetField(form, $"TableRow{rowNum}Col4", detail.Fees.HasValue && detail.Fees.Value > 0 ? detail.Fees.Value.ToString("N2") : string.Empty);
+        if (detail.Fees.HasValue && detail.Fees.Value > 0m) return detail.Fees.Value.ToString("N2");
+        if (detail.Amount.HasValue && detail.Amount.Value > 0m) return detail.Amount.Value.ToString("N2");
+        return string.Empty;
+    }
+
+    private static void FillRow(
+        PdfAcroForm form,
+        int rowNum,
+        StatementOfAccountItem item,
+        string totalField,
+        string totalValue,
+        List<CanvasDetailStamp> extraColumnStamps)
+    {
+        var p1 = item.Particular1;
+        if (HasAnyDetailValue(p1))
+        {
+            var col1Name = rowNum switch
+            {
+                13 => "PermitInspectionFeeYear",
+                17 => "AmateurRadioOperationLicenseYear",
+                19 => "Table_Row19_Col1",
+                26 => "OtherModiFeeYear",
+                _ => $"TableRow{rowNum}Col1"
+            };
+            var col3Name = rowNum == 7 ? "SpectrumUsersFeeSUFUnit" : $"TableRow{rowNum}Col3";
+            var col4Name = rowNum switch
+            {
+                13 => "PermitInspectionFeeValue",
+                17 => "AmateurRadioOperationLicenseValue",
+                26 => "OtherModiFeeValue",
+                _ => $"TableRow{rowNum}Col4"
+            };
+
+            SetField(form, col1Name, p1.NoOfYrs);
+            SetField(form, $"TableRow{rowNum}Col2", p1.Percent);
+            SetField(form, col3Name, p1.NoOfUnits);
+            SetField(form, col4Name, FormatFeeValue(p1));
+        }
+
+        // Capture exact Y coordinate from template row for Particular 2 and Particular 3 canvas rendering
+        var rowRect = TryGetFieldRect(form, totalField) ?? TryGetFieldRect(form, $"TableRow{rowNum}Col2");
+        if (rowRect != null)
+        {
+            if (HasAnyDetailValue(item.Particular2))
+            {
+                extraColumnStamps.Add(new CanvasDetailStamp(rowRect.GetY(), rowRect.GetHeight(), 1, item.Particular2));
+            }
+            if (HasAnyDetailValue(item.Particular3))
+            {
+                extraColumnStamps.Add(new CanvasDetailStamp(rowRect.GetY(), rowRect.GetHeight(), 2, item.Particular3));
+            }
+        }
+
         SetField(form, totalField, totalValue);
+    }
+
+    private static Rectangle? TryGetFieldRect(PdfAcroForm form, string fieldName)
+    {
+        var field = form.GetField(fieldName);
+        if (field == null) return null;
+        var widgets = field.GetWidgets();
+        if (widgets == null || widgets.Count == 0) return null;
+        return widgets[0].GetRectangle()?.ToRectangle();
+    }
+
+    private static void DrawCellText(
+        Canvas layoutCanvas,
+        string? value,
+        float x,
+        float y,
+        float width,
+        float height,
+        TextAlignment alignment,
+        float fontSize,
+        bool bold)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return;
+        var text = value.Trim();
+        var maxChars = Math.Max(6, (int)(width / (fontSize * 0.52f)));
+        if (text.Length > maxChars)
+        {
+            text = text[..Math.Max(1, maxChars - 1)] + "…";
+        }
+
+        var paragraph = new Paragraph(text).SetFontSize(fontSize);
+        if (bold) paragraph.SetBold();
+
+        float anchorX = alignment switch
+        {
+            TextAlignment.CENTER => x + (width / 2f),
+            TextAlignment.RIGHT => x + width - 1.5f,
+            _ => x + 1.5f
+        };
+        float baselineY = y + Math.Max(1.0f, (height - fontSize) / 2f) + 0.5f;
+        layoutCanvas.ShowTextAligned(paragraph, anchorX, baselineY, alignment);
     }
 
     private static void SetField(PdfAcroForm form, string fieldName, string? value)

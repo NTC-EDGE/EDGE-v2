@@ -61,9 +61,13 @@ public class UpdateMemberDetailsCommandHandler : IRequestHandler<UpdateMemberDet
             {
                 var selectedOffice = tenantOffices.FirstOrDefault(f => f.Id == request.FieldOfficeId.Value)
                                      ?? await _fieldOfficeRepository.GetByIdAsync(request.FieldOfficeId.Value, cancellationToken);
-                if (selectedOffice == null || selectedOffice.TenantId != request.TenantId)
+                if (selectedOffice == null || selectedOffice.IsDeleted || selectedOffice.TenantId != request.TenantId)
                 {
                     throw new InvalidOperationException("The selected field office does not belong to the specified regional tenant.");
+                }
+                if (member.FieldOfficeId != selectedOffice.Id && !selectedOffice.IsActive)
+                {
+                    throw new InvalidOperationException("Cannot assign an employee to an inactive field office.");
                 }
                 member.FieldOfficeId = selectedOffice.Id;
                 resolvedFieldOfficeName = selectedOffice.Name;
@@ -103,6 +107,8 @@ public class UpdateMemberDetailsCommandHandler : IRequestHandler<UpdateMemberDet
             UserFirstName = member.User?.FirstName ?? string.Empty,
             UserLastName = member.User?.LastName ?? string.Empty,
             RoleId = member.RoleId,
+            RoleKey = role.Key,
+            RoleName = role.Name,
             FieldOfficeId = member.FieldOfficeId,
             FieldOfficeName = resolvedFieldOfficeName,
             JobTitle = member.JobTitle,
@@ -110,6 +116,13 @@ public class UpdateMemberDetailsCommandHandler : IRequestHandler<UpdateMemberDet
             Division = member.Division,
             Position = member.Position,
             Designation = member.Designation,
+            IsVacant = member.IsVacant,
+            VacatedAt = member.VacatedAt,
+            VacatedReason = member.VacatedReason,
+            VacatedRemarks = member.VacatedRemarks,
+            PreviousOccupantUserId = member.PreviousOccupantUserId,
+            PreviousOccupantName = member.PreviousOccupantName,
+            PreviousOccupantEmail = member.PreviousOccupantEmail,
             IsDeleted = member.IsDeleted,
             CreatedAt = member.CreatedAt,
             CreatedBy = member.CreatedBy,

@@ -18,18 +18,17 @@ public static class Ntc111FlatPdfOverlayMapper
         var subtypeField = app.PermitSubtype == PermitSubtype.RadioStationLicense ? Ntc111Fields.PermitSubtype.RadioStationLicense : Ntc111Fields.PermitSubtype.ConstructionPermit;
         items.Add(new CheckboxFieldOverlay(subtypeField, true));
 
-        var actionField = app.TypeOfApplication switch
-        {
-            TypeOfApplication.New => Ntc111Fields.TypeOfApplication.New,
-            TypeOfApplication.Renewal => Ntc111Fields.TypeOfApplication.Renewal,
-            TypeOfApplication.Modification => Ntc111Fields.TypeOfApplication.Modification,
-            _ => Ntc111Fields.TypeOfApplication.New
-        };
-        items.Add(new CheckboxFieldOverlay(actionField, true));
+        if (app.IsNew)
+            items.Add(new CheckboxFieldOverlay(Ntc111Fields.TypeOfApplication.New, true));
+        if (app.IsRenewal)
+            items.Add(new CheckboxFieldOverlay(Ntc111Fields.TypeOfApplication.Renewal, true));
+        if (app.IsModification)
+            items.Add(new CheckboxFieldOverlay(Ntc111Fields.TypeOfApplication.Modification, true));
 
-        if (app.TypeOfApplication == TypeOfApplication.Modification && !string.IsNullOrWhiteSpace(app.ModificationReason))
+        var effectiveReason = Ntc102FlatPdfOverlayMapper.BuildReasonWithDuplicateAnnotation(app.IsModification ? app.ModificationReason : null, app.IsDuplicate);
+        if (!string.IsNullOrWhiteSpace(effectiveReason))
         {
-            items.Add(new TextFieldOverlay(Ntc111Fields.TypeOfApplication.ModificationReason, app.ModificationReason));
+            items.Add(new TextFieldOverlay(Ntc111Fields.TypeOfApplication.ModificationReason, effectiveReason));
         }
 
         // 2. TYPE OF RADIO SERVICE
@@ -164,8 +163,7 @@ public static class Ntc111FlatPdfOverlayMapper
 
         if (!string.IsNullOrWhiteSpace(st.Others))
         {
-            string notes = st.Others.Length > 45 ? st.Others.Substring(0, 42) + "..." : st.Others;
-            items.Add(new TextFieldOverlay(Ntc111Fields.ProposedStation.Notes, notes));
+            items.Add(new TextFieldOverlay(Ntc111Fields.ProposedStation.Notes, st.Others));
         }
         if (!string.IsNullOrWhiteSpace(ant.Diameter))
         {
@@ -176,6 +174,7 @@ public static class Ntc111FlatPdfOverlayMapper
         if (!string.IsNullOrWhiteSpace(app.Declaration.SignatoryName))
         {
             items.Add(new TextFieldOverlay(Ntc111Fields.Declaration.SignatoryName, app.Declaration.SignatoryName));
+            OverlaySignatureHelper.AddSignatureAboveField(items, Ntc111Fields.Declaration.SignatoryName, app.Declaration.SignatureBytes);
         }
         if (app.Declaration.DateAccomplished != default)
         {
@@ -183,20 +182,14 @@ public static class Ntc111FlatPdfOverlayMapper
         }
 
         // 8. OFFICIAL RECEIPT BOX
-        if (app.Payment != null)
-        {
-            items.Add(new TextFieldOverlay(Ntc111Fields.Payment.OrNo, app.Payment.OrNo));
-            if (app.Payment.OrDate != default)
-            {
-                items.Add(new TextFieldOverlay(Ntc111Fields.Payment.OrDateMonthDay, app.Payment.OrDate.ToString("MM/dd")));
-                items.Add(new TextFieldOverlay(Ntc111Fields.Payment.OrDateYear, app.Payment.OrDate.ToString("yy")));
-            }
-            items.Add(new TextFieldOverlay(Ntc111Fields.Payment.Amount, $"PHP {app.Payment.Amount:N2}"));
-            if (!string.IsNullOrWhiteSpace(app.Payment.CollectingOfficer))
-            {
-                items.Add(new TextFieldOverlay(Ntc111Fields.Payment.CollectingOfficer, app.Payment.CollectingOfficer));
-            }
-        }
+        OverlaySignatureHelper.AddPaymentOverlays(
+            items,
+            app.Payment,
+            Ntc111Fields.Payment.OrNo,
+            Ntc111Fields.Payment.OrDateMonthDay,
+            Ntc111Fields.Payment.OrDateYear,
+            Ntc111Fields.Payment.Amount,
+            Ntc111Fields.Payment.CollectingOfficer);
 
         return items;
     }

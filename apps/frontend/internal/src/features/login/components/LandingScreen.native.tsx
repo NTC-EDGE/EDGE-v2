@@ -7,9 +7,10 @@ import {
   SafeAreaView,
   ScrollView,
 } from "react-native";
-import { COLORS, TYPOGRAPHY, SPACING, RADIUS, useTheme, AnimatedCard } from "@edge/ui";
+import { COLORS, TYPOGRAPHY, SPACING, RADIUS, useTheme } from "@edge/ui";
 import { useAppNavigation } from "../../../navigation/types";
 import { NtcLogo } from "./NtcLogo";
+import { EdgeBrandHeroCard } from "./EdgeBrandHeroCard";
 
 export function LandingScreen(): React.ReactElement {
   const { colors, isDark } = useTheme();
@@ -30,68 +31,40 @@ export function LandingScreen(): React.ReactElement {
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.container}>
-          <AnimatedCard delay={0} padding={24} style={styles.cardWrapper}>
-            <View style={styles.header}>
-              <View style={{ marginBottom: SPACING[16] }}>
-                <NtcLogo size="medium" variant={isDark ? "dark" : "light"} showSubtext={false} />
-              </View>
+          <View style={styles.header}>
+            <NtcLogo size="medium" variant={isDark ? "dark" : "light"} showSubtext={false} />
+          </View>
 
-              <View
-                style={[
-                  styles.badgePill,
-                  { backgroundColor: isDark ? colors.neutral[800] : colors.brand.light },
-                ]}
-              >
-                <View style={[styles.pulseDot, { backgroundColor: colors.semantic.success }]} />
-                <Text
-                  style={[
-                    styles.badgeText,
-                    { color: isDark ? colors.brand.primary : colors.brand.secondary },
-                  ]}
-                >
-                  NTC MOBILE PORTAL
-                </Text>
-              </View>
-            </View>
+          <EdgeBrandHeroCard compact={true} />
 
-            <View style={styles.content}>
-              <Text style={[styles.title, { color: colors.text }]}>
-                NTC-EDGE Internal Portal
+          <View style={styles.footer}>
+            <TouchableOpacity
+              style={[
+                styles.buttonPrimary,
+                { backgroundColor: isDark ? colors.brand.primary : colors.brand.secondary },
+              ]}
+              onPress={handleLogin}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.buttonPrimaryText}>Sign In</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[
+                styles.buttonSecondary,
+                {
+                  borderColor: colors.border,
+                  backgroundColor: isDark ? colors.neutral[800] : colors.cardBg,
+                },
+              ]}
+              onPress={handleGetStarted}
+              activeOpacity={0.8}
+            >
+              <Text style={[styles.buttonSecondaryText, { color: colors.text }]}>
+                Platform Overview
               </Text>
-              <Text style={[styles.subtitle, { color: colors.textMuted }]}>
-                Secure access to regional evaluation queues, Statement of Account (SOA) & Order of Payment processing, cashier receipting, and staff collaboration.
-              </Text>
-            </View>
-
-            <View style={styles.footer}>
-              <TouchableOpacity
-                style={[
-                  styles.buttonPrimary,
-                  { backgroundColor: isDark ? colors.brand.primary : colors.brand.secondary },
-                ]}
-                onPress={handleGetStarted}
-                activeOpacity={0.8}
-              >
-                <Text style={styles.buttonPrimaryText}>Get Started</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[
-                  styles.buttonSecondary,
-                  {
-                    borderColor: colors.border,
-                    backgroundColor: isDark ? colors.neutral[800] : colors.neutral[50],
-                  },
-                ]}
-                onPress={handleLogin}
-                activeOpacity={0.8}
-              >
-                <Text style={[styles.buttonSecondaryText, { color: colors.text }]}>
-                  Log in to existing account
-                </Text>
-              </TouchableOpacity>
-            </View>
-          </AnimatedCard>
+            </TouchableOpacity>
+          </View>
         </View>
       </ScrollView>
     </SafeAreaView>
@@ -110,8 +83,9 @@ const styles = StyleSheet.create({
   },
   container: {
     width: "100%",
-    maxWidth: 440,
+    maxWidth: 480,
     alignSelf: "center",
+    gap: SPACING[16],
   },
   cardWrapper: {
     width: "100%",

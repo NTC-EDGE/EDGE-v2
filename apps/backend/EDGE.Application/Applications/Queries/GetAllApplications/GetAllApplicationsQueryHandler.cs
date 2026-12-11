@@ -24,6 +24,8 @@ public class GetAllApplicationsQueryHandler : IRequestHandler<GetAllApplications
     private readonly ITenantContextService _tenantContextService;
     private readonly ITenantMemberRepository _tenantMemberRepository;
     private readonly IFieldOfficeRepository _fieldOfficeRepository;
+    private readonly IRegionalConfigurationService? _regionalConfigurationService;
+    private readonly ITenantDataVisibilityService? _tenantDataVisibilityService;
 
     public GetAllApplicationsQueryHandler(
         IApplicationFullRepository repository,
@@ -32,7 +34,9 @@ public class GetAllApplicationsQueryHandler : IRequestHandler<GetAllApplications
         IUserAuthorizationService authService,
         ITenantContextService tenantContextService,
         ITenantMemberRepository tenantMemberRepository,
-        IFieldOfficeRepository fieldOfficeRepository)
+        IFieldOfficeRepository fieldOfficeRepository,
+        IRegionalConfigurationService? regionalConfigurationService = null,
+        ITenantDataVisibilityService? tenantDataVisibilityService = null)
     {
         _repository = repository;
         _currentUserService = currentUserService;
@@ -41,6 +45,8 @@ public class GetAllApplicationsQueryHandler : IRequestHandler<GetAllApplications
         _tenantContextService = tenantContextService;
         _tenantMemberRepository = tenantMemberRepository;
         _fieldOfficeRepository = fieldOfficeRepository;
+        _regionalConfigurationService = regionalConfigurationService;
+        _tenantDataVisibilityService = tenantDataVisibilityService;
     }
 
     public async Task<ApiResponse<PagedApplicationListDto>> Handle(GetAllApplicationsQuery request, CancellationToken cancellationToken)
@@ -139,16 +145,47 @@ public class GetAllApplicationsQueryHandler : IRequestHandler<GetAllApplications
         }
         else if (request.TenantId.HasValue && request.TenantId.Value != Guid.Empty)
         {
+            if (_tenantDataVisibilityService != null &&
+                !await _tenantDataVisibilityService.CanCurrentUserViewTenantOperationalDataAsync(request.TenantId.Value, cancellationToken))
+            {
+                return ApiResponse<PagedApplicationListDto>.Success(
+                    new PagedApplicationListDto(),
+                    "This regional office has restricted System Admin access to its operational data.");
+            }
             filterTenantId = request.TenantId.Value;
         }
         else if (_tenantContextService.TenantId.HasValue && _tenantContextService.TenantId.Value != Guid.Empty)
         {
+            if (_tenantDataVisibilityService != null &&
+                !await _tenantDataVisibilityService.CanCurrentUserViewTenantOperationalDataAsync(_tenantContextService.TenantId.Value, cancellationToken))
+            {
+                return ApiResponse<PagedApplicationListDto>.Success(
+                    new PagedApplicationListDto(),
+                    "This regional office has restricted System Admin access to its operational data.");
+            }
             filterTenantId = _tenantContextService.TenantId.Value;
+        }
+        else if (_tenantDataVisibilityService != null)
+        {
+            var restrictedTenantIds = await _tenantDataVisibilityService.GetRestrictedTenantIdsForCurrentUserAsync(cancellationToken);
+            if (restrictedTenantIds.Count > 0)
+            {
+                var activeTenantIds = await _tenantContextService.GetUserActiveTenantIdsAsync(cancellationToken);
+                var allowedTenantIds = activeTenantIds.Where(id => !restrictedTenantIds.Contains(id)).ToList();
+                if (allowedTenantIds.Count == 0)
+                {
+                    return ApiResponse<PagedApplicationListDto>.Success(
+                        new PagedApplicationListDto(),
+                        "All active regional offices have restricted System Admin access to operational data.");
+                }
+                filterTenantIds = allowedTenantIds;
+            }
         }
 
         string? effectiveFieldOffice = request.FieldOffice;
+        string? effectiveRoleFilter = request.Role;
 
-        // Apply field office scoping for regular staff members (Evaluator, Cashier, Accountant)
+        // Apply field office scoping & combined multi-stage permission resolution for regular staff members
         // Regional Directors and Administrators retain full regional visibility across all field offices.
         if (!shouldFilterByMine && !isSuperAdmin && resolvedUserId.HasValue)
         {
@@ -175,16 +212,77 @@ public class GetAllApplicationsQueryHandler : IRequestHandler<GetAllApplications
 
             if (!isAdministrative)
             {
-                if (currentMembership?.FieldOffice != null && !string.IsNullOrWhiteSpace(currentMembership.FieldOffice.Name))
+                var roleKey = currentMembership?.Role?.Key;
+                var roleName = currentMembership?.Role?.Name;
+                var rolePerms = currentMembership?.Role?.RolePermissions?
+                    .Where(rp => !rp.IsDeleted)
+                    .Select(rp => rp.PermissionKey)
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase) ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                if (rolePerms.Count == 0)
                 {
-                    effectiveFieldOffice = currentMembership.FieldOffice.Name;
-                }
-                else if (currentMembership?.FieldOfficeId.HasValue == true && currentMembership.FieldOfficeId.Value != Guid.Empty)
-                {
-                    var office = await _fieldOfficeRepository.GetByIdAsync(currentMembership.FieldOfficeId.Value, cancellationToken);
-                    if (office != null && !string.IsNullOrWhiteSpace(office.Name))
+                    var livePerms = await _authService.GetUserPermissionsAsync(cancellationToken);
+                    if (livePerms != null)
                     {
-                        effectiveFieldOffice = office.Name;
+                        foreach (var p in livePerms) rolePerms.Add(p);
+                    }
+                }
+
+                // Multi-stage permission resolution (e.g. a single user granted Evaluator + Accountant + Cashier permissions)
+                var hasEvalPerm = rolePerms.Contains(Permissions.EvaluateApplication);
+                var hasAccountantPerm = rolePerms.Contains(Permissions.ApproveSoa);
+                var hasCashierPerm = rolePerms.Contains(Permissions.CollectPayment) || rolePerms.Contains(Permissions.ReceiptsIssue);
+                var grantedStageCount = (hasEvalPerm ? 1 : 0) + (hasAccountantPerm ? 1 : 0) + (hasCashierPerm ? 1 : 0);
+
+                if (grantedStageCount >= 2 ||
+                    (grantedStageCount == 1 && !string.IsNullOrWhiteSpace(request.Role) &&
+                     ((hasEvalPerm && !EDGE.Application.Applications.Helpers.ApplicationStatusHelper.IsEvaluatorOrSupervisorRole(request.Role)) ||
+                      (hasAccountantPerm && !EDGE.Application.Applications.Helpers.ApplicationStatusHelper.IsAccountantRole(request.Role)) ||
+                      (hasCashierPerm && !EDGE.Application.Applications.Helpers.ApplicationStatusHelper.IsCashierRole(request.Role)))))
+                {
+                    effectiveRoleFilter = EDGE.Application.Applications.Helpers.ApplicationStatusHelper
+                        .BuildMultiStageRoleToken(hasEvalPerm, hasAccountantPerm, hasCashierPerm) ?? request.Role;
+                }
+
+                // Cross-Field-Office Cashier/Accountant regional configuration override
+                bool hasCrossFieldOfficeOverride = false;
+                var resolvedTenantForConfig = filterTenantId ?? currentMembership?.TenantId;
+                if (_regionalConfigurationService != null && resolvedTenantForConfig.HasValue && resolvedTenantForConfig.Value != Guid.Empty)
+                {
+                    var actsAsCashier =
+                        AdministrativeIdentityPolicy.IsCashierRole(roleKey) ||
+                        AdministrativeIdentityPolicy.IsCashierRole(roleName) ||
+                        hasCashierPerm;
+                    var actsAsAccountant =
+                        AdministrativeIdentityPolicy.IsAccountantRole(roleKey) ||
+                        AdministrativeIdentityPolicy.IsAccountantRole(roleName) ||
+                        hasAccountantPerm ||
+                        rolePerms.Contains(Permissions.CreateBilling);
+
+                    if (actsAsCashier || actsAsAccountant)
+                    {
+                        var regionalConfig = await _regionalConfigurationService.GetConfigurationAsync(resolvedTenantForConfig.Value, cancellationToken);
+                        if ((actsAsCashier && regionalConfig.AllowCrossFieldOfficeCashier) ||
+                            (actsAsAccountant && regionalConfig.AllowCrossFieldOfficeAccountant))
+                        {
+                            hasCrossFieldOfficeOverride = true;
+                        }
+                    }
+                }
+
+                if (!hasCrossFieldOfficeOverride)
+                {
+                    if (currentMembership?.FieldOffice != null && !string.IsNullOrWhiteSpace(currentMembership.FieldOffice.Name))
+                    {
+                        effectiveFieldOffice = currentMembership.FieldOffice.Name;
+                    }
+                    else if (currentMembership?.FieldOfficeId.HasValue == true && currentMembership.FieldOfficeId.Value != Guid.Empty)
+                    {
+                        var office = await _fieldOfficeRepository.GetByIdAsync(currentMembership.FieldOfficeId.Value, cancellationToken);
+                        if (office != null && !string.IsNullOrWhiteSpace(office.Name))
+                        {
+                            effectiveFieldOffice = office.Name;
+                        }
                     }
                 }
             }
@@ -204,7 +302,7 @@ public class GetAllApplicationsQueryHandler : IRequestHandler<GetAllApplications
             filterTenantIds,
             effectiveFieldOffice,
             request.AssignedTo,
-            request.Role,
+            effectiveRoleFilter,
             cancellationToken);
 
         return ApiResponse<PagedApplicationListDto>.Success(pagedResult, "User applications retrieved successfully.");

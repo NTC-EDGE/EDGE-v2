@@ -6,6 +6,7 @@ import {
   EvaluatorRepeaterOption,
   extractRepeaterColumnsFromRules,
   humanizeColumnKey,
+  isEvaluatorRepeaterColumnVisible,
   parseRepeaterRowsSafe,
   serializeRepeaterRows,
 } from "./evaluatorRepeaterUtils";
@@ -88,7 +89,7 @@ export function EvaluatorRepeaterEditor({
   const handleAddRow = () => {
     const blankRow: Record<string, unknown> = { _id: `row-${Date.now()}-${parsed.rows.length + 1}` };
     for (const col of effectiveColumns) {
-      blankRow[col.key] = "";
+      blankRow[col.key] = col.defaultValue ?? "";
     }
     onChange(serializeRepeaterRows([...parsed.rows, blankRow]));
   };
@@ -154,7 +155,9 @@ export function EvaluatorRepeaterEditor({
               </View>
 
               <View style={{ gap: 8 }}>
-                {effectiveColumns.map((col) => {
+                {effectiveColumns
+                  .filter((col) => isEvaluatorRepeaterColumnVisible(col, effectiveColumns, row))
+                  .map((col) => {
                   const rawCellVal = row[col.key];
                   const cellStr =
                     rawCellVal === undefined || rawCellVal === null

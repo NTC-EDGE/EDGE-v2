@@ -93,7 +93,8 @@ export const styles = StyleSheet.create({
   },
   metadataGrid: {
     flexDirection: "row",
-    gap: SPACING[16],
+    flexWrap: "wrap",
+    gap: SPACING[12],
     marginBottom: SPACING[24],
   },
   metaBox: {

@@ -7,14 +7,16 @@ import { JsonTableSummaryRow } from './JsonTableSummaryRow';
 import { SignatureSummaryRow } from './SignatureSummaryRow';
 import { CheckboxSummaryRow } from './CheckboxSummaryRow';
 import { DocumentSummaryRow } from './DocumentSummaryRow';
+import { PreviewRepeaterColumnDef } from '../core/formPreviewTypes';
 
 interface SummaryRowProps {
   label: string;
   value?: string | null;
+  repeaterColumns?: PreviewRepeaterColumnDef[];
   onPreviewFile?: (file: string, label: string) => void;
 }
 
-export function SummaryRow({ label, value, onPreviewFile }: SummaryRowProps) {
+export function SummaryRow({ label, value, repeaterColumns, onPreviewFile }: SummaryRowProps) {
   if (
     !value ||
     value.trim() === '' ||
@@ -192,7 +194,13 @@ export function SummaryRow({ label, value, onPreviewFile }: SummaryRowProps) {
   }
 
   if (parsedArray !== null && parsedArray.length > 0) {
-    return <JsonTableSummaryRow label={label} parsedArray={parsedArray} />;
+    return (
+      <JsonTableSummaryRow
+        label={label}
+        parsedArray={parsedArray}
+        repeaterColumns={repeaterColumns}
+      />
+    );
   }
 
   const isSignature =

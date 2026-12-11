@@ -8,6 +8,8 @@ using EDGE.Domain.Entities;
 using EDGE.Domain.Enums;
 using EDGE.Application.Common.Models;
 using EDGE.Application.Common.Interfaces;
+using EDGE.Application.Receipts.Helpers;
+using EDGE.Application.Reports.Helpers;
 
 namespace EDGE.Application.Applications.Commands.SubmitPayment;
 
@@ -21,6 +23,7 @@ public class SubmitPaymentCommandHandler : IRequestHandler<SubmitPaymentCommand,
     private readonly INumberingSeriesService? _numberingSeriesService;
     private readonly IApplicationEmailNotificationService? _emailNotificationService;
     private readonly ISystemConfigRepository? _systemConfigRepository;
+    private readonly IUacsAccountRepository? _uacsAccountRepository;
 
     public SubmitPaymentCommandHandler(
         IApplicationFullRepository repository,
@@ -30,7 +33,8 @@ public class SubmitPaymentCommandHandler : IRequestHandler<SubmitPaymentCommand,
         ILogger<SubmitPaymentCommandHandler> logger,
         INumberingSeriesService? numberingSeriesService = null,
         IApplicationEmailNotificationService? emailNotificationService = null,
-        ISystemConfigRepository? systemConfigRepository = null)
+        ISystemConfigRepository? systemConfigRepository = null,
+        IUacsAccountRepository? uacsAccountRepository = null)
     {
         _repository = repository;
         _unitOfWork = unitOfWork;
@@ -40,6 +44,7 @@ public class SubmitPaymentCommandHandler : IRequestHandler<SubmitPaymentCommand,
         _numberingSeriesService = numberingSeriesService;
         _emailNotificationService = emailNotificationService;
         _systemConfigRepository = systemConfigRepository;
+        _uacsAccountRepository = uacsAccountRepository;
     }
 
     public async Task<ApiResponse<bool>> Handle(SubmitPaymentCommand request, CancellationToken cancellationToken)
@@ -136,6 +141,34 @@ public class SubmitPaymentCommandHandler : IRequestHandler<SubmitPaymentCommand,
 
             await _repository.AddOpAsync(op, cancellationToken);
             app.OrdersOfPayment.Add(op);
+        }
+
+        if (request.PaymentMethod == PaymentMethod.Check)
+        {
+            var linkedSoa = app.StatementsOfAccount
+                .FirstOrDefault(s => s.Id == op.StatementOfAccountId)
+                ?? app.StatementsOfAccount
+                    .OrderByDescending(s => s.CreatedAt)
+                    .FirstOrDefault();
+
+            UacsCatalogSnapshot? uacsCatalog = null;
+            if (_uacsAccountRepository != null)
+            {
+                var (uacsAccounts, catalogFees) = await _uacsAccountRepository.GetCatalogDataAsync(cancellationToken);
+                if (uacsAccounts.Count > 0)
+                {
+                    uacsCatalog = UacsCatalogSnapshot.FromEntities(uacsAccounts, catalogFees);
+                }
+            }
+
+            var ngcdsValidationError = NgcdsFeeBucketClassifier.ValidateCheckPaymentSeparation(
+                linkedSoa?.LineItems,
+                request.Remarks,
+                uacsCatalog);
+            if (ngcdsValidationError != null)
+            {
+                return ApiResponse<bool>.Fail(ngcdsValidationError);
+            }
         }
 
         var prevOpStatus = op.Status;

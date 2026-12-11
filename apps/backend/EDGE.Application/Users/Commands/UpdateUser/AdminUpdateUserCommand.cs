@@ -20,5 +20,6 @@ public record AdminUpdateUserCommand(
     string? Position = null,
     string? Designation = null,
     string? ESignature = null,
-    bool? IsSuperAdmin = null
+    bool? IsSuperAdmin = null,
+    Guid? RoleId = null
 ) : IRequest<User?>;

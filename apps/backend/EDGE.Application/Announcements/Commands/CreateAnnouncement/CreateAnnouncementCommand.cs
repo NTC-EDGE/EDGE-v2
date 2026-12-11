@@ -1,5 +1,6 @@
 using System;
 using MediatR;
+using EDGE.Domain.Entities;
 using EDGE.Application.Announcements.DTOs;
 
 namespace EDGE.Application.Announcements.Commands.CreateAnnouncement;
@@ -11,5 +12,7 @@ public record CreateAnnouncementCommand(
     bool IsActive,
     DateTime? StartDate,
     DateTime? EndDate,
-    string TargetAudience
+    string TargetAudience,
+    string Scope = AnnouncementScopes.SystemWide,
+    Guid? TenantId = null
 ) : IRequest<SystemAnnouncementDto>;

@@ -188,6 +188,12 @@ export function mapApiApplicantToBulkApplicant(
     serviceVariantId: ap.serviceVariantId || dto.serviceVariantId,
     serviceVariantName: ap.serviceVariantName || ap.details?.serviceVariantName || dto.serviceVariantName,
     serviceVariantType: ap.applicationType || dto.serviceVariantType,
+    secondaryServiceVariantId: ap.secondaryServiceVariantId ?? dto.secondaryServiceVariantId ?? null,
+    secondaryServiceVariantName: ap.secondaryServiceVariantName ?? dto.secondaryServiceVariantName ?? null,
+    includeModification: Boolean(ap.includeModification ?? dto.includeModification),
+    includeDuplicate: Boolean(ap.includeDuplicate ?? dto.includeDuplicate),
+    combinationLabel: ap.combinationLabel ?? dto.combinationLabel ?? null,
+    artaProcessingTier: ap.artaProcessingTier ?? dto.artaProcessingTier ?? null,
     element: resolvedElement,
   };
 }

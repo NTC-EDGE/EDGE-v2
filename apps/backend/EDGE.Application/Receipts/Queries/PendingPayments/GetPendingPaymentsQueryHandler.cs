@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
 using EDGE.Domain.Enums;
+using EDGE.Application.Applications.Helpers;
 using EDGE.Application.Common.Interfaces;
 using EDGE.Application.Common.Models;
 using EDGE.Application.Receipts.Dtos;
@@ -64,7 +65,12 @@ public record PendingPaymentDto(
     string? PayorName = null,
     string? PayorAddress = null,
     bool IsBulkApplication = false,
-    List<BulkPaymentOpItemDto>? BulkOpItems = null
+    List<BulkPaymentOpItemDto>? BulkOpItems = null,
+    string? ServiceVariantName = null,
+    string? CombinationLabel = null,
+    bool IncludeModification = false,
+    bool IncludeDuplicate = false,
+    string? ArtaProcessingTier = null
 );
 
 public record GetPendingPaymentsQuery(
@@ -81,6 +87,9 @@ public class GetPendingPaymentsQueryHandler : IRequestHandler<GetPendingPayments
     private readonly ITenantMemberRepository _tenantMemberRepository;
     private readonly ITenantContextService _tenantContextService;
     private readonly IFieldOfficeRepository _fieldOfficeRepository;
+    private readonly IRegionalConfigurationService? _regionalConfigurationService;
+    private readonly IUserAuthorizationService? _userAuthorizationService;
+    private readonly ITenantDataVisibilityService? _tenantDataVisibilityService;
 
     public GetPendingPaymentsQueryHandler(
         IOfficialReceiptRepository receiptRepository,
@@ -88,7 +97,10 @@ public class GetPendingPaymentsQueryHandler : IRequestHandler<GetPendingPayments
         IUserRepository userRepository,
         ITenantMemberRepository tenantMemberRepository,
         ITenantContextService tenantContextService,
-        IFieldOfficeRepository fieldOfficeRepository)
+        IFieldOfficeRepository fieldOfficeRepository,
+        IRegionalConfigurationService? regionalConfigurationService = null,
+        IUserAuthorizationService? userAuthorizationService = null,
+        ITenantDataVisibilityService? tenantDataVisibilityService = null)
     {
         _receiptRepository = receiptRepository;
         _currentUserService = currentUserService;
@@ -96,6 +108,9 @@ public class GetPendingPaymentsQueryHandler : IRequestHandler<GetPendingPayments
         _tenantMemberRepository = tenantMemberRepository;
         _tenantContextService = tenantContextService;
         _fieldOfficeRepository = fieldOfficeRepository;
+        _regionalConfigurationService = regionalConfigurationService;
+        _userAuthorizationService = userAuthorizationService;
+        _tenantDataVisibilityService = tenantDataVisibilityService;
     }
 
     public async Task<ApiResponse<List<PendingPaymentDto>>> Handle(GetPendingPaymentsQuery request, CancellationToken cancellationToken)
@@ -145,6 +160,17 @@ public class GetPendingPaymentsQueryHandler : IRequestHandler<GetPendingPayments
         string? effectiveFieldOffice = request.FieldOffice;
         var isSuperAdmin = await _tenantContextService.IsCurrentUserSuperAdminAsync(cancellationToken);
 
+        if (isSuperAdmin && _tenantDataVisibilityService != null)
+        {
+            if (targetTenantId != Guid.Empty &&
+                !await _tenantDataVisibilityService.CanCurrentUserViewTenantOperationalDataAsync(targetTenantId, cancellationToken))
+            {
+                return ApiResponse<List<PendingPaymentDto>>.Success(
+                    new List<PendingPaymentDto>(),
+                    "This regional office has restricted System Admin access to its operational data.");
+            }
+        }
+
         // Apply field office scoping for regular Cashier/Accountant staff
         // Regional Directors and Administrators can see all pending payments across all field offices in the region.
         if (!isSuperAdmin && resolvedUserId.HasValue)
@@ -169,7 +195,46 @@ public class GetPendingPaymentsQueryHandler : IRequestHandler<GetPendingPayments
                 isAdministrative = true;
             }
 
-            if (!isAdministrative)
+            bool hasCrossFieldOfficeOverride = false;
+            if (!isAdministrative && _regionalConfigurationService != null && targetTenantId != Guid.Empty)
+            {
+                var roleKey = currentMembership?.Role?.Key;
+                var roleName = currentMembership?.Role?.Name;
+                var rolePerms = currentMembership?.Role?.RolePermissions?
+                    .Where(rp => !rp.IsDeleted)
+                    .Select(rp => rp.PermissionKey)
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase) ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                if (rolePerms.Count == 0 && _userAuthorizationService != null)
+                {
+                    var livePerms = await _userAuthorizationService.GetUserPermissionsAsync(cancellationToken);
+                    foreach (var p in livePerms) rolePerms.Add(p);
+                }
+
+                var actsAsCashier =
+                    AdministrativeIdentityPolicy.IsCashierRole(roleKey) ||
+                    AdministrativeIdentityPolicy.IsCashierRole(roleName) ||
+                    rolePerms.Contains(Permissions.CollectPayment) ||
+                    rolePerms.Contains(Permissions.ReceiptsIssue);
+
+                var actsAsAccountant =
+                    AdministrativeIdentityPolicy.IsAccountantRole(roleKey) ||
+                    AdministrativeIdentityPolicy.IsAccountantRole(roleName) ||
+                    rolePerms.Contains(Permissions.ApproveSoa) ||
+                    rolePerms.Contains(Permissions.CreateBilling);
+
+                if (actsAsCashier || actsAsAccountant)
+                {
+                    var regionalConfig = await _regionalConfigurationService.GetConfigurationAsync(targetTenantId, cancellationToken);
+                    if ((actsAsCashier && regionalConfig.AllowCrossFieldOfficeCashier) ||
+                        (actsAsAccountant && regionalConfig.AllowCrossFieldOfficeAccountant))
+                    {
+                        hasCrossFieldOfficeOverride = true;
+                    }
+                }
+            }
+
+            if (!isAdministrative && !hasCrossFieldOfficeOverride)
             {
                 if (currentMembership?.FieldOffice != null &&
                     currentMembership.FieldOffice.Category != FieldOfficeCategory.Main &&
@@ -189,6 +254,17 @@ public class GetPendingPaymentsQueryHandler : IRequestHandler<GetPendingPayments
         }
 
         var list = await _receiptRepository.GetPendingOrdersOfPaymentAsync(targetTenantId, request.SearchTerm, effectiveFieldOffice, cancellationToken);
+
+        if (isSuperAdmin && _tenantDataVisibilityService != null)
+        {
+            var restrictedTenantIds = await _tenantDataVisibilityService.GetRestrictedTenantIdsForCurrentUserAsync(cancellationToken);
+            if (restrictedTenantIds.Count > 0)
+            {
+                list = list
+                    .Where(op => op.Application == null || !restrictedTenantIds.Contains(op.Application.TenantId))
+                    .ToList();
+            }
+        }
 
         var receiptsByOpId = new Dictionary<Guid, List<OfficialReceipt>>();
         var opsNeedingReceiptLookup = list
@@ -406,6 +482,36 @@ public class GetPendingPaymentsQueryHandler : IRequestHandler<GetPendingPayments
                 }).ToList();
             }
 
+            var primaryVariant = primaryApplicant?.ServiceVariant;
+            var primaryVariantName = !string.IsNullOrWhiteSpace(primaryVariant?.Description)
+                ? primaryVariant.Description
+                : primaryVariant?.Type.ToString();
+            var includeModification = primaryApplicant?.IncludeModification == true
+                || (primaryApplicant?.SecondaryServiceVariantId.HasValue == true
+                    && primaryVariant?.Type != ServiceVariantType.Modification);
+            var includeDuplicate = primaryApplicant?.IncludeDuplicate == true;
+            var isCombined = CombinationApplicationPolicyHelper.IsCombinedApplication(
+                primaryVariant?.Type,
+                primaryApplicant?.SecondaryServiceVariantId,
+                includeModification,
+                includeDuplicate);
+            var combinationLabel = isCombined
+                ? CombinationApplicationPolicyHelper.FormatCombinationLabel(
+                    primaryVariant?.Type,
+                    includeModification,
+                    includeDuplicate,
+                    primaryVariantName)
+                : primaryVariantName;
+            var artaTier = isCombined
+                ? CombinationApplicationPolicyHelper.ResolveArtaProcessingTier(
+                    service?.ServiceCategory?.Type,
+                    service?.Code,
+                    service?.Name,
+                    primaryVariant?.Type,
+                    includeModification,
+                    includeDuplicate)
+                : null;
+
             return new PendingPaymentDto(
                 op.Id,
                 op.ApplicationId,
@@ -433,7 +539,12 @@ public class GetPendingPaymentsQueryHandler : IRequestHandler<GetPendingPayments
                 effectivePayorName,
                 op.StatementOfAccount?.IssuedToAddress,
                 isBulkApp,
-                bulkOpItems
+                bulkOpItems,
+                primaryVariantName,
+                combinationLabel,
+                includeModification,
+                includeDuplicate,
+                artaTier
             );
         }).ToList();
 

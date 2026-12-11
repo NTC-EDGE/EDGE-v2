@@ -143,6 +143,25 @@ public class EditOfficialReceiptCommandHandler : IRequestHandler<EditOfficialRec
                     OfficialReceiptNumber = receipt.OfficialReceiptNumber,
                     Timestamp = DateTime.UtcNow
                 }, cancellationToken);
+
+                if (op.ApplicationId != Guid.Empty)
+                {
+                    var linkedApp = op.Application ?? await _appRepository.GetByIdAsync(op.ApplicationId, cancellationToken);
+                    var currentStatus = linkedApp?.Status ?? ApplicationStatus.PendingPayment;
+                    await _appRepository.AddApplicationHistoryAsync(new ApplicationHistory
+                    {
+                        Id = Guid.NewGuid(),
+                        ApplicationId = op.ApplicationId,
+                        Action = $"Official Receipt #{receipt.OfficialReceiptNumber} Edited",
+                        FromStatus = currentStatus,
+                        ToStatus = currentStatus,
+                        PerformedByUserId = validUserId,
+                        StaffName = cashierContext.StaffName,
+                        StaffRole = cashierContext.StaffRole,
+                        Remarks = FormattableString.Invariant($"Receipt updated ({request.PaymentMethod}: ₱{request.Amount:N2}, Payor: {receipt.PayorName}).{(string.IsNullOrWhiteSpace(receipt.Remarks) ? "" : $" Remarks: {receipt.Remarks}")}"),
+                        Timestamp = DateTime.UtcNow
+                    }, cancellationToken);
+                }
             }
         }
 

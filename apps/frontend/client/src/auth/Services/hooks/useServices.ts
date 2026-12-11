@@ -23,6 +23,11 @@ import { uploadRequirementsAfterSubmit } from "../shared/helpers/requirementUplo
 import { resolveEffectiveTenantId } from "../../../shared/helpers/tenantHelper";
 import { CurrentUserProfile } from "@edge/api";
 import { synthesizeAllApplicantFieldValues } from "../shared/helpers/applicantFieldSynthesizer";
+import {
+  filterVisibleRequirementsForTenant,
+  filterVisibleServicesCatalog,
+  parseClientServiceVisibility,
+} from "../shared/helpers/serviceVisibilityHelper";
 
 const isGuid = (val?: string | null): boolean => {
   if (!val || typeof val !== "string") return false;
@@ -96,15 +101,32 @@ export function useServices() {
   const { data: categoriesApiResponse, mutate: refetchCategories } = api.useQuery<{ succeeded: boolean; data: any[] }>("/api/v2/service-categories");
   const backendCategories = categoriesApiResponse?.succeeded ? categoriesApiResponse.data : null;
 
+  // Client Service & Prerequisite Visibility Rules
+  const { data: clientVisibilityRaw } = api.useQuery<unknown>("/api/v2/services/client-visibility");
+  const clientVisibility = useMemo(
+    () => parseClientServiceVisibility(clientVisibilityRaw),
+    [clientVisibilityRaw]
+  );
+
   // Backend Services Query (all services for counting)
   const { data: allServicesApiResponse } = api.useQuery<{ succeeded: boolean; data: any[] }>("/api/v2/services?pageSize=9999");
-  const allBackendServices = allServicesApiResponse?.succeeded ? allServicesApiResponse.data : null;
+  const allBackendServices = useMemo(() => {
+    if (!allServicesApiResponse?.succeeded || !Array.isArray(allServicesApiResponse.data)) {
+      return null;
+    }
+    return filterVisibleServicesCatalog(allServicesApiResponse.data, clientVisibility);
+  }, [allServicesApiResponse, clientVisibility]);
 
   // Backend Services Query (filtered by selected category's serviceId as serviceCategoryId)
   const { data: servicesApiResponse } = api.useQuery<{ succeeded: boolean; data: any[] }>(
     serviceId ? `/api/v2/services?serviceCategoryId=${serviceId}&pageSize=9999` : null
   );
-  const backendServices = servicesApiResponse?.succeeded ? servicesApiResponse.data : null;
+  const backendServices = useMemo(() => {
+    if (!servicesApiResponse?.succeeded || !Array.isArray(servicesApiResponse.data)) {
+      return null;
+    }
+    return filterVisibleServicesCatalog(servicesApiResponse.data, clientVisibility);
+  }, [servicesApiResponse, clientVisibility]);
 
   // Backend Service Informations Query (Paginated API)
   const { data: serviceInfosApiResponse } = api.useQuery<{ succeeded: boolean; data: any[]; totalCount: number }>("/api/v2/service-informations?pageSize=9999");
@@ -355,17 +377,25 @@ export function useServices() {
               ? reqRes.items
               : [];
 
-          if (rawItems.length > 0) {
-            list = rawItems.map((r: any) => {
+          const visibleRawItems = filterVisibleRequirementsForTenant(
+            rawItems,
+            selectedRegionId,
+            clientVisibility
+          );
+
+          if (visibleRawItems.length > 0) {
+            list = visibleRawItems.map((r: any) => {
               if (typeof r === "string") return r;
               const rObj = typeof r === "object" && r !== null ? r : {};
               const idStr = typeof rObj.id === "string" ? rObj.id : typeof rObj.requirementId === "string" ? rObj.requirementId : undefined;
+              const svrIdStr = typeof rObj.serviceVariantRequirementId === "string" ? rObj.serviceVariantRequirementId : undefined;
               const nameStr = typeof rObj.name === "string" ? rObj.name : typeof rObj.title === "string" ? rObj.title : typeof rObj.description === "string" ? rObj.description : "Requirement";
               const descStr = typeof rObj.description === "string" ? rObj.description : undefined;
               const isReqBool = typeof rObj.isRequired === "boolean" ? rObj.isRequired : true;
 
               return {
                 id: idStr,
+                serviceVariantRequirementId: svrIdStr,
                 name: nameStr,
                 description: descStr,
                 isRequired: isReqBool,
@@ -373,7 +403,7 @@ export function useServices() {
             });
           }
 
-          if (list.length === 0 && selectedService.requirements && Array.isArray(selectedService.requirements) && selectedService.requirements.length > 0) {
+          if (rawItems.length === 0 && list.length === 0 && selectedService.requirements && Array.isArray(selectedService.requirements) && selectedService.requirements.length > 0) {
             list = selectedService.requirements;
           }
           setVariantRequirements(list.filter(Boolean));
@@ -384,7 +414,7 @@ export function useServices() {
     };
     fetchRequirements();
     return () => { active = false; };
-  }, [selectedService?.id, generalApplicants[currentGeneralApplicantIndex]?.selectedVariantId, generalApplicants[0]?.selectedVariantId]);
+  }, [selectedService?.id, selectedRegionId, clientVisibility, generalApplicants[currentGeneralApplicantIndex]?.selectedVariantId, generalApplicants[0]?.selectedVariantId]);
 
   // Handle Hardware Back (Android) and Browser Back (PopState) for wizard steps
   useEffect(() => {

@@ -17,6 +17,7 @@ import {
   AnimatedCard,
 } from "@edge/ui";
 import { NtcLogo } from "./NtcLogo";
+import { EdgeBrandHeroCard } from "./EdgeBrandHeroCard";
 import { useLoginForm } from "../hooks/useLoginForm";
 import { LoginForm } from "../forms/LoginForm";
 import { ForgotPasswordScreen } from "./ForgotPasswordScreen";
@@ -61,7 +62,7 @@ export function InternalLoginScreen(): React.ReactElement {
           ]}
         >
           <View style={[styles.contentRow, isStacked && styles.contentRowMobile]}>
-            {/* Left Hero Column */}
+            {/* Left Hero Column — Concise Institutional Identity Card */}
             <View
               style={[
                 styles.heroLeftCol,
@@ -69,108 +70,7 @@ export function InternalLoginScreen(): React.ReactElement {
                 isTablet && { maxWidth: 640 },
               ]}
             >
-              <View style={[styles.portalBadge, isStacked && { alignSelf: "center" }]}>
-                <View style={[styles.badgePulseDot, { backgroundColor: colors.semantic.success }]} />
-                <Text style={[styles.badgeLabel, { color: isDark ? colors.brand.primary : colors.brand.secondary }]}>
-                  OFFICIAL GOV PORTAL • EDGE V2
-                </Text>
-              </View>
-
-              <Text
-                style={[
-                  styles.heroTitle,
-                  { color: colors.text },
-                  isMobile
-                    ? styles.heroTitleMobile
-                    : isTablet
-                    ? [styles.heroTitleTablet, { textAlign: "center" }]
-                    : null,
-                ]}
-              >
-                National Telecommunications Commission
-              </Text>
-
-              <Text style={[styles.heroSubtitle, { color: colors.textMuted }, isStacked && styles.heroSubtitleMobile]}>
-                Next-Generation Internal Governance Platform for Multi-Role Application Evaluation, Statement of Account (SOA) & Order of Payment Processing, Cashier Receipting, and Regional Operations.
-              </Text>
-
-              {/* Feature Highlights Grid */}
-              <View style={styles.featureGrid}>
-                <View
-                  style={[
-                    styles.featureCard,
-                    {
-                      backgroundColor: isDark ? colors.neutral[800] : colors.cardBg,
-                      borderColor: colors.border,
-                    },
-                  ]}
-                >
-                  <View
-                    style={[
-                      styles.featureIconCircle,
-                      { backgroundColor: isDark ? colors.neutral[700] : colors.brand.light },
-                    ]}
-                  >
-                    <LucideIcon name="shield" size={20} color={isDark ? colors.brand.primary : colors.brand.secondary} />
-                  </View>
-                  <View style={styles.featureTextWrapper}>
-                    <Text style={[styles.featureCardTitle, { color: colors.text }]}>RBAC & Regional Tenant Isolation</Text>
-                    <Text style={[styles.featureCardDesc, { color: colors.textMuted }]}>
-                      Role-scoped access for Evaluators, Accountants, Cashiers, EOD Chiefs, Legal, and Regional Directors.
-                    </Text>
-                  </View>
-                </View>
-
-                <View
-                  style={[
-                    styles.featureCard,
-                    {
-                      backgroundColor: isDark ? colors.neutral[800] : colors.cardBg,
-                      borderColor: colors.border,
-                    },
-                  ]}
-                >
-                  <View
-                    style={[
-                      styles.featureIconCircle,
-                      { backgroundColor: colors.semantic.successBg },
-                    ]}
-                  >
-                    <LucideIcon name="zap" size={20} color={colors.semantic.success} />
-                  </View>
-                  <View style={styles.featureTextWrapper}>
-                    <Text style={[styles.featureCardTitle, { color: colors.text }]}>End-to-End Evaluation, SOA, OP & OR</Text>
-                    <Text style={[styles.featureCardDesc, { color: colors.textMuted }]}>
-                      Accountable application claiming, inline SOA billing, OP approval, OR receipting, and statutory issuance.
-                    </Text>
-                  </View>
-                </View>
-
-                <View
-                  style={[
-                    styles.featureCard,
-                    {
-                      backgroundColor: isDark ? colors.neutral[800] : colors.cardBg,
-                      borderColor: colors.border,
-                    },
-                  ]}
-                >
-                  <View
-                    style={[
-                      styles.featureIconCircle,
-                      { backgroundColor: colors.semantic.warningBg },
-                    ]}
-                  >
-                    <LucideIcon name="video" size={20} color={colors.semantic.warning} />
-                  </View>
-                  <View style={styles.featureTextWrapper}>
-                    <Text style={[styles.featureCardTitle, { color: colors.text }]}>Exam Schedules & Live Collaboration</Text>
-                    <Text style={[styles.featureCardDesc, { color: colors.textMuted }]}>
-                      Regional exam venue scheduling, real-time staff Chat & Video Meet, and full correction audit trails.
-                    </Text>
-                  </View>
-                </View>
-              </View>
+              <EdgeBrandHeroCard compact={isMobile} />
             </View>
 
             {/* Right Form Glass Card Column (enforced maxWidth: 440) */}
@@ -207,7 +107,7 @@ export function InternalLoginScreen(): React.ReactElement {
                   </Text>
                 </View>
 
-                <View style={[styles.cardMainBody, isMobile && { padding: 20 }]}>
+                <View style={[styles.cardMainBody, isMobile && { padding: width < 380 ? 16 : 20 }]}>
                   <Text style={[styles.formMainHeading, { color: colors.text }]}>Sign In to Workstation</Text>
                   <Text style={[styles.formSubHeading, { color: colors.textMuted }]}>
                     {loginState.showGoogleSso
@@ -349,6 +249,8 @@ const styles = StyleSheet.create({
     maxWidth: 560,
   },
   heroLeftColMobile: {
+    flex: 0,
+    width: "100%",
     maxWidth: "100%",
     alignItems: "center",
   },
@@ -452,8 +354,10 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     borderBottomWidth: 1,
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "space-between",
+    gap: 8,
   },
   windowControls: {
     flexDirection: "row",
@@ -486,6 +390,7 @@ const styles = StyleSheet.create({
   securityBox: {
     marginTop: 20,
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
@@ -497,11 +402,14 @@ const styles = StyleSheet.create({
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontSize: 11,
     fontWeight: TYPOGRAPHY.weights.medium,
+    flexShrink: 1,
+    textAlign: "center",
   },
   footerWrap: {
     marginTop: 60,
     alignItems: "center",
     gap: 12,
+    paddingHorizontal: 16,
   },
   footerLinks: {
     flexDirection: "row",
@@ -520,6 +428,7 @@ const styles = StyleSheet.create({
   copyRightNotice: {
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontSize: 12,
+    textAlign: "center",
   },
   modalBackdrop: {
     flex: 1,

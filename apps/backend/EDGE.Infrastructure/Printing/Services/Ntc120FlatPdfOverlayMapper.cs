@@ -10,22 +10,18 @@ public static class Ntc120FlatPdfOverlayMapper
     {
         var items = new List<FieldOverlay>();
 
-        // 1. TYPE OF APPLICATION
-        switch (app.TypeOfApplication)
+        // 1. TYPE OF APPLICATION (supports NTC/ARTA combinations)
+        if (app.IsNew)
+            items.Add(new CheckboxFieldOverlay(Ntc120Fields.TypeOfApplication.New, true));
+        if (app.IsRenewal)
+            items.Add(new CheckboxFieldOverlay(Ntc120Fields.TypeOfApplication.Renewal, true));
+        if (app.IsModification)
+            items.Add(new CheckboxFieldOverlay(Ntc120Fields.TypeOfApplication.Modification, true));
+
+        var effectiveReason = Ntc102FlatPdfOverlayMapper.BuildReasonWithDuplicateAnnotation(app.IsModification ? app.ModificationReason : null, app.IsDuplicate);
+        if (!string.IsNullOrWhiteSpace(effectiveReason))
         {
-            case TypeOfApplication.New:
-                items.Add(new CheckboxFieldOverlay(Ntc120Fields.TypeOfApplication.New, true));
-                break;
-            case TypeOfApplication.Renewal:
-                items.Add(new CheckboxFieldOverlay(Ntc120Fields.TypeOfApplication.Renewal, true));
-                break;
-            case TypeOfApplication.Modification:
-                items.Add(new CheckboxFieldOverlay(Ntc120Fields.TypeOfApplication.Modification, true));
-                if (!string.IsNullOrWhiteSpace(app.ModificationReason))
-                {
-                    items.Add(new TextFieldOverlay(Ntc120Fields.TypeOfApplication.ModificationReason, app.ModificationReason));
-                }
-                break;
+            items.Add(new TextFieldOverlay(Ntc120Fields.TypeOfApplication.ModificationReason, effectiveReason));
         }
 
         // REGISTRATION CATEGORIES
@@ -151,6 +147,7 @@ public static class Ntc120FlatPdfOverlayMapper
         if (!string.IsNullOrWhiteSpace(app.Declaration.SignatoryName))
         {
             items.Add(new TextFieldOverlay(Ntc120Fields.Declaration.SignatoryName, app.Declaration.SignatoryName));
+            OverlaySignatureHelper.AddSignatureAboveField(items, Ntc120Fields.Declaration.SignatoryName, app.Declaration.SignatureBytes);
         }
 
         if (app.Declaration.DateAccomplished != default)
@@ -159,34 +156,14 @@ public static class Ntc120FlatPdfOverlayMapper
         }
 
         // 5. PAYMENT / OR BOX
-        if (app.Payment != null)
-        {
-            if (!string.IsNullOrWhiteSpace(app.Payment.OrNo))
-                items.Add(new TextFieldOverlay(Ntc120Fields.Payment.OrNo, app.Payment.OrNo));
-
-            if (app.Payment.OrDate != default)
-            {
-                string dateStr = app.Payment.OrDate.ToString("MM/dd/yyyy");
-                string[] parts = dateStr.Split('/');
-                if (parts.Length == 3)
-                {
-                    items.Add(new TextFieldOverlay(Ntc120Fields.Payment.OrDateMonthDay, $"{parts[0]}/{parts[1]}"));
-                    items.Add(new TextFieldOverlay(Ntc120Fields.Payment.OrDateYear, parts[2].Length == 4 ? parts[2].Substring(2) : parts[2]));
-                }
-                else
-                {
-                    items.Add(new TextFieldOverlay(Ntc120Fields.Payment.OrDateMonthDay, dateStr));
-                }
-            }
-
-            if (app.Payment.Amount > 0)
-                items.Add(new TextFieldOverlay(Ntc120Fields.Payment.Amount, app.Payment.Amount.ToString("N2")));
-
-            if (!string.IsNullOrWhiteSpace(app.Payment.CollectingOfficer))
-            {
-                items.Add(new TextFieldOverlay(Ntc120Fields.Payment.CollectingOfficer, app.Payment.CollectingOfficer));
-            }
-        }
+        OverlaySignatureHelper.AddPaymentOverlays(
+            items,
+            app.Payment,
+            Ntc120Fields.Payment.OrNo,
+            Ntc120Fields.Payment.OrDateMonthDay,
+            Ntc120Fields.Payment.OrDateYear,
+            Ntc120Fields.Payment.Amount,
+            Ntc120Fields.Payment.CollectingOfficer);
 
         return items;
     }

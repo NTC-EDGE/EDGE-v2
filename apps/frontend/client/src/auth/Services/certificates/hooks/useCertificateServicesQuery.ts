@@ -4,6 +4,10 @@ import {
   CERTIFICATE_SERVICES_OPTIONS as FALLBACK_SERVICES,
   resolveCertificateTypes as fallbackResolveTypes,
 } from "../../../../shared/components/dynamic-form/dynamicFormConstants";
+import {
+  isServiceGloballyHidden,
+  parseClientServiceVisibility,
+} from "../../shared/helpers/serviceVisibilityHelper";
 
 export interface DynamicCertificateServiceItem {
   id: string;
@@ -48,12 +52,16 @@ export function useCertificateServicesQuery() {
       try {
         setLoading(true);
         setError(null);
-        const res = await api.get<unknown>("/api/v2/services?pageSize=9999").catch((fetchErr: unknown) => {
-          const err = fetchErr instanceof Error ? fetchErr : new Error(String(fetchErr));
-          console.warn("[useCertificateServicesQuery] Failed to fetch /api/v2/services:", err);
-          if (active) setError(err);
-          return null;
-        });
+        const [res, visibilityRaw] = await Promise.all([
+          api.get<unknown>("/api/v2/services?pageSize=9999").catch((fetchErr: unknown) => {
+            const err = fetchErr instanceof Error ? fetchErr : new Error(String(fetchErr));
+            console.warn("[useCertificateServicesQuery] Failed to fetch /api/v2/services:", err);
+            if (active) setError(err);
+            return null;
+          }),
+          api.get<unknown>("/api/v2/services/client-visibility").catch(() => null),
+        ]);
+        const clientVisibility = parseClientServiceVisibility(visibilityRaw);
 
         if (!active || !isRecord(res)) return;
 
@@ -88,7 +96,7 @@ export function useCertificateServicesQuery() {
             code.toLowerCase().includes("1_21") ||
             title.toLowerCase().includes("copy of certificate");
 
-          if (isCertCategory && !isCopyService && id && title) {
+          if (isCertCategory && !isCopyService && id && title && !isServiceGloballyHidden(id, clientVisibility)) {
             certServices.push({
               id,
               code,

@@ -74,7 +74,7 @@ export function CatalogServiceDialog({
 
   return (
     <Dialog open={isOpen} onOpenChange={(val) => !val && onClose()}>
-      <DialogContent className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white max-w-lg w-full rounded-2xl p-6 shadow-2xl">
+      <DialogContent className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white max-w-lg w-[calc(100vw-1.5rem)] sm:w-full rounded-2xl p-4 sm:p-6 shadow-2xl">
         <DialogHeader className="pb-3 border-b border-slate-200 dark:border-slate-800/60">
           <DialogTitle className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
             <Boxes className="h-4 w-4 text-indigo-500 dark:text-indigo-400" />
@@ -135,7 +135,7 @@ export function CatalogServiceDialog({
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="text-[10px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 block mb-1.5">Service Code</label>
               <input
@@ -169,7 +169,7 @@ export function CatalogServiceDialog({
             />
           </div>
 
-          <div className="flex justify-end gap-2.5 pt-4 border-t border-slate-200 dark:border-slate-800/60">
+          <div className="flex flex-col-reverse sm:flex-row justify-end gap-2 sm:gap-2.5 pt-4 border-t border-slate-200 dark:border-slate-800/60">
             <button
               type="button"
               onClick={onClose}

@@ -11,18 +11,6 @@ import {
 import { HeroReviewHeader } from './generalReview/HeroReviewHeader';
 import { JurisdictionParametersCard } from './generalReview/JurisdictionParametersCard';
 import { BulkCohortReviewCard } from './generalReview/BulkCohortReviewCard';
-import { AmateurStationLicenseReviewCard } from './generalReview/AmateurStationLicenseReviewCard';
-import { LifetimeAmateurLicenseReviewCard } from './generalReview/LifetimeAmateurLicenseReviewCard';
-import { RadioCertReviewCard } from './generalReview/RadioCertReviewCard';
-import { DeviceRegReviewCard } from './generalReview/DeviceRegReviewCard';
-import { TvroRegReviewCard } from './generalReview/TvroRegReviewCard';
-import { VasReviewCard } from './generalReview/VasReviewCard';
-import { CopyOfCertReviewCard } from './generalReview/CopyOfCertReviewCard';
-import { CopyOfPermitReviewCard } from './generalReview/CopyOfPermitReviewCard';
-import { PermitDataReviewCard } from './generalReview/PermitDataReviewCard';
-import { PermitFeeSummaryCard } from './generalReview/PermitFeeSummaryCard';
-import { LicenseFeeSummaryCard } from './generalReview/LicenseFeeSummaryCard';
-import { RequestFeeSummaryCard } from './generalReview/RequestFeeSummaryCard';
 import { UploadedDocumentsReviewCard } from './generalReview/UploadedDocumentsReviewCard';
 import { FilingIntentReviewCard } from './generalReview/FilingIntentReviewCard';
 import { isServiceVariantIndividual } from '../helpers/applicantDisplayHelper';
@@ -58,7 +46,6 @@ export function GeneralReviewSubmitStep(props: GeneralReviewSubmitStepProps) {
 
   const reviewData = useGeneralReviewData(props);
   const { form } = useServiceForm(service.id, activeApplicant.selectedVariantId);
-  const serviceTitle = service?.title || service?.name || '';
 
   const effectiveAppType = resolvePreviewApplicationType({
     examineeType: activeApplicant.examineeType,
@@ -99,6 +86,10 @@ export function GeneralReviewSubmitStep(props: GeneralReviewSubmitStepProps) {
         specialOrderNo={reviewData.resolvedSpecialOrderNo}
         selectedVariantName={reviewData.variantLabel || activeApplicant.selectedVariantName}
         selectedVariantId={activeApplicant.selectedVariantId}
+        secondaryVariantId={activeApplicant.secondaryServiceVariantId}
+        secondaryVariantName={activeApplicant.secondaryServiceVariantName}
+        includeModification={Boolean(activeApplicant.includeModification)}
+        includeDuplicate={Boolean(activeApplicant.includeDuplicate)}
         applicationType={effectiveAppType}
         elements={effectiveElements}
         isExamService={reviewData.isExamService}
@@ -134,94 +125,13 @@ export function GeneralReviewSubmitStep(props: GeneralReviewSubmitStepProps) {
             />
           </>
         }
-        renderSpecializedCards={() => (
-          <>
-            <AmateurStationLicenseReviewCard
-              isLicenseService={reviewData.isLicenseService}
-              amateur={activeApplicant.amateurLicenseData}
-            />
-
-            <LifetimeAmateurLicenseReviewCard
-              isLicenseService={reviewData.isLicenseService}
-              lifetime={activeApplicant.lifetimeLicenseData}
-            />
-
-            <RadioCertReviewCard
-              isCertificateService={reviewData.isCertificateService}
-              isAmateurCertService={reviewData.isAmateurCertService}
-              serviceTitle={serviceTitle}
-              radioCert={activeApplicant.radioCertData}
-            />
-
-            <DeviceRegReviewCard
-              isCertificateService={reviewData.isCertificateService}
-              deviceReg={activeApplicant.deviceRegData}
-            />
-
-            <TvroRegReviewCard
-              isCertificateService={reviewData.isCertificateService}
-              serviceTitle={serviceTitle}
-              tvroReg={activeApplicant.tvroRegData}
-            />
-
-            <VasReviewCard
-              isCertificateService={reviewData.isCertificateService}
-              serviceTitle={serviceTitle}
-              vasData={activeApplicant.vasData}
-              formFieldValues={reviewData.formFieldValues}
-            />
-
-            {!reviewData.isCopyOfPermitService && (
-              <CopyOfCertReviewCard
-                serviceTitle={serviceTitle}
-                copyOfCert={activeApplicant.copyOfCertData}
-              />
-            )}
-
-            <CopyOfPermitReviewCard
-              isPermitService={reviewData.isPermitService}
-              serviceTitle={serviceTitle}
-              copyOfPermit={activeApplicant.copyOfPermitData}
-              formFieldValues={reviewData.formFieldValues}
-              selectedVariantName={reviewData.variantLabel}
-            />
-
-            {!reviewData.isCopyOfPermitService && (
-              <PermitDataReviewCard
-                isPermitService={reviewData.isPermitService}
-                serviceTitle={serviceTitle}
-                permitData={activeApplicant.permitData}
-                hasDynamicForm={Boolean(form?.sections && form.sections.length > 0)}
-              />
-            )}
-          </>
-        )}
         footerSlot={
-          <>
-            {reviewData.permitFeeComputation && (
-              <PermitFeeSummaryCard
-                computation={reviewData.permitFeeComputation}
-                isAssessmentOnly={filingIntent === 'AssessmentOnly'}
-              />
-            )}
-            {reviewData.licenseFeeComputation && (
-              <LicenseFeeSummaryCard
-                computation={reviewData.licenseFeeComputation}
-                isAssessmentOnly={filingIntent === 'AssessmentOnly'}
-              />
-            )}
-            {reviewData.requestFeeComputation && (
-              <RequestFeeSummaryCard
-                computation={reviewData.requestFeeComputation}
-              />
-            )}
-            <UploadedDocumentsReviewCard
-              activeApplicant={activeApplicant}
-              variantRequirements={variantRequirements}
-              service={service}
-              onPreviewFile={handlePreviewFile}
-            />
-          </>
+          <UploadedDocumentsReviewCard
+            activeApplicant={activeApplicant}
+            variantRequirements={variantRequirements}
+            service={service}
+            onPreviewFile={handlePreviewFile}
+          />
         }
         signatureEntry={reviewData.signatureEntry}
       />

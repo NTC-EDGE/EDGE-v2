@@ -1,20 +1,34 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { Platform } from 'react-native';
-import { applicationService } from '@edge/api';
+import { applicationService, usePublicSystemConfig } from '@edge/api';
 import { Application } from '../../../data/applicationsData';
 import { ClientReportTab, PreviewViewFormat, OrTemplateOrientation } from './clientSoaOpPreviewTypes';
 import {
   getPreviewApplicationMetadata,
   handlePrintDocument,
   handleDownloadSpecificDocument,
+  isBillingReportTab,
 } from './clientSoaOpPreviewHelpers';
 
 export function useClientSoaOpPreview(
   app: Application,
   visible: boolean,
-  initialTab: ClientReportTab = 'soa'
+  initialTab: ClientReportTab = 'form',
+  initialApplicantId?: string,
+  isIssuedLockedByFeedback = false,
+  onRequestFeedback?: () => void
 ) {
-  const [activeTab, setActiveTab] = useState<ClientReportTab>(initialTab);
+  const meta = getPreviewApplicationMetadata(app);
+  const { config: publicSystemConfig } = usePublicSystemConfig();
+
+  const resolveValidTab = (requestedTab: ClientReportTab): ClientReportTab => {
+    if (meta.availableTabs.includes(requestedTab)) {
+      return requestedTab;
+    }
+    return meta.defaultReportTab;
+  };
+
+  const [activeTab, setActiveTabState] = useState<ClientReportTab>(() => resolveValidTab(initialTab));
   const [viewFormat, setViewFormat] = useState<PreviewViewFormat>('pdf');
   const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
   const [isLoadingPdf, setIsLoadingPdf] = useState<boolean>(false);
@@ -22,22 +36,51 @@ export function useClientSoaOpPreview(
   const [reloadKey, setReloadKey] = useState<number>(0);
   const [showActionMenu, setShowActionMenu] = useState<boolean>(false);
   const [orTemplate, setOrTemplate] = useState<OrTemplateOrientation>('landscape');
-
-  const meta = getPreviewApplicationMetadata(app);
   const [selectedOrNumber, setSelectedOrNumber] = useState<string | null>(null);
-  const effectiveSelectedOr = selectedOrNumber !== null && meta.orList.includes(selectedOrNumber)
-    ? selectedOrNumber
-    : (meta.orList.length > 0 ? meta.orList[0] : null);
+  const [selectedApplicantId, setSelectedApplicantId] = useState<string | null>(null);
+
+  const effectiveSelectedOr =
+    selectedOrNumber !== null && meta.orList.includes(selectedOrNumber)
+      ? selectedOrNumber
+      : meta.orList.length > 0
+        ? meta.orList[0]
+        : null;
+
+  const effectiveSelectedApplicantId =
+    meta.bulkApplicants.length > 0
+      ? selectedApplicantId !== null && meta.bulkApplicants.some((a) => a.id === selectedApplicantId)
+        ? selectedApplicantId
+        : meta.bulkApplicants[0].id
+      : meta.primaryApplicantId;
+
+  const supportsGridView = isBillingReportTab(activeTab);
+
+  const setActiveTab = useCallback((nextTab: ClientReportTab) => {
+    setActiveTabState(nextTab);
+    if (!isBillingReportTab(nextTab)) {
+      setViewFormat('pdf');
+    }
+  }, []);
 
   useEffect(() => {
     if (visible) {
-      setActiveTab(initialTab);
+      const nextTab = meta.availableTabs.includes(initialTab) ? initialTab : meta.defaultReportTab;
+      setActiveTabState(nextTab);
       setViewFormat('pdf');
       setOrTemplate('landscape');
       setShowActionMenu(false);
       setSelectedOrNumber(meta.orList.length > 0 ? meta.orList[0] : null);
+      if (
+        typeof initialApplicantId === 'string' &&
+        initialApplicantId.trim().length > 0 &&
+        meta.bulkApplicants.some((a) => a.id === initialApplicantId.trim())
+      ) {
+        setSelectedApplicantId(initialApplicantId.trim());
+      } else {
+        setSelectedApplicantId(meta.bulkApplicants.length > 0 ? meta.bulkApplicants[0].id : meta.primaryApplicantId);
+      }
     }
-  }, [visible, initialTab]);
+  }, [visible, initialTab, initialApplicantId, app.id]);
 
   useEffect(() => {
     if (!showActionMenu) return;
@@ -59,32 +102,73 @@ export function useClientSoaOpPreview(
     let active = true;
     let createdUrl: string | null = null;
 
-    if (Platform.OS === 'web' && viewFormat === 'pdf' && typeof app.id === 'string' && app.id.trim().length > 0) {
+    if (
+      visible &&
+      Platform.OS === 'web' &&
+      (viewFormat === 'pdf' || !isBillingReportTab(activeTab)) &&
+      !(activeTab === 'issued' && isIssuedLockedByFeedback) &&
+      typeof app.id === 'string' &&
+      app.id.trim().length > 0
+    ) {
       setIsLoadingPdf(true);
       setPdfError(null);
       setPdfBlobUrl(null);
 
       const loadBlob = async () => {
         try {
+          const cleanAppId = app.id.trim();
           const selectedOr = effectiveSelectedOr !== null ? effectiveSelectedOr : undefined;
-          const [blob, err] = activeTab === 'soa'
-            ? await applicationService.previewSoaPdf(app.id, selectedOr)
-            : activeTab === 'op'
-              ? await applicationService.previewOpPdf(app.id, selectedOr)
-              : await applicationService.previewOrPdf(app.id, selectedOr, orTemplate);
+          const applicantParam =
+            effectiveSelectedApplicantId !== null && effectiveSelectedApplicantId.trim().length > 0
+              ? effectiveSelectedApplicantId.trim()
+              : undefined;
+
+          const [blob, err] =
+            activeTab === 'form'
+              ? await applicationService.previewApplicationFormPdf(cleanAppId, applicantParam)
+              : activeTab === 'issued'
+                ? await applicationService.previewIssuedDocumentPdf(
+                    cleanAppId,
+                    applicantParam ? { applicantId: applicantParam } : undefined
+                  )
+                : activeTab === 'soa'
+                  ? await applicationService.previewSoaPdf(cleanAppId, selectedOr)
+                  : activeTab === 'op'
+                    ? await applicationService.previewOpPdf(cleanAppId, selectedOr)
+                    : await applicationService.previewOrPdf(cleanAppId, selectedOr, orTemplate);
 
           if (!active) return;
           if (err !== null || blob === null) {
-            const errDetail = typeof err === 'string' && err.trim().length > 0
-              ? err
-              : `Unable to load official ${activeTab.toUpperCase()} PDF template.`;
+            const errLower = typeof err === 'string' ? err.toLowerCase() : '';
+            if (
+              activeTab === 'issued' &&
+              onRequestFeedback !== undefined &&
+              (errLower.includes('feedback_required') ||
+                errLower.includes('428') ||
+                errLower.includes('client satisfaction'))
+            ) {
+              setIsLoadingPdf(false);
+              onRequestFeedback();
+              return;
+            }
+            const fallbackLabel =
+              activeTab === 'form'
+                ? 'Application Form'
+                : activeTab === 'issued'
+                  ? meta.issuedDocLabel
+                  : activeTab.toUpperCase();
+            const errDetail =
+              typeof err === 'string' && err.trim().length > 0
+                ? err
+                : `Unable to load official ${fallbackLabel} PDF template.`;
             setPdfError(errDetail);
             setIsLoadingPdf(false);
             return;
           }
 
           if (typeof window !== 'undefined') {
-            createdUrl = window.URL.createObjectURL(blob);
+            const typedBlob = new Blob([blob], { type: 'application/pdf' });
+            createdUrl = window.URL.createObjectURL(typedBlob);
             setPdfBlobUrl(createdUrl);
             setIsLoadingPdf(false);
           }
@@ -108,14 +192,50 @@ export function useClientSoaOpPreview(
         window.URL.revokeObjectURL(createdUrl);
       }
     };
-  }, [app.id, activeTab, viewFormat, reloadKey, effectiveSelectedOr, orTemplate]);
+  }, [
+    visible,
+    app.id,
+    activeTab,
+    viewFormat,
+    reloadKey,
+    effectiveSelectedOr,
+    orTemplate,
+    effectiveSelectedApplicantId,
+    isIssuedLockedByFeedback,
+  ]);
 
   const handlePrint = () => {
-    void handlePrintDocument(app, activeTab, effectiveSelectedOr, orTemplate);
+    if (activeTab === 'issued' && isIssuedLockedByFeedback) {
+      if (onRequestFeedback !== undefined) {
+        onRequestFeedback();
+      }
+      return;
+    }
+    void handlePrintDocument(
+      app,
+      activeTab,
+      effectiveSelectedOr,
+      orTemplate,
+      effectiveSelectedApplicantId,
+      publicSystemConfig.reportLogos
+    );
   };
 
   const handleDownloadDoc = (targetDoc: ClientReportTab, targetOrNumber?: string) => {
-    handleDownloadSpecificDocument(app, targetDoc, targetOrNumber, effectiveSelectedOr, orTemplate);
+    if (targetDoc === 'issued' && isIssuedLockedByFeedback) {
+      if (onRequestFeedback !== undefined) {
+        onRequestFeedback();
+      }
+      return;
+    }
+    void handleDownloadSpecificDocument(
+      app,
+      targetDoc,
+      targetOrNumber,
+      effectiveSelectedOr,
+      orTemplate,
+      effectiveSelectedApplicantId
+    );
   };
 
   const handleReload = () => setReloadKey((k) => k + 1);
@@ -124,6 +244,7 @@ export function useClientSoaOpPreview(
     ...meta,
     activeTab,
     setActiveTab,
+    supportsGridView,
     viewFormat,
     setViewFormat,
     orTemplate,
@@ -136,6 +257,8 @@ export function useClientSoaOpPreview(
     effectiveSelectedOr,
     selectedOrNumber,
     setSelectedOrNumber,
+    effectiveSelectedApplicantId,
+    setSelectedApplicantId,
     handlePrint,
     handleDownloadDoc,
     handleReload,

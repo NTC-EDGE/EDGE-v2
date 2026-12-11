@@ -1,4 +1,4 @@
-import { userService, tenantMemberService, Role, FieldOffice } from '@edge/api';
+import { userService, tenantMemberService, Role, FieldOffice, ReassignFieldOfficeResultDto } from '@edge/api';
 import { Employee } from '../types/employeeTypes';
 
 interface UseEmployeeActionsParams {
@@ -17,6 +17,8 @@ interface UseEmployeeActionsParams {
   setDeletingEmployee: (emp: Employee | null) => void;
   setIsChangeEmailModalOpen: (open: boolean) => void;
   setChangingEmailEmployee: (emp: Employee | null) => void;
+  setIsReassignModalOpen: (open: boolean) => void;
+  setReassigningEmployee: (emp: Employee | null) => void;
 }
 
 export function useEmployeeActions({
@@ -35,6 +37,8 @@ export function useEmployeeActions({
   setDeletingEmployee,
   setIsChangeEmailModalOpen,
   setChangingEmailEmployee,
+  setIsReassignModalOpen,
+  setReassigningEmployee,
 }: UseEmployeeActionsParams) {
   const handleChangeEmailSuccess = async (updatedEmp: Employee) => {
     await refetch();
@@ -44,6 +48,31 @@ export function useEmployeeActions({
     }
     setIsChangeEmailModalOpen(false);
     setChangingEmailEmployee(null);
+  };
+
+  const handleReassignFieldOfficeSuccess = async (
+    result: ReassignFieldOfficeResultDto,
+    reassignedEmp: Employee
+  ) => {
+    await refetch();
+    const empName = `${reassignedEmp.firstName} ${reassignedEmp.lastName}`.trim();
+    const oicNote = result.wasOfficerInChargeOfPreviousOffice
+      ? ` Note: ${empName} was Officer-in-Charge of ${result.previousOicFieldOfficeName ?? 'the previous office'}—please update OIC in Regional Settings.`
+      : '';
+    showToast(
+      `Reassigned ${empName} to ${result.newFieldOfficeName}.${oicNote}`,
+      'success'
+    );
+    if (viewingEmployee !== null && viewingEmployee.id === reassignedEmp.id) {
+      setViewingEmployee({
+        ...viewingEmployee,
+        fieldOfficeId: result.newFieldOfficeId,
+        fieldOffice: result.newFieldOfficeName,
+        location: result.newFieldOfficeName,
+      });
+    }
+    setIsReassignModalOpen(false);
+    setReassigningEmployee(null);
   };
 
   const handleSaveEmployee = async (
@@ -57,7 +86,7 @@ export function useEmployeeActions({
           r.name.toLowerCase() === selectedRoleName.toLowerCase() ||
           r.key.toLowerCase() === selectedRoleName.toLowerCase()
       );
-      const roleKey = matchedRole?.key || (selectedRoleName.length > 0 ? selectedRoleName.toLowerCase().replace(/\s+/g, '-') : undefined);
+      const roleKey = matchedRole?.key || (selectedRoleName.length > 0 ? selectedRoleName.toLowerCase().replace(/\s+/g, '_') : undefined);
 
       const selectedOfficeName = (data.fieldOffice ?? editingEmployee.fieldOffice ?? '').trim().toLowerCase();
       const matchedFieldOffice =
@@ -78,6 +107,7 @@ export function useEmployeeActions({
         suffix: data.suffix ?? editingEmployee.suffix,
         contactNumber: data.phone ?? editingEmployee.phone,
         roleKey,
+        roleId: matchedRole?.id,
         tenantId: currentTenantId,
         fieldOfficeId: matchedFieldOffice?.id,
         jobTitle: data.title ?? editingEmployee.title,
@@ -115,10 +145,13 @@ export function useEmployeeActions({
           r.name.toLowerCase() === selectedRoleName.toLowerCase() ||
           r.key.toLowerCase() === selectedRoleName.toLowerCase()
       );
-      const roleKey = matchedRole?.key || selectedRoleName.toLowerCase().replace(/\s+/g, '-');
-      const redirectUrl = typeof window !== 'undefined' && window.location?.origin
-        ? window.location.origin
-        : 'http://localhost:8081';
+      const roleKey = matchedRole?.key || selectedRoleName.toLowerCase().replace(/\s+/g, '_');
+      const redirectUrl =
+        typeof window !== 'undefined' &&
+        typeof window.location?.origin === 'string' &&
+        window.location.origin.length > 0
+          ? `${window.location.origin.replace(/\/+$/, '')}/internal/login`
+          : undefined;
 
       const isEmailInvitation = data.provisioningMethod !== 'manual';
       const manualPassword = data.password && data.password.trim().length > 0 ? data.password.trim() : undefined;
@@ -143,6 +176,7 @@ export function useEmployeeActions({
         password: !isEmailInvitation ? manualPassword : undefined,
         sendInvitation: isEmailInvitation,
         roleKey,
+        roleId: matchedRole?.id,
         tenantId: currentTenantId,
         fieldOfficeId: matchedFieldOffice?.id,
         jobTitle: data.title,
@@ -200,5 +234,6 @@ export function useEmployeeActions({
     handleSaveEmployee,
     handleConfirmDelete,
     handleChangeEmailSuccess,
+    handleReassignFieldOfficeSuccess,
   };
 }

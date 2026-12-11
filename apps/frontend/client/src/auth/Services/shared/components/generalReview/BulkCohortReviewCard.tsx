@@ -32,13 +32,13 @@ export function BulkCohortReviewCard({
   return (
     <SectionCard icon="users" title="Group Application Cohort" accentColor="#0F2C59">
       <View style={{ gap: 12 }}>
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
           <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, color: '#64748B' }}>
             Cohort Size: <Text style={{ fontWeight: '700', color: '#0F172A' }}>{applicants.length} {applicants.length === 1 ? 'applicant' : 'applicants'}</Text>
           </Text>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1 }}>
             <Icon name="user-check" size={14} color="#16A34A" />
-            <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 13, fontWeight: '700', color: '#0F172A' }}>
+            <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 13, fontWeight: '700', color: '#0F172A', flexShrink: 1 }}>
               Applicant {currentApplicantIndex + 1}: {displayName}
             </Text>
           </View>

@@ -149,7 +149,7 @@ export function CanvasDialogs({
           onClick={onCloseSectionConvert}
         >
           <div
-            className="w-full bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-emerald-200 dark:border-emerald-800/70 flex flex-col overflow-hidden"
+            className="w-full max-h-[90vh] bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-emerald-200 dark:border-emerald-800/70 flex flex-col overflow-hidden"
             style={{ maxWidth: 520 }}
             onClick={(e) => e.stopPropagation()}
           >
@@ -190,7 +190,7 @@ export function CanvasDialogs({
                     className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
                   />
                 </div>
-                <div className="grid grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div>
                     <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-1">
                       Min Entries
@@ -242,7 +242,7 @@ export function CanvasDialogs({
               </p>
             </div>
 
-            <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/50 flex items-center justify-between gap-2">
+            <div className="px-4 sm:px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/50 flex flex-wrap items-center justify-between gap-2">
               <div>
                 {isSectionAlreadyRepeatable && onConfirmDisableRepeatableSection && (
                   <button
@@ -255,7 +255,7 @@ export function CanvasDialogs({
                   </button>
                 )}
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={onCloseSectionConvert}
@@ -288,7 +288,7 @@ export function CanvasDialogs({
           onClick={onCloseFieldRepeater}
         >
           <div
-            className="w-full bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-emerald-200 dark:border-emerald-800/70 flex flex-col overflow-hidden"
+            className="w-full max-h-[90vh] bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-emerald-200 dark:border-emerald-800/70 flex flex-col overflow-hidden"
             style={{ maxWidth: 520 }}
             onClick={(e) => e.stopPropagation()}
           >
@@ -317,7 +317,7 @@ export function CanvasDialogs({
               </button>
             </div>
 
-            <div className="p-5 space-y-3">
+            <div className="p-4 sm:p-5 space-y-3 max-h-[65vh] overflow-y-auto">
               {fieldRepeaterTarget.type === "repeater" ? (
                 <>
                   <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
@@ -350,7 +350,7 @@ export function CanvasDialogs({
               )}
             </div>
 
-            <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/50 flex justify-end gap-2">
+            <div className="px-4 sm:px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/50 flex flex-wrap justify-end gap-2">
               <button
                 type="button"
                 onClick={onCloseFieldRepeater}

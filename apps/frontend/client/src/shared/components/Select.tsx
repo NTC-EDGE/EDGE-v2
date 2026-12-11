@@ -1,24 +1,34 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
+  TextInput,
   StyleSheet,
   TouchableOpacity,
   Modal,
   FlatList,
   Platform,
   ViewStyle,
-  TouchableWithoutFeedback,
+  Pressable,
+  useWindowDimensions,
 } from 'react-native';
 import { Icon as Lucide } from '@edge/ui';
-import { COLORS, RADIUS, SPACING, TYPOGRAPHY, SHADOWS } from '../theme/tokens';
+import { TYPOGRAPHY, SHADOWS } from '../theme/tokens';
+import {
+  AnchoredPopoverFrame,
+  DEFAULT_MAX_VISIBLE_OPTIONS,
+  SELECT_OPTION_ROW_HEIGHT,
+  SelectOption,
+  computeAnchoredPopoverFrame,
+  computeDropdownListMaxHeight,
+  filterSelectOptions,
+  findSelectedOption,
+  shouldShowSelectSearch,
+} from './selectHelpers';
+
+export type { SelectOption };
 
 type LucideIconName = React.ComponentProps<typeof Lucide>['name'];
-
-export interface SelectOption {
-  label: string;
-  value: string;
-}
 
 interface SelectProps {
   label?: string;
@@ -32,7 +42,14 @@ interface SelectProps {
   iconName?: LucideIconName;
   required?: boolean;
   disabled?: boolean;
+  maxVisibleOptions?: number;
+  searchable?: boolean;
+  searchPlaceholder?: string;
 }
+
+const SEARCH_BAR_HEIGHT = 50;
+const SCROLL_FOOTER_HEIGHT = 30;
+const POPOVER_CHROME_PADDING = 10;
 
 export function Select({
   label,
@@ -46,128 +63,334 @@ export function Select({
   iconName,
   required,
   disabled = false,
+  maxVisibleOptions = DEFAULT_MAX_VISIBLE_OPTIONS,
+  searchable,
+  searchPlaceholder = 'Search...',
 }: SelectProps) {
-  const [modalVisible, setModalVisible] = useState(false);
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const isDesktopWeb = Platform.OS === 'web' && windowWidth >= 640;
 
-  const selectedOption = options.find(
-    (opt) => opt.value === value || (value !== undefined && value !== "" && opt.label.toLowerCase() === value.toLowerCase())
+  const [modalVisible, setModalVisible] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [highlightedIndex, setHighlightedIndex] = useState(-1);
+  const [anchorFrame, setAnchorFrame] = useState<AnchoredPopoverFrame | null>(null);
+
+  const triggerRef = useRef<View | null>(null);
+  const listRef = useRef<FlatList<SelectOption> | null>(null);
+
+  const selectedOption = useMemo(
+    () => findSelectedOption(options, value),
+    [options, value]
   );
 
-  const handleSelect = (val: string) => {
-    onValueChange(val);
+  const showSearch = useMemo(
+    () => shouldShowSelectSearch(options.length, searchable),
+    [options.length, searchable]
+  );
+
+  const filteredOptions = useMemo(
+    () => (showSearch ? filterSelectOptions(options, searchQuery) : options),
+    [options, searchQuery, showSearch]
+  );
+
+  const baseListMaxHeight = useMemo(
+    () => computeDropdownListMaxHeight(maxVisibleOptions, SELECT_OPTION_ROW_HEIGHT),
+    [maxVisibleOptions]
+  );
+
+  const hasMoreToScroll = filteredOptions.length > maxVisibleOptions;
+
+  const estimatedChromeHeight =
+    (showSearch ? SEARCH_BAR_HEIGHT : 0) +
+    (options.length > maxVisibleOptions ? SCROLL_FOOTER_HEIGHT : 0) +
+    POPOVER_CHROME_PADDING;
+
+  const handleClose = useCallback(() => {
     setModalVisible(false);
-  };
+    setSearchQuery('');
+    setHighlightedIndex(-1);
+  }, []);
+
+  const handleSelect = useCallback(
+    (val: string) => {
+      onValueChange(val);
+      handleClose();
+    },
+    [onValueChange, handleClose]
+  );
+
+  const openDropdown = useCallback(() => {
+    if (disabled) {
+      return;
+    }
+    setSearchQuery('');
+    const currentIdx = options.findIndex(
+      (opt) =>
+        selectedOption !== undefined &&
+        opt.value === selectedOption.value &&
+        opt.label === selectedOption.label
+    );
+    setHighlightedIndex(currentIdx);
+
+    if (isDesktopWeb && triggerRef.current !== null) {
+      triggerRef.current.measureInWindow((x, y, w, h) => {
+        if (w > 0 && h > 0) {
+          const estimatedHeight =
+            Math.min(
+              baseListMaxHeight,
+              Math.max(SELECT_OPTION_ROW_HEIGHT * 2, options.length * SELECT_OPTION_ROW_HEIGHT + 8)
+            ) + estimatedChromeHeight;
+
+          const frame = computeAnchoredPopoverFrame(
+            { x, y, width: w, height: h },
+            { width: windowWidth, height: windowHeight },
+            estimatedHeight
+          );
+          setAnchorFrame(frame);
+        } else {
+          setAnchorFrame(null);
+        }
+        setModalVisible(true);
+      });
+    } else {
+      setAnchorFrame(null);
+      setModalVisible(true);
+    }
+  }, [
+    disabled,
+    options,
+    selectedOption,
+    isDesktopWeb,
+    baseListMaxHeight,
+    estimatedChromeHeight,
+    windowWidth,
+    windowHeight,
+  ]);
+
+  // Keyboard navigation & outside resize dismissal on web
+  useEffect(() => {
+    if (!modalVisible || Platform.OS !== 'web' || typeof window === 'undefined') {
+      return;
+    }
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        handleClose();
+        return;
+      }
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        setHighlightedIndex((prev) => {
+          if (filteredOptions.length === 0) return -1;
+          const next = prev < filteredOptions.length - 1 ? prev + 1 : 0;
+          listRef.current?.scrollToIndex({ index: next, animated: false, viewPosition: 0.5 });
+          return next;
+        });
+        return;
+      }
+      if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        setHighlightedIndex((prev) => {
+          if (filteredOptions.length === 0) return -1;
+          const next = prev > 0 ? prev - 1 : filteredOptions.length - 1;
+          listRef.current?.scrollToIndex({ index: next, animated: false, viewPosition: 0.5 });
+          return next;
+        });
+        return;
+      }
+      if (event.key === 'Enter' && highlightedIndex >= 0 && highlightedIndex < filteredOptions.length) {
+        const chosen = filteredOptions[highlightedIndex];
+        if (chosen !== undefined) {
+          event.preventDefault();
+          handleSelect(chosen.value);
+        }
+      }
+    };
+
+    const handleResize = () => {
+      handleClose();
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('resize', handleResize);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('resize', handleResize);
+    };
+  }, [modalVisible, filteredOptions, highlightedIndex, handleClose, handleSelect]);
+
+  // Keep highlighted index valid when search query filters the list
+  useEffect(() => {
+    if (!modalVisible) {
+      return;
+    }
+    if (searchQuery.trim().length > 0) {
+      setHighlightedIndex(filteredOptions.length > 0 ? 0 : -1);
+    }
+  }, [modalVisible, searchQuery, filteredOptions.length]);
 
   const getRowStyles = (): ViewStyle[] => {
     const list: ViewStyle[] = [styles.inputRow];
+    if (modalVisible) {
+      list.push(styles.rowFocused);
+    }
     if (error !== undefined && error.length > 0) {
       list.push(styles.rowError);
+    }
+    if (disabled) {
+      list.push(styles.rowDisabled);
     }
     return list;
   };
 
-  // Render clean HTML dropdown on web with single custom chevron icon (appearance: none prevents duplicate native arrows)
-  if (Platform.OS === 'web') {
-    return (
-      <View style={[styles.container, style]}>
-        {label !== undefined && label.length > 0 ? (
-          <Text style={styles.label}>
-            {label}
-            {required && <Text style={{ color: '#EF4444', fontWeight: '800' }}> *</Text>}
-          </Text>
-        ) : null}
+  const useAnchoredDesktop = isDesktopWeb && anchorFrame !== null;
+  const effectiveListMaxHeight = useAnchoredDesktop && anchorFrame !== null
+    ? Math.max(
+        SELECT_OPTION_ROW_HEIGHT * 2,
+        Math.min(baseListMaxHeight, anchorFrame.maxHeight - estimatedChromeHeight)
+      )
+    : baseListMaxHeight;
 
-        <View style={styles.selectWrapper}>
-          {iconName !== undefined && iconName !== null ? (
-            <View style={styles.iconWeb}>
-              <Lucide name={iconName} size={16} color="#64748B" />
-            </View>
-          ) : null}
-          <select
-            disabled={disabled}
-            value={selectedOption ? selectedOption.value : (value || '')}
-            onChange={(e) => onValueChange(e.target.value)}
-            style={{
-              width: '100%',
-              height: 44,
-              paddingLeft: iconName ? 40 : 14,
-              paddingRight: 36,
-              borderRadius: 10,
-              borderWidth: error ? 1.5 : 1,
-              borderStyle: 'solid',
-              borderColor: error ? '#EF4444' : '#CBD5E1',
-              backgroundColor: disabled ? '#F8FAFC' : '#FFFFFF',
-              fontSize: 14,
-              color: disabled ? '#475569' : (value ? '#0F172A' : '#94A3B8'),
-              outlineStyle: 'none',
-              cursor: disabled ? 'not-allowed' : 'pointer',
-              // Suppress the browser's native dropdown arrow so only our custom chevron shows
-              appearance: 'none',
-              WebkitAppearance: 'none',
-            }}
-          >
-            <option value="" disabled style={{ color: '#94A3B8', backgroundColor: '#FFFFFF' }}>
-              {options.length === 0 ? emptyText : placeholder}
-            </option>
-            {options.map((opt, idx) => (
-              <option
-                key={`${opt.value}-${idx}`}
-                value={opt.value}
-                style={{
-                  color: '#0F172A',
-                  backgroundColor: '#FFFFFF',
-                  fontSize: '14px',
-                  padding: '8px 12px',
-                }}
-              >
-                {opt.label}
-              </option>
-            ))}
-          </select>
-          <View style={styles.chevronWeb}>
-            <Lucide name="chevron-down" size={16} color="#64748B" />
-          </View>
+  const displayLabel =
+    selectedOption !== undefined
+      ? selectedOption.label
+      : options.length === 0
+      ? emptyText
+      : placeholder;
+
+  const renderOptionsBody = () => (
+    <>
+      {showSearch && (
+        <View style={styles.searchContainer}>
+          <Lucide name="search" size={14} color="#64748B" />
+          <TextInput
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+            placeholder={searchPlaceholder}
+            placeholderTextColor="#94A3B8"
+            style={styles.searchInput}
+            autoCapitalize="none"
+            autoCorrect={false}
+          />
+          {searchQuery.length > 0 && (
+            <TouchableOpacity
+              onPress={() => setSearchQuery('')}
+              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+              accessibilityLabel="Clear search"
+            >
+              <Lucide name="x" size={14} color="#64748B" />
+            </TouchableOpacity>
+          )}
         </View>
+      )}
 
-        {error !== undefined && error.length > 0 ? (
-          <Text style={styles.errorText}>{error}</Text>
-        ) : null}
-      </View>
-    );
-  }
+      <FlatList
+        ref={listRef}
+        data={filteredOptions}
+        keyExtractor={(item, index) => `${item.value}-${index}`}
+        showsVerticalScrollIndicator={true}
+        persistentScrollbar={true}
+        nestedScrollEnabled={true}
+        keyboardShouldPersistTaps="handled"
+        getItemLayout={(_data, index) => ({
+          length: SELECT_OPTION_ROW_HEIGHT,
+          offset: SELECT_OPTION_ROW_HEIGHT * index,
+          index,
+        })}
+        onScrollToIndexFailed={() => {
+          // Ignore transient layout measurement mismatches while filtering
+        }}
+        ListEmptyComponent={
+          <View style={styles.emptyBox}>
+            <Lucide name="inbox" size={22} color="#94A3B8" style={{ marginBottom: 6 }} />
+            <Text style={styles.emptyText}>
+              {searchQuery.trim().length > 0 ? 'No matching options.' : emptyText}
+            </Text>
+          </View>
+        }
+        renderItem={({ item, index }) => {
+          const isSelected =
+            selectedOption !== undefined
+              ? item.value === selectedOption.value && item.label === selectedOption.label
+              : item.value === value;
+          const isHighlighted = index === highlightedIndex;
+          return (
+            <TouchableOpacity
+              activeOpacity={0.65}
+              style={[
+                styles.optionItem,
+                isHighlighted && !isSelected && styles.optionItemHighlighted,
+                isSelected && styles.optionItemSelected,
+              ]}
+              onPress={() => handleSelect(item.value)}
+            >
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.optionText,
+                  isSelected && styles.optionTextSelected,
+                ]}
+              >
+                {item.label}
+              </Text>
+              {isSelected && <Lucide name="check" size={16} color="#0F2C59" />}
+            </TouchableOpacity>
+          );
+        }}
+        style={[styles.list, { maxHeight: effectiveListMaxHeight }]}
+        contentContainerStyle={styles.listContent}
+      />
+
+      {hasMoreToScroll && (
+        <View style={styles.scrollFooter}>
+          <Lucide name="chevron-down" size={12} color="#64748B" />
+          <Text style={styles.scrollFooterText}>
+            Scroll for more ({filteredOptions.length})
+          </Text>
+        </View>
+      )}
+    </>
+  );
 
   return (
     <View style={[styles.container, style]}>
       {label !== undefined && label.length > 0 ? (
         <Text style={styles.label}>
           {label}
-          {required && <Text style={{ color: '#EF4444', fontWeight: '800' }}> *</Text>}
+          {required ? <Text style={styles.requiredMark}> *</Text> : null}
         </Text>
       ) : null}
 
-      <TouchableOpacity
-        activeOpacity={0.8}
-        disabled={disabled}
-        onPress={() => setModalVisible(true)}
-        style={[...getRowStyles(), disabled && { backgroundColor: '#F8FAFC', opacity: 0.8 }]}
-      >
-        {iconName !== undefined && iconName !== null ? (
-          <Lucide name={iconName} size={16} color="#64748B" style={styles.icon} />
-        ) : null}
-        <Text
-          style={[
-            styles.valueText,
-            selectedOption === undefined ? styles.placeholderText : styles.selectedText,
-          ]}
+      <View ref={triggerRef} collapsable={false}>
+        <TouchableOpacity
+          activeOpacity={0.8}
+          disabled={disabled}
+          onPress={openDropdown}
+          accessibilityRole="button"
+          accessibilityLabel={label || placeholder}
+          style={getRowStyles()}
         >
-          {selectedOption !== undefined
-            ? selectedOption.label
-            : options.length === 0
-            ? emptyText
-            : placeholder}
-        </Text>
-        <Lucide name="chevron-down" size={16} color="#64748B" />
-      </TouchableOpacity>
+          {iconName !== undefined ? (
+            <Lucide name={iconName} size={16} color="#64748B" style={styles.icon} />
+          ) : null}
+          <Text
+            numberOfLines={1}
+            style={[
+              styles.valueText,
+              selectedOption === undefined ? styles.placeholderText : styles.selectedText,
+              disabled && styles.disabledText,
+            ]}
+          >
+            {displayLabel}
+          </Text>
+          <Lucide
+            name={modalVisible ? 'chevron-up' : 'chevron-down'}
+            size={16}
+            color="#64748B"
+          />
+        </TouchableOpacity>
+      </View>
 
       {error !== undefined && error.length > 0 ? (
         <Text style={styles.errorText}>{error}</Text>
@@ -177,68 +400,49 @@ export function Select({
         visible={modalVisible}
         transparent={true}
         animationType="fade"
-        onRequestClose={() => setModalVisible(false)}
+        onRequestClose={handleClose}
       >
-        <TouchableWithoutFeedback onPress={() => setModalVisible(false)}>
-          <View style={styles.modalOverlay}>
-            <TouchableWithoutFeedback>
-              <View style={[styles.modalCard, SHADOWS.modal]}>
-                <View style={styles.modalHeader}>
-                  <Text style={styles.modalTitle}>{label || 'Select Option'}</Text>
-                  <TouchableOpacity
-                    onPress={() => setModalVisible(false)}
-                    style={styles.closeBtn}
-                  >
-                    <Lucide name="x" size={20} color="#64748B" />
-                  </TouchableOpacity>
-                </View>
-
-                {/* Mobile FlatList capped at max 10 visible options (~400px height) */}
-                <FlatList
-                  data={options}
-                  keyExtractor={(item, index) => `${item.value}-${index}`}
-                  showsVerticalScrollIndicator={true}
-                  ListEmptyComponent={
-                    <View style={{ padding: 28, alignItems: 'center', justifyContent: 'center' }}>
-                      <Lucide name="inbox" size={26} color="#94A3B8" style={{ marginBottom: 6 }} />
-                      <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 13, color: '#64748B', fontStyle: 'italic' }}>
-                        {emptyText}
-                      </Text>
-                    </View>
-                  }
-                  renderItem={({ item }) => {
-                    const isSelected = item.value === value;
-                    return (
-                      <TouchableOpacity
-                        activeOpacity={0.6}
-                        style={[
-                          styles.optionItem,
-                          isSelected && styles.optionItemSelected,
-                        ]}
-                        onPress={() => handleSelect(item.value)}
-                      >
-                        <Text
-                          style={[
-                            styles.optionText,
-                            isSelected && styles.optionTextSelected,
-                          ]}
-                        >
-                          {item.label}
-                        </Text>
-                        {isSelected && (
-                          <Lucide name="check" size={16} color="#0F2C59" />
-                        )}
-                      </TouchableOpacity>
-                    );
-                  }}
-                  style={styles.list}
-                  contentContainerStyle={styles.listContent}
-                  nestedScrollEnabled={true}
-                />
-              </View>
-            </TouchableWithoutFeedback>
+        {useAnchoredDesktop && anchorFrame !== null ? (
+          <View style={styles.anchoredOverlay}>
+            <Pressable
+              style={StyleSheet.absoluteFill}
+              onPress={handleClose}
+              accessibilityLabel="Close dropdown"
+            />
+            <View
+              style={[
+                styles.anchoredPopover,
+                SHADOWS.modal,
+                {
+                  top: anchorFrame.top,
+                  left: anchorFrame.left,
+                  width: anchorFrame.width,
+                },
+              ]}
+            >
+              {renderOptionsBody()}
+            </View>
           </View>
-        </TouchableWithoutFeedback>
+        ) : (
+          <View style={styles.modalOverlay}>
+            <Pressable
+              style={StyleSheet.absoluteFill}
+              onPress={handleClose}
+              accessibilityLabel="Close dropdown"
+            />
+            <View style={[styles.modalCard, SHADOWS.modal]}>
+              <View style={styles.modalHeader}>
+                <Text style={styles.modalTitle} numberOfLines={1}>
+                  {label || 'Select Option'}
+                </Text>
+                <TouchableOpacity onPress={handleClose} style={styles.closeBtn}>
+                  <Lucide name="x" size={18} color="#64748B" />
+                </TouchableOpacity>
+              </View>
+              {renderOptionsBody()}
+            </View>
+          </View>
+        )}
       </Modal>
     </View>
   );
@@ -256,6 +460,10 @@ const styles = StyleSheet.create({
     color: '#334155',
     marginBottom: 6,
   },
+  requiredMark: {
+    color: '#EF4444',
+    fontWeight: '800',
+  },
   inputRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -266,13 +474,22 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: 10,
     paddingHorizontal: 14,
+    gap: 8,
+  },
+  rowFocused: {
+    borderColor: '#1D4ED8',
+    borderWidth: 1.5,
   },
   rowError: {
     borderColor: '#EF4444',
     borderWidth: 1.5,
   },
+  rowDisabled: {
+    backgroundColor: '#F8FAFC',
+    opacity: 0.8,
+  },
   icon: {
-    marginRight: 10,
+    marginRight: 2,
   },
   valueText: {
     flex: 1,
@@ -285,11 +502,30 @@ const styles = StyleSheet.create({
   selectedText: {
     color: '#0F172A',
   },
+  disabledText: {
+    color: '#475569',
+  },
   errorText: {
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontSize: 12,
     color: '#EF4444',
     marginTop: 4,
+  },
+  anchoredOverlay: {
+    flex: 1,
+  },
+  anchoredPopover: {
+    position: 'absolute',
+    backgroundColor: '#FFFFFF',
+    borderColor: '#CBD5E1',
+    borderWidth: 1,
+    borderRadius: 12,
+    overflow: 'hidden',
+    ...Platform.select({
+      web: {
+        boxShadow: '0 12px 28px -6px rgba(15, 23, 42, 0.16), 0 4px 10px -2px rgba(15, 23, 42, 0.08)',
+      },
+    }),
   },
   modalOverlay: {
     flex: 1,
@@ -305,29 +541,50 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     width: '100%',
     maxWidth: 440,
-    maxHeight: 400,
     overflow: 'hidden',
   },
   modalHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    padding: 16,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
     borderBottomWidth: 1,
     borderBottomColor: '#E2E8F0',
+    backgroundColor: '#F8FAFC',
+    gap: 8,
   },
   modalTitle: {
+    flex: 1,
     fontFamily: TYPOGRAPHY.fonts.primary,
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: '700',
     color: '#0F2C59',
   },
   closeBtn: {
     padding: 4,
   },
+  searchContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    height: SEARCH_BAR_HEIGHT,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+    backgroundColor: '#F8FAFC',
+  },
+  searchInput: {
+    flex: 1,
+    height: 34,
+    fontFamily: TYPOGRAPHY.fonts.primary,
+    fontSize: 13.5,
+    color: '#0F172A',
+    paddingVertical: 4,
+    outlineWidth: 0,
+  },
   list: {
     width: '100%',
-    maxHeight: 340,
   },
   listContent: {
     paddingVertical: 4,
@@ -336,15 +593,18 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 12,
-    paddingHorizontal: 16,
+    height: SELECT_OPTION_ROW_HEIGHT,
+    paddingHorizontal: 14,
+  },
+  optionItemHighlighted: {
+    backgroundColor: '#F1F5F9',
   },
   optionItemSelected: {
     backgroundColor: '#EFF6FF',
   },
   optionText: {
     fontFamily: TYPOGRAPHY.fonts.primary,
-    fontSize: 14,
+    fontSize: 13.5,
     color: '#1E293B',
     flex: 1,
     marginRight: 8,
@@ -353,30 +613,32 @@ const styles = StyleSheet.create({
     color: '#0F2C59',
     fontWeight: '700',
   },
-  selectWrapper: {
-    position: 'relative',
-    width: '100%',
+  emptyBox: {
+    paddingVertical: 24,
+    paddingHorizontal: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  iconWeb: {
-    position: 'absolute',
-    left: 14,
-    top: 14,
-    zIndex: 1,
-    ...Platform.select({
-      web: {
-        pointerEvents: 'none',
-      },
-    }),
+  emptyText: {
+    fontFamily: TYPOGRAPHY.fonts.primary,
+    fontSize: 13,
+    color: '#64748B',
+    fontStyle: 'italic',
   },
-  chevronWeb: {
-    position: 'absolute',
-    right: 14,
-    top: 14,
-    zIndex: 1,
-    ...Platform.select({
-      web: {
-        pointerEvents: 'none',
-      },
-    }),
+  scrollFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    height: SCROLL_FOOTER_HEIGHT,
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
+    backgroundColor: '#F8FAFC',
+  },
+  scrollFooterText: {
+    fontFamily: TYPOGRAPHY.fonts.primary,
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#64748B',
   },
 });

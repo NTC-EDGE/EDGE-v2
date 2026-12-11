@@ -87,6 +87,7 @@ public class VerifyPaymentCommandHandler : IRequestHandler<VerifyPaymentCommand,
 
             var nextAppStatus = allAppOpsPaid ? ApplicationStatus.ForIssuance : ApplicationStatus.PendingPayment;
             op.Application.Status = nextAppStatus;
+            op.Application.LastModifiedAt = DateTime.UtcNow;
 
             await _repository.AddApplicationHistoryAsync(new ApplicationHistory
             {

@@ -8,6 +8,7 @@ import {
   ScrollView,
   Switch,
   ActivityIndicator,
+  useWindowDimensions,
 } from "react-native";
 import {
   TYPOGRAPHY,
@@ -32,12 +33,15 @@ import {
   calculatePasswordStrength,
   validatePasswordChange,
 } from "../utils/settingsUtils";
+import { HelpAndSupportTab } from "../components/HelpAndSupportTab";
 
 const VALID_SETTINGS_TABS: readonly TabType[] = ["profile", "security", "appearance", "support"];
 
 export function SettingsScreen(): React.ReactElement {
   const { colors, isDark, setMode } = useTheme();
-  const { clerkUser } = useAuthContext();
+  const { width } = useWindowDimensions();
+  const isMobile = width < 768;
+  const { clerkUser, user } = useAuthContext();
   const { currentRole } = useRole();
   const navigation = useAppNavigation();
 
@@ -219,7 +223,7 @@ export function SettingsScreen(): React.ReactElement {
   return (
     <ScrollView
       style={[styles.webShell, { backgroundColor: colors.bg }]}
-      contentContainerStyle={styles.scrollContainer}
+      contentContainerStyle={[styles.scrollContainer, isMobile && styles.scrollContainerMobile]}
       showsVerticalScrollIndicator={false}
     >
       <View style={styles.container}>
@@ -237,54 +241,101 @@ export function SettingsScreen(): React.ReactElement {
             <Text style={[styles.backBtnText, { color: colors.text }]}>Dashboard</Text>
           </TouchableOpacity>
 
-          <Text style={[styles.screenTitle, { color: colors.text }]}>Account & User Settings</Text>
+          <Text style={[styles.screenTitle, isMobile && styles.screenTitleMobile, { color: colors.text }]}>Account & User Settings</Text>
         </View>
 
-        <View style={styles.layoutRow}>
+        <View style={[styles.layoutRow, isMobile && styles.layoutRowMobile]}>
           {/* Sidebar Tabs Navigation */}
-          <View style={styles.sidebar}>
-            {tabs.map((t) => {
-              const isActive = activeTab === t.id;
-              return (
-                <TouchableOpacity
-                  key={t.id}
-                  onPress={() => setActiveTab(t.id)}
-                  style={[
-                    styles.sideTabBtn,
-                    {
-                      backgroundColor: isActive
-                        ? isDark
-                          ? colors.neutral[800]
-                          : colors.cardBg
-                        : "transparent",
-                      borderColor: isActive ? colors.border : "transparent",
-                    },
-                  ]}
-                  activeOpacity={0.7}
-                >
-                  <Lucide
-                    name={t.icon}
-                    size={18}
-                    color={isActive ? (isDark ? colors.brand.primary : colors.brand.secondary) : colors.textMuted}
-                  />
-                  <Text
+          {isMobile ? (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={styles.mobileTabBarScroll}
+              contentContainerStyle={styles.mobileTabBar}
+            >
+              {tabs.map((t) => {
+                const isActive = activeTab === t.id;
+                return (
+                  <TouchableOpacity
+                    key={t.id}
+                    onPress={() => setActiveTab(t.id)}
                     style={[
-                      styles.sideTabBtnText,
-                      { color: isActive ? colors.text : colors.textMuted },
-                      isActive && styles.sideTabBtnTextActive,
+                      styles.sideTabBtn,
+                      styles.mobileTabBtn,
+                      {
+                        backgroundColor: isActive
+                          ? isDark
+                            ? colors.neutral[800]
+                            : colors.cardBg
+                          : "transparent",
+                        borderColor: isActive ? colors.border : "transparent",
+                      },
                     ]}
+                    activeOpacity={0.7}
                   >
-                    {t.label}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
+                    <Lucide
+                      name={t.icon}
+                      size={16}
+                      color={isActive ? (isDark ? colors.brand.primary : colors.brand.secondary) : colors.textMuted}
+                    />
+                    <Text
+                      style={[
+                        styles.sideTabBtnText,
+                        { color: isActive ? colors.text : colors.textMuted },
+                        isActive && styles.sideTabBtnTextActive,
+                      ]}
+                    >
+                      {t.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          ) : (
+            <View style={styles.sidebar}>
+              {tabs.map((t) => {
+                const isActive = activeTab === t.id;
+                return (
+                  <TouchableOpacity
+                    key={t.id}
+                    onPress={() => setActiveTab(t.id)}
+                    style={[
+                      styles.sideTabBtn,
+                      {
+                        backgroundColor: isActive
+                          ? isDark
+                            ? colors.neutral[800]
+                            : colors.cardBg
+                          : "transparent",
+                        borderColor: isActive ? colors.border : "transparent",
+                      },
+                    ]}
+                    activeOpacity={0.7}
+                  >
+                    <Lucide
+                      name={t.icon}
+                      size={18}
+                      color={isActive ? (isDark ? colors.brand.primary : colors.brand.secondary) : colors.textMuted}
+                    />
+                    <Text
+                      style={[
+                        styles.sideTabBtnText,
+                        { color: isActive ? colors.text : colors.textMuted },
+                        isActive && styles.sideTabBtnTextActive,
+                      ]}
+                    >
+                      {t.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          )}
 
           {/* Main Content Card */}
           <View style={styles.mainContent}>
             {activeTab === "profile" && (
-              <AnimatedCard delay={0} padding={28} style={styles.card}>
+              <AnimatedCard delay={0} padding={isMobile ? 16 : 28} style={styles.card}>
                 <View style={styles.cardHeader}>
                   <Text style={[styles.cardTitle, { color: colors.text }]}>User Profile Settings</Text>
                   <Text style={[styles.cardSubtitle, { color: colors.textMuted }]}>
@@ -306,8 +357,8 @@ export function SettingsScreen(): React.ReactElement {
                   </View>
                 )}
 
-                <View style={styles.gridRow}>
-                  <View style={styles.formGroupHalf}>
+                <View style={[styles.gridRow, isMobile && styles.gridRowStacked]}>
+                  <View style={isMobile ? styles.formGroup : styles.formGroupHalf}>
                     <Text style={[styles.label, { color: colors.text }]}>First Name *</Text>
                     <TextInput
                       style={[styles.input, { backgroundColor: isDark ? colors.neutral[900] : colors.neutral[50], borderColor: colors.border, color: colors.text }]}
@@ -318,7 +369,7 @@ export function SettingsScreen(): React.ReactElement {
                     />
                   </View>
 
-                  <View style={styles.formGroupHalf}>
+                  <View style={isMobile ? styles.formGroup : styles.formGroupHalf}>
                     <Text style={[styles.label, { color: colors.text }]}>Middle Name</Text>
                     <TextInput
                       style={[styles.input, { backgroundColor: isDark ? colors.neutral[900] : colors.neutral[50], borderColor: colors.border, color: colors.text }]}
@@ -330,8 +381,8 @@ export function SettingsScreen(): React.ReactElement {
                   </View>
                 </View>
 
-                <View style={styles.gridRow}>
-                  <View style={styles.formGroupHalf}>
+                <View style={[styles.gridRow, isMobile && styles.gridRowStacked]}>
+                  <View style={isMobile ? styles.formGroup : styles.formGroupHalf}>
                     <Text style={[styles.label, { color: colors.text }]}>Last Name *</Text>
                     <TextInput
                       style={[styles.input, { backgroundColor: isDark ? colors.neutral[900] : colors.neutral[50], borderColor: colors.border, color: colors.text }]}
@@ -342,7 +393,7 @@ export function SettingsScreen(): React.ReactElement {
                     />
                   </View>
 
-                  <View style={styles.formGroupHalf}>
+                  <View style={isMobile ? styles.formGroup : styles.formGroupHalf}>
                     <Text style={[styles.label, { color: colors.text }]}>Suffix / Extension</Text>
                     <TextInput
                       style={[styles.input, { backgroundColor: isDark ? colors.neutral[900] : colors.neutral[50], borderColor: colors.border, color: colors.text }]}
@@ -354,8 +405,8 @@ export function SettingsScreen(): React.ReactElement {
                   </View>
                 </View>
 
-                <View style={styles.gridRow}>
-                  <View style={styles.formGroupHalf}>
+                <View style={[styles.gridRow, isMobile && styles.gridRowStacked]}>
+                  <View style={isMobile ? styles.formGroup : styles.formGroupHalf}>
                     <Text style={[styles.label, { color: colors.text }]}>Contact / Mobile Number</Text>
                     <TextInput
                       style={[styles.input, { backgroundColor: isDark ? colors.neutral[900] : colors.neutral[50], borderColor: colors.border, color: colors.text }]}
@@ -367,7 +418,7 @@ export function SettingsScreen(): React.ReactElement {
                     />
                   </View>
 
-                  <View style={styles.formGroupHalf}>
+                  <View style={isMobile ? styles.formGroup : styles.formGroupHalf}>
                     <Text style={[styles.label, { color: colors.text }]}>Username</Text>
                     <TextInput
                       style={[styles.input, { backgroundColor: isDark ? colors.neutral[900] : colors.neutral[50], borderColor: colors.border, color: colors.text }]}
@@ -381,8 +432,8 @@ export function SettingsScreen(): React.ReactElement {
                 </View>
 
                 <View style={styles.formGroup}>
-                  <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
-                    <Text style={[styles.label, { color: colors.text, marginBottom: 0 }]}>Official Email Address (Confidential / Provisioned)</Text>
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 6, marginBottom: 6 }}>
+                    <Text style={[styles.label, { color: colors.text, marginBottom: 0, flexShrink: 1 }]}>Official Email Address (Confidential / Provisioned)</Text>
                     <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
                       <Lucide name="lock" size={12} color={colors.textMuted} />
                       <Text style={{ fontSize: 11, color: colors.textMuted }}>Read-only</Text>
@@ -441,7 +492,7 @@ export function SettingsScreen(): React.ReactElement {
             )}
 
             {activeTab === "security" && (
-              <AnimatedCard delay={0} padding={28} style={styles.card}>
+              <AnimatedCard delay={0} padding={isMobile ? 16 : 28} style={styles.card}>
                 <View style={styles.cardHeader}>
                   <Text style={[styles.cardTitle, { color: colors.text }]}>Security & Credentials</Text>
                   <Text style={[styles.cardSubtitle, { color: colors.textMuted }]}>
@@ -473,8 +524,8 @@ export function SettingsScreen(): React.ReactElement {
                   />
                 </View>
 
-                <View style={styles.gridRow}>
-                  <View style={styles.formGroupHalf}>
+                <View style={[styles.gridRow, isMobile && styles.gridRowStacked]}>
+                  <View style={isMobile ? styles.formGroup : styles.formGroupHalf}>
                     <Text style={[styles.label, { color: colors.text }]}>New Password</Text>
                     <TextInput
                       style={[styles.input, { backgroundColor: isDark ? colors.neutral[900] : colors.neutral[50], borderColor: colors.border, color: colors.text }]}
@@ -487,7 +538,7 @@ export function SettingsScreen(): React.ReactElement {
                     </Text>
                   </View>
 
-                  <View style={styles.formGroupHalf}>
+                  <View style={isMobile ? styles.formGroup : styles.formGroupHalf}>
                     <Text style={[styles.label, { color: colors.text }]}>Confirm New Password</Text>
                     <TextInput
                       style={[styles.input, { backgroundColor: isDark ? colors.neutral[900] : colors.neutral[50], borderColor: colors.border, color: colors.text }]}
@@ -513,7 +564,7 @@ export function SettingsScreen(): React.ReactElement {
             )}
 
             {activeTab === "appearance" && (
-              <AnimatedCard delay={0} padding={28} style={styles.card}>
+              <AnimatedCard delay={0} padding={isMobile ? 16 : 28} style={styles.card}>
                 <View style={styles.cardHeader}>
                   <Text style={[styles.cardTitle, { color: colors.text }]}>Appearance & Workspace Theme</Text>
                   <Text style={[styles.cardSubtitle, { color: colors.textMuted }]}>
@@ -522,7 +573,7 @@ export function SettingsScreen(): React.ReactElement {
                 </View>
 
                 <View style={[styles.switchRow, { borderColor: colors.border }]}>
-                  <View>
+                  <View style={styles.switchTextWrap}>
                     <Text style={[styles.switchTitle, { color: colors.text }]}>Dark Mode</Text>
                     <Text style={[styles.switchDesc, { color: colors.textMuted }]}>
                       Applies Slate 900 canvas, Slate 800 cards, and Slate 50 text.
@@ -532,7 +583,7 @@ export function SettingsScreen(): React.ReactElement {
                 </View>
 
                 <View style={[styles.switchRow, { borderColor: colors.border }]}>
-                  <View>
+                  <View style={styles.switchTextWrap}>
                     <Text style={[styles.switchTitle, { color: colors.text }]}>Reduce Motion</Text>
                     <Text style={[styles.switchDesc, { color: colors.textMuted }]}>
                       Disable card entrance and transition animations.
@@ -548,32 +599,13 @@ export function SettingsScreen(): React.ReactElement {
             )}
 
             {activeTab === "support" && (
-              <AnimatedCard delay={0} padding={28} style={styles.card}>
-                <View style={styles.cardHeader}>
-                  <Text style={[styles.cardTitle, { color: colors.text }]}>Help & System Support</Text>
-                  <Text style={[styles.cardSubtitle, { color: colors.textMuted }]}>
-                    NTC EDGE operational guide and technical support desk.
-                  </Text>
-                </View>
-
-                <View style={styles.supportList}>
-                  <TouchableOpacity style={[styles.supportItem, { backgroundColor: isDark ? colors.neutral[800] : colors.neutral[50], borderColor: colors.border }]}>
-                    <Lucide name="book-open" size={20} color={isDark ? colors.brand.primary : colors.brand.secondary} />
-                    <View style={styles.supportText}>
-                      <Text style={[styles.supportTitle, { color: colors.text }]}>NTC Edge Staff Manual</Text>
-                      <Text style={[styles.supportDesc, { color: colors.textMuted }]}>Comprehensive guidelines on queue evaluation workflows.</Text>
-                    </View>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity style={[styles.supportItem, { backgroundColor: isDark ? colors.neutral[800] : colors.neutral[50], borderColor: colors.border }]}>
-                    <Lucide name="mail" size={20} color={colors.semantic.success} />
-                    <View style={styles.supportText}>
-                      <Text style={[styles.supportTitle, { color: colors.text }]}>Submit Support Ticket</Text>
-                      <Text style={[styles.supportDesc, { color: colors.textMuted }]}>Reach out to the NTC Central IT team.</Text>
-                    </View>
-                  </TouchableOpacity>
-                </View>
-              </AnimatedCard>
+              <HelpAndSupportTab
+                reporterName={[firstName, lastName].filter((s) => s.trim().length > 0).join(" ") || username || email}
+                reporterEmail={email}
+                reporterRole={currentRole}
+                tenantId={user?.tenantId}
+                cardPadding={isMobile ? 16 : 28}
+              />
             )}
           </View>
         </View>
@@ -591,14 +623,19 @@ const styles = StyleSheet.create({
     padding: 32,
     paddingBottom: 60,
   },
+  scrollContainerMobile: {
+    padding: 16,
+    paddingBottom: 48,
+  },
   container: {
     width: "100%",
   },
   headerRow: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
-    gap: 16,
-    marginBottom: 24,
+    gap: 12,
+    marginBottom: 20,
   },
   backBtn: {
     flexDirection: "row",
@@ -618,14 +655,37 @@ const styles = StyleSheet.create({
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontSize: 26,
     fontWeight: TYPOGRAPHY.weights.bold,
+    flexShrink: 1,
+  },
+  screenTitleMobile: {
+    fontSize: 20,
   },
   layoutRow: {
     flexDirection: "row",
     gap: 28,
   },
+  layoutRowMobile: {
+    flexDirection: "column",
+    gap: 16,
+  },
   sidebar: {
     width: 240,
     gap: 6,
+  },
+  mobileTabBarScroll: {
+    flexGrow: 0,
+    width: "100%",
+  },
+  mobileTabBar: {
+    flexDirection: "row",
+    gap: 8,
+    paddingBottom: 4,
+  },
+  mobileTabBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    gap: 8,
+    flexShrink: 0,
   },
   sideTabBtn: {
     flexDirection: "row",
@@ -682,6 +742,10 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     gap: 16,
   },
+  gridRowStacked: {
+    flexDirection: "column",
+    gap: 0,
+  },
   formGroupHalf: {
     flex: 1,
     marginBottom: 16,
@@ -734,8 +798,10 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     borderWidth: 1,
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "space-between",
+    gap: 8,
   },
   readOnlyRoleText: {
     fontFamily: TYPOGRAPHY.fonts.primary,
@@ -767,10 +833,16 @@ const styles = StyleSheet.create({
   },
   switchRow: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "space-between",
+    gap: 12,
     paddingVertical: 18,
     borderBottomWidth: 1,
+  },
+  switchTextWrap: {
+    flex: 1,
+    minWidth: 180,
   },
   switchTitle: {
     fontFamily: TYPOGRAPHY.fonts.primary,

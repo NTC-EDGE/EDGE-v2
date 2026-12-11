@@ -44,7 +44,7 @@ export function TenantMembersFilterBar({
         <select
           value={selectedTenantFilter}
           onChange={(e) => onTenantFilterChange(e.target.value)}
-          className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:ring-2 focus:ring-sky-500 cursor-pointer max-w-xs truncate"
+          className="w-full sm:w-auto max-w-full sm:max-w-xs min-w-0 bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:ring-2 focus:ring-sky-500 cursor-pointer truncate"
         >
           <option value="ALL">All Tenants ({tenants.length})</option>
           {tenants.map((ten) => (
@@ -54,14 +54,14 @@ export function TenantMembersFilterBar({
           ))}
         </select>
 
-        <div className="flex items-center gap-2 text-xs text-slate-400 shrink-0 ml-2">
+        <div className="flex items-center gap-2 text-xs text-slate-400 shrink-0 sm:ml-2">
           <Building className="w-3.5 h-3.5 text-emerald-400" />
           <span>Field Office:</span>
         </div>
         <select
           value={selectedFieldOfficeFilter}
           onChange={(e) => onFieldOfficeFilterChange(e.target.value)}
-          className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:ring-2 focus:ring-sky-500 cursor-pointer max-w-xs truncate"
+          className="w-full sm:w-auto max-w-full sm:max-w-xs min-w-0 bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:ring-2 focus:ring-sky-500 cursor-pointer truncate"
         >
           <option value="ALL">All Field Offices ({fieldOffices.length})</option>
           {fieldOffices.map((fo) => (

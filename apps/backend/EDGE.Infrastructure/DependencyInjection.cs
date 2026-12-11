@@ -99,13 +99,16 @@ public static class DependencyInjection
         services.AddScoped<IStoredFileRepository, StoredFileRepository>();
         services.AddScoped<IRequirementRepository, RequirementRepository>();
         services.AddScoped<IFeeRepository, FeeRepository>();
+        services.AddScoped<IUacsAccountRepository, UacsAccountRepository>();
         services.AddScoped<IServiceFeeRepository, ServiceFeeRepository>();
         services.AddScoped<IServiceVariantRequirementRepository, ServiceVariantRequirementRepository>();
         services.AddScoped<IServiceVariantElementRepository, ServiceVariantElementRepository>();
         services.AddScoped<IFeedbackRepository, FeedbackRepository>();
+        services.AddScoped<ISupportTicketRepository, SupportTicketRepository>();
         services.AddScoped<ISystemAnnouncementRepository, SystemAnnouncementRepository>();
         services.AddScoped<IAuditLogRepository, AuditLogRepository>();
         services.AddScoped<ISystemConfigRepository, SystemConfigRepository>();
+        services.AddScoped<IDocumentVerificationRepository, DocumentVerificationRepository>();
         services.AddScoped<INotificationTemplateRepository, NotificationTemplateRepository>();
         services.AddScoped<ISystemErrorLogRepository, SystemErrorLogRepository>();
         services.AddScoped<IOrBookletRepository, OrBookletRepository>();
@@ -132,12 +135,16 @@ public static class DependencyInjection
 
         services.AddScoped<IUserActivityService, UserActivityService>();
         services.AddScoped<IRegionalConfigurationService, RegionalConfigurationService>();
+        services.AddScoped<ITenantDataVisibilityService, TenantDataVisibilityService>();
         services.AddScoped<INumberingSeriesService, NumberingSeriesService>();
         services.AddScoped<IEmailService, SmtpEmailService>();
         services.AddScoped<ApplicationEmailNotificationService>();
         services.AddScoped<IApplicationEmailNotificationService, QueuedApplicationEmailNotificationService>();
 
         // Register Printing & PDF Rendering Services
+        services.AddMemoryCache();
+        services.AddSingleton<IReportLogoProvider, ReportLogoProvider>();
+        services.AddSingleton<IVerificationUrlResolver, VerificationUrlResolver>();
         services.AddSingleton<IPdfTemplateProvider, CloudflareR2PdfTemplateProvider>();
         services.AddSingleton<IImageOverlayRenderer, ImageFieldRenderer>();
         services.AddSingleton<IPdfLibraryInitializer, ITextLibraryInitializer>();
@@ -148,6 +155,7 @@ public static class DependencyInjection
         services.AddSingleton<IPdfRendererFactory, PdfRendererFactory>();
         services.AddSingleton<IFormPrintingService, FormPrintingService>();
         services.AddSingleton<IStatutoryReportPdfGenerator, StatutoryReportPdfGenerator>();
+        services.AddSingleton<IArtaCsmExcelGenerator, ArtaCsmExcelGenerator>();
         services.AddSingleton<IPdfFormFillerService, PdfFormFillerService>();
 
         // Register Clerk Client

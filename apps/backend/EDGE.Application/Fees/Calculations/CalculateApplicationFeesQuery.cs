@@ -18,5 +18,6 @@ public record CalculateApplicationFeesQuery(
     string? FrequencyBand = null,
     decimal? OverrideAnnualSufRate = null,
     bool? IncludeAmateurRocCoCollection = null,
-    string? PaymentStage = null
+    string? PaymentStage = null,
+    string? Element = null
 ) : IRequest<ApiResponse<FeeCalculationResultDto>>;

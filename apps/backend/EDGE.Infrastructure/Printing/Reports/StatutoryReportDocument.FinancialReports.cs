@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
+using EDGE.Application.Reports.Helpers;
 using EDGE.Domain.Enums;
 using QuestPDF.Fluent;
 using QuestPDF.Helpers;
@@ -76,20 +78,21 @@ public partial class StatutoryReportDocument
                     cd.ConstantColumn(44); // MFO/PAP
                     cd.ConstantColumn(46); // Total per OR
                     cd.ConstantColumn(38); // Permit (40201010)
-                    cd.ConstantColumn(38); // License (40201010)
-                    cd.ConstantColumn(38); // Reg (40201020)
-                    cd.ConstantColumn(36); // Clear/Exam (40201030)
-                    cd.ConstantColumn(36); // SRF (40201070)
-                    cd.ConstantColumn(36); // SUF (40201140)
+                    cd.ConstantColumn(38); // License (40201060)
+                    cd.ConstantColumn(36); // Reg (40201020)
+                    cd.ConstantColumn(36); // Clr/Exm (40201030/40)
+                    cd.ConstantColumn(35); // SRF (40201070)
+                    cd.ConstantColumn(36); // SUF (40201080)
+                    cd.ConstantColumn(36); // Insp/Fil (40201100/130)
                     cd.ConstantColumn(34); // Fines (40201140)
                     cd.ConstantColumn(32); // DST (20201050)
-                    cd.ConstantColumn(36); // Other (40201990)
-                    cd.ConstantColumn(52); // Deposit Status
+                    cd.ConstantColumn(35); // Other (40201990)
+                    cd.ConstantColumn(50); // Deposit Status
                 });
 
                 t.Header(h =>
                 {
-                    RenderSectionTitleRow(h, 17, "I. REPORT OF COLLECTIONS AND DEPOSITS — SCHEDULE OF OFFICIAL RECEIPTS BY UACS OBJECT CODE");
+                    RenderSectionTitleRow(h, 18, "I. REPORT OF COLLECTIONS AND DEPOSITS — SCHEDULE OF OFFICIAL RECEIPTS BY UACS OBJECT CODE");
                     RenderTableHeaderCell(h, "OR DATE");
                     RenderTableHeaderCell(h, "OR NO.");
                     RenderTableHeaderCell(h, "RC\nCODE");
@@ -98,11 +101,12 @@ public partial class StatutoryReportDocument
                     RenderTableHeaderCell(h, "MFO /\nPAP");
                     RenderTableHeaderCell(h, "TOTAL\nPER OR");
                     RenderTableHeaderCell(h, "PERMIT\n40201010");
-                    RenderTableHeaderCell(h, "LICENSE\n40201010");
+                    RenderTableHeaderCell(h, "LICENSE\n40201060");
                     RenderTableHeaderCell(h, "REGIST.\n40201020");
-                    RenderTableHeaderCell(h, "CLR/EXM\n40201030");
+                    RenderTableHeaderCell(h, "CLR/EXM\n40201030/40");
                     RenderTableHeaderCell(h, "SUPERV.\n40201070");
-                    RenderTableHeaderCell(h, "SPECTRUM\n40201140");
+                    RenderTableHeaderCell(h, "SPECTRUM\n40201080");
+                    RenderTableHeaderCell(h, "INSP/FIL\n40201100/130");
                     RenderTableHeaderCell(h, "FINES\n40201140");
                     RenderTableHeaderCell(h, "DST\n20201050");
                     RenderTableHeaderCell(h, "OTHER\n40201990");
@@ -111,7 +115,7 @@ public partial class StatutoryReportDocument
 
                 if (uacsRows.Count == 0)
                 {
-                    t.Cell().ColumnSpan(17).Border(0.5f).BorderColor("#CBD5E1").Padding(8).AlignCenter()
+                    t.Cell().ColumnSpan(18).Border(0.5f).BorderColor("#CBD5E1").Padding(8).AlignCenter()
                         .Text("No Official Receipt collections recorded for the selected date range.").Italic().FontColor(Colors.Grey.Darken1);
                 }
                 else
@@ -120,6 +124,7 @@ public partial class StatutoryReportDocument
                     {
                         var tx = item.Tx;
                         var b = item.Breakdown;
+                        decimal otherGroup = b.OtherIncome + b.SeminarFees + b.NonOperatingIncome + b.MiscellaneousIncome;
                         RenderBodyCell(t, tx.Date.ToString("yyyy-MM-dd"));
                         RenderBodyCell(t, tx.RefNo, bold: true);
                         RenderBodyCell(t, rcCode);
@@ -133,13 +138,15 @@ public partial class StatutoryReportDocument
                         RenderBodyCell(t, FormatZeroDash(b.ClearanceFees + b.ExamFees), alignRight: true);
                         RenderBodyCell(t, FormatZeroDash(b.SupervisionFees), alignRight: true);
                         RenderBodyCell(t, FormatZeroDash(b.SpectrumSuf), alignRight: true);
+                        RenderBodyCell(t, FormatZeroDash(b.InspectionFees + b.ProcessingFilingFees), alignRight: true);
                         RenderBodyCell(t, FormatZeroDash(b.FinesPenalties), alignRight: true);
                         RenderBodyCell(t, FormatZeroDash(b.Dst), alignRight: true);
-                        RenderBodyCell(t, FormatZeroDash(b.OtherIncome), alignRight: true);
+                        RenderBodyCell(t, FormatZeroDash(otherGroup), alignRight: true);
                         RenderBodyCell(t, Truncate(item.DepositStatus, 13), bold: item.DepositStatus.StartsWith("DEPOSITED"));
                     }
                 }
 
+                decimal totOtherGroup = totals.OtherIncome + totals.SeminarFees + totals.NonOperatingIncome + totals.MiscellaneousIncome;
                 RenderTotalCell(t, "TOTAL", colspan: 6, alignLeft: true);
                 RenderTotalCell(t, FormatCurrency(depositMetrics.TotalCollected), alignRight: true);
                 RenderTotalCell(t, FormatCurrency(totals.PermitFees), alignRight: true);
@@ -148,9 +155,10 @@ public partial class StatutoryReportDocument
                 RenderTotalCell(t, FormatCurrency(totals.ClearanceFees + totals.ExamFees), alignRight: true);
                 RenderTotalCell(t, FormatCurrency(totals.SupervisionFees), alignRight: true);
                 RenderTotalCell(t, FormatCurrency(totals.SpectrumSuf), alignRight: true);
+                RenderTotalCell(t, FormatCurrency(totals.InspectionFees + totals.ProcessingFilingFees), alignRight: true);
                 RenderTotalCell(t, FormatCurrency(totals.FinesPenalties), alignRight: true);
                 RenderTotalCell(t, FormatCurrency(totals.Dst), alignRight: true);
-                RenderTotalCell(t, FormatCurrency(totals.OtherIncome), alignRight: true);
+                RenderTotalCell(t, FormatCurrency(totOtherGroup), alignRight: true);
                 RenderTotalCell(t, $"{uacsRows.Count} ORs");
             });
 
@@ -251,7 +259,7 @@ public partial class StatutoryReportDocument
         {
             var matchedOr = FindMatchingReceipt(tx);
             var b = ClassifyTransactionUacs(tx, matchedOr);
-            decimal dst = b.Dst > 0m ? b.Dst : (tx.Amount >= 30m ? 30m : 0m);
+            decimal dst = b.HasExplicitLineItems ? b.Dst : (b.Dst > 0m ? b.Dst : (tx.Amount >= 30m ? 30m : 0m));
             decimal net = Math.Max(0m, tx.Amount - dst);
             bool isDeposited = matchedOr == null || matchedOr.Status == ReceiptStatus.Deposited || matchedOr.Deposit != null;
             string remittanceStatus = isDeposited
@@ -364,19 +372,50 @@ public partial class StatutoryReportDocument
             ? $"{effectiveFundCluster} — BTr-NGAs Fees & Charges"
             : "BTr-NGAs Fees & Charges";
 
-        var schedule = new (string Code, string Title, string LegalBasis, decimal Collected, decimal Deposited, string Fund)[]
+        var byCode = ComputeCollectedAndDepositedByUacsCode(paidTx);
+
+        var activeNgAccounts = _model.UacsCatalog?.ActiveNgAccounts ?? SoaUacsAccountMapper.OfficialNgAccounts;
+        var activeTaxAccounts = _model.UacsCatalog?.ActiveTaxAccounts is { Count: > 0 } taxList
+            ? taxList
+            : new[]
+            {
+                new NgAccountDefinition(
+                    SoaUacsAccountMapper.CodeDstDueToBir,
+                    "Due to BIR — Documentary Stamp Tax (SOA 4-01-04-010 Constructive Affixture)",
+                    "NIRC Sec. 188 / RA 10963",
+                    "BTr-BIR-Doc Stamp (IATF)")
+            };
+
+        var schedule = new List<(string Code, string Title, string LegalBasis, decimal Collected, decimal Deposited, string Fund)>();
+        var coveredCodes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var acc in activeNgAccounts)
         {
-            ("4-02-01-010-A", "Permit Fees — Purchase / Possess / Construction / Temporary Permits", "Act 3846 / EO 546", totals.PermitFees, depositedTotals.PermitFees, ngpFundLabel),
-            ("4-02-01-010-B", "License Fees — Radio Station License (RSL) & Operator Certificates (ROC)", "Act 3846 / RA 7925", totals.LicenseFees, depositedTotals.LicenseFees, ngpFundLabel),
-            ("4-02-01-020", "Registration Fees — Radio Transceivers, Telecom & CPE Registration", "EO 546 / NTC MC", totals.RegistrationFees, depositedTotals.RegistrationFees, ngpFundLabel),
-            ("4-02-01-030", "Examination Fees — Radio Operator & Amateur Examinations", "Act 3846 / RA 11032", totals.ExamFees, depositedTotals.ExamFees, ngpFundLabel),
-            ("4-02-01-040", "Clearance and Certification Fees — Certified True Copies & Verifications", "EO 546 / NTC Charter", totals.ClearanceFees, depositedTotals.ClearanceFees, ngpFundLabel),
-            ("4-02-01-070", "Supervision and Regulation Enforcement Fees (SRF)", "CA 146 / RA 7925", totals.SupervisionFees, depositedTotals.SupervisionFees, ngpFundLabel),
-            ("4-02-01-140-A", "Spectrum User's Fee (SUF)", "RA 7925 Sec. 15", totals.SpectrumSuf, depositedTotals.SpectrumSuf, ngpFundLabel),
-            ("4-02-01-140-B", "Fines and Penalties — Service Income & Late Renewal Surcharges", "Act 3846 / NTC Schedule", totals.FinesPenalties, depositedTotals.FinesPenalties, ngpFundLabel),
-            ("4-02-01-990", "Other Service Income — Modifications, Call Sign & Miscellaneous Fees", "GAM Vol. I / EO 546", totals.OtherIncome, depositedTotals.OtherIncome, ngpFundLabel),
-            ("2-02-01-050", "Due to BIR — Documentary Stamp Tax (Constructive Affixture)", "NIRC Sec. 188 / RA 10963", totals.Dst, depositedTotals.Dst, "BTr-Inter-Agency Trust Fund (IATF)")
-        };
+            coveredCodes.Add(acc.Code);
+            byCode.TryGetValue(acc.Code, out var amt);
+            string fund = string.Equals(acc.DefaultFundLabel, "BTr-NGAs Fees & Charges", StringComparison.OrdinalIgnoreCase)
+                ? ngpFundLabel
+                : acc.DefaultFundLabel;
+            schedule.Add((acc.Code, acc.Title, acc.LegalBasis, amt.Collected, amt.Deposited, fund));
+        }
+
+        // Preserve any non-tax balance whose code was deactivated or not listed in activeNgAccounts
+        foreach (var kvp in byCode)
+        {
+            if (coveredCodes.Contains(kvp.Key)) continue;
+            if (activeTaxAccounts.Any(t => string.Equals(t.Code, kvp.Key, StringComparison.OrdinalIgnoreCase))) continue;
+            if (kvp.Value.Collected <= 0m && kvp.Value.Deposited <= 0m) continue;
+
+            coveredCodes.Add(kvp.Key);
+            schedule.Add((kvp.Key, $"UACS Account ({kvp.Key})", "NTC / GAM Vol. I", kvp.Value.Collected, kvp.Value.Deposited, ngpFundLabel));
+        }
+
+        foreach (var tax in activeTaxAccounts)
+        {
+            coveredCodes.Add(tax.Code);
+            byCode.TryGetValue(tax.Code, out var amt);
+            schedule.Add((tax.Code, tax.Title, tax.LegalBasis, amt.Collected, amt.Deposited, tax.DefaultFundLabel));
+        }
 
         container.Column(col =>
         {

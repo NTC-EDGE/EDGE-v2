@@ -19,9 +19,12 @@ import { useAppNavigation } from "../../navigation";
 import { isClerkAPIResponseError, useSSO } from "@clerk/expo";
 import { useSignUp } from "@clerk/expo/legacy";
 import {
+  buildSameTabSsoUrls,
+  consumeOneTimeSsoError,
   generateSafeUsername,
   isClerkUnknownParamError,
   isGoogleSsoEnabled,
+  startWebSameTabSso,
 } from "@edge/api";
 
 export function SignUpScreen() {
@@ -55,6 +58,15 @@ export function SignUpScreen() {
   const [googleLoading, setGoogleLoading] = useState(false);
   const [resendingCode, setResendingCode] = useState(false);
   const [success, setSuccess] = useState(false);
+
+  useEffect(() => {
+    if (Platform.OS === "web") {
+      const pendingSsoErr = consumeOneTimeSsoError("edge_client_sso_error");
+      if (pendingSsoErr !== null) {
+        setGeneralError(pendingSsoErr);
+      }
+    }
+  }, []);
 
   // Verification states
   const [pendingVerification, setPendingVerification] = useState(false);
@@ -309,6 +321,22 @@ export function SignUpScreen() {
     setGoogleLoading(true);
     setGeneralError("");
     try {
+      // On Web, always perform a same-tab OAuth redirect so the browser stays in
+      // the active tab and NEVER spawns a secondary popup window.
+      if (Platform.OS === "web" && typeof window !== "undefined") {
+        const urls = buildSameTabSsoUrls(window.location.origin, "/signup", "/services");
+        const started = await startWebSameTabSso(signUp, {
+          strategy: "oauth_google",
+          redirectCallbackUrl: urls.redirectCallbackUrl,
+          redirectUrl: urls.redirectUrl,
+        });
+        if (!started) {
+          setGeneralError("Registration service is still loading. Please try again.");
+        }
+        return;
+      }
+
+      // On Native (iOS / Android), use Expo's native SSO flow
       const res = await startSSOFlow({ strategy: "oauth_google" });
       if (
         res !== null &&

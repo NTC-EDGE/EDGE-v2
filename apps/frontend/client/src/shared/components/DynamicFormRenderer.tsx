@@ -49,6 +49,9 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
   serviceCategory,
   serviceTitle,
   selectedVariantId,
+  secondaryVariantId,
+  includeModification = false,
+  includeDuplicate = false,
   variants = [],
   variantElements = [],
   selectedElementId,
@@ -91,6 +94,9 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
   }, [values, municipalities, selectedMunicipalityId]);
 
   const matchedVariant = variants.find((v) => String(v.id) === String(selectedVariantId));
+  const matchedSecondaryVariant = secondaryVariantId
+    ? variants.find((v) => String(v.id) === String(secondaryVariantId))
+    : undefined;
   const matchedElement = variantElements.find((e) => String(e.id) === String(selectedElementId));
 
   const varDesc = (matchedVariant?.description || matchedVariant?.name || matchedVariant?.type || "").toLowerCase();
@@ -108,7 +114,8 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
     selectedVariantId,
     variants,
     variantElements,
-    applicantType
+    applicantType,
+    includeModification
   );
 
   const isPermitService =
@@ -127,18 +134,50 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
 
   const { serviceOptions: dynamicPermitServices, getTypesForService } = usePermitServicesQuery(isCopyOfPermit);
 
+  const schemaHasActionRequested = React.useMemo(() => {
+    const secs = form?.sections || [];
+    return secs.some((s) =>
+      (s.fields || []).some((f) => {
+        const fid = (f.fieldId || f.id || "").toLowerCase().trim();
+        const lbl = (f.label || "").toLowerCase().trim();
+        return (
+          fid === "action_requested" ||
+          fid === "fd000000-0000-0000-0000-000000000307" ||
+          lbl.includes("action requested")
+        );
+      })
+    );
+  }, [form?.sections]);
+
+  const schemaHasCopyOfPermitFields = React.useMemo(() => {
+    const secs = form?.sections || [];
+    return secs.some((s) =>
+      (s.fields || []).some((f) => {
+        const fid = (f.fieldId || f.id || "").toLowerCase().trim();
+        const lbl = (f.label || "").toLowerCase().trim();
+        return (
+          fid === "detailsservice" ||
+          fid === "details_service" ||
+          fid === "fd000000-0000-0000-0000-000000000244" ||
+          lbl === "detailsservice" ||
+          lbl === "details service"
+        );
+      })
+    );
+  }, [form?.sections]);
+
   useEffect(() => {
-    if (!isBlockingOrUnblocking) return;
+    if (!isBlockingOrUnblocking || !schemaHasActionRequested) return;
     const targetVal = isUnblocking ? "UNBLOCK GSM Handset" : "BLOCK GSM Handset";
     const currentVal = (values && values["action_requested"]) || (values && values["Action Requested"]) || (values && values["fd000000-0000-0000-0000-000000000307"]) || "";
     if (currentVal !== targetVal) {
       onChange("action_requested", "Action Requested", targetVal);
     }
-  }, [isBlockingOrUnblocking, isUnblocking, values, onChange]);
+  }, [isBlockingOrUnblocking, schemaHasActionRequested, isUnblocking, values, onChange]);
 
-  // Pre-initialize Copy of Permit default values if unselected
+  // Pre-initialize Copy of Permit default values only when those fields exist in the form schema
   useEffect(() => {
-    if (!isCopyOfPermit) return;
+    if (!isCopyOfPermit || !schemaHasCopyOfPermitFields) return;
     const currentService =
       values?.["detailsService"] ||
       values?.["details_service"] ||
@@ -153,7 +192,7 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
       onChange("targetPermitType", "Type", defaultType);
       onChange("noOfCopies", "No. of Copies", "1");
     }
-  }, [isCopyOfPermit, values, onChange, getTypesForService]);
+  }, [isCopyOfPermit, schemaHasCopyOfPermitFields, values, onChange, getTypesForService]);
 
   const resolvedElementCodes: string[] = [];
   if (matchedElement?.code) {
@@ -187,6 +226,12 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
       ? `${matchedVariant.description} (${matchedVariant.type})`
       : matchedVariant?.description || matchedVariant?.type);
 
+  const effectiveSecondaryVariantName =
+    matchedSecondaryVariant?.name ||
+    (matchedSecondaryVariant?.description && matchedSecondaryVariant?.type
+      ? `${matchedSecondaryVariant.description} (${matchedSecondaryVariant.type})`
+      : matchedSecondaryVariant?.description || matchedSecondaryVariant?.type);
+
   const evaluationContext: FormEvaluationContext = {
     serviceCategory,
     serviceTitle,
@@ -197,6 +242,12 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
     variantId: selectedVariantId,
     variantName: effectiveVariantName,
     variantDescription: matchedVariant?.description || effectiveVariantName,
+    secondaryVariantId,
+    secondaryVariantType: matchedSecondaryVariant?.type ? String(matchedSecondaryVariant.type) : (includeModification ? "Modification" : undefined),
+    secondaryVariantName: effectiveSecondaryVariantName,
+    secondaryVariantDescription: matchedSecondaryVariant?.description || effectiveSecondaryVariantName,
+    includeModification,
+    includeDuplicate,
     elementCodes: resolvedElementCodes,
     elementNames: resolvedElementNames,
     applicantType,
@@ -466,7 +517,27 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
         labelLower.includes("particular") ||
         rawTargetId === "fd000000-0000-0000-0000-000000000340");
 
-    const baseCustomRepeaterColumns = isAmateurPurchaseParticulars
+    const hasSchemaRepeaterColumns = (() => {
+      if (Array.isArray(field.repeaterColumns) && field.repeaterColumns.length > 0) {
+        return true;
+      }
+      if (typeof field.validationRules === "string" && field.validationRules.trim().startsWith("{")) {
+        try {
+          const parsedRules: unknown = JSON.parse(field.validationRules.trim());
+          if (typeof parsedRules === "object" && parsedRules !== null && !Array.isArray(parsedRules)) {
+            const cols = Reflect.get(parsedRules, "repeaterColumns") ?? Reflect.get(parsedRules, "columns");
+            if (Array.isArray(cols) && cols.length > 0) return true;
+          }
+        } catch {
+          // ignore
+        }
+      }
+      return false;
+    })();
+
+    const baseCustomRepeaterColumns = hasSchemaRepeaterColumns
+      ? undefined
+      : isAmateurPurchaseParticulars
       ? DEFAULT_AMATEUR_PURCHASE_PARTICULARS_COLUMNS
       : isAmateurSellTransferParticulars
       ? DEFAULT_AMATEUR_SELL_TRANSFER_PARTICULARS_COLUMNS
@@ -501,7 +572,7 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
         field={field}
         targetId={rawTargetId}
         instanceFieldKey={instanceCtx ? `${rawTargetId}__inst_${instanceCtx.index}` : undefined}
-        val={val}
+        val={val || validationMeta.defaultValue || ""}
         disabled={isFieldDisabled}
         isEvaluatorManaged={effectivePolicy.isEvaluatorManaged}
         disabledNotice={effectivePolicy.disabledNotice}

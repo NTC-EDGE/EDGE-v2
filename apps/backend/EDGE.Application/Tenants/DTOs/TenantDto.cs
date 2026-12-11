@@ -15,4 +15,5 @@ public class TenantDto
     public int TenantMembersTotal { get; set; }
     public int ClientTotal { get; set; }
     public int FieldOfficesCount { get; set; }
+    public bool AllowSystemAdminDataVisibility { get; set; } = true;
 }

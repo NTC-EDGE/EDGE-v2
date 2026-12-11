@@ -71,6 +71,8 @@ public class OfficialReceiptRepository : IOfficialReceiptRepository
             .Include(r => r.CancelledByUser)
             .Include(r => r.Deposit)
             .Include(r => r.OrderOfPayment)
+                .ThenInclude(op => op!.StatementOfAccount)
+                    .ThenInclude(s => s!.LineItems)
             .Include(r => r.Application)
             .Where(r => tenantId == Guid.Empty || r.TenantId == tenantId);
 
@@ -206,6 +208,14 @@ public class OfficialReceiptRepository : IOfficialReceiptRepository
                     .ThenInclude(aa => aa.Applicant)
                         .ThenInclude(a => a!.Service)
                             .ThenInclude(s => s!.ServiceCategory)
+            .Include(op => op.Application)
+                .ThenInclude(app => app.ApplicationApplicants)
+                    .ThenInclude(aa => aa.Applicant)
+                        .ThenInclude(a => a!.ServiceVariant)
+            .Include(op => op.Application)
+                .ThenInclude(app => app.ApplicationApplicants)
+                    .ThenInclude(aa => aa.Applicant)
+                        .ThenInclude(a => a!.SecondaryServiceVariant)
             .Where(op => (op.Status == OpStatus.Billed || op.Status == OpStatus.Processing) &&
                          op.Application != null &&
                          !op.Application.IsArchived &&
@@ -285,6 +295,24 @@ public class OfficialReceiptRepository : IOfficialReceiptRepository
             .Include(r => r.LineItems)
             .Include(r => r.IssuedByUser)
             .Where(r => r.OrderOfPaymentId == orderOfPaymentId)
+            .OrderBy(r => r.IssuedAt)
+            .ToListAsync(cancellationToken);
+    }
+
+    public async Task<List<OfficialReceipt>> GetByApplicationIdAsync(Guid applicationId, CancellationToken cancellationToken = default)
+    {
+        if (applicationId == Guid.Empty)
+        {
+            return new List<OfficialReceipt>();
+        }
+
+        return await _context.OfficialReceipts
+            .AsNoTracking()
+            .Include(r => r.LineItems)
+            .Include(r => r.IssuedByUser)
+            .Include(r => r.OrderOfPayment)
+            .Where(r => r.ApplicationId == applicationId ||
+                        (r.OrderOfPayment != null && r.OrderOfPayment.ApplicationId == applicationId))
             .OrderBy(r => r.IssuedAt)
             .ToListAsync(cancellationToken);
     }

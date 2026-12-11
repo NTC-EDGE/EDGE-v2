@@ -1,7 +1,12 @@
 import React from 'react';
 import { View, Text, TouchableOpacity } from 'react-native';
 import { Icon, TYPOGRAPHY } from '@edge/ui';
-import { Application, ApplicationDocument, RawRequirement } from '../../data/applicationsData';
+import {
+  Application,
+  ApplicationDocument,
+  RawRequirement,
+  isGeneratedPrintableDocument,
+} from '../../data/applicationsData';
 import { SectionCard } from '../../../../shared/formPreview';
 import { DocumentPreviewFile } from '../../../../shared/components/DocumentPreviewModal';
 import {
@@ -76,10 +81,15 @@ export function BulkApplicantDocList({
     };
   }, []);
 
-  if (selectedApplicantDocs.length === 0) return null;
+  const requirementDocs = React.useMemo(
+    () => selectedApplicantDocs.filter((d) => !isGeneratedPrintableDocument(d)),
+    [selectedApplicantDocs]
+  );
 
-  const availableDocsCount = selectedApplicantDocs.filter(isDocAvailable).length;
-  const unavailableDocsCount = selectedApplicantDocs.length - availableDocsCount;
+  if (requirementDocs.length === 0) return null;
+
+  const availableDocsCount = requirementDocs.filter(isDocAvailable).length;
+  const unavailableDocsCount = requirementDocs.length - availableDocsCount;
 
   return (
     <SectionCard
@@ -96,10 +106,10 @@ export function BulkApplicantDocList({
             marginBottom: 4,
           }}
         >
-          {selectedApplicantDocs.length} official requirement document(s) listed for this applicant:
+          {requirementDocs.length} official requirement document(s) listed for this applicant:
         </Text>
 
-        {selectedApplicantDocs.map((doc, dIdx) => {
+        {requirementDocs.map((doc, dIdx) => {
           const hasFile = isDocAvailable(doc);
           const dateText = formatDocDate(doc.uploadedAt);
           const isLoading = previewLoadingId === doc.id;
@@ -383,7 +393,7 @@ export function BulkApplicantDocList({
               }}
             >
               {unavailableDocsCount === 0
-                ? `${selectedApplicantDocs.length} document${selectedApplicantDocs.length !== 1 ? 's' : ''} attached & verified`
+                ? `${requirementDocs.length} document${requirementDocs.length !== 1 ? 's' : ''} attached & verified`
                 : `${availableDocsCount} attached · ${unavailableDocsCount} not available`}
             </Text>
           </View>

@@ -30,7 +30,7 @@ import { StatutoryReportPreviewModal } from '../components/StatutoryReportPrevie
 import { StatutoryReportSummary, StatutoryReportCode } from '../types/statutoryReports';
 
 type FeatherIconName = React.ComponentProps<typeof Lucide>['name'];
-type TenantReportCategory = 'all' | 'finance' | 'applications' | 'operations';
+type TenantReportCategory = 'all' | 'finance' | 'applications' | 'operations' | 'csm';
 
 interface CategoryOption {
   id: TenantReportCategory;
@@ -40,10 +40,11 @@ interface CategoryOption {
 }
 
 const TENANT_CATEGORIES: CategoryOption[] = [
-  { id: 'all', label: 'All', count: 10, icon: 'book' },
+  { id: 'all', label: 'All', count: 11, icon: 'book' },
   { id: 'finance', label: 'Finance', count: 4, icon: 'dollar-sign' },
   { id: 'applications', label: 'Ledgers', count: 4, icon: 'file-text' },
   { id: 'operations', label: 'Operations', count: 2, icon: 'activity' },
+  { id: 'csm', label: 'Client CSM', count: 1, icon: 'smile' },
 ];
 
 const STATUTORY_PERIODS: Array<{ id: StatutoryPeriod; label: string }> = [
@@ -83,6 +84,10 @@ export function ReportsScreen() {
         matchesCategory =
           code === 'NTC-MIS-OPS' ||
           code === 'NTC-EXAM-MST-01';
+      } else if (tenantCategory === 'csm') {
+        matchesCategory =
+          code === 'ARTA-CSM-EXT' ||
+          code === 'NTC-CSMR-8888';
       }
 
       if (!matchesCategory) return false;
@@ -446,6 +451,8 @@ export function ReportsScreen() {
         fieldOfficesParam={state.fieldOfficesQueryParam}
         applications={state.filteredApplications}
         transactions={state.filteredTransactions}
+        officialReceipts={state.officialReceipts}
+        uacsAccounts={state.uacsAccounts}
         feedback={state.filteredFeedback}
         userName={state.currentUserDisplayName}
         onClose={state.handleCloseStatutoryModal}

@@ -1,5 +1,5 @@
 import React from "react";
-import { View, Text, TouchableOpacity } from "react-native";
+import { View, Text, TouchableOpacity, ScrollView } from "react-native";
 import { COLORS } from "@edge/ui";
 import { Select } from "../../../../../../shared/components/Select";
 import { ValidatedInput } from "../../../../../../shared/components/ValidatedInput";
@@ -89,27 +89,55 @@ export function ExamStep3TypeSelection({
             Loading available elements...
           </Text>
         ) : hasElements ? (
-          <View style={styles.radioGroup}>
-            {variantElements.map((elem, elemIdx) => {
-              const optText = `${elem.code} - ${elem.description}`;
-              const isSelected = activeApplicant.selectedElementId === elem.id;
-              return (
-                <TouchableOpacity
-                  key={`${elem.id}-${elemIdx}`}
-                  onPress={() => updateActiveApplicant({
-                    selectedOption: optText,
-                    selectedElementId: elem.id
-                  })}
-                  style={[styles.radioOption, isSelected && styles.radioOptionSelected]}
-                >
-                  <View style={[styles.radioCircle, isSelected && styles.radioCircleSelected]}>
-                    {isSelected && <View style={styles.radioCircleInner} />}
-                  </View>
-                  <Text style={[styles.radioText, isSelected && styles.radioTextSelected]}>{optText}</Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
+          variantElements.length > 5 ? (
+            <ScrollView
+              style={[styles.radioGroup, { maxHeight: 280 }]}
+              nestedScrollEnabled={true}
+              showsVerticalScrollIndicator={true}
+            >
+              {variantElements.map((elem, elemIdx) => {
+                const optText = `${elem.code} - ${elem.description}`;
+                const isSelected = activeApplicant.selectedElementId === elem.id;
+                return (
+                  <TouchableOpacity
+                    key={`${elem.id}-${elemIdx}`}
+                    onPress={() => updateActiveApplicant({
+                      selectedOption: optText,
+                      selectedElementId: elem.id
+                    })}
+                    style={[styles.radioOption, isSelected && styles.radioOptionSelected]}
+                  >
+                    <View style={[styles.radioCircle, isSelected && styles.radioCircleSelected]}>
+                      {isSelected && <View style={styles.radioCircleInner} />}
+                    </View>
+                    <Text style={[styles.radioText, isSelected && styles.radioTextSelected]}>{optText}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          ) : (
+            <View style={styles.radioGroup}>
+              {variantElements.map((elem, elemIdx) => {
+                const optText = `${elem.code} - ${elem.description}`;
+                const isSelected = activeApplicant.selectedElementId === elem.id;
+                return (
+                  <TouchableOpacity
+                    key={`${elem.id}-${elemIdx}`}
+                    onPress={() => updateActiveApplicant({
+                      selectedOption: optText,
+                      selectedElementId: elem.id
+                    })}
+                    style={[styles.radioOption, isSelected && styles.radioOptionSelected]}
+                  >
+                    <View style={[styles.radioCircle, isSelected && styles.radioCircleSelected]}>
+                      {isSelected && <View style={styles.radioCircleInner} />}
+                    </View>
+                    <Text style={[styles.radioText, isSelected && styles.radioTextSelected]}>{optText}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          )
         ) : null
       )}
 

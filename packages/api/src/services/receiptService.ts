@@ -116,6 +116,11 @@ export interface PendingPaymentDto {
   payorAddress?: string | null;
   isBulkApplication?: boolean;
   bulkOpItems?: BulkPaymentOpItemDto[] | null;
+  serviceVariantName?: string | null;
+  combinationLabel?: string | null;
+  includeModification?: boolean;
+  includeDuplicate?: boolean;
+  artaProcessingTier?: string | null;
 }
 
 export interface OfficialReceiptLineItemDto {

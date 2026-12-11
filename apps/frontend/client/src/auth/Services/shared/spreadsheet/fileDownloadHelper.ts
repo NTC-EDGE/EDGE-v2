@@ -1,6 +1,7 @@
 import { Platform, Alert } from "react-native";
 import { SpreadsheetTemplateConfig } from "./spreadsheetTemplates";
 import { generateXlsxBytes, isXlsxBinary, extractCsvFromXlsxBytes } from "./xlsxHelper";
+import { decodeCsvBytes } from "./csvRecordUtils";
 
 export function downloadTemplateFile(config: SpreadsheetTemplateConfig): void {
   const xlsxFilename = config.filename.endsWith(".xlsx")
@@ -45,7 +46,8 @@ export function downloadTemplateFile(config: SpreadsheetTemplateConfig): void {
 export function downloadCsvFile(filename: string, csvContent: string): void {
   if (Platform.OS === "web" && typeof window !== "undefined" && typeof document !== "undefined") {
     try {
-      const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+      const contentWithBom = csvContent.startsWith("\uFEFF") ? csvContent : `\uFEFF${csvContent}`;
+      const blob = new Blob([contentWithBom], { type: "text/csv;charset=utf-8;" });
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.setAttribute("href", url);
@@ -85,7 +87,7 @@ export async function readPickedSpreadsheetText(asset: {
       return extractCsvFromXlsxBytes(bytes);
     }
     if (typeof TextDecoder !== "undefined") {
-      return new TextDecoder("utf-8").decode(bytes);
+      return decodeCsvBytes(bytes);
     }
     return await asset.file.text();
   }
@@ -99,7 +101,7 @@ export async function readPickedSpreadsheetText(asset: {
         return extractCsvFromXlsxBytes(bytes);
       }
       if (typeof TextDecoder !== "undefined") {
-        return new TextDecoder("utf-8").decode(bytes);
+        return decodeCsvBytes(bytes);
       }
     }
     return await response.text();

@@ -1,14 +1,20 @@
 import { useState, useMemo, useEffect, useCallback } from 'react';
-import { applicationService } from '@edge/api';
 import { useApi } from '../../../../shared/hooks/useApi';
-import { Application, ApplicationDocument, BulkApplicant, getAppDocuments, RawRequirement, mapApiApplicationToApplication } from '../../data/applicationsData';
+import {
+  Application,
+  ApplicationDocument,
+  BulkApplicant,
+  getAppDocuments,
+  isGeneratedPrintableDocument,
+  RawRequirement,
+  mapApiApplicationToApplication,
+} from '../../data/applicationsData';
 import { RawApplicantHolder, RawApplicantDetails, normalizeStatus } from './applicationDetailsTypes';
 import { extractApplicantFullName, resolveBirthDate, resolveCivilStatus } from './applicationDetailsHelpers';
 import {
   resolvePreviewVariant,
   resolvePreviewApplicationType,
   resolvePreviewElements,
-  detectCanonicalForm,
 } from '../../../../shared/formPreview';
 
 function isRecord(val: unknown): val is Record<string, unknown> {
@@ -251,7 +257,7 @@ export function useApplicationDetailsData(initialApp: Application) {
       (details?.nationality && details.nationality !== 'N/A' ? details.nationality : null) ||
       (app.nationality && app.nationality !== 'N/A' ? app.nationality : null) ||
       findField((l) => l.includes('nationality') || l.includes('citizenship')) ||
-      'Filipino';
+      '';
 
     const resolvedStreet =
       (details?.streetAddress && details.streetAddress !== 'N/A' ? details.streetAddress : null) ||
@@ -660,78 +666,10 @@ export function useApplicationDetailsData(initialApp: Application) {
       resolvedDocs = getAppDocuments(app);
     }
 
-    // When application is completed, guarantee official issued permit document entry
-    const statusLower = (typeof app.status === 'string' ? app.status : normalizeStatus(app.status)).toLowerCase();
-    const rawBeStatusLower = (typeof app.rawStatus === 'string' ? app.rawStatus : '').toLowerCase();
-    const isCompleted =
-      statusLower === 'completed' ||
-      statusLower === 'approved' ||
-      rawBeStatusLower === 'completed' ||
-      rawBeStatusLower === 'approved';
-
-    if (isCompleted && typeof app.id === 'string' && app.id.trim().length > 0) {
-      const alreadyHasIssued = resolvedDocs.some(
-        (d) => d.category === 'ISSUED_PERMIT' && d.id.includes('official-issued-license')
-      );
-      if (!alreadyHasIssued) {
-        const permitTitle = app.serviceName || 'Statutory Permit & License';
-        const safeTitle = `Official_${permitTitle.replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`;
-        const issuedDocEntry: ApplicationDocument = {
-          id: `official-issued-license-${app.id}`,
-          name: safeTitle,
-          type: 'PDF',
-          size: '1.4 MB',
-          category: 'ISSUED_PERMIT',
-          uploadedAt: app.submittedAt || new Date().toISOString(),
-          url: applicationService.getIssuedDocumentPrintUrl(app.id),
-        };
-        resolvedDocs = [issuedDocEntry, ...resolvedDocs];
-      }
-    }
-
-    // Include official printable application form for all 13 canonical NTC forms
-    if (typeof app.id === 'string' && app.id.trim().length > 0) {
-      const canonicalForm = detectCanonicalForm(
-        {
-          id: singleApplicant?.serviceId || app.serviceId,
-          title: app.serviceName,
-          category: app.serviceCategory,
-        },
-        variantLabel
-      );
-      const formCodeLabel = canonicalForm
-        ? canonicalForm.formNumber.replace(/\s+/g, '_')
-        : 'NTC_Application_Form';
-      const formDocName = `Official_Application_Form_${formCodeLabel}.pdf`;
-
-      const alreadyHasForm = resolvedDocs.some(
-        (d) => d.id === `official-application-form-${app.id}` || d.name === formDocName
-      );
-
-      if (!alreadyHasForm) {
-        const primaryApplicantId =
-          typeof singleApplicant?.id === 'string' && singleApplicant.id.trim().length > 0
-            ? singleApplicant.id.trim()
-            : undefined;
-        const formDocEntry: ApplicationDocument = {
-          id: `official-application-form-${app.id}`,
-          name: formDocName,
-          requirementName: canonicalForm
-            ? `Official Application Form (${canonicalForm.formNumber})`
-            : 'Official Application Form',
-          applicantId: primaryApplicantId,
-          type: 'PDF',
-          size: '1.2 MB',
-          category: 'ATTACHMENT',
-          uploadedAt: app.submittedAt || new Date().toISOString(),
-          url: applicationService.getApplicationFormPrintUrl(app.id.trim(), primaryApplicantId),
-        };
-        resolvedDocs = [formDocEntry, ...resolvedDocs];
-      }
-    }
-
-    return resolvedDocs;
-  }, [app, singleApplicant, variantLabel]);
+    // Strictly keep requirement attachments here; generated printable forms, SOA, OP, OR,
+    // and issued permits/licenses are compiled in the Official Documents & Reports section.
+    return resolvedDocs.filter((doc) => !isGeneratedPrintableDocument(doc));
+  }, [app]);
 
   const primaryName = useMemo(() => {
     if (app.mode === 'BULK') return app.companyName || app.companyDetail?.name || extractApplicantFullName(app, null, null);

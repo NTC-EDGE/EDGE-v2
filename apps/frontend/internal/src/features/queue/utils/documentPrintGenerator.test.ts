@@ -1,6 +1,7 @@
 import {
   getEligibleTemplatesForApplication,
   generateAccountableFormOverlayHtml,
+  generateAlignmentTestSheetHtml,
 } from './documentPrintGenerator';
 import { ApplicationData } from '../../../types/application';
 import { DocumentPrintOptions, ACCOUNTABLE_FORM_TEMPLATES } from '../types/documentPrintTypes';
@@ -190,5 +191,36 @@ describe('documentPrintGenerator - Admission Slip & Accountable Forms', () => {
 
     expect(html).toContain('<svg');
     expect(html).toContain('NTC-VERIFY-ADMISSION-REF001');
+  });
+
+  it('applies per-field coordinate overrides, hidden fields, and scale parity to both overlay and alignment test sheet', () => {
+    const examApp = createMockExamApp();
+    const admissionTemplate = ACCOUNTABLE_FORM_TEMPLATES.find((t) => t.id === 'NTC-FORM-ADMISSION');
+    expect(admissionTemplate).toBeDefined();
+
+    const options = createPrintOptions({
+      selectedTemplateId: 'NTC-FORM-ADMISSION',
+      calibration: {
+        offsetXmm: 2,
+        offsetYmm: -1,
+        scalePercent: 98,
+        fieldOverrides: {
+          applicantName: { leftMm: 35, topMm: 62, widthMm: 135, fontSizePt: 14 },
+          examTime: { hidden: true },
+        },
+      },
+    });
+
+    const overlayHtml = generateAccountableFormOverlayHtml(examApp, options, admissionTemplate);
+    expect(overlayHtml).toContain('top: 61mm; left: 37mm;');
+    expect(overlayHtml).toContain('width: 135mm;');
+    expect(overlayHtml).toContain('font-size: 14pt;');
+    expect(overlayHtml).toContain('transform: scale(0.98)');
+
+    const alignmentHtml = generateAlignmentTestSheetHtml(options, admissionTemplate);
+    expect(alignmentHtml).toContain('top: 61mm; left: 37mm; width: 135mm;');
+    expect(alignmentHtml).toContain('border: 1pt solid #b91c1c');
+    expect(alignmentHtml).toContain('transform: scale(0.98)');
+    expect(alignmentHtml).not.toContain('[examTime]');
   });
 });

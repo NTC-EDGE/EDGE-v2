@@ -28,14 +28,18 @@ export const styles = StyleSheet.create({
   },
   headerRow: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "space-between",
+    gap: 8,
     marginBottom: 4,
   },
   titleWrapper: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
+    flex: 1,
+    minWidth: 0,
   },
   iconBadge: {
     width: 24,
@@ -46,6 +50,7 @@ export const styles = StyleSheet.create({
     alignItems: "center",
   },
   mainLabel: {
+    flexShrink: 1,
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontSize: 14,
     fontWeight: "700",
@@ -85,8 +90,10 @@ export const styles = StyleSheet.create({
   },
   rowCardHeader: {
     flexDirection: "row",
+    flexWrap: "wrap",
     justifyContent: "space-between",
     alignItems: "center",
+    gap: 8,
     marginBottom: 10,
     borderBottomWidth: 1,
     borderBottomColor: "#F1F5F9",
@@ -154,11 +161,14 @@ export const styles = StyleSheet.create({
   },
   serialsHeader: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "space-between",
+    gap: 6,
     marginBottom: 4,
   },
   serialsLabel: {
+    flexShrink: 1,
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontSize: 12.5,
     fontWeight: "700",
@@ -190,6 +200,7 @@ export const styles = StyleSheet.create({
   },
   serialInputWrapper: {
     flex: 1,
+    minWidth: 0,
   },
   serialDeleteBtn: {
     width: 32,
@@ -230,11 +241,14 @@ export const styles = StyleSheet.create({
   },
   unitSubHeader: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "space-between",
+    gap: 6,
     marginBottom: 8,
   },
   unitSubTitle: {
+    flexShrink: 1,
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontSize: 11.5,
     fontWeight: "700",

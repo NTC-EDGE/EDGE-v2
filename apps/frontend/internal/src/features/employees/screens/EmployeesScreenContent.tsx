@@ -32,6 +32,7 @@ export function EmployeesScreenContent({
     setActivePopoverId: data.setActivePopoverId,
     onView: data.handleOpenDetailsPage,
     onEdit: data.handleOpenEditModal,
+    onReassignFieldOffice: data.handleOpenReassignModal,
     onChangeEmail: data.handleOpenChangeEmailModal,
     onDelete: data.handleOpenDeleteModal,
   });
@@ -41,10 +42,13 @@ export function EmployeesScreenContent({
       <EmployeesDetailsSubView
         employee={data.viewingEmployee}
         currentTenantId={data.currentTenantId}
+        fieldOffices={data.liveFieldOffices}
         isFormModalOpen={data.isFormModalOpen}
         editingEmployee={data.editingEmployee}
         isChangeEmailModalOpen={data.isChangeEmailModalOpen}
         changingEmailEmployee={data.changingEmailEmployee}
+        isReassignModalOpen={data.isReassignModalOpen}
+        reassigningEmployee={data.reassigningEmployee}
         isDeleteModalOpen={data.isDeleteModalOpen}
         deletingEmployee={data.deletingEmployee}
         onBack={() => {
@@ -52,6 +56,7 @@ export function EmployeesScreenContent({
           data.setViewingEmployee(null);
         }}
         onEdit={data.handleOpenEditModal}
+        onReassignFieldOffice={data.handleOpenReassignModal}
         onDelete={data.handleOpenDeleteModal}
         onSaveEmployee={data.handleSaveEmployee}
         onCloseFormModal={() => {
@@ -62,6 +67,11 @@ export function EmployeesScreenContent({
         onCloseChangeEmailModal={() => {
           data.setIsChangeEmailModalOpen(false);
           data.setChangingEmailEmployee(null);
+        }}
+        onReassignFieldOfficeSuccess={data.handleReassignFieldOfficeSuccess}
+        onCloseReassignModal={() => {
+          data.setIsReassignModalOpen(false);
+          data.setReassigningEmployee(null);
         }}
         onConfirmDelete={data.handleConfirmDelete}
         onCloseDeleteModal={() => {
@@ -97,8 +107,17 @@ export function EmployeesScreenContent({
           onRoleSelect={data.setSelectedRole}
           roleOptions={data.filterRoleOptions}
           isRoleDropdownOpen={data.isRoleDropdownOpen}
-          onToggleRoleDropdown={() => data.setIsRoleDropdownOpen((prev) => !prev)}
+          onToggleRoleDropdown={() => {
+            data.setIsFieldOfficeDropdownOpen(false);
+            data.setIsRoleDropdownOpen((prev) => !prev);
+          }}
           onCloseRoleDropdown={() => data.setIsRoleDropdownOpen(false)}
+          selectedFieldOffice={data.selectedFieldOffice}
+          onFieldOfficeSelect={data.setSelectedFieldOffice}
+          fieldOfficeOptions={data.filterFieldOfficeOptions}
+          isFieldOfficeDropdownOpen={data.isFieldOfficeDropdownOpen}
+          onToggleFieldOfficeDropdown={() => data.setIsFieldOfficeDropdownOpen((prev) => !prev)}
+          onCloseFieldOfficeDropdown={() => data.setIsFieldOfficeDropdownOpen(false)}
         />
       </View>
 
@@ -108,11 +127,13 @@ export function EmployeesScreenContent({
             employees={data.paginatedEmployees}
             onView={data.handleOpenDetailsPage}
             onEdit={data.handleOpenEditModal}
+            onReassignFieldOffice={data.handleOpenReassignModal}
             onChangeEmail={data.handleOpenChangeEmailModal}
             onDelete={data.handleOpenDeleteModal}
             onResetFilters={() => {
               data.setSearchQuery('');
               data.setSelectedRole('All');
+              data.setSelectedFieldOffice('All');
             }}
           />
         ) : (
@@ -142,6 +163,7 @@ export function EmployeesScreenContent({
         isFormModalOpen={data.isFormModalOpen}
         editingEmployee={data.editingEmployee}
         currentTenantId={data.currentTenantId}
+        fieldOffices={data.liveFieldOffices}
         onCloseFormModal={() => {
           data.setIsFormModalOpen(false);
           data.setEditingEmployee(null);
@@ -154,6 +176,13 @@ export function EmployeesScreenContent({
           data.setChangingEmailEmployee(null);
         }}
         onChangeEmailSuccess={data.handleChangeEmailSuccess}
+        isReassignModalOpen={data.isReassignModalOpen}
+        reassigningEmployee={data.reassigningEmployee}
+        onCloseReassignModal={() => {
+          data.setIsReassignModalOpen(false);
+          data.setReassigningEmployee(null);
+        }}
+        onReassignFieldOfficeSuccess={data.handleReassignFieldOfficeSuccess}
         isDeleteModalOpen={data.isDeleteModalOpen}
         deletingEmployee={data.deletingEmployee}
         onCloseDeleteModal={() => {

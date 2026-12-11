@@ -1,7 +1,10 @@
 using System;
 using System.IO;
+using System.Linq;
+using EDGE.Application.Common.Interfaces;
 using EDGE.Infrastructure.Printing.Models;
 using iText.Forms;
+using iText.Kernel.Geom;
 using iText.Kernel.Pdf;
 
 namespace EDGE.Infrastructure.Printing.Services.AcroForm;
@@ -13,7 +16,11 @@ namespace EDGE.Infrastructure.Printing.Services.AcroForm;
 /// </summary>
 public static class OfficialReceiptAcroFormFiller
 {
-    public static byte[] Fill(byte[] templateBytes, OfficialReceiptModel model)
+    public static byte[] Fill(
+        byte[] templateBytes,
+        OfficialReceiptModel model,
+        string? verificationPortalBaseUrl = null,
+        ReportLogoBundle? logos = null)
     {
         if (templateBytes == null || templateBytes.Length == 0)
         {
@@ -67,9 +74,80 @@ public static class OfficialReceiptAcroFormFiller
                 // Flatten all fields to bake into the official government document
                 form.FlattenFields();
             }
+
+            // Over-stamp custom configured header logos (e.g., Bagong Pilipinas / NTC Seal) if uploaded in Admin Settings
+            if (PdfHeaderLogoOverStamper.HasAnyCustomLogo(logos) && pdfDoc.GetNumberOfPages() >= 1)
+            {
+                var pageSize = pdfDoc.GetFirstPage().GetPageSize();
+                // or_portrait-template.pdf uses a full-page raster background; provide calibrated portrait header seal fallbacks
+                var sealSize = Math.Min(54f, pageSize.GetWidth() * 0.145f);
+                var sealY = pageSize.GetHeight() - sealSize - (pageSize.GetHeight() * 0.055f);
+                var fallbackLeft = new Rectangle(pageSize.GetWidth() * 0.06f, sealY, sealSize, sealSize);
+                var fallbackRight = new Rectangle(pageSize.GetWidth() - sealSize - (pageSize.GetWidth() * 0.06f), sealY, sealSize, sealSize);
+                PdfHeaderLogoOverStamper.ApplyToPdfDocument(pdfDoc, logos, fallbackLeftRect: fallbackLeft, fallbackRightRect: fallbackRight);
+            }
+
+            // Stamp scannable verification QR code in bottom-left margin when receipt number is available
+            StampVerificationQr(pdfDoc, model.ReceiptNo, verificationPortalBaseUrl, isLandscape: false);
         }
 
         return outStream.ToArray();
+    }
+
+    public static byte[] StampVerificationQrOnPdf(
+        byte[] pdfBytes,
+        string? receiptNo,
+        string? verificationPortalBaseUrl = null,
+        bool isLandscape = true,
+        ReportLogoBundle? logos = null)
+    {
+        bool needsQr = !string.IsNullOrWhiteSpace(receiptNo);
+        bool needsLogos = PdfHeaderLogoOverStamper.HasAnyCustomLogo(logos);
+        if (pdfBytes == null || pdfBytes.Length == 0 || (!needsQr && !needsLogos))
+        {
+            return pdfBytes ?? Array.Empty<byte>();
+        }
+
+        try
+        {
+            using var inStream = new MemoryStream(pdfBytes);
+            using var outStream = new MemoryStream();
+            using (var reader = new PdfReader(inStream))
+            using (var writer = new PdfWriter(outStream))
+            using (var pdfDoc = new PdfDocument(reader, writer))
+            {
+                if (needsLogos)
+                {
+                    PdfHeaderLogoOverStamper.ApplyToPdfDocument(pdfDoc, logos);
+                }
+                if (needsQr)
+                {
+                    StampVerificationQr(pdfDoc, receiptNo, verificationPortalBaseUrl, isLandscape);
+                }
+            }
+            return outStream.ToArray();
+        }
+        catch
+        {
+            return pdfBytes;
+        }
+    }
+
+    private static void StampVerificationQr(
+        PdfDocument pdfDoc,
+        string? receiptNo,
+        string? verificationPortalBaseUrl,
+        bool isLandscape)
+    {
+        if (string.IsNullOrWhiteSpace(receiptNo) || pdfDoc.GetNumberOfPages() < 1) return;
+
+        var page = pdfDoc.GetFirstPage();
+        var rawCode = $"NTC-OR-{receiptNo.Trim()}";
+        var payload = QrCodeRenderHelper.BuildPayload(rawCode, verificationPortalBaseUrl);
+        var rect = isLandscape
+            ? new Rectangle(22f, 18f, 46f, 46f)
+            : new Rectangle(18f, 18f, 44f, 44f);
+        QrCodeRenderHelper.StampQrOnPdfPage(pdfDoc, page, rect, payload);
     }
 
     private static void SetField(PdfAcroForm form, string fieldName, string? value)

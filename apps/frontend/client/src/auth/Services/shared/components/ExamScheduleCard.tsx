@@ -1,5 +1,5 @@
 import React from "react";
-import { View, Text, TouchableOpacity, StyleSheet, Alert } from "react-native";
+import { View, Text, TouchableOpacity, StyleSheet, Alert, useWindowDimensions } from "react-native";
 import { Icon, COLORS, TYPOGRAPHY } from "@edge/ui";
 
 export type FilingWindowStatus = "UPCOMING" | "OPEN" | "CLOSED";
@@ -141,6 +141,8 @@ export function ExamScheduleCard({
   onSelect,
   fallbackRegionName,
 }: ExamScheduleCardProps) {
+  const { width } = useWindowDimensions();
+  const isMobile = width < 640;
   const filingInfo = getFilingWindowInfo(
     schedule.startApplication,
     schedule.endApplication || schedule.applicationDeadline
@@ -243,7 +245,7 @@ export function ExamScheduleCard({
       {/* Grid of Key Schedule Details */}
       <View style={styles.detailsGrid}>
         {/* Exam Time */}
-        <View style={styles.detailItem}>
+        <View style={[styles.detailItem, isMobile && styles.detailItemMobile]}>
           <View style={styles.iconCircle}>
             <Icon name="clock" size={13} color="#0F2C59" />
           </View>
@@ -254,7 +256,7 @@ export function ExamScheduleCard({
         </View>
 
         {/* Region / Jurisdiction */}
-        <View style={styles.detailItem}>
+        <View style={[styles.detailItem, isMobile && styles.detailItemMobile]}>
           <View style={styles.iconCircle}>
             <Icon name="globe" size={13} color="#0F2C59" />
           </View>
@@ -265,7 +267,7 @@ export function ExamScheduleCard({
         </View>
 
         {/* Examination Venue */}
-        <View style={[styles.detailItem, { width: "100%" }]}>
+        <View style={[styles.detailItem, { width: "100%", minWidth: 0 }]}>
           <View style={styles.iconCircle}>
             <Icon name="map-pin" size={13} color="#DC2626" />
           </View>
@@ -276,7 +278,7 @@ export function ExamScheduleCard({
         </View>
 
         {/* Application Filing Window */}
-        <View style={styles.detailItem}>
+        <View style={[styles.detailItem, isMobile && styles.detailItemMobile]}>
           <View style={styles.iconCircle}>
             <Icon name="calendar" size={13} color="#059669" />
           </View>
@@ -289,7 +291,7 @@ export function ExamScheduleCard({
         </View>
 
         {/* Capacity / Slots */}
-        <View style={styles.detailItem}>
+        <View style={[styles.detailItem, isMobile && styles.detailItemMobile]}>
           <View style={styles.iconCircle}>
             <Icon name="users" size={13} color="#D97706" />
           </View>
@@ -358,7 +360,7 @@ const styles = StyleSheet.create({
     alignItems: "flex-start",
     gap: 10,
     flex: 1,
-    minWidth: 200,
+    minWidth: 0,
   },
   radioCircle: {
     width: 20,
@@ -452,6 +454,10 @@ const styles = StyleSheet.create({
     gap: 8,
     width: "48%",
     minWidth: 180,
+  },
+  detailItemMobile: {
+    width: "100%",
+    minWidth: 0,
   },
   iconCircle: {
     width: 24,

@@ -72,7 +72,11 @@ public class SubmitApplicationCommandValidator : AbstractValidator<SubmitApplica
             applicant.RuleFor(a => a.ContactNumber)
                 .NotEmpty()
                 .WithMessage("Applicant contact number is required.")
-                .Matches(@"^(0\d{10}|\+63\d{10}|63\d{10})$")
+                .Must(v =>
+                {
+                    var normalized = EDGE.Application.Common.Helpers.TextNormalizationHelper.NormalizeContactNumber(v);
+                    return System.Text.RegularExpressions.Regex.IsMatch(normalized, @"^(0\d{10}|\+63\d{10}|63\d{10})$");
+                })
                 .WithMessage("Applicant contact number must start with 0 (11 digits, e.g. 09171234567) or +63 (e.g. +639171234567).");
 
             // Each FormFieldValue must have a non-empty FieldId
@@ -88,6 +92,25 @@ public class SubmitApplicationCommandValidator : AbstractValidator<SubmitApplica
         RuleFor(x => x.ServiceVariantId)
             .Must(id => id == null || id != Guid.Empty)
             .WithMessage("Service Variant ID cannot be an empty GUID.");
+
+        RuleFor(x => x.SecondaryServiceVariantId)
+            .Must(id => id == null || id != Guid.Empty)
+            .WithMessage("Secondary Service Variant ID cannot be an empty GUID.");
+
+        RuleFor(x => x)
+            .Must(x => !x.ServiceVariantId.HasValue || !x.SecondaryServiceVariantId.HasValue || x.ServiceVariantId != x.SecondaryServiceVariantId)
+            .WithMessage("Secondary Service Variant ID cannot be the same as the primary Service Variant ID.");
+
+        RuleForEach(x => x.Applicants).ChildRules(applicant =>
+        {
+            applicant.RuleFor(a => a.SecondaryServiceVariantId)
+                .Must(id => id == null || id != Guid.Empty)
+                .WithMessage("Applicant Secondary Service Variant ID cannot be an empty GUID.");
+
+            applicant.RuleFor(a => a)
+                .Must(a => !a.ServiceVariantId.HasValue || !a.SecondaryServiceVariantId.HasValue || a.ServiceVariantId != a.SecondaryServiceVariantId)
+                .WithMessage("Applicant Secondary Service Variant ID cannot match its primary Service Variant ID.");
+        });
 
         RuleForEach(x => x.ServiceVariantElementIds)
             .NotEmpty()

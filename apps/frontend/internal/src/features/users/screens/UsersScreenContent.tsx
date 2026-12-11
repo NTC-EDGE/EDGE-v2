@@ -148,7 +148,13 @@ export function UsersScreenContent({
   const [selectedAccountType, setSelectedAccountType] = useState<string>('All');
   const [selectedStatus, setSelectedStatus] = useState<string>('All');
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
-  const [viewMode, setViewMode] = useState<ViewMode>('table');
+  const [viewMode, setViewMode] = useState<ViewMode>(width < 768 ? 'cards' : 'table');
+
+  useEffect(() => {
+    if (isMobile) {
+      setViewMode('cards');
+    }
+  }, [isMobile]);
 
   const [currentPage, setCurrentPage] = useState<number>(1);
 
@@ -440,28 +446,28 @@ export function UsersScreenContent({
       </View>
 
       <View style={[styles.kpiGrid, isMobile && styles.kpiGridMobile]}>
-        <View style={[styles.kpiCard, SHADOWS.card]}>
+        <View style={[styles.kpiCard, isMobile && styles.kpiCardMobile, SHADOWS.card]}>
           <View style={[styles.kpiIconBg, { backgroundColor: COLORS.brand.light }]}><Lucide name="users" size={20} color={COLORS.brand.secondary} /></View>
           <View style={styles.kpiTextGroup}>
             <Text style={styles.kpiLabel}>Registered Permittees</Text>
             <Text style={styles.kpiValue}>{stats.total}</Text>
           </View>
         </View>
-        <View style={[styles.kpiCard, SHADOWS.card]}>
+        <View style={[styles.kpiCard, isMobile && styles.kpiCardMobile, SHADOWS.card]}>
           <View style={[styles.kpiIconBg, { backgroundColor: COLORS.brand.purpleLight }]}><Lucide name="briefcase" size={20} color={COLORS.brand.purpleDark} /></View>
           <View style={styles.kpiTextGroup}>
             <Text style={styles.kpiLabel}>Corporate Entities</Text>
             <Text style={styles.kpiValue}>{stats.company}</Text>
           </View>
         </View>
-        <View style={[styles.kpiCard, SHADOWS.card]}>
+        <View style={[styles.kpiCard, isMobile && styles.kpiCardMobile, SHADOWS.card]}>
           <View style={[styles.kpiIconBg, { backgroundColor: COLORS.neutral[100] }]}><Lucide name="user" size={20} color={COLORS.neutral[700]} /></View>
           <View style={styles.kpiTextGroup}>
             <Text style={styles.kpiLabel}>Individual Operators</Text>
             <Text style={styles.kpiValue}>{stats.individual}</Text>
           </View>
         </View>
-        <View style={[styles.kpiCard, SHADOWS.card]}>
+        <View style={[styles.kpiCard, isMobile && styles.kpiCardMobile, SHADOWS.card]}>
           <View style={[styles.kpiIconBg, { backgroundColor: COLORS.semantic.successBg }]}><Lucide name="credit-card" size={20} color={COLORS.semantic.success} /></View>
           <View style={styles.kpiTextGroup}>
             <Text style={styles.kpiLabel}>Station Filings & Volume</Text>
@@ -471,7 +477,7 @@ export function UsersScreenContent({
       </View>
 
       <View style={[styles.toolbarSection, SHADOWS.card]}>
-        <View style={styles.searchWrapper}>
+        <View style={[styles.searchWrapper, isMobile && styles.searchWrapperMobile]}>
           <Lucide name="search" size={16} color={COLORS.neutral[400]} style={styles.searchIcon} />
           <TextInput
             style={styles.searchInput}
@@ -548,6 +554,7 @@ const styles = StyleSheet.create({
   },
   headerTitleGroup: {
     flex: 1,
+    minWidth: 0,
   },
   tenantTagRow: {
     flexDirection: 'row',
@@ -673,6 +680,10 @@ const styles = StyleSheet.create({
     borderColor: COLORS.neutral[200],
     padding: SPACING[16],
   },
+  kpiCardMobile: {
+    flex: 0,
+    width: '100%',
+  },
   kpiIconBg: {
     width: 44,
     height: 44,
@@ -717,7 +728,7 @@ const styles = StyleSheet.create({
   },
   searchWrapper: {
     flex: 1,
-    minWidth: 260,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: COLORS.neutral[50],
@@ -726,6 +737,10 @@ const styles = StyleSheet.create({
     borderRadius: RADIUS.input,
     paddingHorizontal: 10,
     height: 38,
+  },
+  searchWrapperMobile: {
+    flex: 0,
+    width: '100%',
   },
   searchIcon: {
     marginRight: SPACING[8],
@@ -746,6 +761,7 @@ const styles = StyleSheet.create({
   },
   chipFilterRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 4,
   },

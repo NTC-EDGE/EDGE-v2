@@ -29,22 +29,39 @@ function hasValidFileRef(urlStr: string, storedFileId?: string): boolean {
   );
 }
 
+export function isGeneratedPrintableDocument(
+  doc: Pick<ApplicationDocument, 'id' | 'name' | 'category'>
+): boolean {
+  if (
+    doc.category === 'ISSUED_PERMIT' ||
+    doc.category === 'RECEIPT' ||
+    doc.category === 'SOA' ||
+    doc.category === 'ADMISSION_SLIP'
+  ) {
+    return true;
+  }
+
+  const idLower = (doc.id || '').toLowerCase();
+  const nameLower = (doc.name || '').toLowerCase();
+  return (
+    idLower.startsWith('official-application-form-') ||
+    idLower.startsWith('official-issued-license-') ||
+    nameLower.startsWith('official_application_form_')
+  );
+}
+
 function resolveDocCategory(rawCategory: string | undefined, rawName: string): ApplicationDocument['category'] {
   const catLower = (rawCategory || '').toLowerCase();
   const nameLower = rawName.toLowerCase();
-  if (catLower.includes('admission') || nameLower.includes('admission')) return 'ADMISSION_SLIP';
-  if (catLower.includes('receipt') || nameLower.includes('receipt') || nameLower.includes('official_receipt')) {
+  if (catLower === 'attachment') return 'ATTACHMENT';
+  if (catLower.includes('admission') || nameLower.includes('admission_slip')) return 'ADMISSION_SLIP';
+  if (catLower.includes('receipt') || nameLower.includes('official_receipt')) {
     return 'RECEIPT';
   }
-  if (catLower.includes('soa') || nameLower.includes('soa') || nameLower.includes('statement_of_account')) {
+  if (catLower.includes('soa') || nameLower.includes('statement_of_account')) {
     return 'SOA';
   }
-  if (
-    catLower.includes('permit') ||
-    catLower.includes('license') ||
-    nameLower.includes('license') ||
-    nameLower.includes('certificate')
-  ) {
+  if (catLower.includes('issued') || catLower.includes('permit') || catLower.includes('license')) {
     return 'ISSUED_PERMIT';
   }
   return 'ATTACHMENT';

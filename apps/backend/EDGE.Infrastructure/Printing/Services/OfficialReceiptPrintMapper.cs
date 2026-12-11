@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using EDGE.Application.Receipts.Helpers;
 using EDGE.Domain.Entities;
 using EDGE.Domain.Enums;
 using EDGE.Infrastructure.Printing.Models;
@@ -180,18 +181,22 @@ public static class OfficialReceiptPrintMapper
 
         model.Items = itemsList;
 
-        // 5. Payment Instrument & Check Details
+        // 5. Payment Instrument & Check Details (supports single or multi-check per NTC MO 007-07-2026 Sec. 4)
         var paymentMethod = receipt?.PaymentMethod ?? activeOp?.PaymentMethod ?? PaymentMethod.Cash;
         if (paymentMethod == PaymentMethod.Check)
         {
             model.SelectedPaymentType = PaymentType.Check;
+            var multiCheckSummary =
+                NgcdsFeeBucketClassifier.TryFormatCheckSummaryFromRemarks(activeOp?.Remarks)
+                ?? NgcdsFeeBucketClassifier.TryFormatCheckSummaryFromRemarks(receipt?.Remarks);
+
             var checkNo = receipt?.CheckNumber ?? activeOp?.CheckNumber;
             var checkBank = receipt?.CheckBank ?? activeOp?.CheckBank ?? activeOp?.CheckName;
             var checkDate = receipt?.CheckDate ?? activeOp?.CheckDate;
 
-            model.TreasuryWarrantCheckMoneyOrderInfo = !string.IsNullOrWhiteSpace(checkBank)
-                ? $"{checkBank} #{checkNo}"
-                : checkNo;
+            model.TreasuryWarrantCheckMoneyOrderInfo = !string.IsNullOrWhiteSpace(multiCheckSummary)
+                ? multiCheckSummary
+                : (!string.IsNullOrWhiteSpace(checkBank) ? $"{checkBank} #{checkNo}" : checkNo);
 
             model.DateOfTreasuryWarrantCheckMoneyOrder = checkDate.HasValue
                 ? checkDate.Value.ToString("MM/dd/yyyy")

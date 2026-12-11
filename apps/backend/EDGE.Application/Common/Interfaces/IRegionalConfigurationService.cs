@@ -1,8 +1,24 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace EDGE.Application.Common.Interfaces;
+
+public class ServicePrerequisiteVisibilityDto
+{
+    public List<Guid> HiddenServiceIds { get; set; } = new();
+    public List<Guid> HiddenVariantIds { get; set; } = new();
+    public List<Guid> HiddenRequirementIds { get; set; } = new();
+    public List<Guid> HiddenNoteIds { get; set; } = new();
+}
+
+public class ClientServiceVisibilitySummaryDto
+{
+    public List<Guid> GloballyHiddenServiceIds { get; set; } = new();
+    public Dictionary<Guid, ServicePrerequisiteVisibilityDto> TenantVisibilityMap { get; set; } = new();
+    public Dictionary<Guid, bool> TenantCombinationApplicationsMap { get; set; } = new();
+}
 
 public class ReportSignatoriesDto
 {
@@ -36,6 +52,18 @@ public class RegionalConfigurationDto
     public bool AllowManualSoaNumber { get; set; }
     public bool AllowManualOpNumber { get; set; }
     public bool EnableInternalEmailNotifications { get; set; } = true;
+    public bool AllowCrossFieldOfficeCashier { get; set; }
+    public bool AllowCrossFieldOfficeAccountant { get; set; }
+    public bool RequireFeedbackBeforeRelease { get; set; } = true;
+    public bool AllowSystemAdminDataVisibility { get; set; } = true;
+    public bool AllowCombinationApplications { get; set; } = false;
+    public bool ChargeDuplicateFeeOnCombinedRenewal { get; set; } = true;
+    public List<string> EndorsementOnlyEvaluationRoles { get; set; } = new()
+    {
+        "regional_director",
+        "chief_eod",
+        "legal"
+    };
     public ReportSignatoriesDto? ReportSignatories { get; set; }
 }
 
@@ -49,5 +77,19 @@ public interface IRegionalConfigurationService
         bool allowManualOpNumber,
         string? rcCodeSoa = null,
         string? rcCodeOp = null,
+        CancellationToken cancellationToken = default);
+    Task<ServicePrerequisiteVisibilityDto> GetServiceVisibilityAsync(
+        Guid tenantId,
+        CancellationToken cancellationToken = default);
+    Task<ServicePrerequisiteVisibilityDto> UpdateServiceVisibilityAsync(
+        Guid tenantId,
+        ServicePrerequisiteVisibilityDto visibility,
+        CancellationToken cancellationToken = default);
+    Task<ClientServiceVisibilitySummaryDto> GetClientServiceVisibilitySummaryAsync(
+        CancellationToken cancellationToken = default);
+    Task<bool> IsSystemAdminDataVisibleAsync(
+        Guid tenantId,
+        CancellationToken cancellationToken = default);
+    Task<HashSet<Guid>> GetSystemAdminHiddenTenantIdsAsync(
         CancellationToken cancellationToken = default);
 }

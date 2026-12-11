@@ -133,7 +133,7 @@ export function SendFeedbackModal({
                   color={COLORS.brand[800]}
                 />
               </View>
-              <View style={{ flex: 1 }}>
+              <View style={{ flex: 1, minWidth: 160 }}>
                 <Text
                   style={[styles.modalTitle, isMobile && { fontSize: 17 }]}
                 >
@@ -225,12 +225,12 @@ export function SendFeedbackModal({
                     title="Submit Another Feedback"
                     variant="outline"
                     onPress={resetFeedbackForm}
-                    style={{ flex: 1 }}
+                    style={isMobile ? { width: "100%" } : { flex: 1 }}
                   />
                   <Button
                     title="Done"
                     onPress={closeFeedbackModal}
-                    style={{ flex: 1 }}
+                    style={isMobile ? { width: "100%" } : { flex: 1 }}
                   />
                 </View>
               </View>
@@ -479,7 +479,7 @@ export function SendFeedbackModal({
                       isMobile && { flexDirection: "column", gap: 0 },
                     ]}
                   >
-                    <View style={{ flex: 1 }}>
+                    <View style={isMobile ? undefined : { flex: 1 }}>
                       <Input
                         label="Your Name *"
                         placeholder="Juan Dela Cruz"
@@ -491,7 +491,7 @@ export function SendFeedbackModal({
                         style={{ marginBottom: isMobile ? 10 : 4 }}
                       />
                     </View>
-                    <View style={{ flex: 1 }}>
+                    <View style={isMobile ? undefined : { flex: 1 }}>
                       <Input
                         label="Your Email Address *"
                         placeholder="juan@domain.com"
@@ -606,8 +606,9 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    gap: 8,
     backgroundColor: "#F8FAFC",
-    paddingHorizontal: 18,
+    paddingHorizontal: 14,
     paddingVertical: 10,
     borderBottomWidth: 1,
     borderBottomColor: COLORS.neutral[200],
@@ -626,12 +627,15 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
+    flexShrink: 1,
+    minWidth: 0,
   },
   headerBadgeText: {
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontSize: 11,
     fontWeight: "700",
     color: COLORS.neutral[600],
+    flexShrink: 1,
   },
   closeBtn: {
     padding: 4,
@@ -639,6 +643,7 @@ const styles = StyleSheet.create({
   },
   titleHeaderBox: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     gap: 12,
     paddingHorizontal: 22,
@@ -769,6 +774,7 @@ const styles = StyleSheet.create({
   },
   selectedOfficeMetaBar: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     backgroundColor: "#F8FAFC",
     borderColor: COLORS.neutral[200],
@@ -803,6 +809,8 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   dropdownSubMeta: {
+    flex: 1,
+    minWidth: 120,
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontSize: 11,
     color: COLORS.neutral[500],
@@ -886,6 +894,8 @@ const styles = StyleSheet.create({
   },
   starsRow: {
     flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "center",
     alignItems: "center",
     gap: 6,
     marginBottom: 4,
@@ -1051,6 +1061,7 @@ const styles = StyleSheet.create({
   },
   submitButtonsGroup: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "flex-end",
     gap: 10,

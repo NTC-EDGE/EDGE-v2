@@ -17,17 +17,20 @@ public class AdminUpdateApplicationCommandHandler : IRequestHandler<AdminUpdateA
     private readonly ICurrentUserService _currentUserService;
     private readonly IUnitOfWork _unitOfWork;
     private readonly ILogger<AdminUpdateApplicationCommandHandler> _logger;
+    private readonly IUserRepository? _userRepository;
 
     public AdminUpdateApplicationCommandHandler(
         IApplicationFullRepository applicationRepository,
         ICurrentUserService currentUserService,
         IUnitOfWork unitOfWork,
-        ILogger<AdminUpdateApplicationCommandHandler> logger)
+        ILogger<AdminUpdateApplicationCommandHandler> logger,
+        IUserRepository? userRepository = null)
     {
         _applicationRepository = applicationRepository;
         _currentUserService = currentUserService;
         _unitOfWork = unitOfWork;
         _logger = logger;
+        _userRepository = userRepository;
     }
 
     public async Task<ApiResponse<Guid>> Handle(AdminUpdateApplicationCommand request, CancellationToken cancellationToken)
@@ -38,7 +41,22 @@ public class AdminUpdateApplicationCommandHandler : IRequestHandler<AdminUpdateA
             return ApiResponse<Guid>.Fail($"Application with ID {request.Id} was not found.");
         }
 
-        var staffName = _currentUserService.UserId ?? "NTC Agency Staff";
+        Guid? validUserId = null;
+        var staffName = !string.IsNullOrWhiteSpace(_currentUserService.FullName)
+            ? _currentUserService.FullName!
+            : (_currentUserService.Email ?? _currentUserService.UserId ?? "NTC Agency Staff");
+        var staffRole = "Staff";
+
+        if (_userRepository != null)
+        {
+            var userContext = await _userRepository.GetStaffUserContextAsync(_currentUserService.UserId, "Staff", cancellationToken);
+            if (userContext.UserId.HasValue && await _applicationRepository.UserExistsAsync(userContext.UserId.Value, cancellationToken))
+            {
+                validUserId = userContext.UserId.Value;
+            }
+            if (!string.IsNullOrWhiteSpace(userContext.StaffName)) staffName = userContext.StaffName;
+            if (!string.IsNullOrWhiteSpace(userContext.StaffRole)) staffRole = userContext.StaffRole;
+        }
 
         await _unitOfWork.BeginTransactionAsync(cancellationToken);
         try
@@ -417,6 +435,20 @@ public class AdminUpdateApplicationCommandHandler : IRequestHandler<AdminUpdateA
                     }
                 }
             }
+
+            await _applicationRepository.AddApplicationHistoryAsync(new ApplicationHistory
+            {
+                Id = Guid.NewGuid(),
+                ApplicationId = app.Id,
+                Action = "Application Record Edited",
+                FromStatus = app.Status,
+                ToStatus = app.Status,
+                PerformedByUserId = validUserId,
+                StaffName = staffName,
+                StaffRole = staffRole,
+                Remarks = $"Application details updated by {staffName}.",
+                Timestamp = DateTime.UtcNow
+            }, cancellationToken);
 
             await _applicationRepository.UpdateAsync(app, cancellationToken);
             await _unitOfWork.SaveChangesAsync(cancellationToken);

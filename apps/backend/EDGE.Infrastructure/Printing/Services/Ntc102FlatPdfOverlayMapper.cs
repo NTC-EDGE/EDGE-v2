@@ -13,19 +13,18 @@ public static class Ntc102FlatPdfOverlayMapper
     {
         var items = new List<FieldOverlay>();
 
-        // 1. TYPE OF APPLICATION
-        var actionField = app.TypeOfApplication switch
-        {
-            TypeOfApplication.New => Ntc102Fields.TypeOfApplication.New,
-            TypeOfApplication.Renewal => Ntc102Fields.TypeOfApplication.Renewal,
-            TypeOfApplication.Modification => Ntc102Fields.TypeOfApplication.Modification,
-            _ => Ntc102Fields.TypeOfApplication.New
-        };
-        items.Add(new CheckboxFieldOverlay(actionField, true));
+        // 1. TYPE OF APPLICATION (supports NTC/ARTA combinations: e.g. Renewal + Modification + Duplicate)
+        if (app.IsNew)
+            items.Add(new CheckboxFieldOverlay(Ntc102Fields.TypeOfApplication.New, true));
+        if (app.IsRenewal)
+            items.Add(new CheckboxFieldOverlay(Ntc102Fields.TypeOfApplication.Renewal, true));
+        if (app.IsModification)
+            items.Add(new CheckboxFieldOverlay(Ntc102Fields.TypeOfApplication.Modification, true));
 
-        if (app.TypeOfApplication == TypeOfApplication.Modification && !string.IsNullOrWhiteSpace(app.ModificationReason))
+        var effectiveReason = BuildReasonWithDuplicateAnnotation(app.IsModification ? app.ModificationReason : null, app.IsDuplicate);
+        if (!string.IsNullOrWhiteSpace(effectiveReason))
         {
-            items.Add(new TextFieldOverlay(Ntc102Fields.TypeOfApplication.ModificationReason, app.ModificationReason));
+            items.Add(new TextFieldOverlay(Ntc102Fields.TypeOfApplication.ModificationReason, effectiveReason));
         }
 
         if (app.NoOfYears.HasValue)
@@ -122,6 +121,7 @@ public static class Ntc102FlatPdfOverlayMapper
         if (!string.IsNullOrWhiteSpace(app.Declaration.SignatoryName))
         {
             items.Add(new TextFieldOverlay(Ntc102Fields.Declaration.SignatoryName, app.Declaration.SignatoryName));
+            OverlaySignatureHelper.AddSignatureAboveField(items, Ntc102Fields.Declaration.SignatoryName, app.Declaration.SignatureBytes);
         }
         if (app.Declaration.DateAccomplished != default)
         {
@@ -129,20 +129,14 @@ public static class Ntc102FlatPdfOverlayMapper
         }
 
         // 6. OFFICIAL RECEIPT BOX
-        if (app.Payment != null)
-        {
-            items.Add(new TextFieldOverlay(Ntc102Fields.Payment.OrNo, app.Payment.OrNo));
-            if (app.Payment.OrDate != default)
-            {
-                items.Add(new TextFieldOverlay(Ntc102Fields.Payment.OrDateMonthDay, app.Payment.OrDate.ToString("MM/dd")));
-                items.Add(new TextFieldOverlay(Ntc102Fields.Payment.OrDateYear, app.Payment.OrDate.ToString("yy")));
-            }
-            items.Add(new TextFieldOverlay(Ntc102Fields.Payment.Amount, $"PHP {app.Payment.Amount:N2}"));
-            if (!string.IsNullOrWhiteSpace(app.Payment.CollectingOfficer))
-            {
-                items.Add(new TextFieldOverlay(Ntc102Fields.Payment.CollectingOfficer, app.Payment.CollectingOfficer));
-            }
-        }
+        OverlaySignatureHelper.AddPaymentOverlays(
+            items,
+            app.Payment,
+            Ntc102Fields.Payment.OrNo,
+            Ntc102Fields.Payment.OrDateMonthDay,
+            Ntc102Fields.Payment.OrDateYear,
+            Ntc102Fields.Payment.Amount,
+            Ntc102Fields.Payment.CollectingOfficer);
 
         return items;
     }
@@ -177,5 +171,27 @@ public static class Ntc102FlatPdfOverlayMapper
             }
         }
         return items;
+    }
+
+    internal static string? BuildReasonWithDuplicateAnnotation(string? modificationReason, bool isDuplicate)
+    {
+        var trimmed = modificationReason?.Trim();
+        if (!isDuplicate)
+        {
+            return string.IsNullOrWhiteSpace(trimmed) ? null : trimmed;
+        }
+
+        const string duplicateNote = "WITH DUPLICATE REPLACEMENT (AFFIDAVIT OF LOSS)";
+        if (string.IsNullOrWhiteSpace(trimmed))
+        {
+            return duplicateNote;
+        }
+
+        if (trimmed.Contains("DUPLICATE", StringComparison.OrdinalIgnoreCase))
+        {
+            return trimmed;
+        }
+
+        return $"{trimmed} | {duplicateNote}";
     }
 }

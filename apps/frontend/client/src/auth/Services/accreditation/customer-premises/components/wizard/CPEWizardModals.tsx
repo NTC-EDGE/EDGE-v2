@@ -71,7 +71,8 @@ export function CPEWizardModals({
         "Application Submitted",
         "Your CPE accreditation application has been received and is now under review."
       );
-      setIsFeedbackModalOpen(true);
+      setIsFeedbackModalOpen(false);
+      setStep(8);
     } catch (err: unknown) {
       console.error("Failed to submit CPE application:", err);
       const msg = err instanceof Error && err.message.length > 0 ? err.message : "Filing submission failed. Please try again.";

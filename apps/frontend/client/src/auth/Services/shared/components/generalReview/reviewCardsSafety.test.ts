@@ -6,6 +6,7 @@ mock.module('react-native', () => ({
   View: (props: { children?: React.ReactNode }) => props.children,
   Text: (props: { children?: React.ReactNode }) => props.children,
   Image: () => null,
+  ActivityIndicator: () => null,
   TouchableOpacity: (props: { children?: React.ReactNode }) => props.children,
   Pressable: (props: { children?: React.ReactNode }) => props.children,
   ScrollView: (props: { children?: React.ReactNode }) => props.children,

@@ -7,8 +7,10 @@ export const dataViewStyles = StyleSheet.create({
     borderRadius: 6,
     padding: 12,
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
     marginBottom: 16,
   },
   opBanner: {
@@ -16,8 +18,10 @@ export const dataViewStyles = StyleSheet.create({
     borderRadius: 6,
     padding: 12,
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
     marginBottom: 16,
   },
   orBanner: {
@@ -25,8 +29,10 @@ export const dataViewStyles = StyleSheet.create({
     borderRadius: 6,
     padding: 12,
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
     marginBottom: 16,
   },
   bannerTitle: {
@@ -131,8 +137,10 @@ export const dataViewStyles = StyleSheet.create({
   },
   opPayorRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 6,
   },
   opPayorLabel: {
     fontFamily: TYPOGRAPHY.fonts.primary,
@@ -140,10 +148,13 @@ export const dataViewStyles = StyleSheet.create({
     color: '#64748B',
   },
   opPayorVal: {
+    flex: 1,
+    minWidth: 120,
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontSize: 11,
     fontWeight: TYPOGRAPHY.weights.semibold,
     color: '#0F172A',
+    textAlign: 'right',
   },
   opStatusCard: {
     backgroundColor: '#F0FDF4',

@@ -258,6 +258,7 @@ public static class ApplicationEndpoints
         group.MapGet("/{id:guid}/form/download", (
             Guid id,
             [FromQuery] Guid? applicantId,
+            [FromQuery] string? formCode,
             IApplicationFullRepository repository,
             IFormPrintingService printingService,
             HttpContext httpContext,
@@ -265,7 +266,8 @@ public static class ApplicationEndpoints
             IUserAuthorizationService userAuthorizationService,
             ITenantContextService tenantContextService,
             IUserRepository userRepository,
-            CancellationToken cancellationToken) =>
+            IOfficialReceiptRepository? receiptRepository = null,
+            CancellationToken cancellationToken = default) =>
             PrintApplicationFormEndpoint(
                 id,
                 applicantId,
@@ -276,8 +278,10 @@ public static class ApplicationEndpoints
                 userAuthorizationService,
                 tenantContextService,
                 userRepository,
+                receiptRepository,
                 download: true,
-                cancellationToken))
+                formCode: formCode,
+                cancellationToken: cancellationToken))
             .RequireAuthorization()
             .RequireRateLimiting(EDGE.Api.Services.RateLimitPolicies.HeavyCompute)
             .WithName("DownloadApplicationForm")
@@ -740,6 +744,7 @@ public static class ApplicationEndpoints
         {
             Id = id,
             Status = ApplicationStatus.Evaluating.ToString(),
+            Action = "Evaluation Started",
             Remarks = request?.Remarks ?? "Started evaluation process."
         };
         var result = await mediator.Send(command, cancellationToken);
@@ -973,6 +978,10 @@ public static class ApplicationEndpoints
         [FromQuery] Guid? applicantId,
         IApplicationFullRepository repository,
         IFormPrintingService printingService,
+        IFeedbackRepository feedbackRepository,
+        IRegionalConfigurationService regionalConfigurationService,
+        ITenantContextService tenantContextService,
+        ITenantDataVisibilityService tenantDataVisibilityService,
         HttpContext httpContext,
         [FromQuery] bool? download = null,
         CancellationToken cancellationToken = default)
@@ -982,6 +991,22 @@ public static class ApplicationEndpoints
         {
             return Results.NotFound(new { message = $"Application with ID '{id}' was not found." });
         }
+
+        if (app.TenantId != Guid.Empty &&
+            !await tenantDataVisibilityService.CanCurrentUserViewTenantOperationalDataAsync(app.TenantId, cancellationToken))
+        {
+            return Results.Json(
+                new
+                {
+                    code = "TENANT_DATA_PRIVACY_RESTRICTED",
+                    message = "This regional office has restricted System Admin access to its operational and issued documents."
+                },
+                statusCode: StatusCodes.Status403Forbidden);
+        }
+
+        var isInternalStaff = await tenantContextService.IsCurrentUserSuperAdminAsync(cancellationToken)
+            || (app.TenantId != Guid.Empty
+                && await tenantContextService.IsUserActiveMemberAsync(app.TenantId, cancellationToken));
 
         var orderedAppApplicants = (app.ApplicationApplicants ?? Enumerable.Empty<ApplicationApplicant>())
             .OrderBy(aa => aa.SequenceOrder)
@@ -994,10 +1019,53 @@ public static class ApplicationEndpoints
             existingIssuedDocs.Add(primaryIssuedDoc);
         }
 
-        if (existingIssuedDocs.Count == 0 &&
-            app.Status != ApplicationStatus.Completed &&
-            app.Status != ApplicationStatus.Approved &&
-            app.Status != ApplicationStatus.ForIssuance)
+        bool requireFeedbackBeforeRelease = false;
+        bool hasSubmittedFeedback = false;
+
+        if (!isInternalStaff && app.TenantId != Guid.Empty)
+        {
+            var regionalConfig = await regionalConfigurationService.GetConfigurationAsync(app.TenantId, cancellationToken);
+            requireFeedbackBeforeRelease = regionalConfig.RequireFeedbackBeforeRelease;
+
+            if (requireFeedbackBeforeRelease)
+            {
+                var submittedFeedback =
+                    await feedbackRepository.GetByApplicationIdAsync(app.Id, "PreRelease", cancellationToken)
+                    ?? await feedbackRepository.GetByApplicationIdAsync(app.Id, null, cancellationToken);
+                hasSubmittedFeedback = submittedFeedback != null;
+            }
+        }
+
+        var gateResult = EDGE.Application.Applications.Helpers.IssuedDocumentReleaseGateHelper.EvaluateAccess(
+            app.Status,
+            existingIssuedDocs.Count > 0,
+            isInternalStaff,
+            requireFeedbackBeforeRelease,
+            hasSubmittedFeedback);
+
+        if (gateResult.Decision == EDGE.Application.Applications.Helpers.IssuedDocumentReleaseDecision.DocumentNotYetIssuedForClient)
+        {
+            return Results.Json(
+                new
+                {
+                    code = gateResult.ErrorCode,
+                    message = gateResult.ErrorMessage
+                },
+                statusCode: StatusCodes.Status409Conflict);
+        }
+
+        if (gateResult.Decision == EDGE.Application.Applications.Helpers.IssuedDocumentReleaseDecision.FeedbackRequired)
+        {
+            return Results.Json(
+                new
+                {
+                    code = gateResult.ErrorCode,
+                    message = gateResult.ErrorMessage
+                },
+                statusCode: StatusCodes.Status428PreconditionRequired);
+        }
+
+        if (gateResult.Decision == EDGE.Application.Applications.Helpers.IssuedDocumentReleaseDecision.NotFoundUnissued)
         {
             return Results.NotFound(new { message = $"No issued document found for Application '{id}'. The application has not been issued yet." });
         }
@@ -1164,7 +1232,9 @@ public static class ApplicationEndpoints
         IUserAuthorizationService userAuthorizationService,
         ITenantContextService tenantContextService,
         IUserRepository userRepository,
+        IOfficialReceiptRepository? receiptRepository = null,
         [FromQuery] bool? download = null,
+        [FromQuery] string? formCode = null,
         CancellationToken cancellationToken = default)
     {
         var authUserId = currentUserService.UserId;
@@ -1177,6 +1247,22 @@ public static class ApplicationEndpoints
         if (app == null)
         {
             return Results.NotFound(new { message = $"Application with ID '{id}' was not found." });
+        }
+
+        if (app.TenantId != Guid.Empty)
+        {
+            var visibilityService = httpContext.RequestServices.GetService<ITenantDataVisibilityService>();
+            if (visibilityService != null &&
+                !await visibilityService.CanCurrentUserViewTenantOperationalDataAsync(app.TenantId, cancellationToken))
+            {
+                return Results.Json(
+                    new
+                    {
+                        code = "TENANT_DATA_PRIVACY_RESTRICTED",
+                        message = "This regional office has restricted System Admin access to its operational application forms."
+                    },
+                    statusCode: StatusCodes.Status403Forbidden);
+            }
         }
 
         var currentUser = await userRepository.ResolveCurrentUserAsync(currentUserService, cancellationToken);
@@ -1218,28 +1304,124 @@ public static class ApplicationEndpoints
             }
         }
 
-        var (pdfBytes, rawFileName, _) = ApplicationFormPrintMapper.PrintApplicationForm(app, printingService, applicantId);
+        var matchingReceipts = new List<EDGE.Domain.Entities.OfficialReceipt>();
+        if (receiptRepository != null)
+        {
+            try
+            {
+                var seenReceiptIds = new HashSet<Guid>();
+
+                // Fast indexed per-application query (covers direct ApplicationId AND linked OrderOfPayment.ApplicationId)
+                var appReceipts = await receiptRepository.GetByApplicationIdAsync(app.Id, cancellationToken);
+                if (appReceipts != null)
+                {
+                    foreach (var r in appReceipts)
+                    {
+                        if (r != null && seenReceiptIds.Add(r.Id))
+                        {
+                            matchingReceipts.Add(r);
+                        }
+                    }
+                }
+
+                // Fallback per-OP lookup (supports mocked repositories or legacy rows)
+                if (matchingReceipts.Count == 0)
+                {
+                    var activeOpIds = (app.OrdersOfPayment ?? Enumerable.Empty<EDGE.Domain.Entities.OrderOfPayment>())
+                        .Where(o => !o.IsDeleted && o.Id != Guid.Empty)
+                        .Select(o => o.Id)
+                        .Distinct()
+                        .ToList();
+
+                    foreach (var opId in activeOpIds)
+                    {
+                        var opReceipts = await receiptRepository.GetByOrderOfPaymentIdAsync(opId, cancellationToken);
+                        if (opReceipts != null)
+                        {
+                            foreach (var r in opReceipts)
+                            {
+                                if (r != null && seenReceiptIds.Add(r.Id))
+                                {
+                                    matchingReceipts.Add(r);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // Keep printing the official application form even if optional OR enrichment fails
+            }
+        }
+
+        // Resolve regional & configured officer signatories, cashier/proctor e-signatures, and submitted 1x1 photo
+        EDGE.Application.Applications.Dtos.RegionalSignatoriesDto? regionalSignatories = null;
+        try
+        {
+            regionalSignatories = await repository.GetRegionalSignatoriesAsync(app.TenantId, app.RegionId, cancellationToken);
+        }
+        catch
+        {
+            // Keep printing even if optional regional signatory lookup fails
+        }
+
+        ReportSignatoriesDto? configuredSignatories = null;
+        try
+        {
+            var configService = httpContext.RequestServices?.GetService<IRegionalConfigurationService>();
+            if (configService != null && app.TenantId != Guid.Empty)
+            {
+                var regionalConfig = await configService.GetConfigurationAsync(app.TenantId, cancellationToken);
+                configuredSignatories = regionalConfig?.ReportSignatories;
+            }
+        }
+        catch
+        {
+            // Keep printing even if optional tenant signatory config lookup fails
+        }
+
+        var mediator = httpContext.RequestServices?.GetService<IMediator>();
+        ApplicationFormPrintContext printContext;
+        try
+        {
+            printContext = await ApplicationFormMediaResolver.BuildPrintContextAsync(
+                app,
+                applicantId,
+                matchingReceipts,
+                regionalSignatories,
+                configuredSignatories,
+                userRepository,
+                mediator,
+                cancellationToken);
+        }
+        catch
+        {
+            printContext = new ApplicationFormPrintContext
+            {
+                OfficialReceipts = matchingReceipts,
+                RegionalSignatories = regionalSignatories,
+                ConfiguredSignatories = configuredSignatories
+            };
+        }
+
+        var (pdfBytes, rawFileName, resolvedFormCode) = ApplicationFormPrintMapper.PrintApplicationForm(app, printingService, applicantId, printContext, formCode);
         var safeFileName = SanitizePdfFileName(rawFileName);
+
+        httpContext.Response.Headers["X-Edge-Form-Code"] = resolvedFormCode;
+        httpContext.Response.Headers["X-Edge-Pdf-Engine"] = "iText7-Overlay";
 
         if (download == true)
         {
             return Results.File(pdfBytes, "application/pdf", safeFileName);
         }
 
-        httpContext.Response.Headers.ContentDisposition = $"inline; filename=\"{safeFileName}\"";
+        httpContext.Response.Headers.ContentDisposition = EDGE.Application.Common.Helpers.HttpFileNameHelper.BuildInlineContentDisposition(rawFileName, "Document.pdf");
         return Results.File(pdfBytes, "application/pdf", enableRangeProcessing: true);
     }
 
-    private static string SanitizePdfFileName(string rawName)
-    {
-        if (string.IsNullOrWhiteSpace(rawName)) return "Document.pdf";
-        var safeChars = rawName
-            .Select(ch => char.IsLetterOrDigit(ch) || ch == '-' || ch == '_' || ch == '.' ? ch : '_')
-            .ToArray();
-        var cleaned = new string(safeChars).Trim('_');
-        if (string.IsNullOrWhiteSpace(cleaned)) return "Document.pdf";
-        return cleaned.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) ? cleaned : $"{cleaned}.pdf";
-    }
+    private static string SanitizePdfFileName(string rawName) =>
+        EDGE.Application.Common.Helpers.HttpFileNameHelper.SanitizeAsciiPdfFileName(rawName, "Document.pdf");
 }
 
 public record TogglePinRequest(bool? IsPinned);

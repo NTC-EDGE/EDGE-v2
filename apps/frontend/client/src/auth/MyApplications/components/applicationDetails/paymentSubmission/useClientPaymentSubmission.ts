@@ -2,6 +2,9 @@ import { useState, useMemo, useEffect } from 'react';
 import { Application } from '../../../data/applicationsData';
 import {
   applicationService,
+  computeNgcdsBucketAllocations,
+  extractCombinedCheckDetails,
+  NgcdsFeeBucketKey,
   PaymentMethodDto,
   PaymentBreakdown,
   PaymentBreakdownItem,
@@ -17,8 +20,9 @@ import {
   ONLINE_PAYMENT_CHANNELS,
   CombinationRow,
   CheckProofFile,
+  NgcdsBucketPaymentRow,
 } from './paymentSubmissionTypes';
-import { uploadCheckProof } from './checkProofUploadHelper';
+import { uploadCheckProof, rollbackUploadedCheckProofs } from './checkProofUploadHelper';
 
 interface UseClientPaymentSubmissionProps {
   app: Application;
@@ -45,8 +49,42 @@ export function useClientPaymentSubmission({ app, onClose, onSuccess, visible }:
 
   const tenantId = resolveApplicationTenantId(app);
 
+  // NTC MO No. 007-07-2026: classify SOA line items into the 4 official NGCDS fee buckets
+  const ngcdsAllocations = useMemo(() => {
+    const rawLineItems =
+      app.soa && Array.isArray(app.soa.lineItems) && app.soa.lineItems.length > 0
+        ? app.soa.lineItems
+        : Array.isArray(app.soaItems)
+        ? app.soaItems
+        : [];
+    return computeNgcdsBucketAllocations(rawLineItems);
+  }, [app]);
+
+  const hasMultipleNgcdsBuckets = ngcdsAllocations.length >= 2;
+
+  const createDefaultNgcdsBucketRows = (): NgcdsBucketPaymentRow[] =>
+    ngcdsAllocations.map((alloc) => ({
+      ngcdsBucket: alloc.key,
+      bucketLabel: alloc.label,
+      shortLabel: alloc.shortLabel,
+      btrClearingAccount: alloc.btrClearingAccount,
+      lbpAccountNumber: alloc.lbpAccountNumber,
+      amount: alloc.amount,
+      // When user selects Check mode, default ALL applicable fee categories to separate Checks
+      // with their equivalent amounts (NTC MO 007-07-2026 Sec. 3.1).
+      mode: 'Check',
+      checkNumber: '',
+      checkBank: '',
+      checkDate: '',
+      referenceNumber: '',
+      onlineChannel: 'LandBank',
+      checkProofFile: null,
+    }));
+
   const [selectedMode, setSelectedMode] = useState<ModeOfPayment>('Online');
   const [onlineChannel, setOnlineChannel] = useState<OnlinePaymentChannel>('LandBank');
+  const [useSeparateOnlineRefs, setUseSeparateOnlineRefs] = useState(false);
+  const [ngcdsBucketRows, setNgcdsBucketRows] = useState<NgcdsBucketPaymentRow[]>(createDefaultNgcdsBucketRows);
   const [referenceNumber, setReferenceNumber] = useState('');
   const [payorName, setPayorName] = useState(app.applicantName || app.companyName || '');
   const [remarks, setRemarks] = useState('');
@@ -111,6 +149,8 @@ export function useClientPaymentSubmission({ app, onClose, onSuccess, visible }:
     if (visible) {
       setSelectedMode('Online');
       setOnlineChannel('LandBank');
+      setUseSeparateOnlineRefs(false);
+      setNgcdsBucketRows(createDefaultNgcdsBucketRows());
       setReferenceNumber('');
       setPayorName(app.applicantName || app.companyName || '');
       setRemarks('');
@@ -204,6 +244,72 @@ export function useClientPaymentSubmission({ app, onClose, onSuccess, visible }:
     setErrorMessage(null);
   };
 
+  const handleUpdateNgcdsBucketRow = (
+    bucket: NgcdsFeeBucketKey,
+    updates: Partial<NgcdsBucketPaymentRow>
+  ) => {
+    setNgcdsBucketRows((prev) =>
+      prev.map((row) => (row.ngcdsBucket === bucket ? { ...row, ...updates } : row))
+    );
+    setErrorMessage(null);
+  };
+
+  const applyNgcdsPreset = () => {
+    if (!hasMultipleNgcdsBuckets) return;
+    // In Combination mode: create separate Check rows for major non-DST/non-UPLRF buckets
+    // (e.g., All Other Fees + SUF) and sum the remaining buckets (e.g., UPLRF + DST) into 1 Cash row.
+    const checkBuckets = ngcdsAllocations.filter(
+      (a) => a.key !== 'DST' && a.key !== 'UPLRF'
+    );
+    const cashBuckets = ngcdsAllocations.filter(
+      (a) => a.key === 'DST' || a.key === 'UPLRF'
+    );
+
+    const rows: CombinationRow[] = [];
+    const primaryCheckBuckets =
+      checkBuckets.length > 0 ? checkBuckets : ngcdsAllocations.slice(0, 1);
+    const remainingCashBuckets =
+      checkBuckets.length > 0 ? cashBuckets : ngcdsAllocations.slice(1);
+
+    primaryCheckBuckets.forEach((alloc, idx) => {
+      rows.push({
+        id: `ngcds-chk-${idx + 1}`,
+        mode: 'Check',
+        amount: alloc.amount.toFixed(2),
+        ngcdsBucket: alloc.key,
+        bucketLabel: alloc.shortLabel,
+        checkNumber: '',
+        checkBank: '',
+        checkDate: '',
+        referenceNumber: '',
+        onlineChannel: 'LandBank',
+        checkProofFile: null,
+      });
+    });
+
+    if (remainingCashBuckets.length > 0) {
+      const cashSum =
+        Math.round(remainingCashBuckets.reduce((sum, a) => sum + a.amount, 0) * 100) / 100;
+      const singleCashBucket = remainingCashBuckets.length === 1 ? remainingCashBuckets[0] : undefined;
+      rows.push({
+        id: 'ngcds-cash-sum',
+        mode: 'Cash',
+        amount: cashSum.toFixed(2),
+        ngcdsBucket: singleCashBucket?.key,
+        bucketLabel: remainingCashBuckets.map((a) => a.shortLabel).join(' + '),
+        checkNumber: '',
+        checkBank: '',
+        checkDate: '',
+        referenceNumber: '',
+        onlineChannel: 'LandBank',
+        checkProofFile: null,
+      });
+    }
+
+    setCombinationRows(rows);
+    setErrorMessage(null);
+  };
+
   const handleAddCombinationRow = () => {
     if (totalAmountDue > 0 && combinationTotalAllocated >= totalAmountDue) {
       setErrorMessage(
@@ -272,7 +378,52 @@ export function useClientPaymentSubmission({ app, onClose, onSuccess, visible }:
       ONLINE_PAYMENT_CHANNELS[0];
     const channelLabel = activeChannelMeta?.label || 'Online';
 
-    if (selectedMode === 'Check') {
+    const isNgcdsCheckSplit = selectedMode === 'Check' && hasMultipleNgcdsBuckets;
+    const isNgcdsOnlineSplit = selectedMode === 'Online' && hasMultipleNgcdsBuckets && useSeparateOnlineRefs;
+
+    if (isNgcdsCheckSplit) {
+      const seenCheckNumbers = new Set<string>();
+      for (const row of ngcdsBucketRows) {
+        if (row.mode === 'Check') {
+          const trimmedCheck = row.checkNumber.trim();
+          if (!trimmedCheck) {
+            setErrorMessage(`Please enter the Check Number for ${row.shortLabel}.`);
+            return;
+          }
+          const normalizedCheck = trimmedCheck.toUpperCase();
+          if (seenCheckNumbers.has(normalizedCheck)) {
+            setErrorMessage(
+              `Separate checks are required per fee category (NTC MO 007-07-2026). Check #${trimmedCheck} cannot be reused.`
+            );
+            return;
+          }
+          seenCheckNumbers.add(normalizedCheck);
+
+          if (!row.checkBank.trim()) {
+            setErrorMessage(`Please specify the Drawee Bank for ${row.shortLabel}.`);
+            return;
+          }
+          if (!row.checkDate.trim()) {
+            setErrorMessage(`Please specify the Check Date for ${row.shortLabel}.`);
+            return;
+          }
+          if (row.checkProofFile === null) {
+            setErrorMessage(`Please attach a photo of the check for ${row.shortLabel} as reference.`);
+            return;
+          }
+        } else if (row.mode === 'Online' && !row.referenceNumber.trim()) {
+          setErrorMessage(`Please enter the Online Reference / E-Receipt Number for ${row.shortLabel}.`);
+          return;
+        }
+      }
+    } else if (isNgcdsOnlineSplit) {
+      for (const row of ngcdsBucketRows) {
+        if (!row.referenceNumber.trim()) {
+          setErrorMessage(`Please enter the Online Reference / E-Receipt Number for ${row.shortLabel}.`);
+          return;
+        }
+      }
+    } else if (selectedMode === 'Check') {
       if (!checkNumber.trim()) {
         setErrorMessage('Please enter the Check Number.');
         return;
@@ -285,11 +436,21 @@ export function useClientPaymentSubmission({ app, onClose, onSuccess, visible }:
         setErrorMessage('Please specify the Check Date.');
         return;
       }
+      if (checkProofFile === null) {
+        setErrorMessage('Please attach a photo of the check as reference.');
+        return;
+      }
     } else if (selectedMode === 'Combination') {
       if (combinationRows.length < 2) {
         setErrorMessage('Combination payments require at least two payment modes.');
         return;
       }
+
+      const seenCombCheckNumbers = new Set<string>();
+      const maxSingleBucketAmount =
+        ngcdsAllocations.length > 0
+          ? Math.max(...ngcdsAllocations.map((a) => a.amount))
+          : totalAmountDue;
 
       for (let i = 0; i < combinationRows.length; i++) {
         const row = combinationRows[i];
@@ -304,8 +465,28 @@ export function useClientPaymentSubmission({ app, onClose, onSuccess, visible }:
             setErrorMessage(`Check payment #${i + 1} requires both Check Number and Drawee Bank.`);
             return;
           }
+          const normalizedCheck = row.checkNumber.trim().toUpperCase();
+          if (seenCombCheckNumbers.has(normalizedCheck)) {
+            setErrorMessage(
+              `Separate checks are required per fee category (NTC MO 007-07-2026). Check #${row.checkNumber.trim()} cannot be reused.`
+            );
+            return;
+          }
+          seenCombCheckNumbers.add(normalizedCheck);
+
           if (!row.checkDate.trim()) {
             setErrorMessage(`Check payment #${i + 1} requires the Check Date.`);
+            return;
+          }
+          if (row.checkProofFile === null || row.checkProofFile === undefined) {
+            const labelSuffix = row.bucketLabel ? ` (${row.bucketLabel})` : '';
+            setErrorMessage(`Check payment #${i + 1}${labelSuffix} requires a photo of the check as reference.`);
+            return;
+          }
+          if (hasMultipleNgcdsBuckets && rowAmt > maxSingleBucketAmount + 0.01) {
+            setErrorMessage(
+              `A single check (₱${rowAmt.toFixed(2)}) cannot combine multiple fee categories (max single fee category: ₱${maxSingleBucketAmount.toFixed(2)}). Use separate checks per fee type or sum the remaining fees in Cash (NTC MO 007-07-2026).`
+            );
             return;
           }
         }
@@ -351,8 +532,12 @@ export function useClientPaymentSubmission({ app, onClose, onSuccess, visible }:
 
     setIsSubmitting(true);
 
+    // Track every file uploaded during this submit attempt so we can delete all of them
+    // if a subsequent upload or the payment save call fails.
+    const uploadedFileIds: string[] = [];
+
     let singleProofFileId: string | null = null;
-    if ((selectedMode === 'Check' || selectedMode === 'Online') && checkProofFile !== null) {
+    if (!isNgcdsCheckSplit && !isNgcdsOnlineSplit && (selectedMode === 'Check' || selectedMode === 'Online') && checkProofFile !== null) {
       const uploadRes = await uploadCheckProof(checkProofFile, tenantId);
       if (!uploadRes.success) {
         setIsSubmitting(false);
@@ -362,6 +547,27 @@ export function useClientPaymentSubmission({ app, onClose, onSuccess, visible }:
         return;
       }
       singleProofFileId = uploadRes.fileId;
+      uploadedFileIds.push(uploadRes.fileId);
+    }
+
+    const ngcdsProofIdMap = new Map<NgcdsFeeBucketKey, string>();
+    if (isNgcdsCheckSplit || isNgcdsOnlineSplit) {
+      for (const row of ngcdsBucketRows) {
+        const activeRowMode: PaymentItemMode = isNgcdsOnlineSplit ? 'Online' : row.mode;
+        if ((activeRowMode === 'Check' || activeRowMode === 'Online') && row.checkProofFile !== null) {
+          const uploadRes = await uploadCheckProof(row.checkProofFile, tenantId);
+          if (!uploadRes.success) {
+            await rollbackUploadedCheckProofs(uploadedFileIds, tenantId);
+            setIsSubmitting(false);
+            const msg = `Proof Upload Failed for "${row.shortLabel}": ${uploadRes.error}`;
+            setErrorMessage(msg);
+            toast.error('Upload Failed', msg);
+            return;
+          }
+          ngcdsProofIdMap.set(row.ngcdsBucket, uploadRes.fileId);
+          uploadedFileIds.push(uploadRes.fileId);
+        }
+      }
     }
 
     const combinationProofIdMap = new Map<string, string>();
@@ -370,14 +576,16 @@ export function useClientPaymentSubmission({ app, onClose, onSuccess, visible }:
         if ((row.mode === 'Check' || row.mode === 'Online') && row.checkProofFile !== null && row.checkProofFile !== undefined) {
           const uploadRes = await uploadCheckProof(row.checkProofFile, tenantId);
           if (!uploadRes.success) {
+            await rollbackUploadedCheckProofs(uploadedFileIds, tenantId);
             setIsSubmitting(false);
-            const rowDesc = row.mode === 'Check' ? (row.checkBank || 'Check') : (row.onlineChannel || 'Online');
+            const rowDesc = row.mode === 'Check' ? (row.bucketLabel || row.checkBank || 'Check') : (row.onlineChannel || 'Online');
             const msg = `Proof Upload Failed for "${rowDesc}": ${uploadRes.error}`;
             setErrorMessage(msg);
             toast.error('Upload Failed', msg);
             return;
           }
           combinationProofIdMap.set(row.id, uploadRes.fileId);
+          uploadedFileIds.push(uploadRes.fileId);
         }
       }
     }
@@ -386,7 +594,75 @@ export function useClientPaymentSubmission({ app, onClose, onSuccess, visible }:
     let primaryRef = '';
     let breakdown: PaymentBreakdown;
 
-    if (selectedMode === 'CashierOTC') {
+    if (isNgcdsCheckSplit || isNgcdsOnlineSplit) {
+      const breakdownItems: PaymentBreakdownItem[] = [];
+      const cashRows: NgcdsBucketPaymentRow[] = [];
+
+      ngcdsBucketRows.forEach((row, idx) => {
+        const effectiveMode: PaymentItemMode = isNgcdsOnlineSplit ? 'Online' : row.mode;
+        if (effectiveMode === 'Cash') {
+          cashRows.push(row);
+          return;
+        }
+
+        const rowProofId = ngcdsProofIdMap.get(row.ngcdsBucket);
+        const rowCh = ONLINE_PAYMENT_CHANNELS.find((ch) => ch.id === row.onlineChannel);
+        breakdownItems.push({
+          id: `ngcds-${row.ngcdsBucket.toLowerCase()}-${idx + 1}`,
+          mode: effectiveMode,
+          amount: row.amount,
+          ngcdsBucket: row.ngcdsBucket,
+          bucketLabel: row.shortLabel,
+          checkNumber: effectiveMode === 'Check' && row.checkNumber.trim() ? row.checkNumber.trim() : undefined,
+          checkBank: effectiveMode === 'Check' && row.checkBank.trim() ? row.checkBank.trim() : undefined,
+          checkDate: effectiveMode === 'Check' && row.checkDate.trim() ? row.checkDate.trim() : undefined,
+          referenceNumber: effectiveMode === 'Online' && row.referenceNumber.trim() ? row.referenceNumber.trim() : undefined,
+          remarks: effectiveMode === 'Online' ? `Gateway: ${rowCh?.shortLabel || row.onlineChannel}` : undefined,
+          proofFileId: rowProofId,
+          proofFileName: row.checkProofFile?.name,
+          proofFileUri: row.checkProofFile?.uri,
+        });
+      });
+
+      // Sum any Cash-selected buckets into a single Cash payment item (e.g., UPLRF + DST summed in Cash)
+      if (cashRows.length > 0) {
+        const totalCash = Math.round(cashRows.reduce((sum, r) => sum + r.amount, 0) * 100) / 100;
+        const singleCashRow = cashRows.length === 1 ? cashRows[0] : undefined;
+        breakdownItems.push({
+          id: singleCashRow ? `ngcds-${singleCashRow.ngcdsBucket.toLowerCase()}-cash` : 'ngcds-cash-sum',
+          mode: 'Cash',
+          amount: totalCash,
+          ngcdsBucket: singleCashRow?.ngcdsBucket,
+          bucketLabel: cashRows.map((r) => r.shortLabel).join(' + '),
+        });
+      }
+
+      const hasAnyCheck = breakdownItems.some((i) => i.mode === 'Check');
+      const hasAnyCash = breakdownItems.some((i) => i.mode === 'Cash');
+      mappedPaymentMethod = isNgcdsOnlineSplit
+        ? 'Online'
+        : hasAnyCheck
+        ? 'Check'
+        : hasAnyCash
+        ? 'Cash'
+        : 'Online';
+
+      const combinedChecks = extractCombinedCheckDetails(breakdownItems);
+      const firstOnlineItem = breakdownItems.find((i) => i.mode === 'Online' && i.referenceNumber);
+      primaryRef = combinedChecks.checkNumber || firstOnlineItem?.referenceNumber || 'NGCDS-SPLIT';
+
+      const firstNgcdsProofId = Array.from(ngcdsProofIdMap.values())[0];
+
+      breakdown = {
+        isCombination: true,
+        isNgcdsSeparated: true,
+        totalAmount: totalAmountDue,
+        items: breakdownItems,
+        payorName: payorName.trim() || undefined,
+        userNotes: remarks.trim() || undefined,
+        proofOfPaymentFileId: firstNgcdsProofId,
+      };
+    } else if (selectedMode === 'CashierOTC') {
       mappedPaymentMethod = 'Cash';
       primaryRef = 'CASHIER-OTC';
       breakdown = {
@@ -451,6 +727,8 @@ export function useClientPaymentSubmission({ app, onClose, onSuccess, visible }:
           id: `comb-${idx + 1}`,
           mode: r.mode,
           amount: Number(r.amount) || 0,
+          ngcdsBucket: r.ngcdsBucket,
+          bucketLabel: r.bucketLabel,
           checkNumber: r.mode === 'Check' && r.checkNumber.trim() ? r.checkNumber.trim() : undefined,
           checkBank: r.mode === 'Check' && r.checkBank.trim() ? r.checkBank.trim() : undefined,
           checkDate: r.mode === 'Check' && r.checkDate.trim() ? r.checkDate.trim() : undefined,
@@ -464,6 +742,7 @@ export function useClientPaymentSubmission({ app, onClose, onSuccess, visible }:
 
       breakdown = {
         isCombination: true,
+        isNgcdsSeparated: combinationRows.some((r) => r.ngcdsBucket !== undefined),
         totalAmount: combinationTotalAllocated,
         items: breakdownItems,
         payorName: payorName.trim() || undefined,
@@ -497,20 +776,30 @@ export function useClientPaymentSubmission({ app, onClose, onSuccess, visible }:
     }
 
     const serializedRemarks = serializePaymentBreakdown(breakdown);
-    const checkRow = combinationRows.find((r) => r.mode === 'Check');
-    const directCheckNumber = selectedMode === 'Check'
-      ? (checkNumber.trim() || undefined)
-      : (checkRow?.checkNumber.trim() || undefined);
-    const directCheckBank = selectedMode === 'Check'
-      ? (checkBank.trim() || undefined)
-      : (checkRow?.checkBank.trim() || undefined);
-    const directCheckDate = selectedMode === 'Check'
-      ? (checkDate.trim() || undefined)
-      : (checkRow?.checkDate.trim() || undefined);
+    const combinedCheckMeta = extractCombinedCheckDetails(breakdown.items);
+    const directCheckNumber =
+      combinedCheckMeta.checkNumber.length > 0
+        ? combinedCheckMeta.checkNumber
+        : selectedMode === 'Check'
+        ? (checkNumber.trim() || undefined)
+        : undefined;
+    const directCheckBank =
+      combinedCheckMeta.checkBank.length > 0
+        ? combinedCheckMeta.checkBank
+        : selectedMode === 'Check'
+        ? (checkBank.trim() || undefined)
+        : undefined;
+    const directCheckDate =
+      combinedCheckMeta.checkDate.length > 0
+        ? combinedCheckMeta.checkDate
+        : selectedMode === 'Check'
+        ? (checkDate.trim() || undefined)
+        : undefined;
 
-    const firstCombinationProofId = Array.from(combinationProofIdMap.values())[0] ?? null;
+    const firstCombinationProofId =
+      Array.from(ngcdsProofIdMap.values())[0] ?? Array.from(combinationProofIdMap.values())[0] ?? null;
     const finalProofFileId =
-      selectedMode === 'Check' || selectedMode === 'Online'
+      !isNgcdsCheckSplit && !isNgcdsOnlineSplit && (selectedMode === 'Check' || selectedMode === 'Online')
         ? singleProofFileId
         : firstCombinationProofId;
 
@@ -527,15 +816,21 @@ export function useClientPaymentSubmission({ app, onClose, onSuccess, visible }:
       checkDate: directCheckDate,
     };
 
-    const [, error] = await applicationService.submitPayment(app.id, payload);
-    setIsSubmitting(false);
+    const [submitRes, error] = await applicationService.submitPayment(app.id, payload);
 
-    if (error) {
-      setErrorMessage(error);
-      toast.error(error);
+    if (error !== null || submitRes === null || submitRes.succeeded === false) {
+      await rollbackUploadedCheckProofs(uploadedFileIds, tenantId);
+      setIsSubmitting(false);
+      const failureMsg =
+        error ??
+        submitRes?.message ??
+        'Failed to save payment submission. Uploaded check photos have been rolled back.';
+      setErrorMessage(failureMsg);
+      toast.error(failureMsg);
       return;
     }
 
+    setIsSubmitting(false);
     toast.success('Payment reference and preference submitted successfully!');
     onSuccess();
     onClose();
@@ -543,6 +838,13 @@ export function useClientPaymentSubmission({ app, onClose, onSuccess, visible }:
 
   return {
     totalAmountDue,
+    ngcdsAllocations,
+    hasMultipleNgcdsBuckets,
+    ngcdsBucketRows,
+    handleUpdateNgcdsBucketRow,
+    useSeparateOnlineRefs,
+    setUseSeparateOnlineRefs,
+    applyNgcdsPreset,
     selectedMode,
     setSelectedMode,
     onlineChannel,

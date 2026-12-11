@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import { View, Text, TouchableOpacity, useWindowDimensions } from "react-native";
 import { TYPOGRAPHY, COLORS, Icon } from "@edge/ui";
 import { NTCService } from "../../data/servicesData";
@@ -40,6 +40,7 @@ export function GeneralDocumentUploadStep({
 }: GeneralDocumentUploadStepProps) {
   const { width } = useWindowDimensions();
   const isDesktop = width >= 768;
+  const [showCombinedDocInfo, setShowCombinedDocInfo] = useState(false);
   const isLifetime =
     (service.title || "").toUpperCase().includes("LIFETIME AMATEUR") ||
     (activeApplicant.selectedVariantId && activeApplicant.selectedVariantId.includes("life"));
@@ -209,6 +210,48 @@ export function GeneralDocumentUploadStep({
           <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, color: "#78350F", lineHeight: 18 }}>
             Applicant showing original ID upon inspection. Applicant must be at least 60 years of age and have rendered 15+ consecutive years of amateur service.
           </Text>
+        </View>
+      )}
+
+      {(Boolean(activeApplicant.includeModification && activeApplicant.secondaryServiceVariantId) ||
+        Boolean(activeApplicant.includeDuplicate)) && (
+        <View style={{ gap: 6 }}>
+          <TouchableOpacity
+            activeOpacity={0.75}
+            onPress={() => setShowCombinedDocInfo((prev) => !prev)}
+            accessibilityRole="button"
+            accessibilityLabel="Toggle combined document checklist guidelines"
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              alignSelf: "flex-start",
+              gap: 6,
+              paddingHorizontal: 10,
+              paddingVertical: 6,
+              borderRadius: 999,
+              backgroundColor: showCombinedDocInfo ? "#DBEAFE" : "#F1F5F9",
+              borderWidth: 1,
+              borderColor: showCombinedDocInfo ? "#93C5FD" : "#CBD5E1",
+            }}
+          >
+            <Icon name="info" size={13} color={showCombinedDocInfo ? "#1D4ED8" : "#475569"} />
+            <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 11.5, fontWeight: "600", color: showCombinedDocInfo ? "#1D4ED8" : "#475569" }}>
+              {showCombinedDocInfo ? "Hide Combined Checklist Info" : "Combined Checklist Info"}
+            </Text>
+          </TouchableOpacity>
+          {showCombinedDocInfo && (
+            <View style={{ backgroundColor: "#EFF6FF", borderColor: "#93C5FD", borderWidth: 1, borderRadius: 10, padding: 12, gap: 4 }}>
+              <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12.5, fontWeight: "700", color: "#1E40AF" }}>
+                Combined Application Document Checklist (NTC Citizen&apos;s Charter &amp; ARTA)
+              </Text>
+              <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, color: "#1E3A8A", lineHeight: 17 }}>
+                Requirements across your combined actions have been automatically merged and deduplicated below.
+                {activeApplicant.includeDuplicate
+                  ? " Because Duplicate Replacement is included, a Notarized Affidavit of Loss is required and substitutes for surrendering the previous original license/certificate."
+                  : ""}
+              </Text>
+            </View>
+          )}
         </View>
       )}
 

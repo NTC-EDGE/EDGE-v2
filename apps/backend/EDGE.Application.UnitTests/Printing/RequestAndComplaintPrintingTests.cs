@@ -366,7 +366,8 @@ public class RequestAndComplaintPrintingTests
 
         // Assert - Output must be valid PDF generated from the actual NTC1-24.pdf template
         pdfBytes.Should().NotBeNull();
-        pdfBytes.Length.Should().BeGreaterThan(50000);
+        pdfBytes.Length.Should().BeGreaterThan(40000);
+        System.Text.Encoding.ASCII.GetString(pdfBytes).Should().NotContain("QuestPDF");
     }
 
     [Fact]

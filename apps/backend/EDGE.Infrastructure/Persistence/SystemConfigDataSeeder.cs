@@ -214,6 +214,71 @@ public static class SystemConfigDataSeeder
                 Description = "Internal Officer Portal Only: When active, locks the Internal Officer Portal and disables staff evaluations, accounting, and cashier actions while keeping the Client Portal open.",
                 DataType = "Boolean",
                 IsPublic = true
+            },
+
+            // 7. Report Branding (Document & Report Logos)
+            new()
+            {
+                Category = "ReportBranding",
+                Key = "REPORT_LOGO_LEFT_STORAGE_KEY",
+                Value = "",
+                Description = "Internal storage key for custom Left Header Seal (defaults to built-in Republic of the Philippines Seal when blank).",
+                DataType = "String",
+                IsPublic = false
+            },
+            new()
+            {
+                Category = "ReportBranding",
+                Key = "REPORT_LOGO_LEFT_VERSION",
+                Value = "default",
+                Description = "Cache-busting version token for the Left Header Seal used across reports.",
+                DataType = "String",
+                IsPublic = true
+            },
+            new()
+            {
+                Category = "ReportBranding",
+                Key = "REPORT_LOGO_LEFT_FILENAME",
+                Value = "",
+                Description = "Display file name of the uploaded Left Header Seal.",
+                DataType = "String",
+                IsPublic = true
+            },
+            new()
+            {
+                Category = "ReportBranding",
+                Key = "REPORT_LOGO_AGENCY_STORAGE_KEY",
+                Value = "",
+                Description = "Internal storage key for custom Right Header / NTC Official Agency Seal (defaults to built-in NTC Seal when blank).",
+                DataType = "String",
+                IsPublic = false
+            },
+            new()
+            {
+                Category = "ReportBranding",
+                Key = "REPORT_LOGO_AGENCY_VERSION",
+                Value = "default",
+                Description = "Cache-busting version token for the NTC Official Agency Seal used across reports.",
+                DataType = "String",
+                IsPublic = true
+            },
+            new()
+            {
+                Category = "ReportBranding",
+                Key = "REPORT_LOGO_AGENCY_FILENAME",
+                Value = "",
+                Description = "Display file name of the uploaded NTC Official Agency Seal.",
+                DataType = "String",
+                IsPublic = true
+            },
+            new()
+            {
+                Category = "ReportBranding",
+                Key = "REPORT_LOGO_APPLY_TO_EMAILS",
+                Value = "true",
+                Description = "When enabled, outbound SMTP notification emails embed the configured NTC Official Agency Seal.",
+                DataType = "Boolean",
+                IsPublic = true
             }
         };
 

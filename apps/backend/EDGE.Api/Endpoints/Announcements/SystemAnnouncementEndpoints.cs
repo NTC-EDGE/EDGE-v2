@@ -5,6 +5,7 @@ using FluentValidation;
 using MediatR;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Authorization;
 using EDGE.Domain.Authorization;
@@ -14,6 +15,8 @@ using EDGE.Application.Announcements.Commands.UpdateAnnouncement;
 using EDGE.Application.Announcements.Commands.TogglePublishAnnouncement;
 using EDGE.Application.Announcements.Commands.DeleteAnnouncement;
 using EDGE.Application.Announcements.Queries.GetAnnouncements;
+using EDGE.Application.Announcements.Queries.GetManagedAnnouncements;
+using EDGE.Application.Announcements.Queries.GetAnnouncementFeed;
 using EDGE.Application.Announcements.DTOs;
 using EDGE.Api.Endpoints.Announcements.DTOs;
 
@@ -28,8 +31,8 @@ public static class SystemAnnouncementEndpoints
 
         announcements.MapPost("/", CreateAnnouncement)
             .WithName("CreateAnnouncement")
-            .WithSummary("Create system announcement")
-            .WithDescription("Creates a new system-wide operational banner announcement.")
+            .WithSummary("Create system or regional announcement")
+            .WithDescription("Creates a new system-wide or regional operational announcement or reminder.")
             .Produces<SystemAnnouncementDto>(StatusCodes.Status201Created)
             .Produces<HttpValidationProblemDetails>(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status401Unauthorized)
@@ -38,14 +41,27 @@ public static class SystemAnnouncementEndpoints
         announcements.MapGet("/", GetAnnouncements)
             .WithName("GetAnnouncements")
             .WithSummary("Get announcements")
-            .WithDescription("Retrieves paginated system announcements.")
+            .WithDescription("Retrieves paginated announcements filtered by caller scope.")
+            .Produces<EDGE.Application.Common.Models.PaginatedApiResponse<SystemAnnouncementDto>>(StatusCodes.Status200OK);
+
+        announcements.MapGet("/manage", GetManagedAnnouncements)
+            .WithName("GetManagedAnnouncements")
+            .WithSummary("Get manageable announcements")
+            .WithDescription("Retrieves paginated announcements for System Admin or Regional Admin management.")
             .Produces<EDGE.Application.Common.Models.PaginatedApiResponse<SystemAnnouncementDto>>(StatusCodes.Status200OK)
-            .Produces(StatusCodes.Status401Unauthorized);
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces(StatusCodes.Status403Forbidden);
+
+        announcements.MapGet("/feed", GetAnnouncementFeed)
+            .WithName("GetAnnouncementFeed")
+            .WithSummary("Get active announcement feed")
+            .WithDescription("Retrieves active, in-schedule announcements filtered for public, client (including transacted regions), or staff (active region) portals.")
+            .Produces<EDGE.Application.Common.Models.PaginatedApiResponse<SystemAnnouncementDto>>(StatusCodes.Status200OK);
 
         announcements.MapPut("/{id:guid}", UpdateAnnouncement)
             .WithName("UpdateAnnouncement")
-            .WithSummary("Update system announcement")
-            .WithDescription("Updates an existing system announcement.")
+            .WithSummary("Update system or regional announcement")
+            .WithDescription("Updates an existing announcement.")
             .Produces<SystemAnnouncementDto>(StatusCodes.Status200OK)
             .Produces<HttpValidationProblemDetails>(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status404NotFound)
@@ -54,8 +70,8 @@ public static class SystemAnnouncementEndpoints
 
         announcements.MapPatch("/{id:guid}/publish", TogglePublishAnnouncement)
             .WithName("TogglePublishAnnouncement")
-            .WithSummary("Publish or unpublish system announcement")
-            .WithDescription("Toggles the active publishing state of a system announcement.")
+            .WithSummary("Publish or unpublish announcement")
+            .WithDescription("Toggles the active publishing state of an announcement.")
             .Produces<SystemAnnouncementDto>(StatusCodes.Status200OK)
             .Produces<HttpValidationProblemDetails>(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status404NotFound)
@@ -65,7 +81,7 @@ public static class SystemAnnouncementEndpoints
         announcements.MapDelete("/{id:guid}", DeleteAnnouncement)
             .WithName("DeleteAnnouncement")
             .WithSummary("Delete announcement")
-            .WithDescription("Removes a system announcement.")
+            .WithDescription("Removes an announcement.")
             .Produces(StatusCodes.Status204NoContent)
             .Produces<HttpValidationProblemDetails>(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status404NotFound)
@@ -75,7 +91,7 @@ public static class SystemAnnouncementEndpoints
         return group;
     }
 
-    [HasPermission(Permissions.SystemAdmin)]
+    [HasPermission(Permissions.ManageAnnouncements)]
     public static async Task<IResult> CreateAnnouncement(
         CreateAnnouncementCommand command,
         IValidator<CreateAnnouncementCommand> validator,
@@ -87,8 +103,22 @@ public static class SystemAnnouncementEndpoints
             return Results.ValidationProblem(validationResult.ToDictionary());
         }
 
-        var result = await mediator.Send(command);
-        return Results.Created($"/api/v2/announcements/{result.Id}", result);
+        try
+        {
+            var result = await mediator.Send(command);
+            return Results.Created($"/api/v2/announcements/{result.Id}", result);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return Results.Json(new { message = ex.Message }, statusCode: StatusCodes.Status403Forbidden);
+        }
+        catch (ArgumentException ex)
+        {
+            return Results.ValidationProblem(new Dictionary<string, string[]>
+            {
+                ["tenantId"] = new[] { ex.Message }
+            });
+        }
     }
 
     [AllowAnonymous]
@@ -105,7 +135,45 @@ public static class SystemAnnouncementEndpoints
         return Results.Ok(result);
     }
 
-    [HasPermission(Permissions.SystemAdmin)]
+    [HasPermission(Permissions.ManageAnnouncements)]
+    public static async Task<IResult> GetManagedAnnouncements(
+        IMediator mediator,
+        [FromQuery] int pageNumber = 1,
+        [FromQuery] int pageSize = 50,
+        [FromQuery] string? searchTerm = null,
+        [FromQuery] string? type = null,
+        [FromQuery] bool? isActive = null,
+        [FromQuery] string? targetAudience = null,
+        [FromQuery] string? scope = null,
+        [FromQuery] Guid? tenantId = null,
+        [FromQuery] bool includeSystemWide = true)
+    {
+        var result = await mediator.Send(new GetManagedAnnouncementsQuery(
+            pageNumber,
+            pageSize,
+            searchTerm,
+            type,
+            isActive,
+            targetAudience,
+            scope,
+            tenantId,
+            includeSystemWide));
+        return Results.Ok(result);
+    }
+
+    [AllowAnonymous]
+    public static async Task<IResult> GetAnnouncementFeed(
+        IMediator mediator,
+        [FromQuery] string portal = "public",
+        [FromQuery] int pageNumber = 1,
+        [FromQuery] int pageSize = 50,
+        [FromQuery] string? type = null)
+    {
+        var result = await mediator.Send(new GetAnnouncementFeedQuery(portal, pageNumber, pageSize, type));
+        return Results.Ok(result);
+    }
+
+    [HasPermission(Permissions.ManageAnnouncements)]
     public static async Task<IResult> UpdateAnnouncement(
         Guid id,
         UpdateAnnouncementRequest request,
@@ -120,7 +188,9 @@ public static class SystemAnnouncementEndpoints
             request.IsActive,
             request.StartDate,
             request.EndDate,
-            request.TargetAudience
+            request.TargetAudience,
+            request.Scope,
+            request.TenantId
         );
 
         var validationResult = await validator.ValidateAsync(command);
@@ -138,9 +208,20 @@ public static class SystemAnnouncementEndpoints
         {
             return Results.NotFound(new { message = ex.Message });
         }
+        catch (UnauthorizedAccessException ex)
+        {
+            return Results.Json(new { message = ex.Message }, statusCode: StatusCodes.Status403Forbidden);
+        }
+        catch (ArgumentException ex)
+        {
+            return Results.ValidationProblem(new Dictionary<string, string[]>
+            {
+                ["tenantId"] = new[] { ex.Message }
+            });
+        }
     }
 
-    [HasPermission(Permissions.SystemAdmin)]
+    [HasPermission(Permissions.ManageAnnouncements)]
     public static async Task<IResult> TogglePublishAnnouncement(
         Guid id,
         TogglePublishAnnouncementRequest request,
@@ -163,9 +244,13 @@ public static class SystemAnnouncementEndpoints
         {
             return Results.NotFound(new { message = ex.Message });
         }
+        catch (UnauthorizedAccessException ex)
+        {
+            return Results.Json(new { message = ex.Message }, statusCode: StatusCodes.Status403Forbidden);
+        }
     }
 
-    [HasPermission(Permissions.SystemAdmin)]
+    [HasPermission(Permissions.ManageAnnouncements)]
     public static async Task<IResult> DeleteAnnouncement(
         Guid id,
         IMediator mediator)
@@ -178,6 +263,10 @@ public static class SystemAnnouncementEndpoints
         catch (KeyNotFoundException ex)
         {
             return Results.NotFound(new { message = ex.Message });
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return Results.Json(new { message = ex.Message }, statusCode: StatusCodes.Status403Forbidden);
         }
     }
 }

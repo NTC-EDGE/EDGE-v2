@@ -64,9 +64,13 @@ public class Ntc103Report : FormDocument
             row.RelativeItem(1).Column(c =>
             {
                 c.Item().Text("Type of Application:").SemiBold();
-                c.Item().Text($"{Checkbox(_app.TypeOfApplication == TypeOfApplication.New)} NEW");
-                c.Item().Text($"{Checkbox(_app.TypeOfApplication == TypeOfApplication.Renewal)} RENEWAL");
-                c.Item().Text($"{Checkbox(_app.TypeOfApplication == TypeOfApplication.Modification)} MODIFICATION");
+                c.Item().Text($"{Checkbox(_app.IsNew)} NEW");
+                c.Item().Text($"{Checkbox(_app.IsRenewal)} RENEWAL");
+                c.Item().Text($"{Checkbox(_app.IsModification)} MODIFICATION");
+                if (_app.IsDuplicate)
+                {
+                    c.Item().Text("[X] WITH DUPLICATE REPLACEMENT (AFFIDAVIT OF LOSS)").SemiBold();
+                }
 
                 if (!string.IsNullOrWhiteSpace(_app.ModificationReason))
                 {

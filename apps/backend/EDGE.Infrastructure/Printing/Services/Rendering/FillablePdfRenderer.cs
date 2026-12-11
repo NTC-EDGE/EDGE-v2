@@ -5,10 +5,13 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using EDGE.Infrastructure.Printing.Models;
+using EDGE.Infrastructure.Printing.Services.Initialization;
 using EDGE.Infrastructure.Printing.Services.Renderers;
 using iText.Forms;
 using iText.Forms.Fields;
+using iText.IO.Font;
 using iText.IO.Image;
+using iText.Kernel.Font;
 using iText.Kernel.Pdf;
 using Microsoft.Extensions.Logging;
 
@@ -53,6 +56,7 @@ public class FillablePdfRenderer : IPdfRenderer
         {
             var acroForm = PdfAcroForm.GetAcroForm(pdfDoc, true);
             var formFields = acroForm?.GetAllFormFields();
+            PdfFont? unicodeFont = TryCreateUnicodeFont();
 
             if (overlays != null && formFields != null)
             {
@@ -76,6 +80,10 @@ public class FillablePdfRenderer : IPdfRenderer
                         switch (overlay)
                         {
                             case TextFieldOverlay textOverlay:
+                                if (unicodeFont != null)
+                                {
+                                    formField.SetFont(unicodeFont);
+                                }
                                 formField.SetValue(textOverlay.Text ?? string.Empty);
                                 break;
 
@@ -134,6 +142,28 @@ public class FillablePdfRenderer : IPdfRenderer
         }
 
         return Task.FromResult<Stream>(resultStream);
+    }
+
+    private PdfFont? TryCreateUnicodeFont()
+    {
+        try
+        {
+            var resolver = CrossPlatformPdfFontResolver.EnsureRegistered();
+            var regularBytes = resolver.GetFont(CrossPlatformPdfFontResolver.FaceRegular);
+            if (regularBytes is { Length: > 0 })
+            {
+                return PdfFontFactory.CreateFont(
+                    regularBytes,
+                    PdfEncodings.IDENTITY_H,
+                    PdfFontFactory.EmbeddingStrategy.PREFER_EMBEDDED);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogDebug(ex, "Could not load Unicode TrueType font for FillablePdfRenderer; using default AcroForm font.");
+        }
+
+        return null;
     }
 
     private bool TrySetImageField(PdfFormField formField, ImageFieldOverlay imageOverlay)

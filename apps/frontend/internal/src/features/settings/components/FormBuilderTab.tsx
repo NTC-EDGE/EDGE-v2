@@ -370,14 +370,17 @@ const styles = StyleSheet.create({
   },
   cardHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: SPACING[8],
   },
   headerLeftRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: SPACING[12],
     flex: 1,
+    minWidth: 180,
   },
   iconBox: {
     width: 38,
@@ -389,16 +392,19 @@ const styles = StyleSheet.create({
   titleWrapper: {
     gap: 2,
     flex: 1,
+    minWidth: 0,
   },
   titleTitleRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
-    gap: SPACING[8],
+    gap: SPACING[6],
   },
   itemTitle: {
     fontSize: TYPOGRAPHY.sizes.body,
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontWeight: TYPOGRAPHY.weights.bold,
+    flexShrink: 1,
   },
   pillBadge: {
     paddingHorizontal: SPACING[8],
@@ -440,6 +446,7 @@ const styles = StyleSheet.create({
   },
   subtextRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 4,
   },
@@ -461,6 +468,7 @@ const styles = StyleSheet.create({
   },
   actionsRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: SPACING[6],
   },

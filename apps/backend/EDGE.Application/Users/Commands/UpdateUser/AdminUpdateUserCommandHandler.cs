@@ -87,17 +87,36 @@ public class AdminUpdateUserCommandHandler : IRequestHandler<AdminUpdateUserComm
             var membership = await _tenantMemberRepository.GetByTenantAndUserAsync(request.TenantId.Value, user.Id, cancellationToken);
             if (membership != null)
             {
-                if (!string.IsNullOrWhiteSpace(request.RoleKey))
+                if (request.RoleId.HasValue && request.RoleId.Value != Guid.Empty)
+                {
+                    var roleById = await _roleRepository.GetByIdAsync(request.RoleId.Value, cancellationToken);
+                    if (roleById != null && (roleById.TenantId == null || roleById.TenantId == request.TenantId.Value) && (!roleById.IsSystemRole || isSuperAdminCaller))
+                    {
+                        membership.RoleId = roleById.Id;
+                    }
+                }
+                else if (!string.IsNullOrWhiteSpace(request.RoleKey))
                 {
                     var normalizedRoleKey = request.RoleKey.Trim().ToLowerInvariant();
-                    var role = await _roleRepository.GetByKeyAsync(normalizedRoleKey, cancellationToken);
+                    var normalizedUnderscore = normalizedRoleKey.Replace('-', '_').Replace(' ', '_');
+                    var tenantRoles = (await _roleRepository.GetAllByTenantAsync(request.TenantId.Value, cancellationToken))?.ToList() ?? [];
+                    bool MatchesRole(Role r) =>
+                        r.Key.Equals(normalizedRoleKey, StringComparison.OrdinalIgnoreCase) ||
+                        r.Key.Equals(normalizedUnderscore, StringComparison.OrdinalIgnoreCase) ||
+                        r.Name.Equals(normalizedRoleKey, StringComparison.OrdinalIgnoreCase) ||
+                        r.Name.Replace(' ', '_').Equals(normalizedUnderscore, StringComparison.OrdinalIgnoreCase);
+
+                    var role = tenantRoles.FirstOrDefault(r => r.TenantId == request.TenantId.Value && MatchesRole(r))
+                               ?? tenantRoles.FirstOrDefault(r => r.TenantId == null && MatchesRole(r));
                     if (role == null)
                     {
-                        var tenantRoles = await _roleRepository.GetAllByTenantAsync(request.TenantId.Value, cancellationToken);
-                        role = tenantRoles.FirstOrDefault(r => r.Key.Equals(normalizedRoleKey, StringComparison.OrdinalIgnoreCase) ||
-                                                               r.Name.Equals(normalizedRoleKey, StringComparison.OrdinalIgnoreCase));
+                        var globalByKey = await _roleRepository.GetByKeyAsync(normalizedRoleKey, cancellationToken);
+                        if (globalByKey != null && (!globalByKey.TenantId.HasValue || globalByKey.TenantId.Value == request.TenantId.Value))
+                        {
+                            role = globalByKey;
+                        }
                     }
-                    if (role != null && (role.TenantId == null || role.TenantId == request.TenantId.Value))
+                    if (role != null && (!role.IsSystemRole || isSuperAdminCaller))
                     {
                         membership.RoleId = role.Id;
                     }
@@ -108,9 +127,13 @@ public class AdminUpdateUserCommandHandler : IRequestHandler<AdminUpdateUserComm
                     if (_fieldOfficeRepository != null)
                     {
                         var requestedOffice = await _fieldOfficeRepository.GetByIdAsync(request.FieldOfficeId.Value, cancellationToken);
-                        if (requestedOffice == null || requestedOffice.TenantId != request.TenantId.Value)
+                        if (requestedOffice == null || requestedOffice.IsDeleted || requestedOffice.TenantId != request.TenantId.Value)
                         {
                             throw new InvalidOperationException("The selected Field Office does not exist or does not belong to the employee's assigned Tenant.");
+                        }
+                        if (membership.FieldOfficeId != requestedOffice.Id && !requestedOffice.IsActive)
+                        {
+                            throw new InvalidOperationException("Cannot reassign an employee to an inactive Field Office.");
                         }
                     }
                     membership.FieldOfficeId = request.FieldOfficeId.Value;

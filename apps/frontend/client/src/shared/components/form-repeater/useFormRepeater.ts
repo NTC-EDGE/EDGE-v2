@@ -5,11 +5,13 @@ import {
   parseSerialEntries,
   parseEquipmentEntries,
   createEmptyRow,
+  pruneHiddenFormRepeaterRowValues,
 } from "./formRepeaterUtils";
 
 interface UseFormRepeaterProps {
   value?: string;
   resolvedColumns: FormRepeaterColumn[];
+  allColumns?: FormRepeaterColumn[];
   parentMakeTypeModel?: string;
   minRows?: number;
   maxRows?: number;
@@ -19,13 +21,16 @@ interface UseFormRepeaterProps {
 export function useFormRepeater({
   value = "",
   resolvedColumns,
+  allColumns,
   parentMakeTypeModel,
   minRows = 1,
   maxRows = 20,
   onChange,
 }: UseFormRepeaterProps) {
+  const seedColumns = allColumns && allColumns.length > 0 ? allColumns : resolvedColumns;
+
   const [rows, setRows] = useState<Array<Record<string, string>>>(() => {
-    const initial = parseInitialRows(value, resolvedColumns);
+    const initial = parseInitialRows(value, seedColumns);
     if (parentMakeTypeModel && parentMakeTypeModel.trim() !== "") {
       const trimmed = parentMakeTypeModel.trim();
       return initial.map((r) => ({
@@ -40,6 +45,25 @@ export function useFormRepeater({
   });
 
   const lastEmittedRef = useRef<string>(value);
+  const didEmitInitialDefaultsRef = useRef<boolean>(false);
+
+  // Sync standard/default column values into parent form state on initial empty mount
+  useEffect(() => {
+    if (didEmitInitialDefaultsRef.current) return;
+    if (value && value.trim().length > 0) {
+      didEmitInitialDefaultsRef.current = true;
+      return;
+    }
+    const hasStandardDefaults = seedColumns.some(
+      (col) => typeof col.defaultValue === "string" && col.defaultValue.trim().length > 0
+    );
+    if (hasStandardDefaults && rows.length > 0) {
+      didEmitInitialDefaultsRef.current = true;
+      const serialized = JSON.stringify(rows);
+      lastEmittedRef.current = serialized;
+      onChange(serialized);
+    }
+  }, [value, seedColumns, rows, onChange]);
 
   useEffect(() => {
     if (value !== lastEmittedRef.current && value !== "") {
@@ -147,7 +171,7 @@ export function useFormRepeater({
         } else if (columnKey === "antennaRemarks") {
           updatedRow.antennaRemarks = cellValue;
         }
-        return updatedRow;
+        return pruneHiddenFormRepeaterRowValues(resolvedColumns, updatedRow);
       }
       return r;
     });
@@ -288,7 +312,7 @@ export function useFormRepeater({
 
   const handleAddRow = () => {
     if (rows.length >= maxRows) return;
-    const newRow = createEmptyRow(resolvedColumns);
+    const newRow = createEmptyRow(seedColumns);
     const updated = [...rows, newRow];
     emitChange(updated);
   };

@@ -1,16 +1,20 @@
 import { COLORS } from '@edge/ui';
 import { TenantMemberDto } from '@edge/api';
-import { Employee, EmployeeRole, EmployeeStatus, ROLES_LIST } from '../types/employeeTypes';
+import { Employee, EmployeeRole, EmployeeStatus } from '../types/employeeTypes';
 
 export function mapTenantMemberToEmployee(member: TenantMemberDto): Employee {
-  const roleName = member.roleName || 'Evaluator';
-  const role: EmployeeRole = ROLES_LIST.includes(roleName) ? roleName : 'Evaluator';
+  const role: EmployeeRole =
+    typeof member.roleName === 'string' && member.roleName.trim().length > 0
+      ? member.roleName.trim()
+      : 'Evaluator';
   const status: EmployeeStatus = 'Active';
 
   return {
     id: member.userId || member.id,
     memberId: member.id,
     userId: member.userId,
+    roleId: member.roleId,
+    roleKey: member.roleKey,
     firstName: member.userFirstName,
     lastName: member.userLastName,
     middleName: member.userMiddleName ?? '',
@@ -18,6 +22,7 @@ export function mapTenantMemberToEmployee(member: TenantMemberDto): Employee {
     email: member.userEmail,
     phone: member.userContactNumber ?? '+63 900 000 0000',
     role,
+    fieldOfficeId: member.fieldOfficeId ?? undefined,
     fieldOffice: member.fieldOfficeName ?? 'Regional Main Office',
     region: member.tenantName || 'Central Office (Headquarters)',
     department: member.division || member.position || 'Operations',

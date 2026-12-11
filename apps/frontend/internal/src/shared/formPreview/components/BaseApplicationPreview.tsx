@@ -31,8 +31,16 @@ export interface BaseApplicationPreviewProps {
       id?: string;
       key?: string;
       title?: string;
+      metadataJson?: string | null;
       visibilityCondition?: string | null;
-      fields?: Array<{ id?: string; fieldId?: string; label?: string; visibilityCondition?: string | null }>;
+      fields?: Array<{
+        id?: string;
+        fieldId?: string;
+        label?: string;
+        validationRules?: string | null;
+        visibilityCondition?: string | null;
+        repeaterColumns?: unknown[];
+      }>;
     }>;
     serviceCode?: string;
     version?: string;
@@ -62,6 +70,10 @@ export interface BaseApplicationPreviewProps {
   selectedVariantName?: string | null;
   selectedVariantId?: string | null;
   selectedVariantDescription?: string | null;
+  secondaryVariantId?: string | null;
+  secondaryVariantName?: string | null;
+  includeModification?: boolean;
+  includeDuplicate?: boolean;
   applicationType?: string | null;
   elements?: string | null;
   showEquivalentFormHeader?: boolean;
@@ -111,6 +123,10 @@ export function BaseApplicationPreview({
   selectedVariantName,
   selectedVariantId,
   selectedVariantDescription,
+  secondaryVariantId,
+  secondaryVariantName,
+  includeModification,
+  includeDuplicate,
   applicationType,
   elements,
   showEquivalentFormHeader = false,
@@ -188,8 +204,29 @@ export function BaseApplicationPreview({
 
   const extension = getPreviewExtension(service);
 
+  const effectiveSecondaryVariantId =
+    secondaryVariantId ??
+    activeApplicant?.secondaryServiceVariantId ??
+    null;
+
+  const effectiveSecondaryVariantName =
+    secondaryVariantName ??
+    activeApplicant?.secondaryServiceVariantName ??
+    null;
+
+  const effectiveIncludeModification = Boolean(
+    includeModification ||
+    activeApplicant?.includeModification ||
+    (typeof effectiveSecondaryVariantId === 'string' && effectiveSecondaryVariantId.trim().length > 0)
+  );
+
+  const effectiveIncludeDuplicate = Boolean(
+    includeDuplicate || activeApplicant?.includeDuplicate
+  );
+
   const { dynamicSectionsToRender, remainingFields } = useMemo(() => {
     return buildDynamicSections(form, formFieldValues, {
+      actorRole: 'evaluator',
       isAmateurCertService: isAmateur,
       isVasCertService: isVas,
       skipFieldIds: extension?.skipFieldIds,
@@ -197,6 +234,10 @@ export function BaseApplicationPreview({
       showApplicantCard,
       selectedVariantName: effectiveVariantName,
       selectedVariantId: effectiveVariantId,
+      secondaryVariantId: effectiveSecondaryVariantId,
+      secondaryVariantName: effectiveSecondaryVariantName,
+      includeModification: effectiveIncludeModification,
+      includeDuplicate: effectiveIncludeDuplicate,
       serviceTitle: service.title,
       serviceName: service.name,
       serviceCode: form?.serviceCode,
@@ -212,6 +253,10 @@ export function BaseApplicationPreview({
     showApplicantCard,
     effectiveVariantName,
     effectiveVariantId,
+    effectiveSecondaryVariantId,
+    effectiveSecondaryVariantName,
+    effectiveIncludeModification,
+    effectiveIncludeDuplicate,
     service.title,
     service.name,
     form?.serviceCode,
@@ -277,7 +322,7 @@ export function BaseApplicationPreview({
   const hasFormBuilderSchema = Boolean(form?.sections && form.sections.length > 0);
 
   const examEducationFields = useMemo(() => {
-    if (!isExam) return [];
+    if (!isExam || hasFormBuilderSchema) return [];
 
     // If the dynamic form sections already rendered educational background fields, don't duplicate
     const alreadyInDynamic = dynamicSectionsToRender.some((sec) =>
@@ -320,6 +365,7 @@ export function BaseApplicationPreview({
     return fallbackEdu;
   }, [
     isExam,
+    hasFormBuilderSchema,
     remainingFields,
     dynamicSectionsToRender,
     schoolAttendedVal,
@@ -329,13 +375,13 @@ export function BaseApplicationPreview({
   ]);
 
   const examAssistanceFields = useMemo(() => {
-    if (!isExam) return [];
+    if (!isExam || hasFormBuilderSchema) return [];
     const alreadyInDynamic = dynamicSectionsToRender.some((sec) =>
       sec.fields.some((f) => isExamAssistanceField(f.label, f.fieldId))
     );
     if (alreadyInDynamic) return [];
     return remainingFields.filter((f) => isExamAssistanceField(f.fieldLabel, f.fieldId));
-  }, [isExam, dynamicSectionsToRender, remainingFields]);
+  }, [isExam, hasFormBuilderSchema, dynamicSectionsToRender, remainingFields]);
 
   const nonExamRemainingFields = useMemo(() => {
     if (isExam) return [];
@@ -453,8 +499,10 @@ export function BaseApplicationPreview({
           </React.Fragment>
         ))}
 
-      {/* Fallback Specialized Cards when dynamic sections are empty */}
-      {dynamicSectionsToRender.length === 0 && renderSpecializedCards ? renderSpecializedCards() : null}
+      {/* Fallback Specialized Cards only when no Form Builder schema exists and dynamic sections are empty */}
+      {!hasFormBuilderSchema && dynamicSectionsToRender.length === 0 && renderSpecializedCards
+        ? renderSpecializedCards()
+        : null}
 
       {/* Footer Slot (e.g. Attached Requirements / Documents) */}
       {footerSlot}

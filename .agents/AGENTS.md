@@ -17,6 +17,12 @@ This workspace houses both the C# .NET 10 Clean Architecture backend (`apps/back
 *   **Prevent Overstretching on Web**: To prevent inputs, buttons, cards, forms, and main container wrappers from stretching awkwardly across wide desktop web browsers, you **must** apply a reasonable `maxWidth` constraint (e.g., `maxWidth: 440` for authentication/modals, or `maxWidth: 1200` for grid/dashboards) combined with `alignSelf: 'center'` (or centering parent flex layouts).
 *   **Layout Adaptability**: Avoid creating duplicate platform-specific files for layout structures (e.g., avoiding `.web.tsx` vs `.tsx`). Instead, use React Native's `useWindowDimensions()` hook to adapt layout flex directions (e.g., `row` on desktop, `column` on mobile) and override styling properties dynamically.
 
+### Simple UI & Concise Copy
+*   **Keep Instructions Brief (One Line Max)**: Prefer a single short, plain line of guidance—or omit instructions completely when the title, label, or button is self-explanatory. Never repeat the same explanation in both a subtitle and a separate colored info/callout box.
+*   **No Redundant or Internal Metadata in User-Facing Dialogs**: Do not display internal/admin metadata chips (e.g., `Issued by:`, `Scope:`, `Audience:`) or decorative boilerplate footers (e.g., `"Official Citizen & Licensee Advisory"`) in user-facing modals and banners.
+*   **Plain Labels & Actions**: Use short, direct labels (`Notice`, `Title`, `Reason`, `Type`, `Close`) instead of verbose phrasing (`OFFICIAL PUBLIC NOTICE`, `Reason / Remarks for Re-evaluation`, `Acknowledge & Close`).
+*   **Minimal Targeted UI Edits**: When simplifying or polishing existing screens, remove or tighten cluttered text and unnecessary callouts without making major structural UI modifications.
+
 ### Layered Feature Architecture & Naming Standards
 Every frontend feature module (`src/features/[featureName]/`) **must strictly follow** the 4-layer separation of concerns:
 

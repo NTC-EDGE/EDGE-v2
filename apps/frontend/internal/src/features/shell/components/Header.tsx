@@ -10,6 +10,7 @@ import {
   Text,
   View,
   ViewStyle,
+  useWindowDimensions,
 } from 'react-native';
 import {
   COLORS,
@@ -21,7 +22,8 @@ import {
   ThemeToggle,
   useTheme,
 } from '@edge/ui';
-import { useApplicationActivities, useAdminAnnouncements } from '@edge/api';
+import { useApplicationActivities, useStaffAnnouncements, SystemAnnouncementDto, getAnnouncementScopeLabel } from '@edge/api';
+import { InternalAnnouncementModal } from '../../announcements/components/InternalAnnouncementModal';
 import { useMeetingsList } from '../../meet/hooks/useMeetingsList';
 import { useChatConversations } from '../../chat/hooks/useChatConversations';
 import { UserRole, NAV_GROUP_ORDER, ROLE_NAVIGATION_LINKS, NavigationLink } from '../context/RoleContext';
@@ -265,9 +267,13 @@ export function Header({
   onNavigate,
 }: HeaderProps) {
   const { colors, isDark } = useTheme();
+  const { width } = useWindowDimensions();
+  const isVeryNarrow = width < 360;
+  const clampedNotifWidth = Math.min(320, Math.max(240, width - 24));
   const [profileOpen, setProfileOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+  const [selectedAnnouncement, setSelectedAnnouncement] = useState<SystemAnnouncementDto | null>(null);
   const [readNotifIds, setReadNotifIds] = useState<Set<string>>(() => getStoredReadNotifs(user?.email));
 
   useEffect(() => {
@@ -296,9 +302,11 @@ export function Header({
     }
   );
 
-  const { announcements } = useAdminAnnouncements({
+  const { announcements } = useStaffAnnouncements({
+    tenantId: user?.tenantId,
     refreshInterval: 60000,
     revalidateOnFocus: true,
+    enabled: user !== null,
   });
 
   const { meetings } = useMeetingsList(user?.tenantId);
@@ -314,6 +322,7 @@ export function Header({
       type: 'evaluation' | 'announcement' | 'meeting' | 'chat';
       screen: string;
       isRead: boolean;
+      rawAnnouncement?: SystemAnnouncementDto;
     }> = [];
 
     if (Array.isArray(meetings)) {
@@ -370,14 +379,16 @@ export function Header({
     if (Array.isArray(announcements)) {
       for (const item of announcements) {
         if (item.isActive) {
+          const origin = getAnnouncementScopeLabel(item);
           list.push({
             id: `ann_${item.id}`,
-            title: item.title,
+            title: `[${origin}] ${item.title}`,
             description: item.message,
             timestamp: item.createdAt,
             type: 'announcement',
             screen: 'Announcements',
             isRead: readNotifIds.has(`ann_${item.id}`),
+            rawAnnouncement: item,
           });
         }
       }
@@ -446,10 +457,11 @@ export function Header({
         styles.header,
         headerDynamicStyle,
         isMobile && styles.headerMobile,
+        isVeryNarrow && styles.headerVeryNarrow,
       ]}
     >
       {/* ── Left: Hamburger (mobile) + Logo ─────────────────────────────── */}
-      <View style={styles.left}>
+      <View style={[styles.left, isVeryNarrow && styles.leftVeryNarrow]}>
         {isMobile && onMenuPress !== undefined && (
           <Pressable onPress={onMenuPress} style={[styles.iconBtn, { backgroundColor: iconBtnBg }]}>
             <Lucide name="menu" size={18} color={iconColor} />
@@ -457,7 +469,7 @@ export function Header({
         )}
         <Image
           source={footerLogoAsset}
-          style={isMobile ? styles.logoMobile : styles.logo}
+          style={isVeryNarrow ? styles.logoVeryNarrow : isMobile ? styles.logoMobile : styles.logo}
           resizeMode="contain"
         />
       </View>
@@ -476,7 +488,7 @@ export function Header({
       )}
 
       {/* ── Right: Controls ─────────────────────────────────────────────── */}
-      <View style={styles.right}>
+      <View style={[styles.right, isVeryNarrow && styles.rightVeryNarrow]}>
         {/* Theme toggle — icon only */}
         <ThemeToggle
           variant="icon"
@@ -511,12 +523,16 @@ export function Header({
             animationType="none"
             onRequestClose={() => setNotifOpen(false)}
           >
-            <Pressable style={styles.modalOverlay} onPress={() => setNotifOpen(false)}>
+            <Pressable
+              style={[styles.modalOverlay, isMobile && styles.modalOverlayMobile]}
+              onPress={() => setNotifOpen(false)}
+            >
               <Pressable
                 style={[
                   styles.notifDropdown,
                   SHADOWS.modal,
                   {
+                    width: clampedNotifWidth,
                     backgroundColor: dropdownBg,
                     borderColor: dropdownBorder,
                   },
@@ -558,6 +574,10 @@ export function Header({
                         onPress={() => {
                           markAsRead(item.id);
                           setNotifOpen(false);
+                          if (item.type === 'announcement' && item.rawAnnouncement !== undefined) {
+                            setSelectedAnnouncement(item.rawAnnouncement);
+                            return;
+                          }
                           if (item.appId !== undefined && item.appId !== null && item.appId !== '') {
                             openQueueApplication(item.appId);
                           }
@@ -635,7 +655,7 @@ export function Header({
         </View>
 
         {/* Vertical divider */}
-        <View style={[styles.divider, { backgroundColor: dividerColor }]} />
+        <View style={[styles.divider, isVeryNarrow && styles.dividerVeryNarrow, { backgroundColor: dividerColor }]} />
 
         {/* Profile */}
         {!isMobile ? (
@@ -781,6 +801,11 @@ export function Header({
         visible={settingsModalOpen}
         onClose={() => setSettingsModalOpen(false)}
       />
+      <InternalAnnouncementModal
+        visible={selectedAnnouncement !== null}
+        announcement={selectedAnnouncement}
+        onClose={() => setSelectedAnnouncement(null)}
+      />
     </View>
   );
 }
@@ -803,11 +828,18 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACING[12],
     height: 56,
   },
+  headerVeryNarrow: {
+    paddingHorizontal: SPACING[8],
+    gap: SPACING[6],
+  },
   left: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: SPACING[10],
     flexShrink: 0,
+  },
+  leftVeryNarrow: {
+    gap: SPACING[6],
   },
   logo: {
     height: 40,
@@ -816,6 +848,10 @@ const styles = StyleSheet.create({
   logoMobile: {
     height: 34,
     width: 110,
+  },
+  logoVeryNarrow: {
+    height: 28,
+    width: 84,
   },
   breadcrumb: {
     flex: 1,
@@ -840,6 +876,9 @@ const styles = StyleSheet.create({
     gap: SPACING[8],
     marginLeft: 'auto',
   },
+  rightVeryNarrow: {
+    gap: SPACING[4],
+  },
   iconBtn: {
     width: 34,
     height: 34,
@@ -861,6 +900,10 @@ const styles = StyleSheet.create({
     alignItems: 'flex-end',
     paddingTop: 54,
     paddingRight: 16,
+  },
+  modalOverlayMobile: {
+    paddingRight: 12,
+    paddingLeft: 12,
   },
   bellWrap: {
     position: 'relative',
@@ -890,6 +933,9 @@ const styles = StyleSheet.create({
     width: 1,
     height: 20,
     marginHorizontal: 4,
+  },
+  dividerVeryNarrow: {
+    marginHorizontal: 2,
   },
   profileBtn: {
     flexDirection: 'row',

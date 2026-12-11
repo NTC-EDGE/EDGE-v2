@@ -32,7 +32,7 @@ import { StatutoryReportPreviewModal } from '../components/StatutoryReportPrevie
 import { StatutoryReportSummary, StatutoryReportCode, StatutoryReportMetadata } from '../types/statutoryReports';
 
 type FeatherIconName = React.ComponentProps<typeof Lucide>['name'];
-type TenantReportCategory = 'all' | 'finance' | 'applications' | 'operations';
+type TenantReportCategory = 'all' | 'finance' | 'applications' | 'operations' | 'csm';
 
 interface CategoryOption {
   id: TenantReportCategory;
@@ -42,10 +42,11 @@ interface CategoryOption {
 }
 
 const TENANT_CATEGORIES: CategoryOption[] = [
-  { id: 'all', label: 'All Official Reports', count: 10, icon: 'book' },
+  { id: 'all', label: 'All Official Reports', count: 11, icon: 'book' },
   { id: 'finance', label: 'Finance & Treasury (COA / BIR / BTr)', count: 4, icon: 'dollar-sign' },
   { id: 'applications', label: 'Application Ledgers (ARTA / NTC)', count: 4, icon: 'file-text' },
   { id: 'operations', label: 'Operations & Exams (MIS)', count: 2, icon: 'activity' },
+  { id: 'csm', label: 'Client Feedback & CSM (ARTA)', count: 1, icon: 'smile' },
 ];
 
 const STATUTORY_PERIODS: Array<{ id: StatutoryPeriod; label: string }> = [
@@ -89,6 +90,10 @@ export function ReportsScreen() {
         matchesCategory =
           code === 'NTC-MIS-OPS' ||
           code === 'NTC-EXAM-MST-01';
+      } else if (tenantCategory === 'csm') {
+        matchesCategory =
+          code === 'ARTA-CSM-EXT' ||
+          code === 'NTC-CSMR-8888';
       }
 
       if (!matchesCategory) return false;
@@ -340,7 +345,7 @@ export function ReportsScreen() {
                 </Text>
               </View>
 
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACING[8], flexWrap: 'wrap', flex: 1, justifyContent: 'flex-end' }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACING[8], flexWrap: 'wrap', flex: 1, minWidth: 0, justifyContent: isMobile ? 'flex-start' : 'flex-end' }}>
                 {/* All Field Offices Checkbox */}
                 <Pressable
                   style={[
@@ -540,7 +545,7 @@ export function ReportsScreen() {
             </View>
 
             {/* Keyword Search Input */}
-            <View style={styles.searchBoxWrapper}>
+            <View style={[styles.searchBoxWrapper, isMobile && styles.searchBoxWrapperMobile]}>
               <SearchBar
                 value={state.searchQuery}
                 onChangeText={state.setSearchQuery}
@@ -553,10 +558,10 @@ export function ReportsScreen() {
         {/* ── Loading Skeleton ── */}
         {state.isLoading && (
           <View style={styles.loadingGrid}>
-            <SkeletonLoader variant="rectangular" width="49%" height={220} borderRadius={8} />
-            <SkeletonLoader variant="rectangular" width="49%" height={220} borderRadius={8} />
-            <SkeletonLoader variant="rectangular" width="49%" height={220} borderRadius={8} />
-            <SkeletonLoader variant="rectangular" width="49%" height={220} borderRadius={8} />
+            <SkeletonLoader variant="rectangular" width={isMobile ? '100%' : '49%'} height={220} borderRadius={8} />
+            <SkeletonLoader variant="rectangular" width={isMobile ? '100%' : '49%'} height={220} borderRadius={8} />
+            <SkeletonLoader variant="rectangular" width={isMobile ? '100%' : '49%'} height={220} borderRadius={8} />
+            <SkeletonLoader variant="rectangular" width={isMobile ? '100%' : '49%'} height={220} borderRadius={8} />
           </View>
         )}
 
@@ -744,6 +749,8 @@ export function ReportsScreen() {
         fieldOfficesParam={state.fieldOfficesQueryParam}
         applications={state.filteredApplications}
         transactions={state.filteredTransactions}
+        officialReceipts={state.officialReceipts}
+        uacsAccounts={state.uacsAccounts}
         feedback={state.filteredFeedback}
         userName={state.currentUserDisplayName}
         onClose={state.handleCloseStatutoryModal}
@@ -793,7 +800,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: SPACING[12],
     flex: 1,
-    minWidth: 280,
+    minWidth: 180,
   },
   quickPrintIconBox: {
     width: 42,
@@ -828,7 +835,7 @@ const styles = StyleSheet.create({
   },
   dropdownWrapper: {
     flex: 1.2,
-    minWidth: 320,
+    minWidth: 0,
     gap: SPACING[6],
     position: 'relative',
     zIndex: 50,
@@ -949,6 +956,7 @@ const styles = StyleSheet.create({
   },
   customDateInputsRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: SPACING[12],
     marginTop: SPACING[8],
@@ -1051,6 +1059,9 @@ const styles = StyleSheet.create({
     width: 320,
     maxWidth: '100%',
   },
+  searchBoxWrapperMobile: {
+    width: '100%',
+  },
 
   // ── Reports Directory Grid ──
   loadingGrid: {
@@ -1065,7 +1076,7 @@ const styles = StyleSheet.create({
   },
   reportCard: {
     flex: 1,
-    minWidth: 380,
+    minWidth: 0,
     padding: SPACING[16],
     borderRadius: RADIUS.card,
     gap: SPACING[12],
@@ -1073,8 +1084,10 @@ const styles = StyleSheet.create({
   },
   cardHeaderRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: SPACING[6],
   },
   agencyBadge: {
     paddingHorizontal: SPACING[8],
@@ -1134,6 +1147,7 @@ const styles = StyleSheet.create({
   },
   metricsChipRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: SPACING[12],
     alignItems: 'center',
   },

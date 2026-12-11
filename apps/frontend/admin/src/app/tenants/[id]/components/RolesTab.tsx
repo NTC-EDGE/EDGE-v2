@@ -277,7 +277,7 @@ export function RolesTab({ currentTenant }: RolesTabProps) {
           />
         </div>
 
-        <div className="flex items-center gap-1.5 w-full sm:w-auto">
+        <div className="flex flex-wrap items-center gap-1.5 w-full sm:w-auto">
           <button
             type="button"
             onClick={() => setFilterType("ALL")}

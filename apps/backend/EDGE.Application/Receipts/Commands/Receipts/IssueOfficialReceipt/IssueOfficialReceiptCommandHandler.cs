@@ -13,6 +13,7 @@ using EDGE.Domain.Enums;
 using EDGE.Application.Common.Interfaces;
 using EDGE.Application.Common.Models;
 using EDGE.Application.Receipts.Dtos;
+using EDGE.Application.Reports.Helpers;
 
 namespace EDGE.Application.Receipts.Commands.Receipts.IssueOfficialReceipt;
 
@@ -67,6 +68,7 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
     private readonly ICurrentUserService _currentUserService;
     private readonly IUnitOfWork _unitOfWork;
     private readonly ILogger<IssueOfficialReceiptCommandHandler> _logger;
+    private readonly IApplicationEmailNotificationService? _emailNotificationService;
 
     public IssueOfficialReceiptCommandHandler(
         IOfficialReceiptRepository receiptRepository,
@@ -75,7 +77,8 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
         IUserRepository userRepository,
         ICurrentUserService currentUserService,
         IUnitOfWork unitOfWork,
-        ILogger<IssueOfficialReceiptCommandHandler> logger)
+        ILogger<IssueOfficialReceiptCommandHandler> logger,
+        IApplicationEmailNotificationService? emailNotificationService = null)
     {
         _receiptRepository = receiptRepository;
         _bookletRepository = bookletRepository;
@@ -84,6 +87,7 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
         _currentUserService = currentUserService;
         _unitOfWork = unitOfWork;
         _logger = logger;
+        _emailNotificationService = emailNotificationService;
     }
 
     public async Task<ApiResponse<OfficialReceiptDto>> Handle(IssueOfficialReceiptCommand request, CancellationToken cancellationToken)
@@ -109,7 +113,7 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
             return ApiResponse<OfficialReceiptDto>.Fail($"Official Receipt number '{orNumber}' already exists.");
         }
 
-        var (op, applicationId, appNumber, opError) = await ResolveOrderOfPaymentAsync(request, orNumber, cashierContext, validUserId, cancellationToken);
+        var (op, applicationId, appNumber, transitionedToForIssuance, opError) = await ResolveOrderOfPaymentAsync(request, orNumber, cashierContext, validUserId, cancellationToken);
         if (opError != null)
         {
             return ApiResponse<OfficialReceiptDto>.Fail(opError);
@@ -119,6 +123,15 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
 
         await _receiptRepository.AddAsync(receipt, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+        if (transitionedToForIssuance && _emailNotificationService != null && applicationId.HasValue && applicationId.Value != Guid.Empty)
+        {
+            await _emailNotificationService.SendPaymentConfirmedForIssuanceAsync(
+                applicationId.Value,
+                orNumber,
+                request.Amount,
+                cancellationToken);
+        }
 
         var dto = CreateReceiptDto(receipt, booklet, op, appNumber, cashierContext);
 
@@ -174,7 +187,7 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
         return (orNumber, booklet, null);
     }
 
-    private async Task<(OrderOfPayment? Op, Guid? ApplicationId, string? AppNumber, string? Error)> ResolveOrderOfPaymentAsync(
+    private async Task<(OrderOfPayment? Op, Guid? ApplicationId, string? AppNumber, bool TransitionedToForIssuance, string? Error)> ResolveOrderOfPaymentAsync(
         IssueOfficialReceiptCommand request,
         string orNumber,
         StaffUserContext cashierContext,
@@ -186,12 +199,13 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
 
         if (!primaryOpId.HasValue)
         {
-            return (null, null, null, null);
+            return (null, null, null, false, null);
         }
 
         var op = await _appRepository.GetOpByIdAsync(primaryOpId.Value, cancellationToken);
         Guid? applicationId = null;
         string? appNumber = null;
+        bool transitionedToForIssuance = false;
 
         if (op == null)
         {
@@ -199,7 +213,7 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
             if (appWithDetails == null)
             {
                 _logger.LogWarning("Failed to issue official receipt. Order of Payment / Application '{OrderOfPaymentId}' not found for Tenant '{TenantId}'. Performed by Cashier: '{CashierId}' ({CashierName}).", primaryOpId, request.TenantId, cashierContext.UserId, cashierContext.StaffName);
-                return (null, null, null, $"Order of Payment / Application '{primaryOpId}' not found.");
+                return (null, null, null, false, $"Order of Payment / Application '{primaryOpId}' not found.");
             }
 
             op = appWithDetails.OrdersOfPayment
@@ -211,10 +225,10 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
                 var existingPaidOp = appWithDetails.OrdersOfPayment.FirstOrDefault(o => o.Status == OpStatus.Paid);
                 if (existingPaidOp != null)
                 {
-                    return (null, null, null, $"Cannot issue Official Receipt: This application is already paid under Official Receipt #{existingPaidOp.OfficialReceiptNumber}.");
+                    return (null, null, null, false, $"Cannot issue Official Receipt: This application is already paid under Official Receipt #{existingPaidOp.OfficialReceiptNumber}.");
                 }
 
-                return (null, null, null, "Cannot issue Official Receipt: No active Order of Payment found for this application. The Statement of Account must first be approved by the Accountant and billed for payment before the client can proceed to payment.");
+                return (null, null, null, false, "Cannot issue Official Receipt: No active Order of Payment found for this application. The Statement of Account must first be approved by the Accountant and billed for payment before the client can proceed to payment.");
             }
         }
 
@@ -227,7 +241,7 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
         if (app != null && app.Status != ApplicationStatus.PendingPayment &&
             !(app.Status == ApplicationStatus.ForIssuance && hasUnpaidAppOps))
         {
-            return (null, null, null, $"Cannot issue Official Receipt: The application is currently in '{app.Status}' status. Payment can only be accepted when the application is in 'PendingPayment' status.");
+            return (null, null, null, false, $"Cannot issue Official Receipt: The application is currently in '{app.Status}' status. Payment can only be accepted when the application is in 'PendingPayment' status.");
         }
 
         var requestedOpIds = request.OrderOfPaymentIds != null && request.OrderOfPaymentIds.Count > 1
@@ -244,7 +258,7 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
 
             if (targetOps.Count == 0)
             {
-                return (null, null, null, "Cannot issue Official Receipt: All selected Orders of Payment are already paid or returned.");
+                return (null, null, null, false, "Cannot issue Official Receipt: All selected Orders of Payment are already paid or returned.");
             }
 
             // Compute remaining balance strictly from non-cancelled OfficialReceipts (same rule as single-OP issuance)
@@ -262,7 +276,7 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
             var normalizedRequestAmount = Math.Round(request.Amount, 2, MidpointRounding.AwayFromZero);
             if (!request.AllowPartialPayment && normalizedRequestAmount < totalRemainingDue)
             {
-                return (null, null, null, FormattableString.Invariant($"Cannot issue Official Receipt: Received amount ({normalizedRequestAmount:N2}) is less than the total required amount due ({totalRemainingDue:N2}) for the selected Orders of Payment."));
+                return (null, null, null, false, FormattableString.Invariant($"Cannot issue Official Receipt: Received amount ({normalizedRequestAmount:N2}) is less than the total required amount due ({totalRemainingDue:N2}) for the selected Orders of Payment."));
             }
 
             foreach (var targetOp in targetOps)
@@ -295,7 +309,7 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
                     targetOp.CheckDate = NormalizeToUtc(request.CheckDate);
                 }
 
-                UpdateOpRemarksWithIssuedOr(targetOp, orNumber, request.PaymentMethod, targetOp.AmountDue, request.CheckNumber);
+                UpdateOpRemarksWithIssuedOr(targetOp, orNumber, request.PaymentMethod, targetOp.AmountDue, request.CheckNumber, markAllUnissued: !request.AllowPartialPayment);
 
                 await _appRepository.AddOpHistoryAsync(new OpHistory
                 {
@@ -341,6 +355,7 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
 
                 var prevAppStatus = app.Status;
                 app.Status = ApplicationStatus.ForIssuance;
+                transitionedToForIssuance = true;
                 app.Remarks = $"Bulk payment verified via Official Receipt #{combinedOrStr} covering {targetOps.Count} Orders of Payment. Forwarded for Document & License Issuance.";
                 await _appRepository.UpdateAsync(app, cancellationToken);
 
@@ -370,23 +385,38 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
             }
             else
             {
+                var prevAppStatus = app.Status;
                 var remainingCount = activeAppOps.Count(o => o.Status != OpStatus.Paid && !targetIdSet.Contains(o.Id));
                 app.Status = ApplicationStatus.PendingPayment;
                 app.Remarks = FormattableString.Invariant($"Official Receipt #{orNumber} issued for {targetOps.Count} Orders of Payment (₱{request.Amount:N2}). {remainingCount} Order(s) of Payment remaining.");
                 await _appRepository.UpdateAsync(app, cancellationToken);
+
+                await _appRepository.AddApplicationHistoryAsync(new ApplicationHistory
+                {
+                    Id = Guid.NewGuid(),
+                    ApplicationId = app.Id,
+                    Action = FormattableString.Invariant($"Official Receipt #{orNumber} issued for {targetOps.Count} OP(s) ({request.PaymentMethod}: ₱{request.Amount:N2}). {remainingCount} OP(s) remaining."),
+                    FromStatus = prevAppStatus,
+                    ToStatus = ApplicationStatus.PendingPayment,
+                    PerformedByUserId = validUserId,
+                    StaffName = cashierContext.StaffName,
+                    StaffRole = cashierContext.StaffRole,
+                    Remarks = request.Remarks ?? app.Remarks,
+                    Timestamp = DateTime.UtcNow
+                }, cancellationToken);
             }
 
-            return (op, applicationId, appNumber, null);
+            return (op, applicationId, appNumber, transitionedToForIssuance, null);
         }
 
         if (op.Status == OpStatus.Paid)
         {
-            return (null, null, null, $"Cannot issue Official Receipt: Order of Payment '{op.OpNumber}' is already paid under Official Receipt #{op.OfficialReceiptNumber}.");
+            return (null, null, null, false, $"Cannot issue Official Receipt: Order of Payment '{op.OpNumber}' is already paid under Official Receipt #{op.OfficialReceiptNumber}.");
         }
 
         if (op.Status == OpStatus.Returned)
         {
-            return (null, null, null, $"Cannot issue Official Receipt: Order of Payment '{op.OpNumber}' was returned and cannot accept payment.");
+            return (null, null, null, false, $"Cannot issue Official Receipt: Order of Payment '{op.OpNumber}' was returned and cannot accept payment.");
         }
 
         var existingReceipts = await _receiptRepository.GetByOrderOfPaymentIdAsync(op.Id, cancellationToken);
@@ -399,7 +429,7 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
 
         if (!request.AllowPartialPayment && totalAmountCovered < normalizedOpAmountDue)
         {
-            return (null, null, null, FormattableString.Invariant($"Cannot issue Official Receipt: Received amount ({request.Amount:N2}) is less than the required amount due ({normalizedOpAmountDue:N2})."));
+            return (null, null, null, false, FormattableString.Invariant($"Cannot issue Official Receipt: Received amount ({request.Amount:N2}) is less than the required amount due ({normalizedOpAmountDue:N2})."));
         }
 
         bool isFullyPaid = totalAmountCovered >= normalizedOpAmountDue;
@@ -436,7 +466,13 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
         }
 
         // Tag the matching payment breakdown item as issued in op.Remarks
-        UpdateOpRemarksWithIssuedOr(op, orNumber, request.PaymentMethod, request.Amount, request.CheckNumber);
+        UpdateOpRemarksWithIssuedOr(
+            op,
+            orNumber,
+            request.PaymentMethod,
+            request.Amount,
+            request.CheckNumber,
+            markAllUnissued: isFullyPaid && !request.AllowPartialPayment);
 
         if (isFullyPaid)
         {
@@ -488,6 +524,7 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
 
                     var prevAppStatus = app.Status;
                     app.Status = ApplicationStatus.ForIssuance;
+                    transitionedToForIssuance = true;
                     app.Remarks = $"Payment verified via Official Receipt #{combinedOrDisplay}. Forwarded for Document & License Issuance.";
                     await _appRepository.UpdateAsync(app, cancellationToken);
 
@@ -620,7 +657,7 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
             }, cancellationToken);
         }
 
-        return (op, applicationId, appNumber, null);
+        return (op, applicationId, appNumber, transitionedToForIssuance, null);
     }
 
     private static OfficialReceipt CreateReceiptEntity(
@@ -670,9 +707,10 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
             Remarks = combinedRemarks
         };
 
-        if (request.LineItems != null && request.LineItems.Count > 0)
+        var hasExplicitRequestItems = request.LineItems != null && request.LineItems.Any(i => i != null && i.Amount > 0m);
+        if (hasExplicitRequestItems)
         {
-            foreach (var item in request.LineItems.Where(i => i != null))
+            foreach (var item in request.LineItems!.Where(i => i != null))
             {
                 receipt.LineItems.Add(new OfficialReceiptLineItem
                 {
@@ -680,6 +718,25 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
                     OfficialReceiptId = receipt.Id,
                     FeeCode = string.IsNullOrWhiteSpace(item.FeeCode) ? "FEE" : item.FeeCode.Trim(),
                     Description = string.IsNullOrWhiteSpace(item.Description) ? "Assessment Fee" : item.Description.Trim(),
+                    Amount = item.Amount
+                });
+            }
+        }
+        else if (op?.StatementOfAccount?.LineItems != null && op.StatementOfAccount.LineItems.Any(li => li.Amount > 0m))
+        {
+            // Auto-hydrate Official Receipt line items from the linked SOA so account codes & fee particulars are preserved
+            var hydratedItems = SoaUacsAccountMapper.ScaleSoaLineItemsToAmount(
+                op.StatementOfAccount.LineItems.ToList(),
+                request.Amount);
+
+            foreach (var item in hydratedItems)
+            {
+                receipt.LineItems.Add(new OfficialReceiptLineItem
+                {
+                    Id = Guid.NewGuid(),
+                    OfficialReceiptId = receipt.Id,
+                    FeeCode = item.FeeCode,
+                    Description = item.Description,
                     Amount = item.Amount
                 });
             }
@@ -743,7 +800,8 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
         string orNumber,
         PaymentMethod paymentMethod,
         decimal amount,
-        string? checkNumber)
+        string? checkNumber,
+        bool markAllUnissued = false)
     {
         if (string.IsNullOrWhiteSpace(op.Remarks)) return;
 
@@ -803,41 +861,10 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
             var items = node["items"]?.AsArray();
             if (items == null || items.Count == 0) return;
 
-            var methodStr = paymentMethod.ToString();
-            JsonObject? matchedItem = null;
-
-            // 1. Try matching by mode + checkNumber/amount and not already issued
-            foreach (var it in items)
+            if (markAllUnissued)
             {
-                if (it is JsonObject obj)
-                {
-                    var isIssued = obj["isIssued"]?.GetValue<bool>() ?? false;
-                    if (isIssued) continue;
-
-                    var mode = obj["mode"]?.GetValue<string>();
-                    if (string.Equals(mode, methodStr, StringComparison.OrdinalIgnoreCase))
-                    {
-                        if (paymentMethod == PaymentMethod.Check && !string.IsNullOrWhiteSpace(checkNumber))
-                        {
-                            var cNum = obj["checkNumber"]?.GetValue<string>();
-                            if (string.Equals(cNum, checkNumber, StringComparison.OrdinalIgnoreCase))
-                            {
-                                matchedItem = obj;
-                                break;
-                            }
-                        }
-                        else
-                        {
-                            matchedItem = obj;
-                            break;
-                        }
-                    }
-                }
-            }
-
-            // Fallback: match any unissued item with matching mode
-            if (matchedItem == null)
-            {
+                // NTC MO No. 007-07-2026 Sec. 4: 1 Official Receipt per OP covers all separate payment instruments
+                var issuedTimestamp = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
                 foreach (var it in items)
                 {
                     if (it is JsonObject obj)
@@ -845,8 +872,41 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
                         var isIssued = obj["isIssued"]?.GetValue<bool>() ?? false;
                         if (!isIssued)
                         {
-                            var mode = obj["mode"]?.GetValue<string>();
-                            if (string.Equals(mode, methodStr, StringComparison.OrdinalIgnoreCase))
+                            obj["isIssued"] = true;
+                            obj["orNumber"] = orNumber;
+                            obj["issuedAt"] = issuedTimestamp;
+                        }
+                    }
+                }
+            }
+            else
+            {
+                var methodStr = paymentMethod.ToString();
+                JsonObject? matchedItem = null;
+
+                // 1. Try matching by mode + checkNumber (or exact amount within 0.01) and not already issued
+                foreach (var it in items)
+                {
+                    if (it is JsonObject obj)
+                    {
+                        var isIssued = obj["isIssued"]?.GetValue<bool>() ?? false;
+                        if (isIssued) continue;
+
+                        var mode = obj["mode"]?.GetValue<string>();
+                        if (string.Equals(mode, methodStr, StringComparison.OrdinalIgnoreCase))
+                        {
+                            if (paymentMethod == PaymentMethod.Check && !string.IsNullOrWhiteSpace(checkNumber))
+                            {
+                                var cNum = obj["checkNumber"]?.GetValue<string>();
+                                if (string.Equals(cNum, checkNumber, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    matchedItem = obj;
+                                    break;
+                                }
+                            }
+
+                            var itemAmt = obj["amount"]?.GetValue<decimal>() ?? 0m;
+                            if (Math.Abs(itemAmt - amount) <= 0.01m)
                             {
                                 matchedItem = obj;
                                 break;
@@ -854,13 +914,34 @@ public class IssueOfficialReceiptCommandHandler : IRequestHandler<IssueOfficialR
                         }
                     }
                 }
-            }
 
-            if (matchedItem != null)
-            {
-                matchedItem["isIssued"] = true;
-                matchedItem["orNumber"] = orNumber;
-                matchedItem["issuedAt"] = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
+                // 2. Fallback: match any unissued item with matching mode
+                if (matchedItem == null)
+                {
+                    foreach (var it in items)
+                    {
+                        if (it is JsonObject obj)
+                        {
+                            var isIssued = obj["isIssued"]?.GetValue<bool>() ?? false;
+                            if (!isIssued)
+                            {
+                                var mode = obj["mode"]?.GetValue<string>();
+                                if (string.Equals(mode, methodStr, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    matchedItem = obj;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (matchedItem != null)
+                {
+                    matchedItem["isIssued"] = true;
+                    matchedItem["orNumber"] = orNumber;
+                    matchedItem["issuedAt"] = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
+                }
             }
 
             var updatedJson = node.ToJsonString();

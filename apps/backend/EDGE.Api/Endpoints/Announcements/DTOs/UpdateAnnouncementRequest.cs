@@ -9,5 +9,7 @@ public record UpdateAnnouncementRequest(
     bool IsActive,
     DateTime? StartDate,
     DateTime? EndDate,
-    string TargetAudience
+    string TargetAudience,
+    string? Scope = null,
+    Guid? TenantId = null
 );

@@ -9,6 +9,7 @@ interface EmployeesCardGridProps {
   employees: Employee[];
   onView: (emp: Employee) => void;
   onEdit: (emp: Employee) => void;
+  onReassignFieldOffice: (emp: Employee) => void;
   onChangeEmail: (emp: Employee) => void;
   onDelete: (emp: Employee) => void;
   onResetFilters: () => void;
@@ -18,6 +19,7 @@ export function EmployeesCardGrid({
   employees,
   onView,
   onEdit,
+  onReassignFieldOffice,
   onChangeEmail,
   onDelete,
   onResetFilters,
@@ -60,6 +62,7 @@ export function EmployeesCardGrid({
           employee={employee}
           onView={onView}
           onEdit={onEdit}
+          onReassignFieldOffice={onReassignFieldOffice}
           onChangeEmail={onChangeEmail}
           onDelete={onDelete}
         />

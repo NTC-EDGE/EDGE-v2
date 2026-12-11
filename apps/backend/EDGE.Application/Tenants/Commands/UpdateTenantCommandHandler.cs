@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
+using EDGE.Domain.Authorization;
 using EDGE.Domain.Entities;
 using EDGE.Domain.Enums;
 using EDGE.Application.Common.Interfaces;
@@ -15,11 +16,16 @@ public class UpdateTenantCommandHandler : IRequestHandler<UpdateTenantCommand, T
 {
     private readonly ITenantRepository _tenantRepository;
     private readonly IUnitOfWork _unitOfWork;
+    private readonly ITenantContextService? _tenantContextService;
 
-    public UpdateTenantCommandHandler(ITenantRepository tenantRepository, IUnitOfWork unitOfWork)
+    public UpdateTenantCommandHandler(
+        ITenantRepository tenantRepository,
+        IUnitOfWork unitOfWork,
+        ITenantContextService? tenantContextService = null)
     {
         _tenantRepository = tenantRepository;
         _unitOfWork = unitOfWork;
+        _tenantContextService = tenantContextService;
     }
 
     public async Task<TenantDto> Handle(UpdateTenantCommand request, CancellationToken cancellationToken)
@@ -28,6 +34,14 @@ public class UpdateTenantCommandHandler : IRequestHandler<UpdateTenantCommand, T
         if (tenant == null)
         {
             throw new KeyNotFoundException($"Tenant with ID '{request.Id}' was not found.");
+        }
+
+        if (_tenantContextService != null)
+        {
+            await _tenantContextService.EnsureUserActiveMemberAsync(
+                tenant.Id,
+                "You are only authorized to update your own regional tenant details.",
+                cancellationToken);
         }
 
         var normalizedCode = request.Code.ToUpperInvariant();

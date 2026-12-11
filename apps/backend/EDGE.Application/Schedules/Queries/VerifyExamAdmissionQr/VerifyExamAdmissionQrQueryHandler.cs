@@ -23,13 +23,14 @@ public class VerifyExamAdmissionQrQueryHandler
         VerifyExamAdmissionQrQuery request,
         CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(request.Code))
+        var cleanCode = VerificationCodeParser.ExtractNormalizedCode(request.Code);
+        if (string.IsNullOrWhiteSpace(cleanCode))
         {
             return ApiResponse<ExamAdmissionVerificationDto>.Fail("Please provide or scan a valid Exam Admission Slip QR code.");
         }
 
         var app = await _repository.FindExamApplicationByAdmissionCodeAsync(
-            request.Code,
+            cleanCode,
             request.TenantId,
             request.ScheduleId,
             cancellationToken);
@@ -37,7 +38,7 @@ public class VerifyExamAdmissionQrQueryHandler
         if (app == null)
         {
             return ApiResponse<ExamAdmissionVerificationDto>.Fail(
-                $"No Exam Admission Slip found matching code '{request.Code.Trim()}'. Please verify the QR code or Admission Control Number.");
+                $"No Exam Admission Slip found matching code '{cleanCode}'. Please verify the QR code or Admission Control Number.");
         }
 
         var allExaminees = ExamAdmissionMapper.MapApplicationToExamineeDtos(app);
@@ -46,7 +47,6 @@ public class VerifyExamAdmissionQrQueryHandler
             return ApiResponse<ExamAdmissionVerificationDto>.Fail("No examinee record found on this application.");
         }
 
-        var cleanCode = request.Code.Trim();
         var stripped = cleanCode.StartsWith("NTC-VERIFY-", StringComparison.OrdinalIgnoreCase)
             ? cleanCode["NTC-VERIFY-".Length..].Trim()
             : cleanCode;

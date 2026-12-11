@@ -54,7 +54,7 @@ export interface ApplicantRecordTabProps {
 export interface SoaPaymentTabProps {
   app: ApplicationData;
   isEditable: boolean;
-  updateApplication: (id: string, patch: Partial<ApplicationData>) => void;
+  updateApplication: (id: string, patch: Partial<ApplicationData>) => void | Promise<void>;
   onOpenGenerateSoa: () => void;
   onPrintSoa?: () => void;
   onPrintOp?: () => void;

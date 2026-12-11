@@ -1,5 +1,6 @@
 using System;
 using Microsoft.Extensions.Logging;
+using EDGE.Application.Common.Interfaces;
 using EDGE.Infrastructure.Printing.Models;
 using EDGE.Infrastructure.Printing.Reports;
 using QuestPDF.Fluent;
@@ -33,6 +34,7 @@ public interface IFormPrintingService
     byte[] PrintOfficialReceipt(OfficialReceiptModel? model = null);
     byte[] PrintOrderOfPayment(OrderOfPaymentModel? model = null);
     byte[] PrintStatementOfAccount(StatementOfAccountModel? model = null);
+    byte[] PrintStatementsOfAccount(IReadOnlyList<StatementOfAccountModel> sheets);
     byte[] PrintIssuedDocument(IssuedDocumentModel? model = null);
     byte[] PrintIssuedDocuments(IReadOnlyList<IssuedDocumentModel> models);
     byte[] PrintStatutoryReport(StatutoryReportModel model);
@@ -42,13 +44,22 @@ public class FormPrintingService : IFormPrintingService
 {
     private readonly IPdfFormFillerService? _fillerService;
     private readonly ILogger<FormPrintingService>? _logger;
+    private readonly ILogger<EDGE.Infrastructure.Printing.Services.Rendering.OverlayPdfRenderer>? _overlayLogger;
+    private readonly IReportLogoProvider? _reportLogoProvider;
+    private readonly IVerificationUrlResolver? _verificationUrlResolver;
 
     public FormPrintingService(
         IPdfFormFillerService? fillerService = null,
-        ILogger<FormPrintingService>? logger = null)
+        ILogger<FormPrintingService>? logger = null,
+        ILogger<EDGE.Infrastructure.Printing.Services.Rendering.OverlayPdfRenderer>? overlayLogger = null,
+        IReportLogoProvider? reportLogoProvider = null,
+        IVerificationUrlResolver? verificationUrlResolver = null)
     {
         _fillerService = fillerService;
         _logger = logger;
+        _overlayLogger = overlayLogger;
+        _reportLogoProvider = reportLogoProvider;
+        _verificationUrlResolver = verificationUrlResolver;
 
         // QuestPDF Community license
         QuestPDF.Settings.License = QuestPDF.Infrastructure.LicenseType.Community;
@@ -267,7 +278,12 @@ public class FormPrintingService : IFormPrintingService
                 if (cloudTemplate == null || cloudTemplate.Length == 0) continue;
 
                 var renderedCloud = TryOverlayWithFallbackRenderer(cloudTemplate, overlays, _fillerService, formLabel, candidate);
-                if (renderedCloud != null) return renderedCloud;
+                if (renderedCloud != null)
+                {
+                    return EDGE.Infrastructure.Printing.Services.AcroForm.PdfHeaderLogoOverStamper.ApplyToPdfBytes(
+                        renderedCloud,
+                        _reportLogoProvider?.GetLogos());
+                }
             }
         }
 
@@ -291,10 +307,27 @@ public class FormPrintingService : IFormPrintingService
 
             // Use direct OverlayPdfRenderer directly so a failing/mocked _fillerService never breaks bundled official templates
             var renderedBundled = TryOverlayWithFallbackRenderer(bundledTemplate, overlays, fillerService: null, formLabel, candidate);
-            if (renderedBundled != null) return renderedBundled;
+            if (renderedBundled != null)
+            {
+                return EDGE.Infrastructure.Printing.Services.AcroForm.PdfHeaderLogoOverStamper.ApplyToPdfBytes(
+                    renderedBundled,
+                    _reportLogoProvider?.GetLogos());
+            }
 
-            // Even if overlay drawing somehow fails completely, return the official NTC template itself rather than a non-NTC form
-            return bundledTemplate;
+            // Only return the raw template when no overlays were requested; otherwise return null so the caller
+            // falls back to the populated 1:1 QuestPDF report instead of silently serving a blank form.
+            if (overlays.Count == 0)
+            {
+                return EDGE.Infrastructure.Printing.Services.AcroForm.PdfHeaderLogoOverStamper.ApplyToPdfBytes(
+                    bundledTemplate,
+                    _reportLogoProvider?.GetLogos());
+            }
+
+            _logger?.LogError(
+                "Overlay rendering failed for all attempts on {FormLabel} ('{Candidate}') with {OverlayCount} overlay(s). Falling back to populated QuestPDF report.",
+                formLabel,
+                candidate,
+                overlays.Count);
         }
 
         return null;
@@ -333,6 +366,7 @@ public class FormPrintingService : IFormPrintingService
     public byte[] PrintOfficialReceipt(OfficialReceiptModel? model = null)
     {
         model ??= new OfficialReceiptModel();
+        var verifyBaseUrl = _verificationUrlResolver?.GetClientPortalBaseUrl();
 
         if (model.Orientation == ReceiptOrientation.Landscape)
         {
@@ -365,7 +399,13 @@ public class FormPrintingService : IFormPrintingService
                 try
                 {
                     var overlays = OfficialReceiptLandscapeOverlayMapper.MapToFieldOverlays(model);
-                    return OverlayOnTemplate(landscapeTemplate, overlays, _fillerService);
+                    var overlaidBytes = OverlayOnTemplate(landscapeTemplate, overlays, _fillerService);
+                    return EDGE.Infrastructure.Printing.Services.AcroForm.OfficialReceiptAcroFormFiller.StampVerificationQrOnPdf(
+                        overlaidBytes,
+                        model.ReceiptNo,
+                        verifyBaseUrl,
+                        isLandscape: true,
+                        logos: _reportLogoProvider?.GetLogos());
                 }
                 catch (Exception ex)
                 {
@@ -373,7 +413,7 @@ public class FormPrintingService : IFormPrintingService
                 }
             }
 
-            return new OfficialReceiptReport(model).GeneratePdf();
+            return new OfficialReceiptReport(model, _reportLogoProvider?.GetLogos(), verifyBaseUrl).GeneratePdf();
         }
 
         byte[]? portraitTemplate = null;
@@ -398,7 +438,11 @@ public class FormPrintingService : IFormPrintingService
         {
             try
             {
-                return EDGE.Infrastructure.Printing.Services.AcroForm.OfficialReceiptAcroFormFiller.Fill(portraitTemplate, model);
+                return EDGE.Infrastructure.Printing.Services.AcroForm.OfficialReceiptAcroFormFiller.Fill(
+                    portraitTemplate,
+                    model,
+                    verifyBaseUrl,
+                    _reportLogoProvider?.GetLogos());
             }
             catch (Exception ex)
             {
@@ -406,12 +450,14 @@ public class FormPrintingService : IFormPrintingService
             }
         }
 
-        return new OfficialReceiptReport(model).GeneratePdf();
+        return new OfficialReceiptReport(model, _reportLogoProvider?.GetLogos(), verifyBaseUrl).GeneratePdf();
     }
 
     public byte[] PrintOrderOfPayment(OrderOfPaymentModel? model = null)
     {
         model ??= new OrderOfPaymentModel();
+        var logos = _reportLogoProvider?.GetLogos();
+        var verifyBaseUrl = _verificationUrlResolver?.GetClientPortalBaseUrl();
 
         byte[]? templateBytes = null;
         if (_fillerService != null)
@@ -435,7 +481,11 @@ public class FormPrintingService : IFormPrintingService
         {
             try
             {
-                return EDGE.Infrastructure.Printing.Services.AcroForm.OrderOfPaymentAcroFormFiller.Fill(templateBytes, model);
+                return EDGE.Infrastructure.Printing.Services.AcroForm.OrderOfPaymentAcroFormFiller.Fill(
+                    templateBytes,
+                    model,
+                    logos?.AgencySeal.Bytes,
+                    verifyBaseUrl);
             }
             catch (Exception ex)
             {
@@ -443,12 +493,26 @@ public class FormPrintingService : IFormPrintingService
             }
         }
 
-        return new OrderOfPaymentReport(model).GeneratePdf();
+        return new OrderOfPaymentReport(model, logos, verifyBaseUrl).GeneratePdf();
     }
 
     public byte[] PrintStatementOfAccount(StatementOfAccountModel? model = null)
     {
-        model ??= new StatementOfAccountModel();
+        return PrintStatementsOfAccount(new[] { model ?? new StatementOfAccountModel() });
+    }
+
+    public byte[] PrintStatementsOfAccount(IReadOnlyList<StatementOfAccountModel> sheets)
+    {
+        var validSheets = (sheets ?? Array.Empty<StatementOfAccountModel>())
+            .Where(s => s != null)
+            .ToList();
+        if (validSheets.Count == 0)
+        {
+            validSheets.Add(new StatementOfAccountModel());
+        }
+
+        var logos = _reportLogoProvider?.GetLogos();
+        var verifyBaseUrl = _verificationUrlResolver?.GetClientPortalBaseUrl();
 
         byte[]? templateBytes = null;
         if (_fillerService != null)
@@ -479,7 +543,11 @@ public class FormPrintingService : IFormPrintingService
         {
             try
             {
-                return EDGE.Infrastructure.Printing.Services.AcroForm.StatementOfAccountAcroFormFiller.Fill(templateBytes, model);
+                return EDGE.Infrastructure.Printing.Services.AcroForm.StatementOfAccountAcroFormFiller.FillMultiSheet(
+                    templateBytes,
+                    validSheets,
+                    logos,
+                    verifyBaseUrl);
             }
             catch (Exception ex)
             {
@@ -487,12 +555,13 @@ public class FormPrintingService : IFormPrintingService
             }
         }
 
-        return new StatementOfAccountReport(model).GeneratePdf();
+        return new StatementOfAccountReport(validSheets, logos, verifyBaseUrl).GeneratePdf();
     }
 
     public byte[] PrintIssuedDocument(IssuedDocumentModel? model = null)
     {
         model ??= new IssuedDocumentModel();
+        var verifyBaseUrl = _verificationUrlResolver?.GetClientPortalBaseUrl();
 
         if (!string.IsNullOrWhiteSpace(model.TemplateName))
         {
@@ -518,7 +587,11 @@ public class FormPrintingService : IFormPrintingService
             {
                 try
                 {
-                    return EDGE.Infrastructure.Printing.Services.AcroForm.IssuedDocumentAcroFormFiller.Fill(templateBytes, model);
+                    return EDGE.Infrastructure.Printing.Services.AcroForm.IssuedDocumentAcroFormFiller.Fill(
+                        templateBytes,
+                        model,
+                        verifyBaseUrl,
+                        _reportLogoProvider?.GetLogos());
                 }
                 catch (Exception ex)
                 {
@@ -527,7 +600,7 @@ public class FormPrintingService : IFormPrintingService
             }
         }
 
-        return new IssuedDocumentReport(model).GeneratePdf();
+        return new IssuedDocumentReport(model, _reportLogoProvider?.GetLogos(), verifyBaseUrl).GeneratePdf();
     }
 
     public byte[] PrintIssuedDocuments(IReadOnlyList<IssuedDocumentModel> models)
@@ -625,14 +698,14 @@ public class FormPrintingService : IFormPrintingService
         return null;
     }
 
-    private static byte[] OverlayOnTemplate(byte[] templateBytes, IReadOnlyList<FieldOverlay> overlays, IPdfFormFillerService? fillerService)
+    private byte[] OverlayOnTemplate(byte[] templateBytes, IReadOnlyList<FieldOverlay> overlays, IPdfFormFillerService? fillerService)
     {
         if (fillerService != null)
         {
             return fillerService.OverlayFields(templateBytes, overlays);
         }
 
-        var renderer = new EDGE.Infrastructure.Printing.Services.Rendering.OverlayPdfRenderer();
+        var renderer = new EDGE.Infrastructure.Printing.Services.Rendering.OverlayPdfRenderer(logger: _overlayLogger);
         using var inStream = new MemoryStream(templateBytes);
         var outStream = renderer.RenderAsync(inStream, overlays).GetAwaiter().GetResult();
         using var ms = new MemoryStream();
@@ -642,7 +715,7 @@ public class FormPrintingService : IFormPrintingService
 
     public byte[] PrintStatutoryReport(StatutoryReportModel model)
     {
-        return new StatutoryReportDocument(model).GeneratePdf();
+        return new StatutoryReportDocument(model, _reportLogoProvider?.GetLogos()).GeneratePdf();
     }
 }
 

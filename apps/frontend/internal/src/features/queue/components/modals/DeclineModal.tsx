@@ -125,10 +125,7 @@ export function DeclineModal({
         {errorMessage !== null ? (
           <Text style={styles.errorText}>{errorMessage}</Text>
         ) : null}
-        <View style={styles.hintRow}>
-          <Text style={styles.mandatoryHint}>
-            * Reason is required to submit return
-          </Text>
+        <View style={[styles.hintRow, { justifyContent: 'flex-end' }]}>
           <Text style={[styles.charHint, { color: isDark ? colors.neutral[500] : COLORS.neutral[400] }]}>
             {trimmed.length < 5
               ? `${5 - trimmed.length} more characters required`
@@ -170,8 +167,10 @@ const styles = StyleSheet.create({
   },
   hintRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 4,
     marginTop: SPACING[4],
   },
   mandatoryHint: {

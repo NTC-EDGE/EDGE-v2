@@ -4,6 +4,7 @@ import React, { useState, useMemo, useEffect } from "react";
 import {
   Users,
   UserPlus,
+  UserMinus,
   Mail,
   ShieldCheck,
   Building,
@@ -13,8 +14,9 @@ import {
   Eye,
   UserCheck,
   Key,
-  Lock,
-  EyeOff
+  EyeOff,
+  Search,
+  Clock,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ActionMenu } from "@/components/ui/action-menu";
@@ -28,12 +30,23 @@ import {
   DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog";
-import { Tenant, TenantMember, Role, FieldOffice, User } from "@edge/api";
+import {
+  Tenant,
+  TenantMember,
+  Role,
+  FieldOffice,
+  User,
+  VacateTenantMemberPositionCommand,
+  FillVacantPositionCommand,
+  usePublicSystemConfig,
+} from "@edge/api";
 import { useTenantMemberService } from "@/services/tenantMemberService";
 import { useFieldOfficeService } from "@/services/fieldOfficeService";
 import { useRoleService } from "@/services/roleService";
 import { useUserService } from "@/services/userService";
 import { useAdminScope } from "@/lib/admin-scope-context";
+import { VacatePositionModal } from "./VacatePositionModal";
+import { FillVacantPositionModal } from "./FillVacantPositionModal";
 
 interface MembersTabProps {
   currentTenant: Tenant;
@@ -57,6 +70,47 @@ interface NewEmployeeFormData {
   designation: string;
   provisioningMethod: "email" | "manual";
   password: string;
+  redirectUrl: string;
+}
+
+function isLocalhostUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.toLowerCase();
+    return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "0.0.0.0";
+  } catch {
+    return false;
+  }
+}
+
+function computeDefaultInvitationRedirectUrl(configuredInternalBaseUrl: string | undefined): string {
+  const currentOrigin =
+    typeof window !== "undefined" && typeof window.location?.origin === "string"
+      ? window.location.origin
+      : "";
+  const envInternalUrl = (process.env.NEXT_PUBLIC_INTERNAL_APP_URL ?? "").trim();
+  const candidateInternal =
+    envInternalUrl.length > 0 ? envInternalUrl : (configuredInternalBaseUrl ?? "").trim();
+
+  if (candidateInternal.length > 0) {
+    try {
+      const parsed = new URL(candidateInternal);
+      const isHttp = parsed.protocol === "http:" || parsed.protocol === "https:";
+      const candidateIsLocal = isLocalhostUrl(candidateInternal);
+      const currentIsNonLocal = currentOrigin.length > 0 && !isLocalhostUrl(currentOrigin);
+
+      if (isHttp && (!candidateIsLocal || !currentIsNonLocal)) {
+        const cleanBase = candidateInternal.replace(/\/+$/, "");
+        return parsed.pathname === "/" || parsed.pathname === ""
+          ? `${cleanBase}/internal/login`
+          : cleanBase;
+      }
+    } catch {
+      // Fall through to currentOrigin
+    }
+  }
+
+  return currentOrigin.length > 0 ? `${currentOrigin.replace(/\/+$/, "")}/sign-in` : "";
 }
 
 function isRecord(val: unknown): val is Record<string, unknown> {
@@ -85,25 +139,43 @@ function extractUsers(response: unknown): User[] {
 export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps) {
   const tenantId = currentTenant.id;
   const { canManageTenantMembers } = useAdminScope();
-  const { useTenantMembers, useMemberDetails, assignUserToTenant, updateMemberDetails, removeUserFromTenant } = useTenantMemberService();
+  const {
+    useTenantMembers,
+    useMemberDetails,
+    assignUserToTenant,
+    updateMemberDetails,
+    removeUserFromTenant,
+    vacateMemberPosition,
+    fillVacantPosition,
+  } = useTenantMemberService();
   const { useFieldOffices } = useFieldOfficeService();
   const { useRoles } = useRoleService();
   const { useUsers, createUser } = useUserService();
+  const { config: publicSystemConfig } = usePublicSystemConfig({ revalidateOnFocus: false });
+
+  const defaultInvitationRedirectUrl = useMemo(
+    () => computeDefaultInvitationRedirectUrl(publicSystemConfig.internalPortalBaseUrl),
+    [publicSystemConfig.internalPortalBaseUrl]
+  );
 
   const [isAddEmployeeOpen, setIsAddEmployeeOpen] = useState(false);
   const [addMode, setAddMode] = useState<"create" | "assign">("create");
   const [isEditMemberOpen, setIsEditMemberOpen] = useState(false);
   const [isRemoveMemberOpen, setIsRemoveMemberOpen] = useState(false);
   const [isViewMemberOpen, setIsViewMemberOpen] = useState(false);
+  const [isVacateModalOpen, setIsVacateModalOpen] = useState(false);
+  const [isFillModalOpen, setIsFillModalOpen] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<"all" | "occupied" | "vacant">("all");
+  const [searchQuery, setSearchQuery] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [selectedMember, setSelectedMember] = useState<TenantMember | null>(null);
   const [viewingMemberId, setViewingMemberId] = useState<string | null>(null);
 
-  const isFormOpen = isAddEmployeeOpen || isEditMemberOpen;
-  const isAssignMode = isAddEmployeeOpen && addMode === "assign";
+  const isFormOpen = isAddEmployeeOpen || isEditMemberOpen || isVacateModalOpen || isFillModalOpen;
+  const isAssignMode = (isAddEmployeeOpen && addMode === "assign") || isFillModalOpen;
 
-  const { data: fetchedMembers, mutate: mutateMembers, isLoading: loadingMembers } = useTenantMembers(tenantId);
+  const { data: fetchedMembers, mutate: mutateMembers, isLoading: loadingMembers } = useTenantMembers(tenantId, true);
   const { data: fetchedRoles, isLoading: loadingRoles } = useRoles(isFormOpen ? tenantId : null);
   const { data: allUsers, isLoading: loadingUsers } = useUsers(isAssignMode);
   const rolesList: Role[] = fetchedRoles ?? [];
@@ -138,6 +210,7 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
     designation: "",
     provisioningMethod: "email",
     password: "",
+    redirectUrl: "",
   });
 
   // Form state for assigning an existing user or editing an existing member
@@ -153,12 +226,42 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
   });
 
   const tenantMembersList: TenantMember[] = fetchedMembers ?? [];
+  const occupiedMembers = useMemo(
+    () => tenantMembersList.filter((m) => !m.isVacant && m.userId !== null),
+    [tenantMembersList]
+  );
+  const vacantSeats = useMemo(
+    () => tenantMembersList.filter((m) => Boolean(m.isVacant) || m.userId === null),
+    [tenantMembersList]
+  );
+  const filteredMembers = useMemo(() => {
+    const base =
+      statusFilter === "occupied"
+        ? occupiedMembers
+        : statusFilter === "vacant"
+          ? vacantSeats
+          : tenantMembersList;
+    const q = searchQuery.trim().toLowerCase();
+    if (q.length === 0) return base;
+    return base.filter((m) => {
+      const fullName = `${m.userFirstName} ${m.userLastName}`.toLowerCase();
+      return (
+        fullName.includes(q) ||
+        (m.userEmail || "").toLowerCase().includes(q) ||
+        (m.position || "").toLowerCase().includes(q) ||
+        (m.division || "").toLowerCase().includes(q) ||
+        (m.roleName || "").toLowerCase().includes(q) ||
+        (m.previousOccupantName || "").toLowerCase().includes(q) ||
+        (m.fieldOfficeName || "").toLowerCase().includes(q)
+      );
+    });
+  }, [tenantMembersList, occupiedMembers, vacantSeats, statusFilter, searchQuery]);
   const userList: User[] = useMemo(() => extractUsers(allUsers), [allUsers]);
 
   // Form options
   const userOptions: SelectOption[] = useMemo(() => {
     return userList.map((u) => {
-      const isAlreadyMember = tenantMembersList.some((tm) => tm.userId === u.id);
+      const isAlreadyMember = occupiedMembers.some((tm) => tm.userId === u.id);
       const fullName = `${u.firstName || ""} ${u.lastName || ""}`.trim() || "Platform User";
       return {
         value: u.id,
@@ -247,6 +350,7 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
       designation: "",
       provisioningMethod: "email",
       password: "",
+      redirectUrl: defaultInvitationRedirectUrl,
     });
 
     setMemberFormData({
@@ -266,7 +370,7 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
   const handleOpenEditMember = (member: TenantMember) => {
     setSelectedMember(member);
     setMemberFormData({
-      userId: member.userId,
+      userId: member.userId ?? "",
       roleId: member.roleId,
       fieldOfficeId: member.fieldOfficeId ?? defaultFieldOfficeId,
       jobTitle: member.jobTitle ?? "",
@@ -281,6 +385,16 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
   const handleOpenRemoveMember = (member: TenantMember) => {
     setSelectedMember(member);
     setIsRemoveMemberOpen(true);
+  };
+
+  const handleOpenVacatePosition = (member: TenantMember) => {
+    setSelectedMember(member);
+    setIsVacateModalOpen(true);
+  };
+
+  const handleOpenFillPosition = (member: TenantMember) => {
+    setSelectedMember(member);
+    setIsFillModalOpen(true);
   };
 
   const handleAddEmployeeSubmit = async (e: React.FormEvent) => {
@@ -323,6 +437,7 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
           suffix: newEmployeeData.suffix.trim() || undefined,
           contactNumber: newEmployeeData.contactNumber.trim() || undefined,
           roleKey: matchedRole?.key || "evaluator",
+          roleId: newEmployeeData.roleId,
           tenantId: tenantId,
           fieldOfficeId: resolvedFieldOfficeId,
           jobTitle: newEmployeeData.jobTitle.trim() || undefined,
@@ -332,6 +447,9 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
           designation: newEmployeeData.designation.trim() || undefined,
           sendInvitation: isEmailInvitation,
           password: manualPassword,
+          redirectUrl: isEmailInvitation
+            ? (newEmployeeData.redirectUrl.trim() || defaultInvitationRedirectUrl || undefined)
+            : undefined,
         });
 
         await mutateMembers();
@@ -425,9 +543,62 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
       await removeUserFromTenant(tenantId, selectedMember.id);
       await mutateMembers();
       setIsRemoveMemberOpen(false);
-      showToast.success("Employee unassigned from tenant successfully.");
+      showToast.success(
+        selectedMember.isVacant
+          ? "Vacant position removed successfully."
+          : "Employee unassigned from tenant successfully."
+      );
     } catch (err: unknown) {
-      showToast.error(getErrorMessage(err, "Failed to unassign employee."));
+      showToast.error(getErrorMessage(err, "Failed to remove position assignment."));
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleVacatePositionConfirm = async (command: VacateTenantMemberPositionCommand) => {
+    setIsSubmitting(true);
+    try {
+      const result = await vacateMemberPosition(tenantId, command.memberId, command);
+      await mutateMembers();
+      setIsVacateModalOpen(false);
+      const clearedNote =
+        result.clearedSignatorySlots && result.clearedSignatorySlots.length > 0
+          ? ` Cleared signatory: ${result.clearedSignatorySlots.join(", ")}.`
+          : "";
+      if (result.reassignedPosition) {
+        showToast.success(
+          `Position "${result.vacatedPosition.position}" is now vacant and employee moved to "${result.reassignedPosition.position}".${clearedNote}`
+        );
+      } else {
+        showToast.success(
+          `Position "${result.vacatedPosition.position}" has been marked vacant.${clearedNote}`
+        );
+      }
+    } catch (err: unknown) {
+      showToast.error(getErrorMessage(err, "Failed to vacate employee position."));
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleFillPositionConfirm = async (command: FillVacantPositionCommand) => {
+    setIsSubmitting(true);
+    try {
+      const result = await fillVacantPosition(tenantId, command.memberId, command);
+      await mutateMembers();
+      setIsFillModalOpen(false);
+      const occupant = `${result.filledPosition.userFirstName} ${result.filledPosition.userLastName}`.trim();
+      if (result.vacatedPreviousPosition) {
+        showToast.success(
+          `${occupant} now occupies "${result.filledPosition.position}". Previous position "${result.vacatedPreviousPosition.position}" is now vacant.`
+        );
+      } else {
+        showToast.success(
+          `${occupant} has been assigned to fill "${result.filledPosition.position}".`
+        );
+      }
+    } catch (err: unknown) {
+      showToast.error(getErrorMessage(err, "Failed to fill vacant position."));
     } finally {
       setIsSubmitting(false);
     }
@@ -437,8 +608,10 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
     <div className="space-y-4 min-w-0">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
         <div>
-          <h3 className="text-base font-bold text-slate-900 dark:text-white">Tenant Employees</h3>
-          <p className="text-xs text-slate-500 dark:text-slate-400">Employees assigned to this regional administrative tenant branch.</p>
+          <h3 className="text-base font-bold text-slate-900 dark:text-white">Tenant Employees &amp; Positions</h3>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Manage active regional employees, vacate positions upon promotion or transfer, and fill open seats.
+          </p>
         </div>
         {canManageTenantMembers && (
           <Button
@@ -451,24 +624,217 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
         )}
       </div>
 
+      {/* Filter Pills + Search */}
+      {tenantMembersList.length > 0 && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 self-start max-w-full">
+            <button
+              type="button"
+              onClick={() => setStatusFilter("all")}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                statusFilter === "all"
+                  ? "bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm"
+                  : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+              }`}
+            >
+              All ({tenantMembersList.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setStatusFilter("occupied")}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                statusFilter === "occupied"
+                  ? "bg-white dark:bg-slate-800 text-emerald-700 dark:text-emerald-400 shadow-sm"
+                  : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+              }`}
+            >
+              Occupied ({occupiedMembers.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setStatusFilter("vacant")}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 ${
+                statusFilter === "vacant"
+                  ? "bg-white dark:bg-slate-800 text-amber-700 dark:text-amber-400 shadow-sm"
+                  : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+              }`}
+            >
+              <span>Vacant</span>
+              <span
+                className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${
+                  vacantSeats.length > 0
+                    ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                    : "bg-slate-200 dark:bg-slate-800 text-slate-500"
+                }`}
+              >
+                {vacantSeats.length}
+              </span>
+            </button>
+          </div>
+
+          <div className="relative w-full sm:w-64">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search name, position, role..."
+              className="w-full pl-8 pr-3 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            />
+          </div>
+        </div>
+      )}
+
       {loadingMembers && !fetchedMembers ? (
         <div className="p-12 text-center text-slate-500 dark:text-slate-400 flex flex-col items-center justify-center border border-slate-200 dark:border-slate-800 rounded-2xl bg-slate-50/50 dark:bg-slate-950/40">
           <Loader2 className="w-8 h-8 animate-spin text-indigo-500 mb-3" />
           <span className="text-xs font-semibold">Loading assigned employees...</span>
         </div>
-      ) : tenantMembersList.length === 0 ? (
+      ) : filteredMembers.length === 0 ? (
         <div className="p-12 text-center flex flex-col items-center justify-center border border-dashed border-slate-300 dark:border-slate-800 rounded-2xl bg-slate-50/50 dark:bg-slate-950/40 min-w-0">
           <div className="w-12 h-12 rounded-2xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 flex items-center justify-center mb-3 border border-indigo-500/20 shadow-sm">
             <Users className="w-6 h-6" />
           </div>
-          <h4 className="text-sm font-bold text-slate-900 dark:text-white mb-1">No Employees Assigned</h4>
+          <h4 className="text-sm font-bold text-slate-900 dark:text-white mb-1">
+            {statusFilter === "vacant"
+              ? "No Vacant Positions"
+              : searchQuery.trim().length > 0
+                ? "No Matching Positions"
+                : "No Employees Assigned"}
+          </h4>
           <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm">
-            There are currently no employees assigned to this regional tenant office. Click the button above to create a new employee account.
+            {statusFilter === "vacant"
+              ? "All configured positions in this regional tenant office are currently occupied."
+              : searchQuery.trim().length > 0
+                ? "Try clearing your search filter to view all regional positions."
+                : "There are currently no employees assigned to this regional tenant office. Click the button above to create a new employee account."}
           </p>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 min-w-0">
-          {tenantMembersList.map((member) => (
+          {filteredMembers.map((member) => {
+            const isSeatVacant = Boolean(member.isVacant) || member.userId === null;
+            const roleLabel =
+              member.roleName && member.roleName.length > 0
+                ? member.roleName
+                : member.jobTitle ?? "Employee";
+
+            if (isSeatVacant) {
+              return (
+                <div
+                  key={member.id}
+                  className="p-4 rounded-xl bg-amber-50/40 dark:bg-amber-950/20 border-2 border-dashed border-amber-300/90 dark:border-amber-700/60 hover:border-amber-400 dark:hover:border-amber-600 transition-colors space-y-3 shadow-sm min-w-0 overflow-hidden"
+                >
+                  <div className="flex items-start justify-between gap-2 min-w-0">
+                    <div className="flex items-center gap-3 min-w-0 overflow-hidden">
+                      <div className="h-10 w-10 sm:h-11 sm:w-11 rounded-full bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-700 dark:text-amber-300 shrink-0">
+                        <UserMinus className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-1.5">
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-500/30">
+                            Vacant
+                          </span>
+                        </div>
+                        <h4 className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                          {member.position || roleLabel}
+                        </h4>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                          {roleLabel}
+                        </p>
+                      </div>
+                    </div>
+
+                    <ActionMenu
+                      items={[
+                        {
+                          label: "View Position Details",
+                          icon: Eye,
+                          onClick: () => handleOpenViewMember(member),
+                        },
+                        ...(canManageTenantMembers
+                          ? [
+                              {
+                                label: "Fill Position",
+                                icon: UserCheck,
+                                onClick: () => handleOpenFillPosition(member),
+                              },
+                              {
+                                label: "Edit Position Details",
+                                icon: Edit2,
+                                onClick: () => handleOpenEditMember(member),
+                              },
+                              {
+                                label: "Remove Vacant Seat",
+                                icon: Trash2,
+                                onClick: () => handleOpenRemoveMember(member),
+                                variant: "destructive" as const,
+                              },
+                            ]
+                          : []),
+                      ]}
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 pt-2 border-t border-amber-200/70 dark:border-amber-800/40 text-xs min-w-0">
+                    <div className="min-w-0">
+                      <span className="text-[10px] text-slate-500 dark:text-slate-400 uppercase font-bold block truncate">
+                        Division
+                      </span>
+                      <span className="text-slate-800 dark:text-slate-200 font-medium block truncate">
+                        {member.division}
+                      </span>
+                    </div>
+                    <div className="min-w-0">
+                      <span className="text-[10px] text-slate-500 dark:text-slate-400 uppercase font-bold block truncate">
+                        Office Location
+                      </span>
+                      <span className="text-slate-800 dark:text-slate-200 font-medium flex items-center gap-1 truncate">
+                        <Building className="w-3 h-3 text-slate-400 dark:text-slate-500 shrink-0" />
+                        <span className="truncate">{member.fieldOfficeName ?? "Headquarters"}</span>
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="p-2.5 rounded-lg bg-white/80 dark:bg-slate-900/70 border border-amber-200/60 dark:border-amber-800/40 space-y-1 text-[11px]">
+                    {member.previousOccupantName && (
+                      <p className="text-slate-700 dark:text-slate-300 truncate">
+                        Previously: <span className="font-semibold">{member.previousOccupantName}</span>
+                      </p>
+                    )}
+                    <div className="flex items-center justify-between gap-2 text-slate-500 dark:text-slate-400">
+                      <span className="truncate font-medium text-amber-800 dark:text-amber-300">
+                        {member.vacatedReason ?? "Position Vacated"}
+                      </span>
+                      {member.vacatedAt && (
+                        <span className="flex items-center gap-1 shrink-0 text-[10px]">
+                          <Clock className="w-3 h-3" />
+                          {new Date(member.vacatedAt).toLocaleDateString()}
+                        </span>
+                      )}
+                    </div>
+                    {member.vacatedRemarks && (
+                      <p className="text-slate-500 dark:text-slate-400 line-clamp-2 italic">
+                        &ldquo;{member.vacatedRemarks}&rdquo;
+                      </p>
+                    )}
+                  </div>
+
+                  {canManageTenantMembers && (
+                    <Button
+                      type="button"
+                      onClick={() => handleOpenFillPosition(member)}
+                      className="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-semibold py-1.5 rounded-lg text-xs flex items-center justify-center gap-1.5"
+                    >
+                      <UserCheck className="w-3.5 h-3.5" />
+                      <span>Fill Position</span>
+                    </Button>
+                  )}
+                </div>
+              );
+            }
+
+            return (
             <div
               key={member.id}
               className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 transition-colors space-y-3 shadow-sm min-w-0 overflow-hidden"
@@ -489,7 +855,7 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
 
                 <div className="flex items-center gap-1.5 shrink-0">
                   <span className="hidden sm:inline-flex px-2 py-0.5 rounded-full text-[10px] font-medium bg-sky-500/10 text-sky-700 dark:text-sky-300 border border-sky-500/20 items-center gap-1 shrink-0">
-                    <ShieldCheck className="w-3 h-3 text-sky-500 dark:text-sky-400 shrink-0" /> <span className="truncate max-w-[90px]">{member.jobTitle ?? "Employee"}</span>
+                    <ShieldCheck className="w-3 h-3 text-sky-500 dark:text-sky-400 shrink-0" /> <span className="truncate max-w-[100px]">{roleLabel}</span>
                   </span>
 
                   <ActionMenu
@@ -507,6 +873,11 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
                               onClick: () => handleOpenEditMember(member),
                             },
                             {
+                              label: "Vacate Position",
+                              icon: UserMinus,
+                              onClick: () => handleOpenVacatePosition(member),
+                            },
+                            {
                               label: "Unassign Employee",
                               icon: Trash2,
                               onClick: () => handleOpenRemoveMember(member),
@@ -521,13 +892,13 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
 
               <div className="sm:hidden">
                 <span className="inline-flex px-2 py-0.5 rounded-full text-[10px] font-medium bg-sky-500/10 text-sky-700 dark:text-sky-300 border border-sky-500/20 items-center gap-1">
-                  <ShieldCheck className="w-3 h-3 text-sky-500 dark:text-sky-400 shrink-0" /> {member.jobTitle ?? "Employee"}
+                  <ShieldCheck className="w-3 h-3 text-sky-500 dark:text-sky-400 shrink-0" /> {roleLabel}
                 </span>
               </div>
 
               <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-200 dark:border-slate-800/80 text-xs min-w-0">
                 <div className="min-w-0">
-                  <span className="text-[10px] text-slate-500 dark:text-slate-400 uppercase font-bold block truncate">Division & Position</span>
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400 uppercase font-bold block truncate">Division &amp; Position</span>
                   <span className="text-slate-800 dark:text-slate-300 font-medium block truncate">{member.position}</span>
                   <span className="text-slate-500 dark:text-slate-400 block text-[11px] truncate">{member.division}</span>
                 </div>
@@ -541,7 +912,8 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
                 </div>
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
@@ -561,7 +933,7 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
           </DialogHeader>
 
           {/* Mode Switcher Tabs */}
-          <div className="flex items-center gap-2 p-1 bg-slate-100 dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-slate-800 mt-2">
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 sm:gap-2 p-1 bg-slate-100 dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-slate-800 mt-2">
             <button
               type="button"
               onClick={() => setAddMode("create")}
@@ -728,6 +1100,24 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
                       </p>
                     </div>
                   </div>
+
+                  {newEmployeeData.provisioningMethod === "email" && (
+                    <div className="space-y-1 pt-1">
+                      <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center justify-between">
+                        <span>Invitation Redirect URL</span>
+                        <span className="text-[10px] font-normal text-slate-500 dark:text-slate-400">
+                          Destination when invitee clicks Accept Invitation
+                        </span>
+                      </label>
+                      <input
+                        type="url"
+                        placeholder={defaultInvitationRedirectUrl || "https://portal.ntc.gov.ph/internal/login"}
+                        value={newEmployeeData.redirectUrl}
+                        onChange={(e) => setNewEmployeeData({ ...newEmployeeData, redirectUrl: e.target.value })}
+                        className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 font-mono"
+                      />
+                    </div>
+                  )}
 
                   {newEmployeeData.provisioningMethod === "manual" && (
                     <div className="space-y-1 pt-1">
@@ -997,10 +1387,30 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
 
           <form onSubmit={handleEditMemberSubmit} className="space-y-4 pt-2">
             <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-slate-600 dark:text-slate-400">Assigned User</label>
+              <label className="text-xs font-semibold text-slate-600 dark:text-slate-400">
+                {selectedMember?.isVacant ? "Position Status" : "Assigned User"}
+              </label>
               <div className="px-3.5 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-xl text-xs font-medium text-slate-800 dark:text-slate-300 flex items-center gap-2">
-                <UserCheck className="w-4 h-4 text-emerald-500" />
-                <span>{selectedMember ? `${selectedMember.userFirstName} ${selectedMember.userLastName} (${selectedMember.userEmail})` : ""}</span>
+                {selectedMember?.isVacant ? (
+                  <>
+                    <UserMinus className="w-4 h-4 text-amber-500" />
+                    <span>
+                      Vacant Position
+                      {selectedMember.previousOccupantName
+                        ? ` (Previously: ${selectedMember.previousOccupantName})`
+                        : ""}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <UserCheck className="w-4 h-4 text-emerald-500" />
+                    <span>
+                      {selectedMember
+                        ? `${selectedMember.userFirstName} ${selectedMember.userLastName} (${selectedMember.userEmail})`
+                        : ""}
+                    </span>
+                  </>
+                )}
               </div>
             </div>
 
@@ -1109,15 +1519,36 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
         </DialogContent>
       </Dialog>
 
-      {/* Remove Member Modal */}
+      {/* Remove Member / Vacant Seat Modal */}
       <Dialog open={isRemoveMemberOpen} onOpenChange={setIsRemoveMemberOpen}>
         <DialogContent className="w-[calc(100vw-24px)] sm:w-full sm:max-w-[440px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white p-5 sm:p-6">
           <DialogHeader>
             <DialogTitle className="text-xl font-extrabold text-slate-900 dark:text-white flex items-center gap-2 text-rose-500 dark:text-rose-400">
-              <Trash2 className="w-5 h-5" /> Unassign Employee
+              <Trash2 className="w-5 h-5" />{" "}
+              {selectedMember?.isVacant ? "Remove Vacant Position" : "Unassign Employee"}
             </DialogTitle>
             <DialogDescription className="text-slate-600 dark:text-slate-400 text-xs">
-              Are you sure you want to unassign <span className="text-slate-900 dark:text-white font-bold">{selectedMember?.userFirstName} {selectedMember?.userLastName}</span> from this tenant branch?
+              {selectedMember?.isVacant ? (
+                <>
+                  Are you sure you want to permanently remove the vacant position{" "}
+                  <span className="text-slate-900 dark:text-white font-bold">
+                    {selectedMember.position}
+                  </span>{" "}
+                  from this tenant branch?
+                </>
+              ) : (
+                <>
+                  Are you sure you want to unassign{" "}
+                  <span className="text-slate-900 dark:text-white font-bold">
+                    {selectedMember?.userFirstName} {selectedMember?.userLastName}
+                  </span>{" "}
+                  from this tenant branch? If you want to keep the seat open for a replacement, use{" "}
+                  <span className="font-semibold text-amber-600 dark:text-amber-400">
+                    Vacate Position
+                  </span>{" "}
+                  instead.
+                </>
+              )}
             </DialogDescription>
           </DialogHeader>
 
@@ -1126,8 +1557,10 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
             <Button type="button" disabled={isSubmitting} onClick={handleRemoveMemberConfirm} className="bg-rose-600 hover:bg-rose-500 text-white font-semibold">
               {isSubmitting ? (
                 <span className="flex items-center gap-2">
-                  <Loader2 className="w-4 h-4 animate-spin" /> Unassigning...
+                  <Loader2 className="w-4 h-4 animate-spin" /> Removing...
                 </span>
+              ) : selectedMember?.isVacant ? (
+                "Remove Vacant Position"
               ) : (
                 "Unassign Employee"
               )}
@@ -1163,18 +1596,42 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
               <div className="space-y-6 pt-4">
                 {/* Header profile details */}
                 <div className="flex items-center gap-4 p-4 rounded-xl bg-slate-50 dark:bg-slate-950/40 border border-slate-200 dark:border-slate-800/50">
-                  <div className="h-16 w-16 rounded-full bg-gradient-to-tr from-sky-500 via-indigo-500 to-purple-600 flex items-center justify-center text-white font-black text-xl shadow-lg shrink-0">
-                    {displayedMember.userFirstName.charAt(0)}{displayedMember.userLastName.charAt(0)}
-                  </div>
-                  <div className="space-y-1">
-                    <h4 className="text-lg font-bold text-slate-900 dark:text-white leading-snug">
-                      {displayedMember.userFirstName} {displayedMember.userLastName}
-                    </h4>
-                    <p className="text-xs text-sky-600 dark:text-sky-400 font-semibold">{displayedMember.jobTitle ?? "Employee"}</p>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-                      <Mail className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500" /> {displayedMember.userEmail}
-                    </p>
-                  </div>
+                  {displayedMember.isVacant || displayedMember.userId === null ? (
+                    <>
+                      <div className="h-16 w-16 rounded-full bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-600 dark:text-amber-400 shrink-0">
+                        <UserMinus className="w-7 h-7" />
+                      </div>
+                      <div className="space-y-1">
+                        <span className="inline-flex px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-500/30">
+                          Vacant Position
+                        </span>
+                        <h4 className="text-lg font-bold text-slate-900 dark:text-white leading-snug">
+                          {displayedMember.position}
+                        </h4>
+                        {displayedMember.previousOccupantName && (
+                          <p className="text-xs text-slate-500 dark:text-slate-400">
+                            Previously held by <span className="font-semibold text-slate-700 dark:text-slate-200">{displayedMember.previousOccupantName}</span>
+                            {displayedMember.vacatedReason ? ` — ${displayedMember.vacatedReason}` : ""}
+                          </p>
+                        )}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="h-16 w-16 rounded-full bg-gradient-to-tr from-sky-500 via-indigo-500 to-purple-600 flex items-center justify-center text-white font-black text-xl shadow-lg shrink-0">
+                        {(displayedMember.userFirstName || "U").charAt(0)}{(displayedMember.userLastName || "S").charAt(0)}
+                      </div>
+                      <div className="space-y-1">
+                        <h4 className="text-lg font-bold text-slate-900 dark:text-white leading-snug">
+                          {displayedMember.userFirstName} {displayedMember.userLastName}
+                        </h4>
+                        <p className="text-xs text-sky-600 dark:text-sky-400 font-semibold">{displayedMember.jobTitle ?? displayedMember.roleName ?? "Employee"}</p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                          <Mail className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500" /> {displayedMember.userEmail}
+                        </p>
+                      </div>
+                    </>
+                  )}
                 </div>
 
                 {/* Grid properties */}
@@ -1241,6 +1698,37 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
           )}
         </DialogContent>
       </Dialog>
+
+      {/* Vacate Position Modal */}
+      <VacatePositionModal
+        open={isVacateModalOpen}
+        onOpenChange={setIsVacateModalOpen}
+        tenantId={tenantId}
+        tenantName={currentTenant.name}
+        member={selectedMember}
+        vacantSeats={vacantSeats}
+        rolesList={rolesList}
+        fieldOfficesList={activeFieldOfficesList}
+        loadingRoles={loadingRoles}
+        loadingFieldOffices={loadingFieldOffices}
+        isSubmitting={isSubmitting}
+        onConfirm={handleVacatePositionConfirm}
+      />
+
+      {/* Fill Vacant Position Modal */}
+      <FillVacantPositionModal
+        open={isFillModalOpen}
+        onOpenChange={setIsFillModalOpen}
+        tenantId={tenantId}
+        tenantName={currentTenant.name}
+        vacantSeat={selectedMember}
+        occupiedMembers={occupiedMembers}
+        allUsers={userList}
+        rolesList={rolesList}
+        loadingUsers={loadingUsers}
+        isSubmitting={isSubmitting}
+        onConfirm={handleFillPositionConfirm}
+      />
     </div>
   );
 }

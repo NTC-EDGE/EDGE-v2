@@ -1,11 +1,18 @@
 import { ApplicationData } from '../../../types/application';
-import { extractOrNumbers, formatOrDisplay } from '@edge/api';
+import {
+  buildDocumentVerificationUrl,
+  buildReportLogoConfig,
+  extractOrNumbers,
+  formatOrDisplay,
+} from '@edge/api';
 import {
   DocumentPrintOptions,
   PAPER_DIMENSIONS,
   ACCOUNTABLE_FORM_TEMPLATES,
   AccountableFormTemplate,
 } from '../types/documentPrintTypes';
+import { resolveTemplateFields } from './calibrationGeometry';
+import { generateScannableQrSvg } from './qrSvgGenerator';
 
 function safeStr(val: unknown, fallback = ''): string {
   if (val === null || val === undefined) return fallback;
@@ -181,6 +188,7 @@ export function generateStatutoryDocumentHtml(
   const signatoryName = safeStr(options.signatoryName || app.issuingOfficer || app.evaluatingOfficer, 'REGIONAL DIRECTOR');
   const signatoryTitle = safeStr(options.signatoryTitle, 'Regional Director / Authorized Signatory');
   const officeName = safeStr(app.office || app.assignedTo, 'National Telecommunications Commission - Regional Office');
+  const activeLogos = options.reportLogos ?? buildReportLogoConfig();
 
   const applicants = app.applicantsList && app.applicantsList.length > 0
     ? app.applicantsList
@@ -206,45 +214,27 @@ export function generateStatutoryDocumentHtml(
            <div style="font-family: Arial, sans-serif; font-size: 6pt; color: #94a3b8; margin-top: 1mm;">PHOTO</div>
          </div>`;
 
+    const itemQrPayload = buildDocumentVerificationUrl(
+      itemQrCodeVal,
+      options.verificationPortalBaseUrl
+    );
     const headerQrHtml = `
       <div class="qr-box">
-        <svg width="100%" height="100%" viewBox="0 0 100 100" fill="none" style="display: block;">
-          <rect width="100" height="100" fill="#ffffff" />
-          <rect x="5" y="5" width="28" height="28" rx="2" stroke="#000000" stroke-width="3.5" fill="none" />
-          <rect x="11" y="11" width="16" height="16" fill="#000000" />
-          <rect x="67" y="5" width="28" height="28" rx="2" stroke="#000000" stroke-width="3.5" fill="none" />
-          <rect x="73" y="11" width="16" height="16" fill="#000000" />
-          <rect x="5" y="67" width="28" height="28" rx="2" stroke="#000000" stroke-width="3.5" fill="none" />
-          <rect x="11" y="73" width="16" height="16" fill="#000000" />
-          <rect x="40" y="8" width="6" height="6" fill="#000" />
-          <rect x="52" y="8" width="6" height="6" fill="#000" />
-          <rect x="40" y="20" width="6" height="12" fill="#000" />
-          <rect x="52" y="24" width="6" height="6" fill="#000" />
-          <rect x="8" y="40" width="12" height="6" fill="#000" />
-          <rect x="24" y="40" width="6" height="14" fill="#000" />
-          <rect x="36" y="40" width="10" height="10" fill="#000" />
-          <rect x="52" y="38" width="8" height="8" fill="#000" />
-          <rect x="68" y="40" width="8" height="6" fill="#000" />
-          <rect x="82" y="40" width="10" height="6" fill="#000" />
-          <rect x="40" y="56" width="6" height="12" fill="#000" />
-          <rect x="52" y="52" width="10" height="6" fill="#000" />
-          <rect x="68" y="54" width="6" height="10" fill="#000" />
-          <rect x="80" y="54" width="12" height="6" fill="#000" />
-          <rect x="40" y="74" width="12" height="6" fill="#000" />
-          <rect x="58" y="70" width="6" height="12" fill="#000" />
-          <rect x="70" y="68" width="6" height="16" fill="#000" />
-          <rect x="84" y="68" width="8" height="8" fill="#000" />
-          <rect x="52" y="86" width="14" height="6" fill="#000" />
-          <rect x="72" y="86" width="8" height="6" fill="#000" />
-          <rect x="86" y="80" width="6" height="14" fill="#000" />
-        </svg>
+        ${generateScannableQrSvg(itemQrPayload)}
       </div>
       <div class="qr-sub-text">${itemQrCodeVal}</div>`;
 
     return `
   <div class="page-sheet" style="${pageBreakStyle}">
     <div class="page-border">
-      <svg class="watermark" viewBox="0 0 100 100" fill="none" stroke="#1e3a8a" stroke-width="1.5">
+      <img
+        class="watermark"
+        src="${activeLogos.agencySealUrl}"
+        alt="Official NTC Seal Watermark"
+        style="object-fit: contain;"
+        onerror="this.style.display='none'; if (this.nextElementSibling) { this.nextElementSibling.style.display='block'; }"
+      />
+      <svg class="watermark" viewBox="0 0 100 100" fill="none" stroke="#1e3a8a" stroke-width="1.5" style="display: none;">
         <circle cx="50" cy="50" r="46" stroke-width="2" />
         <circle cx="50" cy="50" r="41" stroke-dasharray="2,2" />
         <polygon points="50,15 61,38 85,38 66,54 73,78 50,63 27,78 34,54 15,38 39,38" fill="none" stroke-width="1.2" />
@@ -623,6 +613,107 @@ ${pagesHtml}
 }
 
 /**
+ * Builds the flat fieldId -> display value map used by both the Accountable Form print overlay
+ * and the interactive calibration canvas preview.
+ */
+export function buildAccountableFieldValuesMap(
+  app: ApplicationData,
+  options: DocumentPrintOptions
+): Record<string, string> {
+  const baseFormNum = safeStr(
+    options.formNumber || app.applicationNumber,
+    `NTC-${app.office || 'R07'}-${new Date().getFullYear()}-001`
+  );
+  const baseLicNum = safeStr(options.licenseNumber, baseFormNum);
+  const callSign = safeStr(options.callSign, 'N/A');
+  const stationClass = safeStr(options.stationClass, 'Station Class A');
+  const freqBand = safeStr(options.frequencyBand, '144.000 - 146.000 MHz');
+  const issueDateStr = formatDate(options.issueDate || new Date().toISOString());
+  const expiryDateStr = formatDate(
+    options.expiryDate || new Date(Date.now() + 3 * 365 * 24 * 3600 * 1000).toISOString()
+  );
+  const orList = extractOrNumbers(
+    options.officialReceiptNumber,
+    app.payment?.orNumbers,
+    app.orNumbers,
+    app.payment?.orNumber
+  );
+  const orNumber = formatOrDisplay(orList) || 'N/A';
+  const defaultAddress = formatFullAddress(app);
+  const signatoryName = safeStr(
+    options.signatoryName || app.issuingOfficer || app.evaluatingOfficer,
+    'REGIONAL DIRECTOR'
+  );
+  const signatoryTitle = safeStr(options.signatoryTitle, 'Regional Director / Authorized Signatory');
+  const serviceName = safeStr(app.serviceName, 'Radio Service');
+  const serviceCategory = safeStr(app.serviceCategory, 'Commercial');
+  const remarks = safeStr(options.remarks || app.note, 'None');
+  const totalAmount = app.totalAmountDue
+    ? `PHP ${app.totalAmountDue.toLocaleString('en-US', { minimumFractionDigits: 2 })}`
+    : 'N/A';
+  const examFor = safeStr(
+    options.issuedDocumentType || app.serviceVariantName || app.serviceName,
+    'Commercial Radio Operator Examination'
+  );
+  const examVenue = safeStr(
+    app.scheduleVenue || app.office,
+    'NTC Central Office / Regional Examination Center'
+  );
+  const examDate = formatDate(options.issueDate || app.createdAt);
+  const examTime = safeStr(
+    options.remarks && options.remarks.includes(':') ? options.remarks : '08:00 AM'
+  );
+  const firstApplicant = app.applicantsList?.[0];
+  const applicantName = safeStr(firstApplicant?.name || app.applicant, 'Applicant Name');
+  const fullAddress =
+    firstApplicant !== undefined &&
+    ('streetAddress' in firstApplicant || 'address' in firstApplicant)
+      ? formatApplicantItemAddress(firstApplicant, defaultAddress)
+      : defaultAddress;
+  const itemPhotoSrc =
+    (firstApplicant?.id !== undefined && options.applicantPhotosById?.[firstApplicant.id]) ||
+    options.applicantPhotoUrl ||
+    '';
+  const itemDob =
+    firstApplicant !== undefined && 'basicInfo' in firstApplicant && firstApplicant.basicInfo?.dob
+      ? formatDate(firstApplicant.basicInfo.dob)
+      : app.basicInfo?.dob
+        ? formatDate(app.basicInfo.dob)
+        : 'N/A';
+
+  return {
+    formNumber: baseFormNum,
+    licenseNumber: baseLicNum,
+    applicantName,
+    address: fullAddress,
+    callSign,
+    stationClass,
+    serviceCategory,
+    serviceName,
+    examFor,
+    examVenue,
+    examDate,
+    examTime,
+    applicantPhoto: safeStr(itemPhotoSrc, ''),
+    frequencyBand: freqBand,
+    equipmentDetails: 'Make: Standard / Transceiver Power: Compliant',
+    issueDate: issueDateStr,
+    expiryDate: expiryDateStr,
+    orNumber,
+    signatoryName,
+    signatoryTitle,
+    remarks,
+    totalAmount,
+    amountInWords: totalAmount,
+    agency: 'National Telecommunications Commission',
+    birthDate: itemDob,
+    qrCode:
+      options.qrCodeValue ||
+      safeStr(app.referenceNumber || app.applicationNumber || app.id, 'NTC-VERIFY'),
+  };
+}
+
+/**
  * Generates the precision data overlay HTML for Accountable Form printing.
  * Suppresses background graphics and prints ONLY dynamic fields at exact millimeter coordinates.
  * For bulk applications with multiple applicants in app.applicantsList, generates one page per applicant.
@@ -638,6 +729,7 @@ export function generateAccountableFormOverlayHtml(
   const offsetX = options.calibration.offsetXmm || 0;
   const offsetY = options.calibration.offsetYmm || 0;
   const scale = (options.calibration.scalePercent || 100) / 100;
+  const resolvedFields = resolveTemplateFields(activeTemplate, options.calibration);
 
   const baseFormNum = safeStr(options.formNumber || app.applicationNumber, `NTC-${app.office || 'R07'}-${new Date().getFullYear()}-001`);
   const baseLicNum = safeStr(options.licenseNumber, baseFormNum);
@@ -708,14 +800,16 @@ export function generateAccountableFormOverlayHtml(
       birthDate: itemDob,
     };
 
-    const fieldsHtml = activeTemplate.fields.map((f) => {
+    const fieldsHtml = resolvedFields
+      .filter((f) => !f.hidden)
+      .map((f) => {
       const rawVal = valuesMap[f.id] || '';
       const displayVal = f.uppercase ? rawVal.toUpperCase() : rawVal;
-      const topPos = f.topMm + offsetY;
-      const leftPos = f.leftMm + offsetX;
-      const widthStyle = f.widthMm ? `width: ${f.widthMm}mm;` : '';
-      const heightStyle = f.heightMm ? `height: ${f.heightMm}mm;` : '';
-      const fontStyle = `font-size: ${f.fontSizePt || 10}pt;`;
+      const topPos = f.effectiveTopMm;
+      const leftPos = f.effectiveLeftMm;
+      const widthStyle = f.effectiveWidthMm ? `width: ${f.effectiveWidthMm}mm;` : '';
+      const heightStyle = f.effectiveHeightMm ? `height: ${f.effectiveHeightMm}mm;` : '';
+      const fontStyle = `font-size: ${f.effectiveFontSizePt}pt;`;
       const weightStyle = f.fontWeight ? `font-weight: ${f.fontWeight};` : '';
       const alignStyle = f.textAlign ? `text-align: ${f.textAlign};` : 'text-align: left;';
       const fontFam = f.isMonospace ? 'font-family: "Courier New", Courier, monospace;' : 'font-family: Arial, Helvetica, sans-serif;';
@@ -739,38 +833,13 @@ export function generateAccountableFormOverlayHtml(
 
       if (f.id === 'qrCode') {
         const qrCodeVal = itemQrCodeVal;
+        const qrPayload = buildDocumentVerificationUrl(
+          qrCodeVal,
+          options.verificationPortalBaseUrl
+        );
         return `
           <div class="overlay-field" style="top: ${topPos}mm; left: ${leftPos}mm; ${widthStyle} ${heightStyle} display: flex; flex-direction: column; align-items: center; justify-content: center; box-sizing: border-box;">
-            <svg width="100%" height="100%" viewBox="0 0 100 100" fill="none" style="display: block;">
-              <rect width="100" height="100" fill="#ffffff" />
-              <rect x="5" y="5" width="28" height="28" rx="2" stroke="#000000" stroke-width="3.5" fill="none" />
-              <rect x="11" y="11" width="16" height="16" fill="#000000" />
-              <rect x="67" y="5" width="28" height="28" rx="2" stroke="#000000" stroke-width="3.5" fill="none" />
-              <rect x="73" y="11" width="16" height="16" fill="#000000" />
-              <rect x="5" y="67" width="28" height="28" rx="2" stroke="#000000" stroke-width="3.5" fill="none" />
-              <rect x="11" y="73" width="16" height="16" fill="#000000" />
-              <rect x="40" y="8" width="6" height="6" fill="#000" />
-              <rect x="52" y="8" width="6" height="6" fill="#000" />
-              <rect x="40" y="20" width="6" height="12" fill="#000" />
-              <rect x="52" y="24" width="6" height="6" fill="#000" />
-              <rect x="8" y="40" width="12" height="6" fill="#000" />
-              <rect x="24" y="40" width="6" height="14" fill="#000" />
-              <rect x="36" y="40" width="10" height="10" fill="#000" />
-              <rect x="52" y="38" width="8" height="8" fill="#000" />
-              <rect x="68" y="40" width="8" height="6" fill="#000" />
-              <rect x="82" y="40" width="10" height="6" fill="#000" />
-              <rect x="40" y="56" width="6" height="12" fill="#000" />
-              <rect x="52" y="52" width="10" height="6" fill="#000" />
-              <rect x="68" y="54" width="6" height="10" fill="#000" />
-              <rect x="80" y="54" width="12" height="6" fill="#000" />
-              <rect x="40" y="74" width="12" height="6" fill="#000" />
-              <rect x="58" y="70" width="6" height="12" fill="#000" />
-              <rect x="70" y="68" width="6" height="16" fill="#000" />
-              <rect x="84" y="68" width="8" height="8" fill="#000" />
-              <rect x="52" y="86" width="14" height="6" fill="#000" />
-              <rect x="72" y="86" width="8" height="6" fill="#000" />
-              <rect x="86" y="80" width="6" height="14" fill="#000" />
-            </svg>
+            ${generateScannableQrSvg(qrPayload)}
             <div style="font-family: 'Courier New', monospace; font-size: 5pt; font-weight: bold; color: #000000; text-align: center; margin-top: 0.5mm; letter-spacing: 0.2px;">
               ${qrCodeVal}
             </div>
@@ -859,19 +928,30 @@ export function generateAlignmentTestSheetHtml(
 
   const offsetX = options.calibration.offsetXmm || 0;
   const offsetY = options.calibration.offsetYmm || 0;
+  const scalePercent = options.calibration.scalePercent || 100;
+  const scale = scalePercent / 100;
+  const resolvedFields = resolveTemplateFields(activeTemplate, options.calibration);
+  const modifiedCount = resolvedFields.filter((f) => f.isModified).length;
 
-  const boxesHtml = activeTemplate.fields.map((f) => {
-    const topPos = f.topMm + offsetY;
-    const leftPos = f.leftMm + offsetX;
-    const w = f.widthMm || 40;
-    const h = f.heightMm || 8;
+  const boxesHtml = resolvedFields
+    .filter((f) => !f.hidden)
+    .map((f) => {
+      const topPos = f.effectiveTopMm;
+      const leftPos = f.effectiveLeftMm;
+      const w = f.effectiveWidthMm;
+      const h = f.effectiveHeightMm;
+      const borderColor = f.isModified ? '#b91c1c' : '#dc2626';
+      const fillColor = f.isModified ? 'rgba(220, 38, 38, 0.10)' : 'rgba(239, 68, 68, 0.05)';
+      const badge = f.isModified ? ' • CUSTOM' : '';
 
-    return `
-      <div style="position: absolute; top: ${topPos}mm; left: ${leftPos}mm; width: ${w}mm; height: ${h}mm; border: 1pt dashed #ef4444; background: rgba(239, 68, 68, 0.08); font-family: monospace; font-size: 7pt; color: #dc2626; padding: 1mm; overflow: hidden;">
-        [${f.id}] ${f.label} (${topPos.toFixed(1)}, ${leftPos.toFixed(1)} mm)
+      return `
+      <div class="calib-box" style="top: ${topPos}mm; left: ${leftPos}mm; width: ${w}mm; height: ${h}mm; border: 1pt solid ${borderColor}; background: ${fillColor};">
+        <span class="calib-box-label">[${f.id}] ${f.label}${badge}</span>
+        <span class="calib-box-coords">X:${leftPos.toFixed(1)} Y:${topPos.toFixed(1)} mm</span>
       </div>
     `;
-  }).join('\n');
+    })
+    .join('\n');
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -889,42 +969,88 @@ export function generateAlignmentTestSheetHtml(
       padding: 0;
     }
     body {
-      width: ${widthMm}mm;
-      height: ${heightMm}mm;
       margin: 0;
       padding: 0;
-      position: relative;
       background: #ffffff;
       font-family: Arial, Helvetica, sans-serif;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
     }
-    .grid-crosshair {
+    .alignment-sheet {
+      width: ${widthMm}mm;
+      height: ${heightMm}mm;
+      position: relative;
+      overflow: hidden;
+      transform: scale(${scale});
+      transform-origin: top left;
+      background-image:
+        linear-gradient(to right, rgba(148, 163, 184, 0.22) 0.2pt, transparent 0.2pt),
+        linear-gradient(to bottom, rgba(148, 163, 184, 0.22) 0.2pt, transparent 0.2pt);
+      background-size: 10mm 10mm;
+    }
+    .corner-mark {
       position: absolute;
-      width: 100%;
-      height: 100%;
+      width: 6mm;
+      height: 6mm;
       pointer-events: none;
     }
-    .banner {
+    .corner-tl { top: 4mm; left: 4mm; border-top: 0.8pt solid #94a3b8; border-left: 0.8pt solid #94a3b8; }
+    .corner-tr { top: 4mm; right: 4mm; border-top: 0.8pt solid #94a3b8; border-right: 0.8pt solid #94a3b8; }
+    .corner-bl { bottom: 4mm; left: 4mm; border-bottom: 0.8pt solid #94a3b8; border-left: 0.8pt solid #94a3b8; }
+    .corner-br { bottom: 4mm; right: 4mm; border-bottom: 0.8pt solid #94a3b8; border-right: 0.8pt solid #94a3b8; }
+    .calib-box {
       position: absolute;
-      top: 6mm;
+      font-family: "Courier New", Courier, monospace;
+      font-size: 6.5pt;
+      line-height: 1.15;
+      color: #991b1b;
+      padding: 0.6mm 1mm;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .calib-box-label {
+      font-weight: bold;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .calib-box-coords {
+      font-size: 5.5pt;
+      color: #b91c1c;
+      opacity: 0.85;
+    }
+    .footer-banner {
+      position: absolute;
+      bottom: 4mm;
       left: 10mm;
       right: 10mm;
-      padding: 2mm 4mm;
+      padding: 1.5mm 3mm;
       background: #fef2f2;
-      border: 1pt solid #f87171;
-      font-size: 8pt;
+      border: 0.8pt solid #f87171;
+      font-size: 7pt;
       color: #991b1b;
       display: flex;
       justify-content: space-between;
+      align-items: center;
     }
   </style>
 </head>
 <body>
-  <div class="banner">
-    <div><strong>NTC-EDGE ALIGNMENT CALIBRATION SHEET</strong> • Template: ${activeTemplate.title} (${activeTemplate.code})</div>
-    <div>Offsets: X=${offsetX > 0 ? `+${offsetX}` : offsetX}mm, Y=${offsetY > 0 ? `+${offsetY}` : offsetY}mm</div>
-  </div>
+  <div class="alignment-sheet">
+    <div class="corner-mark corner-tl"></div>
+    <div class="corner-mark corner-tr"></div>
+    <div class="corner-mark corner-bl"></div>
+    <div class="corner-mark corner-br"></div>
 
-  ${boxesHtml}
+    ${boxesHtml}
+
+    <div class="footer-banner">
+      <div><strong>NTC-EDGE ALIGNMENT CALIBRATION SHEET</strong> • ${activeTemplate.title} (${activeTemplate.code})</div>
+      <div>Tray: X=${offsetX > 0 ? `+${offsetX}` : offsetX}mm, Y=${offsetY > 0 ? `+${offsetY}` : offsetY}mm • Scale: ${scalePercent}% • Custom Fields: ${modifiedCount}</div>
+    </div>
+  </div>
 </body>
 </html>`;
 }

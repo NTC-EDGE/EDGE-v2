@@ -282,7 +282,7 @@ export const styles = StyleSheet.create({
 
   searchInputContainer: {
     flex: 1,
-    minWidth: 280,
+    minWidth: 200,
     flexDirection: "row",
     alignItems: "center",
     backgroundColor: "#FFFFFF",
@@ -387,6 +387,47 @@ export const styles = StyleSheet.create({
           "0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05)",
       },
     }),
+  },
+  dropdownMenuRight: {
+    left: undefined,
+    right: 0,
+  },
+  dropdownScroll: {
+    maxHeight: 220,
+  },
+  mobileFilterScroll: {
+    maxHeight: 260,
+  },
+  mobileFilterModalCard: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    width: "100%",
+    maxWidth: 360,
+    maxHeight: "75%",
+    overflow: "hidden",
+    ...Platform.select({
+      web: {
+        boxShadow: "0 20px 25px -5px rgba(0, 0, 0, 0.15)",
+      },
+    }),
+  },
+  mobileFilterModalHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: "#E2E8F0",
+    backgroundColor: "#F8FAFC",
+  },
+  mobileFilterModalTitle: {
+    fontFamily: TYPOGRAPHY.fonts.primary,
+    fontSize: 14,
+    fontWeight: TYPOGRAPHY.weights.bold,
+    color: "#0F172A",
   },
   dropdownOption: {
     flexDirection: "row",
@@ -500,7 +541,10 @@ export const styles = StyleSheet.create({
   toastContainer: {
     position: "absolute",
     bottom: 24,
-    right: 24,
+    left: 16,
+    right: 16,
+    maxWidth: 420,
+    alignSelf: "center",
     backgroundColor: "#0F172A",
     borderRadius: 10,
     paddingHorizontal: 16,
@@ -514,6 +558,7 @@ export const styles = StyleSheet.create({
     }),
   },
   toastText: {
+    flex: 1,
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontSize: 13,
     color: "#FFFFFF",

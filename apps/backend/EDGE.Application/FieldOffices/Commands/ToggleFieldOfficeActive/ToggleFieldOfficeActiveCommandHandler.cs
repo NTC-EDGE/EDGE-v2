@@ -41,6 +41,14 @@ public class ToggleFieldOfficeActiveCommandHandler : IRequestHandler<ToggleField
             return null;
         }
 
+        if (_tenantContextService != null)
+        {
+            await _tenantContextService.EnsureUserActiveMemberAsync(
+                fieldOffice.TenantId,
+                "You are only authorized to toggle field offices belonging to your own regional tenant.",
+                cancellationToken);
+        }
+
         fieldOffice.IsActive = !fieldOffice.IsActive;
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);

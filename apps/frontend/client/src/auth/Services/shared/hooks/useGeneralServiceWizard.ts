@@ -19,6 +19,17 @@ import {
 import { isValidContactNumber, isValidEmailAddress } from "../../../../shared/helpers/fieldValidators";
 import { extractUserProfile } from "../../../../shared/utils/userProfileHelper";
 import { uploadRequirementsAfterSubmit } from "../helpers/requirementUploadHelper";
+import {
+  filterVisibleRequirementsForTenant,
+  filterVisibleTenantsForService,
+  filterVisibleVariantsForTenant,
+  isCombinationApplicationsAllowedForTenant,
+  parseClientServiceVisibility,
+} from "../helpers/serviceVisibilityHelper";
+import {
+  mergeCombinationRequirements,
+  CombinationRequirementInput,
+} from "../helpers/combinationApplicationHelper";
 import { isScheduleOpenForFiling } from "../components/ExamScheduleCard";
 import { useServiceForm } from "./useServiceForm";
 import {
@@ -27,6 +38,11 @@ import {
   isSectionVisibleForRole,
   resolveEffectiveFieldPolicy,
   resolveFieldForContext,
+  extractSectionRepeatConfig,
+  getRepeatableSectionInstanceCount,
+  buildInstanceEvaluationValues,
+  getFieldInstanceValue,
+  serializeSectionInstanceValues,
   FormEvaluationContext,
 } from "../../../../shared/components/dynamic-form/dynamicFormUtils";
 
@@ -136,10 +152,63 @@ export function useGeneralServiceWizard(
   const [feedbackComment, setFeedbackComment] = useState("");
   const [filingIntent, setFilingIntent] = useState<"Regular" | "AssessmentOnly">("Regular");
 
-  const [tenants, setTenants] = useState<TenantInfo[]>([]);
+  const [rawTenants, setRawTenants] = useState<TenantInfo[]>([]);
   const [loadingTenants, setLoadingTenants] = useState(false);
   const [offices, setOffices] = useState<OfficeInfo[]>([]);
   const [loadingOffices, setLoadingOffices] = useState(false);
+
+  const { data: clientVisibilityRaw } = api.useQuery<unknown>("/api/v2/services/client-visibility");
+  const clientVisibility = React.useMemo(
+    () => parseClientServiceVisibility(clientVisibilityRaw),
+    [clientVisibilityRaw]
+  );
+
+  const tenants = React.useMemo(
+    () => filterVisibleTenantsForService(rawTenants, service?.id, clientVisibility),
+    [rawTenants, service?.id, clientVisibility]
+  );
+
+  const allowCombinationApplications = React.useMemo(
+    () => isCombinationApplicationsAllowedForTenant(selectedRegionId, clientVisibility),
+    [selectedRegionId, clientVisibility]
+  );
+
+  // If the user switches to a Regional Office where Combination Applications are disabled (default),
+  // automatically clear any combination modifiers so each action is filed separately.
+  React.useEffect(() => {
+    if (allowCombinationApplications) return;
+    setApplicants((prev) => {
+      const hasAnyCombo = prev.some(
+        (app) =>
+          Boolean(app.secondaryServiceVariantId) ||
+          Boolean(app.includeModification) ||
+          Boolean(app.includeDuplicate)
+      );
+      if (!hasAnyCombo) return prev;
+      return prev.map((app) => ({
+        ...app,
+        secondaryServiceVariantId: undefined,
+        secondaryServiceVariantName: undefined,
+        includeModification: false,
+        includeDuplicate: false,
+      }));
+    });
+  }, [allowCombinationApplications, setApplicants]);
+
+  React.useEffect(() => {
+    if (rawTenants.length === 0) return;
+    if (tenants.length > 0) {
+      const isCurrentVisible = tenants.some((t) => t.id === selectedRegionId);
+      if (!selectedRegionId || !isCurrentVisible) {
+        const firstTenant = tenants[0];
+        if (firstTenant !== undefined) {
+          setSelectedRegionId(firstTenant.id);
+        }
+      }
+    } else if (selectedRegionId) {
+      setSelectedRegionId("");
+    }
+  }, [rawTenants.length, tenants, selectedRegionId]);
 
   // Examination Schedule State
   const isExamService = Boolean(
@@ -278,10 +347,15 @@ export function useGeneralServiceWizard(
     return () => { active = false; };
   }, [isExamService, selectedRegionId, service?.id]);
 
-  const [variants, setVariants] = useState<ServiceVariantInfo[]>([]);
+  const [rawVariants, setRawVariants] = useState<ServiceVariantInfo[]>([]);
   const [loadingVariants, setLoadingVariants] = useState(false);
   const [variantElements, setVariantElements] = useState<ServiceVariantElementInfo[]>([]);
   const [loadingElements, setLoadingElements] = useState(false);
+
+  const variants = React.useMemo(
+    () => filterVisibleVariantsForTenant(rawVariants, selectedRegionId, clientVisibility),
+    [rawVariants, selectedRegionId, clientVisibility]
+  );
 
   // Fetch variants when service changes so variant names are available across all steps (including Step 5 review)
   React.useEffect(() => {
@@ -301,60 +375,7 @@ export function useGeneralServiceWizard(
           } else if (Array.isArray(resObj.items)) {
             fetchedVariants = resObj.items as ServiceVariantInfo[];
           }
-          setVariants(fetchedVariants);
-
-          const buildReadableVariantName = (v: ServiceVariantInfo): string => {
-            const desc = (v.description || v.name || "").trim();
-            const typeStr =
-              v.type &&
-                typeof v.type === "string" &&
-                v.type.toUpperCase() !== "NA" &&
-                v.type.toUpperCase() !== "N/A"
-                ? v.type.toUpperCase()
-                : "";
-            if (desc.length > 0 && typeStr.length > 0) {
-              return desc.toUpperCase().includes(`(${typeStr})`) ? desc : `${desc} (${typeStr})`;
-            }
-            return desc || typeStr || "";
-          };
-
-          // Auto-select initial variant if any applicant has no variant selected yet, or backfill missing selectedVariantName
-          if (fetchedVariants.length > 0) {
-            const firstVariant = fetchedVariants[0];
-            if (firstVariant) {
-              setApplicants((prev) => {
-                const cohortVariantId =
-                  prev.find((a) => Boolean(a.selectedVariantId))?.selectedVariantId || firstVariant.id;
-                const cohortVariantObj =
-                  fetchedVariants.find(
-                    (v) => String(v.id).toLowerCase() === String(cohortVariantId).toLowerCase()
-                  ) || firstVariant;
-                const cohortVariantName = buildReadableVariantName(cohortVariantObj);
-
-                return prev.map((app) => {
-                  if (!app.selectedVariantId) {
-                    return {
-                      ...app,
-                      selectedVariantId: cohortVariantObj.id,
-                      selectedVariantName: cohortVariantName,
-                    };
-                  }
-                  if (app.selectedVariantId && !app.selectedVariantName) {
-                    const matched = fetchedVariants.find(
-                      (v) => String(v.id).toLowerCase() === String(app.selectedVariantId).toLowerCase()
-                    );
-                    if (matched) {
-                      return {
-                        ...app,
-                        selectedVariantName: buildReadableVariantName(matched),
-                      };
-                    }
-                  }
-                  return app;
-                });
-              });
-            }
-          }
+          setRawVariants(fetchedVariants);
         }
       } catch (err) {
         console.warn("Failed to fetch service variants:", err);
@@ -366,12 +387,89 @@ export function useGeneralServiceWizard(
     return () => { active = false; };
   }, [service?.id]);
 
+  // Keep selected applicant variant aligned with visible variants for the active regional office
+  React.useEffect(() => {
+    if (variants.length === 0) return;
+
+    const buildReadableVariantName = (v: ServiceVariantInfo): string => {
+      const desc = (v.description || v.name || "").trim();
+      const typeStr =
+        v.type &&
+          typeof v.type === "string" &&
+          v.type.toUpperCase() !== "NA" &&
+          v.type.toUpperCase() !== "N/A"
+          ? v.type.toUpperCase()
+          : "";
+      if (desc.length > 0 && typeStr.length > 0) {
+        return desc.toUpperCase().includes(`(${typeStr})`) ? desc : `${desc} (${typeStr})`;
+      }
+      return desc || typeStr || "";
+    };
+
+    const firstVariant = variants[0];
+    if (!firstVariant) return;
+
+    setApplicants((prev) => {
+      const firstCohortVariantId = prev.find((a) => Boolean(a.selectedVariantId))?.selectedVariantId;
+      const cohortVariantObj =
+        variants.find(
+          (v) =>
+            firstCohortVariantId !== undefined &&
+            String(v.id).toLowerCase() === String(firstCohortVariantId).toLowerCase()
+        ) || firstVariant;
+      const cohortVariantName = buildReadableVariantName(cohortVariantObj);
+
+      let changed = false;
+      const next = prev.map((app) => {
+        const matched = app.selectedVariantId
+          ? variants.find(
+              (v) => String(v.id).toLowerCase() === String(app.selectedVariantId).toLowerCase()
+            )
+          : undefined;
+        if (!matched) {
+          changed = true;
+          return {
+            ...app,
+            selectedVariantId: cohortVariantObj.id,
+            selectedVariantName: cohortVariantName,
+          };
+        }
+        if (!app.selectedVariantName) {
+          changed = true;
+          return {
+            ...app,
+            selectedVariantName: buildReadableVariantName(matched),
+          };
+        }
+        return app;
+      });
+      return changed ? next : prev;
+    });
+  }, [variants]);
+
   const activeApplicant = applicants[currentApplicantIndex] || initialGeneralApplicant(1);
   const cohortSelectedVariantId =
     activeApplicant.selectedVariantId ||
     applicants.find((a) => Boolean(a.selectedVariantId))?.selectedVariantId ||
     null;
   const effectiveVariantId = cohortSelectedVariantId || (variants[0] ? variants[0].id : null);
+  const effectiveSecondaryVariantId = allowCombinationApplications
+    ? (activeApplicant.secondaryServiceVariantId ||
+      applicants.find((a) => Boolean(a.secondaryServiceVariantId))?.secondaryServiceVariantId ||
+      null)
+    : null;
+  const effectiveIncludeModification = allowCombinationApplications
+    ? Boolean(
+        activeApplicant.includeModification ||
+        applicants.some((a) => Boolean(a.includeModification))
+      )
+    : false;
+  const effectiveIncludeDuplicate = allowCombinationApplications
+    ? Boolean(
+        activeApplicant.includeDuplicate ||
+        applicants.some((a) => Boolean(a.includeDuplicate))
+      )
+    : false;
   const createdDraftIdRef = React.useRef<string | null>(null);
   const { form } = useServiceForm(service?.id, effectiveVariantId);
 
@@ -429,6 +527,94 @@ export function useGeneralServiceWizard(
       }
       try {
         setLoadingRequirements(true);
+        const isCombinedRequest =
+          Boolean(effectiveSecondaryVariantId) ||
+          effectiveIncludeModification ||
+          effectiveIncludeDuplicate;
+
+        if (isCombinedRequest && isGuid(service.id) && isGuid(effectiveVariantId)) {
+          const queryParts = [`primaryVariantId=${encodeURIComponent(effectiveVariantId)}`];
+          if (effectiveSecondaryVariantId && isGuid(effectiveSecondaryVariantId)) {
+            queryParts.push(`secondaryVariantId=${encodeURIComponent(effectiveSecondaryVariantId)}`);
+          }
+          if (effectiveIncludeModification) {
+            queryParts.push("includeModification=true");
+          }
+          if (effectiveIncludeDuplicate) {
+            queryParts.push("includeDuplicate=true");
+          }
+          if (selectedRegionId && isGuid(selectedRegionId)) {
+            queryParts.push(`tenantId=${encodeURIComponent(selectedRegionId)}`);
+          }
+
+          const comboRes = await api
+            .get<unknown>(`/api/v2/services/${service.id}/combination-requirements?${queryParts.join("&")}`)
+            .catch(() => null);
+
+          if (active && comboRes && typeof comboRes === "object" && comboRes !== null) {
+            const comboEnvelope = "data" in comboRes && typeof comboRes.data === "object" && comboRes.data !== null
+              ? comboRes.data
+              : comboRes;
+            if (
+              comboEnvelope !== null &&
+              typeof comboEnvelope === "object" &&
+              "requirements" in comboEnvelope &&
+              Array.isArray(comboEnvelope.requirements) &&
+              comboEnvelope.requirements.length > 0
+            ) {
+              const mappedCombo: ServiceRequirementItem[] = comboEnvelope.requirements.map((entry: unknown) => {
+                const eObj = typeof entry === "object" && entry !== null ? entry : {};
+                const reqNested =
+                  "requirement" in eObj && typeof eObj.requirement === "object" && eObj.requirement !== null
+                    ? eObj.requirement
+                    : null;
+                const reqId =
+                  "requirementId" in eObj && typeof eObj.requirementId === "string"
+                    ? eObj.requirementId
+                    : "id" in eObj && typeof eObj.id === "string"
+                      ? eObj.id
+                      : undefined;
+                const svrId =
+                  "serviceVariantRequirementId" in eObj && typeof eObj.serviceVariantRequirementId === "string"
+                    ? eObj.serviceVariantRequirementId
+                    : undefined;
+                const nameStr =
+                  reqNested !== null && "name" in reqNested && typeof reqNested.name === "string"
+                    ? reqNested.name
+                    : "name" in eObj && typeof eObj.name === "string"
+                      ? eObj.name
+                      : "Requirement";
+                const rawDesc =
+                  reqNested !== null && "description" in reqNested && typeof reqNested.description === "string"
+                    ? reqNested.description
+                    : undefined;
+                const subNote =
+                  "substitutionNote" in eObj && typeof eObj.substitutionNote === "string"
+                    ? eObj.substitutionNote
+                    : undefined;
+                const isSubstituted =
+                  "substitutedByAffidavitOfLoss" in eObj && eObj.substitutedByAffidavitOfLoss === true;
+                const isReqBool =
+                  "isRequired" in eObj && typeof eObj.isRequired === "boolean" ? eObj.isRequired : true;
+
+                return {
+                  id: reqId,
+                  serviceVariantRequirementId: svrId,
+                  name: nameStr,
+                  description: isSubstituted
+                    ? [rawDesc, subNote].filter((s): s is string => typeof s === "string" && s.length > 0).join(" — ")
+                    : rawDesc,
+                  isRequired: isReqBool,
+                  substitutedByAffidavitOfLoss: isSubstituted,
+                  substitutionNote: subNote,
+                };
+              });
+              setVariantRequirements(mappedCombo);
+              return;
+            }
+          }
+        }
+
         const reqRes = await api
           .get<unknown>(`/api/v2/services/${service.id}/requirements?variantId=${effectiveVariantId || ""}`)
           .catch(async () => {
@@ -447,17 +633,25 @@ export function useGeneralServiceWizard(
                   ? (resObj.items as unknown[])
                   : [];
 
-          if (rawItems.length > 0) {
-            list = rawItems.map((r: unknown) => {
+          const visibleRawItems = filterVisibleRequirementsForTenant(
+            rawItems,
+            selectedRegionId,
+            clientVisibility
+          );
+
+          if (visibleRawItems.length > 0) {
+            list = visibleRawItems.map((r: unknown) => {
               if (typeof r === "string") return r;
               const rObj = typeof r === "object" && r !== null ? (r as Record<string, unknown>) : {};
               const idStr = typeof rObj.id === "string" ? rObj.id : typeof rObj.requirementId === "string" ? rObj.requirementId : undefined;
+              const svrIdStr = typeof rObj.serviceVariantRequirementId === "string" ? rObj.serviceVariantRequirementId : undefined;
               const nameStr = typeof rObj.name === "string" ? rObj.name : typeof rObj.title === "string" ? rObj.title : typeof rObj.description === "string" ? rObj.description : "Requirement";
               const descStr = typeof rObj.description === "string" ? rObj.description : undefined;
               const isReqBool = typeof rObj.isRequired === "boolean" ? rObj.isRequired : true;
 
               return {
                 id: idStr,
+                serviceVariantRequirementId: svrIdStr,
                 name: nameStr,
                 description: descStr,
                 isRequired: isReqBool,
@@ -465,9 +659,30 @@ export function useGeneralServiceWizard(
             });
           }
 
-          if (list.length === 0 && service.requirements && Array.isArray(service.requirements) && service.requirements.length > 0) {
+          if (rawItems.length === 0 && list.length === 0 && service.requirements && Array.isArray(service.requirements) && service.requirements.length > 0) {
             list = service.requirements;
           }
+
+          if (effectiveIncludeDuplicate) {
+            const normalizedInputs: CombinationRequirementInput[] = list.map((item) =>
+              typeof item === "string"
+                ? { name: item, isRequired: true }
+                : {
+                    id: item.id,
+                    serviceVariantRequirementId:
+                      typeof item.serviceVariantRequirementId === "string"
+                        ? item.serviceVariantRequirementId
+                        : undefined,
+                    name: item.name,
+                    label: item.label,
+                    title: item.title,
+                    description: item.description,
+                    isRequired: item.isRequired,
+                  }
+            );
+            list = mergeCombinationRequirements(normalizedInputs, [], true);
+          }
+
           setVariantRequirements(list.filter(Boolean));
         }
       } catch (err) {
@@ -478,7 +693,15 @@ export function useGeneralServiceWizard(
     };
     fetchVariantRequirements();
     return () => { active = false; };
-  }, [effectiveVariantId, service?.id]);
+  }, [
+    effectiveVariantId,
+    effectiveSecondaryVariantId,
+    effectiveIncludeModification,
+    effectiveIncludeDuplicate,
+    service?.id,
+    selectedRegionId,
+    clientVisibility,
+  ]);
 
   // Pre-fill user profile for single application (once on mount/auth)
   const hasPrefilledProfileRef = React.useRef(false);
@@ -630,19 +853,11 @@ export function useGeneralServiceWizard(
           list = res.items;
         }
         const activeList = list.filter((t) => t.isActive !== false);
-        setTenants(activeList);
-        if (activeList.length > 0) {
-          const isCurrentActive = activeList.some((t) => t.id === selectedRegionId);
-          if (!selectedRegionId || !isCurrentActive) {
-            setSelectedRegionId(activeList[0].id);
-          }
-        } else if (selectedRegionId) {
-          setSelectedRegionId("");
-        }
+        setRawTenants(activeList);
         hasFetchedTenantsRef.current = true;
       } catch (err) {
         console.error("Failed to fetch tenants from API:", err);
-        setTenants([]);
+        setRawTenants([]);
       } finally {
         setLoadingTenants(false);
       }
@@ -730,18 +945,47 @@ export function useGeneralServiceWizard(
     const normalizedApplicants = applicants.map((app) => ({
       ...app,
       selectedVariantId: app.selectedVariantId || effectiveVariantId || undefined,
+      secondaryServiceVariantId: allowCombinationApplications
+        ? (app.secondaryServiceVariantId || effectiveSecondaryVariantId || undefined)
+        : undefined,
+      includeModification: allowCombinationApplications
+        ? (app.includeModification ?? effectiveIncludeModification)
+        : false,
+      includeDuplicate: allowCombinationApplications
+        ? (app.includeDuplicate ?? effectiveIncludeDuplicate)
+        : false,
       selectedElementId: app.selectedElementId || cohortElementId || undefined,
     }));
 
-    const getVisibleFormFieldsForApplicant = (app: GeneralApplicantData) => {
-      if (!form?.sections || form.sections.length === 0) return [];
+    const prepareApplicantForSerialization = (app: GeneralApplicantData) => {
+      const emptyVisibleFields: Array<{
+        id?: string;
+        fieldId?: string;
+        label?: string;
+        validationRules?: string | null;
+        repeaterColumns?: unknown[];
+      }> = [];
+      if (!form?.sections || form.sections.length === 0) {
+        return {
+          sanitizedApplicant: app,
+          visibleFields: emptyVisibleFields,
+        };
+      }
       const matchedVariantItem = variants.find((v) => String(v.id) === String(app.selectedVariantId));
+      const matchedSecondaryVariantItem = app.secondaryServiceVariantId
+        ? variants.find((v) => String(v.id) === String(app.secondaryServiceVariantId))
+        : undefined;
       const matchedElementItem = variantElements.find((e) => String(e.id) === String(app.selectedElementId));
       const effectiveVarName =
         matchedVariantItem?.name ||
         (matchedVariantItem?.description && matchedVariantItem?.type
           ? `${matchedVariantItem.description} (${matchedVariantItem.type})`
           : matchedVariantItem?.description || matchedVariantItem?.type || app.selectedVariantName);
+      const effectiveSecVarName =
+        matchedSecondaryVariantItem?.name ||
+        (matchedSecondaryVariantItem?.description && matchedSecondaryVariantItem?.type
+          ? `${matchedSecondaryVariantItem.description} (${matchedSecondaryVariantItem.type})`
+          : matchedSecondaryVariantItem?.description || matchedSecondaryVariantItem?.type || app.secondaryServiceVariantName);
 
       const valMap: Record<string, string> = {};
       (app.formFieldValues || []).forEach((fv) => {
@@ -765,6 +1009,16 @@ export function useGeneralServiceWizard(
         variantId: app.selectedVariantId,
         variantName: effectiveVarName,
         variantDescription: matchedVariantItem?.description || effectiveVarName,
+        secondaryVariantId: app.secondaryServiceVariantId,
+        secondaryVariantType: matchedSecondaryVariantItem?.type
+          ? String(matchedSecondaryVariantItem.type)
+          : app.includeModification
+            ? "Modification"
+            : undefined,
+        secondaryVariantName: effectiveSecVarName,
+        secondaryVariantDescription: matchedSecondaryVariantItem?.description || effectiveSecVarName,
+        includeModification: Boolean(app.includeModification),
+        includeDuplicate: Boolean(app.includeDuplicate),
         elementCodes: matchedElementItem?.code
           ? [matchedElementItem.code]
           : variantElements
@@ -779,11 +1033,54 @@ export function useGeneralServiceWizard(
         formValues: valMap,
       };
 
-      const visibleFields: Array<{ id?: string; fieldId?: string; label?: string }> = [];
+      const visibleFields: Array<{
+        id?: string;
+        fieldId?: string;
+        label?: string;
+        validationRules?: string | null;
+        repeaterColumns?: unknown[];
+      }> = [];
+      const sanitizedInstanceOverrides = new Map<string, string>();
+
       form.sections.forEach((sec) => {
         if (!sec) return;
         if (!isSectionVisibleForRole(sec, evalCtx, "client")) return;
         if (!evaluateVisibilityCondition(sec.visibilityCondition, evalCtx)) return;
+
+        const repeatCfg = extractSectionRepeatConfig(sec);
+        if (repeatCfg?.enabled) {
+          const instanceCount = getRepeatableSectionInstanceCount(sec, valMap, Math.max(1, repeatCfg.minInstances ?? 1));
+          (sec.fields || []).forEach((rawField) => {
+            if (!rawField) return;
+            const fid = (rawField.fieldId || rawField.id || "").trim();
+            if (!fid) return;
+            const rawStored =
+              valMap[fid] ??
+              valMap[fid.toLowerCase()] ??
+              (rawField.label ? valMap[rawField.label] ?? valMap[rawField.label.toLowerCase().trim()] : undefined) ??
+              "";
+            let anyVisible = false;
+            const cleanedInstances: string[] = [];
+            for (let instIdx = 0; instIdx < instanceCount; instIdx++) {
+              const instValues = buildInstanceEvaluationValues(sec, valMap, instIdx);
+              const instEvalCtx: FormEvaluationContext = { ...evalCtx, formValues: instValues };
+              const resolvedField = resolveFieldForContext(rawField, instEvalCtx);
+              const policy = resolveEffectiveFieldPolicy(resolvedField, sec, instEvalCtx, "client");
+              if (policy.visible && !policy.disabled) {
+                anyVisible = true;
+                cleanedInstances.push(getFieldInstanceValue(rawStored, instIdx));
+              } else {
+                cleanedInstances.push("");
+              }
+            }
+            if (anyVisible) {
+              visibleFields.push(resolveFieldForContext(rawField, evalCtx));
+              sanitizedInstanceOverrides.set(fid.toLowerCase(), serializeSectionInstanceValues(cleanedInstances));
+            }
+          });
+          return;
+        }
+
         (sec.fields || []).forEach((rawField) => {
           if (!rawField) return;
           const resolvedField = resolveFieldForContext(rawField, evalCtx);
@@ -792,14 +1089,30 @@ export function useGeneralServiceWizard(
           visibleFields.push(resolvedField);
         });
       });
-      return visibleFields;
+
+      const sanitizedFormFieldValues =
+        sanitizedInstanceOverrides.size > 0
+          ? (app.formFieldValues || []).map((fv) => {
+              const override = sanitizedInstanceOverrides.get((fv.fieldId || "").toLowerCase().trim());
+              return override !== undefined ? { ...fv, value: override } : fv;
+            })
+          : app.formFieldValues;
+
+      return {
+        sanitizedApplicant:
+          sanitizedFormFieldValues !== app.formFieldValues
+            ? { ...app, formFieldValues: sanitizedFormFieldValues }
+            : app,
+        visibleFields,
+      };
     };
 
     let mappedApplicants: ReturnType<typeof serializeCertificateApplicant>[] = [];
     try {
-      mappedApplicants = normalizedApplicants.map((app) =>
-        serializeCertificateApplicant(app, service, getVisibleFormFieldsForApplicant(app))
-      );
+      mappedApplicants = normalizedApplicants.map((app) => {
+        const { sanitizedApplicant, visibleFields } = prepareApplicantForSerialization(app);
+        return serializeCertificateApplicant(sanitizedApplicant, service, visibleFields);
+      });
     } catch (serializationErr: unknown) {
       const serializationMsg =
         serializationErr instanceof Error
@@ -863,6 +1176,11 @@ export function useGeneralServiceWizard(
       serviceId: service.id,
       fieldOfficeId: selectedOfficeId,
       serviceVariantId: effectiveVariantId || null,
+      secondaryServiceVariantId: effectiveSecondaryVariantId && isGuid(effectiveSecondaryVariantId)
+        ? effectiveSecondaryVariantId
+        : null,
+      includeModification: effectiveIncludeModification,
+      includeDuplicate: effectiveIncludeDuplicate,
       serviceVariantElementIds: cohortElementId && isGuid(cohortElementId)
         ? [cohortElementId]
         : [],
@@ -953,6 +1271,7 @@ export function useGeneralServiceWizard(
     loadingElements,
     variantRequirements,
     loadingRequirements,
+    allowCombinationApplications,
     isConfirmModalOpen,
     setIsConfirmModalOpen,
     isAgreedToTerms,

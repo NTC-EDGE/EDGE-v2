@@ -13,13 +13,15 @@ import {
   RefreshCw,
   AlertTriangle,
   Calendar,
+  Lock,
 } from "lucide-react";
-import { safeAsync } from "@edge/api";
+import { safeAsync, parseNtcCsmSurveyRatings, Tenant } from "@edge/api";
 import {
   useFeedbackService,
   AdminFeedbackItem,
   PublicRegionalOfficeOption,
 } from "@/services/feedbackService";
+import { useTenantService } from "@/services/tenantService";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
 import {
   ToastNotification,
@@ -30,10 +32,12 @@ import {
   isForbiddenError,
   PageForbiddenState,
 } from "@/components/PageForbiddenState";
+import { RegionalPrivacyRestrictedState } from "@/components/RegionalPrivacyRestrictedState";
 
 export default function FeedbackPage() {
   const { useFeedbacks, useRegionalOffices, deleteFeedback } =
     useFeedbackService();
+  const { useTenants } = useTenantService();
 
   const [selectedTenantId, setSelectedTenantId] = useState<string>("ALL");
   const [searchTerm, setSearchTerm] = useState<string>("");
@@ -51,6 +55,19 @@ export default function FeedbackPage() {
   } = useFeedbacks(selectedTenantId);
 
   const { data: officesResponse } = useRegionalOffices();
+  const { data: tenantsResponse } = useTenants(1, 100);
+
+  const restrictedTenants: Tenant[] = useMemo(() => {
+    const allTenants: Tenant[] = Array.isArray(tenantsResponse)
+      ? tenantsResponse
+      : tenantsResponse?.data ?? [];
+    return allTenants.filter((t) => t.allowSystemAdminDataVisibility === false);
+  }, [tenantsResponse]);
+
+  const selectedRestrictedTenant = useMemo(() => {
+    if (selectedTenantId === "ALL") return null;
+    return restrictedTenants.find((t) => t.id === selectedTenantId) ?? null;
+  }, [restrictedTenants, selectedTenantId]);
 
   const feedbacks: AdminFeedbackItem[] = useMemo(() => {
     if (Array.isArray(feedbackResponse)) {
@@ -82,7 +99,9 @@ export default function FeedbackPage() {
         item.senderName.toLowerCase().includes(lower) ||
         item.senderEmail.toLowerCase().includes(lower) ||
         (item.tenantName ?? "").toLowerCase().includes(lower) ||
-        (item.tenantCode ?? "").toLowerCase().includes(lower);
+        (item.tenantCode ?? "").toLowerCase().includes(lower) ||
+        (item.referenceNumber ?? "").toLowerCase().includes(lower) ||
+        (item.serviceName ?? "").toLowerCase().includes(lower);
 
       const matchesRating =
         ratingFilter === "ALL" ||
@@ -152,9 +171,9 @@ export default function FeedbackPage() {
   };
 
   return (
-    <div className="p-6 md:p-8 space-y-6 max-w-[1400px] mx-auto transition-colors duration-200">
+    <div className="space-y-6 max-w-[1400px] mx-auto transition-colors duration-200">
       {/* Header Banner */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white/90 dark:bg-slate-900/60 p-6 rounded-2xl border border-slate-200 dark:border-slate-800 backdrop-blur-md shadow-sm">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white/90 dark:bg-slate-900/60 p-4 sm:p-6 rounded-2xl border border-slate-200 dark:border-slate-800 backdrop-blur-md shadow-sm">
         <div className="flex items-center gap-4">
           <div className="p-3 bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 rounded-xl border border-indigo-500/20">
             <MessageSquare className="h-8 w-8" />
@@ -236,7 +255,7 @@ export default function FeedbackPage() {
           <select
             value={selectedTenantId}
             onChange={(e) => setSelectedTenantId(e.target.value)}
-            className="px-3.5 py-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-800 rounded-xl text-sm text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500 cursor-pointer"
+            className="w-full sm:w-auto max-w-full min-w-0 px-3.5 py-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-800 rounded-xl text-sm text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500 cursor-pointer"
           >
             <option value="ALL">All NTC Regional Offices</option>
             {regionalOffices.map((office) => (
@@ -247,7 +266,7 @@ export default function FeedbackPage() {
           </select>
         </div>
 
-        <div className="flex items-center gap-2 overflow-x-auto">
+        <div className="flex flex-wrap items-center gap-2">
           {[
             { key: "ALL", label: "All Ratings" },
             { key: "5", label: "5 ★" },
@@ -270,6 +289,18 @@ export default function FeedbackPage() {
         </div>
       </div>
 
+      {/* Regional Data Privacy Notice */}
+      {restrictedTenants.length > 0 && selectedRestrictedTenant === null && (
+        <div className="flex items-start gap-3 p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-200 text-xs sm:text-sm">
+          <Lock className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+          <p className="leading-relaxed">
+            <span className="font-bold">Regional Data Privacy Active:</span>{" "}
+            {restrictedTenants.length} regional office{restrictedTenants.length === 1 ? "" : "s"}{" "}
+            ({restrictedTenants.map((t) => t.name).join(", ")}) restricted System Admin viewing of operational data and {restrictedTenants.length === 1 ? "is" : "are"} excluded from this feedback feed.
+          </p>
+        </div>
+      )}
+
       {/* Error / Forbidden States */}
       {!!error && isForbiddenError(error) && <PageForbiddenState />}
       {!!error && !isForbiddenError(error) && (
@@ -288,7 +319,15 @@ export default function FeedbackPage() {
       )}
 
       {/* Feedback List */}
-      {!error && (
+      {!error && selectedRestrictedTenant !== null && (
+        <div className="bg-white dark:bg-slate-900/60 rounded-2xl border border-slate-200 dark:border-slate-800">
+          <RegionalPrivacyRestrictedState
+            tenantName={selectedRestrictedTenant.name}
+            sectionLabel="client satisfaction feedback and survey submissions"
+          />
+        </div>
+      )}
+      {!error && selectedRestrictedTenant === null && (
         <>
           {isLoading ? (
             <div className="p-12 text-center text-slate-500 font-mono text-sm">
@@ -307,7 +346,10 @@ export default function FeedbackPage() {
             </div>
           ) : (
             <div className="space-y-4">
-              {filteredFeedbacks.map((item) => (
+              {filteredFeedbacks.map((item) => {
+                const csmRatings = parseNtcCsmSurveyRatings(item.surveyRatingsJson);
+                const isPreReleaseCsm = item.feedbackContext === "PreRelease";
+                return (
                 <div
                   key={item.id}
                   className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 hover:border-indigo-500/40 dark:hover:border-slate-700 transition-all shadow-sm"
@@ -318,6 +360,18 @@ export default function FeedbackPage() {
                         <Building2 className="h-3.5 w-3.5" />
                         {item.tenantName || "NTC Central Office"}
                       </span>
+
+                      {isPreReleaseCsm && (
+                        <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20">
+                          Pre-Release CSM{csmRatings?.channel === "WalkIn" ? " (Walk-In)" : ""}
+                        </span>
+                      )}
+
+                      {typeof item.referenceNumber === "string" && item.referenceNumber.length > 0 && (
+                        <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-sky-500/10 text-sky-700 dark:text-sky-300 border border-sky-500/20">
+                          Ref: {item.referenceNumber}
+                        </span>
+                      )}
 
                       <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-purple-500/10 text-purple-700 dark:text-purple-300 border border-purple-500/20">
                         {item.subject || "General Feedback"}
@@ -348,9 +402,37 @@ export default function FeedbackPage() {
                     </div>
                   </div>
 
-                  <p className="mt-3 text-sm text-slate-700 dark:text-slate-200 leading-relaxed whitespace-pre-wrap">
+                  <p className="mt-3 text-sm text-slate-700 dark:text-slate-200 leading-relaxed whitespace-pre-wrap break-words">
                     {item.message}
                   </p>
+
+                  {csmRatings !== null && (
+                    <div className="mt-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80">
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-2">
+                        ARTA CSM Breakdown ({csmRatings.clientType} · CC1: {csmRatings.cc1} · CC2: {csmRatings.cc2} · CC3: {csmRatings.cc3})
+                      </p>
+                      <div className="flex flex-wrap gap-1.5 text-[11px]">
+                        {[
+                          { label: "SQD0 Overall", value: csmRatings.sqd0 },
+                          { label: "SQD1 Time", value: csmRatings.sqd1 },
+                          { label: "SQD2 Steps", value: csmRatings.sqd2 },
+                          { label: "SQD3 Ease", value: csmRatings.sqd3 },
+                          { label: "SQD4 Info", value: csmRatings.sqd4 },
+                          { label: "SQD5 Fees", value: csmRatings.sqd5 },
+                          { label: "SQD6 Fairness", value: csmRatings.sqd6 },
+                          { label: "SQD7 Staff", value: csmRatings.sqd7 },
+                          { label: "SQD8 Outcome", value: csmRatings.sqd8 },
+                        ].map((metric) => (
+                          <span
+                            key={metric.label}
+                            className="px-2 py-0.5 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-medium"
+                          >
+                            {metric.label}: {String(metric.value)}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                   <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800/60 flex flex-wrap items-center gap-4 text-xs text-slate-500 dark:text-slate-400">
                     <span className="inline-flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-300">
@@ -363,7 +445,8 @@ export default function FeedbackPage() {
                     </span>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </>

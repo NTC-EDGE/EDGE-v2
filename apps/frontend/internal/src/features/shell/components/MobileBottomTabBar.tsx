@@ -1,6 +1,7 @@
-import React, { ComponentProps } from 'react';
+import React, { ComponentProps, useMemo } from 'react';
 import { StyleSheet, View, Text, Pressable, Platform } from 'react-native';
 import { useTheme, TYPOGRAPHY, Icon as Lucide } from '@edge/ui';
+import { NavigationLink } from '../context/RoleContext';
 
 interface TabItem {
   name: string;
@@ -12,18 +13,50 @@ interface MobileBottomTabBarProps {
   activeScreen: string;
   onNavigate: (screenName: string) => void;
   onMenuPress: () => void;
+  links?: readonly NavigationLink[];
 }
 
-// Define the primary tabs shown on mobile.
-// Make sure these screen names match what's actually defined in AuthStack.
-const PRIMARY_TABS: TabItem[] = [
+// Fallback primary tabs when no role links are provided.
+const FALLBACK_TABS: TabItem[] = [
   { name: 'Dashboard', screen: 'Dashboard', icon: 'grid' },
-  { name: 'Employees', screen: 'Employees', icon: 'users' },
-  { name: 'Users', screen: 'Users', icon: 'user' },
+  { name: 'Queue', screen: 'Activities', icon: 'file-text' },
+  { name: 'Chat', screen: 'Chat', icon: 'message-square' },
 ];
 
-export function MobileBottomTabBar({ activeScreen, onNavigate, onMenuPress }: MobileBottomTabBarProps) {
+const PREFERRED_SCREENS = ['Dashboard', 'Activities', 'Receipts', 'Chat', 'Employees', 'Users'];
+
+export function MobileBottomTabBar({ activeScreen, onNavigate, onMenuPress, links }: MobileBottomTabBarProps) {
   const { colors, isDark } = useTheme();
+
+  const visibleTabs = useMemo<TabItem[]>(() => {
+    if (!links || links.length === 0) {
+      return FALLBACK_TABS;
+    }
+    const chosen: TabItem[] = [];
+    const seen = new Set<string>();
+    for (const screenKey of PREFERRED_SCREENS) {
+      const match = links.find((l) => l.screen === screenKey);
+      if (match && !seen.has(match.screen)) {
+        seen.add(match.screen);
+        chosen.push({
+          name: match.screen === 'Activities' ? 'Queue' : match.name,
+          screen: match.screen,
+          icon: match.icon,
+        });
+      }
+      if (chosen.length === 3) break;
+    }
+    if (chosen.length < 3) {
+      for (const link of links) {
+        if (!seen.has(link.screen)) {
+          seen.add(link.screen);
+          chosen.push({ name: link.name, screen: link.screen, icon: link.icon });
+        }
+        if (chosen.length === 3) break;
+      }
+    }
+    return chosen.length > 0 ? chosen : FALLBACK_TABS;
+  }, [links]);
 
   const activeColor = isDark ? colors.brand[500] : colors.brand[800];
   const inactiveColor = isDark ? colors.neutral[400] : colors.neutral[500];
@@ -39,7 +72,7 @@ export function MobileBottomTabBar({ activeScreen, onNavigate, onMenuPress }: Mo
         },
       ]}
     >
-      {PRIMARY_TABS.map((tab) => {
+      {visibleTabs.map((tab) => {
         const isActive = activeScreen === tab.screen;
         return (
           <Pressable
@@ -60,6 +93,7 @@ export function MobileBottomTabBar({ activeScreen, onNavigate, onMenuPress }: Mo
               />
             </View>
             <Text
+              numberOfLines={1}
               style={[
                 styles.tabText,
                 { color: inactiveColor },

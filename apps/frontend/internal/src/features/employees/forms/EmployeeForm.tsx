@@ -92,9 +92,16 @@ export function EmployeeForm({ formState, isMobile, tenantId, isEditing = false 
           control={form.control}
           isMobile={isMobile}
           provisioningMethod={provisioningMethod}
-          onSelectMethod={(method) =>
-            form.setValue('provisioningMethod', method, { shouldValidate: true })
-          }
+          onSelectMethod={(method) => {
+            form.setValue('provisioningMethod', method, { shouldValidate: true });
+            if (method === 'email') {
+              form.setValue('password', '', { shouldValidate: false });
+              form.setValue('confirmPassword', '', { shouldValidate: false });
+              form.clearErrors(['password', 'confirmPassword']);
+            } else {
+              void form.trigger(['password', 'confirmPassword']);
+            }
+          }}
         />
       )}
 

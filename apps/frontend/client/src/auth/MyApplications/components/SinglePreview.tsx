@@ -280,18 +280,25 @@ export function SinglePreview({ app, onClose, onDownloadDocument }: SinglePrevie
                 <View style={isDesktop ? styles.twoColRight : undefined}>
                   <SectionCard title="3. Permanent Address" icon="map-pin">
                     <InfoRow label="Street Address" value={app.streetAddress} isEven={false} />
-                    <InfoRow label="Barangay" value={app.barangay ?? 'Brgy 4'} isEven={true} />
+                    {app.barangay ? <InfoRow label="Barangay" value={app.barangay} isEven={true} /> : null}
                     <InfoRow label="City / Municipality" value={app.cityMunicipality} isEven={false} />
                     <InfoRow label="Province" value={app.province} isEven={true} />
                     <InfoRow label="Region" value={app.region} isEven={false} />
-                    <InfoRow label="Zip Code" value={app.zipCode ?? '9506'} isEven={true} />
+                    {app.zipCode ? <InfoRow label="Zip Code" value={app.zipCode} isEven={true} /> : null}
                   </SectionCard>
 
-                  <SectionCard title="4. Examination Schedule" icon="calendar">
-                    <InfoRow label="Scheduled Date" value={app.schedule.date} isEven={false} />
-                    <InfoRow label="Scheduled Time" value={app.schedule.time} isEven={true} />
-                    <InfoRow label="Venue Location" value={app.schedule.venue} isEven={false} />
-                  </SectionCard>
+                  {Boolean(
+                    app.schedule &&
+                      (app.schedule.date || app.schedule.venue) &&
+                      ((app.serviceCategory || '').toLowerCase().includes('exam') ||
+                        (app.serviceName || '').toLowerCase().includes('exam'))
+                  ) && (
+                    <SectionCard title="4. Examination Schedule" icon="calendar">
+                      <InfoRow label="Scheduled Date" value={app.schedule.date} isEven={false} />
+                      <InfoRow label="Scheduled Time" value={app.schedule.time} isEven={true} />
+                      <InfoRow label="Venue Location" value={app.schedule.venue} isEven={false} />
+                    </SectionCard>
+                  )}
                 </View>
               </View>
             </>

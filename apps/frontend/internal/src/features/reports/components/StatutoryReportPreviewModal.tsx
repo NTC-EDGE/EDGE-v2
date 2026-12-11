@@ -31,7 +31,9 @@ import { FieldOfficeFilterOption } from '../hooks/useReportsState';
 import {
   ApplicationSummaryDto,
   TenantTransactionDto,
+  OfficialReceiptDto,
   FeedbackDto,
+  UacsAccountDto,
   reportService,
   PrintStatutoryReportParams,
 } from '@edge/api';
@@ -122,6 +124,8 @@ export interface StatutoryReportPreviewModalProps {
   fieldOfficesParam?: string;
   applications: ApplicationSummaryDto[];
   transactions: TenantTransactionDto[];
+  officialReceipts?: OfficialReceiptDto[];
+  uacsAccounts?: UacsAccountDto[];
   feedback: FeedbackDto[];
   userName?: string | null;
   onClose: () => void;
@@ -144,6 +148,8 @@ export function StatutoryReportPreviewModal({
   fieldOfficesParam,
   applications,
   transactions,
+  officialReceipts,
+  uacsAccounts,
   feedback,
   userName,
   onClose,
@@ -156,6 +162,7 @@ export function StatutoryReportPreviewModal({
   const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
   const [isLoadingPdf, setIsLoadingPdf] = useState<boolean>(false);
   const [isDownloadingPdf, setIsDownloadingPdf] = useState<boolean>(false);
+  const [isDownloadingExcel, setIsDownloadingExcel] = useState<boolean>(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState<number>(0);
   const [showActionMenu, setShowActionMenu] = useState<boolean>(false);
@@ -353,9 +360,28 @@ export function StatutoryReportPreviewModal({
           if (val.length > 0) set.add(val);
         }
       }
+    } else if (report.code === 'ARTA-CSM-EXT') {
+      return ['csm-only', 'online', 'walk-in'];
     }
     return Array.from(set).sort();
   }, [report, dateFilteredApps, userName]);
+
+  const dateFilteredFeedback = useMemo(() => {
+    if (!activeDateRange.start || !activeDateRange.end) return feedback;
+    const s = new Date(activeDateRange.start);
+    s.setHours(0, 0, 0, 0);
+    const e = new Date(activeDateRange.end);
+    e.setHours(23, 59, 59, 999);
+
+    return feedback.filter((fb) => {
+      if (fb.createdAt === null || fb.createdAt === undefined || fb.createdAt.trim().length === 0) {
+        return false;
+      }
+      const d = new Date(fb.createdAt);
+      if (isNaN(d.getTime())) return false;
+      return d >= s && d <= e;
+    });
+  }, [feedback, activeDateRange]);
 
   const serviceTypeOptions = useMemo(() => {
     if (!report || report.code !== 'NTC-APP-SUM-SVC') return [];
@@ -371,13 +397,18 @@ export function StatutoryReportPreviewModal({
     return {
       startDate: activeDateRange.start,
       endDate: activeDateRange.end,
-      evaluatorFilter: report?.code === 'NTC-APP-SUM-EVAL' ? selectedSecondaryFilter : undefined,
+      evaluatorFilter:
+        report?.code === 'NTC-APP-SUM-EVAL' || report?.code === 'ARTA-CSM-EXT'
+          ? selectedSecondaryFilter
+          : undefined,
       serviceFilter: report?.code === 'NTC-APP-SUM-SVC' ? selectedSecondaryFilter : undefined,
       serviceTypeFilter: report?.code === 'NTC-APP-SUM-SVC' ? selectedServiceTypeFilter : undefined,
       entityFilter: report?.code === 'NTC-APP-SUM-ENT' ? selectedSecondaryFilter : undefined,
       scheduleFilter: report?.code === 'NTC-EXAM-MST-01' ? selectedSecondaryFilter : undefined,
       fieldOfficeFilter: selectedFieldOffices.length > 0 ? selectedFieldOffices.join(', ') : undefined,
       format: selectedFormat,
+      officialReceipts,
+      uacsAccounts,
     };
   }, [
     activeDateRange,
@@ -386,6 +417,8 @@ export function StatutoryReportPreviewModal({
     selectedServiceTypeFilter,
     selectedFieldOffices,
     selectedFormat,
+    officialReceipts,
+    uacsAccounts,
   ]);
 
   const filteredApps = useMemo(() => {
@@ -505,9 +538,50 @@ export function StatutoryReportPreviewModal({
     }
   }, [printParams, isDownloadingPdf, selectedFormat, activeDateRange.start, activeDateRange.end]);
 
+  const handleDownloadExcel = useCallback(async () => {
+    if (printParams === null || isDownloadingExcel) return;
+
+    setIsDownloadingExcel(true);
+    try {
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        const [blob, err] = await reportService.downloadStatutoryReportExcel(printParams);
+        if (blob !== null && err === null) {
+          const excelBlob = new Blob([blob], {
+            type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          });
+          const url = window.URL.createObjectURL(excelBlob);
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = `${printParams.code}_${activeDateRange.start}_to_${activeDateRange.end}.xlsx`;
+          document.body.appendChild(link);
+          link.click();
+          document.body.removeChild(link);
+          setTimeout(() => window.URL.revokeObjectURL(url), 10000);
+          toast.success(`${printParams.code} Excel workbook downloaded.`);
+          setIsDownloadingExcel(false);
+          return;
+        }
+
+        toast.error(
+          typeof err === 'string' && err.trim().length > 0
+            ? err
+            : `Unable to download ${printParams.code} Excel workbook.`
+        );
+        setIsDownloadingExcel(false);
+        return;
+      }
+
+      const url = reportService.getStatutoryReportExcelUrl(printParams);
+      void Linking.openURL(url);
+    } finally {
+      setIsDownloadingExcel(false);
+    }
+  }, [printParams, isDownloadingExcel, activeDateRange.start, activeDateRange.end]);
+
   if (report === null || report === undefined) return null;
 
-  const totalApps = filteredApps.length;
+  const isCsmReport = report.code === 'ARTA-CSM-EXT' || report.code === 'NTC-CSMR-8888';
+  const totalApps = isCsmReport ? dateFilteredFeedback.length : filteredApps.length;
   const totalRevenue = paidTx.reduce((sum, tx) => sum + (tx.amount ?? 0), 0);
 
   const handleCsvDownload = () => {
@@ -517,7 +591,7 @@ export function StatutoryReportPreviewModal({
       effectivePeriod,
       filteredApps,
       filteredTx,
-      feedback,
+      dateFilteredFeedback,
       generatorOptions
     );
     downloadCsvFile(content, filename);
@@ -644,6 +718,39 @@ export function StatutoryReportPreviewModal({
                           : colors.neutral[700]
                     }
                   />
+                </Pressable>
+              )}
+
+              {!isMobile && isCsmReport && (
+                <Pressable
+                  style={[
+                    styles.downloadHeaderBtn,
+                    {
+                      backgroundColor: isDark ? '#064e3b' : '#ecfdf5',
+                      borderColor: isDark ? '#047857' : '#a7f3d0',
+                      opacity: isDownloadingExcel ? 0.6 : 1,
+                    },
+                    Platform.select({ web: { cursor: 'pointer' } }),
+                  ]}
+                  disabled={isDownloadingExcel}
+                  onPress={() => {
+                    setShowActionMenu(false);
+                    void handleDownloadExcel();
+                  }}
+                >
+                  <Lucide
+                    name="table"
+                    size={14}
+                    color={isDark ? '#6ee7b7' : '#047857'}
+                  />
+                  <Text
+                    style={[
+                      styles.downloadHeaderBtnText,
+                      { color: isDark ? '#6ee7b7' : '#047857' },
+                    ]}
+                  >
+                    {isDownloadingExcel ? 'Exporting...' : 'Download Excel'}
+                  </Text>
                 </Pressable>
               )}
 
@@ -809,6 +916,42 @@ export function StatutoryReportPreviewModal({
                   />
                 </Pressable>
 
+                {isCsmReport && (
+                  <Pressable
+                    style={styles.dropdownMenuItem}
+                    disabled={isDownloadingExcel}
+                    onPress={() => {
+                      setShowActionMenu(false);
+                      void handleDownloadExcel();
+                    }}
+                  >
+                    <Lucide name="table" size={15} color={isDark ? '#34d399' : '#047857'} />
+                    <View style={styles.dropdownMenuTextContainer}>
+                      <Text
+                        style={[
+                          styles.dropdownMenuItemText,
+                          { color: isDark ? colors.neutral[100] : colors.neutral[900] },
+                        ]}
+                      >
+                        {isDownloadingExcel ? 'Exporting Excel...' : 'Download ARTA Excel (.xlsx)'}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.dropdownMenuItemSubtext,
+                          { color: isDark ? colors.neutral[400] : colors.neutral[500] },
+                        ]}
+                      >
+                        Official ARTA CSM template with formulas
+                      </Text>
+                    </View>
+                    <Lucide
+                      name="download"
+                      size={13}
+                      color={isDark ? colors.neutral[500] : colors.neutral[400]}
+                    />
+                  </Pressable>
+                )}
+
                 <Pressable
                   style={styles.dropdownMenuItem}
                   onPress={() => {
@@ -935,6 +1078,35 @@ export function StatutoryReportPreviewModal({
                   {isDownloadingPdf ? 'Downloading...' : 'Download PDF'}
                 </Text>
               </Pressable>
+              {isCsmReport && (
+                <Pressable
+                  onPress={() => void handleDownloadExcel()}
+                  disabled={isDownloadingExcel}
+                  style={[
+                    styles.mobileQuickBtn,
+                    {
+                      backgroundColor: isDark ? '#064e3b' : '#ecfdf5',
+                      borderWidth: 1,
+                      borderColor: isDark ? '#047857' : '#a7f3d0',
+                      opacity: isDownloadingExcel ? 0.6 : 1,
+                    },
+                  ]}
+                >
+                  <Lucide
+                    name="table"
+                    size={13}
+                    color={isDark ? '#6ee7b7' : '#047857'}
+                  />
+                  <Text
+                    style={[
+                      styles.mobileQuickBtnSecondaryText,
+                      { color: isDark ? '#6ee7b7' : '#047857' },
+                    ]}
+                  >
+                    {isDownloadingExcel ? 'Exporting...' : 'Excel (.xlsx)'}
+                  </Text>
+                </Pressable>
+              )}
             </View>
           )}
 
@@ -1286,7 +1458,9 @@ export function StatutoryReportPreviewModal({
                         ? 'SERVICE:'
                         : report.code === 'NTC-APP-SUM-ENT'
                           ? 'ENTITY:'
-                          : 'EXAM CLASS:'}
+                          : report.code === 'ARTA-CSM-EXT'
+                            ? 'SURVEY SCOPE:'
+                            : 'EXAM CLASS:'}
                   </Text>
                   <Pressable
                     style={[
@@ -1324,7 +1498,7 @@ export function StatutoryReportPreviewModal({
                             : colors.textMuted,
                       }}
                     >
-                      All ({dateFilteredApps.length})
+                      All ({isCsmReport ? dateFilteredFeedback.length : dateFilteredApps.length})
                     </Text>
                   </Pressable>
                   {secondaryFilterOptions.map((opt) => {
@@ -1364,7 +1538,13 @@ export function StatutoryReportPreviewModal({
                               : colors.textMuted,
                           }}
                         >
-                          {opt}
+                          {opt === 'csm-only'
+                            ? 'CSM Surveys Only'
+                            : opt === 'online'
+                              ? 'Online'
+                              : opt === 'walk-in'
+                                ? 'Walk-In'
+                                : opt}
                         </Text>
                       </Pressable>
                     );
@@ -1463,7 +1643,13 @@ export function StatutoryReportPreviewModal({
                               : colors.textMuted,
                           }}
                         >
-                          {opt}
+                          {opt === 'csm-only'
+                            ? 'CSM Surveys Only'
+                            : opt === 'online'
+                              ? 'Online'
+                              : opt === 'walk-in'
+                                ? 'Walk-In'
+                                : opt}
                         </Text>
                       </Pressable>
                     );

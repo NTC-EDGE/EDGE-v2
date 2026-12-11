@@ -22,14 +22,19 @@ public class CreateFieldOfficeRequest
 
     public Guid? GetTenantGuid() => Guid.TryParse(TenantId, out var g) ? g : null;
     public Guid? GetRegionGuid() => Guid.TryParse(RegionId, out var g) ? g : null;
-    public Guid? GetProvinceGuid() => Guid.TryParse(ProvinceId, out var g) ? g : null;
+    public Guid? GetProvinceGuid()
+    {
+        if (ProvinceId == null) return null;
+        if (string.IsNullOrWhiteSpace(ProvinceId)) return Guid.Empty;
+        return Guid.TryParse(ProvinceId, out var g) ? g : null;
+    }
     public Guid? GetOfficerInChargeGuid() => Guid.TryParse(OfficerInChargeId, out var g) ? g : null;
 }
 
 public class UpdateFieldOfficeRequest : CreateFieldOfficeRequest
 {
     public string? Id { get; set; }
-    public bool IsActive { get; set; } = false;
+    public bool? IsActive { get; set; }
 
     public Guid? GetIdGuid() => Guid.TryParse(Id, out var g) ? g : null;
 }

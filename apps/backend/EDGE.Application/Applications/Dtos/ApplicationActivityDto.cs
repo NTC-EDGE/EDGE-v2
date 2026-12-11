@@ -14,6 +14,12 @@ public class ApplicationActivityDto
     public string ServiceName { get; set; } = string.Empty;
     public string? ServiceCategory { get; set; }
     public string? ServiceVariantName { get; set; }
+    public Guid? SecondaryServiceVariantId { get; set; }
+    public string? SecondaryServiceVariantName { get; set; }
+    public bool IncludeModification { get; set; }
+    public bool IncludeDuplicate { get; set; }
+    public string? CombinationLabel { get; set; }
+    public string? ArtaProcessingTier { get; set; }
     public string? Element { get; set; }
     public string Status { get; set; } = string.Empty;
     public string? QueueTab { get; set; }
@@ -21,9 +27,13 @@ public class ApplicationActivityDto
     public string? OfficerInCharge { get; set; }
     public string? AssignedTo { get; set; }
     public string? EvaluatingOfficer { get; set; }
+    public Guid? EvaluatingOfficerId { get; set; }
     public string? AccountingOfficer { get; set; }
+    public Guid? AccountingOfficerId { get; set; }
     public string? CashierOfficer { get; set; }
+    public Guid? CashierOfficerId { get; set; }
     public string? IssuingOfficer { get; set; }
+    public Guid? IssuingOfficerId { get; set; }
     public string? EndorsedTo { get; set; }
     public DateTime SubmittedAt { get; set; }
     public DateTime CreatedAt => SubmittedAt;

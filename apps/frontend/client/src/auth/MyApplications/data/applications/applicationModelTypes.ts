@@ -21,6 +21,8 @@ interface SharedApplicationFields {
   element: ExamineeType | string;
   status: ApplicationStatus;
   submittedAt: string;
+  updatedAt?: string;
+  lastModifiedAt?: string;
   soa?: SoaData;
   op?: OpData;
   soaItems?: SoaLineItem[];
@@ -53,6 +55,12 @@ interface SharedApplicationFields {
   serviceVariantName?: string;
   variant?: string;
   serviceVariantType?: string;
+  secondaryServiceVariantId?: string | null;
+  secondaryServiceVariantName?: string | null;
+  includeModification?: boolean;
+  includeDuplicate?: boolean;
+  combinationLabel?: string | null;
+  artaProcessingTier?: string | null;
   tenantName?: string;
   tenantId?: string;
   serviceId?: string;

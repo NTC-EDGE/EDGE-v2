@@ -18,7 +18,7 @@ import {
   useTheme,
   Icon as Lucide,
 } from '@edge/ui';
-import { apiClient, safeAsync, TenantMemberDto, resolveEffectiveTenantId } from '@edge/api';
+import { apiClient, safeAsync, TenantMemberDto, resolveEffectiveTenantId, useTenantConfig } from '@edge/api';
 import { useAuthContext } from '../../../auth/context/AuthContext';
 
 export interface EndorsePerson {
@@ -113,6 +113,8 @@ export function EndorseModal({
 }: EndorseModalProps) {
   const { colors, isDark } = useTheme();
   const { user } = useAuthContext();
+  const resolvedTenantIdForConfig = resolveEffectiveTenantId(tenantId) ?? undefined;
+  const { config: tenantConfig } = useTenantConfig(resolvedTenantIdForConfig);
 
   const [members, setMembers] = useState<TenantMemberDto[]>([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -173,11 +175,31 @@ export function EndorseModal({
     const currentEmail = user?.email?.toLowerCase().trim();
     const currentId = user?.id;
 
-    for (const m of members) {
-      if (m.isDeleted) continue;
+    const allowCrossCashier = tenantConfig.allowCrossFieldOfficeCashier === true;
+    const allowCrossAccountant = tenantConfig.allowCrossFieldOfficeAccountant === true;
 
-      // Filter by applied field office
-      if (!matchesFieldOffice(m, appliedFieldOffice)) continue;
+    for (const m of members) {
+      if (m.isDeleted || m.isVacant === true) continue;
+
+      const roleText = `${m.roleKey ?? ''} ${m.roleName ?? ''}`.toLowerCase();
+      const memberPerms = Array.isArray(m.permissions) ? m.permissions : [];
+      const memberActsAsCashier =
+        roleText.includes('cashier') ||
+        roleText.includes('collect') ||
+        memberPerms.includes('billing.collect') ||
+        memberPerms.includes('receipts.issue');
+      const memberActsAsAccountant =
+        roleText.includes('accountant') ||
+        roleText.includes('accounting') ||
+        memberPerms.includes('billing.soa_approve') ||
+        memberPerms.includes('billing.create');
+
+      const bypassOfficeFilter =
+        (allowCrossCashier && memberActsAsCashier) ||
+        (allowCrossAccountant && memberActsAsAccountant);
+
+      // Filter by applied field office unless cross-field-office access is enabled for this Cashier/Accountant
+      if (!bypassOfficeFilter && !matchesFieldOffice(m, appliedFieldOffice)) continue;
 
       // Exclude current logged in user
       if (currentId && (m.userId === currentId || m.id === currentId)) continue;
@@ -192,7 +214,7 @@ export function EndorseModal({
     }
 
     return list;
-  }, [members, appliedFieldOffice, user]);
+  }, [members, appliedFieldOffice, user, tenantConfig.allowCrossFieldOfficeCashier, tenantConfig.allowCrossFieldOfficeAccountant]);
 
   const filteredPersons = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -236,7 +258,7 @@ export function EndorseModal({
       title="Endorse Application"
       variant="purple"
       maxWidth={540}
-      confirmText={selectedPerson !== null ? `Endorse to ${selectedPerson.name}` : 'Select a Person'}
+      confirmText={selectedPerson !== null ? `Endorse to ${selectedPerson.name.split(' ')[0] ?? selectedPerson.name}` : 'Select a Person'}
       subtitle={
         <View style={{ alignItems: 'center', marginBottom: SPACING[16] }}>
           <Text
@@ -599,7 +621,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    flexWrap: 'nowrap',
+    flexWrap: 'wrap',
   },
   personName: {
     fontFamily: TYPOGRAPHY.fonts.primary,

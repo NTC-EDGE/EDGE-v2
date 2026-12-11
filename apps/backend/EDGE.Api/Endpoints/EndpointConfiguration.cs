@@ -5,6 +5,7 @@ using EDGE.Api.Endpoints.Announcements;
 using EDGE.Api.Endpoints.AuditLogs;
 using EDGE.Api.Endpoints.SystemErrorLogs;
 using EDGE.Api.Endpoints.SystemConfigs;
+using EDGE.Api.Endpoints.Verification;
 
 namespace EDGE.Api.Endpoints;
 
@@ -41,6 +42,7 @@ public static class EndpointConfiguration
         apiV2Group.MapMunicipalityEndpoints();
         apiV2Group.MapBarangayEndpoints();
         apiV2Group.MapFeeEndpoints();
+        apiV2Group.MapUacsAccountEndpoints();
         apiV2Group.MapFeeCalculationEndpoints();
         apiV2Group.MapElementEndpoints();
         apiV2Group.MapServiceVariantFeeEndpoints();
@@ -52,9 +54,11 @@ public static class EndpointConfiguration
         apiV2Group.MapServiceVariantEndpoints();
         apiV2Group.MapFormEndpoints();
         apiV2Group.MapFeedbackEndpoints();
+        apiV2Group.MapSupportTicketEndpoints();
         apiV2Group.MapSystemAnnouncementEndpoints();
         apiV2Group.MapAuditLogEndpoints();
         apiV2Group.MapSystemConfigEndpoints();
+        apiV2Group.MapDocumentVerificationEndpoints();
         apiV2Group.MapNotificationTemplateEndpoints();
         apiV2Group.MapSystemErrorLogEndpoints();
         apiV2Group.MapDocumentTypeEndpoints();

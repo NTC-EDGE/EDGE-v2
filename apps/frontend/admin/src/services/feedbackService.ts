@@ -5,11 +5,16 @@ export interface AdminFeedbackItem {
   tenantId?: string | null;
   tenantName?: string | null;
   tenantCode?: string | null;
+  applicationId?: string | null;
+  feedbackContext?: string;
+  referenceNumber?: string | null;
+  serviceName?: string | null;
   senderName: string;
   senderEmail: string;
   subject: string;
   message: string;
   rating: number;
+  surveyRatingsJson?: string | null;
   status: string;
   isAnonymous: boolean;
   createdAt: string;

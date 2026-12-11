@@ -13,11 +13,15 @@ import {
 } from 'react-native';
 import {
   DEFAULT_REPORT_SIGNATORIES,
+  filterEligibleTenantEmployees,
+  getTenantId,
+  isGuid,
   ReportSignatoriesDto,
   TenantMemberDto,
   useTenantMembers,
 } from '@edge/api';
 import { COLORS, Icon as Lucide, RADIUS, SHADOWS, SPACING, TYPOGRAPHY, useTheme } from '@edge/ui';
+import { ConfirmConfigSaveModal } from './ConfirmConfigSaveModal';
 
 type IconName = keyof typeof Lucide.glyphMap;
 
@@ -44,7 +48,7 @@ const SIGNATORY_SLOTS: readonly SignatorySlotConfig[] = [
     titleKey: 'regionalDirectorTitle',
     namePlaceholder: 'e.g., ENGR. JUAN DELA CRUZ',
     titlePlaceholder: 'Regional Director',
-    usedIn: 'MIS Operations, Application Summaries, Volume Analytics, Examination Masterlist',
+    usedIn: 'MIS Operations, Application Summaries, Volume Analytics, Examination Masterlist, ARTA CSM Report',
   },
   {
     id: 'chief-eod',
@@ -55,7 +59,7 @@ const SIGNATORY_SLOTS: readonly SignatorySlotConfig[] = [
     titleKey: 'chiefEodTitle',
     namePlaceholder: 'e.g., ENGR. MARIA SANTOS',
     titlePlaceholder: 'Chief, Enforcement & Operations Division',
-    usedIn: 'Application Summaries (Evaluator, Service, Entity), Application Volume Analytics',
+    usedIn: 'Application Summaries (Evaluator, Service, Entity), Application Volume Analytics, ARTA CSM Report',
   },
   {
     id: 'exam-proctor',
@@ -100,7 +104,7 @@ const SIGNATORY_SLOTS: readonly SignatorySlotConfig[] = [
     titleKey: 'misOfficerTitle',
     namePlaceholder: 'Leave blank to use logged-in officer',
     titlePlaceholder: 'MIS / Planning Officer',
-    usedIn: 'Monthly Regional MIS & Operations Accomplishment Report (NTC-MIS-OPS-01)',
+    usedIn: 'Monthly Regional MIS & Operations Accomplishment Report (NTC-MIS-OPS), ARTA CSM Report (ARTA-CSM-EXT)',
     supportsAutoFallback: true,
   },
 ];
@@ -184,19 +188,30 @@ export function ReportSignatoriesCard({
   const baseline = useMemo(() => normalizeSignatories(signatories), [signatories]);
   const [formState, setFormState] = useState<ReportSignatoriesDto>(baseline);
   const [isSaving, setIsSaving] = useState(false);
+  const [isConfirmSaveOpen, setIsConfirmSaveOpen] = useState(false);
 
   const [pickerSlot, setPickerSlot] = useState<SignatorySlotConfig | null>(null);
   const [staffSearch, setStaffSearch] = useState('');
 
-  const { members, isLoading: isLoadingMembers } = useTenantMembers(tenantId);
+  const resolvedTenantId = isGuid(tenantId)
+    ? tenantId.trim()
+    : (() => {
+        const sessionTenantId = getTenantId();
+        return isGuid(sessionTenantId) ? sessionTenantId.trim() : null;
+      })();
+
+  const { members, isLoading: isLoadingMembers } = useTenantMembers(resolvedTenantId ?? undefined, {
+    staffOnly: true,
+    strictTenantScope: true,
+  });
 
   useEffect(() => {
     setFormState(baseline);
   }, [baseline]);
 
   const activeStaff = useMemo(() => {
-    return members.filter((m) => !m.isDeleted);
-  }, [members]);
+    return filterEligibleTenantEmployees(members, resolvedTenantId);
+  }, [members, resolvedTenantId]);
 
   const filteredStaff = useMemo(() => {
     const query = staffSearch.trim().toLowerCase();
@@ -279,6 +294,7 @@ export function ReportSignatoriesCard({
         examProctorTitle: formState.examProctorTitle.trim(),
       };
       await onSave(trimmedPayload);
+      setIsConfirmSaveOpen(false);
     } finally {
       setIsSaving(false);
     }
@@ -520,7 +536,9 @@ export function ReportSignatoriesCard({
 
           <Pressable
             onPress={() => {
-              void handleSave();
+              if (!isSaving && isDirty) {
+                setIsConfirmSaveOpen(true);
+              }
             }}
             disabled={isSaving || !isDirty}
             style={({ pressed }) => [
@@ -631,7 +649,7 @@ export function ReportSignatoriesCard({
                 </Text>
                 {pickerSlot !== null && (
                   <Text style={[styles.modalSubtitle, { color: colors.textMuted }]}>
-                    Assigning signatory for {pickerSlot.label}
+                    Assigning signatory for {pickerSlot.label} · Active regional employees only
                   </Text>
                 )}
               </View>
@@ -745,6 +763,22 @@ export function ReportSignatoriesCard({
           </Pressable>
         </Pressable>
       </Modal>
+
+      {/* Confirmation Modal Before Saving Statutory Report Signatories */}
+      <ConfirmConfigSaveModal
+        visible={isConfirmSaveOpen}
+        title="Confirm Statutory Report Signatories"
+        description="Save these official signatory names and designations? Newly generated regional statutory and compliance PDF reports (COA, BIR, BTr, MIS, and Examination Masterlists) will use these updated signatories."
+        changeSummary={`${configuredCount} of 6 signatory slot(s) configured`}
+        confirmLabel="Confirm & Save"
+        isLoading={isSaving}
+        onClose={() => {
+          if (!isSaving) {
+            setIsConfirmSaveOpen(false);
+          }
+        }}
+        onConfirm={handleSave}
+      />
     </View>
   );
 }
@@ -752,8 +786,6 @@ export function ReportSignatoriesCard({
 const styles = StyleSheet.create({
   wrapper: {
     width: '100%',
-    maxWidth: 1200,
-    alignSelf: 'center',
     borderRadius: RADIUS.card,
     borderWidth: 1,
     padding: SPACING[16],

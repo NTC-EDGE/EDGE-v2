@@ -52,7 +52,8 @@ public class CalculateApplicationFeesQueryHandler : IRequestHandler<CalculateApp
             FrequencyBand: request.FrequencyBand,
             OverrideAnnualSufRate: request.OverrideAnnualSufRate,
             IncludeAmateurRocCoCollection: request.IncludeAmateurRocCoCollection,
-            PaymentStage: request.PaymentStage
+            PaymentStage: request.PaymentStage,
+            Element: request.Element
         );
 
         var outcome = await _computationService.ComputeForApplicationAsync(

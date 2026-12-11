@@ -4,18 +4,19 @@ import { TYPOGRAPHY } from '@edge/ui';
 export const pdfStyles = StyleSheet.create({
   pdfContainer: {
     flex: 1,
-    minHeight: 680,
+    minHeight: 0,
     backgroundColor: '#334155',
     position: 'relative',
     zIndex: 1,
   },
   pdfLoadingBox: {
     flex: 1,
-    minHeight: 500,
+    minHeight: 0,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 12,
     backgroundColor: '#F8FAFC',
+    padding: 20,
   },
   pdfLoadingText: {
     fontFamily: TYPOGRAPHY.fonts.primary,
@@ -25,12 +26,12 @@ export const pdfStyles = StyleSheet.create({
   },
   pdfErrorBox: {
     flex: 1,
-    minHeight: 450,
+    minHeight: 0,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 12,
     backgroundColor: '#FEF2F2',
-    padding: 24,
+    padding: 20,
   },
   pdfErrorText: {
     fontFamily: TYPOGRAPHY.fonts.primary,
@@ -41,6 +42,8 @@ export const pdfStyles = StyleSheet.create({
   },
   pdfErrorActions: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
     gap: 10,
     marginTop: 8,
   },

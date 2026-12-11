@@ -9,6 +9,7 @@ import {
   FieldVariantOverride,
   LinkedServiceItem,
   RepeaterColumn,
+  RepeaterColumnCondition,
   RepeaterColumnType,
   SectionRepeatConfig,
 } from "../types";
@@ -102,6 +103,15 @@ export function parseFieldVariantOverrides(
     if (typeof entry["placeholder"] === "string") {
       ov.placeholder = entry["placeholder"];
     }
+    const rawOvDefault =
+      typeof entry["defaultValue"] === "string"
+        ? entry["defaultValue"]
+        : typeof entry["standardValue"] === "string"
+        ? entry["standardValue"]
+        : undefined;
+    if (rawOvDefault !== undefined && rawOvDefault.length > 0) {
+      ov.defaultValue = rawOvDefault;
+    }
     if (typeof entry["helpText"] === "string") {
       ov.helpText = entry["helpText"];
     }
@@ -131,6 +141,7 @@ export function parseFieldVariantOverrides(
       ov.type !== undefined ||
       ov.required !== undefined ||
       ov.placeholder !== undefined ||
+      ov.defaultValue !== undefined ||
       ov.helpText !== undefined ||
       ov.options !== undefined ||
       ov.accessPolicy !== undefined ||
@@ -209,6 +220,15 @@ export function parseFieldOptions(rawList: unknown): FieldOption[] | undefined {
   return result.length > 0 ? result : undefined;
 }
 
+function parseRepeaterColumnCondition(raw: unknown): RepeaterColumnCondition | undefined {
+  if (!isRecord(raw)) return undefined;
+  const columnKey = typeof raw["columnKey"] === "string" ? raw["columnKey"].trim() : "";
+  if (columnKey.length === 0) return undefined;
+  const operator = normalizeDependencyOperator(raw["operator"]);
+  const value = typeof raw["value"] === "string" ? raw["value"] : undefined;
+  return { columnKey, operator, value };
+}
+
 export function parseRepeaterColumns(rawColumns: unknown): RepeaterColumn[] | undefined {
   if (!Array.isArray(rawColumns) || rawColumns.length === 0) return undefined;
   const result: RepeaterColumn[] = [];
@@ -219,12 +239,37 @@ export function parseRepeaterColumns(rawColumns: unknown): RepeaterColumn[] | un
       const label = typeof col["label"] === "string" ? col["label"] : key;
       const type = parseRepeaterColumnType(col["type"]);
       const placeholder = typeof col["placeholder"] === "string" ? col["placeholder"] : undefined;
+      const rawDefaultVal =
+        typeof col["defaultValue"] === "string"
+          ? col["defaultValue"]
+          : typeof col["standardValue"] === "string"
+          ? col["standardValue"]
+          : undefined;
+      const defaultValue = rawDefaultVal !== undefined && rawDefaultVal.length > 0 ? rawDefaultVal : undefined;
       const required = typeof col["required"] === "boolean" ? col["required"] : false;
       const options = parseFieldOptions(col["options"]);
       const accessPolicy = parseFieldAccessPolicy(col["accessPolicy"]);
       const sourceFieldId = typeof col["sourceFieldId"] === "string" ? col["sourceFieldId"] : undefined;
+      const condition = parseRepeaterColumnCondition(col["condition"]);
+      const branchSectionTitle =
+        typeof col["branchSectionTitle"] === "string" && col["branchSectionTitle"].trim().length > 0
+          ? col["branchSectionTitle"].trim()
+          : undefined;
       const id = typeof col["id"] === "string" && col["id"].length > 0 ? col["id"] : `col-${i + 1}`;
-      result.push({ id, key, label, type, placeholder, required, options, accessPolicy, sourceFieldId });
+      result.push({
+        id,
+        key,
+        label,
+        type,
+        placeholder,
+        defaultValue,
+        required,
+        options,
+        accessPolicy,
+        sourceFieldId,
+        condition,
+        branchSectionTitle,
+      });
     }
   }
   return result.length > 0 ? result : undefined;

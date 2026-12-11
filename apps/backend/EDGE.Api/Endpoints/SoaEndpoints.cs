@@ -227,6 +227,18 @@ public static class SoaEndpoints
             soa = await repository.GetSoaByIdAsync(op.StatementOfAccountId, cancellationToken);
         }
 
+        var accessBlock = await BillingAccessGuard.CheckPrintAccessAsync(
+            httpContext,
+            app,
+            soa,
+            op,
+            isOrderOfPayment: false,
+            cancellationToken);
+        if (accessBlock != null)
+        {
+            return accessBlock;
+        }
+
         // If still no SOA but OP exists or Application exists, use OP / Application as reference
         if (soa == null && op == null && (app.ApplicationApplicants == null || !app.ApplicationApplicants.Any()) && app.User == null && string.IsNullOrWhiteSpace(app.ReferenceNumber))
         {
@@ -306,7 +318,7 @@ public static class SoaEndpoints
             // Fallback to default regional signatories when lookup fails
         }
 
-        var printModel = StatementOfAccountPrintMapper.MapToPrintModel(
+        var printModels = StatementOfAccountPrintMapper.MapToPrintModels(
             soa: soa,
             app: app,
             op: op,
@@ -315,9 +327,15 @@ public static class SoaEndpoints
             overrideOrNumber: orNumber,
             receipts: matchingReceipts,
             tenantSoaNote: tenantSoaNote);
-        await PopulateSignatorySignaturesAsync(printModel, httpContext, cancellationToken);
-        var pdfBytes = printingService.PrintStatementOfAccount(printModel);
-        var fileName = SanitizePdfFileName($"SOA_{printModel.AccountNo ?? id.ToString()}.pdf");
+        var primaryPrintModel = printModels[0];
+        await PopulateSignatorySignaturesAsync(primaryPrintModel, httpContext, cancellationToken);
+        for (int i = 1; i < printModels.Count; i++)
+        {
+            printModels[i].PreparedBySignatureBytes = primaryPrintModel.PreparedBySignatureBytes;
+            printModels[i].ApprovedBySignatureBytes = primaryPrintModel.ApprovedBySignatureBytes;
+        }
+        var pdfBytes = printingService.PrintStatementsOfAccount(printModels);
+        var fileName = SanitizePdfFileName($"SOA_{primaryPrintModel.AccountNo ?? id.ToString()}.pdf");
 
         if (download == true)
         {
@@ -355,6 +373,18 @@ public static class SoaEndpoints
         var op = paidOp
             ?? app?.OrdersOfPayment.FirstOrDefault(o => o.StatementOfAccountId == soa.Id)
             ?? app?.OrdersOfPayment.OrderByDescending(o => o.CreatedAt).FirstOrDefault();
+
+        var accessBlock = await BillingAccessGuard.CheckPrintAccessAsync(
+            httpContext,
+            app,
+            soa,
+            op,
+            isOrderOfPayment: false,
+            cancellationToken);
+        if (accessBlock != null)
+        {
+            return accessBlock;
+        }
 
         List<OfficialReceipt> matchingReceipts = new();
         OfficialReceipt? receipt = null;
@@ -409,7 +439,7 @@ public static class SoaEndpoints
         }
 
         var regionalSignatories = await repository.GetRegionalSignatoriesAsync(app?.TenantId, app?.RegionId, cancellationToken);
-        var printModel = StatementOfAccountPrintMapper.MapToPrintModel(
+        var printModels = StatementOfAccountPrintMapper.MapToPrintModels(
             soa: soa,
             app: app,
             op: op,
@@ -418,9 +448,15 @@ public static class SoaEndpoints
             overrideOrNumber: orNumber,
             receipts: matchingReceipts,
             tenantSoaNote: tenantSoaNote);
-        await PopulateSignatorySignaturesAsync(printModel, httpContext, cancellationToken);
-        var pdfBytes = printingService.PrintStatementOfAccount(printModel);
-        var fileName = SanitizePdfFileName($"SOA_{printModel.AccountNo ?? soaId.ToString()}.pdf");
+        var primaryPrintModel = printModels[0];
+        await PopulateSignatorySignaturesAsync(primaryPrintModel, httpContext, cancellationToken);
+        for (int i = 1; i < printModels.Count; i++)
+        {
+            printModels[i].PreparedBySignatureBytes = primaryPrintModel.PreparedBySignatureBytes;
+            printModels[i].ApprovedBySignatureBytes = primaryPrintModel.ApprovedBySignatureBytes;
+        }
+        var pdfBytes = printingService.PrintStatementsOfAccount(printModels);
+        var fileName = SanitizePdfFileName($"SOA_{primaryPrintModel.AccountNo ?? soaId.ToString()}.pdf");
 
         if (download == true)
         {
@@ -501,15 +537,8 @@ public static class SoaEndpoints
         return null;
     }
 
-    private static string SanitizePdfFileName(string rawName)
-    {
-        if (string.IsNullOrWhiteSpace(rawName)) return "SOA.pdf";
-        var safeChars = rawName
-            .Select(ch => char.IsLetterOrDigit(ch) || ch == '-' || ch == '_' || ch == '.' ? ch : '_')
-            .ToArray();
-        var cleaned = new string(safeChars).Trim('_');
-        return string.IsNullOrWhiteSpace(cleaned) ? "SOA.pdf" : cleaned;
-    }
+    private static string SanitizePdfFileName(string rawName) =>
+        EDGE.Application.Common.Helpers.HttpFileNameHelper.SanitizeAsciiPdfFileName(rawName, "SOA.pdf");
 }
 
 public record UpdateSoaNumberRequest(string SoaNumber, string? Remarks = null);

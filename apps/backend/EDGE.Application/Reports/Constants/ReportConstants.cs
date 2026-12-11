@@ -101,6 +101,15 @@ public static class ReportConstants
         BadgeColor: "#DC2626"
     );
 
+    public static readonly StatutoryTemplate ArtaCsmExt = new(
+        Code: "ARTA-CSM-EXT",
+        Title: "Client Satisfaction Measurement (CSM) Report — External Services",
+        Agency: "Anti-Red Tape Authority (ARTA)",
+        Frequency: "Monthly",
+        LegalBasis: "RA 11032 & ARTA MC No. 2022-05 (Harmonized CSM Guidelines)",
+        BadgeColor: "#0D9488"
+    );
+
     public static readonly StatutoryTemplate NovEnforcement = new(
         Code: "NTC-NOV-ENF",
         Title: "Enforcement & Notice of Violation Summary",

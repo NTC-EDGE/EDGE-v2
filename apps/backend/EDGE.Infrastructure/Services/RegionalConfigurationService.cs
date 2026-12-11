@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -86,11 +88,48 @@ public class RegionalConfigurationService : IRegionalConfigurationService
         var enableInternalEmailConfig = await _systemConfigRepository.GetByKeyAsync($"TenantConfig:{resolvedTenantId}:EnableInternalEmailNotifications", cancellationToken)
             ?? await _systemConfigRepository.GetByKeyAsync($"RegionalConfig:{cleanCode}:EnableInternalEmailNotifications", cancellationToken);
 
+        var allowCrossFieldOfficeCashierConfig = await _systemConfigRepository.GetByKeyAsync($"TenantConfig:{resolvedTenantId}:AllowCrossFieldOfficeCashier", cancellationToken)
+            ?? await _systemConfigRepository.GetByKeyAsync($"RegionalConfig:{cleanCode}:AllowCrossFieldOfficeCashier", cancellationToken);
+
+        var allowCrossFieldOfficeAccountantConfig = await _systemConfigRepository.GetByKeyAsync($"TenantConfig:{resolvedTenantId}:AllowCrossFieldOfficeAccountant", cancellationToken)
+            ?? await _systemConfigRepository.GetByKeyAsync($"RegionalConfig:{cleanCode}:AllowCrossFieldOfficeAccountant", cancellationToken);
+
+        var requireFeedbackBeforeReleaseConfig = await _systemConfigRepository.GetByKeyAsync($"TenantConfig:{resolvedTenantId}:RequireFeedbackBeforeRelease", cancellationToken)
+            ?? await _systemConfigRepository.GetByKeyAsync($"RegionalConfig:{cleanCode}:RequireFeedbackBeforeRelease", cancellationToken);
+
+        var allowSystemAdminDataVisibilityConfig = await _systemConfigRepository.GetByKeyAsync($"TenantConfig:{resolvedTenantId}:AllowSystemAdminDataVisibility", cancellationToken)
+            ?? await _systemConfigRepository.GetByKeyAsync($"RegionalConfig:{cleanCode}:AllowSystemAdminDataVisibility", cancellationToken);
+
+        var allowCombinationApplicationsConfig = await _systemConfigRepository.GetByKeyAsync($"TenantConfig:{resolvedTenantId}:AllowCombinationApplications", cancellationToken)
+            ?? await _systemConfigRepository.GetByKeyAsync($"RegionalConfig:{cleanCode}:AllowCombinationApplications", cancellationToken);
+
+        var chargeDuplicateFeeOnCombinedRenewalConfig = await _systemConfigRepository.GetByKeyAsync($"TenantConfig:{resolvedTenantId}:ChargeDuplicateFeeOnCombinedRenewal", cancellationToken)
+            ?? await _systemConfigRepository.GetByKeyAsync($"RegionalConfig:{cleanCode}:ChargeDuplicateFeeOnCombinedRenewal", cancellationToken);
+
+        var endorsementOnlyRolesConfig = await _systemConfigRepository.GetByKeyAsync($"TenantConfig:{resolvedTenantId}:EndorsementOnlyEvaluationRoles", cancellationToken)
+            ?? await _systemConfigRepository.GetByKeyAsync($"RegionalConfig:{cleanCode}:EndorsementOnlyEvaluationRoles", cancellationToken);
+
         var allowManualSoa = bool.TryParse(allowManualSoaConfig?.Value, out var parsedManualSoa) && parsedManualSoa;
         var allowManualOp = bool.TryParse(allowManualOpConfig?.Value, out var parsedManualOp) && parsedManualOp;
         var enableInternalEmail = enableInternalEmailConfig == null
             || !bool.TryParse(enableInternalEmailConfig.Value, out var parsedInternalEmail)
             || parsedInternalEmail;
+        var allowCrossFieldOfficeCashier = bool.TryParse(allowCrossFieldOfficeCashierConfig?.Value, out var parsedCrossCashier) && parsedCrossCashier;
+        var allowCrossFieldOfficeAccountant = bool.TryParse(allowCrossFieldOfficeAccountantConfig?.Value, out var parsedCrossAccountant) && parsedCrossAccountant;
+        var requireFeedbackBeforeRelease = requireFeedbackBeforeReleaseConfig == null
+            || !bool.TryParse(requireFeedbackBeforeReleaseConfig.Value, out var parsedRequireFeedback)
+            || parsedRequireFeedback;
+        var allowSystemAdminDataVisibility = allowSystemAdminDataVisibilityConfig == null
+            || !bool.TryParse(allowSystemAdminDataVisibilityConfig.Value, out var parsedAllowSystemAdminVisibility)
+            || parsedAllowSystemAdminVisibility;
+        var allowCombinationApplications =
+            allowCombinationApplicationsConfig != null
+            && bool.TryParse(allowCombinationApplicationsConfig.Value, out var parsedAllowCombination)
+            && parsedAllowCombination;
+        var chargeDuplicateFeeOnCombinedRenewal = chargeDuplicateFeeOnCombinedRenewalConfig == null
+            || !bool.TryParse(chargeDuplicateFeeOnCombinedRenewalConfig.Value, out var parsedChargeDuplicateFee)
+            || parsedChargeDuplicateFee;
+        var endorsementOnlyEvaluationRoles = ParseEndorsementOnlyEvaluationRoles(endorsementOnlyRolesConfig?.Value);
 
         async Task<string> ReadSignatoryAsync(string fieldKey, string defaultValue)
         {
@@ -165,6 +204,13 @@ public class RegionalConfigurationService : IRegionalConfigurationService
             AllowManualSoaNumber = allowManualSoa,
             AllowManualOpNumber = allowManualOp,
             EnableInternalEmailNotifications = enableInternalEmail,
+            AllowCrossFieldOfficeCashier = allowCrossFieldOfficeCashier,
+            AllowCrossFieldOfficeAccountant = allowCrossFieldOfficeAccountant,
+            RequireFeedbackBeforeRelease = requireFeedbackBeforeRelease,
+            AllowSystemAdminDataVisibility = allowSystemAdminDataVisibility,
+            AllowCombinationApplications = allowCombinationApplications,
+            ChargeDuplicateFeeOnCombinedRenewal = chargeDuplicateFeeOnCombinedRenewal,
+            EndorsementOnlyEvaluationRoles = endorsementOnlyEvaluationRoles,
             ReportSignatories = signatories
         };
     }
@@ -184,14 +230,27 @@ public class RegionalConfigurationService : IRegionalConfigurationService
         await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:AllowManualSoaNumber", dto.AllowManualSoaNumber.ToString().ToLowerInvariant(), $"Whether manual SOA number entry and editing is allowed for tenant {tenantId}", cancellationToken, "Boolean");
         await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:AllowManualOpNumber", dto.AllowManualOpNumber.ToString().ToLowerInvariant(), $"Whether manual OP number entry and editing is allowed for tenant {tenantId}", cancellationToken, "Boolean");
         await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:EnableInternalEmailNotifications", dto.EnableInternalEmailNotifications.ToString().ToLowerInvariant(), $"Whether automated email alerts are enabled for internal officers of tenant {tenantId}", cancellationToken, "Boolean");
+        await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:AllowCrossFieldOfficeCashier", dto.AllowCrossFieldOfficeCashier.ToString().ToLowerInvariant(), $"Whether Cashiers in any field office can access and process pending payments across all field offices in tenant {tenantId}", cancellationToken, "Boolean");
+        await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:AllowCrossFieldOfficeAccountant", dto.AllowCrossFieldOfficeAccountant.ToString().ToLowerInvariant(), $"Whether Accountants in any field office can access and process applications/billing across all field offices in tenant {tenantId}", cancellationToken, "Boolean");
+        await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:RequireFeedbackBeforeRelease", dto.RequireFeedbackBeforeRelease.ToString().ToLowerInvariant(), $"Whether applicants must accomplish the NTC Client Satisfaction Measurement (CSM) feedback form before releasing accountable forms in tenant {tenantId}", cancellationToken, "Boolean");
+        await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:AllowSystemAdminDataVisibility", dto.AllowSystemAdminDataVisibility.ToString().ToLowerInvariant(), $"Whether central System Admins (non-members) are allowed to view operational and transaction data for tenant {tenantId}", cancellationToken, "Boolean");
+        await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:AllowCombinationApplications", dto.AllowCombinationApplications.ToString().ToLowerInvariant(), $"Whether applicants in tenant {tenantId} may combine multiple transaction actions (e.g., Renewal + Modification + Duplicate) in a single application form; when false, each action must be filed separately", cancellationToken, "Boolean");
+        await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:ChargeDuplicateFeeOnCombinedRenewal", dto.ChargeDuplicateFeeOnCombinedRenewal.ToString().ToLowerInvariant(), $"Whether statutory Duplicate Copy Fee (P120) is charged alongside Renewal fees on combined Renewal + Duplicate applications for tenant {tenantId}", cancellationToken, "Boolean");
+        var normalizedEndorsementOnlyRoles = NormalizeEndorsementOnlyEvaluationRoles(dto.EndorsementOnlyEvaluationRoles);
+        await SetOrUpdateConfigAsync(
+            $"TenantConfig:{tenantId}:EndorsementOnlyEvaluationRoles",
+            JsonSerializer.Serialize(normalizedEndorsementOnlyRoles),
+            $"Tenant roles that cannot self-take unclaimed applications for evaluation and may only evaluate when endorsed in tenant {tenantId}",
+            cancellationToken,
+            "Json");
 
-        if (!string.IsNullOrWhiteSpace(dto.SupportEmail))
+        if (dto.SupportEmail != null)
         {
-            await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:SupportEmail", dto.SupportEmail, $"Support email contact for tenant {tenantId}", cancellationToken);
+            await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:SupportEmail", dto.SupportEmail.Trim(), $"Support email contact for tenant {tenantId}", cancellationToken);
         }
-        if (!string.IsNullOrWhiteSpace(dto.SupportPhone))
+        if (dto.SupportPhone != null)
         {
-            await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:SupportPhone", dto.SupportPhone, $"Support telephone contact for tenant {tenantId}", cancellationToken);
+            await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:SupportPhone", dto.SupportPhone.Trim(), $"Support telephone contact for tenant {tenantId}", cancellationToken);
         }
 
         if (dto.ReportSignatories != null)
@@ -262,6 +321,261 @@ public class RegionalConfigurationService : IRegionalConfigurationService
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
         return await GetConfigurationAsync(resolvedTenantId, cancellationToken);
+    }
+
+    public async Task<ServicePrerequisiteVisibilityDto> GetServiceVisibilityAsync(
+        Guid tenantId,
+        CancellationToken cancellationToken = default)
+    {
+        if (tenantId == Guid.Empty)
+        {
+            var defaultTenant = await _context.Tenants
+                .AsNoTracking()
+                .Where(t => !t.IsDeleted && t.IsActive)
+                .OrderBy(t => t.Code)
+                .FirstOrDefaultAsync(cancellationToken);
+            if (defaultTenant == null)
+            {
+                return new ServicePrerequisiteVisibilityDto();
+            }
+            tenantId = defaultTenant.Id;
+        }
+
+        var cfg = await _systemConfigRepository.GetByKeyAsync(
+            BuildVisibilityConfigKey(tenantId),
+            cancellationToken);
+
+        return ParseVisibilityJson(cfg?.Value);
+    }
+
+    public async Task<ServicePrerequisiteVisibilityDto> UpdateServiceVisibilityAsync(
+        Guid tenantId,
+        ServicePrerequisiteVisibilityDto visibility,
+        CancellationToken cancellationToken = default)
+    {
+        var normalized = NormalizeVisibility(visibility);
+        var serialized = JsonSerializer.Serialize(normalized);
+
+        await SetOrUpdateConfigAsync(
+            BuildVisibilityConfigKey(tenantId),
+            serialized,
+            $"Client-side visibility overrides for services, variants, requirements, and notes in tenant {tenantId}",
+            cancellationToken,
+            "Json");
+
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
+        return normalized;
+    }
+
+    public async Task<ClientServiceVisibilitySummaryDto> GetClientServiceVisibilitySummaryAsync(
+        CancellationToken cancellationToken = default)
+    {
+        var activeTenantIds = await _context.Tenants
+            .AsNoTracking()
+            .Where(t => !t.IsDeleted && t.IsActive)
+            .Select(t => t.Id)
+            .ToListAsync(cancellationToken);
+
+        var summary = new ClientServiceVisibilitySummaryDto();
+        if (activeTenantIds.Count == 0)
+        {
+            return summary;
+        }
+
+        foreach (var activeTenantId in activeTenantIds)
+        {
+            var cfg = await _systemConfigRepository.GetByKeyAsync(
+                BuildVisibilityConfigKey(activeTenantId),
+                cancellationToken);
+            summary.TenantVisibilityMap[activeTenantId] = ParseVisibilityJson(cfg?.Value);
+
+            var comboCfg = await _systemConfigRepository.GetByKeyAsync(
+                $"TenantConfig:{activeTenantId}:AllowCombinationApplications",
+                cancellationToken);
+            summary.TenantCombinationApplicationsMap[activeTenantId] =
+                comboCfg != null
+                && bool.TryParse(comboCfg.Value, out var allowCombo)
+                && allowCombo;
+        }
+
+        // A service is globally hidden from the main client catalog when EVERY active regional office hides it
+        HashSet<Guid>? intersection = null;
+        foreach (var activeTenantId in activeTenantIds)
+        {
+            var hiddenForTenant = summary.TenantVisibilityMap.TryGetValue(activeTenantId, out var vis)
+                ? vis.HiddenServiceIds.ToHashSet()
+                : new HashSet<Guid>();
+
+            if (intersection == null)
+            {
+                intersection = hiddenForTenant;
+            }
+            else
+            {
+                intersection.IntersectWith(hiddenForTenant);
+            }
+
+            if (intersection.Count == 0)
+            {
+                break;
+            }
+        }
+
+        if (intersection != null && intersection.Count > 0)
+        {
+            summary.GloballyHiddenServiceIds = intersection.OrderBy(id => id).ToList();
+        }
+
+        return summary;
+    }
+
+    public async Task<bool> IsSystemAdminDataVisibleAsync(
+        Guid tenantId,
+        CancellationToken cancellationToken = default)
+    {
+        if (tenantId == Guid.Empty)
+        {
+            return true;
+        }
+
+        var cfg = await _systemConfigRepository.GetByKeyAsync(
+            BuildSystemAdminDataVisibilityConfigKey(tenantId),
+            cancellationToken);
+
+        return cfg == null
+            || !bool.TryParse(cfg.Value, out var allowed)
+            || allowed;
+    }
+
+    public async Task<HashSet<Guid>> GetSystemAdminHiddenTenantIdsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        const string prefix = "TenantConfig:";
+        const string suffix = ":AllowSystemAdminDataVisibility";
+
+        var entries = await _context.SystemConfigs
+            .AsNoTracking()
+            .Where(c => !c.IsDeleted
+                && c.Key.StartsWith(prefix)
+                && c.Key.EndsWith(suffix))
+            .Select(c => new { c.Key, c.Value })
+            .ToListAsync(cancellationToken);
+
+        var hiddenTenantIds = new HashSet<Guid>();
+        foreach (var entry in entries)
+        {
+            if (bool.TryParse(entry.Value, out var allowed) && !allowed)
+            {
+                var guidSpan = entry.Key.AsSpan(prefix.Length, entry.Key.Length - prefix.Length - suffix.Length);
+                if (Guid.TryParse(guidSpan, out var tenantId) && tenantId != Guid.Empty)
+                {
+                    hiddenTenantIds.Add(tenantId);
+                }
+            }
+        }
+
+        return hiddenTenantIds;
+    }
+
+    private static readonly string[] DefaultEndorsementOnlyRoles =
+    {
+        "regional_director",
+        "chief_eod",
+        "legal"
+    };
+
+    private static List<string> ParseEndorsementOnlyEvaluationRoles(string? rawJson)
+    {
+        if (rawJson == null)
+        {
+            return new List<string>(DefaultEndorsementOnlyRoles);
+        }
+
+        if (string.IsNullOrWhiteSpace(rawJson))
+        {
+            return new List<string>();
+        }
+
+        try
+        {
+            var parsed = JsonSerializer.Deserialize<List<string>>(
+                rawJson,
+                new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+            return parsed == null
+                ? new List<string>(DefaultEndorsementOnlyRoles)
+                : NormalizeEndorsementOnlyEvaluationRoles(parsed);
+        }
+        catch
+        {
+            return new List<string>(DefaultEndorsementOnlyRoles);
+        }
+    }
+
+    private static List<string> NormalizeEndorsementOnlyEvaluationRoles(IEnumerable<string>? rawRoles)
+    {
+        if (rawRoles == null)
+        {
+            return new List<string>(DefaultEndorsementOnlyRoles);
+        }
+
+        return rawRoles
+            .Where(r => !string.IsNullOrWhiteSpace(r))
+            .Select(r => r.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    private static string BuildSystemAdminDataVisibilityConfigKey(Guid tenantId) =>
+        $"TenantConfig:{tenantId}:AllowSystemAdminDataVisibility";
+
+    private static string BuildVisibilityConfigKey(Guid tenantId) =>
+        $"TenantConfig:{tenantId}:ServicePrerequisitesVisibility";
+
+    private static ServicePrerequisiteVisibilityDto NormalizeVisibility(ServicePrerequisiteVisibilityDto? raw)
+    {
+        if (raw == null) return new ServicePrerequisiteVisibilityDto();
+        return new ServicePrerequisiteVisibilityDto
+        {
+            HiddenServiceIds = (raw.HiddenServiceIds ?? new List<Guid>())
+                .Where(id => id != Guid.Empty)
+                .Distinct()
+                .OrderBy(id => id)
+                .ToList(),
+            HiddenVariantIds = (raw.HiddenVariantIds ?? new List<Guid>())
+                .Where(id => id != Guid.Empty)
+                .Distinct()
+                .OrderBy(id => id)
+                .ToList(),
+            HiddenRequirementIds = (raw.HiddenRequirementIds ?? new List<Guid>())
+                .Where(id => id != Guid.Empty)
+                .Distinct()
+                .OrderBy(id => id)
+                .ToList(),
+            HiddenNoteIds = (raw.HiddenNoteIds ?? new List<Guid>())
+                .Where(id => id != Guid.Empty)
+                .Distinct()
+                .OrderBy(id => id)
+                .ToList()
+        };
+    }
+
+    private static ServicePrerequisiteVisibilityDto ParseVisibilityJson(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return new ServicePrerequisiteVisibilityDto();
+        }
+        try
+        {
+            var parsed = JsonSerializer.Deserialize<ServicePrerequisiteVisibilityDto>(
+                json,
+                new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+            return NormalizeVisibility(parsed);
+        }
+        catch
+        {
+            return new ServicePrerequisiteVisibilityDto();
+        }
     }
 
     private async Task SetOrUpdateConfigAsync(string key, string value, string description, CancellationToken cancellationToken, string dataType = "String")

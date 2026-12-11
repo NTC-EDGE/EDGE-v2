@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { View, Text, TextInput, Pressable, Platform } from "react-native";
+import { View, Text, TextInput, Pressable, Platform, useWindowDimensions } from "react-native";
 import { useTheme, COLORS, RADIUS, TYPOGRAPHY, Icon as Lucide, DatePickerInput, toast } from "@edge/ui";
 import {
   extractOrNumbers,
@@ -20,7 +20,9 @@ import {
   resolveInitialType,
   resolveIndividualApplicantName,
   resolveIndividualApplicantAddress,
+  computeSoaSheetCount,
 } from "../../../utils/soaModalHelpers";
+import { SoaMultiParticularMatrixCard } from "./SoaMultiParticularMatrixCard";
 import { reviewStyles as styles } from "../reviewStyles";
 
 interface SoaParticularsTableProps {
@@ -31,7 +33,15 @@ interface SoaParticularsTableProps {
   isSoaReturned: boolean;
   onOpenGenerateSoa: () => void;
   onPreviewReport: (reportType: 'soa' | 'op' | 'or') => void;
-  updateApplication: (id: string, patch: Partial<ApplicationData>) => void;
+  updateApplication: (id: string, patch: Partial<ApplicationData>) => void | Promise<void>;
+}
+
+function isApiCallFailed(res: unknown, err: unknown): boolean {
+  if (err !== null && err !== undefined) return true;
+  if (typeof res === 'object' && res !== null && Reflect.has(res, 'succeeded')) {
+    return Reflect.get(res, 'succeeded') === false;
+  }
+  return false;
 }
 
 export function SoaParticularsTable({
@@ -45,6 +55,8 @@ export function SoaParticularsTable({
   updateApplication,
 }: SoaParticularsTableProps) {
   const { colors, isDark } = useTheme();
+  const { width } = useWindowDimensions();
+  const isCompactTable = width < 640;
   const [editingDueDate, setEditingDueDate] = useState(false);
   const [dueDraft, setDueDraft] = useState(app.dueDate);
   const [optimisticDueDate, setOptimisticDueDate] = useState<string | null>(null);
@@ -61,6 +73,7 @@ export function SoaParticularsTable({
   const allowManualSoaNumber = tenantConfig.allowManualSoaNumber === true;
   const [editingSoaNumber, setEditingSoaNumber] = useState(false);
   const [soaNumberDraft, setSoaNumberDraft] = useState("");
+  const [optimisticSoaNumber, setOptimisticSoaNumber] = useState<string | null>(null);
   const [isSavingSoaNumber, setIsSavingSoaNumber] = useState(false);
 
   const isIndividualSoaMode =
@@ -71,6 +84,10 @@ export function SoaParticularsTable({
   const [selectedSoaId, setSelectedSoaId] = useState<string | null>(
     app.soasList && app.soasList.length > 0 ? (app.soasList[0]?.id ?? null) : null
   );
+
+  const activeSoaRecord = isIndividualSoaMode && app.soasList
+    ? (app.soasList.find((s) => s.id === selectedSoaId) ?? app.soasList[0])
+    : undefined;
 
   useEffect(() => {
     if (app.soasList && app.soasList.length > 0) {
@@ -84,11 +101,22 @@ export function SoaParticularsTable({
   }, [app.soasList, selectedSoaId]);
 
   useEffect(() => {
+    setOptimisticSoaNumber(null);
     setOptimisticDueDate(null);
     setOptimisticRemarks(null);
+    setEditingSoaNumber(false);
     setEditingDueDate(false);
     setEditingRemarks(false);
   }, [app.id, selectedSoaId]);
+
+  useEffect(() => {
+    if (optimisticSoaNumber !== null) {
+      const serverSoaNo = (activeSoaRecord?.soaNumber ?? app.soaNumber ?? "").trim();
+      if (serverSoaNo === optimisticSoaNumber) {
+        setOptimisticSoaNumber(null);
+      }
+    }
+  }, [activeSoaRecord?.soaNumber, app.soaNumber, optimisticSoaNumber]);
 
   useEffect(() => {
     if (optimisticDueDate !== null) {
@@ -97,7 +125,7 @@ export function SoaParticularsTable({
         setOptimisticDueDate(null);
       }
     }
-  }, [app.dueDate, app.soaDueDate, optimisticDueDate]);
+  }, [activeSoaRecord?.dueDate, app.dueDate, app.soaDueDate, optimisticDueDate]);
 
   useEffect(() => {
     if (optimisticRemarks !== null) {
@@ -106,13 +134,9 @@ export function SoaParticularsTable({
         setOptimisticRemarks(null);
       }
     }
-  }, [app.soaRemarks, app.soaNoteText, app.remarks, optimisticRemarks]);
+  }, [activeSoaRecord?.remarks, activeSoaRecord?.soaNoteText, app.soaRemarks, app.soaNoteText, app.remarks, optimisticRemarks]);
 
-  const activeSoaRecord = isIndividualSoaMode && app.soasList
-    ? (app.soasList.find((s) => s.id === selectedSoaId) ?? app.soasList[0])
-    : undefined;
-
-  const displayedSoaNumber = activeSoaRecord?.soaNumber ?? app.soaNumber;
+  const displayedSoaNumber = optimisticSoaNumber ?? activeSoaRecord?.soaNumber ?? app.soaNumber;
   const displayedSoaItems = activeSoaRecord?.items && activeSoaRecord.items.length > 0
     ? activeSoaRecord.items
     : app.soaItems;
@@ -167,6 +191,14 @@ export function SoaParticularsTable({
         noOfUnits: item.noOfUnits || 1,
         feeRate: typeof item.fees === "number" ? item.fees : Number(item.fees) || 0,
         amount: item.amount || 0,
+        particularColumnIndex:
+          typeof item.particularColumnIndex === "number" && item.particularColumnIndex > 0
+            ? item.particularColumnIndex
+            : 1,
+        particularGroupHeader: item.particularGroupHeader,
+        percentage: typeof item.percentage === "number" && item.percentage > 0 ? item.percentage : undefined,
+        periodOfCoverageStart: item.periodOfCoverageStart,
+        periodOfCoverageEnd: item.periodOfCoverageEnd,
       }));
 
     if (isIndividualSoaMode && app.soasList && app.soasList.length > 0) {
@@ -188,7 +220,7 @@ export function SoaParticularsTable({
           rec.issuedToAddress && rec.issuedToAddress.trim().length > 0
             ? rec.issuedToAddress.trim()
             : (matchedApp ? resolveIndividualApplicantAddress(matchedApp, resolveInitialAddress(app, "INDIVIDUAL")) : resolveInitialAddress(app, "INDIVIDUAL"));
-        const [, err] = await applicationService.createSoa(app.id, {
+        const [res, err] = await applicationService.createSoa(app.id, {
           applicantId: rec.applicantId,
           noOfUnits: 1,
           issuedToType: "Individual",
@@ -199,7 +231,7 @@ export function SoaParticularsTable({
           remarks: resolvedRemarks.trim() || undefined,
           soaNoteId: resolvedNoteId || undefined,
         });
-        if (err !== null) {
+        if (isApiCallFailed(res, err)) {
           return false;
         }
       }
@@ -230,7 +262,7 @@ export function SoaParticularsTable({
           )
         : 1;
 
-    const [, err] = await applicationService.createSoa(app.id, {
+    const [res, err] = await applicationService.createSoa(app.id, {
       applicantId: undefined,
       noOfUnits: app.applicationType === "BULK" ? eligibleCount : 1,
       issuedToType,
@@ -245,10 +277,21 @@ export function SoaParticularsTable({
       soaNoteId: resolvedNoteId || undefined,
     });
 
-    return err === null;
+    return !isApiCallFailed(res, err);
   };
 
   const amountWords = amountToWords(displayedSoaTotal);
+  const distinctParticularCols = Array.from(
+    new Set(
+      displayedSoaItems.map((it) =>
+        typeof it.particularColumnIndex === "number" && it.particularColumnIndex > 0
+          ? it.particularColumnIndex
+          : 1
+      )
+    )
+  ).sort((a, b) => a - b);
+  const isMultiParticularSoa = distinctParticularCols.length > 1;
+  const multiParticularSheetCount = computeSoaSheetCount(distinctParticularCols.length);
 
   return (
     <View
@@ -261,7 +304,7 @@ export function SoaParticularsTable({
       ]}
     >
       <View style={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, marginBottom: 12 }}>
-        <View style={{ flex: 1, minWidth: 220 }}>
+        <View style={{ flex: 1, minWidth: isCompactTable ? 0 : 220 }}>
           <Text style={[styles.billingLabel, { color: isDark ? colors.brand[500] : colors.brand[700] }]}>OFFICIAL BILLING RECORD</Text>
           <Text style={[styles.billingTitle, { color: isDark ? colors.neutral[100] : colors.neutral[900] }]}>Statement of Account</Text>
           {displayedSoaNumber !== null && displayedSoaNumber !== undefined && displayedSoaNumber.trim().length > 0 ? (
@@ -291,16 +334,19 @@ export function SoaParticularsTable({
                         return;
                       }
                       setIsSavingSoaNumber(true);
+                      setOptimisticSoaNumber(cleanNumber);
                       const [res, err] = await applicationService.updateSoaNumber(targetSoaId, cleanNumber);
-                      setIsSavingSoaNumber(false);
                       if (err !== null || !res?.succeeded) {
+                        setOptimisticSoaNumber(null);
+                        setIsSavingSoaNumber(false);
                         toast.error(err || res?.message || "Failed to update SOA number.");
                         return;
                       }
                       setEditingSoaNumber(false);
-                      updateApplication(app.id, { soaNumber: cleanNumber });
-                      toast.success("SOA number updated.");
-                      void mutateApplications(app.id);
+                      await mutateApplications(app.id);
+                      await updateApplication(app.id, {});
+                      setIsSavingSoaNumber(false);
+                      toast.success("SOA number updated successfully.");
                     }}
                   >
                     <Text style={[styles.inlineEditSave, { color: isDark ? colors.brand[400] : colors.brand[700] }]}>
@@ -342,6 +388,44 @@ export function SoaParticularsTable({
                   )}
                 </>
               )}
+              {(Boolean(app.includeModification) ||
+                Boolean(app.includeDuplicate) ||
+                Boolean(app.secondaryServiceVariantId) ||
+                Boolean(app.combinationLabel && app.combinationLabel.includes('+'))) ? (
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 4,
+                    paddingHorizontal: 8,
+                    paddingVertical: 2,
+                    borderRadius: 12,
+                    backgroundColor: isDark ? 'rgba(16, 185, 129, 0.2)' : '#ECFDF5',
+                    borderWidth: 1,
+                    borderColor: isDark ? '#059669' : '#A7F3D0',
+                  }}
+                >
+                  <Lucide name="layers" size={10} color={isDark ? '#34D399' : '#047857'} />
+                  <Text style={{ fontSize: 10, fontWeight: '700', color: isDark ? '#34D399' : '#047857' }}>
+                    {(app.combinationLabel || 'COMBINED APPLICATION').toUpperCase()}
+                  </Text>
+                </View>
+              ) : app.serviceVariantName ? (
+                <View
+                  style={{
+                    paddingHorizontal: 8,
+                    paddingVertical: 2,
+                    borderRadius: 12,
+                    backgroundColor: isDark ? colors.neutral[800] : '#F1F5F9',
+                    borderWidth: 1,
+                    borderColor: isDark ? colors.neutral[600] : '#CBD5E1',
+                  }}
+                >
+                  <Text style={{ fontSize: 10, fontWeight: '600', color: isDark ? colors.neutral[300] : colors.neutral[700] }}>
+                    {app.serviceVariantName}
+                  </Text>
+                </View>
+              ) : null}
               {app.applicationType === 'BULK' && (
                 <View
                   style={{
@@ -366,6 +450,22 @@ export function SoaParticularsTable({
                     {isIndividualSoaMode
                       ? `Individual SOA (${app.soasList?.length ?? 1} of ${app.applicantsList?.length ?? 1} Applicant(s))`
                       : 'Bulk Consolidated SOA'}
+                  </Text>
+                </View>
+              )}
+              {isMultiParticularSoa && (
+                <View
+                  style={{
+                    paddingHorizontal: 8,
+                    paddingVertical: 2,
+                    borderRadius: 12,
+                    backgroundColor: isDark ? '#1e3a8a' : '#eff6ff',
+                    borderWidth: 1,
+                    borderColor: isDark ? '#3b82f6' : '#bfdbfe',
+                  }}
+                >
+                  <Text style={{ fontSize: 10, fontWeight: '700', color: isDark ? '#93c5fd' : '#1d4ed8' }}>
+                    {distinctParticularCols.length} Particulars · {multiParticularSheetCount} SOA Sheet{multiParticularSheetCount > 1 ? 's' : ''}
                   </Text>
                 </View>
               )}
@@ -583,52 +683,124 @@ export function SoaParticularsTable({
         </View>
       )}
 
-      <View style={[styles.feeTable, { borderColor: isDark ? colors.neutral[700] : colors.neutral[200] }]}>
-        <View style={[styles.feeTableHeader, { backgroundColor: isDark ? colors.neutral[900] : colors.neutral[50] }]}>
-          {["Particular", "No. of Years", "%", "No. of Units", "Fees", "Amount"].map((col) => (
-            <Text
-              key={col}
+      {isMultiParticularSoa ? (
+        <SoaMultiParticularMatrixCard
+          soaNumber={displayedSoaNumber}
+          items={displayedSoaItems.map((item) => ({
+            particular: item.particular,
+            code: item.code,
+            validityYears: item.validityYears,
+            percentage: item.percentage,
+            noOfUnits: item.noOfUnits,
+            feeRate: typeof item.fees === 'number' ? item.fees : Number(item.fees) || 0,
+            amount: item.amount,
+            particularColumnIndex: item.particularColumnIndex,
+            particularGroupHeader: item.particularGroupHeader,
+          }))}
+        />
+      ) : isCompactTable ? (
+        <View style={styles.feeMobileList}>
+          {displayedSoaItems.map((item: SoaItem, idx: number) => (
+            <View
+              key={idx}
               style={[
-                styles.feeTableHeaderCell,
-                { color: isDark ? colors.neutral[300] : colors.neutral[600] },
-                col === "Particular" ? { flex: 2 } : { flex: 1, textAlign: "right" },
+                styles.feeMobileCard,
+                {
+                  borderColor: isDark ? colors.neutral[700] : colors.neutral[200],
+                  backgroundColor: isDark ? colors.neutral[900] : colors.neutral[50],
+                },
               ]}
             >
-              {col}
-            </Text>
+              <View style={styles.feeMobileHeader}>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={[styles.feeParticularName, { color: isDark ? colors.neutral[100] : colors.neutral[900] }]}>
+                    {item.particular}
+                  </Text>
+                  <Text style={[styles.feeParticularSub, { color: isDark ? colors.neutral[500] : colors.neutral[400] }]}>
+                    {item.validityYears > 0 ? `Validity • ${item.validityYears} Year(s) • ` : ''}Code: {item.code}
+                  </Text>
+                </View>
+                <Text style={[styles.feeMobileAmount, { color: isDark ? colors.brand[300] : colors.brand[700] }]}>
+                  {formatAmount(item.amount)}
+                </Text>
+              </View>
+              <View style={[styles.feeMobileMetaGrid, { borderTopColor: isDark ? colors.neutral[700] : colors.neutral[200] }]}>
+                <View style={styles.feeMobileMetaCell}>
+                  <Text style={[styles.feeMobileMetaLabel, { color: isDark ? colors.neutral[400] : colors.neutral[500] }]}>YEARS</Text>
+                  <Text style={[styles.feeMobileMetaValue, { color: isDark ? colors.neutral[200] : colors.neutral[800] }]}>
+                    {item.validityYears > 0 ? item.validityYears : '—'}
+                  </Text>
+                </View>
+                <View style={styles.feeMobileMetaCell}>
+                  <Text style={[styles.feeMobileMetaLabel, { color: isDark ? colors.neutral[400] : colors.neutral[500] }]}>%</Text>
+                  <Text style={[styles.feeMobileMetaValue, { color: isDark ? colors.neutral[200] : colors.neutral[800] }]}>
+                    {item.percentage}
+                  </Text>
+                </View>
+                <View style={styles.feeMobileMetaCell}>
+                  <Text style={[styles.feeMobileMetaLabel, { color: isDark ? colors.neutral[400] : colors.neutral[500] }]}>UNITS</Text>
+                  <Text style={[styles.feeMobileMetaValue, { color: isDark ? colors.neutral[200] : colors.neutral[800] }]}>
+                    {item.noOfUnits}
+                  </Text>
+                </View>
+                <View style={styles.feeMobileMetaCell}>
+                  <Text style={[styles.feeMobileMetaLabel, { color: isDark ? colors.neutral[400] : colors.neutral[500] }]}>FEES</Text>
+                  <Text style={[styles.feeMobileMetaValue, { color: isDark ? colors.neutral[200] : colors.neutral[800] }]}>
+                    {typeof item.fees === 'number' ? formatAmount(item.fees) : (item.fees || '₱0.00')}
+                  </Text>
+                </View>
+              </View>
+            </View>
           ))}
         </View>
-        <View style={[styles.feeTableDivider, { backgroundColor: isDark ? colors.neutral[700] : colors.neutral[200] }]} />
-
-        {displayedSoaItems.map((item: SoaItem, idx: number) => (
-          <View key={idx} style={[styles.feeTableRow, { borderTopColor: isDark ? colors.neutral[800] : colors.neutral[100] }]}>
-            <View style={{ flex: 2 }}>
-              <Text style={[styles.feeParticularName, { color: isDark ? colors.neutral[100] : colors.neutral[900] }]}>{item.particular}</Text>
-              {item.validityYears > 0 && (
-                <Text style={[styles.feeParticularSub, { color: isDark ? colors.neutral[500] : colors.neutral[400] }]}>
-                  Validity • {item.validityYears} Year(s)
-                </Text>
-              )}
-              <Text style={[styles.feeParticularSub, { color: isDark ? colors.neutral[500] : colors.neutral[400] }]}>Code: {item.code}</Text>
-            </View>
-            <Text style={[styles.feeTableCell, { flex: 1, color: isDark ? colors.neutral[200] : colors.neutral[700] }]}>
-              {item.validityYears > 0 ? item.validityYears : '—'}
-            </Text>
-            <Text style={[styles.feeTableCell, { flex: 1, color: isDark ? colors.neutral[200] : colors.neutral[700] }]}>
-              {item.percentage}
-            </Text>
-            <Text style={[styles.feeTableCell, { flex: 1, color: isDark ? colors.neutral[200] : colors.neutral[700] }]}>
-              {item.noOfUnits}
-            </Text>
-            <Text style={[styles.feeTableCell, { flex: 1, color: isDark ? colors.neutral[200] : colors.neutral[700] }]}>
-              {typeof item.fees === 'number' ? formatAmount(item.fees) : (item.fees || '₱0.00')}
-            </Text>
-            <Text style={[styles.feeTableCell, { flex: 1, color: isDark ? colors.neutral[200] : colors.neutral[700] }]}>
-              {formatAmount(item.amount)}
-            </Text>
+      ) : (
+        <View style={[styles.feeTable, { borderColor: isDark ? colors.neutral[700] : colors.neutral[200] }]}>
+          <View style={[styles.feeTableHeader, { backgroundColor: isDark ? colors.neutral[900] : colors.neutral[50] }]}>
+            {["Particular", "No. of Years", "%", "No. of Units", "Fees", "Amount"].map((col) => (
+              <Text
+                key={col}
+                style={[
+                  styles.feeTableHeaderCell,
+                  { color: isDark ? colors.neutral[300] : colors.neutral[600] },
+                  col === "Particular" ? { flex: 2 } : { flex: 1, textAlign: "right" },
+                ]}
+              >
+                {col}
+              </Text>
+            ))}
           </View>
-        ))}
-      </View>
+          <View style={[styles.feeTableDivider, { backgroundColor: isDark ? colors.neutral[700] : colors.neutral[200] }]} />
+
+          {displayedSoaItems.map((item: SoaItem, idx: number) => (
+            <View key={idx} style={[styles.feeTableRow, { borderTopColor: isDark ? colors.neutral[800] : colors.neutral[100] }]}>
+              <View style={{ flex: 2 }}>
+                <Text style={[styles.feeParticularName, { color: isDark ? colors.neutral[100] : colors.neutral[900] }]}>{item.particular}</Text>
+                {item.validityYears > 0 && (
+                  <Text style={[styles.feeParticularSub, { color: isDark ? colors.neutral[500] : colors.neutral[400] }]}>
+                    Validity • {item.validityYears} Year(s)
+                  </Text>
+                )}
+                <Text style={[styles.feeParticularSub, { color: isDark ? colors.neutral[500] : colors.neutral[400] }]}>Code: {item.code}</Text>
+              </View>
+              <Text style={[styles.feeTableCell, { flex: 1, color: isDark ? colors.neutral[200] : colors.neutral[700] }]}>
+                {item.validityYears > 0 ? item.validityYears : '—'}
+              </Text>
+              <Text style={[styles.feeTableCell, { flex: 1, color: isDark ? colors.neutral[200] : colors.neutral[700] }]}>
+                {item.percentage}
+              </Text>
+              <Text style={[styles.feeTableCell, { flex: 1, color: isDark ? colors.neutral[200] : colors.neutral[700] }]}>
+                {item.noOfUnits}
+              </Text>
+              <Text style={[styles.feeTableCell, { flex: 1, color: isDark ? colors.neutral[200] : colors.neutral[700] }]}>
+                {typeof item.fees === 'number' ? formatAmount(item.fees) : (item.fees || '₱0.00')}
+              </Text>
+              <Text style={[styles.feeTableCell, { flex: 1, color: isDark ? colors.neutral[200] : colors.neutral[700] }]}>
+                {formatAmount(item.amount)}
+              </Text>
+            </View>
+          ))}
+        </View>
+      )}
 
       <View
         style={[
@@ -726,15 +898,16 @@ export function SoaParticularsTable({
                       setOptimisticDueDate(cleanDue);
                       setEditingDueDate(false);
                       const ok = await persistSoaUpdate({ dueDate: cleanDue });
-                      setIsSavingDueDate(false);
                       if (!ok) {
                         setOptimisticDueDate(null);
+                        setIsSavingDueDate(false);
                         toast.error("Failed to update SOA payment due date.");
                         return;
                       }
-                      toast.success("SOA payment due date updated.");
                       await mutateApplications(app.id);
-                      updateApplication(app.id, {});
+                      await updateApplication(app.id, {});
+                      setIsSavingDueDate(false);
+                      toast.success("SOA payment due date updated successfully.");
                     }}
                   >
                     <Text style={styles.inlineSaveBtnText}>
@@ -902,15 +1075,16 @@ export function SoaParticularsTable({
                         remarks: cleanRemarks,
                         soaNoteId: selectedNoteIdDraft,
                       });
-                      setIsSavingRemarks(false);
                       if (!ok) {
                         setOptimisticRemarks(null);
+                        setIsSavingRemarks(false);
                         toast.error("Failed to update SOA remarks.");
                         return;
                       }
-                      toast.success("SOA remarks and instructions updated.");
                       await mutateApplications(app.id);
-                      updateApplication(app.id, {});
+                      await updateApplication(app.id, {});
+                      setIsSavingRemarks(false);
+                      toast.success("SOA remarks updated successfully.");
                     }}
                   >
                     <Text style={styles.inlineSaveBtnText}>

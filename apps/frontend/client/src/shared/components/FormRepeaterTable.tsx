@@ -68,6 +68,7 @@ export function FormRepeaterTable({
   } = useFormRepeater({
     value,
     resolvedColumns,
+    allColumns: allResolvedColumns,
     parentMakeTypeModel,
     minRows,
     maxRows,

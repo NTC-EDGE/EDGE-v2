@@ -9,7 +9,10 @@ import {
   Platform,
 } from "react-native";
 import { Icon, COLORS, TYPOGRAPHY, SPACING } from "@edge/ui";
-import { SystemAnnouncementDto } from "@edge/api";
+import {
+  SystemAnnouncementDto,
+  normalizeAnnouncementType,
+} from "@edge/api";
 
 export interface ClientAnnouncementModalProps {
   visible: boolean;
@@ -21,7 +24,7 @@ export interface ClientAnnouncementModalProps {
 const TYPE_CONFIG: Record<
   string,
   {
-    icon: "info" | "alert-triangle" | "alert-circle" | "tool";
+    icon: "info" | "bell" | "alert-triangle" | "alert-circle" | "tool";
     label: string;
     bg: string;
     border: string;
@@ -31,7 +34,7 @@ const TYPE_CONFIG: Record<
 > = {
   Emergency: {
     icon: "alert-circle",
-    label: "EMERGENCY ADVISORY",
+    label: "EMERGENCY",
     bg: "#FEF2F2",
     border: "#FCA5A5",
     text: "#991B1B",
@@ -39,7 +42,7 @@ const TYPE_CONFIG: Record<
   },
   Critical: {
     icon: "alert-circle",
-    label: "URGENT COMPLIANCE NOTICE",
+    label: "URGENT",
     bg: "#FEF2F2",
     border: "#FCA5A5",
     text: "#991B1B",
@@ -47,7 +50,7 @@ const TYPE_CONFIG: Record<
   },
   Warning: {
     icon: "alert-triangle",
-    label: "REGULATORY ADVISORY",
+    label: "ADVISORY",
     bg: "#FFFBEB",
     border: "#FCD34D",
     text: "#92400E",
@@ -55,15 +58,23 @@ const TYPE_CONFIG: Record<
   },
   Maintenance: {
     icon: "tool",
-    label: "SYSTEM MAINTENANCE",
+    label: "MAINTENANCE",
     bg: "#F5F3FF",
     border: "#C4B5FD",
     text: "#5B21B6",
     badgeBg: "#EDE9FE",
   },
+  Reminder: {
+    icon: "bell",
+    label: "REMINDER",
+    bg: "#F0FDFA",
+    border: "#5EEAD4",
+    text: "#115E59",
+    badgeBg: "#CCFBF1",
+  },
   Info: {
     icon: "info",
-    label: "OFFICIAL PUBLIC NOTICE",
+    label: "NOTICE",
     bg: "#EFF6FF",
     border: "#93C5FD",
     text: "#1E40AF",
@@ -94,7 +105,8 @@ export function ClientAnnouncementModal({
 }: ClientAnnouncementModalProps) {
   if (announcement === null) return null;
 
-  const cfg = TYPE_CONFIG[announcement.type] ?? TYPE_CONFIG.Info;
+  const normType = normalizeAnnouncementType(announcement.type);
+  const cfg = TYPE_CONFIG[normType] ?? TYPE_CONFIG.Info;
 
   const hasDateRange =
     (announcement.startDate !== null && announcement.startDate !== undefined && announcement.startDate.length > 0) ||
@@ -117,7 +129,7 @@ export function ClientAnnouncementModal({
               <View style={[styles.iconCircle, { backgroundColor: cfg.badgeBg }]}>
                 <Icon name={cfg.icon} size={20} color={cfg.text} />
               </View>
-              <View>
+              <View style={{ flex: 1, minWidth: 0 }}>
                 <View style={[styles.typeBadge, { backgroundColor: cfg.badgeBg, borderColor: cfg.border }]}>
                   <Text style={[styles.typeBadgeText, { color: cfg.text }]}>{cfg.label}</Text>
                 </View>
@@ -143,9 +155,8 @@ export function ClientAnnouncementModal({
             {/* Title */}
             <Text style={styles.titleText}>{announcement.title}</Text>
 
-            {/* Scope / Metadata Badges */}
-            <View style={styles.metaRow}>
-              {hasDateRange && (
+            {hasDateRange && (
+              <View style={styles.metaRow}>
                 <View style={styles.metaChip}>
                   <Icon name="calendar" size={13} color="#64748B" />
                   <Text style={styles.metaChipText}>
@@ -153,27 +164,12 @@ export function ClientAnnouncementModal({
                     {announcement.endDate ? ` – ${formatDate(announcement.endDate)}` : ""}
                   </Text>
                 </View>
-              )}
-
-              {announcement.targetAudience && (
-                <View style={styles.metaChip}>
-                  <Icon name="users" size={13} color="#64748B" />
-                  <Text style={styles.metaChipText}>Audience: {announcement.targetAudience}</Text>
-                </View>
-              )}
-            </View>
+              </View>
+            )}
 
             {/* Message Body */}
             <View style={styles.messageBox}>
               <Text style={styles.messageText}>{announcement.message}</Text>
-            </View>
-
-            {/* Official Authority Footnote */}
-            <View style={styles.authorityFootnote}>
-              <Icon name="shield" size={14} color="#0284C7" />
-              <Text style={styles.authorityFootnoteText}>
-                National Telecommunications Commission · Official Citizen & Licensee Advisory
-              </Text>
             </View>
           </ScrollView>
 
@@ -184,9 +180,9 @@ export function ClientAnnouncementModal({
               onPress={handleAcknowledge}
               activeOpacity={0.8}
               accessibilityRole="button"
-              accessibilityLabel="Acknowledge and close announcement dialog"
+              accessibilityLabel="Close announcement dialog"
             >
-              <Text style={styles.acknowledgeButtonText}>Acknowledge & Close</Text>
+              <Text style={styles.acknowledgeButtonText}>Close</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -206,6 +202,7 @@ const styles = StyleSheet.create({
   cardContainer: {
     width: "100%",
     maxWidth: 580,
+    maxHeight: "90%",
     backgroundColor: "#FFFFFF",
     borderRadius: 16,
     overflow: "hidden",
@@ -230,6 +227,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: SPACING[12],
     flex: 1,
+    minWidth: 0,
   },
   iconCircle: {
     width: 38,
@@ -326,8 +324,10 @@ const styles = StyleSheet.create({
   },
   footerRow: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "flex-end",
+    gap: 8,
     paddingHorizontal: SPACING[20],
     paddingVertical: SPACING[16],
     borderTopWidth: 1,

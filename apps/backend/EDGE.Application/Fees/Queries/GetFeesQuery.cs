@@ -43,7 +43,10 @@ public class GetFeesQueryHandler : IRequestHandler<GetFeesQuery, PaginatedApiRes
             f.Name,
             f.Description,
             f.IsActive,
-            f.CreatedAt
+            f.CreatedAt,
+            f.UacsAccountId,
+            f.UacsAccount?.Code,
+            f.UacsAccount?.Title
         )).ToList();
 
         return new PaginatedApiResponse<FeeDto>(dtos, pageNumber, pageSize, totalCount);

@@ -97,14 +97,7 @@ public static class TemplateEndpoints
         await resource.Stream.CopyToAsync(ms, cancellationToken);
         ms.Position = 0;
 
-        var rawDownloadName = templateId.EndsWith(".pdf", System.StringComparison.OrdinalIgnoreCase)
-            ? templateId
-            : $"{templateId}.pdf";
-        var safeChars = rawDownloadName
-            .Select(ch => char.IsLetterOrDigit(ch) || ch == '-' || ch == '_' || ch == '.' ? ch : '_')
-            .ToArray();
-        var downloadName = new string(safeChars).Trim('_');
-        if (string.IsNullOrWhiteSpace(downloadName)) downloadName = "Template.pdf";
+        var downloadName = EDGE.Application.Common.Helpers.HttpFileNameHelper.SanitizeAsciiPdfFileName(templateId, "Template.pdf");
 
         return Results.File(ms, "application/pdf", downloadName);
     }

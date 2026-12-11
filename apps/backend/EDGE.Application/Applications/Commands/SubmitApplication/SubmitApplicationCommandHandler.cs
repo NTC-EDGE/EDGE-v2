@@ -5,6 +5,7 @@ using MediatR;
 using Microsoft.Extensions.Logging;
 using EDGE.Domain.Entities;
 using EDGE.Domain.Enums;
+using EDGE.Application.Applications.Helpers;
 using EDGE.Application.Common.Interfaces;
 using EDGE.Application.Common.Models;
 
@@ -28,6 +29,7 @@ public class SubmitApplicationCommandHandler
     private readonly ILogger<SubmitApplicationCommandHandler> _logger;
     private readonly IApplicationEmailNotificationService? _emailNotificationService;
     private readonly ISystemConfigRepository? _systemConfigRepository;
+    private readonly IRegionalConfigurationService? _regionalConfigurationService;
 
     public SubmitApplicationCommandHandler(
         IApplicationFullRepository applicationRepository,
@@ -44,7 +46,8 @@ public class SubmitApplicationCommandHandler
         IUserAuthorizationService userAuthorizationService,
         ILogger<SubmitApplicationCommandHandler> logger,
         IApplicationEmailNotificationService? emailNotificationService = null,
-        ISystemConfigRepository? systemConfigRepository = null)
+        ISystemConfigRepository? systemConfigRepository = null,
+        IRegionalConfigurationService? regionalConfigurationService = null)
     {
         _applicationRepository = applicationRepository;
         _applicantRepository = applicantRepository;
@@ -61,6 +64,7 @@ public class SubmitApplicationCommandHandler
         _logger = logger;
         _emailNotificationService = emailNotificationService;
         _systemConfigRepository = systemConfigRepository;
+        _regionalConfigurationService = regionalConfigurationService;
     }
 
     public async Task<ApiResponse<Guid>> Handle(
@@ -157,6 +161,28 @@ public class SubmitApplicationCommandHandler
         {
             return ApiResponse<Guid>.Fail(
                 $"Validation Error: The selected Regional Office '{tenant.Name}' is currently inactive and cannot accept applications.");
+        }
+
+        if (!request.IsDraft && _regionalConfigurationService != null)
+        {
+            var visibility = await _regionalConfigurationService.GetServiceVisibilityAsync(tenant.Id, cancellationToken);
+            if (request.ServiceId.HasValue && visibility.HiddenServiceIds.Contains(request.ServiceId.Value))
+            {
+                return ApiResponse<Guid>.Fail(
+                    $"This service is currently disabled or unavailable in Regional Office '{tenant.Name}'. Please select another regional office or contact support.");
+            }
+
+            if (request.ServiceVariantId.HasValue && visibility.HiddenVariantIds.Contains(request.ServiceVariantId.Value))
+            {
+                return ApiResponse<Guid>.Fail(
+                    $"The selected transaction variant is currently disabled in Regional Office '{tenant.Name}'.");
+            }
+
+            if (request.SecondaryServiceVariantId.HasValue && visibility.HiddenVariantIds.Contains(request.SecondaryServiceVariantId.Value))
+            {
+                return ApiResponse<Guid>.Fail(
+                    $"The selected secondary combination variant is currently disabled in Regional Office '{tenant.Name}'.");
+            }
         }
 
         string? officeName = null;
@@ -330,9 +356,13 @@ public class SubmitApplicationCommandHandler
             }
         }
 
-        // Derive/Resolve ServiceVariantId and ApplicationTypeKey
+        // Derive/Resolve ServiceVariantId, Combination Modifiers, and ApplicationTypeKey
         string effectiveAppTypeKey = "New";
         Guid? resolvedVariantId = null;
+        ServiceVariant? resolvedPrimaryVariant = null;
+        Guid? resolvedSecondaryVariantId = null;
+        bool resolvedIncludeModification = request.IncludeModification;
+        bool resolvedIncludeDuplicate = request.IncludeDuplicate;
 
         var requestedVariantId = (request.ServiceVariantId.HasValue && request.ServiceVariantId.Value != Guid.Empty)
             ? request.ServiceVariantId
@@ -345,6 +375,7 @@ public class SubmitApplicationCommandHandler
             var selectedVariant = await _serviceRepository.GetVariantByIdAsync(requestedVariantId.Value, cancellationToken);
             if (selectedVariant != null && (service == null || selectedVariant.ServiceId == service.Id))
             {
+                resolvedPrimaryVariant = selectedVariant;
                 resolvedVariantId = selectedVariant.Id;
                 effectiveAppTypeKey = selectedVariant.Type.ToString();
             }
@@ -370,10 +401,92 @@ public class SubmitApplicationCommandHandler
                 }
             }
 
-            resolvedVariantId = service.ServiceVariants?
-                .FirstOrDefault(v => v.Type.ToString().Equals(effectiveAppTypeKey, StringComparison.OrdinalIgnoreCase))?.Id
-                ?? service.ServiceVariants?.FirstOrDefault()?.Id;
+            resolvedPrimaryVariant = service.ServiceVariants?
+                .FirstOrDefault(v => v.Type.ToString().Equals(effectiveAppTypeKey, StringComparison.OrdinalIgnoreCase))
+                ?? service.ServiceVariants?.FirstOrDefault();
+            resolvedVariantId = resolvedPrimaryVariant?.Id;
         }
+
+        // Resolve & validate root-level combination modifiers (NTC Citizen's Charter / ARTA)
+        var requestedSecondaryVariantId = (request.SecondaryServiceVariantId.HasValue && request.SecondaryServiceVariantId.Value != Guid.Empty)
+            ? request.SecondaryServiceVariantId
+            : request.Applicants
+                .Select(a => a.SecondaryServiceVariantId)
+                .FirstOrDefault(id => id.HasValue && id.Value != Guid.Empty);
+
+        ServiceVariant? resolvedSecondaryVariant = null;
+        if (requestedSecondaryVariantId.HasValue && requestedSecondaryVariantId.Value != Guid.Empty)
+        {
+            resolvedSecondaryVariant = await _serviceRepository.GetVariantByIdAsync(requestedSecondaryVariantId.Value, cancellationToken);
+            if (resolvedSecondaryVariant == null && !request.IsDraft)
+            {
+                return ApiResponse<Guid>.Fail("Validation Error: The selected secondary combination variant does not exist.");
+            }
+        }
+        else if (resolvedIncludeModification
+                 && resolvedPrimaryVariant != null
+                 && resolvedPrimaryVariant.Type != ServiceVariantType.Modification
+                 && service != null)
+        {
+            resolvedSecondaryVariant = service.ServiceVariants?
+                .FirstOrDefault(v => !v.IsDeleted && v.Type == ServiceVariantType.Modification);
+        }
+
+        var rootValidation = CombinationApplicationPolicyHelper.ValidateCombination(
+            service,
+            resolvedPrimaryVariant,
+            resolvedSecondaryVariant,
+            resolvedIncludeModification,
+            resolvedIncludeDuplicate);
+
+        if (!rootValidation.IsValid && !request.IsDraft)
+        {
+            return ApiResponse<Guid>.Fail($"Validation Error: {rootValidation.ErrorMessage}");
+        }
+
+        // Enforce per-tenant Regional Configuration: AllowCombinationApplications (disabled by default)
+        bool? tenantAllowsCombinations = null;
+        async Task<bool> IsCombinationAllowedForTenantAsync()
+        {
+            if (tenantAllowsCombinations.HasValue)
+            {
+                return tenantAllowsCombinations.Value;
+            }
+            if (_regionalConfigurationService == null)
+            {
+                tenantAllowsCombinations = true;
+                return true;
+            }
+            var cfg = await _regionalConfigurationService.GetConfigurationAsync(tenant?.Id ?? request.TenantId, cancellationToken);
+            tenantAllowsCombinations = cfg.AllowCombinationApplications;
+            return tenantAllowsCombinations.Value;
+        }
+
+        var rootIsCombined = CombinationApplicationPolicyHelper.IsCombinedApplication(
+            resolvedPrimaryVariant?.Type,
+            resolvedSecondaryVariant?.Id,
+            resolvedIncludeModification,
+            resolvedIncludeDuplicate);
+
+        if (rootIsCombined && !request.IsDraft && !await IsCombinationAllowedForTenantAsync())
+        {
+            return ApiResponse<Guid>.Fail(
+                $"Validation Error: Regional Office '{tenant?.Name ?? "Selected Region"}' currently requires each transaction type (Renewal, Modification, Duplicate) to be filed as a separate application. Combination applications are disabled in this region.");
+        }
+
+        var rootNormalized = CombinationApplicationPolicyHelper.NormalizeCombination(
+            resolvedPrimaryVariant,
+            resolvedSecondaryVariant,
+            resolvedIncludeModification,
+            resolvedIncludeDuplicate);
+        if (rootNormalized.SwappedPrimaryAndSecondary)
+        {
+            resolvedVariantId = rootNormalized.PrimaryServiceVariantId;
+            effectiveAppTypeKey = rootNormalized.PrimaryVariantType?.ToString() ?? effectiveAppTypeKey;
+        }
+        resolvedSecondaryVariantId = rootNormalized.SecondaryServiceVariantId;
+        resolvedIncludeModification = rootNormalized.IncludeModification;
+        resolvedIncludeDuplicate = rootNormalized.IncludeDuplicate;
 
         // Validate ServiceVariantElementIds if provided
         if (!request.IsDraft && request.ServiceVariantElementIds != null && request.ServiceVariantElementIds.Any())
@@ -525,7 +638,7 @@ public class SubmitApplicationCommandHandler
                     resolvedApplicantType = parsedType;
                 }
 
-                // Determine per-applicant service parameters (fallback to root request values if not specified)
+                // Determine per-applicant service & combination parameters (fallback to root request values if not specified)
                 Guid? applicantServiceId = dto.ServiceId.HasValue && dto.ServiceId.Value != Guid.Empty
                     ? dto.ServiceId.Value
                     : service?.Id;
@@ -533,6 +646,88 @@ public class SubmitApplicationCommandHandler
                 Guid? applicantVariantId = dto.ServiceVariantId.HasValue && dto.ServiceVariantId.Value != Guid.Empty
                     ? dto.ServiceVariantId.Value
                     : resolvedVariantId;
+
+                Guid? applicantSecondaryVariantId = dto.SecondaryServiceVariantId.HasValue && dto.SecondaryServiceVariantId.Value != Guid.Empty
+                    ? dto.SecondaryServiceVariantId.Value
+                    : resolvedSecondaryVariantId;
+
+                bool applicantIncludeModification = dto.IncludeModification ?? resolvedIncludeModification;
+                bool applicantIncludeDuplicate = dto.IncludeDuplicate ?? resolvedIncludeDuplicate;
+
+                // Normalize & validate per-applicant combination if it overrides root service/variant/modifiers
+                var applicantHasCustomCombo =
+                    (dto.ServiceId.HasValue && dto.ServiceId.Value != Guid.Empty && dto.ServiceId != service?.Id)
+                    || (dto.ServiceVariantId.HasValue && dto.ServiceVariantId.Value != Guid.Empty && dto.ServiceVariantId != resolvedVariantId)
+                    || (dto.SecondaryServiceVariantId.HasValue && dto.SecondaryServiceVariantId.Value != Guid.Empty && dto.SecondaryServiceVariantId != resolvedSecondaryVariantId)
+                    || dto.IncludeModification.HasValue
+                    || dto.IncludeDuplicate.HasValue;
+
+                if (applicantHasCustomCombo && applicantServiceId.HasValue)
+                {
+                    var appService = applicantServiceId == service?.Id
+                        ? service
+                        : await _serviceRepository.GetByIdAsync(applicantServiceId.Value, cancellationToken);
+                    var appPrimaryVariant = applicantVariantId.HasValue
+                        ? (applicantVariantId == resolvedPrimaryVariant?.Id
+                            ? resolvedPrimaryVariant
+                            : await _serviceRepository.GetVariantByIdAsync(applicantVariantId.Value, cancellationToken))
+                        : null;
+                    ServiceVariant? appSecondaryVariant = null;
+                    if (applicantSecondaryVariantId.HasValue)
+                    {
+                        appSecondaryVariant = applicantSecondaryVariantId == resolvedSecondaryVariant?.Id
+                            ? resolvedSecondaryVariant
+                            : await _serviceRepository.GetVariantByIdAsync(applicantSecondaryVariantId.Value, cancellationToken);
+                    }
+                    else if (applicantIncludeModification
+                             && appPrimaryVariant != null
+                             && appPrimaryVariant.Type != ServiceVariantType.Modification
+                             && appService != null)
+                    {
+                        appSecondaryVariant = appService.ServiceVariants?
+                            .FirstOrDefault(v => !v.IsDeleted && v.Type == ServiceVariantType.Modification);
+                    }
+
+                    var appComboValidation = CombinationApplicationPolicyHelper.ValidateCombination(
+                        appService,
+                        appPrimaryVariant,
+                        appSecondaryVariant,
+                        applicantIncludeModification,
+                        applicantIncludeDuplicate);
+
+                    if (!appComboValidation.IsValid && !request.IsDraft)
+                    {
+                        await _unitOfWork.RollbackTransactionAsync(cancellationToken);
+                        return ApiResponse<Guid>.Fail($"Validation Error: {appComboValidation.ErrorMessage}");
+                    }
+
+                    var appIsCombined = CombinationApplicationPolicyHelper.IsCombinedApplication(
+                        appPrimaryVariant?.Type,
+                        appSecondaryVariant?.Id,
+                        applicantIncludeModification,
+                        applicantIncludeDuplicate);
+
+                    if (appIsCombined && !request.IsDraft && !await IsCombinationAllowedForTenantAsync())
+                    {
+                        await _unitOfWork.RollbackTransactionAsync(cancellationToken);
+                        return ApiResponse<Guid>.Fail(
+                            $"Validation Error: Regional Office '{tenant.Name}' currently requires each transaction type (Renewal, Modification, Duplicate) to be filed as a separate application. Combination applications are disabled in this region.");
+                    }
+
+                    var appNormalized = CombinationApplicationPolicyHelper.NormalizeCombination(
+                        appPrimaryVariant,
+                        appSecondaryVariant,
+                        applicantIncludeModification,
+                        applicantIncludeDuplicate);
+
+                    if (appNormalized.PrimaryServiceVariantId.HasValue)
+                    {
+                        applicantVariantId = appNormalized.PrimaryServiceVariantId;
+                    }
+                    applicantSecondaryVariantId = appNormalized.SecondaryServiceVariantId;
+                    applicantIncludeModification = appNormalized.IncludeModification;
+                    applicantIncludeDuplicate = appNormalized.IncludeDuplicate;
+                }
 
                 Applicant applicant;
 
@@ -548,6 +743,9 @@ public class SubmitApplicationCommandHandler
                     applicant.Status = request.IsDraft ? ApplicantStatus.Incomplete : ApplicantStatus.Complete;
                     applicant.ServiceId = applicantServiceId;
                     applicant.ServiceVariantId = applicantVariantId;
+                    applicant.SecondaryServiceVariantId = applicantSecondaryVariantId;
+                    applicant.IncludeModification = applicantIncludeModification;
+                    applicant.IncludeDuplicate = applicantIncludeDuplicate;
                     _applicantRepository.UpdateApplicant(applicant);
 
                     var detail = applicant.ApplicantDetail;
@@ -689,7 +887,10 @@ public class SubmitApplicationCommandHandler
                         CompanyDetailId = companyDetailId,
                         Status = request.IsDraft ? ApplicantStatus.Incomplete : ApplicantStatus.Complete,
                         ServiceId = applicantServiceId,
-                        ServiceVariantId = applicantVariantId
+                        ServiceVariantId = applicantVariantId,
+                        SecondaryServiceVariantId = applicantSecondaryVariantId,
+                        IncludeModification = applicantIncludeModification,
+                        IncludeDuplicate = applicantIncludeDuplicate
                     };
                     await _applicantRepository.AddApplicantAsync(applicant, cancellationToken);
                     await _unitOfWork.SaveChangesAsync(cancellationToken);
@@ -764,6 +965,7 @@ public class SubmitApplicationCommandHandler
                         Guid.Parse("fd000000-0000-0000-0000-000000000014"), // typeOfCertificate
                         Guid.Parse("fd000000-0000-0000-0000-000000000024"), // permitType
                         Guid.Parse("fd000000-0000-0000-0000-000000000025"), // classOfStation
+                        Guid.Parse("fd000000-0000-0000-0000-000000000037"), // circumstances (Duplicate / Affidavit of Loss)
                         Guid.Parse("fd000000-0000-0000-0000-000000000041"), // sex
                         Guid.Parse("fd000000-0000-0000-0000-000000000042"), // civilStatus
                         Guid.Parse("fd000000-0000-0000-0000-000000000043"), // nationality
@@ -783,6 +985,7 @@ public class SubmitApplicationCommandHandler
                         Guid.Parse("fd000000-0000-0000-0000-000000000083"), // representativePosition
                         Guid.Parse("fd000000-0000-0000-0000-000000000086"), // dtiSecRegistration
                         Guid.Parse("fd000000-0000-0000-0000-000000000088"), // applicantName
+                        Guid.Parse("fd000000-0000-0000-0000-000000000204"), // modificationDueTo (Modification / Combination)
                         Guid.Parse("fd000000-0000-0000-0000-000000000210"), // middleName
                         Guid.Parse("fd000000-0000-0000-0000-000000000211"), // suffix
                     };

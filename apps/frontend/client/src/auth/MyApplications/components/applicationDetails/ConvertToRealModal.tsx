@@ -3,6 +3,7 @@ import {
   View,
   Text,
   Modal,
+  ScrollView,
   TouchableOpacity,
   ActivityIndicator,
   StyleSheet,
@@ -75,36 +76,31 @@ export function ConvertToRealModal({
           <View style={styles.divider} />
 
           {/* Body */}
-          <View style={styles.modalBody}>
-            <Text style={styles.bodyText}>
-              Confirming will create a new Official Application in My Applications and leave this For Assessment record intact. Your new application will proceed through the full regulatory workflow (Evaluator, Accountant, Client Payment, and Cashier).
-            </Text>
-
-            {/* Assessment Details Summary Card */}
-            <View style={styles.summaryCard}>
-              <View style={styles.summaryRow}>
-                <Text style={styles.summaryLabel}>Application Service:</Text>
-                <Text style={styles.summaryValue} numberOfLines={1}>
-                  {app.serviceName || 'NTC Service Application'}
-                </Text>
-              </View>
-              <View style={styles.summaryRow}>
-                <Text style={styles.summaryLabel}>Assessed SOA #:</Text>
-                <Text style={styles.summaryValue}>{soaNumber}</Text>
-              </View>
-              <View style={styles.summaryRowHighlight}>
-                <Text style={styles.summaryLabelHighlight}>Total Assessed Fee:</Text>
-                <Text style={styles.summaryValueHighlight}>{formatCurrency(totalAmount)}</Text>
-              </View>
-            </View>
-
-            <View style={styles.infoBox}>
-              <Icon name="shield" size={15} color="#0369A1" />
-              <Text style={styles.infoBoxText}>
-                All submitted applicant details, form answers, and uploaded requirements will be automatically copied into the new official application.
+          <ScrollView style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false}>
+            <View style={styles.modalBody}>
+              <Text style={styles.bodyText}>
+                Create an official application from this assessment. All details and uploaded files will be copied over.
               </Text>
+
+              {/* Assessment Details Summary Card */}
+              <View style={styles.summaryCard}>
+                <View style={styles.summaryRow}>
+                  <Text style={styles.summaryLabel}>Application Service:</Text>
+                  <Text style={styles.summaryValue} numberOfLines={2}>
+                    {app.serviceName || 'NTC Service Application'}
+                  </Text>
+                </View>
+                <View style={styles.summaryRow}>
+                  <Text style={styles.summaryLabel}>Assessed SOA #:</Text>
+                  <Text style={styles.summaryValue}>{soaNumber}</Text>
+                </View>
+                <View style={styles.summaryRowHighlight}>
+                  <Text style={styles.summaryLabelHighlight}>Total Assessed Fee:</Text>
+                  <Text style={styles.summaryValueHighlight}>{formatCurrency(totalAmount)}</Text>
+                </View>
+              </View>
             </View>
-          </View>
+          </ScrollView>
 
           <View style={styles.divider} />
 
@@ -160,6 +156,7 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     borderWidth: 1,
     borderColor: '#E2E8F0',
+    maxHeight: '90%',
     overflow: 'hidden',
     ...Platform.select({
       web: {
@@ -183,6 +180,7 @@ const styles = StyleSheet.create({
   },
   headerTexts: {
     flex: 1,
+    minWidth: 0,
   },
   modalTitle: {
     fontFamily: TYPOGRAPHY.fonts.primary,
@@ -224,8 +222,10 @@ const styles = StyleSheet.create({
   },
   summaryRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
   },
   summaryLabel: {
     fontFamily: TYPOGRAPHY.fonts.primary,
@@ -233,15 +233,20 @@ const styles = StyleSheet.create({
     color: '#64748B',
   },
   summaryValue: {
+    flex: 1,
+    minWidth: 100,
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontSize: 12,
     fontWeight: TYPOGRAPHY.weights.medium,
     color: '#0F172A',
+    textAlign: 'right',
   },
   summaryRowHighlight: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
     borderTopWidth: 1,
     borderTopColor: '#E2E8F0',
     paddingTop: 8,
@@ -279,6 +284,7 @@ const styles = StyleSheet.create({
   },
   modalFooter: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'flex-end',
     alignItems: 'center',
     padding: 16,

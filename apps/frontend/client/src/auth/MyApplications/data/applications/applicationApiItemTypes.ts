@@ -55,6 +55,12 @@ export interface ApiApplicantDto extends ApiApplicantDetailsDto {
   serviceId?: string;
   serviceVariantId?: string;
   serviceVariantType?: string;
+  secondaryServiceVariantId?: string | null;
+  secondaryServiceVariantName?: string | null;
+  includeModification?: boolean;
+  includeDuplicate?: boolean;
+  combinationLabel?: string | null;
+  artaProcessingTier?: string | null;
   requirements?: RawRequirement[];
   Requirements?: RawRequirement[];
   applicationRequirements?: RawRequirement[];
@@ -68,10 +74,15 @@ export interface ApiSoaLineItemDto {
   particular?: string;
   itemCode?: string;
   description?: string;
+  periodOfCoverageStart?: string;
+  periodOfCoverageEnd?: string;
   validityYears?: number;
   noOfUnits?: number;
   feeRate?: number;
   amount?: number;
+  particularColumnIndex?: number;
+  particularGroupHeader?: string;
+  percentage?: number;
 }
 
 export interface ApiSoaDto {

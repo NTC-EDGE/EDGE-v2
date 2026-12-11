@@ -6,6 +6,7 @@ import {
   ScrollView,
   StyleSheet,
   Platform,
+  useWindowDimensions,
 } from "react-native";
 import { Icon, COLORS, TYPOGRAPHY, SPACING } from "@edge/ui";
 import { NTCService } from "../../data/servicesData";
@@ -26,16 +27,36 @@ export function ServiceDetails({
   onApplyPress,
   onRequestAccessPress,
   isSubmissionRestricted = false,
-  isMobile: _isMobile,
+  isMobile: isMobileProp,
 }: ServiceDetailsProps) {
+  const { width } = useWindowDimensions();
+  const isMobile = isMobileProp || width < 640;
   const displayInformation = selectedService.description;
   const displayWhoMayAvail = selectedService.whoMayAvail || null;
 
   return (
     <View style={{ flex: 1, backgroundColor: "#F8FAFC" }}>
-      <ScrollView contentContainerStyle={originalStyles.detailsContent} showsVerticalScrollIndicator={false}>
-        <View style={originalStyles.detailsCard}>
-          <Text style={originalStyles.detailsTitle}>{selectedService.title}</Text>
+      <ScrollView
+        contentContainerStyle={[
+          originalStyles.detailsContent,
+          isMobile && { padding: 12 },
+        ]}
+        showsVerticalScrollIndicator={false}
+      >
+        <View
+          style={[
+            originalStyles.detailsCard,
+            isMobile && { padding: 16 },
+          ]}
+        >
+          <Text
+            style={[
+              originalStyles.detailsTitle,
+              isMobile && { fontSize: 18, lineHeight: 24 },
+            ]}
+          >
+            {selectedService.title}
+          </Text>
 
           {/* 1. Official Service Information Card */}
           <View style={localStyles.infoCard}>
@@ -72,11 +93,19 @@ export function ServiceDetails({
             </View>
           )}
 
-          {/* 4. Bottom Action Bar: Back to Services & Apply Now / Request Access side-by-side */}
-          <View style={localStyles.actionsRow}>
+          {/* 4. Bottom Action Bar: Back to Services & Apply Now / Request Access */}
+          <View
+            style={[
+              localStyles.actionsRow,
+              isMobile && localStyles.actionsRowMobile,
+            ]}
+          >
             <TouchableOpacity
               onPress={onBackToServices}
-              style={localStyles.backBtn}
+              style={[
+                localStyles.backBtn,
+                isMobile && localStyles.mobileFullWidthBtn,
+              ]}
               activeOpacity={0.7}
             >
               <Icon name="arrow-left" size={16} color="#475569" />
@@ -86,7 +115,10 @@ export function ServiceDetails({
             {isSubmissionRestricted ? (
               <TouchableOpacity
                 onPress={onRequestAccessPress || onApplyPress}
-                style={localStyles.requestAccessBtn}
+                style={[
+                  localStyles.requestAccessBtn,
+                  isMobile && localStyles.mobileFullWidthPrimaryBtn,
+                ]}
                 activeOpacity={0.8}
               >
                 <Icon name="lock" size={16} color="#FFFFFF" />
@@ -95,7 +127,10 @@ export function ServiceDetails({
             ) : (
               <TouchableOpacity
                 onPress={onApplyPress}
-                style={localStyles.applyBtn}
+                style={[
+                  localStyles.applyBtn,
+                  isMobile && localStyles.mobileFullWidthPrimaryBtn,
+                ]}
                 activeOpacity={0.8}
               >
                 <Text style={localStyles.applyBtnText}>Apply Now</Text>
@@ -190,6 +225,22 @@ const localStyles = StyleSheet.create({
     paddingTop: 18,
     borderTopWidth: 1,
     borderTopColor: "#E2E8F0",
+  },
+  actionsRowMobile: {
+    flexDirection: "column-reverse",
+    alignItems: "stretch",
+    gap: 10,
+    marginTop: 18,
+    paddingTop: 14,
+  },
+  mobileFullWidthBtn: {
+    width: "100%",
+    justifyContent: "center",
+  },
+  mobileFullWidthPrimaryBtn: {
+    flex: 0,
+    width: "100%",
+    paddingHorizontal: 16,
   },
   backBtn: {
     flexDirection: "row",

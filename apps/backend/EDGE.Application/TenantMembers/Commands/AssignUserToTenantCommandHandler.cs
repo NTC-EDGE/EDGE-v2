@@ -99,6 +99,10 @@ public class AssignUserToTenantCommandHandler : IRequestHandler<AssignUserToTena
             // Restore and reactivate previously removed tenant member
             existingAssignment.IsDeleted = false;
             existingAssignment.IsDeletedBy = string.Empty;
+            existingAssignment.IsVacant = false;
+            existingAssignment.VacatedAt = null;
+            existingAssignment.VacatedReason = null;
+            existingAssignment.VacatedRemarks = null;
             existingAssignment.RoleId = request.RoleId;
             existingAssignment.FieldOfficeId = resolvedFieldOfficeId;
             existingAssignment.JobTitle = request.JobTitle;
@@ -111,7 +115,9 @@ public class AssignUserToTenantCommandHandler : IRequestHandler<AssignUserToTena
             await _unitOfWork.SaveChangesAsync(cancellationToken);
 
             var reactivatedMember = await _memberRepository.GetByIdAsync(existingAssignment.Id, cancellationToken);
-            var user = await _userRepository.GetByIdAsync(existingAssignment.UserId, cancellationToken);
+            var user = existingAssignment.UserId.HasValue
+                ? await _userRepository.GetByIdAsync(existingAssignment.UserId.Value, cancellationToken)
+                : null;
 
             return new TenantMemberDto
             {
@@ -199,7 +205,9 @@ public class AssignUserToTenantCommandHandler : IRequestHandler<AssignUserToTena
             throw new InvalidOperationException("Failed to retrieve the newly created tenant member.");
         }
 
-        var assignedUser = await _userRepository.GetByIdAsync(savedMember.UserId, cancellationToken);
+        var assignedUser = savedMember.UserId.HasValue
+            ? await _userRepository.GetByIdAsync(savedMember.UserId.Value, cancellationToken)
+            : null;
 
         return new TenantMemberDto
         {
