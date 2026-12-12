@@ -1,5 +1,5 @@
-import React from 'react';
-import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useRef, useState } from 'react';
+import { ActivityIndicator, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { COLORS, Icon as Lucide, RADIUS, SHADOWS, SPACING, TYPOGRAPHY, useTheme } from '@edge/ui';
 import type { Role } from '../types';
 
@@ -7,7 +7,7 @@ interface DeleteRoleConfirmModalProps {
   visible: boolean;
   role: Role | null;
   onClose: () => void;
-  onConfirmDelete: (roleId: string) => void;
+  onConfirmDelete: (roleId: string) => void | Promise<unknown>;
 }
 
 export function DeleteRoleConfirmModal({
@@ -17,6 +17,8 @@ export function DeleteRoleConfirmModal({
   onConfirmDelete,
 }: DeleteRoleConfirmModalProps) {
   const { colors, isDark } = useTheme();
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const inFlightRef = useRef(false);
 
   if (!visible || role === null) return null;
 
@@ -25,13 +27,21 @@ export function DeleteRoleConfirmModal({
   const mutedColor = isDark ? colors.neutral[400] : colors.neutral[500];
   const borderColor = isDark ? colors.neutral[700] : colors.neutral[200];
 
-  const handleConfirm = () => {
-    onConfirmDelete(role.id);
-    onClose();
+  const handleConfirm = async () => {
+    if (inFlightRef.current || isSubmitting) return;
+    inFlightRef.current = true;
+    setIsSubmitting(true);
+    try {
+      await onConfirmDelete(role.id);
+      onClose();
+    } finally {
+      inFlightRef.current = false;
+      setIsSubmitting(false);
+    }
   };
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={() => { if (!isSubmitting) onClose(); }}>
       <View style={styles.backdrop}>
         <View style={[styles.card, { backgroundColor: cardBg }, SHADOWS.modal]}>
           {/* Warning Icon */}
@@ -51,15 +61,26 @@ export function DeleteRoleConfirmModal({
 
           <View style={styles.actions}>
             <Pressable
-              style={[styles.cancelBtn, { borderColor }]}
-              onPress={onClose}
+              style={[styles.cancelBtn, { borderColor }, isSubmitting && { opacity: 0.5 }]}
+              onPress={() => { if (!isSubmitting) onClose(); }}
+              disabled={isSubmitting}
             >
               <Text style={[styles.cancelBtnText, { color: textColor }]}>Cancel</Text>
             </Pressable>
 
-            <Pressable style={styles.deleteBtn} onPress={handleConfirm}>
-              <Lucide name="trash-2" size={14} color="#FFFFFF" />
-              <Text style={styles.deleteBtnText}>Delete Role</Text>
+            <Pressable
+              style={[styles.deleteBtn, isSubmitting && { opacity: 0.7 }]}
+              onPress={() => void handleConfirm()}
+              disabled={isSubmitting}
+            >
+              {isSubmitting ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <>
+                  <Lucide name="trash-2" size={14} color="#FFFFFF" />
+                  <Text style={styles.deleteBtnText}>Delete Role</Text>
+                </>
+              )}
             </Pressable>
           </View>
         </View>

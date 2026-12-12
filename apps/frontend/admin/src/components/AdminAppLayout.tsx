@@ -9,6 +9,7 @@ import { BackendStatusIndicator } from "@/components/BackendStatusIndicator";
 import { ForbiddenAccessToast } from "@/components/ForbiddenAccessToast";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { AdminNotificationBell } from "@/components/AdminNotificationBell";
+import { GlobalLoadingModal } from "@/components/GlobalLoadingModal";
 import { UserButton } from "@clerk/nextjs";
 
 import { AdminAuthGuard } from "@/components/AdminAuthGuard";
@@ -49,6 +50,7 @@ export function AdminAppLayout({ children }: { children: React.ReactNode }) {
   if (isAuthPage) {
     return (
       <main className="h-full w-full overflow-y-auto bg-background">
+        <GlobalLoadingModal />
         <Toaster position="top-right" richColors closeButton />
         {children}
       </main>
@@ -57,6 +59,7 @@ export function AdminAppLayout({ children }: { children: React.ReactNode }) {
 
   return (
     <AdminAuthGuard>
+      <GlobalLoadingModal />
       <div className="h-full w-full flex flex-col md:flex-row overflow-hidden">
         {/* Sidebar Navigation */}
         <SidebarNav />

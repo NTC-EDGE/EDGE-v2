@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   StyleSheet,
   View,
@@ -25,9 +25,18 @@ export interface ConfirmationModalProps {
   isLoading?: boolean;
   confirmDisabled?: boolean;
   children?: React.ReactNode;
-  onConfirm: () => void | Promise<void>;
+  onConfirm: () => void | Promise<unknown>;
   onCancel: () => void;
   maxWidth?: number;
+}
+
+function isPromiseLike(value: unknown): value is Promise<unknown> {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'then' in value &&
+    typeof value.then === 'function'
+  );
 }
 
 export function ConfirmationModal({
@@ -46,10 +55,41 @@ export function ConfirmationModal({
   maxWidth = 460,
 }: ConfirmationModalProps) {
   const { colors, isDark } = useTheme();
+  const [internalLoading, setInternalLoading] = useState(false);
+  const inFlightRef = useRef(false);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   if (!visible) return null;
 
-  const isActionDisabled = isLoading || confirmDisabled;
+  const effectiveLoading = isLoading || internalLoading;
+  const isActionDisabled = effectiveLoading || confirmDisabled;
+
+  const handleConfirmPress = () => {
+    if (isActionDisabled || inFlightRef.current) return;
+    const result = onConfirm();
+    if (isPromiseLike(result)) {
+      inFlightRef.current = true;
+      setInternalLoading(true);
+      result.finally(() => {
+        inFlightRef.current = false;
+        if (isMountedRef.current) {
+          setInternalLoading(false);
+        }
+      });
+    }
+  };
+
+  const handleCancelPress = () => {
+    if (effectiveLoading) return;
+    onCancel();
+  };
 
   const defaultIcon: keyof typeof Lucide.glyphMap =
     icon ??
@@ -86,7 +126,7 @@ export function ConfirmationModal({
       : (isDark ? 'rgba(59, 130, 246, 0.2)' : '#DBEAFE');
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel}>
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={handleCancelPress}>
       <View style={styles.overlay}>
         <View
           style={[
@@ -124,14 +164,14 @@ export function ConfirmationModal({
           {/* Action Buttons */}
           <View style={styles.actions}>
             <Pressable
-              disabled={isLoading}
+              disabled={effectiveLoading}
               style={[
                 styles.cancelBtn,
                 { borderColor: isDark ? colors.neutral[700] : COLORS.neutral[300] },
-                isLoading && { opacity: 0.5 },
-                Platform.select({ web: { cursor: isLoading ? 'auto' : 'pointer' } }),
+                effectiveLoading && { opacity: 0.5 },
+                Platform.select({ web: { cursor: effectiveLoading ? 'auto' : 'pointer' } }),
               ]}
-              onPress={onCancel}
+              onPress={handleCancelPress}
             >
               <Text style={[styles.cancelText, { color: isDark ? colors.neutral[300] : colors.neutral[700] }]}>
                 {cancelText}
@@ -144,11 +184,11 @@ export function ConfirmationModal({
                 styles.confirmBtn,
                 { backgroundColor: confirmDisabled ? (isDark ? colors.neutral[700] : colors.neutral[300]) : accentColor },
                 isActionDisabled && { opacity: 0.6 },
-                Platform.select({ web: { cursor: isActionDisabled ? 'not-allowed' : 'pointer' } as object }),
+                Platform.select({ web: { cursor: isActionDisabled ? 'auto' : 'pointer' } }),
               ]}
-              onPress={isActionDisabled ? undefined : onConfirm}
+              onPress={isActionDisabled ? undefined : handleConfirmPress}
             >
-              {isLoading ? (
+              {effectiveLoading ? (
                 <ActivityIndicator size="small" color={COLORS.neutral.white} />
               ) : (
                 <>

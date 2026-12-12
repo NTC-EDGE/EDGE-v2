@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
+  ActivityIndicator,
   StyleSheet,
   View,
   Text,
@@ -143,6 +144,17 @@ export function ReceiptManagementScreen() {
     },
   ];
   const TABS: TabDefinition[] = ALL_TABS.filter((t) => t.visible);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+
+  const handleRefresh = async () => {
+    if (isRefreshing) return;
+    setIsRefreshing(true);
+    try {
+      await state.refreshAll();
+    } finally {
+      setIsRefreshing(false);
+    }
+  };
 
   const mainContent = (
     <>
@@ -161,11 +173,18 @@ export function ReceiptManagementScreen() {
         </View>
 
         <TouchableOpacity
-          onPress={state.refreshAll}
-          style={[styles.refreshBtn, { backgroundColor: colors.neutral[100] }]}
+          onPress={() => void handleRefresh()}
+          disabled={isRefreshing}
+          style={[styles.refreshBtn, { backgroundColor: colors.neutral[100], opacity: isRefreshing ? 0.65 : 1 }]}
         >
-          <Lucide name="refresh-cw" size={16} color={colors.neutral[700]} />
-          <Text style={[styles.refreshBtnText, { color: colors.neutral[700] }]}>Refresh Data</Text>
+          {isRefreshing ? (
+            <ActivityIndicator size="small" color={colors.neutral[700]} />
+          ) : (
+            <Lucide name="refresh-cw" size={16} color={colors.neutral[700]} />
+          )}
+          <Text style={[styles.refreshBtnText, { color: colors.neutral[700] }]}>
+            {isRefreshing ? 'Refreshing...' : 'Refresh Data'}
+          </Text>
         </TouchableOpacity>
       </View>
 

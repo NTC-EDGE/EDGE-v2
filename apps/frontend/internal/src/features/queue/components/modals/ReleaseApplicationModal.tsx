@@ -8,7 +8,8 @@ export interface ReleaseApplicationModalProps {
   stageLabel: string;
   isOtherOfficer?: boolean;
   officerName?: string;
-  onConfirm: () => void | Promise<void>;
+  isLoading?: boolean;
+  onConfirm: () => void | Promise<unknown>;
   onCancel: () => void;
 }
 
@@ -18,6 +19,7 @@ export function ReleaseApplicationModal({
   stageLabel,
   isOtherOfficer = false,
   officerName,
+  isLoading = false,
   onConfirm,
   onCancel,
 }: ReleaseApplicationModalProps) {
@@ -70,6 +72,7 @@ export function ReleaseApplicationModal({
       icon="unlock"
       confirmText="Confirm Release"
       cancelText="Keep Application"
+      isLoading={isLoading}
       subtitle={subtitleNode}
       onConfirm={onConfirm}
       onCancel={onCancel}

@@ -213,16 +213,24 @@ export default function AnnouncementsPage() {
     setIsSubmitting(false);
   };
 
+  const [togglingId, setTogglingId] = useState<string | null>(null);
+
   const handleTogglePublish = async (a: SystemAnnouncement) => {
-    const [res, err] = await safeAsync(togglePublishStatus(a.id, !a.isActive));
-    if (res !== null) {
-      setToast({
-        message: `Announcement status changed to ${!a.isActive ? "Published" : "Draft"}.`,
-        type: "success",
-      });
-      mutate();
-    } else {
-      setToast({ message: getErrorMessage(err, "Failed to update publish status."), type: "error" });
+    if (togglingId === a.id) return;
+    setTogglingId(a.id);
+    try {
+      const [res, err] = await safeAsync(togglePublishStatus(a.id, !a.isActive));
+      if (res !== null) {
+        await mutate();
+        setToast({
+          message: `Announcement status changed to ${!a.isActive ? "Published" : "Draft"}.`,
+          type: "success",
+        });
+      } else {
+        setToast({ message: getErrorMessage(err, "Failed to update publish status."), type: "error" });
+      }
+    } finally {
+      setTogglingId((curr) => (curr === a.id ? null : curr));
     }
   };
 
@@ -232,8 +240,8 @@ export default function AnnouncementsPage() {
     if (err !== null) {
       setToast({ message: getErrorMessage(err, "Failed to delete announcement."), type: "error" });
     } else {
+      await mutate();
       setToast({ message: "Announcement deleted successfully.", type: "success" });
-      mutate();
     }
     setDeletingId(null);
   };
@@ -287,18 +295,26 @@ export default function AnnouncementsPage() {
 
     return (
       <button
-        onClick={() => handleTogglePublish(a)}
-        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium transition-all ${pillStyles}`}
+        type="button"
+        disabled={togglingId === a.id}
+        onClick={() => void handleTogglePublish(a)}
+        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium transition-all disabled:opacity-60 disabled:cursor-not-allowed ${pillStyles}`}
         title={a.isActive ? "Click to unpublish" : "Click to publish"}
       >
-        {status === "Published" ? (
-          <CheckCircle2 className="h-3 w-3" />
-        ) : status === "Scheduled" ? (
-          <Clock className="h-3 w-3" />
+        {togglingId === a.id ? (
+          "Updating..."
         ) : (
-          <XCircle className="h-3 w-3" />
+          <>
+            {status === "Published" ? (
+              <CheckCircle2 className="h-3 w-3" />
+            ) : status === "Scheduled" ? (
+              <Clock className="h-3 w-3" />
+            ) : (
+              <XCircle className="h-3 w-3" />
+            )}
+            {status}
+          </>
         )}
-        {status}
       </button>
     );
   };

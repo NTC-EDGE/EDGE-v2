@@ -1,6 +1,7 @@
 import axios from 'axios';
 import useSWR, { mutate as globalMutate, SWRConfiguration, SWRResponse } from 'swr';
 import { attachTokenInterceptor, getLatestToken } from './services/tokenManager';
+import { attachApiActivityInterceptor } from './services/apiActivityTracker';
 
 const getApiUrl = (): string => {
   const envUrl = process.env.EXPO_PUBLIC_API_URL || process.env.NEXT_PUBLIC_API_URL;
@@ -101,6 +102,8 @@ apiClient.interceptors.response.use(
 
 // Attach dynamic token interceptor to ensure all requests automatically include fresh JWT bearer tokens
 attachTokenInterceptor(apiClient);
+// Track foreground HTTP mutations and loads for the global EDGE loading modal
+attachApiActivityInterceptor(apiClient);
 
 export const fetcher = <T>(url: string): Promise<T> =>
   apiClient.get<T>(url).then((res) => res.data);
@@ -178,8 +181,8 @@ export function useAuthenticatedSWR<Data = unknown, Error = unknown>(
 
   const swrResponse = useSWR<Data, Error>(key, customFetcher, defaultConfig);
 
-  // Preserve verified cached data when caller explicitly opts into keepPreviousData (e.g. /users/me identity)
-  if (config?.keepPreviousData !== true && (swrResponse.error || isServerUnreachable)) {
+  // Keep already-loaded data visible on transient errors unless caller explicitly disabled keepPreviousData
+  if (config?.keepPreviousData === false && (swrResponse.error || isServerUnreachable)) {
     return {
       ...swrResponse,
       data: undefined,

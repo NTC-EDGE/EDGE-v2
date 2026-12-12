@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useEffect, useState, useMemo } from "react";
 import { useAuditLogService, AuditLog } from "@/services/auditLogService";
 import {
   Search,
@@ -62,12 +62,20 @@ export default function AuditLogsPage() {
   const { useTenants } = useTenantService();
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
+  const [debouncedSearchTerm, setDebouncedSearchTerm] = useState("");
   const [selectedType, setSelectedType] = useState("ALL");
   const [page, setPage] = useState(1);
   const [selectedLog, setSelectedLog] = useState<AuditLog | null>(null);
   const pageSize = 15;
 
-  const { data: responseData, isLoading, error } = useAuditLogs(page, pageSize, searchTerm);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearchTerm(searchTerm.trim());
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [searchTerm]);
+
+  const { data: responseData, isLoading, error } = useAuditLogs(page, pageSize, debouncedSearchTerm);
   const { data: tenantsResponse } = useTenants(1, 100);
 
   const restrictedTenants: Tenant[] = useMemo(() => {

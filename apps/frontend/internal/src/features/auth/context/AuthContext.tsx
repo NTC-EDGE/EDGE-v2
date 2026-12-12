@@ -390,7 +390,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     refetch: refetchPublicConfig,
   } = usePublicSystemConfig({
     revalidateOnFocus: true,
-    refreshInterval: 15000,
+    refreshInterval: 120000,
   });
   const [isRefreshingMaintenance, setIsRefreshingMaintenance] = useState(false);
   const failedLoginCountRef = useRef<number>(0);

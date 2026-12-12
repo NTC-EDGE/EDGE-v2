@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Modal,
   Pressable,
@@ -83,16 +83,24 @@ export function AuditLogsScreen() {
   const isMobile = width < 768;
   const { user } = useAuthContext();
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<LogStatus | 'All'>('All');
   const [typeFilter, setTypeFilter] = useState<EventType | 'All'>('All');
   const [page, setPage] = useState(1);
   const [selectedLog, setSelectedLog] = useState<AuditLogDto | null>(null);
 
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search.trim());
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [search]);
+
   const pageSize = 50;
   const { logs, totalCount, isLoading } = useAdminAuditLogs(
     page,
     pageSize,
-    search,
+    debouncedSearch,
     user?.tenantId,
     typeFilter
   );

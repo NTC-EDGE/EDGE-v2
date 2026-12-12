@@ -85,9 +85,10 @@ function TenantDetailContent({ currentTenant, tenantId }: TenantDetailContentPro
   const isDataPrivacyRestricted = currentTenant.allowSystemAdminDataVisibility === false;
 
   const { data: fetchedMembers } = useTenantMembers(
-    visitedTabs.includes("members") ? tenantId : null
+    visitedTabs.includes("members") ? tenantId : null,
+    true
   );
-  const { data: fetchedFieldOfficesResponse } = useFieldOffices(tenantId);
+  const { data: fetchedFieldOfficesResponse } = useFieldOffices(tenantId, currentTenant.regionId);
 
   const { data: tenantClientsResponse } = useTenantClients(
     isDataPrivacyRestricted ? null : tenantId,

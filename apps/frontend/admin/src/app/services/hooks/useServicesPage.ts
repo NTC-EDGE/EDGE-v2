@@ -445,9 +445,8 @@ export function useServicesPage() {
 
   const showToast = (message: string, type: "success" | "error" = "success") => setToast({ message, type });
 
-  const invalidatePrefix = (prefix: string) => {
+  const invalidatePrefix = (prefix: string): Promise<unknown> =>
     globalMutate((key: unknown) => typeof key === "string" && key.startsWith(prefix));
-  };
 
   // Dialog openers
   const handleOpenEditCategory = (cat: ServiceCategory) => { setEditingCategory(cat); setIsCategoryModalOpen(true); };

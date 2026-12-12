@@ -46,7 +46,7 @@ interface IssueDocumentModalProps {
   app: ApplicationData;
   currentOfficerName: string;
   onClose: () => void;
-  onSuccess: () => Promise<void> | void;
+  onSuccess: (keepOpenForPrint?: boolean) => Promise<void> | void;
 }
 
 export function IssueDocumentModal({
@@ -539,7 +539,17 @@ export function IssueDocumentModal({
         }
       };
 
-      void loadBlob();
+      const debounceTimer = setTimeout(() => {
+        void loadBlob();
+      }, 450);
+
+      return () => {
+        active = false;
+        clearTimeout(debounceTimer);
+        if (createdUrl !== null && typeof window !== 'undefined') {
+          window.URL.revokeObjectURL(createdUrl);
+        }
+      };
     } else {
       setIsLoadingPdf(false);
     }
@@ -582,7 +592,7 @@ export function IssueDocumentModal({
     }
 
     toast.success('Statutory document and license issued successfully.');
-    await onSuccess();
+    await onSuccess(openPrint);
 
     if (openPrint) {
       setShowPrintModal(true);
@@ -1375,8 +1385,14 @@ export function IssueDocumentModal({
                       onPress={() => void handleConfirm(true)}
                       disabled={!canSubmit}
                     >
-                      <Lucide name="printer" size={16} color={COLORS.neutral.white} />
-                      <Text style={styles.confirmText}>Issue &amp; Print</Text>
+                      {isSubmitting ? (
+                        <ActivityIndicator size="small" color={COLORS.neutral.white} />
+                      ) : (
+                        <>
+                          <Lucide name="printer" size={16} color={COLORS.neutral.white} />
+                          <Text style={styles.confirmText}>Issue &amp; Print</Text>
+                        </>
+                      )}
                     </Pressable>
                   </View>
                 </View>

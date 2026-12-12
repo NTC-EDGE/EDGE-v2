@@ -1,12 +1,12 @@
-import React, { useState } from 'react';
-import { StyleSheet, View, Text, Pressable, Modal, TextInput } from 'react-native';
+import React, { useRef, useState } from 'react';
+import { StyleSheet, View, Text, Pressable, Modal, TextInput, ActivityIndicator } from 'react-native';
 import { COLORS, SPACING, RADIUS, SHADOWS, TYPOGRAPHY, Icon as Lucide } from '@edge/ui';
 
 interface CashierVerificationModalProps {
   visible: boolean;
   applicantName: string;
   initialOrNumber?: string;
-  onConfirm: (data: { orNumber: string; checkNumber: string; checkName: string }) => void;
+  onConfirm: (data: { orNumber: string; checkNumber: string; checkName: string }) => void | Promise<unknown>;
   onCancel: () => void;
 }
 
@@ -20,15 +20,21 @@ export function CashierVerificationModal({
   const [orNumber, setOrNumber] = useState(initialOrNumber ?? '');
   const [checkNumber, setCheckNumber] = useState('');
   const [checkName, setCheckName] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const inFlightRef = useRef(false);
 
   const canSubmit =
+    !isSubmitting &&
     orNumber.trim().length > 0 &&
     checkNumber.trim().length > 0 &&
     checkName.trim().length > 0;
 
-  const handleConfirm = () => {
-    if (canSubmit) {
-      onConfirm({
+  const handleConfirm = async () => {
+    if (!canSubmit || inFlightRef.current) return;
+    inFlightRef.current = true;
+    setIsSubmitting(true);
+    try {
+      await onConfirm({
         orNumber: orNumber.trim(),
         checkNumber: checkNumber.trim(),
         checkName: checkName.trim(),
@@ -36,10 +42,14 @@ export function CashierVerificationModal({
       setOrNumber('');
       setCheckNumber('');
       setCheckName('');
+    } finally {
+      inFlightRef.current = false;
+      setIsSubmitting(false);
     }
   };
 
   const handleCancel = () => {
+    if (isSubmitting) return;
     setOrNumber(initialOrNumber ?? '');
     setCheckNumber('');
     setCheckName('');
@@ -127,16 +137,22 @@ export function CashierVerificationModal({
 
           {/* Actions */}
           <View style={styles.actions}>
-            <Pressable style={styles.cancelBtn} onPress={handleCancel}>
+            <Pressable style={[styles.cancelBtn, isSubmitting && { opacity: 0.5 }]} onPress={handleCancel} disabled={isSubmitting}>
               <Text style={styles.cancelText}>Cancel</Text>
             </Pressable>
             <Pressable
               style={[styles.confirmBtn, !canSubmit && styles.confirmBtnDisabled]}
-              onPress={handleConfirm}
+              onPress={() => void handleConfirm()}
               disabled={!canSubmit}
             >
-              <Lucide name="check" size={16} color={COLORS.neutral.white} />
-              <Text style={styles.confirmText}>Verify Payment</Text>
+              {isSubmitting ? (
+                <ActivityIndicator size="small" color={COLORS.neutral.white} />
+              ) : (
+                <>
+                  <Lucide name="check" size={16} color={COLORS.neutral.white} />
+                  <Text style={styles.confirmText}>Verify Payment</Text>
+                </>
+              )}
             </Pressable>
           </View>
         </View>

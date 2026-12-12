@@ -169,11 +169,14 @@ export function useReportsState() {
     statistics,
     isLoading: loadingApps,
     refetch: refetchApps,
-  } = useAdminApplications({
-    tenantId: user?.tenantId,
-    scope: 'region',
-    pageSize: 500,
-  });
+  } = useAdminApplications(
+    {
+      tenantId: user?.tenantId,
+      scope: 'region',
+      pageSize: 500,
+    },
+    { revalidateOnFocus: false, dedupingInterval: 15000 }
+  );
 
   // Live Tenant Financial Transactions Data (for tabular inspection)
   const {
@@ -189,9 +192,12 @@ export function useReportsState() {
     receipts: officialReceipts,
     isLoading: loadingReceipts,
     mutate: refetchReceipts,
-  } = useOfficialReceipts({
-    tenantId: user?.tenantId,
-  });
+  } = useOfficialReceipts(
+    {
+      tenantId: user?.tenantId,
+    },
+    { refreshInterval: 0 }
+  );
 
   // Live Bank Deposits Data (AGDB / BTr remittances)
   const {

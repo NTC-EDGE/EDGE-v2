@@ -293,9 +293,8 @@ export function ApplicationDetailsTab({
     tenantSchedules,
   ]);
 
-  const handleSaveDetails = () => {
-    setIsEditingSection(false);
-    updateApplication(app.id, {
+  const handleSaveDetails = async () => {
+    await updateApplication(app.id, {
       referenceNumber: refDraft,
       applicationNumber: applicationDraft,
       applicant: nameDraft,
@@ -316,22 +315,23 @@ export function ApplicationDetailsTab({
         address: compAddrDraft,
       } : undefined,
     });
+    setIsEditingSection(false);
   };
 
-  const handleUpdateApplicantVerdict = (index: number, verdict: ApplicantVerdictType, remarks?: string) => {
+  const handleUpdateApplicantVerdict = async (index: number, verdict: ApplicantVerdictType, remarks?: string) => {
     const list = [...(app.applicantsList ?? [])];
     const target = list[index];
     if (target) {
       list[index] = { ...target, status: verdict, evaluationRemarks: remarks ?? target.evaluationRemarks };
-      updateApplication(app.id, { applicantsList: list });
+      await updateApplication(app.id, { applicantsList: list });
       toast.success(`Applicant #${index + 1} marked as ${verdict}.`);
     }
   };
 
-  const handleBatchAction = (action: BatchActionType) => {
+  const handleBatchAction = async (action: BatchActionType) => {
     const targetVerdict: ApplicantVerdictType = action === "MarkAllComplete" ? "Complete" : "ForEndorsement";
     const list = (app.applicantsList ?? []).map((a: ApplicantItem) => ({ ...a, status: targetVerdict }));
-    updateApplication(app.id, { applicantsList: list });
+    await updateApplication(app.id, { applicantsList: list });
     toast.success(`All ${list.length} applicants marked as ${targetVerdict}.`);
   };
 

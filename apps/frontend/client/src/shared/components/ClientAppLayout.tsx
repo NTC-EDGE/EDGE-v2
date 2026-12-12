@@ -10,7 +10,7 @@ import {
   Platform,
   StyleSheet,
 } from "react-native";
-import { Icon, COLORS, TYPOGRAPHY, SPACING } from "@edge/ui";
+import { Icon, COLORS, TYPOGRAPHY, SPACING, useIsFocused } from "@edge/ui";
 import {
   ApiResponse,
   PagedApplicationListDto,
@@ -106,6 +106,7 @@ export function ClientAppLayout({
   const insets = useSafeAreaInsets();
   const notifDropdownWidth = Math.min(330, width - 24);
   const navigation = useAppNavigation();
+  const isScreenFocused = useIsFocused();
 
   // Clerk Auth
   const { user: clerkUser } = useUser();
@@ -116,6 +117,7 @@ export function ClientAppLayout({
 
   const handleLiveClientNotification = useCallback(
     (payload: RealtimeNotificationPayload) => {
+      if (!isScreenFocused) return;
       const toastType =
         payload.typeName === "ApplicationReturned"
           ? "warning"
@@ -128,7 +130,7 @@ export function ClientAppLayout({
         message: payload.body,
       });
     },
-    [showClientToast]
+    [showClientToast, isScreenFocused]
   );
 
   // Server-persisted, real-time notifications via /api/v2/notifications + /hubs/notifications + sound
@@ -145,28 +147,30 @@ export function ClientAppLayout({
   } = useNotifications({
     userKey: clerkUser?.id ?? null,
     pageSize: 20,
-    enabled: clerkUser !== null && clerkUser !== undefined,
-    enableSound: true,
+    enabled: isScreenFocused && clerkUser !== null && clerkUser !== undefined,
+    enableSound: isScreenFocused,
     onLiveNotification: handleLiveClientNotification,
   });
 
   // Active renewal fallback query (for licenses expiring soon)
   const { data: myAppsData } = api.useQuery<ApiResponse<PagedApplicationListDto>>(
-    clerkUser !== null && clerkUser !== undefined ? "/api/v2/applications/me?pageNumber=1&pageSize=25" : null,
-    { revalidateOnFocus: true, refreshInterval: 60000 }
+    isScreenFocused && clerkUser !== null && clerkUser !== undefined
+      ? "/api/v2/applications/me?pageNumber=1&pageSize=25"
+      : null,
+    { revalidateOnFocus: true, refreshInterval: isScreenFocused ? 60000 : 0 }
   );
 
   // Active Announcements published for clients (System-Wide + regions where client has transactions)
   const { announcements } = useClientAnnouncements({
     portal: clerkUser !== null && clerkUser !== undefined ? "client" : "public",
-    revalidateOnFocus: true,
-    refreshInterval: 60000,
+    revalidateOnFocus: isScreenFocused,
+    refreshInterval: isScreenFocused ? 60000 : 0,
   });
 
   // Public System Configuration (General, Renewal, Security, Upload, Maintenance)
   const { config: publicConfig } = usePublicSystemConfig({
-    revalidateOnFocus: true,
-    refreshInterval: 60000,
+    revalidateOnFocus: isScreenFocused,
+    refreshInterval: isScreenFocused ? 120000 : 0,
   });
 
   useEffect(() => {

@@ -1,5 +1,5 @@
-import React, { useState } from "react";
-import { Modal, View, Text, TouchableOpacity, TextInput, Alert } from "react-native";
+import React, { useRef, useState } from "react";
+import { ActivityIndicator, Modal, View, Text, TouchableOpacity, TextInput, Alert } from "react-native";
 import { Icon, COLORS, TYPOGRAPHY } from "@edge/ui";
 import { ApplicantData } from "../../types/cpeTypes";
 import { useToast } from "../../../../../../shared/components/Toast";
@@ -60,12 +60,16 @@ export function CPEWizardModals({
   const [failureErrorMessage, setFailureErrorMessage] = useState("");
   const [isRetrying, setIsRetrying] = useState(false);
   const [isSavingDraftState, setIsSavingDraftState] = useState(false);
+  const submittingRef = useRef(false);
 
   const executeSubmission = async () => {
+    if (submittingRef.current) return;
+    submittingRef.current = true;
     setIsSubmitting(true);
     setIsRetrying(true);
     try {
       await submitApplicationPayload(false);
+      setIsConfirmModalOpen(false);
       setIsFailureModalOpen(false);
       toast.success(
         "Application Submitted",
@@ -74,12 +78,14 @@ export function CPEWizardModals({
       setIsFeedbackModalOpen(false);
       setStep(8);
     } catch (err: unknown) {
+      setIsConfirmModalOpen(false);
       console.error("Failed to submit CPE application:", err);
       const msg = err instanceof Error && err.message.length > 0 ? err.message : "Filing submission failed. Please try again.";
       setFailureErrorMessage(msg);
       setIsFailureModalOpen(true);
       toast.error("Submission Incomplete", msg);
     } finally {
+      submittingRef.current = false;
       setIsSubmitting(false);
       setIsRetrying(false);
     }
@@ -262,7 +268,8 @@ export function CPEWizardModals({
 
             <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 12 }}>
               <TouchableOpacity
-                onPress={() => setIsConfirmModalOpen(false)}
+                disabled={isSubmitting}
+                onPress={() => { if (!isSubmitting) setIsConfirmModalOpen(false); }}
                 style={{
                   borderWidth: 1,
                   borderColor: COLORS.neutral[300],
@@ -271,6 +278,7 @@ export function CPEWizardModals({
                   paddingHorizontal: 20,
                   alignItems: "center",
                   justifyContent: "center",
+                  opacity: isSubmitting ? 0.5 : 1,
                 }}
               >
                 <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 14, fontWeight: "600", color: COLORS.neutral[700] }}>
@@ -279,25 +287,28 @@ export function CPEWizardModals({
               </TouchableOpacity>
               <TouchableOpacity
                 onPress={async () => {
+                  if (isSubmitting) return;
                   if (!isAgreedToTerms) {
                     Alert.alert("Warning", "You must agree to the Terms and Conditions to proceed.");
                     return;
                   }
-                  setIsConfirmModalOpen(false);
                   await executeSubmission();
                 }}
                 style={{
-                  backgroundColor: isAgreedToTerms ? COLORS.brand[700] : COLORS.neutral[300],
+                  backgroundColor: isAgreedToTerms && !isSubmitting ? COLORS.brand[700] : COLORS.neutral[300],
                   borderRadius: 24,
                   paddingVertical: 12,
                   paddingHorizontal: 24,
+                  flexDirection: "row",
+                  gap: 8,
                   alignItems: "center",
                   justifyContent: "center",
                 }}
-                disabled={!isAgreedToTerms}
+                disabled={!isAgreedToTerms || isSubmitting}
               >
+                {isSubmitting ? <ActivityIndicator size="small" color={COLORS.neutral.white} /> : null}
                 <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 14, fontWeight: "700", color: COLORS.neutral.white }}>
-                  Confirm
+                  {isSubmitting ? "Submitting..." : "Confirm"}
                 </Text>
               </TouchableOpacity>
             </View>
@@ -415,7 +426,7 @@ export function CPEWizardModals({
           alignItems: "center",
           zIndex: 9999,
         }}>
-          <Icon name="loader" size={48} color={COLORS.brand[700]} style={{ marginBottom: 16 }} />
+          <ActivityIndicator size="large" color={COLORS.brand[700]} style={{ marginBottom: 16 }} />
           <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 16, fontWeight: "700", color: COLORS.neutral[800] }}>
             Submitting Application...
           </Text>

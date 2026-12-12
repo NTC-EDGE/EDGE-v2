@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Dialog,
   DialogContent,
@@ -13,12 +13,21 @@ import { AlertTriangle } from "lucide-react";
 export interface ConfirmActionDialogProps {
   isOpen: boolean;
   onClose: () => void;
-  onConfirm: () => void;
+  onConfirm: () => void | Promise<unknown>;
   title?: string;
   description?: string;
   confirmLabel?: string;
   cancelLabel?: string;
   loading?: boolean;
+}
+
+function isPromiseLike(value: unknown): value is Promise<unknown> {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "then" in value &&
+    typeof value.then === "function"
+  );
 }
 
 export function ConfirmActionDialog({
@@ -31,8 +40,36 @@ export function ConfirmActionDialog({
   cancelLabel = "Cancel",
   loading = false,
 }: ConfirmActionDialogProps) {
+  const [internalLoading, setInternalLoading] = useState(false);
+  const inFlightRef = useRef(false);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  const isBusy = loading || internalLoading;
+
+  const handleConfirm = () => {
+    if (isBusy || inFlightRef.current) return;
+    const result = onConfirm();
+    if (isPromiseLike(result)) {
+      inFlightRef.current = true;
+      setInternalLoading(true);
+      result.finally(() => {
+        inFlightRef.current = false;
+        if (isMountedRef.current) {
+          setInternalLoading(false);
+        }
+      });
+    }
+  };
+
   return (
-    <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
+    <Dialog open={isOpen} onOpenChange={(open) => { if (!open && !isBusy) onClose(); }}>
       <DialogContent className="sm:max-w-[400px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white">
         <DialogHeader>
           <DialogTitle className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
@@ -49,18 +86,19 @@ export function ConfirmActionDialog({
             type="button"
             variant="outline"
             onClick={onClose}
-            disabled={loading}
+            disabled={isBusy}
             className="border-slate-300 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white"
           >
             {cancelLabel}
           </Button>
           <Button
             type="button"
-            onClick={onConfirm}
-            disabled={loading}
+            onClick={handleConfirm}
+            loading={isBusy}
+            loadingText="Processing..."
             className="bg-indigo-600 hover:bg-indigo-700 text-white"
           >
-            {loading ? "Processing..." : confirmLabel}
+            {confirmLabel}
           </Button>
         </DialogFooter>
       </DialogContent>

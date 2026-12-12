@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Pressable,
   Text,
@@ -14,7 +14,7 @@ import { COLORS, RADIUS, SPACING, TYPOGRAPHY } from '../theme/tokens';
 interface ButtonProps {
   title?: string;
   children?: React.ReactNode;
-  onPress: () => void;
+  onPress: () => void | Promise<unknown>;
   variant?: 'primary' | 'secondary' | 'outline' | 'text';
   size?: 'sm' | 'md' | 'lg';
   loading?: boolean;
@@ -24,6 +24,15 @@ interface ButtonProps {
   textStyle?: TextStyle;
   hoverTextStyle?: TextStyle;
   icon?: React.ReactNode;
+}
+
+function isPromiseLike(value: unknown): value is Promise<unknown> {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'then' in value &&
+    typeof value.then === 'function'
+  );
 }
 
 interface PressableState {
@@ -45,6 +54,34 @@ export function Button({
   hoverTextStyle,
   icon,
 }: ButtonProps) {
+  const [internalLoading, setInternalLoading] = useState(false);
+  const inFlightRef = useRef(false);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  const effectiveLoading = loading || internalLoading;
+  const isLocked = disabled || effectiveLoading;
+
+  const handlePress = () => {
+    if (isLocked || inFlightRef.current) return;
+    const result = onPress();
+    if (isPromiseLike(result)) {
+      inFlightRef.current = true;
+      setInternalLoading(true);
+      result.finally(() => {
+        inFlightRef.current = false;
+        if (isMountedRef.current) {
+          setInternalLoading(false);
+        }
+      });
+    }
+  };
   const getButtonStyles = (hovered: boolean, pressed: boolean): ViewStyle[] => {
     const list: ViewStyle[] = [styles.base];
 
@@ -73,7 +110,7 @@ export function Button({
     }
 
     // Hover styles applied after static styles so hover color takes effect smoothly
-    if (hovered && !disabled) {
+    if (hovered && !isLocked) {
       if (variant === 'primary') {
         list.push(styles.primaryHovered);
       } else if (variant === 'secondary') {
@@ -88,11 +125,11 @@ export function Button({
       }
     }
 
-    if (disabled) {
+    if (isLocked) {
       list.push(styles.disabled);
     }
 
-    if (pressed && !disabled) {
+    if (pressed && !isLocked) {
       list.push(styles.pressed);
     }
 
@@ -126,7 +163,7 @@ export function Button({
       list.push(textStyle);
     }
 
-    if (hovered && !disabled) {
+    if (hovered && !isLocked) {
       if (variant === 'outline') {
         list.push(styles.textOutlineHovered);
       } else if (variant === 'text') {
@@ -137,7 +174,7 @@ export function Button({
       }
     }
 
-    if (disabled) {
+    if (isLocked) {
       list.push(styles.textDisabled);
     }
 
@@ -156,14 +193,14 @@ export function Button({
 
   return (
     <Pressable
-      onPress={onPress}
-      disabled={disabled || loading}
+      onPress={handlePress}
+      disabled={isLocked}
       style={({ hovered = false, pressed }: PressableState) =>
         getButtonStyles(hovered, pressed)
       }
     >
       {({ hovered = false }: PressableState) =>
-        loading ? (
+        effectiveLoading ? (
           <ActivityIndicator size="small" color={getIndicatorColor()} />
         ) : (
           <View style={styles.contentContainer}>

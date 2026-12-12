@@ -711,12 +711,13 @@ export function LoginScreen() {
                       title="Sign in with Email Code"
                       variant="text"
                       size="sm"
+                      disabled={loading || googleLoading}
                       onPress={() => {
                         if (!email.trim()) {
                           setEmailError("Please enter your email address first.");
                           return;
                         }
-                        handleStartEmailCodeFlow(email);
+                        return handleStartEmailCodeFlow(email);
                       }}
                       textStyle={{ fontSize: 12, color: COLORS.brand[700] }}
                     />

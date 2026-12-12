@@ -138,7 +138,7 @@ export function Sidebar({
       role: currentRole,
     },
     {
-      refreshInterval: 30000,
+      refreshInterval: 60000,
       revalidateOnFocus: true,
     }
   );

@@ -1,5 +1,12 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { chatService, Conversation, safeAsync, realTimeService } from '@edge/api';
+import {
+  chatService,
+  Conversation,
+  safeAsync,
+  realTimeService,
+  emitRealtimeDomainEvent,
+  subscribeRealtimeDomainEvent,
+} from '@edge/api';
 import { useTabQueryParam } from '../../../hooks/useTabQueryParam';
 
 export type ChatFilter = 'All' | 'Unread' | 'Direct' | 'Group' | 'Archived';
@@ -68,9 +75,14 @@ export function useChatConversations(
       );
     });
 
+    const unsubDomain = subscribeRealtimeDomainEvent('chat', () => {
+      void fetchConversations();
+    });
+
     return () => {
       unsubConv();
       unsubMsg();
+      unsubDomain();
     };
   }, [fetchConversations, currentUserId]);
 
@@ -79,6 +91,7 @@ export function useChatConversations(
       prev.map((c) => (c.id === conversationId ? { ...c, unreadCount: 0 } : c))
     );
     await safeAsync(chatService.markAsRead(conversationId));
+    emitRealtimeDomainEvent('chat');
   }, []);
 
   const markAsUnread = useCallback(async (conversationId: string) => {
@@ -86,6 +99,7 @@ export function useChatConversations(
       prev.map((c) => (c.id === conversationId ? { ...c, unreadCount: Math.max(1, c.unreadCount + 1) } : c))
     );
     await safeAsync(chatService.markAsUnread(conversationId));
+    emitRealtimeDomainEvent('chat');
   }, []);
 
   const archiveConversation = useCallback(async (conversationId: string) => {

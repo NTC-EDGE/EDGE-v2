@@ -1,5 +1,5 @@
-import React from "react";
-import { Modal, View, Text, TextInput, TouchableOpacity } from "react-native";
+import React, { useRef, useState } from "react";
+import { ActivityIndicator, Modal, View, Text, TextInput, TouchableOpacity } from "react-native";
 import { Icon, COLORS, TYPOGRAPHY } from "@edge/ui";
 
 interface FeedbackModalProps {
@@ -8,7 +8,8 @@ interface FeedbackModalProps {
   setRating: (rating: number) => void;
   comment: string;
   setComment: (comment: string) => void;
-  onSubmit: () => void;
+  onSubmit: () => void | Promise<unknown>;
+  onSkip?: () => void;
 }
 
 export function FeedbackModal({
@@ -18,7 +19,23 @@ export function FeedbackModal({
   comment,
   setComment,
   onSubmit,
+  onSkip,
 }: FeedbackModalProps) {
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const inFlightRef = useRef(false);
+
+  const handleSubmit = async () => {
+    if (inFlightRef.current || isSubmitting) return;
+    inFlightRef.current = true;
+    setIsSubmitting(true);
+    try {
+      await onSubmit();
+    } finally {
+      inFlightRef.current = false;
+      setIsSubmitting(false);
+    }
+  };
+
   return (
     <Modal visible={visible} transparent animationType="slide">
       <View style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.4)", justifyContent: "center", alignItems: "center" }}>
@@ -32,7 +49,7 @@ export function FeedbackModal({
           </Text>
           <View style={{ flexDirection: "row", gap: 12, marginBottom: 20 }}>
             {[1, 2, 3, 4, 5].map((star) => (
-              <TouchableOpacity key={star} onPress={() => setRating(star)}>
+              <TouchableOpacity key={star} disabled={isSubmitting} onPress={() => setRating(star)}>
                 <Icon name="star" size={32} color={star <= rating ? "#EAB308" : COLORS.neutral[200]} />
               </TouchableOpacity>
             ))}
@@ -52,6 +69,7 @@ export function FeedbackModal({
               color: COLORS.neutral[800],
               backgroundColor: COLORS.neutral.white,
             }}
+            editable={!isSubmitting}
             placeholder="Any comments or feature suggestions?"
             placeholderTextColor="rgba(148, 163, 184, 0.65)"
             multiline
@@ -60,25 +78,40 @@ export function FeedbackModal({
           />
           <View style={{ width: "100%", gap: 8 }}>
             <TouchableOpacity
-              onPress={onSubmit}
+              disabled={isSubmitting}
+              onPress={() => void handleSubmit()}
               style={{
                 backgroundColor: COLORS.brand[900],
                 borderRadius: 12,
                 paddingVertical: 12,
                 width: "100%",
+                flexDirection: "row",
+                gap: 8,
                 alignItems: "center",
+                justifyContent: "center",
+                opacity: isSubmitting ? 0.7 : 1,
               }}
             >
+              {isSubmitting ? <ActivityIndicator size="small" color={COLORS.neutral.white} /> : null}
               <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 14, fontWeight: "700", color: COLORS.neutral.white }}>
-                Submit Feedback
+                {isSubmitting ? "Submitting..." : "Submit Feedback"}
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
-              onPress={onSubmit}
+              disabled={isSubmitting}
+              onPress={() => {
+                if (isSubmitting) return;
+                if (onSkip !== undefined) {
+                  onSkip();
+                } else {
+                  void handleSubmit();
+                }
+              }}
               style={{
                 paddingVertical: 8,
                 width: "100%",
                 alignItems: "center",
+                opacity: isSubmitting ? 0.5 : 1,
               }}
             >
               <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 13, color: COLORS.neutral[500] }}>

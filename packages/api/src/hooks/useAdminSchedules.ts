@@ -21,24 +21,27 @@ export interface UseAdminSchedulesReturn {
   refetch: () => Promise<PaginatedApiResponse<ScheduleItemDto> | undefined>;
 }
 
-export function useAdminSchedules(params?: UseAdminSchedulesParams): UseAdminSchedulesReturn {
+export function useAdminSchedules(params?: UseAdminSchedulesParams | null): UseAdminSchedulesReturn {
+  const isDisabled = params === undefined || params === null;
   const searchParams = new URLSearchParams();
-  const effectiveTenantId = resolveEffectiveTenantId(params?.tenantId);
+  const effectiveTenantId = isDisabled ? null : resolveEffectiveTenantId(params.tenantId);
   if (effectiveTenantId !== null) {
     searchParams.append('tenantId', effectiveTenantId);
   }
-  if (params?.serviceId !== undefined && params.serviceId !== null && params.serviceId.trim().length > 0) {
+  if (!isDisabled && params.serviceId !== undefined && params.serviceId !== null && params.serviceId.trim().length > 0) {
     searchParams.append('serviceId', params.serviceId.trim());
   }
-  if (params?.pageNumber !== undefined && params.pageNumber !== null && params.pageNumber > 0) {
+  if (!isDisabled && params.pageNumber !== undefined && params.pageNumber !== null && params.pageNumber > 0) {
     searchParams.append('pageNumber', params.pageNumber.toString());
   }
-  if (params?.pageSize !== undefined && params.pageSize !== null && params.pageSize > 0) {
+  if (!isDisabled && params.pageSize !== undefined && params.pageSize !== null && params.pageSize > 0) {
     searchParams.append('pageSize', params.pageSize.toString());
   }
 
   const queryString = searchParams.toString();
-  const endpoint = `/api/v2/schedules${queryString.length > 0 ? `?${queryString}` : ''}`;
+  const endpoint = isDisabled
+    ? null
+    : `/api/v2/schedules${queryString.length > 0 ? `?${queryString}` : ''}`;
 
   const { data, error, isLoading, mutate } = useSWR<PaginatedApiResponse<ScheduleItemDto>>(
     endpoint,

@@ -8,7 +8,8 @@ interface ApproveModalProps {
   title?: string;
   confirmText?: string;
   subtitleText?: string;
-  onConfirm: () => void;
+  isLoading?: boolean;
+  onConfirm: () => void | Promise<unknown>;
   onCancel: () => void;
 }
 
@@ -18,6 +19,7 @@ export function ApproveModal({
   title = 'Approve Application',
   confirmText = 'Confirm Approval',
   subtitleText,
+  isLoading = false,
   onConfirm,
   onCancel,
 }: ApproveModalProps) {
@@ -29,6 +31,7 @@ export function ApproveModal({
       title={title}
       variant="success"
       confirmText={confirmText}
+      isLoading={isLoading}
       subtitle={
         <Text
           style={{

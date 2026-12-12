@@ -1,4 +1,5 @@
 export * from './apiClient';
+export * from './services/apiActivityTracker';
 export * from './types';
 export * from './types/region';
 export * from './types/auth';

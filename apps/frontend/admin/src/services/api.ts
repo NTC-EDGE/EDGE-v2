@@ -1,3 +1,4 @@
+import { useCallback, useMemo } from 'react';
 import { useAuth } from '@clerk/nextjs';
 import { apiClient, useAuthenticatedSWR } from '@edge/api';
 import { SWRConfiguration, SWRResponse } from 'swr';
@@ -86,42 +87,42 @@ if (typeof window !== 'undefined') {
 export function useApi() {
   const { getToken } = useAuth();
 
-  const getHeaders = async () => {
+  const getHeaders = useCallback(async () => {
     const token = await getToken();
     return token ? { Authorization: `Bearer ${token}` } : {};
-  };
+  }, [getToken]);
 
-  const get = async <T>(url: string): Promise<T> => {
+  const get = useCallback(async <T>(url: string): Promise<T> => {
     const headers = await getHeaders();
     const response = await apiClient.get<T>(url, { headers });
     return response.data;
-  };
+  }, [getHeaders]);
 
-  const post = async <T, D = unknown>(url: string, data: D): Promise<T> => {
+  const post = useCallback(async <T, D = unknown>(url: string, data: D): Promise<T> => {
     const headers = await getHeaders();
     const response = await apiClient.post<T>(url, data, { headers });
     return response.data;
-  };
+  }, [getHeaders]);
 
-  const put = async <T, D = unknown>(url: string, data: D): Promise<T> => {
+  const put = useCallback(async <T, D = unknown>(url: string, data: D): Promise<T> => {
     const headers = await getHeaders();
     const response = await apiClient.put<T>(url, data, { headers });
     return response.data;
-  };
+  }, [getHeaders]);
 
-  const patch = async <T, D = unknown>(url: string, data: D): Promise<T> => {
+  const patch = useCallback(async <T, D = unknown>(url: string, data: D): Promise<T> => {
     const headers = await getHeaders();
     const response = await apiClient.patch<T>(url, data, { headers });
     return response.data;
-  };
+  }, [getHeaders]);
 
-  const del = async <T>(url: string): Promise<T> => {
+  const del = useCallback(async <T>(url: string): Promise<T> => {
     const headers = await getHeaders();
     const response = await apiClient.delete<T>(url, { headers });
     return response.data;
-  };
+  }, [getHeaders]);
 
-  function useQuery<Data = unknown, Error = unknown>(
+  const useQuery = useCallback(function useQueryImpl<Data = unknown, Error = unknown>(
     key: string | null,
     config?: SWRConfiguration<Data, Error>
   ): SWRResponse<Data, Error> {
@@ -129,13 +130,13 @@ export function useApi() {
       revalidateOnFocus: true,
       revalidateOnReconnect: true,
       revalidateIfStale: true,
-      keepPreviousData: false,
+      keepPreviousData: true,
       dedupingInterval: 2000,
       focusThrottleInterval: 5000,
       ...config,
     });
 
-    if (config?.keepPreviousData !== true && (swr.error || isBackendUnavailable)) {
+    if (config?.keepPreviousData === false && (swr.error || isBackendUnavailable)) {
       return {
         ...swr,
         data: undefined,
@@ -143,7 +144,10 @@ export function useApi() {
     }
 
     return swr;
-  }
+  }, [getToken]);
 
-  return { get, post, put, patch, del, useQuery };
+  return useMemo(
+    () => ({ get, post, put, patch, del, useQuery }),
+    [get, post, put, patch, del, useQuery]
+  );
 }

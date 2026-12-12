@@ -63,7 +63,7 @@ export function useApplicationDetailsData(initialApp: Application) {
   }, []);
 
   useEffect(() => {
-    setApp(initialApp);
+    setApp((prev) => (prev.id === initialApp.id ? prev : initialApp));
     if (initialApp.id) {
       let isMounted = true;
       const loadFullDetails = async () => {
@@ -97,67 +97,75 @@ export function useApplicationDetailsData(initialApp: Application) {
               }
 
               const fetchedReqs: RawRequirement[] = [];
-              for (const aid of applicantIdSet) {
-                try {
-                  const reqRes = await api.get<unknown>(`/api/v2/applications/${initialApp.id}/applicants/${aid}/requirements`);
-                  if (reqRes !== null && typeof reqRes === 'object') {
-                    const rData = isRecord(reqRes) && reqRes.succeeded === true && reqRes.data !== undefined
-                      ? reqRes.data
-                      : reqRes;
-                    if (Array.isArray(rData)) {
-                      const currentApplicantReqs: RawRequirement[] = [];
-                      rData.forEach((item: unknown) => {
-                        if (isRecord(item)) {
-                          const io = item;
-                          const reqItem: RawRequirement = {
-                            id: typeof io.submittedRequirementId === 'string' && io.submittedRequirementId.trim() !== ''
-                              ? io.submittedRequirementId
-                              : typeof io.id === 'string'
-                                ? io.id
-                                : typeof io.requirementId === 'string'
-                                  ? io.requirementId
-                                  : undefined,
-                            requirementId: typeof io.requirementId === 'string' ? io.requirementId : undefined,
-                            requirementName: typeof io.requirementName === 'string' && io.requirementName.trim() !== '' ? io.requirementName : undefined,
-                            serviceVariantRequirementId: typeof io.serviceVariantRequirementId === 'string' ? io.serviceVariantRequirementId : undefined,
-                            name: typeof io.requirementName === 'string' && io.requirementName.trim() !== ''
+              const applicantIds = Array.from(applicantIdSet);
+              const reqResults = await Promise.all(
+                applicantIds.map(async (aid) => {
+                  try {
+                    const reqRes = await api.get<unknown>(`/api/v2/applications/${initialApp.id}/applicants/${aid}/requirements`);
+                    return { aid, reqRes };
+                  } catch (rErr) {
+                    console.warn(`[useApplicationDetailsData] Could not fetch live requirements for applicant "${aid}" (appId: "${initialApp.id}"):`, rErr);
+                    return { aid, reqRes: null };
+                  }
+                })
+              );
+
+              for (const { aid, reqRes } of reqResults) {
+                if (reqRes !== null && typeof reqRes === 'object') {
+                  const rData = isRecord(reqRes) && reqRes.succeeded === true && reqRes.data !== undefined
+                    ? reqRes.data
+                    : reqRes;
+                  if (Array.isArray(rData)) {
+                    const currentApplicantReqs: RawRequirement[] = [];
+                    rData.forEach((item: unknown) => {
+                      if (isRecord(item)) {
+                        const io = item;
+                        const reqItem: RawRequirement = {
+                          id: typeof io.submittedRequirementId === 'string' && io.submittedRequirementId.trim() !== ''
+                            ? io.submittedRequirementId
+                            : typeof io.id === 'string'
+                              ? io.id
+                              : typeof io.requirementId === 'string'
+                                ? io.requirementId
+                                : undefined,
+                          requirementId: typeof io.requirementId === 'string' ? io.requirementId : undefined,
+                          requirementName: typeof io.requirementName === 'string' && io.requirementName.trim() !== '' ? io.requirementName : undefined,
+                          serviceVariantRequirementId: typeof io.serviceVariantRequirementId === 'string' ? io.serviceVariantRequirementId : undefined,
+                          name: typeof io.requirementName === 'string' && io.requirementName.trim() !== ''
+                            ? io.requirementName
+                            : typeof io.name === 'string'
+                              ? io.name
+                              : typeof io.fileName === 'string'
+                                ? io.fileName
+                                : undefined,
+                          fileName: typeof io.fileName === 'string' && io.fileName.trim() !== ''
+                            ? io.fileName
+                            : typeof io.requirementName === 'string'
                               ? io.requirementName
                               : typeof io.name === 'string'
                                 ? io.name
-                                : typeof io.fileName === 'string'
-                                  ? io.fileName
-                                  : undefined,
-                            fileName: typeof io.fileName === 'string' && io.fileName.trim() !== ''
-                              ? io.fileName
-                              : typeof io.requirementName === 'string'
-                                ? io.requirementName
-                                : typeof io.name === 'string'
-                                  ? io.name
-                                  : undefined,
-                            storedFileId: typeof io.storedFileId === 'string' ? io.storedFileId : undefined,
-                            url: typeof io.url === 'string' ? io.url : undefined,
-                            fileSizeBytes: typeof io.fileSizeBytes === 'number' ? io.fileSizeBytes : undefined,
-                            contentType: typeof io.contentType === 'string' ? io.contentType : undefined,
-                            category: typeof io.category === 'string' ? io.category : 'ATTACHMENT',
-                            isApproved: typeof io.isApproved === 'boolean' ? io.isApproved : undefined,
-                            uploadedAt: typeof io.uploadedAt === 'string' ? io.uploadedAt : undefined,
-                            applicantId: aid,
-                          };
-                          currentApplicantReqs.push(reqItem);
-                          fetchedReqs.push(reqItem);
-                        }
-                      });
-
-                      // Attach fresh applicant-specific requirements to this applicant in mapped.applicants
-                      const matchedApp = mapped.applicants?.find((a) => a.id === aid);
-                      if (matchedApp) {
-                        matchedApp.requirements = currentApplicantReqs;
-                        matchedApp.documents = currentApplicantReqs;
+                                : undefined,
+                          storedFileId: typeof io.storedFileId === 'string' ? io.storedFileId : undefined,
+                          url: typeof io.url === 'string' ? io.url : undefined,
+                          fileSizeBytes: typeof io.fileSizeBytes === 'number' ? io.fileSizeBytes : undefined,
+                          contentType: typeof io.contentType === 'string' ? io.contentType : undefined,
+                          category: typeof io.category === 'string' ? io.category : 'ATTACHMENT',
+                          isApproved: typeof io.isApproved === 'boolean' ? io.isApproved : undefined,
+                          uploadedAt: typeof io.uploadedAt === 'string' ? io.uploadedAt : undefined,
+                          applicantId: aid,
+                        };
+                        currentApplicantReqs.push(reqItem);
+                        fetchedReqs.push(reqItem);
                       }
+                    });
+
+                    // Attach fresh applicant-specific requirements to this applicant in mapped.applicants
+                    const matchedApp = mapped.applicants?.find((a) => a.id === aid);
+                    if (matchedApp) {
+                      matchedApp.requirements = currentApplicantReqs;
+                      matchedApp.documents = currentApplicantReqs;
                     }
                   }
-                } catch (rErr) {
-                  console.warn(`[useApplicationDetailsData] Could not fetch live requirements for applicant "${aid}" (appId: "${initialApp.id}"):`, rErr);
                 }
               }
 

@@ -1,5 +1,5 @@
-import React from 'react';
-import { View, Text, TouchableOpacity, Platform, useWindowDimensions } from 'react-native';
+import React, { useState } from 'react';
+import { ActivityIndicator, View, Text, TouchableOpacity, Platform, useWindowDimensions } from 'react-native';
 import { Icon } from '@edge/ui';
 import { applicationService } from '@edge/api';
 import { Application, ApplicationDocument, RawRequirement } from '../../data/applicationsData';
@@ -34,6 +34,7 @@ export function DocumentsSection({
   const { width } = useWindowDimensions();
   const isMobile = width < 640;
   const isMountedRef = React.useRef(true);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
 
   React.useEffect(() => {
     isMountedRef.current = true;
@@ -106,18 +107,28 @@ export function DocumentsSection({
             onPreviewDoc(doc);
             return;
           }
-          if (onDownloadDoc !== undefined) {
-            onDownloadDoc(doc);
-          } else {
-            if (isIssuedPermit && Platform.OS === 'web' && typeof window !== 'undefined' && app.id) {
-              window.open(applicationService.getIssuedDocumentPrintUrl(app.id), '_blank');
-              return;
+          if (downloadingId === doc.id) {
+            return;
+          }
+          setDownloadingId(doc.id);
+          try {
+            if (onDownloadDoc !== undefined) {
+              await Promise.resolve(onDownloadDoc(doc));
+            } else {
+              if (isIssuedPermit && Platform.OS === 'web' && typeof window !== 'undefined' && app.id) {
+                window.open(applicationService.getIssuedDocumentPrintUrl(app.id), '_blank');
+                return;
+              }
+              const rawReq = app.requirements ?? app.Requirements ?? [];
+              const matched = rawReq.find(
+                (r) => r.id === doc.id || (r.url !== undefined && r.url.includes(doc.id))
+              );
+              await downloadApplicationDocument(doc, app, matched);
             }
-            const rawReq = app.requirements ?? app.Requirements ?? [];
-            const matched = rawReq.find(
-              (r) => r.id === doc.id || (r.url !== undefined && r.url.includes(doc.id))
-            );
-            await downloadApplicationDocument(doc, app, matched);
+          } finally {
+            if (isMountedRef.current) {
+              setDownloadingId((curr) => (curr === doc.id ? null : curr));
+            }
           }
         };
 
@@ -221,19 +232,21 @@ export function DocumentsSection({
                 activeOpacity={0.8}
                 disabled={isLoading}
               >
-                <Icon
-                  name={isLoading ? 'loader' : isLockedByFeedback ? 'lock' : 'eye'}
-                  size={14}
-                  color={
-                    isLoading
-                      ? '#94A3B8'
-                      : isLockedByFeedback
+                {isLoading ? (
+                  <ActivityIndicator size="small" color="#94A3B8" />
+                ) : (
+                  <Icon
+                    name={isLockedByFeedback ? 'lock' : 'eye'}
+                    size={14}
+                    color={
+                      isLockedByFeedback
                         ? '#B45309'
                         : isIssuedPermit
                           ? '#059669'
                           : '#1D4ED8'
-                  }
-                />
+                    }
+                  />
+                )}
                 <Text
                   style={[
                     styles.docPreviewPillBtnText,
@@ -250,10 +263,12 @@ export function DocumentsSection({
               </TouchableOpacity>
 
               <TouchableOpacity
-                onPress={handleDownload}
+                onPress={() => void handleDownload()}
+                disabled={downloadingId === doc.id}
                 style={[
                   styles.docDownloadBtn,
                   isMobile && { flex: 1, justifyContent: 'center' },
+                  downloadingId === doc.id && { opacity: 0.7 },
                   isLockedByFeedback
                     ? { backgroundColor: '#0F2C59', borderColor: '#0F2C59' }
                     : isIssuedPermit
@@ -262,18 +277,22 @@ export function DocumentsSection({
                 ]}
                 activeOpacity={0.8}
               >
-                <Icon
-                  name={isLockedByFeedback ? 'clipboard' : 'download'}
-                  size={14}
-                  color={isIssuedPermit ? '#FFFFFF' : '#475569'}
-                />
+                {downloadingId === doc.id ? (
+                  <ActivityIndicator size="small" color={isIssuedPermit ? '#FFFFFF' : '#475569'} />
+                ) : (
+                  <Icon
+                    name={isLockedByFeedback ? 'clipboard' : 'download'}
+                    size={14}
+                    color={isIssuedPermit ? '#FFFFFF' : '#475569'}
+                  />
+                )}
                 <Text
                   style={[
                     styles.docDownloadBtnText,
                     isIssuedPermit && { color: '#FFFFFF', fontWeight: 'bold' },
                   ]}
                 >
-                  {isLockedByFeedback ? 'Complete Feedback' : 'Download'}
+                  {downloadingId === doc.id ? 'Downloading...' : isLockedByFeedback ? 'Complete Feedback' : 'Download'}
                 </Text>
               </TouchableOpacity>
             </View>

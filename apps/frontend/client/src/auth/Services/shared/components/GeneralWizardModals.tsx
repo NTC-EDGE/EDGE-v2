@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { DeclarationModal } from "./DeclarationModal";
 import { FeedbackModal } from "./FeedbackModal";
 import { PostSubmissionSuccessModal } from "./PostSubmissionSuccessModal";
@@ -53,12 +53,16 @@ export function GeneralWizardModals({
   const [failureErrorMessage, setFailureErrorMessage] = useState("");
   const [isRetrying, setIsRetrying] = useState(false);
   const [isSavingDraftState, setIsSavingDraftState] = useState(false);
+  const submittingRef = useRef(false);
 
   const executeSubmission = async () => {
+    if (submittingRef.current) return;
+    submittingRef.current = true;
     setIsSubmitting(true);
     setIsRetrying(true);
     try {
       await submitApplicationPayload(false);
+      setIsConfirmModalOpen(false);
       setIsFailureModalOpen(false);
       toast.success(
         "Application Submitted",
@@ -67,6 +71,7 @@ export function GeneralWizardModals({
       setIsFeedbackModalOpen(false);
       setIsPostSubmissionModalOpen(true);
     } catch (err: unknown) {
+      setIsConfirmModalOpen(false);
       const message =
         err instanceof Error && err.message.length > 0
           ? err.message
@@ -75,6 +80,7 @@ export function GeneralWizardModals({
       setIsFailureModalOpen(true);
       toast.error("Submission Incomplete", message);
     } finally {
+      submittingRef.current = false;
       setIsSubmitting(false);
       setIsRetrying(false);
     }
@@ -108,13 +114,11 @@ export function GeneralWizardModals({
     <>
       <DeclarationModal
         visible={isConfirmModalOpen}
-        onClose={() => setIsConfirmModalOpen(false)}
+        onClose={() => { if (!isSubmitting) setIsConfirmModalOpen(false); }}
         isAgreed={isAgreedToTerms}
+        isSubmitting={isSubmitting}
         onToggleAgree={() => setIsAgreedToTerms((prev) => !prev)}
-        onConfirm={async () => {
-          setIsConfirmModalOpen(false);
-          await executeSubmission();
-        }}
+        onConfirm={executeSubmission}
       />
 
       <FeedbackModal
@@ -127,6 +131,10 @@ export function GeneralWizardModals({
           if (feedbackRating > 0 && submitFeedback) {
             await submitFeedback(feedbackRating, feedbackComment);
           }
+          setIsFeedbackModalOpen(false);
+          setIsPostSubmissionModalOpen(true);
+        }}
+        onSkip={() => {
           setIsFeedbackModalOpen(false);
           setIsPostSubmissionModalOpen(true);
         }}

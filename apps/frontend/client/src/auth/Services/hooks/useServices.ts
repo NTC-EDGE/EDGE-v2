@@ -21,7 +21,7 @@ import { ServiceRequirementItem } from "../shared/hooks/useGeneralServiceWizard"
 import { isServiceVariantIndividual } from "../shared/helpers/applicantDisplayHelper";
 import { uploadRequirementsAfterSubmit } from "../shared/helpers/requirementUploadHelper";
 import { resolveEffectiveTenantId } from "../../../shared/helpers/tenantHelper";
-import { CurrentUserProfile } from "@edge/api";
+import { beginManualActivity, CurrentUserProfile } from "@edge/api";
 import { synthesizeAllApplicantFieldValues } from "../shared/helpers/applicantFieldSynthesizer";
 import {
   filterVisibleRequirementsForTenant,
@@ -506,6 +506,7 @@ export function useServices() {
   };
 
   const saveActiveAsDraft = async (): Promise<boolean> => {
+    if (isSavingDraft) return false;
     if (!activeWizardService) return true;
     setDraftErrorMessage(null);
 
@@ -704,6 +705,7 @@ export function useServices() {
 
     let fullDraft = draft;
     if (!draft.applicants || draft.applicants.length === 0 || !Array.isArray(draft.requirements)) {
+      const endLoad = beginManualActivity("Loading draft...");
       try {
         const fullRes = await api.get<{ succeeded: boolean; data: any }>(`/api/v2/applications/${draft.id}`);
         if (fullRes?.succeeded && fullRes.data) {
@@ -714,6 +716,8 @@ export function useServices() {
       } catch (err) {
         console.warn("Failed to fetch full application details for draft:", err);
         toast.error("Failed to Load Draft", extractApiErrorMessage(err) || "Network error loading draft details.");
+      } finally {
+        endLoad();
       }
     }
 

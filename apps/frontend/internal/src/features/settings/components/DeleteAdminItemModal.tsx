@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef, useState } from 'react';
 import {
   StyleSheet,
   View,
@@ -6,6 +6,7 @@ import {
   Pressable,
   Modal,
   Platform,
+  ActivityIndicator,
   useWindowDimensions,
 } from 'react-native';
 import { COLORS, SPACING, RADIUS, SHADOWS, TYPOGRAPHY, Icon as Lucide, useTheme } from '@edge/ui';
@@ -15,7 +16,7 @@ interface DeleteAdminItemModalProps {
   itemTitle: string;
   itemType?: string;
   onClose: () => void;
-  onConfirm: () => void;
+  onConfirm: () => void | Promise<unknown>;
 }
 
 export function DeleteAdminItemModal({
@@ -28,11 +29,26 @@ export function DeleteAdminItemModal({
   const { colors, isDark } = useTheme();
   const { width } = useWindowDimensions();
   const isMobile = width < 768;
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const inFlightRef = useRef(false);
 
   if (!visible) return null;
 
+  const handleConfirm = async () => {
+    if (inFlightRef.current || isSubmitting) return;
+    inFlightRef.current = true;
+    setIsSubmitting(true);
+    try {
+      await onConfirm();
+      onClose();
+    } finally {
+      inFlightRef.current = false;
+      setIsSubmitting(false);
+    }
+  };
+
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={() => { if (!isSubmitting) onClose(); }}>
       <View style={styles.modalOverlay}>
         <View
           style={[
@@ -62,29 +78,36 @@ export function DeleteAdminItemModal({
           {/* Action Buttons */}
           <View style={styles.buttonRow}>
             <Pressable
+              disabled={isSubmitting}
               style={({ pressed }) => [
                 styles.cancelBtn,
                 { backgroundColor: isDark ? colors.neutral[800] : colors.neutral[100], borderColor: colors.border },
-                pressed && { opacity: 0.7 },
-                Platform.select({ web: { cursor: 'pointer' } }),
+                isSubmitting && { opacity: 0.5 },
+                pressed && !isSubmitting && { opacity: 0.7 },
+                Platform.select({ web: { cursor: isSubmitting ? 'auto' : 'pointer' } }),
               ]}
-              onPress={onClose}
+              onPress={() => { if (!isSubmitting) onClose(); }}
             >
               <Text style={[styles.cancelBtnText, { color: colors.text }]}>Cancel</Text>
             </Pressable>
             <Pressable
+              disabled={isSubmitting}
               style={({ pressed }) => [
                 styles.deleteBtn,
-                pressed && { opacity: 0.8 },
-                Platform.select({ web: { cursor: 'pointer' } }),
+                isSubmitting && { opacity: 0.7 },
+                pressed && !isSubmitting && { opacity: 0.8 },
+                Platform.select({ web: { cursor: isSubmitting ? 'auto' : 'pointer' } }),
               ]}
-              onPress={() => {
-                onConfirm();
-                onClose();
-              }}
+              onPress={() => void handleConfirm()}
             >
-              <Lucide name="trash-2" size={15} color={COLORS.neutral.white} style={{ marginRight: 6 }} />
-              <Text style={styles.deleteBtnText}>Confirm {itemType}</Text>
+              {isSubmitting ? (
+                <ActivityIndicator size="small" color={COLORS.neutral.white} />
+              ) : (
+                <>
+                  <Lucide name="trash-2" size={15} color={COLORS.neutral.white} style={{ marginRight: 6 }} />
+                  <Text style={styles.deleteBtnText}>Confirm {itemType}</Text>
+                </>
+              )}
             </Pressable>
           </View>
         </View>

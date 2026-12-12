@@ -751,12 +751,10 @@ function RolePermissionsModal({
       const toAdd = Array.from(localAssigned).filter((k) => !assignedKeys.has(k));
       const toRemove = Array.from(assignedKeys).filter((k) => !localAssigned.has(k));
 
-      for (const k of toAdd) {
-        await assignPermission(role.id, k);
-      }
-      for (const k of toRemove) {
-        await revokePermission(role.id, k);
-      }
+      await Promise.all([
+        ...toAdd.map((k) => assignPermission(role.id, k)),
+        ...toRemove.map((k) => revokePermission(role.id, k)),
+      ]);
 
       showToast.success(`Permissions saved for role "${role.name}".`);
       await mutate();
@@ -769,7 +767,7 @@ function RolePermissionsModal({
   };
 
   return (
-    <Dialog open={open} onOpenChange={(isOpen) => !isOpen && onClose()}>
+    <Dialog open={open} onOpenChange={(isOpen) => { if (!isOpen && !isSaving) onClose(); }}>
       <DialogContent className="w-[calc(100vw-24px)] sm:w-full sm:max-w-[640px] max-h-[92vh] overflow-y-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white p-5 sm:p-6">
         <DialogHeader>
           <div className="flex items-center justify-between gap-2">

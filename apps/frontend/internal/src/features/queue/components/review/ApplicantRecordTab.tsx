@@ -665,58 +665,62 @@ export function ApplicantRecordTab({
         <View style={{ height: 80 }} />
       </ScrollView>
 
-      <EditApplicantProfileModal
-        visible={isEditProfileModalOpen}
-        onClose={() => setIsEditProfileModalOpen(false)}
-        applicationId={app.id}
-        applicant={resolvedActiveApplicant}
-        onSuccess={async (updatedApplicant) => {
-          if (updatedApplicant) {
-            setLocalApplicants((prev) =>
-              prev.map((item, idx) => (idx === activeIdx ? { ...item, ...updatedApplicant } : item))
-            );
+      {isEditProfileModalOpen && (
+        <EditApplicantProfileModal
+          visible={isEditProfileModalOpen}
+          onClose={() => setIsEditProfileModalOpen(false)}
+          applicationId={app.id}
+          applicant={resolvedActiveApplicant}
+          onSuccess={async (updatedApplicant) => {
+            if (updatedApplicant) {
+              setLocalApplicants((prev) =>
+                prev.map((item, idx) => (idx === activeIdx ? { ...item, ...updatedApplicant } : item))
+              );
+            }
+            await mutateApplications(app.id);
+          }}
+        />
+      )}
+
+      {isEditFormValuesModalOpen && (
+        <EditFormValuesModal
+          visible={isEditFormValuesModalOpen}
+          onClose={() => setIsEditFormValuesModalOpen(false)}
+          applicationId={app.id}
+          applicantId={activeApplicant?.id || app.id}
+          applicantName={activeApplicant?.name}
+          submissionId={cleanFormData?.submissionId}
+          formSections={cleanFormData?.sections}
+          flatFormValues={flatFormValues}
+          serviceTitle={app.serviceName || app.permitTitle}
+          serviceCode={canonicalForm.code}
+          selectedVariantName={effectiveVariantName}
+          selectedVariantId={effectiveVariantId}
+          secondaryVariantId={activeApplicant?.secondaryServiceVariantId ?? app.secondaryServiceVariantId ?? null}
+          secondaryVariantName={activeApplicant?.secondaryServiceVariantName ?? app.secondaryServiceVariantName ?? null}
+          includeModification={Boolean(activeApplicant?.includeModification ?? app.includeModification)}
+          includeDuplicate={Boolean(activeApplicant?.includeDuplicate ?? app.includeDuplicate)}
+          applicationType={effectiveAppType}
+          applicantType={
+            (activeApplicant?.applicantType || app.applicantType || '').toLowerCase() === 'company'
+              ? 'company'
+              : 'individual'
           }
-          await mutateApplications(app.id);
-          updateApplication(app.id, {});
-        }}
-      />
+          onSuccess={async () => {
+            await mutateApplications(app.id);
+          }}
+        />
+      )}
 
-      <EditFormValuesModal
-        visible={isEditFormValuesModalOpen}
-        onClose={() => setIsEditFormValuesModalOpen(false)}
-        applicationId={app.id}
-        applicantId={activeApplicant?.id || app.id}
-        applicantName={activeApplicant?.name}
-        submissionId={cleanFormData?.submissionId}
-        formSections={cleanFormData?.sections}
-        flatFormValues={flatFormValues}
-        serviceTitle={app.serviceName || app.permitTitle}
-        serviceCode={canonicalForm.code}
-        selectedVariantName={effectiveVariantName}
-        selectedVariantId={effectiveVariantId}
-        secondaryVariantId={activeApplicant?.secondaryServiceVariantId ?? app.secondaryServiceVariantId ?? null}
-        secondaryVariantName={activeApplicant?.secondaryServiceVariantName ?? app.secondaryServiceVariantName ?? null}
-        includeModification={Boolean(activeApplicant?.includeModification ?? app.includeModification)}
-        includeDuplicate={Boolean(activeApplicant?.includeDuplicate ?? app.includeDuplicate)}
-        applicationType={effectiveAppType}
-        applicantType={
-          (activeApplicant?.applicantType || app.applicantType || '').toLowerCase() === 'company'
-            ? 'company'
-            : 'individual'
-        }
-        onSuccess={async () => {
-          await mutateApplications(app.id);
-          updateApplication(app.id, {});
-        }}
-      />
-
-      <ApplicationFormPdfPreviewModal
-        visible={isFormPdfPreviewOpen}
-        app={app}
-        initialApplicantId={activeApplicant?.id}
-        canonicalForm={activeCanonicalForm}
-        onClose={() => setIsFormPdfPreviewOpen(false)}
-      />
+      {isFormPdfPreviewOpen && (
+        <ApplicationFormPdfPreviewModal
+          visible={isFormPdfPreviewOpen}
+          app={app}
+          initialApplicantId={activeApplicant?.id}
+          canonicalForm={activeCanonicalForm}
+          onClose={() => setIsFormPdfPreviewOpen(false)}
+        />
+      )}
     </View>
   );
 }

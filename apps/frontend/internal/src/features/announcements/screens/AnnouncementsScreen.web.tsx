@@ -12,9 +12,11 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { Icon as Lucide, SPACING, TYPOGRAPHY, useTheme, SkeletonLoader, toast } from '@edge/ui';
+import { mutate as globalMutate } from 'swr';
 import {
   useManagedAnnouncements,
   announcementService,
+  matchesSwrKeyPrefix,
   SystemAnnouncementDto,
   AnnouncementAudience,
   AnnouncementType,
@@ -369,6 +371,11 @@ export function AnnouncementsScreen() {
         setEditingAnn(null);
         showToast('Regional announcement updated successfully.', 'success');
         await refetch();
+        await globalMutate(
+          (key: unknown) => matchesSwrKeyPrefix(key, ['/api/v2/announcements']),
+          undefined,
+          { revalidate: true }
+        );
       } else {
         setFormError(err ?? 'Failed to update announcement. Please check your input and try again.');
       }
@@ -396,6 +403,11 @@ export function AnnouncementsScreen() {
           'success'
         );
         await refetch();
+        await globalMutate(
+          (key: unknown) => matchesSwrKeyPrefix(key, ['/api/v2/announcements']),
+          undefined,
+          { revalidate: true }
+        );
       } else {
         setFormError(err ?? 'Failed to create announcement. Please check your input and try again.');
       }
@@ -418,6 +430,11 @@ export function AnnouncementsScreen() {
         'success'
       );
       await refetch();
+      await globalMutate(
+        (key: unknown) => matchesSwrKeyPrefix(key, ['/api/v2/announcements']),
+        undefined,
+        { revalidate: true }
+      );
     } else {
       setPublishError(err ?? `Failed to ${nextState ? 'publish' : 'unpublish'} announcement.`);
     }
@@ -435,6 +452,11 @@ export function AnnouncementsScreen() {
       setAnnToDelete(null);
       showToast('Announcement deleted successfully.', 'success');
       await refetch();
+      await globalMutate(
+        (key: unknown) => matchesSwrKeyPrefix(key, ['/api/v2/announcements']),
+        undefined,
+        { revalidate: true }
+      );
     } else {
       setDeleteError(err ?? 'Failed to delete announcement.');
     }

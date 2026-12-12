@@ -193,9 +193,19 @@ export function useGeographicLocations(params?: UseGeographicLocationsParams) {
     return filtered.length > 0 ? filtered : allProvinces;
   }, [allProvinces, resolvedRegionId]);
 
+  const hasUnresolvedProvinceHint =
+    (params?.provinceId !== undefined && params.provinceId.trim().length > 0) ||
+    (params?.provinceName !== undefined && params.provinceName.trim().length > 0);
+  const hasMunicipalityHintOnly =
+    !hasUnresolvedProvinceHint &&
+    ((params?.municipalityId !== undefined && params.municipalityId.trim().length > 0) ||
+      (params?.municipalityName !== undefined && params.municipalityName.trim().length > 0));
+
   const municipalitiesKey = resolvedProvinceId
     ? `/api/v2/municipalities?provinceId=${resolvedProvinceId}&activeOnly=true`
-    : '/api/v2/municipalities?activeOnly=true';
+    : !loadingProvinces && hasMunicipalityHintOnly
+      ? '/api/v2/municipalities?activeOnly=true'
+      : null;
 
   const { data: municipalitiesData, isLoading: loadingMunicipalities } = useSWR<GeographicMunicipalityDto[]>(
     municipalitiesKey,

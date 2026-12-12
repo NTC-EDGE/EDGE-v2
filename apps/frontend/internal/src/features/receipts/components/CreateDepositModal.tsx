@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   StyleSheet,
   View,
@@ -39,6 +39,15 @@ export function CreateDepositModal({
   const [remarks, setRemarks] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!visible) return;
+    if (bankAccounts.length > 0 && !bankAccounts.some((acc) => acc.id === bankAccountId)) {
+      setBankAccountId(bankAccounts[0]?.id ?? '');
+    }
+    setSelectedReceiptIds(undepositedReceipts.map((r) => r.id));
+    setErrorMsg(null);
+  }, [visible, bankAccounts, undepositedReceipts]);
 
   const selectedReceipts = undepositedReceipts.filter((r) => selectedReceiptIds.includes(r.id));
   const totalCash = selectedReceipts.filter((r) => r.paymentMethod === 'Cash').reduce((s, r) => s + r.amount, 0);

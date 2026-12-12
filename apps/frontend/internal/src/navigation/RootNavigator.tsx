@@ -5,8 +5,9 @@ import {
   useNavigationContainerRef,
   type ParamListBase,
   COLORS,
-  SkeletonLoader,
+  GlobalLoadingModal,
 } from "@edge/ui";
+import { useApiActivity } from "@edge/api";
 import { UnauthStack } from "./stacks/UnauthStack";
 import { AuthStack } from "./stacks/AuthStack";
 import { unauthLinking, authLinking } from "./config/linking";
@@ -17,11 +18,15 @@ import {
   useRouteTracker,
 } from "../hooks/useWebNavigationSync";
 
+const edgeLogo = require("../../assets/logo.png");
+const edgeWhiteLogo = require("../../assets/white-logo.png");
+
 const UnauthNavigation = createStaticNavigation(UnauthStack);
 const AuthNavigation = createStaticNavigation(AuthStack);
 
 export function RootNavigator() {
   const { isAuthenticated, isLoading } = useAuthContext();
+  const apiActivity = useApiActivity();
   const navigationRef = useNavigationContainerRef<ParamListBase>();
   const [activeScreen, setActiveScreen] = useState(
     isAuthenticated ? "Dashboard" : "Landing"
@@ -37,31 +42,51 @@ export function RootNavigator() {
     setScreenTitle(title);
   });
 
+  const loadingModal = (
+    <GlobalLoadingModal
+      activeMutations={apiActivity.activeMutations}
+      activeForegroundGets={apiActivity.activeForegroundGets}
+      manualBusyCount={apiActivity.manualBusyCount + (isLoading ? 1 : 0)}
+      manualMessage={isLoading ? "Loading workspace..." : apiActivity.manualMessage}
+      logoSource={edgeLogo}
+      darkLogoSource={edgeWhiteLogo}
+      mutationDelayMs={isLoading ? 0 : 120}
+    />
+  );
+
   if (isLoading) {
     return (
       <View style={styles.loadingContainer}>
-        <SkeletonLoader height={60} width={280} borderRadius={12} />
+        {loadingModal}
       </View>
     );
   }
 
   // Unauthenticated Flow
   if (!isAuthenticated) {
-    return <UnauthNavigation linking={unauthLinking} />;
+    return (
+      <>
+        <UnauthNavigation linking={unauthLinking} />
+        {loadingModal}
+      </>
+    );
   }
 
   // Authenticated Flow (Wrapped in our Adaptive App Layout)
   return (
-    <AppLayout
-      activeScreen={activeScreen}
-      onNavigate={(screen) => {
-        if (navigationRef.isReady()) {
-          navigationRef.navigate(screen);
-        }
-      }}
-    >
-      <AuthNavigation ref={navigationRef} linking={authLinking} />
-    </AppLayout>
+    <>
+      <AppLayout
+        activeScreen={activeScreen}
+        onNavigate={(screen) => {
+          if (navigationRef.isReady()) {
+            navigationRef.navigate(screen);
+          }
+        }}
+      >
+        <AuthNavigation ref={navigationRef} linking={authLinking} />
+      </AppLayout>
+      {loadingModal}
+    </>
   );
 }
 

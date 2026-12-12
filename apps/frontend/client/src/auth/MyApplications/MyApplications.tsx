@@ -10,7 +10,9 @@ import {
   useWindowDimensions,
   Modal,
 } from "react-native";
-import { Icon } from "@edge/ui";
+import { Icon, useFocusEffect } from "@edge/ui";
+import { mutate as globalMutate } from "swr";
+import { subscribeRealtimeDomainEvent, matchesSwrKeyPrefix } from "@edge/api";
 import { useApi } from "../../shared/hooks/useApi";
 import { extractApiErrorMessage } from "../../shared/components/Toast";
 import {
@@ -194,8 +196,8 @@ export function MyApplications() {
 
   // Fetch applications from /api/v2/applications/me with pagination, search, and mode/status filters
   const fetchApplications = useCallback(async (isSilent = false) => {
-    // Prevent background focus events from stacking concurrent duplicate requests while one is in flight
-    if (isSilent && isFetchingRef.current) {
+    // Prevent stacked duplicate requests while a fetch is already in flight
+    if (isFetchingRef.current) {
       return;
     }
 
@@ -368,7 +370,14 @@ export function MyApplications() {
       setToastMessage(`Renewal draft created for ${renewalTargetApp.serviceName || 'license'}.`);
       setTimeout(() => setToastMessage(null), 4000);
       setRenewalTargetApp(null);
-      await fetchApplications(true);
+      await Promise.all([
+        fetchApplications(true),
+        globalMutate(
+          (key: unknown) => matchesSwrKeyPrefix(key, ['/api/v2/applications/me/drafts', '/api/v2/service-categories']),
+          undefined,
+          { revalidate: true }
+        ),
+      ]);
     } catch (err: unknown) {
       console.error('Failed to initiate renewal:', err);
       const errMsg = extractApiErrorMessage(err) || 'Could not initiate renewal draft. Please try again.';
@@ -378,6 +387,18 @@ export function MyApplications() {
       setIsRenewing(false);
     }
   }, [renewalTargetApp, api, fetchApplications]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void fetchApplications(true);
+    }, [fetchApplications])
+  );
+
+  useEffect(() => {
+    return subscribeRealtimeDomainEvent('applications', () => {
+      void fetchApplications(true);
+    });
+  }, [fetchApplications]);
 
   useEffect(() => {
     let isMounted = true;
@@ -495,6 +516,7 @@ export function MyApplications() {
               </View>
               <TouchableOpacity
                 onPress={handleManualRefresh}
+                disabled={isLoading}
                 style={{
                   flexDirection: "row",
                   alignItems: "center",
@@ -506,13 +528,18 @@ export function MyApplications() {
                   paddingHorizontal: 14,
                   borderRadius: 8,
                   gap: 6,
+                  opacity: isLoading ? 0.65 : 1,
                   alignSelf: isMobile ? "flex-start" : "auto",
                 }}
                 activeOpacity={0.8}
               >
-                <Icon name="refresh-cw" size={14} color="#1D4ED8" />
+                {isLoading ? (
+                  <ActivityIndicator size="small" color="#1D4ED8" />
+                ) : (
+                  <Icon name="refresh-cw" size={14} color="#1D4ED8" />
+                )}
                 <Text style={{ fontFamily: "Inter", fontSize: 12, fontWeight: "700", color: "#1D4ED8" }}>
-                  Refresh
+                  {isLoading ? "Refreshing..." : "Refresh"}
                 </Text>
               </TouchableOpacity>
             </View>

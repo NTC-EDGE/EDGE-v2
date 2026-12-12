@@ -533,10 +533,13 @@ export default function SystemConfigPage() {
     let hasError = false;
     let lastErrorMsg = "";
 
-    for (const key of keysToPersist) {
-      const valueToSave = configsState[key] ?? DEFAULT_CONFIG_VALUES[key];
-      const categoryForKey = KEY_TO_CATEGORY[key] ?? "General";
-      if (valueToSave !== undefined) {
+    const results = await Promise.all(
+      keysToPersist.map(async (key) => {
+        const valueToSave = configsState[key] ?? DEFAULT_CONFIG_VALUES[key];
+        const categoryForKey = KEY_TO_CATEGORY[key] ?? "General";
+        if (valueToSave === undefined) {
+          return null;
+        }
         const existingItem = configs.find((c) => c.key === key);
         const [, err] = await safeAsync(
           updateSystemConfig({
@@ -549,10 +552,14 @@ export default function SystemConfigPage() {
               `Global ${categoryForKey} configuration`,
           })
         );
-        if (err) {
-          hasError = true;
-          lastErrorMsg = getErrorMessage(err, "Failed to update configuration setting.");
-        }
+        return err;
+      })
+    );
+
+    for (const err of results) {
+      if (err) {
+        hasError = true;
+        lastErrorMsg = getErrorMessage(err, "Failed to update configuration setting.");
       }
     }
 

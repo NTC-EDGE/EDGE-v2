@@ -6,17 +6,20 @@ import { tokenCache } from "@clerk/expo/token-cache";
 import { ActivityIndicator, Platform, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { useEffect, useRef, useState } from "react";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import { Icon, TYPOGRAPHY, ThemeProvider } from "@edge/ui";
+import { GlobalLoadingModal, Icon, TYPOGRAPHY, ThemeProvider } from "@edge/ui";
 import {
   isWebSsoCallbackSearch,
   setTokenProvider,
   storeOneTimeSsoError,
   stripSsoCallbackParams,
   toSameOriginRelativePath,
+  useApiActivity,
   usePublicSystemConfig,
 } from "@edge/api";
 import { UnauthNavigation, AuthNavigation, clientLinking } from "./src/routes";
 import { ToastProvider } from "./src/shared/components/Toast";
+
+const clientEdgeLogo = require("./assets/logo.png");
 
 if (Platform.OS !== "web") {
   WebBrowser.maybeCompleteAuthSession();
@@ -43,13 +46,15 @@ if (publishableKey.length === 0) {
 function AppContent() {
   const { isSignedIn, isLoaded, getToken, signOut } = useAuth();
   const clerk = useClerk();
+  const apiActivity = useApiActivity();
+  const [isSigningOutMaintenance, setIsSigningOutMaintenance] = useState(false);
   const {
     config: publicConfig,
     isLoading: isCheckingConfig,
     refetch: refetchPublicConfig,
   } = usePublicSystemConfig({
     revalidateOnFocus: true,
-    refreshInterval: 15000,
+    refreshInterval: 120000,
   });
   const [isRefreshingStatus, setIsRefreshingStatus] = useState(false);
   const ssoCallbackHandledRef = useRef(false);
@@ -213,10 +218,17 @@ function AppContent() {
             <TouchableOpacity
               onPress={handleCheckStatus}
               disabled={isRefreshingStatus || isCheckingConfig}
-              style={maintenanceStyles.primaryBtn}
+              style={[
+                maintenanceStyles.primaryBtn,
+                (isRefreshingStatus || isCheckingConfig) && { opacity: 0.7 },
+              ]}
               activeOpacity={0.85}
             >
-              <Icon name="refresh-cw" size={15} color="#FFFFFF" />
+              {isRefreshingStatus || isCheckingConfig ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <Icon name="refresh-cw" size={15} color="#FFFFFF" />
+              )}
               <Text style={maintenanceStyles.primaryBtnText}>
                 {isRefreshingStatus ? "Checking Status..." : "Check System Status"}
               </Text>
@@ -224,14 +236,27 @@ function AppContent() {
 
             {isSignedIn && (
               <TouchableOpacity
-                onPress={() => {
-                  void signOut();
+                disabled={isSigningOutMaintenance}
+                onPress={async () => {
+                  if (isSigningOutMaintenance) return;
+                  setIsSigningOutMaintenance(true);
+                  try {
+                    await signOut();
+                  } finally {
+                    setIsSigningOutMaintenance(false);
+                  }
                 }}
-                style={maintenanceStyles.secondaryBtn}
+                style={[maintenanceStyles.secondaryBtn, isSigningOutMaintenance && { opacity: 0.6 }]}
                 activeOpacity={0.8}
               >
-                <Icon name="log-out" size={15} color="#475569" />
-                <Text style={maintenanceStyles.secondaryBtnText}>Sign Out of Account</Text>
+                {isSigningOutMaintenance ? (
+                  <ActivityIndicator size="small" color="#475569" />
+                ) : (
+                  <Icon name="log-out" size={15} color="#475569" />
+                )}
+                <Text style={maintenanceStyles.secondaryBtnText}>
+                  {isSigningOutMaintenance ? "Signing Out..." : "Sign Out of Account"}
+                </Text>
               </TouchableOpacity>
             )}
           </View>
@@ -240,11 +265,31 @@ function AppContent() {
     );
   }
 
+  const globalLoader = (
+    <GlobalLoadingModal
+      activeMutations={apiActivity.activeMutations}
+      activeForegroundGets={apiActivity.activeForegroundGets}
+      manualBusyCount={apiActivity.manualBusyCount}
+      manualMessage={apiActivity.manualMessage}
+      logoSource={clientEdgeLogo}
+    />
+  );
+
   if (!isSignedIn) {
-    return <UnauthNavigation linking={clientLinking} />;
+    return (
+      <>
+        <UnauthNavigation linking={clientLinking} />
+        {globalLoader}
+      </>
+    );
   }
 
-  return <AuthNavigation linking={clientLinking} />;
+  return (
+    <>
+      <AuthNavigation linking={clientLinking} />
+      {globalLoader}
+    </>
+  );
 }
 
 const maintenanceStyles = StyleSheet.create({

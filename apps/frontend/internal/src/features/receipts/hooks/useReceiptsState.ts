@@ -1,4 +1,5 @@
-import { useState, useMemo, useCallback } from 'react';
+import { useState, useMemo, useCallback, useEffect } from 'react';
+import { mutate as globalMutate } from 'swr';
 import {
   usePendingPayments,
   useOrBooklets,
@@ -10,6 +11,7 @@ import {
   useCashierRcdReport,
   useCancelledOrReport,
   mutateApplications,
+  matchesSwrKeyPrefix,
   PendingPaymentDto,
   OrBookletDto,
   OfficialReceiptDto,
@@ -147,12 +149,20 @@ export function useReceiptsState(options: UseReceiptsStateOptions | boolean = tr
   const cancelledReportTenantId =
     canViewReportsTab && activeTab === 'reports' && reportSubTab === 'cancelled' ? tenantId : null;
 
+  const [debouncedSearch, setDebouncedSearch] = useState(searchQuery);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchQuery.trim());
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
   // SWR hooks (Invoked on-demand per tab to prevent backend overload)
   const {
     pendingPayments,
     isLoading: isLoadingPendingPayments,
     mutate: mutatePendingPayments,
-  } = usePendingPayments(pendingPaymentsTenantId, searchQuery.trim().length > 0 ? searchQuery.trim() : undefined);
+  } = usePendingPayments(pendingPaymentsTenantId, debouncedSearch.length > 0 ? debouncedSearch : undefined);
 
   const {
     booklets,
@@ -174,7 +184,7 @@ export function useReceiptsState(options: UseReceiptsStateOptions | boolean = tr
     tenantId: receiptsTenantId,
     status: isReceiptStatus(statusFilter) ? statusFilter : undefined,
     paymentMethod: isPaymentMethod(paymentMethodFilter) ? paymentMethodFilter : undefined,
-    search: searchQuery.trim().length > 0 ? searchQuery.trim() : undefined,
+    search: debouncedSearch.length > 0 ? debouncedSearch : undefined,
   });
 
   const {
@@ -230,28 +240,17 @@ export function useReceiptsState(options: UseReceiptsStateOptions | boolean = tr
     setSelectedPendingPayment(null);
   }, []);
 
-  const refreshAll = useCallback(() => {
-    void mutatePendingPayments();
-    void mutateBooklets();
-    void mutateNextOr();
-    void mutateReceipts();
-    void mutateUndeposited();
-    void mutateBankAccounts();
-    void mutateDeposits();
-    void mutateRcd();
-    void mutateCancelled();
-    void mutateApplications();
-  }, [
-    mutatePendingPayments,
-    mutateBooklets,
-    mutateNextOr,
-    mutateReceipts,
-    mutateUndeposited,
-    mutateBankAccounts,
-    mutateDeposits,
-    mutateRcd,
-    mutateCancelled,
-  ]);
+  const refreshAll = useCallback(async () => {
+    await Promise.all([
+      globalMutate(
+        (key: unknown) =>
+          matchesSwrKeyPrefix(key, ['/api/v2/receipts', '/api/v2/bank-accounts']),
+        undefined,
+        { revalidate: true }
+      ),
+      mutateApplications(),
+    ]);
+  }, []);
 
   return {
     tenantId,

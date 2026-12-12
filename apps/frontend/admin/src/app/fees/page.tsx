@@ -344,9 +344,8 @@ function FeesNotesContent() {
     (activeTab === "conditional-rules" && loadingConditionalRules) ||
     (activeTab === "service-variant-element-fees" && loadingSVEFees);
 
-  const invalidatePrefix = (prefix: string) => {
+  const invalidatePrefix = (prefix: string): Promise<unknown> =>
     globalMutate((key: unknown) => typeof key === "string" && key.startsWith(prefix));
-  };
 
   const handleManageServiceFees = (group: ServiceFeeGroup) => {
     setManageDialog({
@@ -476,8 +475,9 @@ function FeesNotesContent() {
       setIsCreateOpen(false);
       setCreateContext({});
       showToast.success("Record registered successfully.");
-    } catch {
+    } catch (err: unknown) {
       showToast.error("An error occurred while registering the record.");
+      throw err;
     }
   };
 
@@ -551,8 +551,9 @@ function FeesNotesContent() {
       }
       setIsEditOpen(false);
       showToast.success("Record updated successfully.");
-    } catch {
+    } catch (err: unknown) {
       showToast.error("An error occurred while updating the record.");
+      throw err;
     }
   };
 

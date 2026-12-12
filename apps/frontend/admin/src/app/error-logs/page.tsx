@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useErrorLogService, SystemErrorLog } from "@/services/errorLogService";
 import {
   AlertCircle,
@@ -18,12 +18,20 @@ export default function ErrorLogsPage() {
   const { useErrorLogs } = useErrorLogService();
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
+  const [debouncedSearchTerm, setDebouncedSearchTerm] = useState("");
   const [levelFilter, setLevelFilter] = useState("ALL");
   const [page, setPage] = useState(1);
   const [selectedError, setSelectedError] = useState<SystemErrorLog | null>(null);
   const pageSize = 15;
 
-  const { data: responseData, isLoading, error } = useErrorLogs(page, pageSize, levelFilter, searchTerm);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearchTerm(searchTerm.trim());
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [searchTerm]);
+
+  const { data: responseData, isLoading, error } = useErrorLogs(page, pageSize, levelFilter, debouncedSearchTerm);
 
   const errorLogs: SystemErrorLog[] = responseData?.items ?? [];
   const totalCount = responseData?.totalCount ?? errorLogs.length;

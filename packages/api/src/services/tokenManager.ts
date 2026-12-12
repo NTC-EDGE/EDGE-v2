@@ -10,6 +10,7 @@ let activeTokenProvider: TokenProvider | null = null;
 let staticToken: string | null = null;
 let activeTenantId: string | null = null;
 let refreshInFlightPromise: Promise<string | null> | null = null;
+let tokenFetchInFlightPromise: Promise<string | null> | null = null;
 let lastUnauthorizedNotifyAt = 0;
 
 const UNAUTHORIZED_NOTIFY_COOLDOWN_MS = 2000;
@@ -165,23 +166,37 @@ export async function getLatestToken(options?: TokenProviderOptions): Promise<st
   }
 
   if (activeTokenProvider !== null) {
-    try {
-      let token = await activeTokenProvider(options);
-      if (token === null || token.length === 0) {
-        // Brief pause to allow Clerk SDK hydration to complete on initial mount
-        await new Promise((resolve) => setTimeout(resolve, 250));
-        if (activeTokenProvider !== null) {
-          token = await activeTokenProvider(options);
-        }
-      }
-      if (token !== null && token.length > 0) {
-        return token;
-      }
-    } catch (err: unknown) {
-      console.warn('[TokenManager] Failed to retrieve dynamic auth token from provider:', err);
+    if (tokenFetchInFlightPromise !== null) {
+      return tokenFetchInFlightPromise;
     }
-    // Never fall back to a stale staticToken when a dynamic token provider is active
-    return null;
+
+    const provider = activeTokenProvider;
+    const promise = (async (): Promise<string | null> => {
+      try {
+        let token = await provider(options);
+        if (token === null || token.length === 0) {
+          // Brief pause to allow Clerk SDK hydration to complete on initial mount
+          await new Promise((resolve) => setTimeout(resolve, 250));
+          if (activeTokenProvider !== null) {
+            token = await activeTokenProvider(options);
+          }
+        }
+        if (token !== null && token.length > 0) {
+          return token;
+        }
+      } catch (err: unknown) {
+        console.warn('[TokenManager] Failed to retrieve dynamic auth token from provider:', err);
+      }
+      // Never fall back to a stale staticToken when a dynamic token provider is active
+      return null;
+    })().finally(() => {
+      if (tokenFetchInFlightPromise === promise) {
+        tokenFetchInFlightPromise = null;
+      }
+    });
+
+    tokenFetchInFlightPromise = promise;
+    return promise;
   }
   return staticToken;
 }

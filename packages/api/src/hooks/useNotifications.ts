@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSWRConfig } from 'swr';
 import { useAuthenticatedSWR } from '../apiClient';
+import { matchesSwrKeyPrefix, emitRealtimeDomainEvent } from '../services/apiActivityTracker';
 import {
   PaginatedApiResponse,
   RealtimeNotificationPayload,
@@ -157,27 +158,43 @@ export function useNotifications(options?: UseNotificationsOptions): UseNotifica
         payload.typeName === 'ApplicationIncoming' ||
         payload.typeName === 'ApplicationEndorsed' ||
         payload.typeName === 'ApplicationReturned' ||
-        payload.typeName === 'ApplicationStatusUpdate'
+        payload.typeName === 'ApplicationStatusUpdate' ||
+        payload.typeName === 'ApplicationApproved' ||
+        payload.typeName === 'PaymentConfirmed'
       ) {
         void globalMutate(
           (key: unknown) =>
-            typeof key === 'string' &&
-            (key.includes('/api/v2/applications') || key.includes('/api/v2/orders-of-payment')),
+            matchesSwrKeyPrefix(key, [
+              '/api/v2/applications',
+              '/api/v2/orders-of-payment',
+              '/api/v2/receipts',
+            ]),
           undefined,
           { revalidate: true }
         );
+        emitRealtimeDomainEvent('applications');
+        emitRealtimeDomainEvent('receipts');
       } else if (payload.typeName === 'ChatMessage') {
         void globalMutate(
-          (key: unknown) => typeof key === 'string' && key.includes('/api/v2/chat/conversations'),
+          (key: unknown) => matchesSwrKeyPrefix(key, ['/api/v2/chat/conversations']),
           undefined,
           { revalidate: true }
         );
+        emitRealtimeDomainEvent('chat');
       } else if (payload.typeName === 'MeetingInvite') {
         void globalMutate(
-          (key: unknown) => typeof key === 'string' && key.includes('/api/v2/meetings'),
+          (key: unknown) => matchesSwrKeyPrefix(key, ['/api/v2/meetings']),
           undefined,
           { revalidate: true }
         );
+        emitRealtimeDomainEvent('meetings');
+      } else if (payload.typeName === 'SystemAnnouncement') {
+        void globalMutate(
+          (key: unknown) => matchesSwrKeyPrefix(key, ['/api/v2/announcements']),
+          undefined,
+          { revalidate: true }
+        );
+        emitRealtimeDomainEvent('announcements');
       }
     });
 
