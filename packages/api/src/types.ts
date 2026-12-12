@@ -2130,3 +2130,59 @@ export interface ApplicationFormSubmissionDto {
   version: string;
   sections: ApplicationFormSectionDto[];
 }
+
+// ─── User Notifications & Real-Time Alerts ──────────────────────────
+
+export type NotificationSoundEvent =
+  | 'incoming_application'
+  | 'endorsed_application'
+  | 'returned_application'
+  | 'chat_message'
+  | 'general'
+  | 'none';
+
+export type NotificationTypeName =
+  | 'ChatMessage'
+  | 'GroupMention'
+  | 'MeetingInvite'
+  | 'MeetingStarted'
+  | 'SystemAnnouncement'
+  | 'ApplicationRenewalReminder'
+  | 'ApplicationStatusUpdate'
+  | 'ApplicationIncoming'
+  | 'ApplicationEndorsed'
+  | 'ApplicationReturned'
+  | 'SupportTicketUpdate'
+  | 'ClientFeedbackReceived'
+  | string;
+
+export interface UserNotificationDto {
+  id: string;
+  userId: string;
+  tenantId?: string | null;
+  type: number;
+  typeName: NotificationTypeName;
+  soundEvent: NotificationSoundEvent | string;
+  title: string;
+  body: string;
+  actionUrl?: string | null;
+  isRead: boolean;
+  readAt?: string | null;
+  referenceId?: string | null;
+  createdAt: string;
+}
+
+export interface RealtimeNotificationPayload {
+  id: string;
+  type: number;
+  typeName: NotificationTypeName;
+  title: string;
+  body: string;
+  actionUrl?: string | null;
+  referenceId?: string | null;
+  tenantId?: string | null;
+  targetRole?: string | null;
+  soundEvent: NotificationSoundEvent | string;
+  isRead: boolean;
+  createdAt: string;
+}

@@ -148,7 +148,7 @@ export function Sidebar({
     pagination?.totalCount ??
     (Array.isArray(applications) ? applications.length : 0);
 
-  const { totalUnreadCount: unreadChatCount } = useChatConversations(user?.tenantId, user?.id);
+  const { totalUnreadCount: unreadChatCount } = useChatConversations(user?.tenantId, user?.id, { syncUrlTab: false });
 
   const enrichedLinks = links.map((link) => {
     if (link.screen === 'Activities' || link.name === 'Activities') {

@@ -18,6 +18,7 @@ public class AddConversationParticipantsCommandHandler : IRequestHandler<AddConv
     private readonly ITenantRepository _tenantRepository;
     private readonly ICurrentUserService _currentUserService;
     private readonly IUnitOfWork _unitOfWork;
+    private readonly IChatNotificationService? _chatNotificationService;
 
     public AddConversationParticipantsCommandHandler(
         IConversationRepository conversationRepository,
@@ -25,7 +26,8 @@ public class AddConversationParticipantsCommandHandler : IRequestHandler<AddConv
         ITenantMemberRepository tenantMemberRepository,
         ITenantRepository tenantRepository,
         ICurrentUserService currentUserService,
-        IUnitOfWork unitOfWork)
+        IUnitOfWork unitOfWork,
+        IChatNotificationService? chatNotificationService = null)
     {
         _conversationRepository = conversationRepository;
         _userRepository = userRepository;
@@ -33,6 +35,7 @@ public class AddConversationParticipantsCommandHandler : IRequestHandler<AddConv
         _tenantRepository = tenantRepository;
         _currentUserService = currentUserService;
         _unitOfWork = unitOfWork;
+        _chatNotificationService = chatNotificationService;
     }
 
     public async Task<ConversationDto> Handle(AddConversationParticipantsCommand request, CancellationToken cancellationToken)
@@ -117,6 +120,16 @@ public class AddConversationParticipantsCommandHandler : IRequestHandler<AddConv
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
         var updated = await _conversationRepository.GetByIdAsync(conversation.Id, cancellationToken);
+        if (_chatNotificationService != null && updated != null)
+        {
+            var notifyIds = updated.Participants
+                .Where(p => !p.HasLeft)
+                .Select(p => p.UserId)
+                .Distinct()
+                .ToList();
+            await _chatNotificationService.NotifyConversationUpdatedAsync(updated.Id, notifyIds, cancellationToken);
+        }
+
         return new ConversationDto
         {
             Id = updated!.Id,

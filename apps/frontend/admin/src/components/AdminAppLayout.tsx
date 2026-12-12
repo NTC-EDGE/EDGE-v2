@@ -8,6 +8,7 @@ import { SidebarNav } from "@/components/SidebarNav";
 import { BackendStatusIndicator } from "@/components/BackendStatusIndicator";
 import { ForbiddenAccessToast } from "@/components/ForbiddenAccessToast";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import { AdminNotificationBell } from "@/components/AdminNotificationBell";
 import { UserButton } from "@clerk/nextjs";
 
 import { AdminAuthGuard } from "@/components/AdminAuthGuard";
@@ -72,6 +73,7 @@ export function AdminAppLayout({ children }: { children: React.ReactNode }) {
               <BackendStatusIndicator />
             </div>
             <div className="flex items-center gap-2 sm:gap-4 shrink-0">
+              <AdminNotificationBell />
               <ThemeToggle />
               <UserButton />
             </div>

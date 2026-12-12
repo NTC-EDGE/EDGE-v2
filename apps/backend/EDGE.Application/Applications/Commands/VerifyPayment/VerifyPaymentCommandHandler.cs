@@ -121,7 +121,7 @@ public class VerifyPaymentCommandHandler : IRequestHandler<VerifyPaymentCommand,
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
-        if (_emailNotificationService != null && op.ApplicationId != Guid.Empty)
+        if (_emailNotificationService != null && op.ApplicationId != Guid.Empty && op.Application?.Status == ApplicationStatus.ForIssuance)
         {
             await _emailNotificationService.SendPaymentConfirmedForIssuanceAsync(
                 op.ApplicationId,

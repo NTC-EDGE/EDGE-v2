@@ -22,18 +22,10 @@ public class ChatHub : AuthenticatedHub<IChatClient>
         {
             var resolvedUserId = await ResolveUserIdAsync();
             var conversation = await _conversationRepository.GetByIdAsync(convId);
-            if (conversation != null)
+            if (conversation != null && resolvedUserId.HasValue && conversation.Participants.Any(p => p.UserId == resolvedUserId.Value && !p.HasLeft))
             {
-                if (resolvedUserId.HasValue && conversation.Participants.Any(p => p.UserId == resolvedUserId.Value && !p.HasLeft))
-                {
-                    await Groups.AddToGroupAsync(Context.ConnectionId, $"conv_{conversationId}");
-                    return;
-                }
-                if (conversation.Scope == Domain.Enums.ConversationScope.InterRegional)
-                {
-                    await Groups.AddToGroupAsync(Context.ConnectionId, $"conv_{conversationId}");
-                    return;
-                }
+                await Groups.AddToGroupAsync(Context.ConnectionId, $"conv_{conversationId}");
+                return;
             }
         }
         throw new HubException("Access denied: You are not an active participant in this conversation.");

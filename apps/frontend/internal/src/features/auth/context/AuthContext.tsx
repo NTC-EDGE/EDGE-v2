@@ -12,6 +12,7 @@ import {
   setTenantId,
   clearTokenState,
   clearApiCache,
+  realTimeService,
   subscribeUnauthorized,
   refreshAuthToken,
   TokenProviderOptions,
@@ -307,6 +308,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setSelectedRegionState(undefined);
     setMfaFactors(null);
     setBackendStaffClaims({});
+
+    try {
+      await realTimeService.disconnectAll();
+    } catch {
+      // Ignore SignalR disconnect errors on sign-out
+    }
 
     try {
       await clearApiCache();

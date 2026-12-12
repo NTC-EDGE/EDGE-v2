@@ -33,19 +33,22 @@ public class CancelOfficialReceiptCommandHandler : IRequestHandler<CancelOfficia
     private readonly IUserRepository _userRepository;
     private readonly ICurrentUserService _currentUserService;
     private readonly IUnitOfWork _unitOfWork;
+    private readonly IInAppNotificationDispatcher? _notificationDispatcher;
 
     public CancelOfficialReceiptCommandHandler(
         IOfficialReceiptRepository receiptRepository,
         IApplicationFullRepository appRepository,
         IUserRepository userRepository,
         ICurrentUserService currentUserService,
-        IUnitOfWork unitOfWork)
+        IUnitOfWork unitOfWork,
+        IInAppNotificationDispatcher? notificationDispatcher = null)
     {
         _receiptRepository = receiptRepository;
         _appRepository = appRepository;
         _userRepository = userRepository;
         _currentUserService = currentUserService;
         _unitOfWork = unitOfWork;
+        _notificationDispatcher = notificationDispatcher;
     }
 
     public async Task<ApiResponse<OfficialReceiptDto>> Handle(CancelOfficialReceiptCommand request, CancellationToken cancellationToken)
@@ -80,11 +83,13 @@ public class CancelOfficialReceiptCommandHandler : IRequestHandler<CancelOfficia
         receipt.CancellationReason = request.CancellationReason.Trim();
 
         // If tied to an Order of Payment, revert OP status to Billed/Processing so it can be settled again or corrected
+        EDGE.Domain.Entities.Application? cancelledApp = null;
         if (receipt.OrderOfPaymentId.HasValue)
         {
             var op = await _appRepository.GetOpByIdAsync(receipt.OrderOfPaymentId.Value, cancellationToken);
             if (op != null)
             {
+                cancelledApp = op.Application;
                 var allOpReceipts = await _receiptRepository.GetByOrderOfPaymentIdAsync(op.Id, cancellationToken);
                 var remainingValidReceipts = (allOpReceipts ?? Enumerable.Empty<OfficialReceipt>())
                     .Where(r => r.Id != receipt.Id && r.Status != ReceiptStatus.Cancelled)
@@ -159,6 +164,39 @@ public class CancelOfficialReceiptCommandHandler : IRequestHandler<CancelOfficia
 
         await _receiptRepository.UpdateAsync(receipt, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+        if (_notificationDispatcher != null && cancelledApp != null)
+        {
+            var app = cancelledApp;
+            var refNo = !string.IsNullOrWhiteSpace(app.ReferenceNumber) ? app.ReferenceNumber : app.Id.ToString("N")[..8].ToUpperInvariant();
+            if (app.UserId.HasValue && app.UserId.Value != Guid.Empty)
+            {
+                await _notificationDispatcher.DispatchToUsersAsync(
+                    userIds: new[] { app.UserId.Value },
+                    tenantId: app.TenantId,
+                    type: NotificationType.ApplicationReturned,
+                    title: $"Official Receipt Cancelled ({refNo})",
+                    body: $"Official Receipt #{receipt.OfficialReceiptNumber} was cancelled ({receipt.CancellationReason}). Status reverted to Pending Payment.",
+                    actionUrl: $"/my-applications?applicationId={app.Id}",
+                    referenceId: $"OR_CANCELLED:{receipt.Id}",
+                    targetRole: "client",
+                    soundEvent: NotificationSoundEvents.ReturnedApplication,
+                    cancellationToken: cancellationToken);
+            }
+
+            await _notificationDispatcher.DispatchToTenantRolesAsync(
+                tenantId: app.TenantId,
+                roleKeywords: new[] { "accountant", "evaluator" },
+                type: NotificationType.ApplicationReturned,
+                title: $"Official Receipt #{receipt.OfficialReceiptNumber} Cancelled ({refNo})",
+                body: $"Status for {refNo} reverted to Pending Payment. Reason: {receipt.CancellationReason}",
+                actionUrl: $"/queue?applicationId={app.Id}",
+                referenceId: $"OR_CANCELLED_STAFF:{receipt.Id}",
+                soundEvent: NotificationSoundEvents.ReturnedApplication,
+                fieldOfficeId: null,
+                excludeUserId: cashierContext.UserId,
+                cancellationToken: cancellationToken);
+        }
 
         string? issuedByName = null;
         if (receipt.IssuedByUserId.HasValue)

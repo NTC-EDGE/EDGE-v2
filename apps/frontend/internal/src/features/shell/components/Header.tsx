@@ -20,12 +20,17 @@ import {
   SPACING,
   TYPOGRAPHY,
   ThemeToggle,
+  toast,
   useTheme,
 } from '@edge/ui';
-import { useApplicationActivities, useStaffAnnouncements, SystemAnnouncementDto, getAnnouncementScopeLabel } from '@edge/api';
+import {
+  useNotifications,
+  useStaffAnnouncements,
+  SystemAnnouncementDto,
+  getAnnouncementScopeLabel,
+  RealtimeNotificationPayload,
+} from '@edge/api';
 import { InternalAnnouncementModal } from '../../announcements/components/InternalAnnouncementModal';
-import { useMeetingsList } from '../../meet/hooks/useMeetingsList';
-import { useChatConversations } from '../../chat/hooks/useChatConversations';
 import { UserRole, NAV_GROUP_ORDER, ROLE_NAVIGATION_LINKS, NavigationLink } from '../context/RoleContext';
 import { UserProfile as UserProfileType } from '../../auth/context/AuthContext';
 import { EditAccountModal } from '../../auth/components/EditAccountModal';
@@ -287,20 +292,36 @@ export function Header({
   const initials = getInitials(profileName);
   const breadcrumb = getBreadcrumb(activeScreen, currentRole);
 
-  // Applications and Announcements
-  const { applications } = useApplicationActivities(
-    {
-      tenantId: user?.tenantId,
-      queueTab: (currentRole === 'Chief of EOD' || currentRole === 'Regional Director') ? 'issuance' : 'pending',
-      scope: 'queue',
-      role: currentRole,
-      pageSize: 15,
-    },
-    {
-      refreshInterval: 30000,
-      revalidateOnFocus: true,
+  // Role-scoped real-time notifications from backend UserNotifications + /hubs/notifications + sound
+  const handleLiveNotification = useCallback((payload: RealtimeNotificationPayload) => {
+    const summary = payload.body ? `${payload.title} — ${payload.body}` : payload.title;
+    if (payload.typeName === 'ApplicationReturned') {
+      toast.warning(summary);
+    } else if (payload.typeName === 'ApplicationIncoming' || payload.typeName === 'ApplicationEndorsed') {
+      toast.success(summary);
+    } else {
+      toast.info(summary);
     }
-  );
+  }, []);
+
+  const {
+    notifications: serverNotifications,
+    unreadCount: serverUnreadCount,
+    hasMore: hasMoreNotifications,
+    loadMore: loadMoreNotifications,
+    markAsRead: markServerNotifAsRead,
+    markAllAsRead: markAllServerNotifsAsRead,
+    soundMuted,
+    toggleSoundMuted,
+    testSound,
+  } = useNotifications({
+    tenantId: user?.tenantId,
+    userKey: user?.id ?? user?.email,
+    pageSize: 20,
+    enabled: user !== null,
+    enableSound: true,
+    onLiveNotification: handleLiveNotification,
+  });
 
   const { announcements } = useStaffAnnouncements({
     tenantId: user?.tenantId,
@@ -309,71 +330,57 @@ export function Header({
     enabled: user !== null,
   });
 
-  const { meetings } = useMeetingsList(user?.tenantId);
-  const { conversations } = useChatConversations(user?.tenantId);
-
   const notifications = useMemo(() => {
     const list: Array<{
       id: string;
+      serverId?: string;
       appId?: string;
       title: string;
       description: string;
       timestamp?: string;
-      type: 'evaluation' | 'announcement' | 'meeting' | 'chat';
+      type: 'incoming' | 'endorsed' | 'returned' | 'evaluation' | 'announcement' | 'meeting' | 'chat';
       screen: string;
       isRead: boolean;
       rawAnnouncement?: SystemAnnouncementDto;
     }> = [];
 
-    if (Array.isArray(meetings)) {
-      for (const meet of meetings) {
-        if (meet.status === 'Scheduled' || meet.status === 'Live') {
-          list.push({
-            id: `meet_${meet.id}`,
-            title: meet.status === 'Live' ? 'Live Meeting Ongoing' : 'Upcoming Meet Reminder',
-            description: `${meet.title} (Host: ${meet.hostUserName})`,
-            timestamp: meet.scheduledStartTime,
-            type: 'meeting',
-            screen: 'Meet',
-            isRead: readNotifIds.has(`meet_${meet.id}`),
-          });
-        }
-      }
-    }
+    for (const notif of serverNotifications) {
+      let screen = 'Activities';
+      let appId: string | undefined;
+      let kind: 'incoming' | 'endorsed' | 'returned' | 'evaluation' | 'announcement' | 'meeting' | 'chat' = 'evaluation';
 
-    if (Array.isArray(conversations)) {
-      for (const conv of conversations) {
-        if (conv.unreadCount > 0) {
-          list.push({
-            id: `chat_${conv.id}`,
-            title: conv.title ?? 'New Message',
-            description: conv.lastMessagePreview ?? `${conv.unreadCount} unread message(s)`,
-            timestamp: conv.lastMessageAt ?? undefined,
-            type: 'chat',
-            screen: 'Chat',
-            isRead: readNotifIds.has(`chat_${conv.id}`),
-          });
+      if (notif.typeName === 'ChatMessage' || notif.typeName === 'GroupMention') {
+        screen = 'Chat';
+        kind = 'chat';
+      } else if (notif.typeName === 'MeetingInvite' || notif.typeName === 'MeetingStarted') {
+        screen = 'Meet';
+        kind = 'meeting';
+      } else if (notif.typeName === 'SystemAnnouncement') {
+        screen = 'Announcements';
+        kind = 'announcement';
+      } else {
+        if (notif.typeName === 'ApplicationIncoming') kind = 'incoming';
+        else if (notif.typeName === 'ApplicationEndorsed') kind = 'endorsed';
+        else if (notif.typeName === 'ApplicationReturned') kind = 'returned';
+        if (typeof notif.actionUrl === 'string') {
+          const match = notif.actionUrl.match(/applicationId=([0-9a-fA-F-]{36})/);
+          if (match && match[1]) {
+            appId = match[1];
+          }
         }
       }
-    }
 
-    if (Array.isArray(applications)) {
-      for (const app of applications) {
-        const notifDetails = getApplicationNotificationDetails(app, currentRole);
-        if (notifDetails === null) {
-          continue;
-        }
-        list.push({
-          id: `app_${app.id}`,
-          appId: app.id,
-          title: notifDetails.title,
-          description: notifDetails.description,
-          timestamp: app.submittedAt || app.createdAt,
-          type: 'evaluation',
-          screen: 'Activities',
-          isRead: readNotifIds.has(`app_${app.id}`),
-        });
-      }
+      list.push({
+        id: `srv_${notif.id}`,
+        serverId: notif.id,
+        appId,
+        title: notif.title,
+        description: notif.body,
+        timestamp: notif.createdAt,
+        type: kind,
+        screen,
+        isRead: notif.isRead,
+      });
     }
 
     if (Array.isArray(announcements)) {
@@ -395,27 +402,38 @@ export function Header({
     }
 
     return list;
-  }, [applications, announcements, meetings, conversations, readNotifIds]);
+  }, [serverNotifications, announcements, readNotifIds]);
 
   const unreadCount = useMemo(() => {
-    return notifications.filter((n) => !n.isRead).length;
-  }, [notifications]);
+    const unreadAnnouncements = notifications.filter((n) => n.type === 'announcement' && !n.isRead).length;
+    return serverUnreadCount + unreadAnnouncements;
+  }, [notifications, serverUnreadCount]);
 
   const markAllAsRead = useCallback(() => {
+    void markAllServerNotifsAsRead();
     const nextSet = new Set(readNotifIds);
     for (const n of notifications) {
-      nextSet.add(n.id);
+      if (!n.serverId) {
+        nextSet.add(n.id);
+      }
     }
     setReadNotifIds(nextSet);
     saveStoredReadNotifs(nextSet, user?.email);
-  }, [notifications, readNotifIds, user?.email]);
+  }, [markAllServerNotifsAsRead, notifications, readNotifIds, user?.email]);
 
-  const markAsRead = useCallback((id: string) => {
-    const nextSet = new Set(readNotifIds);
-    nextSet.add(id);
-    setReadNotifIds(nextSet);
-    saveStoredReadNotifs(nextSet, user?.email);
-  }, [readNotifIds, user?.email]);
+  const markAsRead = useCallback(
+    (id: string, serverId?: string) => {
+      if (serverId !== undefined && serverId.length > 0) {
+        void markServerNotifAsRead(serverId);
+        return;
+      }
+      const nextSet = new Set(readNotifIds);
+      nextSet.add(id);
+      setReadNotifIds(nextSet);
+      saveStoredReadNotifs(nextSet, user?.email);
+    },
+    [markServerNotifAsRead, readNotifIds, user?.email]
+  );
 
   const dropdownBg = isDark ? colors.neutral[900] : colors.cardBg;
   const dropdownBorder = isDark ? colors.neutral[800] : colors.border;
@@ -550,13 +568,33 @@ export function Header({
                       </View>
                     )}
                   </View>
-                  {unreadCount > 0 && (
-                    <Pressable onPress={markAllAsRead}>
-                      <Text style={[styles.markAllReadText, { color: colors.brand[500] }]}>
-                        Mark all as read
-                      </Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                    <Pressable
+                      onPress={toggleSoundMuted}
+                      accessibilityLabel={soundMuted ? 'Unmute notification sound' : 'Mute notification sound'}
+                      style={{ padding: 2 }}
+                    >
+                      <Lucide
+                        name={soundMuted ? 'volume-x' : 'volume-2'}
+                        size={14}
+                        color={soundMuted ? (isDark ? '#64748B' : '#94A3B8') : colors.brand[500]}
+                      />
                     </Pressable>
-                  )}
+                    {!soundMuted && (
+                      <Pressable onPress={() => testSound('incoming_application')}>
+                        <Text style={[styles.markAllReadText, { color: isDark ? '#94A3B8' : '#64748B' }]}>
+                          Test
+                        </Text>
+                      </Pressable>
+                    )}
+                    {unreadCount > 0 && (
+                      <Pressable onPress={markAllAsRead}>
+                        <Text style={[styles.markAllReadText, { color: colors.brand[500] }]}>
+                          Mark all
+                        </Text>
+                      </Pressable>
+                    )}
+                  </View>
                 </View>
 
                 <ScrollView style={styles.notifList} showsVerticalScrollIndicator={false}>
@@ -568,11 +606,12 @@ export function Header({
                       </Text>
                     </View>
                   ) : (
-                    notifications.map((item) => (
+                    <>
+                    {notifications.map((item) => (
                       <Pressable
                         key={item.id}
                         onPress={() => {
-                          markAsRead(item.id);
+                          markAsRead(item.id, item.serverId);
                           setNotifOpen(false);
                           if (item.type === 'announcement' && item.rawAnnouncement !== undefined) {
                             setSelectedAnnouncement(item.rawAnnouncement);
@@ -588,9 +627,14 @@ export function Header({
                         style={[
                           styles.notifItem,
                           !item.isRead && {
-                            backgroundColor: isDark
-                              ? 'rgba(59, 130, 246, 0.08)'
-                              : 'rgba(59, 130, 246, 0.04)',
+                            backgroundColor:
+                              item.type === 'returned'
+                                ? isDark
+                                  ? 'rgba(245, 158, 11, 0.12)'
+                                  : 'rgba(245, 158, 11, 0.08)'
+                                : isDark
+                                ? 'rgba(59, 130, 246, 0.08)'
+                                : 'rgba(59, 130, 246, 0.04)',
                           },
                         ]}
                       >
@@ -603,12 +647,22 @@ export function Header({
                                 ? 'video'
                                 : item.type === 'chat'
                                 ? 'message-square'
+                                : item.type === 'returned'
+                                ? 'rotate-ccw'
+                                : item.type === 'endorsed'
+                                ? 'send'
+                                : item.type === 'incoming'
+                                ? 'inbox'
                                 : 'activity'
                             }
                             size={14}
                             color={
                               item.isRead
                                 ? isDark ? '#64748B' : '#94A3B8'
+                                : item.type === 'returned'
+                                ? '#D97706'
+                                : item.type === 'endorsed'
+                                ? '#059669'
                                 : isDark ? colors.brand[400] : colors.brand[600]
                             }
                           />
@@ -630,7 +684,7 @@ export function Header({
                               {item.title}
                             </Text>
                             {!item.isRead && (
-                              <View style={[styles.unreadDot, { backgroundColor: colors.brand[500] }]} />
+                              <View style={[styles.unreadDot, { backgroundColor: item.type === 'returned' ? '#D97706' : colors.brand[500] }]} />
                             )}
                           </View>
                           <Text
@@ -646,7 +700,18 @@ export function Header({
                           )}
                         </View>
                       </Pressable>
-                    ))
+                    ))}
+                    {hasMoreNotifications && (
+                      <Pressable
+                        onPress={() => void loadMoreNotifications()}
+                        style={{ paddingVertical: 10, alignItems: 'center' }}
+                      >
+                        <Text style={[styles.markAllReadText, { color: colors.brand[500] }]}>
+                          Load earlier notifications
+                        </Text>
+                      </Pressable>
+                    )}
+                    </>
                   )}
                 </ScrollView>
               </Pressable>

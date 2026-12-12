@@ -10,11 +10,19 @@ export interface ExtendedConversation extends Conversation {
   isArchived?: boolean;
 }
 
-export function useChatConversations(tenantId?: string, currentUserId?: string) {
+export function useChatConversations(
+  tenantId?: string,
+  currentUserId?: string,
+  options?: { syncUrlTab?: boolean }
+) {
+  const syncUrlTab = options?.syncUrlTab ?? true;
   const [conversations, setConversations] = useState<ExtendedConversation[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
-  const [filter, setFilter] = useTabQueryParam<ChatFilter>('tab', 'All', VALID_CHAT_FILTERS);
+  const [urlFilter, setUrlFilter] = useTabQueryParam<ChatFilter>('tab', 'All', VALID_CHAT_FILTERS);
+  const [localFilter, setLocalFilter] = useState<ChatFilter>('All');
+  const filter: ChatFilter = syncUrlTab ? urlFilter : localFilter;
+  const setFilter = syncUrlTab ? setUrlFilter : setLocalFilter;
   const [searchQuery, setSearchQuery] = useState<string>('');
 
   const fetchConversations = useCallback(async () => {
@@ -41,6 +49,10 @@ export function useChatConversations(tenantId?: string, currentUserId?: string) 
     });
 
     const unsubMsg = realTimeService.onReceiveMessage((msg) => {
+      const isSelfMessage =
+        typeof currentUserId === 'string' &&
+        currentUserId.length > 0 &&
+        msg.senderId === currentUserId;
       setConversations((prev) =>
         prev.map((c) => {
           if (c.id === msg.conversationId) {
@@ -48,7 +60,7 @@ export function useChatConversations(tenantId?: string, currentUserId?: string) 
               ...c,
               lastMessagePreview: msg.content,
               lastMessageAt: msg.createdAt,
-              unreadCount: c.unreadCount + 1,
+              unreadCount: isSelfMessage ? c.unreadCount : c.unreadCount + 1,
             };
           }
           return c;
@@ -60,7 +72,7 @@ export function useChatConversations(tenantId?: string, currentUserId?: string) 
       unsubConv();
       unsubMsg();
     };
-  }, [fetchConversations]);
+  }, [fetchConversations, currentUserId]);
 
   const markAsRead = useCallback(async (conversationId: string) => {
     setConversations((prev) =>

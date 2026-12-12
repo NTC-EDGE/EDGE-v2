@@ -126,6 +126,7 @@ public static class DependencyInjection
         services.AddScoped<IConversationRepository, ConversationRepository>();
         services.AddScoped<IMeetingRepository, MeetingRepository>();
         services.AddScoped<IUserNotificationRepository, UserNotificationRepository>();
+        services.AddScoped<IInAppNotificationDispatcher, InAppNotificationDispatcher>();
         services.AddScoped<IChatNotificationService, ChatNotificationService>();
         services.AddScoped<IMeetingNotificationService, MeetingNotificationService>();
         services.AddScoped<IUnitOfWork, UnitOfWork>();

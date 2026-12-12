@@ -16,6 +16,9 @@ import {
   PagedApplicationListDto,
   ApplicationSummaryDto,
   StatementOfAccountDto,
+  RealtimeNotificationPayload,
+  realTimeService,
+  useNotifications,
   useClientAnnouncements,
   usePublicSystemConfig,
   SystemAnnouncementDto,
@@ -26,6 +29,7 @@ import {
 } from "@edge/api";
 import { useUser, useAuth } from "@clerk/expo";
 import { useApi } from "../hooks/useApi";
+import { useToast } from "./Toast";
 import { useAppNavigation } from "../../navigation";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { openApplicationDetail } from "../helpers/applicationNavigationHelper";
@@ -108,11 +112,48 @@ export function ClientAppLayout({
   const { signOut } = useAuth();
 
   const api = useApi();
+  const { showToast: showClientToast } = useToast();
 
-  // Real-time user application notifications & action counts
+  const handleLiveClientNotification = useCallback(
+    (payload: RealtimeNotificationPayload) => {
+      const toastType =
+        payload.typeName === "ApplicationReturned"
+          ? "warning"
+          : payload.typeName === "ApplicationApproved"
+            ? "success"
+            : "info";
+      showClientToast({
+        type: toastType,
+        title: payload.title,
+        message: payload.body,
+      });
+    },
+    [showClientToast]
+  );
+
+  // Server-persisted, real-time notifications via /api/v2/notifications + /hubs/notifications + sound
+  const {
+    notifications: serverNotifications,
+    unreadCount: serverUnreadCount,
+    hasMore: hasMoreNotifications,
+    loadMore: loadMoreNotifications,
+    markAsRead: markServerNotifAsRead,
+    markAllAsRead: markAllServerNotifsAsRead,
+    soundMuted,
+    toggleSoundMuted,
+    testSound,
+  } = useNotifications({
+    userKey: clerkUser?.id ?? null,
+    pageSize: 20,
+    enabled: clerkUser !== null && clerkUser !== undefined,
+    enableSound: true,
+    onLiveNotification: handleLiveClientNotification,
+  });
+
+  // Active renewal fallback query (for licenses expiring soon)
   const { data: myAppsData } = api.useQuery<ApiResponse<PagedApplicationListDto>>(
-    clerkUser !== null && clerkUser !== undefined ? "/api/v2/applications/me" : null,
-    { revalidateOnFocus: true, refreshInterval: 30000 }
+    clerkUser !== null && clerkUser !== undefined ? "/api/v2/applications/me?pageNumber=1&pageSize=25" : null,
+    { revalidateOnFocus: true, refreshInterval: 60000 }
   );
 
   // Active Announcements published for clients (System-Wide + regions where client has transactions)
@@ -201,6 +242,7 @@ export function ClientAppLayout({
   const clientNotifications = useMemo(() => {
     const list: Array<{
       id: string;
+      serverId?: string;
       appId?: string;
       title: string;
       description: string;
@@ -211,7 +253,40 @@ export function ClientAppLayout({
       rawAnnouncement?: SystemAnnouncementDto;
     }> = [];
 
-    // Active published announcements for client audience
+    // 1. Persisted server notifications (authoritative, real-time, cross-device read state)
+    const serverCoveredAppIds = new Set<string>();
+    for (const notif of serverNotifications) {
+      let appId: string | undefined;
+      if (typeof notif.actionUrl === "string") {
+        const match = notif.actionUrl.match(/applicationId=([0-9a-fA-F-]{36})/);
+        if (match && match[1]) {
+          appId = match[1];
+          serverCoveredAppIds.add(match[1]);
+        }
+      }
+
+      let mappedType: "returned" | "payment" | "status" | "renewal" | "announcement" = "status";
+      if (notif.typeName === "ApplicationReturned") mappedType = "returned";
+      else if (notif.typeName === "ApplicationRenewalReminder") mappedType = "renewal";
+      else if (notif.typeName === "SystemAnnouncement") mappedType = "announcement";
+      else if (notif.title.toLowerCase().includes("payment required") || notif.title.toLowerCase().includes("order of payment")) {
+        mappedType = "payment";
+      }
+
+      list.push({
+        id: `srv_${notif.id}`,
+        serverId: notif.id,
+        appId,
+        title: notif.title,
+        description: notif.body,
+        timestamp: notif.createdAt,
+        type: mappedType,
+        targetTab: "my-applications",
+        isRead: notif.isRead,
+      });
+    }
+
+    // 2. Active published announcements for client audience
     if (Array.isArray(announcements)) {
       const now = new Date();
       for (const ann of announcements) {
@@ -249,6 +324,7 @@ export function ClientAppLayout({
       }
     }
 
+    // 3. Renewal / Expiry reminders (fixed so Approved/Completed apps are NEVER shadowed by old Approved SOAs)
     const payload = myAppsData?.data;
     const items: ApplicationSummaryDto[] = Array.isArray(payload)
       ? payload
@@ -257,47 +333,11 @@ export function ClientAppLayout({
       : [];
 
     for (const app of items) {
-      const hasApprovedSoa =
-        Array.isArray(app.statementsOfAccount) &&
-        app.statementsOfAccount.some((s: StatementOfAccountDto) => s.status === "Approved");
-
-      if (app.status === "Returned") {
-        list.push({
-          id: `client_ret_${app.id}`,
-          appId: app.id,
-          title: "Application Returned for Correction",
-          description: `Ref #${app.referenceNumber ?? app.applicationNumber ?? "N/A"}: Remarks - ${app.remarks ?? "Please check required corrections."}`,
-          timestamp: app.createdAt,
-          type: "returned",
-          targetTab: "my-applications",
-          isRead: readNotifIds.has(`client_ret_${app.id}`),
-        });
-      } else if (hasApprovedSoa) {
-        list.push({
-          id: `client_pay_${app.id}`,
-          appId: app.id,
-          title: "Payment Required – SOA Issued",
-          description: `Ref #${app.referenceNumber ?? app.applicationNumber ?? "N/A"}: Statement of Account approved. Order of Payment is ready.`,
-          timestamp: app.createdAt,
-          type: "payment",
-          targetTab: "my-applications",
-          isRead: readNotifIds.has(`client_pay_${app.id}`),
-        });
-      } else if (app.status === "Approved" || app.status === "Completed") {
-        list.push({
-          id: `client_app_${app.id}`,
-          appId: app.id,
-          title: `Application ${app.status}`,
-          description: `Ref #${app.referenceNumber ?? app.applicationNumber ?? "N/A"}: ${app.serviceName ?? "Application"} has been ${app.status.toLowerCase()}.`,
-          timestamp: app.createdAt,
-          type: "status",
-          targetTab: "my-applications",
-          isRead: readNotifIds.has(`client_app_${app.id}`),
-        });
-
-        const doc = Array.isArray(app.issuedDocumentDetails) && app.issuedDocumentDetails.length > 0
-          ? app.issuedDocumentDetails.find((d) => d.expiryDate) ?? app.issuedDocumentDetails[0]
-          : undefined;
+      if (app.status === "Approved" || app.status === "Completed") {
+        const doc =
+          Array.isArray(app.issuedDocumentDetails) && app.issuedDocumentDetails.length > 0
+            ? app.issuedDocumentDetails.find((d) => d.expiryDate) ?? app.issuedDocumentDetails[0]
+            : undefined;
 
         if (doc?.expiryDate && !app.hasActiveRenewal) {
           const expiry = new Date(doc.expiryDate);
@@ -306,16 +346,18 @@ export function ClientAppLayout({
           if (daysRemaining <= publicConfig.renewalMaxDaysBeforeExpiration) {
             const isExpired = daysRemaining <= 0;
             const isOnDay = daysRemaining === 0;
-            const expiryFormatted = expiry.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+            const expiryFormatted = expiry.toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
             list.push({
               id: `client_renew_${app.id}`,
               appId: app.id,
               title: isExpired
-                ? (isOnDay ? "Notice: Application Expired Today" : "Notice: Application Expired")
+                ? isOnDay
+                  ? "Notice: Application Expired Today"
+                  : "Notice: Application Expired"
                 : `Permit/License Expiring Soon (${daysRemaining}d remaining)`,
               description: isExpired
-                ? `Ref #${app.referenceNumber ?? app.applicationNumber ?? "N/A"}: Your application has been expired on ${expiryFormatted}. Please submit your renewal application.`
-                : `Ref #${app.referenceNumber ?? app.applicationNumber ?? "N/A"}: Your issued ${doc.documentType || "license"} (${doc.licenseNumber || doc.formNumber || "Document"}) expires in ${daysRemaining} day(s) (on ${expiryFormatted}). Click to file a renewal application.`,
+                ? `Ref #${app.referenceNumber ?? app.applicationNumber ?? "N/A"}: Expired on ${expiryFormatted}. Please submit your renewal application.`
+                : `Ref #${app.referenceNumber ?? app.applicationNumber ?? "N/A"}: Your ${doc.documentType || "license"} expires in ${daysRemaining} day(s) (${expiryFormatted}).`,
               timestamp: doc.issueDate ?? app.createdAt,
               type: "renewal",
               targetTab: "my-applications",
@@ -323,53 +365,73 @@ export function ClientAppLayout({
             });
           }
         }
-      } else if (app.status === "Evaluating") {
-        list.push({
-          id: `client_eval_${app.id}`,
-          appId: app.id,
-          title: "Application Under Evaluation",
-          description: `Ref #${app.referenceNumber ?? app.applicationNumber ?? "N/A"}: Being reviewed by NTC evaluators.`,
-          timestamp: app.createdAt,
-          type: "status",
-          targetTab: "my-applications",
-          isRead: readNotifIds.has(`client_eval_${app.id}`),
-        });
-      } else if (app.status === "Submitted") {
-        list.push({
-          id: `client_sub_${app.id}`,
-          appId: app.id,
-          title: "Application Submitted Successfully",
-          description: `Ref #${app.referenceNumber ?? app.applicationNumber ?? "N/A"}: Queued for evaluation.`,
-          timestamp: app.createdAt,
-          type: "status",
-          targetTab: "my-applications",
-          isRead: readNotifIds.has(`client_sub_${app.id}`),
-        });
+      } else if (!serverCoveredAppIds.has(app.id)) {
+        // Fallback only for historical applications created before UserNotification persistence existed
+        const isPendingPayment =
+          app.status === "PendingPayment" ||
+          (app.status !== "ForIssuance" &&
+            Array.isArray(app.statementsOfAccount) &&
+            app.statementsOfAccount.some((s: StatementOfAccountDto) => s.status === "Approved"));
+
+        if (app.status === "Returned") {
+          list.push({
+            id: `client_ret_${app.id}`,
+            appId: app.id,
+            title: "Application Returned for Correction",
+            description: `Ref #${app.referenceNumber ?? app.applicationNumber ?? "N/A"}: ${app.remarks ?? "Please check required corrections."}`,
+            timestamp: app.createdAt,
+            type: "returned",
+            targetTab: "my-applications",
+            isRead: readNotifIds.has(`client_ret_${app.id}`),
+          });
+        } else if (isPendingPayment) {
+          list.push({
+            id: `client_pay_${app.id}`,
+            appId: app.id,
+            title: "Payment Required – Order of Payment Ready",
+            description: `Ref #${app.referenceNumber ?? app.applicationNumber ?? "N/A"}: Your Order of Payment is ready.`,
+            timestamp: app.createdAt,
+            type: "payment",
+            targetTab: "my-applications",
+            isRead: readNotifIds.has(`client_pay_${app.id}`),
+          });
+        }
       }
     }
 
     return list;
-  }, [myAppsData, readNotifIds, announcements, activeTab, publicConfig.renewalMaxDaysBeforeExpiration]);
+  }, [serverNotifications, myAppsData, readNotifIds, announcements, activeTab, publicConfig.renewalMaxDaysBeforeExpiration]);
 
   const unreadCount = useMemo(() => {
-    return clientNotifications.filter((n) => !n.isRead).length;
-  }, [clientNotifications]);
+    const localUnread = clientNotifications.filter((n) => !n.serverId && !n.isRead).length;
+    return serverUnreadCount + localUnread;
+  }, [clientNotifications, serverUnreadCount]);
 
   const markAllAsRead = useCallback(() => {
+    void markAllServerNotifsAsRead();
     const nextSet = new Set(readNotifIds);
     for (const n of clientNotifications) {
-      nextSet.add(n.id);
+      if (!n.serverId) {
+        nextSet.add(n.id);
+      }
     }
     setReadNotifIds(nextSet);
     saveStoredClientReadNotifs(nextSet, clerkUser?.id);
-  }, [clientNotifications, readNotifIds, clerkUser?.id]);
+  }, [markAllServerNotifsAsRead, clientNotifications, readNotifIds, clerkUser?.id]);
 
-  const markAsRead = useCallback((id: string) => {
-    const nextSet = new Set(readNotifIds);
-    nextSet.add(id);
-    setReadNotifIds(nextSet);
-    saveStoredClientReadNotifs(nextSet, clerkUser?.id);
-  }, [readNotifIds, clerkUser?.id]);
+  const markAsRead = useCallback(
+    (id: string, serverId?: string) => {
+      if (serverId !== undefined && serverId.length > 0) {
+        void markServerNotifAsRead(serverId);
+        return;
+      }
+      const nextSet = new Set(readNotifIds);
+      nextSet.add(id);
+      setReadNotifIds(nextSet);
+      saveStoredClientReadNotifs(nextSet, clerkUser?.id);
+    },
+    [markServerNotifAsRead, readNotifIds, clerkUser?.id]
+  );
 
   // Local UI States
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
@@ -397,6 +459,11 @@ export function ClientAppLayout({
 
   const handleConfirmSignOut = async () => {
     setIsLogoutConfirmVisible(false);
+    try {
+      await realTimeService.disconnectAll();
+    } catch {
+      // Ignore SignalR disconnect errors on sign-out
+    }
     await signOut();
   };
 
@@ -431,11 +498,29 @@ export function ClientAppLayout({
             </View>
           )}
         </View>
-        {unreadCount > 0 && (
-          <TouchableOpacity onPress={markAllAsRead}>
-            <Text style={styles.clientMarkAllText}>Mark all as read</Text>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+          <TouchableOpacity
+            onPress={toggleSoundMuted}
+            accessibilityLabel={soundMuted ? "Unmute sound" : "Mute sound"}
+            style={{ padding: 2 }}
+          >
+            <Icon
+              name={soundMuted ? "volume-x" : "volume-2"}
+              size={14}
+              color={soundMuted ? "#94A3B8" : "#2563EB"}
+            />
           </TouchableOpacity>
-        )}
+          {!soundMuted && (
+            <TouchableOpacity onPress={() => testSound("returned_application")}>
+              <Text style={[styles.clientMarkAllText, { color: "#64748B" }]}>Test</Text>
+            </TouchableOpacity>
+          )}
+          {unreadCount > 0 && (
+            <TouchableOpacity onPress={markAllAsRead}>
+              <Text style={styles.clientMarkAllText}>Mark all</Text>
+            </TouchableOpacity>
+          )}
+        </View>
       </View>
 
       <ScrollView
@@ -451,11 +536,12 @@ export function ClientAppLayout({
             </Text>
           </View>
         ) : (
-          clientNotifications.map((item) => (
+          <>
+          {clientNotifications.map((item) => (
             <TouchableOpacity
               key={item.id}
               onPress={() => {
-                markAsRead(item.id);
+                markAsRead(item.id, item.serverId);
                 setIsNotifOpen(false);
                 if (item.rawAnnouncement !== undefined) {
                   setSelectedModalAnnouncement(item.rawAnnouncement);
@@ -522,7 +608,16 @@ export function ClientAppLayout({
                 )}
               </View>
             </TouchableOpacity>
-          ))
+          ))}
+          {hasMoreNotifications && (
+            <TouchableOpacity
+              onPress={() => void loadMoreNotifications()}
+              style={{ paddingVertical: 10, alignItems: "center" }}
+            >
+              <Text style={styles.clientMarkAllText}>Load earlier</Text>
+            </TouchableOpacity>
+          )}
+          </>
         )}
       </ScrollView>
     </>

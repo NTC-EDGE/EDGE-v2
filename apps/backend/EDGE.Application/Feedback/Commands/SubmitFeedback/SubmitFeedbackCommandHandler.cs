@@ -18,19 +18,22 @@ public class SubmitFeedbackCommandHandler : IRequestHandler<SubmitFeedbackComman
     private readonly ITenantContextService _tenantContextService;
     private readonly IApplicationFullRepository _applicationRepository;
     private readonly IUnitOfWork _unitOfWork;
+    private readonly IInAppNotificationDispatcher? _notificationDispatcher;
 
     public SubmitFeedbackCommandHandler(
         IFeedbackRepository feedbackRepository,
         ITenantRepository tenantRepository,
         ITenantContextService tenantContextService,
         IApplicationFullRepository applicationRepository,
-        IUnitOfWork unitOfWork)
+        IUnitOfWork unitOfWork,
+        IInAppNotificationDispatcher? notificationDispatcher = null)
     {
         _feedbackRepository = feedbackRepository;
         _tenantRepository = tenantRepository;
         _tenantContextService = tenantContextService;
         _applicationRepository = applicationRepository;
         _unitOfWork = unitOfWork;
+        _notificationDispatcher = notificationDispatcher;
     }
 
     public async Task<FeedbackDto> Handle(SubmitFeedbackCommand request, CancellationToken cancellationToken)
@@ -148,6 +151,21 @@ public class SubmitFeedbackCommandHandler : IRequestHandler<SubmitFeedbackComman
 
         await _feedbackRepository.AddAsync(feedback, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+        if (_notificationDispatcher != null)
+        {
+            await _notificationDispatcher.DispatchToSuperAdminsAsync(
+                tenantId: feedback.TenantId,
+                type: EDGE.Domain.Enums.NotificationType.ClientFeedbackReceived,
+                title: string.Equals(normalizedContext, "PreRelease", StringComparison.Ordinal)
+                    ? $"ARTA CSM Survey Submitted ({feedback.Rating}/5)"
+                    : $"New Client Feedback ({feedback.Rating}/5)",
+                body: $"{feedback.SenderName}: {feedback.Subject}",
+                actionUrl: "/feedback",
+                referenceId: feedback.Id.ToString(),
+                soundEvent: NotificationSoundEvents.General,
+                cancellationToken: cancellationToken);
+        }
 
         return MapToDto(feedback, targetTenant);
     }

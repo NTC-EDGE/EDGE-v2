@@ -2,6 +2,7 @@ import { HubConnection, HubConnectionBuilder, HubConnectionState, LogLevel } fro
 import { getLatestToken } from './tokenManager';
 import { ChatMessage } from './chatService';
 import { MeetingPoll } from './meetService';
+import { RealtimeNotificationPayload } from '../types';
 
 export type RealTimeConnectionStatus = 'Disconnected' | 'Connecting' | 'Connected' | 'Reconnecting';
 
@@ -76,9 +77,15 @@ const getBaseHubUrl = (): string => {
 class RealTimeManager {
   private chatHub: HubConnection | null = null;
   private chatConnectPromise: Promise<HubConnection> | null = null;
+  private activeConversationIds = new Set<string>();
   private meetHub: HubConnection | null = null;
   private meetConnectPromise: Promise<HubConnection> | null = null;
   private activeMeetingCodes = new Set<string>();
+  private notificationHub: HubConnection | null = null;
+  private notificationConnectPromise: Promise<HubConnection> | null = null;
+  private notificationStatus: RealTimeConnectionStatus = 'Disconnected';
+  private notificationListeners = new Set<(payload: RealtimeNotificationPayload) => void>();
+  private unreadCountListeners = new Set<(count: number) => void>();
 
   private chatStatus: RealTimeConnectionStatus = 'Disconnected';
   private meetStatus: RealTimeConnectionStatus = 'Disconnected';
@@ -165,6 +172,10 @@ class RealTimeManager {
 
       connection.onreconnected(() => {
         this.notifyStatus('Connected');
+        // Re-join any active chat conversations automatically after network recovery
+        this.activeConversationIds.forEach((convId) => {
+          void connection.invoke('JoinConversation', convId).catch(() => {});
+        });
       });
 
       connection.onclose(() => {
@@ -191,6 +202,7 @@ class RealTimeManager {
   }
 
   public async joinConversation(conversationId: string): Promise<void> {
+    this.activeConversationIds.add(conversationId);
     const conn = await this.getChatConnection();
     if (conn.state === HubConnectionState.Connected) {
       await conn.invoke('JoinConversation', conversationId);
@@ -198,6 +210,7 @@ class RealTimeManager {
   }
 
   public async leaveConversation(conversationId: string): Promise<void> {
+    this.activeConversationIds.delete(conversationId);
     if (this.chatHub && this.chatHub.state === HubConnectionState.Connected) {
       await this.chatHub.invoke('LeaveConversation', conversationId);
     }
@@ -599,6 +612,130 @@ class RealTimeManager {
 
   public onHostChanged(handler: (newHostUserId: string, newHostUserName: string) => void): () => void {
     return this.createListener(() => this.getMeetConnection(), 'OnHostChanged', handler);
+  }
+
+  // ─── NOTIFICATION HUB (/hubs/notifications) ───────────────────────────────
+
+  public getNotificationStatus(): RealTimeConnectionStatus {
+    return this.notificationStatus;
+  }
+
+  public async getNotificationConnection(): Promise<HubConnection> {
+    if (this.notificationHub && this.notificationHub.state === HubConnectionState.Connected) {
+      return this.notificationHub;
+    }
+
+    if (this.notificationConnectPromise !== null) {
+      return this.notificationConnectPromise;
+    }
+
+    this.notificationConnectPromise = (async () => {
+      if (this.notificationHub) {
+        try {
+          await this.notificationHub.stop();
+        } catch {
+          // Ignore stop error
+        }
+      }
+
+      const hubUrl = `${getBaseHubUrl()}/hubs/notifications`;
+      const connection = new HubConnectionBuilder()
+        .withUrl(hubUrl, {
+          accessTokenFactory: async () => {
+            const token = await getLatestToken();
+            return token ?? '';
+          },
+        })
+        .withAutomaticReconnect([0, 2000, 5000, 10000, 30000])
+        .configureLogging(LogLevel.Warning)
+        .build();
+
+      // Persistent fan-out bridges ensure listeners survive connection restarts/cold starts
+      connection.on('ReceiveNotification', (payload: RealtimeNotificationPayload) => {
+        this.notificationListeners.forEach((listener) => listener(payload));
+      });
+      connection.on('UnreadCountUpdated', (count: number) => {
+        this.unreadCountListeners.forEach((listener) => listener(count));
+      });
+
+      connection.onreconnecting(() => {
+        this.notificationStatus = 'Reconnecting';
+      });
+      connection.onreconnected(() => {
+        this.notificationStatus = 'Connected';
+      });
+      connection.onclose(() => {
+        this.notificationStatus = 'Disconnected';
+      });
+
+      this.notificationHub = connection;
+      this.notificationStatus = 'Connecting';
+
+      try {
+        const token = await getLatestToken();
+        if (token && token.trim().length > 0) {
+          await connection.start();
+          this.notificationStatus = 'Connected';
+        } else {
+          this.notificationStatus = 'Disconnected';
+        }
+      } catch (err) {
+        this.notificationStatus = 'Disconnected';
+        console.warn('[RealTimeManager] Failed to start NotificationHub connection:', err);
+      } finally {
+        this.notificationConnectPromise = null;
+      }
+
+      return connection;
+    })();
+
+    return this.notificationConnectPromise;
+  }
+
+  public onNotificationReceived(handler: (payload: RealtimeNotificationPayload) => void): () => void {
+    this.notificationListeners.add(handler);
+    void this.getNotificationConnection();
+    return () => {
+      this.notificationListeners.delete(handler);
+    };
+  }
+
+  public onUnreadCountUpdated(handler: (count: number) => void): () => void {
+    this.unreadCountListeners.add(handler);
+    void this.getNotificationConnection();
+    return () => {
+      this.unreadCountListeners.delete(handler);
+    };
+  }
+
+  // ─── LIFECYCLE / LOGOUT CLEANUP ───────────────────────────────────────────
+
+  public async disconnectAll(): Promise<void> {
+    this.activeConversationIds.clear();
+    this.activeMeetingCodes.clear();
+
+    const hubs = [this.chatHub, this.meetHub, this.notificationHub];
+    this.chatHub = null;
+    this.chatConnectPromise = null;
+    this.meetHub = null;
+    this.meetConnectPromise = null;
+    this.notificationHub = null;
+    this.notificationConnectPromise = null;
+
+    this.notifyStatus('Disconnected');
+    this.notifyMeetStatus('Disconnected');
+    this.notificationStatus = 'Disconnected';
+
+    await Promise.all(
+      hubs.map(async (hub) => {
+        if (!hub) return;
+        try {
+          await hub.stop();
+        } catch {
+          // Ignore disconnect errors on sign-out
+        }
+      })
+    );
   }
 }
 

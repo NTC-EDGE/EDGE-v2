@@ -28,6 +28,7 @@ public class UpdateApplicationStatusCommandHandler : IRequestHandler<UpdateAppli
     private readonly IUserRepository? _userRepository;
     private readonly ITenantMemberRepository? _tenantMemberRepository;
     private readonly ITenantContextService? _tenantContextService;
+    private readonly IInAppNotificationDispatcher? _notificationDispatcher;
 
     public UpdateApplicationStatusCommandHandler(
         IApplicationFullRepository applicationRepository,
@@ -40,7 +41,8 @@ public class UpdateApplicationStatusCommandHandler : IRequestHandler<UpdateAppli
         IRegionalConfigurationService? regionalConfigService = null,
         IUserRepository? userRepository = null,
         ITenantMemberRepository? tenantMemberRepository = null,
-        ITenantContextService? tenantContextService = null)
+        ITenantContextService? tenantContextService = null,
+        IInAppNotificationDispatcher? notificationDispatcher = null)
     {
         _applicationRepository = applicationRepository;
         _unitOfWork = unitOfWork;
@@ -53,6 +55,7 @@ public class UpdateApplicationStatusCommandHandler : IRequestHandler<UpdateAppli
         _userRepository = userRepository;
         _tenantMemberRepository = tenantMemberRepository;
         _tenantContextService = tenantContextService;
+        _notificationDispatcher = notificationDispatcher;
     }
 
     public async Task<ApiResponse<Guid>> Handle(UpdateApplicationStatusCommand request, CancellationToken cancellationToken)
@@ -527,6 +530,92 @@ public class UpdateApplicationStatusCommandHandler : IRequestHandler<UpdateAppli
                 else if (newStatus == ApplicationStatus.Completed && !isAssessmentCompletion)
                 {
                     await _emailNotificationService.SendApplicationCompletedAsync(app.Id, null, cancellationToken);
+                }
+            }
+
+            // Role-scoped Endorsement & Return-from-Endorsement real-time in-app notifications
+            if (_notificationDispatcher != null)
+            {
+                var refNo = !string.IsNullOrWhiteSpace(app.ReferenceNumber) ? app.ReferenceNumber : app.Id.ToString("N")[..8].ToUpperInvariant();
+                var actionLower = (actionTitle ?? string.Empty).ToLowerInvariant();
+                var remarksLower = (request.Remarks ?? string.Empty).ToLowerInvariant();
+                var combined = $"{actionLower} {remarksLower}";
+
+                if (actionLower.Contains("endorse") || actionLower.Contains("forward") || actionLower.Contains("route") || actionLower.Contains("refer"))
+                {
+                    var targetRoles = new System.Collections.Generic.List<string>();
+                    if (combined.Contains("legal")) targetRoles.Add("legal");
+                    if (combined.Contains("chief of eod") || combined.Contains("chief eod") || combined.Contains("supervisor")) targetRoles.Add("chief_eod");
+                    if (combined.Contains("regional director") || combined.Contains("director")) targetRoles.Add("regional_director");
+                    if (combined.Contains("accountant") || combined.Contains("accounting")) targetRoles.Add("accountant");
+                    if (combined.Contains("cashier")) targetRoles.Add("cashier");
+                    if (combined.Contains("evaluator")) targetRoles.Add("evaluator");
+
+                    if (targetRoles.Count > 0)
+                    {
+                        await _notificationDispatcher.DispatchToTenantRolesAsync(
+                            tenantId: app.TenantId,
+                            roleKeywords: targetRoles,
+                            type: NotificationType.ApplicationEndorsed,
+                            title: $"Application Endorsed ({refNo})",
+                            body: !string.IsNullOrWhiteSpace(request.Remarks)
+                                ? $"{staffName} endorsed application {refNo}: {request.Remarks}"
+                                : $"{staffName} endorsed application {refNo} for your review.",
+                            actionUrl: $"/queue?applicationId={app.Id}",
+                            referenceId: $"APP_ENDORSED:{app.Id}:{DateTime.UtcNow:yyyyMMddHHmm}",
+                            soundEvent: NotificationSoundEvents.EndorsedApplication,
+                            fieldOfficeId: null,
+                            excludeUserId: actingUserId,
+                            cancellationToken: cancellationToken);
+                    }
+                }
+                else if ((newStatus == ApplicationStatus.Evaluating || newStatus == ApplicationStatus.Submitted) &&
+                         (actionLower.Contains("return") || actionLower.Contains("release") || actionLower.Contains("revert")))
+                {
+                    var prevEvaluatorId = app.Histories?
+                        .Where(h => h.PerformedByUserId.HasValue &&
+                                    h.PerformedByUserId.Value != Guid.Empty &&
+                                    h.PerformedByUserId != actingUserId &&
+                                    !string.IsNullOrWhiteSpace(h.StaffRole) &&
+                                    h.StaffRole.Contains("Evaluator", StringComparison.OrdinalIgnoreCase))
+                        .OrderByDescending(h => h.Timestamp)
+                        .Select(h => h.PerformedByUserId)
+                        .FirstOrDefault();
+
+                    if (prevEvaluatorId.HasValue)
+                    {
+                        await _notificationDispatcher.DispatchToUsersAsync(
+                            userIds: new[] { prevEvaluatorId.Value },
+                            tenantId: app.TenantId,
+                            type: NotificationType.ApplicationReturned,
+                            title: $"Application Returned to Evaluator ({refNo})",
+                            body: !string.IsNullOrWhiteSpace(request.Remarks)
+                                ? $"{staffName} returned application {refNo}: {request.Remarks}"
+                                : $"{staffName} returned application {refNo} to your evaluation queue.",
+                            actionUrl: $"/queue?applicationId={app.Id}",
+                            referenceId: $"APP_ENDORSE_RETURNED:{app.Id}:{DateTime.UtcNow:yyyyMMddHHmm}",
+                            targetRole: "evaluator",
+                            soundEvent: NotificationSoundEvents.ReturnedApplication,
+                            excludeUserId: actingUserId,
+                            cancellationToken: cancellationToken);
+                    }
+                    else
+                    {
+                        await _notificationDispatcher.DispatchToTenantRolesAsync(
+                            tenantId: app.TenantId,
+                            roleKeywords: new[] { "evaluator" },
+                            type: NotificationType.ApplicationReturned,
+                            title: $"Application Returned to Evaluation Queue ({refNo})",
+                            body: !string.IsNullOrWhiteSpace(request.Remarks)
+                                ? $"{staffName} returned application {refNo}: {request.Remarks}"
+                                : $"{staffName} returned application {refNo} to the evaluation queue.",
+                            actionUrl: $"/queue?applicationId={app.Id}",
+                            referenceId: $"APP_QUEUE_RETURNED:{app.Id}:{DateTime.UtcNow:yyyyMMddHHmm}",
+                            soundEvent: NotificationSoundEvents.ReturnedApplication,
+                            fieldOfficeId: null,
+                            excludeUserId: actingUserId,
+                            cancellationToken: cancellationToken);
+                    }
                 }
             }
 

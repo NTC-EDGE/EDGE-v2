@@ -69,5 +69,6 @@ public static class EndpointConfiguration
         apiV2Group.MapTemplateEndpoints();
         apiV2Group.MapChatEndpoints();
         apiV2Group.MapMeetingEndpoints();
+        apiV2Group.MapNotificationEndpoints();
     }
 }

@@ -120,6 +120,20 @@ try
     app.MapHub<ChatHub>("/hubs/chat");
     app.MapHub<MeetingHub>("/hubs/meet");
 
+    // Register recurring daily renewal reminder job (safe no-op if Hangfire storage is unavailable)
+    try
+    {
+        var recurringJobManager = app.Services.GetService<Hangfire.IRecurringJobManager>();
+        recurringJobManager?.AddOrUpdate<EDGE.Infrastructure.Jobs.ProcessExpiringApplicationsJob>(
+            "process-expiring-applications-daily",
+            job => job.ExecuteAsync(CancellationToken.None),
+            Hangfire.Cron.Daily);
+    }
+    catch (Exception jobEx)
+    {
+        Log.Warning(jobEx, "Skipped scheduling ProcessExpiringApplicationsJob recurring job.");
+    }
+
     app.Run();
 }
 catch (Exception ex)

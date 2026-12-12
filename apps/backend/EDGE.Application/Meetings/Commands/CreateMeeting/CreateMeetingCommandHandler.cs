@@ -16,6 +16,7 @@ public class CreateMeetingCommandHandler : IRequestHandler<CreateMeetingCommand,
     private readonly IUserNotificationRepository _userNotificationRepository;
     private readonly IMeetingNotificationService _meetingNotificationService;
     private readonly IUnitOfWork _unitOfWork;
+    private readonly IInAppNotificationDispatcher? _notificationDispatcher;
 
     public CreateMeetingCommandHandler(
         IMeetingRepository meetingRepository,
@@ -25,7 +26,8 @@ public class CreateMeetingCommandHandler : IRequestHandler<CreateMeetingCommand,
         ICurrentUserService currentUserService,
         IUserNotificationRepository userNotificationRepository,
         IMeetingNotificationService meetingNotificationService,
-        IUnitOfWork unitOfWork)
+        IUnitOfWork unitOfWork,
+        IInAppNotificationDispatcher? notificationDispatcher = null)
     {
         _meetingRepository = meetingRepository;
         _userRepository = userRepository;
@@ -35,6 +37,7 @@ public class CreateMeetingCommandHandler : IRequestHandler<CreateMeetingCommand,
         _userNotificationRepository = userNotificationRepository;
         _meetingNotificationService = meetingNotificationService;
         _unitOfWork = unitOfWork;
+        _notificationDispatcher = notificationDispatcher;
     }
 
     public async Task<MeetingDto> Handle(CreateMeetingCommand request, CancellationToken cancellationToken)
@@ -137,6 +140,30 @@ public class CreateMeetingCommandHandler : IRequestHandler<CreateMeetingCommand,
         }
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+        if (_notificationDispatcher != null && notifications.Any())
+        {
+            foreach (var n in notifications)
+            {
+                await _notificationDispatcher.PushExistingNotificationAsync(
+                    n.UserId,
+                    new RealtimeNotificationPayload(
+                        Id: n.Id,
+                        Type: n.Type,
+                        TypeName: n.Type.ToString(),
+                        Title: n.Title,
+                        Body: n.Body,
+                        ActionUrl: n.ActionUrl,
+                        ReferenceId: n.ReferenceId,
+                        TenantId: n.TenantId,
+                        TargetRole: null,
+                        SoundEvent: NotificationSoundEvents.General,
+                        IsRead: false,
+                        CreatedAt: n.CreatedAt
+                    ),
+                    cancellationToken);
+            }
+        }
 
         var created = await _meetingRepository.GetByIdAsync(meeting.Id, cancellationToken)
             ?? throw new InvalidOperationException($"Failed to retrieve meeting with ID {meeting.Id} after creation.");

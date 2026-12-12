@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using EDGE.Application.Common.Interfaces;
 using EDGE.Domain.Entities;
 using EDGE.Domain.Enums;
 using EDGE.Infrastructure.Hubs;
@@ -17,12 +18,12 @@ public class ProcessExpiringApplicationsJob
 {
     private readonly ApplicationDbContext _context;
     private readonly ILogger<ProcessExpiringApplicationsJob> _logger;
-    private readonly IHubContext<NotificationHub> _hubContext;
+    private readonly IHubContext<NotificationHub, INotificationClient> _hubContext;
 
     public ProcessExpiringApplicationsJob(
         ApplicationDbContext context,
         ILogger<ProcessExpiringApplicationsJob> logger,
-        IHubContext<NotificationHub> hubContext)
+        IHubContext<NotificationHub, INotificationClient> hubContext)
     {
         _context = context;
         _logger = logger;
@@ -171,11 +172,28 @@ public class ProcessExpiringApplicationsJob
 
             try
             {
-                await _hubContext.Clients.All.SendAsync("ReceiveNotification", "ApplicationRenewalReminder", cancellationToken);
+                foreach (var n in notificationsToCreate)
+                {
+                    var payload = new RealtimeNotificationPayload(
+                        Id: n.Id,
+                        Type: n.Type,
+                        TypeName: n.Type.ToString(),
+                        Title: n.Title,
+                        Body: n.Body,
+                        ActionUrl: n.ActionUrl,
+                        ReferenceId: n.ReferenceId,
+                        TenantId: n.TenantId,
+                        TargetRole: "client",
+                        SoundEvent: NotificationSoundEvents.General,
+                        IsRead: false,
+                        CreatedAt: n.CreatedAt
+                    );
+                    await _hubContext.Clients.Group($"user_{n.UserId}").ReceiveNotification(payload);
+                }
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "Failed to broadcast SignalR notification.");
+                _logger.LogWarning(ex, "Failed to dispatch targeted SignalR renewal reminders.");
             }
         }
     }
