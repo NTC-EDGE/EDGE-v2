@@ -136,6 +136,7 @@ export function MyApplications() {
   apiRef.current = api;
   const isMountedRef = useRef(true);
   const isFetchingRef = useRef(false);
+  const hasLoadedOnceRef = useRef(false);
   const requestSeqRef = useRef(0);
   const lastFocusFetchAtRef = useRef(0);
 
@@ -196,8 +197,8 @@ export function MyApplications() {
 
   // Fetch applications from /api/v2/applications/me with pagination, search, and mode/status filters
   const fetchApplications = useCallback(async (isSilent = false) => {
-    // Prevent stacked duplicate requests while a fetch is already in flight
-    if (isFetchingRef.current) {
+    // Prevent background silent refreshes from stacking on top of an active fetch
+    if (isSilent && isFetchingRef.current) {
       return;
     }
 
@@ -230,6 +231,9 @@ export function MyApplications() {
 
       const res = await apiRef.current.get<unknown>(`/api/v2/applications/me?${params.toString()}`);
       if (!isMountedRef.current || reqSeq !== requestSeqRef.current) return;
+
+      hasLoadedOnceRef.current = true;
+      setErrorMessage(null);
 
       if (res !== null && typeof res === "object") {
         const resObj = res as {
@@ -301,14 +305,17 @@ export function MyApplications() {
       if (reqSeq === requestSeqRef.current) {
         isFetchingRef.current = false;
       }
-      if (isMountedRef.current && reqSeq === requestSeqRef.current && !isSilent) {
+      if (isMountedRef.current && reqSeq === requestSeqRef.current) {
         setIsLoading(false);
       }
     }
   }, [currentPage, debouncedSearch, selectedMode, selectedStatus]);
 
   const handleManualRefresh = useCallback(() => {
-    fetchApplications(false);
+    if (isFetchingRef.current) {
+      return;
+    }
+    void fetchApplications(false);
   }, [fetchApplications]);
 
   const handleOpenRenewal = useCallback((app: Application) => {
@@ -390,6 +397,9 @@ export function MyApplications() {
 
   useFocusEffect(
     useCallback(() => {
+      if (!hasLoadedOnceRef.current) {
+        return;
+      }
       void fetchApplications(true);
     }, [fetchApplications])
   );
