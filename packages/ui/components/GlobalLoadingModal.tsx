@@ -12,16 +12,26 @@ import {
 } from 'react-native';
 import { useTheme } from '../theme/useTheme';
 import { COLORS, RADIUS, SHADOWS, TYPOGRAPHY } from '../theme/tokens';
+import { EDGE_LOGO_DARK_DATA_URI, EDGE_LOGO_LIGHT_DATA_URI } from './edgeLogoDataUri';
+import {
+  allocateLoadingModalOwnerId,
+  claimLoadingModalOwnership,
+  isActiveLoadingModalOwner,
+  subscribeLoadingModalOwnership,
+} from './globalLoadingModalOwnership';
 
 const PROGRESS_TRACK_WIDTH = 216;
 const PROGRESS_TRACK_HEIGHT = 10;
+
+const DEFAULT_LIGHT_LOGO: ImageSourcePropType = { uri: EDGE_LOGO_LIGHT_DATA_URI };
+const DEFAULT_DARK_LOGO: ImageSourcePropType = { uri: EDGE_LOGO_DARK_DATA_URI };
 
 export interface GlobalLoadingModalProps {
   activeMutations: number;
   activeForegroundGets: number;
   manualBusyCount?: number;
   manualMessage?: string | null;
-  logoSource: ImageSourcePropType;
+  logoSource?: ImageSourcePropType;
   darkLogoSource?: ImageSourcePropType;
   mutationDelayMs?: number;
   fetchDelayMs?: number;
@@ -40,7 +50,15 @@ export function GlobalLoadingModal({
   minVisibleMs = 400,
 }: GlobalLoadingModalProps) {
   const { colors, isDark } = useTheme();
+  const ownerIdRef = useRef<number | null>(null);
+  if (ownerIdRef.current === null) {
+    ownerIdRef.current = allocateLoadingModalOwnerId();
+  }
+  const ownerId = ownerIdRef.current;
+
+  const [isPrimaryOwner, setIsPrimaryOwner] = useState<boolean>(true);
   const [rendered, setRendered] = useState(false);
+  const [logoFailed, setLogoFailed] = useState(false);
   const [reduceMotion, setReduceMotion] = useState(false);
   const [statusLabel, setStatusLabel] = useState('Loading...');
   const [displayPercent, setDisplayPercent] = useState(12);
@@ -77,8 +95,20 @@ export function GlobalLoadingModal({
     };
   }, []);
 
+  useEffect(() => {
+    const release = claimLoadingModalOwnership(ownerId);
+    setIsPrimaryOwner(isActiveLoadingModalOwner(ownerId));
+    const unsubscribe = subscribeLoadingModalOwnership(() => {
+      setIsPrimaryOwner(isActiveLoadingModalOwner(ownerId));
+    });
+    return () => {
+      unsubscribe();
+      release();
+    };
+  }, [ownerId]);
+
   const hasMutationOrManual = activeMutations > 0 || manualBusyCount > 0;
-  const hasAnyBusy = hasMutationOrManual || activeForegroundGets > 0;
+  const hasAnyBusy = isPrimaryOwner && (hasMutationOrManual || activeForegroundGets > 0);
 
   useEffect(() => {
     if (manualMessage !== null && manualMessage.trim().length > 0) {
@@ -293,7 +323,15 @@ export function GlobalLoadingModal({
     };
   }, [rendered, reduceMotion, spinAnim, counterSpinAnim, pulseAnim, shimmerAnim]);
 
-  if (!rendered) {
+  const resolvedLogo = isDark
+    ? darkLogoSource ?? DEFAULT_DARK_LOGO
+    : logoSource ?? DEFAULT_LIGHT_LOGO;
+
+  useEffect(() => {
+    setLogoFailed(false);
+  }, [resolvedLogo]);
+
+  if (!isPrimaryOwner || !rendered) {
     return null;
   }
 
@@ -326,7 +364,6 @@ export function GlobalLoadingModal({
     outputRange: [-72, PROGRESS_TRACK_WIDTH + 24],
   });
 
-  const resolvedLogo = isDark && darkLogoSource !== undefined ? darkLogoSource : logoSource;
   const ringPrimary = isDark ? '#60A5FA' : colors.brand[700];
   const ringSecondary = isDark ? '#38BDF8' : '#2563EB';
   const trackBg = isDark ? '#1E293B' : '#E2E8F0';
@@ -389,7 +426,19 @@ export function GlobalLoadingModal({
               ]}
             />
             <Animated.View style={[styles.logoWrap, { transform: [{ scale: logoScale }] }]}>
-              <Image source={resolvedLogo} style={styles.logo} resizeMode="contain" />
+              {logoFailed ? (
+                <View style={[styles.fallbackBadge, { borderColor: ringPrimary }]}>
+                  <Text style={[styles.fallbackText, { color: ringPrimary }]}>EDGE</Text>
+                </View>
+              ) : (
+                <Image
+                  source={resolvedLogo}
+                  style={styles.logo}
+                  resizeMode="contain"
+                  fadeDuration={0}
+                  onError={() => setLogoFailed(true)}
+                />
+              )}
             </Animated.View>
           </View>
 
@@ -487,14 +536,28 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
   },
   logoWrap: {
-    width: 44,
-    height: 44,
+    width: 54,
+    height: 32,
     alignItems: 'center',
     justifyContent: 'center',
   },
   logo: {
-    width: 40,
-    height: 40,
+    width: 52,
+    height: 28,
+  },
+  fallbackBadge: {
+    paddingHorizontal: 6,
+    paddingVertical: 3,
+    borderRadius: 6,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fallbackText: {
+    fontFamily: TYPOGRAPHY.fonts.primary,
+    fontSize: 11,
+    fontWeight: TYPOGRAPHY.weights.bold,
+    letterSpacing: 1,
   },
   progressSection: {
     width: PROGRESS_TRACK_WIDTH,

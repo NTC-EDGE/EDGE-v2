@@ -1,11 +1,9 @@
 import React, { useRef, useState } from "react";
 import { ActivityIndicator, Modal, View, Text, TouchableOpacity, TextInput, Alert } from "react-native";
 import { Icon, COLORS, TYPOGRAPHY } from "@edge/ui";
-import { parseApiError } from "@edge/api";
-import { ApplicantData } from "../../types/cpeTypes";
+import { beginManualActivity, parseApiError } from "@edge/api";
 import { useToast } from "../../../../../../shared/components/Toast";
 import { SubmissionFailureModal } from "../../../../shared/components/SubmissionFailureModal";
-import { GeneralLoadingOverlay } from "../../../../shared/components/GeneralLoadingOverlay";
 
 interface CPEWizardModalsProps {
   isConfirmModalOpen: boolean;
@@ -68,6 +66,7 @@ export function CPEWizardModals({
     submittingRef.current = true;
     setIsSubmitting(true);
     setIsRetrying(true);
+    const endActivity = beginManualActivity("Submitting application...");
     try {
       await submitApplicationPayload(false);
       setIsConfirmModalOpen(false);
@@ -86,6 +85,7 @@ export function CPEWizardModals({
       setIsFailureModalOpen(true);
       toast.error("Submission Incomplete", msg);
     } finally {
+      endActivity();
       submittingRef.current = false;
       setIsSubmitting(false);
       setIsRetrying(false);
@@ -94,6 +94,7 @@ export function CPEWizardModals({
 
   const handleSaveDraftAction = async () => {
     setIsSavingDraftState(true);
+    const endActivity = beginManualActivity("Saving draft...");
     try {
       if (onSaveDraft) {
         await onSaveDraft();
@@ -112,6 +113,7 @@ export function CPEWizardModals({
         parseApiError(draftErr, "Failed to save draft. Please check your connection.")
       );
     } finally {
+      endActivity();
       setIsSavingDraftState(false);
     }
   };
@@ -413,29 +415,6 @@ export function CPEWizardModals({
         isRetrying={isRetrying}
         isSavingDraft={isSavingDraftState}
       />
-
-      {/* Submission Loading Overlay */}
-      {isSubmitting && !isFailureModalOpen && (
-        <View style={{
-          position: "absolute",
-          top: 0,
-          left: 0,
-          right: 0,
-          bottom: 0,
-          backgroundColor: "rgba(255,255,255,0.85)",
-          justifyContent: "center",
-          alignItems: "center",
-          zIndex: 9999,
-        }}>
-          <ActivityIndicator size="large" color={COLORS.brand[700]} style={{ marginBottom: 16 }} />
-          <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 16, fontWeight: "700", color: COLORS.neutral[800] }}>
-            Submitting Application...
-          </Text>
-          <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 13, color: COLORS.neutral[500], marginTop: 6 }}>
-            Please wait while we validate and process your filing details.
-          </Text>
-        </View>
-      )}
     </>
   );
 }

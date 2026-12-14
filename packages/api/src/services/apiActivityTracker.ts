@@ -47,6 +47,7 @@ function recomputeAndNotify(): void {
 }
 
 const SILENT_GET_URL_FRAGMENTS: readonly string[] = [
+  '/health',
   '/api/v2/system-config/public',
   '/api/v2/notifications/unread-count',
   '/api/v2/notifications?',

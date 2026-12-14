@@ -4,9 +4,9 @@ import { ClerkProvider } from "@clerk/expo";
 import * as WebBrowser from "expo-web-browser";
 import { tokenCache } from "@clerk/expo/token-cache";
 import { ActivityIndicator, Platform, StyleSheet, Text, TouchableOpacity, View } from "react-native";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import { GlobalLoadingModal, Icon, TYPOGRAPHY, ThemeProvider } from "@edge/ui";
+import { GlobalLoadingModal, Icon, TYPOGRAPHY, ThemeProvider, useTheme } from "@edge/ui";
 import {
   isWebSsoCallbackSearch,
   parseAuthError,
@@ -19,8 +19,6 @@ import {
 } from "@edge/api";
 import { UnauthNavigation, AuthNavigation, clientLinking } from "./src/routes";
 import { ToastProvider } from "./src/shared/components/Toast";
-
-const clientEdgeLogo = require("./assets/logo.png");
 
 if (Platform.OS !== "web") {
   WebBrowser.maybeCompleteAuthSession();
@@ -48,6 +46,7 @@ function AppContent() {
   const { isSignedIn, isLoaded, getToken, signOut } = useAuth();
   const clerk = useClerk();
   const apiActivity = useApiActivity();
+  const { colors, isDark } = useTheme();
   const [isSigningOutMaintenance, setIsSigningOutMaintenance] = useState(false);
   const {
     config: publicConfig,
@@ -161,16 +160,19 @@ function AppContent() {
     };
   }, []);
 
-  if (!isLoaded || isHandlingSsoCallback) {
-    return (
-      <View style={{ flex: 1, justifyContent: "center", alignItems: "center" }}>
-        <ActivityIndicator size="large" color="#0284C7" />
-      </View>
-    );
-  }
+  const isBooting = !isLoaded || isHandlingSsoCallback;
 
-  // Full Maintenance Mode Lockout: disable all account and portal interactions for Client users
-  if (publicConfig.clientMaintenanceMode) {
+  let content: ReactNode;
+  if (isBooting) {
+    content = (
+      <View
+        style={{
+          flex: 1,
+          backgroundColor: isDark ? colors.neutral[900] : colors.neutral[50],
+        }}
+      />
+    );
+  } else if (publicConfig.clientMaintenanceMode) {
     const handleCheckStatus = async () => {
       setIsRefreshingStatus(true);
       try {
@@ -180,7 +182,7 @@ function AppContent() {
       }
     };
 
-    return (
+    content = (
       <View style={maintenanceStyles.overlayContainer}>
         <View style={maintenanceStyles.card}>
           <View style={maintenanceStyles.accentBar} />
@@ -263,32 +265,23 @@ function AppContent() {
         </View>
       </View>
     );
-  }
-
-  const globalLoader = (
-    <GlobalLoadingModal
-      activeMutations={apiActivity.activeMutations}
-      activeForegroundGets={apiActivity.activeForegroundGets}
-      manualBusyCount={apiActivity.manualBusyCount}
-      manualMessage={apiActivity.manualMessage}
-      logoSource={clientEdgeLogo}
-    />
-  );
-
-  if (!isSignedIn) {
-    return (
-      <>
-        <UnauthNavigation linking={clientLinking} />
-        {globalLoader}
-      </>
-    );
+  } else if (!isSignedIn) {
+    content = <UnauthNavigation linking={clientLinking} />;
+  } else {
+    content = <AuthNavigation linking={clientLinking} />;
   }
 
   return (
-    <>
-      <AuthNavigation linking={clientLinking} />
-      {globalLoader}
-    </>
+    <View style={{ flex: 1 }}>
+      {content}
+      <GlobalLoadingModal
+        activeMutations={apiActivity.activeMutations}
+        activeForegroundGets={apiActivity.activeForegroundGets}
+        manualBusyCount={apiActivity.manualBusyCount + (isBooting ? 1 : 0)}
+        manualMessage={isBooting ? "Loading portal..." : apiActivity.manualMessage}
+        mutationDelayMs={isBooting ? 0 : 80}
+      />
+    </View>
   );
 }
 

@@ -36,6 +36,7 @@ describe('apiActivityTracker', () => {
 
     await client.post('/api/v2/applications/123/status', { status: 'Approved' });
     await client.get('/api/v2/applications/123');
+    await client.get('/health');
     await client.get('/api/v2/system-config/public');
     await client.get('/api/v2/notifications/unread-count');
     await client.get('/api/v2/receipts?search=test');
@@ -75,6 +76,57 @@ describe('apiActivityTracker', () => {
 
     end();
     end();
+    expect(getApiActivitySnapshot().manualBusyCount).toBe(0);
+    expect(getApiActivitySnapshot().manualMessage).toBeNull();
+    expect(getApiActivitySnapshot().isBusy).toBe(false);
+  });
+
+  test('coordinates concurrent beginManualActivity and activeMutations without leaking counts', async () => {
+    let resolveRequest: (() => void) | null = null;
+    let markAdapterEntered: (() => void) | null = null;
+    const adapterEntered = new Promise<void>((resolve) => {
+      markAdapterEntered = resolve;
+    });
+    const client = axios.create({
+      adapter: (config) =>
+        new Promise((resolve) => {
+          resolveRequest = () =>
+            resolve({
+              data: { ok: true },
+              status: 200,
+              statusText: 'OK',
+              headers: {},
+              config,
+            });
+          if (markAdapterEntered !== null) {
+            markAdapterEntered();
+          }
+        }),
+    });
+    attachApiActivityInterceptor(client);
+
+    const endManual = beginManualActivity('Submitting application...');
+    const mutationPromise = client.post('/api/v2/applications', { serviceId: '1' });
+    await adapterEntered;
+
+    expect(getApiActivitySnapshot().manualBusyCount).toBe(1);
+    expect(getApiActivitySnapshot().activeMutations).toBe(1);
+    expect(getApiActivitySnapshot().activeRequests).toBe(2);
+    expect(getApiActivitySnapshot().manualMessage).toBe('Submitting application...');
+    expect(getApiActivitySnapshot().isBusy).toBe(true);
+
+    if (resolveRequest !== null) {
+      const trigger: () => void = resolveRequest;
+      trigger();
+    }
+    await mutationPromise;
+
+    expect(getApiActivitySnapshot().activeMutations).toBe(0);
+    expect(getApiActivitySnapshot().manualBusyCount).toBe(1);
+    expect(getApiActivitySnapshot().isBusy).toBe(true);
+
+    endManual();
+    expect(getApiActivitySnapshot().activeRequests).toBe(0);
     expect(getApiActivitySnapshot().manualBusyCount).toBe(0);
     expect(getApiActivitySnapshot().manualMessage).toBeNull();
     expect(getApiActivitySnapshot().isBusy).toBe(false);

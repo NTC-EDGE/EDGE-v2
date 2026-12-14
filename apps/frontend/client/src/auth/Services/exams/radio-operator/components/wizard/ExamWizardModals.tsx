@@ -1,7 +1,7 @@
 import React, { useRef, useState } from "react";
 import { ActivityIndicator, Modal, View, Text, TouchableOpacity } from "react-native";
 import { Icon, COLORS, TYPOGRAPHY } from "@edge/ui";
-import { parseApiError } from "@edge/api";
+import { beginManualActivity, parseApiError } from "@edge/api";
 import { ValidatedInput } from "../../../../../../shared/components/ValidatedInput";
 import { SubmissionFailureModal } from "../../../../shared/components/SubmissionFailureModal";
 import { useToast } from "../../../../../../shared/components/Toast";
@@ -70,6 +70,7 @@ export function ExamWizardModals({
     setIsSubmitting(true);
     setIsRetrying(true);
     setLastSubmissionType(isBulk ? "bulk" : "single");
+    const endActivity = beginManualActivity("Submitting exam application...");
     try {
       await submitApplicationPayload(false);
       setIsConfirmModalOpen(false);
@@ -98,6 +99,7 @@ export function ExamWizardModals({
       setIsFailureModalOpen(true);
       toast.error("Submission Incomplete", msg);
     } finally {
+      endActivity();
       submittingRef.current = false;
       setIsSubmitting(false);
       setIsRetrying(false);
@@ -119,6 +121,7 @@ export function ExamWizardModals({
 
   const handleSaveDraftAction = async () => {
     setIsSavingDraftState(true);
+    const endActivity = beginManualActivity("Saving draft...");
     try {
       if (onSaveDraft) {
         await onSaveDraft();
@@ -137,6 +140,7 @@ export function ExamWizardModals({
         parseApiError(draftErr, "Failed to save draft. Please check your connection.")
       );
     } finally {
+      endActivity();
       setIsSavingDraftState(false);
     }
   };

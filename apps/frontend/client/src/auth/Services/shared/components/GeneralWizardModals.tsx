@@ -1,10 +1,9 @@
 import React, { useRef, useState } from "react";
-import { parseApiError } from "@edge/api";
+import { beginManualActivity, parseApiError } from "@edge/api";
 import { DeclarationModal } from "./DeclarationModal";
 import { FeedbackModal } from "./FeedbackModal";
 import { PostSubmissionSuccessModal } from "./PostSubmissionSuccessModal";
 import { SubmissionFailureModal } from "./SubmissionFailureModal";
-import { GeneralLoadingOverlay } from "./GeneralLoadingOverlay";
 import { useToast } from "../../../../shared/components/Toast";
 
 interface GeneralWizardModalsProps {
@@ -61,6 +60,7 @@ export function GeneralWizardModals({
     submittingRef.current = true;
     setIsSubmitting(true);
     setIsRetrying(true);
+    const endActivity = beginManualActivity("Submitting application...");
     try {
       await submitApplicationPayload(false);
       setIsConfirmModalOpen(false);
@@ -79,6 +79,7 @@ export function GeneralWizardModals({
       setIsFailureModalOpen(true);
       toast.error("Submission Incomplete", message);
     } finally {
+      endActivity();
       submittingRef.current = false;
       setIsSubmitting(false);
       setIsRetrying(false);
@@ -87,6 +88,7 @@ export function GeneralWizardModals({
 
   const handleSaveDraftAction = async () => {
     setIsSavingDraftState(true);
+    const endActivity = beginManualActivity("Saving draft...");
     try {
       if (onSaveDraft) {
         await onSaveDraft();
@@ -105,6 +107,7 @@ export function GeneralWizardModals({
         parseApiError(draftErr, "Failed to save draft. Please check your connection.")
       );
     } finally {
+      endActivity();
       setIsSavingDraftState(false);
     }
   };
@@ -165,8 +168,6 @@ export function GeneralWizardModals({
         isRetrying={isRetrying}
         isSavingDraft={isSavingDraftState}
       />
-
-      <GeneralLoadingOverlay visible={isSubmitting && !isFailureModalOpen} />
     </>
   );
 }

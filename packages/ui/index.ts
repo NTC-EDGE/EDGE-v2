@@ -23,6 +23,7 @@ export * from './client/ServiceFormModal';
 // New Shared UI Components (Milestone 1)
 export * from './components/SkeletonLoader';
 export * from './components/GlobalLoadingModal';
+export * from './components/edgeLogoDataUri';
 export * from './components/AnimatedCard';
 export * from './components/ThemeToggle';
 export * from './components/PageHeader';

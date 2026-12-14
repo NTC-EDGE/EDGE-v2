@@ -1,9 +1,9 @@
 "use client";
 
-import React from "react";
+import React, { useEffect } from "react";
 import { useClerk, useAuth, useUser } from "@clerk/nextjs";
-import { usePublicSystemConfig } from "@edge/api";
-import { ShieldAlert, LogOut, ExternalLink, Loader2, RefreshCw } from "lucide-react";
+import { beginManualActivity, usePublicSystemConfig } from "@edge/api";
+import { ShieldAlert, LogOut, ExternalLink, RefreshCw } from "lucide-react";
 import { useAdminScope } from "@/lib/admin-scope-context";
 
 function isLocalhostAddress(rawUrl: string): boolean {
@@ -42,24 +42,20 @@ export function AdminAuthGuard({ children }: AdminAuthGuardProps) {
         ? configuredInternalUrl
         : "/";
 
-  // 1. Loading State (only before initial verification; never unmount an already-verified workspace)
-  if (!isAuthLoaded || (isSignedIn && currentUser === null && (isLoadingUser || userProfileError === undefined))) {
-    return (
-      <div className="flex h-screen w-full flex-col items-center justify-center bg-background px-4">
-        <div className="flex flex-col items-center space-y-4 text-center">
-          <div className="relative">
-            <div className="absolute inset-0 rounded-full bg-blue-500/20 blur-xl animate-pulse" />
-            <div className="relative rounded-2xl bg-card border border-border p-4 shadow-xl">
-              <Loader2 className="h-8 w-8 animate-spin text-blue-600 dark:text-blue-400" />
-            </div>
-          </div>
-          <div className="space-y-1.5">
-            <h2 className="text-lg font-semibold text-foreground">Verifying Privileges</h2>
-            <p className="text-sm text-muted-foreground">Checking Super Administrator access permissions...</p>
-          </div>
-        </div>
-      </div>
-    );
+  const isVerifying =
+    !isAuthLoaded || (isSignedIn && currentUser === null && (isLoadingUser || userProfileError === undefined));
+
+  useEffect(() => {
+    if (!isVerifying) return;
+    const endActivity = beginManualActivity("Verifying privileges...");
+    return () => {
+      endActivity();
+    };
+  }, [isVerifying]);
+
+  // 1. Loading State (only before initial verification; handled by single root GlobalLoadingModal)
+  if (isVerifying) {
+    return <div className="h-screen w-full bg-background" />;
   }
 
   // 2. Unauthenticated State (handled by Clerk middleware / redirects)

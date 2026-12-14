@@ -3,6 +3,35 @@
 import React, { Suspense, useEffect, useRef, useState } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useApiActivity } from "@edge/api";
+import { EDGE_LOGO_DARK_DATA_URI, EDGE_LOGO_LIGHT_DATA_URI } from "./edgeLogoDataUri";
+
+const mountedAdminModalOwners: number[] = [];
+const adminOwnerListeners = new Set<() => void>();
+let nextAdminModalOwnerId = 1;
+
+function notifyAdminModalOwners(): void {
+  adminOwnerListeners.forEach((listener) => {
+    listener();
+  });
+}
+
+function claimAdminModalOwnership(ownerId: number): () => void {
+  if (!mountedAdminModalOwners.includes(ownerId)) {
+    mountedAdminModalOwners.push(ownerId);
+    notifyAdminModalOwners();
+  }
+  return () => {
+    const idx = mountedAdminModalOwners.indexOf(ownerId);
+    if (idx !== -1) {
+      mountedAdminModalOwners.splice(idx, 1);
+      notifyAdminModalOwners();
+    }
+  };
+}
+
+function isPrimaryAdminModalOwner(ownerId: number): boolean {
+  return mountedAdminModalOwners.length > 0 && mountedAdminModalOwners[0] === ownerId;
+}
 
 function RouteTransitionWatcher({ onRouteChange }: { onRouteChange: () => void }) {
   const pathname = usePathname();
@@ -18,10 +47,32 @@ function RouteTransitionWatcher({ onRouteChange }: { onRouteChange: () => void }
 
 export function GlobalLoadingModal() {
   const { activeMutations, activeForegroundGets, manualBusyCount, manualMessage } = useApiActivity();
+  const ownerIdRef = useRef<number | null>(null);
+  if (ownerIdRef.current === null) {
+    ownerIdRef.current = nextAdminModalOwnerId;
+    nextAdminModalOwnerId += 1;
+  }
+  const ownerId = ownerIdRef.current;
+
+  const [isPrimaryOwner, setIsPrimaryOwner] = useState(true);
+  const [logoFailed, setLogoFailed] = useState(false);
   const [isNavigating, setIsNavigating] = useState(false);
   const [rendered, setRendered] = useState(false);
   const [visible, setVisible] = useState(false);
   const [progress, setProgress] = useState(14);
+
+  useEffect(() => {
+    const release = claimAdminModalOwnership(ownerId);
+    setIsPrimaryOwner(isPrimaryAdminModalOwner(ownerId));
+    const listener = () => {
+      setIsPrimaryOwner(isPrimaryAdminModalOwner(ownerId));
+    };
+    adminOwnerListeners.add(listener);
+    return () => {
+      adminOwnerListeners.delete(listener);
+      release();
+    };
+  }, [ownerId]);
 
   const shownAtRef = useRef<number>(0);
   const showTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -75,7 +126,8 @@ export function GlobalLoadingModal() {
   }, []);
 
   const hasMutationOrManual = activeMutations > 0 || manualBusyCount > 0;
-  const hasAnyBusy = hasMutationOrManual || activeForegroundGets > 0 || isNavigating;
+  const hasAnyBusy =
+    isPrimaryOwner && (hasMutationOrManual || activeForegroundGets > 0 || isNavigating);
 
   const statusLabel =
     manualMessage !== null && manualMessage.trim().length > 0
@@ -185,7 +237,7 @@ export function GlobalLoadingModal() {
         <RouteTransitionWatcher onRouteChange={handleRouteSettled} />
       </Suspense>
 
-      {rendered ? (
+      {isPrimaryOwner && rendered ? (
         <div
           role="progressbar"
           aria-label={statusLabel}
@@ -208,16 +260,26 @@ export function GlobalLoadingModal() {
                 className="absolute h-16 w-16 rounded-full border-[1.5px] border-transparent border-b-blue-500/80 border-l-blue-800/70 dark:border-b-sky-300/80 dark:border-l-blue-400/70 animate-spin"
                 style={{ animationDuration: "2.4s", animationDirection: "reverse" }}
               />
-              <img
-                src="/logo.png"
-                alt="EDGE"
-                className="relative h-10 w-10 object-contain dark:hidden animate-pulse"
-              />
-              <img
-                src="/white-logo.png"
-                alt="EDGE"
-                className="relative hidden h-10 w-10 object-contain dark:block animate-pulse"
-              />
+              {logoFailed ? (
+                <span className="relative rounded-md border border-blue-700 dark:border-blue-400 px-1.5 py-0.5 text-[11px] font-bold tracking-wider text-blue-700 dark:text-blue-400">
+                  EDGE
+                </span>
+              ) : (
+                <>
+                  <img
+                    src={EDGE_LOGO_LIGHT_DATA_URI}
+                    alt="EDGE"
+                    onError={() => setLogoFailed(true)}
+                    className="relative h-7 w-[52px] object-contain dark:hidden animate-pulse"
+                  />
+                  <img
+                    src={EDGE_LOGO_DARK_DATA_URI}
+                    alt="EDGE"
+                    onError={() => setLogoFailed(true)}
+                    className="relative hidden h-7 w-[52px] object-contain dark:block animate-pulse"
+                  />
+                </>
+              )}
             </div>
 
             <div className="w-full space-y-2">

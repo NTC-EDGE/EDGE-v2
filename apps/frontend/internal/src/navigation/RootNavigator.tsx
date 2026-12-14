@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { type ReactNode, useState } from "react";
 import { View, StyleSheet } from "react-native";
 import {
   createStaticNavigation,
@@ -6,6 +6,7 @@ import {
   type ParamListBase,
   COLORS,
   GlobalLoadingModal,
+  useTheme,
 } from "@edge/ui";
 import { useApiActivity } from "@edge/api";
 import { UnauthStack } from "./stacks/UnauthStack";
@@ -18,15 +19,13 @@ import {
   useRouteTracker,
 } from "../hooks/useWebNavigationSync";
 
-const edgeLogo = require("../../assets/logo.png");
-const edgeWhiteLogo = require("../../assets/white-logo.png");
-
 const UnauthNavigation = createStaticNavigation(UnauthStack);
 const AuthNavigation = createStaticNavigation(AuthStack);
 
 export function RootNavigator() {
   const { isAuthenticated, isLoading } = useAuthContext();
   const apiActivity = useApiActivity();
+  const { colors, isDark } = useTheme();
   const navigationRef = useNavigationContainerRef<ParamListBase>();
   const [activeScreen, setActiveScreen] = useState(
     isAuthenticated ? "Dashboard" : "Landing"
@@ -42,39 +41,20 @@ export function RootNavigator() {
     setScreenTitle(title);
   });
 
-  const loadingModal = (
-    <GlobalLoadingModal
-      activeMutations={apiActivity.activeMutations}
-      activeForegroundGets={apiActivity.activeForegroundGets}
-      manualBusyCount={apiActivity.manualBusyCount + (isLoading ? 1 : 0)}
-      manualMessage={isLoading ? "Loading workspace..." : apiActivity.manualMessage}
-      logoSource={edgeLogo}
-      darkLogoSource={edgeWhiteLogo}
-      mutationDelayMs={isLoading ? 0 : 120}
-    />
-  );
-
+  let content: ReactNode;
   if (isLoading) {
-    return (
-      <View style={styles.loadingContainer}>
-        {loadingModal}
-      </View>
+    content = (
+      <View
+        style={[
+          styles.loadingContainer,
+          { backgroundColor: isDark ? colors.neutral[900] : COLORS.bg },
+        ]}
+      />
     );
-  }
-
-  // Unauthenticated Flow
-  if (!isAuthenticated) {
-    return (
-      <>
-        <UnauthNavigation linking={unauthLinking} />
-        {loadingModal}
-      </>
-    );
-  }
-
-  // Authenticated Flow (Wrapped in our Adaptive App Layout)
-  return (
-    <>
+  } else if (!isAuthenticated) {
+    content = <UnauthNavigation linking={unauthLinking} />;
+  } else {
+    content = (
       <AppLayout
         activeScreen={activeScreen}
         onNavigate={(screen) => {
@@ -85,12 +65,27 @@ export function RootNavigator() {
       >
         <AuthNavigation ref={navigationRef} linking={authLinking} />
       </AppLayout>
-      {loadingModal}
-    </>
+    );
+  }
+
+  return (
+    <View style={styles.rootContainer}>
+      {content}
+      <GlobalLoadingModal
+        activeMutations={apiActivity.activeMutations}
+        activeForegroundGets={apiActivity.activeForegroundGets}
+        manualBusyCount={apiActivity.manualBusyCount + (isLoading ? 1 : 0)}
+        manualMessage={isLoading ? "Loading workspace..." : apiActivity.manualMessage}
+        mutationDelayMs={isLoading ? 0 : 120}
+      />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  rootContainer: {
+    flex: 1,
+  },
   loadingContainer: {
     flex: 1,
     backgroundColor: COLORS.bg,
