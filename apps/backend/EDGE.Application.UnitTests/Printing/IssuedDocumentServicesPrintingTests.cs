@@ -763,4 +763,141 @@ public class IssuedDocumentServicesPrintingTests
         Assert.True(noteWrap);
         Assert.True(noteSize >= 7.0f);
     }
+
+    [Fact]
+    public void IssuedDocumentPrintMapper_FiltersHiddenFormBuilderBranchesAndResolvesOptionLabels()
+    {
+        var applicantId = Guid.NewGuid();
+        var branchSelectorFieldId = Guid.NewGuid();
+        var visibleStationClassFieldId = Guid.NewGuid();
+        var hiddenBranchFreqFieldId = Guid.NewGuid();
+        var activeBranchFreqFieldId = Guid.NewGuid();
+
+        var formSchema = new Form
+        {
+            Id = Guid.NewGuid(),
+            Sections = new List<FormSection>
+            {
+                new FormSection
+                {
+                    Id = Guid.NewGuid(),
+                    Key = "service_selector",
+                    Title = "Service Selection",
+                    SectionFields = new List<SectionField>
+                    {
+                        new SectionField
+                        {
+                            FieldId = branchSelectorFieldId,
+                            Field = new Field { Id = branchSelectorFieldId, Label = "Radio Mode" }
+                        },
+                        new SectionField
+                        {
+                            FieldId = visibleStationClassFieldId,
+                            Field = new Field
+                            {
+                                Id = visibleStationClassFieldId,
+                                Label = "Station Class",
+                                ValidationRules = "{\"options\":[{\"label\":\"FX - Fixed Station\",\"value\":\"fx_fixed\"},{\"label\":\"MO - Mobile Station\",\"value\":\"mo_mobile\"}]}"
+                            }
+                        }
+                    }
+                },
+                new FormSection
+                {
+                    Id = Guid.NewGuid(),
+                    Key = "hidden_uhf_branch",
+                    Title = "Hidden Branch",
+                    MetadataJson = "{\"visibilityCondition\":{\"fieldDependencies\":[{\"fieldId\":\"" + branchSelectorFieldId + "\",\"operator\":\"equals\",\"value\":\"UHF\"}]}}",
+                    SectionFields = new List<SectionField>
+                    {
+                        new SectionField
+                        {
+                            FieldId = hiddenBranchFreqFieldId,
+                            Field = new Field { Id = hiddenBranchFreqFieldId, Label = "Assigned Frequency" }
+                        }
+                    }
+                },
+                new FormSection
+                {
+                    Id = Guid.NewGuid(),
+                    Key = "active_vhf_branch",
+                    Title = "Active Branch",
+                    MetadataJson = "{\"visibilityCondition\":{\"fieldDependencies\":[{\"fieldId\":\"" + branchSelectorFieldId + "\",\"operator\":\"equals\",\"value\":\"VHF\"}]}}",
+                    SectionFields = new List<SectionField>
+                    {
+                        new SectionField
+                        {
+                            FieldId = activeBranchFreqFieldId,
+                            Field = new Field { Id = activeBranchFreqFieldId, Label = "Assigned Frequency" }
+                        }
+                    }
+                }
+            }
+        };
+
+        var app = new EDGE.Domain.Entities.Application
+        {
+            Id = Guid.NewGuid(),
+            ApplicationApplicants = new List<ApplicationApplicant>
+            {
+                new ApplicationApplicant
+                {
+                    ApplicantId = applicantId,
+                    Applicant = new EDGE.Domain.Entities.Applicant
+                    {
+                        Id = applicantId,
+                        Service = new Service
+                        {
+                            Code = "NTC_FLM_LICENSES",
+                            Name = "Radio Station License",
+                            ServiceCategory = new ServiceCategory { Name = "Licenses" }
+                        }
+                    }
+                }
+            },
+            FormSubmissions = new List<FormSubmission>
+            {
+                new FormSubmission
+                {
+                    ApplicantId = applicantId,
+                    Form = formSchema,
+                    FieldValues = new List<FormFieldValue>
+                    {
+                        new FormFieldValue { FieldId = branchSelectorFieldId, CustomLabel = "Radio Mode", Value = "VHF" },
+                        new FormFieldValue
+                        {
+                            FieldId = visibleStationClassFieldId,
+                            CustomLabel = "Station Class",
+                            Value = "fx_fixed",
+                            Field = new Field
+                            {
+                                Id = visibleStationClassFieldId,
+                                Label = "Station Class",
+                                ValidationRules = "{\"options\":[{\"label\":\"FX - Fixed Station\",\"value\":\"fx_fixed\"}]}"
+                            }
+                        },
+                        // Stale value from unselected UHF branch MUST be excluded
+                        new FormFieldValue { FieldId = hiddenBranchFreqFieldId, CustomLabel = "Assigned Frequency", Value = "450.000 MHz" },
+                        // Active VHF branch value MUST be included
+                        new FormFieldValue { FieldId = activeBranchFreqFieldId, CustomLabel = "Assigned Frequency", Value = "156.800 MHz" }
+                    }
+                }
+            }
+        };
+
+        var doc = new IssuedDocumentDetail
+        {
+            Id = Guid.NewGuid(),
+            ApplicantId = applicantId,
+            DocumentType = "License",
+            FormNumber = "RSL-2026-999",
+            IssueDate = new DateTime(2026, 12, 14)
+        };
+
+        var mapped = IssuedDocumentPrintMapper.MapToPrintModel(doc, app);
+
+        Assert.Equal("FX - Fixed Station", mapped.StationClass);
+        Assert.Equal("156.800 MHz", mapped.FrequencyRange);
+        Assert.DoesNotContain("450.000 MHz", mapped.FrequencyRange ?? string.Empty);
+    }
 }

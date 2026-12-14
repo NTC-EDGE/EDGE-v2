@@ -1133,10 +1133,19 @@ public static class ApplicationEndpoints
                 : null;
 
             var applicantService = aa?.Applicant?.Service ?? defaultService;
-            var normalizedDocType = EDGE.Application.Applications.Helpers.IssuedDocumentTypeHelper.Normalize(
-                !string.IsNullOrWhiteSpace(documentType) ? documentType : matchedDoc?.DocumentType,
+            var applicantVariant = aa?.Applicant?.ServiceVariant;
+            var issuanceProfile = EDGE.Application.Applications.Helpers.IssuedDocumentTypeHelper.ResolveProfile(
+                applicantService?.Code,
                 applicantService?.Name,
-                applicantService?.ServiceCategory?.Name ?? applicantService?.Group);
+                applicantService?.ServiceCategory?.Name ?? applicantService?.Group,
+                applicantVariant?.Description ?? applicantVariant?.Type.ToString());
+
+            var normalizedDocType = applicantService != null
+                ? issuanceProfile.CanonicalDocumentType
+                : EDGE.Application.Applications.Helpers.IssuedDocumentTypeHelper.Normalize(
+                    !string.IsNullOrWhiteSpace(documentType) ? documentType : matchedDoc?.DocumentType,
+                    applicantService?.Name,
+                    applicantService?.ServiceCategory?.Name ?? applicantService?.Group);
 
             var doc = new IssuedDocumentDetail
             {
@@ -1146,12 +1155,20 @@ public static class ApplicationEndpoints
                 Applicant = aa?.Applicant,
                 DocumentType = normalizedDocType,
                 FormNumber = resolvedForm,
-                LicenseNumber = resolvedLic,
-                CallSign = !string.IsNullOrWhiteSpace(callSign) ? callSign.Trim().ToUpperInvariant() : matchedDoc?.CallSign,
-                StationClass = !string.IsNullOrWhiteSpace(stationClass) ? stationClass.Trim() : matchedDoc?.StationClass,
-                FrequencyBand = !string.IsNullOrWhiteSpace(frequencyBand) ? frequencyBand.Trim() : matchedDoc?.FrequencyBand,
+                LicenseNumber = issuanceProfile.RequiresSecondaryNumber ? resolvedLic : null,
+                CallSign = issuanceProfile.SupportsCallSign
+                    ? (!string.IsNullOrWhiteSpace(callSign) ? callSign.Trim().ToUpperInvariant() : matchedDoc?.CallSign)
+                    : null,
+                StationClass = issuanceProfile.SupportsStationClass
+                    ? (!string.IsNullOrWhiteSpace(stationClass) ? stationClass.Trim() : matchedDoc?.StationClass)
+                    : null,
+                FrequencyBand = issuanceProfile.SupportsFrequencyBand
+                    ? (!string.IsNullOrWhiteSpace(frequencyBand) ? frequencyBand.Trim() : matchedDoc?.FrequencyBand)
+                    : null,
                 IssueDate = matchedDoc?.IssueDate ?? DateTime.UtcNow,
-                ExpiryDate = matchedDoc?.ExpiryDate ?? DateTime.UtcNow.AddYears(3),
+                ExpiryDate = issuanceProfile.RequiresExpiryDate
+                    ? (matchedDoc?.ExpiryDate ?? DateTime.UtcNow.AddYears(issuanceProfile.DefaultValidityYears ?? 3))
+                    : null,
                 OfficialReceiptNumber = matchedApplicantOp?.OfficialReceiptNumber ?? matchedDoc?.OfficialReceiptNumber ?? paidOp?.OfficialReceiptNumber ?? "OR-RECORDED",
                 IssuedByStaffName = matchedDoc?.IssuedByStaffName ?? "Authorized Licensing Officer",
                 OriginalEvaluatorName = matchedDoc?.OriginalEvaluatorName,
@@ -1163,7 +1180,7 @@ public static class ApplicationEndpoints
             {
                 doc.IssueDate = parsedIssue;
             }
-            if (!string.IsNullOrWhiteSpace(expiryDate) && DateTime.TryParse(expiryDate, out var parsedExpiry))
+            if (issuanceProfile.RequiresExpiryDate && !string.IsNullOrWhiteSpace(expiryDate) && DateTime.TryParse(expiryDate, out var parsedExpiry))
             {
                 doc.ExpiryDate = parsedExpiry;
             }

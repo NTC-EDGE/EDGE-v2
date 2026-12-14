@@ -3,6 +3,7 @@ import {
   generateAccountableFormOverlayHtml,
   generateAlignmentTestSheetHtml,
   buildAccountableFieldValuesMap,
+  extractTechnicalFieldsFromFormResponses,
   sanitizeDisplayText,
 } from './documentPrintGenerator';
 import { ApplicationData } from '../../../types/application';
@@ -335,5 +336,58 @@ describe('documentPrintGenerator - Admission Slip & Accountable Forms', () => {
     expect(map.examDate).toContain('December 20, 2026');
     expect(map.examTime).toBe('09:30 AM');
     expect(map.amountInWords).toBe('ONE THOUSAND TWO HUNDRED FIFTY PESOS AND 50/100 ONLY');
+    // Admission Slip must not fabricate a license number or expiry date
+    expect(map.licenseNumber).toBe('');
+    expect(map.expiryDate).toBe('');
+  });
+
+  it('keeps Form Builder, Application Preview, and Accountable Form data consistent (resolves option labels & excludes hidden branches)', () => {
+    const extracted = extractTechnicalFieldsFromFormResponses(
+      [
+        { fieldId: 'mode-field', fieldLabel: 'Band Mode', value: 'VHF' },
+        { fieldId: 'class-field', fieldLabel: 'Station Class', value: 'fx_fixed' },
+        { fieldId: 'hidden-uhf-freq', fieldLabel: 'Assigned Frequency', value: '450.000 MHz' },
+        { fieldId: 'active-vhf-freq', fieldLabel: 'Assigned Frequency', value: '156.800 MHz' },
+      ],
+      {
+        formSchema: {
+          sections: [
+            {
+              id: 'sec-main',
+              fields: [
+                { id: 'mode-field', label: 'Band Mode' },
+                {
+                  id: 'class-field',
+                  label: 'Station Class',
+                  validationRules: JSON.stringify({
+                    options: [
+                      { label: 'FX - Fixed Station', value: 'fx_fixed' },
+                      { label: 'MO - Mobile Station', value: 'mo_mobile' },
+                    ],
+                  }),
+                },
+              ],
+            },
+            {
+              id: 'sec-uhf',
+              visibilityCondition: JSON.stringify({
+                fieldDependencies: [{ fieldId: 'mode-field', operator: 'equals', value: 'UHF' }],
+              }),
+              fields: [{ id: 'hidden-uhf-freq', label: 'Assigned Frequency' }],
+            },
+            {
+              id: 'sec-vhf',
+              visibilityCondition: JSON.stringify({
+                fieldDependencies: [{ fieldId: 'mode-field', operator: 'equals', value: 'VHF' }],
+              }),
+              fields: [{ id: 'active-vhf-freq', label: 'Assigned Frequency' }],
+            },
+          ],
+        },
+      }
+    );
+
+    expect(extracted.stationClass).toBe('FX - Fixed Station');
+    expect(extracted.frequencyBand).toBe('156.800 MHz');
   });
 });

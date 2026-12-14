@@ -23,4 +23,13 @@ public record GeneratedDocumentNumbersDto
     public DateTime? PreviousExpiryDate { get; init; }
     public DateTime? RecommendedExpiryDate { get; init; }
     public string? PreviousLicenseNumber { get; init; }
+    public string CanonicalDocumentType { get; init; } = string.Empty;
+    public string PrimaryNumberLabel { get; init; } = "Form Control Number";
+    public bool RequiresSecondaryNumber { get; init; }
+    public string SecondaryNumberLabel { get; init; } = string.Empty;
+    public bool RequiresExpiryDate { get; init; }
+    public bool SupportsCallSign { get; init; }
+    public bool SupportsStationClass { get; init; }
+    public bool SupportsFrequencyBand { get; init; }
+    public bool IsExamAdmission { get; init; }
 }

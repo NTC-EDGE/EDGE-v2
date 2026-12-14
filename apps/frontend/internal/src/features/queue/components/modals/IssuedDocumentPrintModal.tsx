@@ -30,6 +30,7 @@ import {
   ApplicantRequirementItemDto,
   ApplicationFeedbackStatusDto,
   resolveEffectiveTenantId,
+  resolveIssuanceProfile,
 } from '@edge/api';
 import { useAuthContext } from '../../../auth/context/AuthContext';
 import { ApplicationData } from '../../../../types/application';
@@ -186,8 +187,18 @@ export function IssuedDocumentPrintModal({
     initialOptions?.orientation || defaultTemplate.defaultOrientation || 'portrait'
   );
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>(
-    initialOptions?.selectedTemplateId || defaultTemplate.id
+    initialOptions?.selectedTemplateId &&
+      eligibleTemplates.some((t) => t.id === initialOptions.selectedTemplateId)
+      ? initialOptions.selectedTemplateId
+      : defaultTemplate.id
   );
+
+  // Keep selected template strictly locked within eligibleTemplates when switching applications
+  useEffect(() => {
+    if (!eligibleTemplates.some((t) => t.id === selectedTemplateId)) {
+      setSelectedTemplateId(defaultTemplate.id);
+    }
+  }, [eligibleTemplates, selectedTemplateId, defaultTemplate.id]);
 
   const [showGhostWatermark, setShowGhostWatermark] = useState<boolean>(true);
 
@@ -528,6 +539,17 @@ export function IssuedDocumentPrintModal({
     return docs[0];
   }, [app.issuedDocumentDetails, effectiveApplicantId]);
 
+  const issuanceProfile = useMemo(
+    () =>
+      resolveIssuanceProfile({
+        serviceName: effectiveApp.serviceName || effectiveApp.permitTitle,
+        serviceCategory: effectiveApp.serviceCategory || effectiveApp.category,
+        variantName: effectiveApp.serviceVariantName,
+        formFieldValues: selectedApplicant?.formFieldValues ?? effectiveApp.formFieldValues,
+      }),
+    [effectiveApp, selectedApplicant?.formFieldValues]
+  );
+
   const currentPrintOptions = useMemo<DocumentPrintOptions>(() => ({
     paperSize,
     outputMode: activeTarget === 'accountable' ? 'accountable_form' : outputMode,
@@ -537,31 +559,35 @@ export function IssuedDocumentPrintModal({
     calibration: calib.calibration,
     showGhostWatermark,
     selectedTemplateId: activeTemplate.id,
-    issuedDocumentType:
-      initialOptions?.issuedDocumentType ||
-      matchedIssuedDoc?.documentType ||
-      app.serviceName ||
-      'Statutory License & Certificate',
+    issuedDocumentType: issuanceProfile.canonicalDocumentType,
     formNumber:
       initialOptions?.formNumber ||
       matchedIssuedDoc?.formNumber ||
       app.applicationNumber,
-    licenseNumber:
-      initialOptions?.licenseNumber ||
-      matchedIssuedDoc?.licenseNumber ||
-      matchedIssuedDoc?.formNumber ||
-      app.applicationNumber,
-    callSign: initialOptions?.callSign || matchedIssuedDoc?.callSign,
-    stationClass: initialOptions?.stationClass || matchedIssuedDoc?.stationClass,
-    frequencyBand: initialOptions?.frequencyBand || matchedIssuedDoc?.frequencyBand,
+    licenseNumber: issuanceProfile.showSecondaryNumber
+      ? (initialOptions?.licenseNumber ||
+          matchedIssuedDoc?.licenseNumber ||
+          matchedIssuedDoc?.formNumber ||
+          app.applicationNumber)
+      : undefined,
+    callSign: issuanceProfile.showCallSign
+      ? (initialOptions?.callSign || matchedIssuedDoc?.callSign)
+      : undefined,
+    stationClass: issuanceProfile.showStationClass
+      ? (initialOptions?.stationClass || matchedIssuedDoc?.stationClass)
+      : undefined,
+    frequencyBand: issuanceProfile.showFrequencyBand
+      ? (initialOptions?.frequencyBand || matchedIssuedDoc?.frequencyBand)
+      : undefined,
     issueDate:
       initialOptions?.issueDate ||
       matchedIssuedDoc?.issueDate ||
       new Date().toISOString(),
-    expiryDate:
-      initialOptions?.expiryDate ||
-      matchedIssuedDoc?.expiryDate ||
-      new Date(Date.now() + 3 * 365 * 24 * 3600 * 1000).toISOString(),
+    expiryDate: issuanceProfile.showExpiryDate
+      ? (initialOptions?.expiryDate ||
+          matchedIssuedDoc?.expiryDate ||
+          new Date(Date.now() + (issuanceProfile.defaultValidityYears ?? 3) * 365 * 24 * 3600 * 1000).toISOString())
+      : undefined,
     officialReceiptNumber:
       initialOptions?.officialReceiptNumber ||
       matchedIssuedDoc?.officialReceiptNumber ||

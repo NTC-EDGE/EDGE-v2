@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
+using EDGE.Application.Applications.Helpers;
 using EDGE.Application.Common.Interfaces;
 using EDGE.Application.Common.Models;
 using EDGE.Domain.Entities;
@@ -31,22 +32,27 @@ public class GenerateNextDocumentNumberQueryHandler : IRequestHandler<GenerateNe
         var regionCode = app.Region?.Code ?? app.Tenant?.Name?.Replace("Region", "R", StringComparison.OrdinalIgnoreCase).Replace(" ", "", StringComparison.OrdinalIgnoreCase) ?? "NCR";
         if (regionCode.Length > 10) regionCode = regionCode[..10].ToUpper();
 
-        // Extract primary service details
-        var primaryApplicant = app.ApplicationApplicants.FirstOrDefault()?.Applicant;
+        // Extract primary service details and resolve dynamic issuance profile
+        var primaryApplicant = app.ApplicationApplicants.OrderBy(aa => aa.SequenceOrder).FirstOrDefault()?.Applicant;
         var service = primaryApplicant?.Service;
         var primaryVariant = primaryApplicant?.ServiceVariant;
-        var categoryName = service?.ServiceCategory?.Name ?? "General";
-        var isLicense = service?.ServiceCategory?.Type == ServiceCategoryType.License;
+        var categoryName = service?.ServiceCategory?.Name ?? service?.Group ?? "General";
+        var profile = IssuedDocumentTypeHelper.ResolveProfile(
+            service?.Code,
+            service?.Name,
+            categoryName,
+            primaryVariant?.Description ?? primaryVariant?.Type.ToString());
 
-        bool isRenewal = app.RenewedFromApplicationId.HasValue ||
+        bool isRenewal = !profile.IsExamAdmission && (
+                         app.RenewedFromApplicationId.HasValue ||
                          primaryVariant?.Type == ServiceVariantType.Renewal ||
                          (primaryVariant?.Description != null && primaryVariant.Description.Contains("RENEWAL", StringComparison.OrdinalIgnoreCase)) ||
-                         (service?.Name != null && service.Name.Contains("RENEWAL", StringComparison.OrdinalIgnoreCase));
+                         (service?.Name != null && service.Name.Contains("RENEWAL", StringComparison.OrdinalIgnoreCase)));
 
         DateTime? previousExpiryDate = null;
         string? previousLicenseNumber = null;
 
-        if (app.RenewedFromApplicationId.HasValue)
+        if (!profile.IsExamAdmission && app.RenewedFromApplicationId.HasValue)
         {
             var prevApp = await _repository.GetByIdWithDetailsAsync(app.RenewedFromApplicationId.Value, cancellationToken);
             var prevDoc = prevApp?.IssuedDocumentDetails?.OrderByDescending(d => d.IssueDate).FirstOrDefault();
@@ -57,7 +63,7 @@ public class GenerateNextDocumentNumberQueryHandler : IRequestHandler<GenerateNe
             }
         }
 
-        if (!previousExpiryDate.HasValue || string.IsNullOrEmpty(previousLicenseNumber))
+        if (!profile.IsExamAdmission && (!previousExpiryDate.HasValue || string.IsNullOrEmpty(previousLicenseNumber)))
         {
             var allFields = app.FormSubmissions?.SelectMany(fs => fs.FieldValues).ToList() ?? new();
             if (string.IsNullOrEmpty(previousLicenseNumber))
@@ -75,18 +81,17 @@ public class GenerateNextDocumentNumberQueryHandler : IRequestHandler<GenerateNe
         }
 
         DateTime? recommendedExpiryDate = null;
-        if (isRenewal && previousExpiryDate.HasValue)
+        if (profile.RequiresExpiryDate)
         {
-            // statutory rule: expiration attaches to the original expiration date + 1 year (or evaluator can set 2)
-            recommendedExpiryDate = previousExpiryDate.Value.AddYears(1);
-        }
-        else if (isLicense)
-        {
-            recommendedExpiryDate = DateTime.UtcNow.AddYears(3);
-        }
-        else
-        {
-            recommendedExpiryDate = DateTime.UtcNow.AddYears(1);
+            if (isRenewal && previousExpiryDate.HasValue)
+            {
+                // statutory rule: expiration attaches to the original expiration date + 1 year (or evaluator can set 2)
+                recommendedExpiryDate = previousExpiryDate.Value.AddYears(1);
+            }
+            else if (profile.DefaultValidityYears.HasValue)
+            {
+                recommendedExpiryDate = DateTime.UtcNow.AddYears(profile.DefaultValidityYears.Value);
+            }
         }
 
         var prefix = $"NTC-{regionCode.Trim().ToUpper()}-{year}";
@@ -98,7 +103,7 @@ public class GenerateNextDocumentNumberQueryHandler : IRequestHandler<GenerateNe
             return ApiResponse<GeneratedDocumentNumbersDto>.Success(new GeneratedDocumentNumbersDto
             {
                 RecommendedFormNumber = existingIssued.FormNumber,
-                RecommendedLicenseNumber = existingIssued.LicenseNumber,
+                RecommendedLicenseNumber = profile.RequiresSecondaryNumber ? existingIssued.LicenseNumber : null,
                 ServiceCategory = categoryName,
                 OfficePrefix = regionCode,
                 SequenceNumber = 1,
@@ -107,17 +112,30 @@ public class GenerateNextDocumentNumberQueryHandler : IRequestHandler<GenerateNe
                 IsPaid = true,
                 IsRenewal = isRenewal,
                 PreviousExpiryDate = previousExpiryDate,
-                RecommendedExpiryDate = existingIssued.ExpiryDate ?? recommendedExpiryDate,
-                PreviousLicenseNumber = previousLicenseNumber
+                RecommendedExpiryDate = profile.RequiresExpiryDate ? (existingIssued.ExpiryDate ?? recommendedExpiryDate) : null,
+                PreviousLicenseNumber = previousLicenseNumber,
+                CanonicalDocumentType = profile.CanonicalDocumentType,
+                PrimaryNumberLabel = profile.PrimaryNumberLabel,
+                RequiresSecondaryNumber = profile.RequiresSecondaryNumber,
+                SecondaryNumberLabel = profile.SecondaryNumberLabel,
+                RequiresExpiryDate = profile.RequiresExpiryDate,
+                SupportsCallSign = profile.SupportsCallSign,
+                SupportsStationClass = profile.SupportsStationClass,
+                SupportsFrequencyBand = profile.SupportsFrequencyBand,
+                IsExamAdmission = profile.IsExamAdmission
             });
         }
 
         // Generate pseudo-sequential number using deterministic timestamp/random seed
         var randomSeq = Random.Shared.Next(1001, 9999);
-        var recommendedFormNumber = $"{prefix}-FORM-{randomSeq}";
-        string? recommendedLicenseNumber = (isRenewal && !string.IsNullOrEmpty(previousLicenseNumber))
-            ? previousLicenseNumber
-            : (isLicense ? $"{prefix}-LIC-{randomSeq}" : null);
+        var recommendedFormNumber = $"{prefix}-{profile.FormNumberTag}-{randomSeq}";
+        string? recommendedLicenseNumber = null;
+        if (profile.RequiresSecondaryNumber)
+        {
+            recommendedLicenseNumber = (isRenewal && !string.IsNullOrEmpty(previousLicenseNumber))
+                ? previousLicenseNumber
+                : $"{prefix}-{profile.SecondaryNumberTag}-{randomSeq}";
+        }
 
         var paidOp = app.OrdersOfPayment.FirstOrDefault(o => o.Status == OpStatus.Paid);
         var orNumber = paidOp?.OfficialReceiptNumber;
@@ -142,7 +160,16 @@ public class GenerateNextDocumentNumberQueryHandler : IRequestHandler<GenerateNe
             IsRenewal = isRenewal,
             PreviousExpiryDate = previousExpiryDate,
             RecommendedExpiryDate = recommendedExpiryDate,
-            PreviousLicenseNumber = previousLicenseNumber
+            PreviousLicenseNumber = previousLicenseNumber,
+            CanonicalDocumentType = profile.CanonicalDocumentType,
+            PrimaryNumberLabel = profile.PrimaryNumberLabel,
+            RequiresSecondaryNumber = profile.RequiresSecondaryNumber,
+            SecondaryNumberLabel = profile.SecondaryNumberLabel,
+            RequiresExpiryDate = profile.RequiresExpiryDate,
+            SupportsCallSign = profile.SupportsCallSign,
+            SupportsStationClass = profile.SupportsStationClass,
+            SupportsFrequencyBand = profile.SupportsFrequencyBand,
+            IsExamAdmission = profile.IsExamAdmission
         });
     }
 }

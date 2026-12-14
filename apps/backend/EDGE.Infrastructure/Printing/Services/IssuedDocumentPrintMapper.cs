@@ -50,25 +50,44 @@ public static class IssuedDocumentPrintMapper
         var serviceCode = primaryService?.Code ?? string.Empty;
         var categoryName = primaryService?.ServiceCategory?.Name ?? primaryService?.Group ?? string.Empty;
 
-        model.DocumentType = IssuedDocumentTypeHelper.Normalize(doc.DocumentType, serviceName, categoryName);
+        var issuanceProfile = primaryService != null
+            ? IssuedDocumentTypeHelper.ResolveProfile(
+                serviceCode,
+                serviceName,
+                categoryName,
+                primaryVariant?.Description ?? primaryVariant?.Type.ToString())
+            : IssuedDocumentTypeHelper.ResolveProfile(null, doc.DocumentType, categoryName, null);
+
+        model.DocumentType = issuanceProfile.CanonicalDocumentType;
         model.ServiceName = serviceName;
         model.ServiceCode = serviceCode;
         model.ServiceCategory = !string.IsNullOrWhiteSpace(categoryName) ? categoryName : "Telecommunications";
 
-        var applicantFieldValues = (app?.FormSubmissions ?? Enumerable.Empty<FormSubmission>())
+        var matchedSubmission = (app?.FormSubmissions ?? Enumerable.Empty<FormSubmission>())
+            .FirstOrDefault(fs => applicant != null && fs.ApplicantId == applicant.Id)
+            ?? applicant?.FormSubmission
+            ?? (!isBulkApp ? app?.FormSubmissions?.FirstOrDefault() : null);
+
+        var rawApplicantFieldValues = (app?.FormSubmissions ?? Enumerable.Empty<FormSubmission>())
             .Where(fs => applicant != null && fs.ApplicantId == applicant.Id)
             .SelectMany(fs => fs.FieldValues ?? Enumerable.Empty<FormFieldValue>())
             .ToList();
 
-        if (applicantFieldValues.Count == 0 && applicant?.FormSubmission?.FieldValues != null)
+        if (rawApplicantFieldValues.Count == 0 && applicant?.FormSubmission?.FieldValues != null)
         {
-            applicantFieldValues = applicant.FormSubmission.FieldValues.ToList();
+            rawApplicantFieldValues = applicant.FormSubmission.FieldValues.ToList();
         }
 
-        if (applicantFieldValues.Count == 0 && !isBulkApp)
+        if (rawApplicantFieldValues.Count == 0 && !isBulkApp)
         {
-            applicantFieldValues = app?.FormSubmissions?.SelectMany(fs => fs.FieldValues ?? Enumerable.Empty<FormFieldValue>()).ToList() ?? new List<FormFieldValue>();
+            rawApplicantFieldValues = app?.FormSubmissions?.SelectMany(fs => fs.FieldValues ?? Enumerable.Empty<FormFieldValue>()).ToList() ?? new List<FormFieldValue>();
         }
+
+        // Filter out values from hidden Form Builder conditional branches so Preview and Issued Accountable Form stay 1-to-1
+        var applicantFieldValues = FormBuilderVisibilityAndOptionResolver.FilterActiveFieldValues(
+            rawApplicantFieldValues,
+            matchedSubmission?.Form,
+            primaryVariant);
 
         var applicantPerson = applicant?.ApplicantDetail;
         var company = applicant?.CompanyDetail ?? (!isBulkApp ? app?.User?.CompanyDetail : null);
@@ -211,13 +230,26 @@ public static class IssuedDocumentPrintMapper
 
         // 4. Validity & Financial Cross-Reference
         model.IssueDate = doc.IssueDate != default ? doc.IssueDate : (app?.LastModifiedAt ?? DateTime.UtcNow);
-        model.ExpiryDate = doc.ExpiryDate ?? (model.IssueDate.AddYears(3));
-        model.ValidityPeriod = model.ExpiryDate.HasValue ? $"VALID UNTIL {model.ExpiryDate.Value:MMMM dd, yyyy}".ToUpperInvariant() : "THREE (3) YEARS";
-        if (model.ExpiryDate.HasValue && model.ExpiryDate.Value > model.IssueDate)
+        if (issuanceProfile.RequiresExpiryDate)
         {
-            var totalDays = Math.Max(1, (int)Math.Round((model.ExpiryDate.Value - model.IssueDate).TotalDays));
-            model.ValidityDays = totalDays.ToString();
-            model.NoOfYears ??= Math.Max(1, (int)Math.Round(totalDays / 365.25)).ToString();
+            model.ExpiryDate = doc.ExpiryDate ?? (model.IssueDate.AddYears(issuanceProfile.DefaultValidityYears ?? 3));
+            model.ValidityPeriod = model.ExpiryDate.HasValue ? $"VALID UNTIL {model.ExpiryDate.Value:MMMM dd, yyyy}".ToUpperInvariant() : "THREE (3) YEARS";
+            if (model.ExpiryDate.HasValue && model.ExpiryDate.Value > model.IssueDate)
+            {
+                var totalDays = Math.Max(1, (int)Math.Round((model.ExpiryDate.Value - model.IssueDate).TotalDays));
+                model.ValidityDays = totalDays.ToString();
+                model.NoOfYears ??= Math.Max(1, (int)Math.Round(totalDays / 365.25)).ToString();
+            }
+        }
+        else
+        {
+            model.ExpiryDate = null;
+            model.ValidityPeriod = null;
+            model.ValidityDays = null;
+        }
+        if (!issuanceProfile.RequiresSecondaryNumber)
+        {
+            model.LicenseNumber = null;
         }
 
         // Scope OP lookup to the applicant's SOA when available (for bulk applications)
@@ -836,7 +868,7 @@ public static class IssuedDocumentPrintMapper
         string? freqUnitScalar = FindScalarFieldValue(fieldValues, "frequency unit", "freq unit");
         string? bwUnitScalar = FindScalarFieldValue(fieldValues, "bandwidth unit");
 
-        void IngestJsonNode(JsonElement node)
+        void IngestJsonNode(JsonElement node, Dictionary<string, FormBuilderVisibilityAndOptionResolver.RepeaterColumnRuleInfo>? colRules)
         {
             if (node.ValueKind == JsonValueKind.Array)
             {
@@ -848,7 +880,7 @@ public static class IssuedDocumentPrintMapper
                         ExtractRepeaterRowObject(
                             item,
                             makes, models, serials, frequencies, powers, bandwidths, emissions,
-                            antennas, locations, serviceAreas, callSigns, stationClasses, model, ref nestedUnits);
+                            antennas, locations, serviceAreas, callSigns, stationClasses, model, ref nestedUnits, colRules);
                         totalUnits += Math.Max(1, nestedUnits);
                     }
                     else if (item.ValueKind == JsonValueKind.String)
@@ -861,7 +893,7 @@ public static class IssuedDocumentPrintMapper
                             try
                             {
                                 using var innerDoc = JsonDocument.Parse(innerRaw);
-                                IngestJsonNode(innerDoc.RootElement);
+                                IngestJsonNode(innerDoc.RootElement, colRules);
                             }
                             catch { }
                         }
@@ -875,7 +907,7 @@ public static class IssuedDocumentPrintMapper
                 {
                     foreach (var inst in instancesArr.EnumerateArray())
                     {
-                        IngestJsonNode(inst);
+                        IngestJsonNode(inst, colRules);
                     }
                     return;
                 }
@@ -884,7 +916,7 @@ public static class IssuedDocumentPrintMapper
                 ExtractRepeaterRowObject(
                     node,
                     makes, models, serials, frequencies, powers, bandwidths, emissions,
-                    antennas, locations, serviceAreas, callSigns, stationClasses, model, ref nestedUnits);
+                    antennas, locations, serviceAreas, callSigns, stationClasses, model, ref nestedUnits, colRules);
                 if (nestedUnits > 0) totalUnits += nestedUnits;
             }
         }
@@ -892,6 +924,7 @@ public static class IssuedDocumentPrintMapper
         foreach (var f in fieldValues)
         {
             if (string.IsNullOrWhiteSpace(f.Value)) continue;
+            var colRules = FormBuilderVisibilityAndOptionResolver.ParseRepeaterColumnRules(f.Field?.ValidationRules);
 
             var trimmed = UnwrapDoubleEncodedJsonString(f.Value.Trim());
             if ((trimmed.StartsWith("[", StringComparison.Ordinal) && trimmed.EndsWith("]", StringComparison.Ordinal)) ||
@@ -907,7 +940,7 @@ public static class IssuedDocumentPrintMapper
                         bool hasObjectItems = doc.RootElement.EnumerateArray().Any(e => e.ValueKind == JsonValueKind.Object);
                         if (hasObjectItems)
                         {
-                            IngestJsonNode(doc.RootElement);
+                            IngestJsonNode(doc.RootElement, colRules);
                             handledAsStructured = true;
                         }
                     }
@@ -923,13 +956,13 @@ public static class IssuedDocumentPrintMapper
                                   e.GetString()?.TrimStart().StartsWith("{", StringComparison.Ordinal) == true)));
                             if (hasStructuredInstances)
                             {
-                                IngestJsonNode(doc.RootElement);
+                                IngestJsonNode(doc.RootElement, colRules);
                                 handledAsStructured = true;
                             }
                         }
                         else if (TryExtractWrapperOptionText(doc.RootElement) == null)
                         {
-                            IngestJsonNode(doc.RootElement);
+                            IngestJsonNode(doc.RootElement, colRules);
                             handledAsStructured = true;
                         }
                     }
@@ -943,7 +976,9 @@ public static class IssuedDocumentPrintMapper
                 if (handledAsStructured) continue;
             }
 
-            var scalarVal = SanitizeScalarText(f.Value);
+            var scalarVal = FormBuilderVisibilityAndOptionResolver.ResolveOptionLabel(
+                SanitizeScalarText(f.Value),
+                f.Field?.ValidationRules);
             if (string.IsNullOrWhiteSpace(scalarVal)) continue;
 
             var label = (f.CustomLabel ?? f.Field?.Label ?? string.Empty).ToLowerInvariant();
@@ -1121,11 +1156,22 @@ public static class IssuedDocumentPrintMapper
         List<string> callSigns,
         List<string> stationClasses,
         IssuedDocumentModel model,
-        ref int nestedEquipmentUnits)
+        ref int nestedEquipmentUnits,
+        Dictionary<string, FormBuilderVisibilityAndOptionResolver.RepeaterColumnRuleInfo>? colRules = null)
     {
         foreach (var prop in item.EnumerateObject())
         {
             var normKey = NormalizePropertyKey(prop.Name);
+
+            // Skip hidden per-row conditional repeater columns to match Form Builder & Application Preview
+            FormBuilderVisibilityAndOptionResolver.RepeaterColumnRuleInfo? matchedColRule = null;
+            if (colRules != null && colRules.TryGetValue(normKey, out matchedColRule))
+            {
+                if (!FormBuilderVisibilityAndOptionResolver.IsRepeaterColumnVisibleInRow(matchedColRule.VisibilityConditionJson, item))
+                {
+                    continue;
+                }
+            }
 
             // Recurse into nested equipment / serial arrays or objects (including JSON-encoded strings like "equipments": "[{...}]")
             if (TryEnumerateNestedObjects(prop.Value, out var nestedObjects))
@@ -1140,13 +1186,17 @@ public static class IssuedDocumentPrintMapper
                     ExtractRepeaterRowObject(
                         nested,
                         makes, models, serials, frequencies, powers, bandwidths, emissions,
-                        antennas, locations, serviceAreas, callSigns, stationClasses, model, ref nestedEquipmentUnits);
+                        antennas, locations, serviceAreas, callSigns, stationClasses, model, ref nestedEquipmentUnits, colRules);
                 }
                 continue;
             }
 
             var valStr = ExtractJsonElementScalar(prop.Value);
             if (string.IsNullOrWhiteSpace(valStr)) continue;
+            if (matchedColRule != null && matchedColRule.OptionMap.Count > 0)
+            {
+                valStr = FormBuilderVisibilityAndOptionResolver.MapValueUsingOptionMap(valStr, matchedColRule.OptionMap);
+            }
 
             if (normKey is "make" or "maketype" or "maketypemodel" or "makemodel" or "makemodeltype" or "nametypemodel"
                 or "brand" or "equipmentmake" or "equipmentname" or "devicetype" or "typeofequipment" or "typeofequipmentdevice"
@@ -1632,7 +1682,9 @@ public static class IssuedDocumentPrintMapper
                     fieldLabel.Contains(k, StringComparison.OrdinalIgnoreCase);
                 if (!labelMatched) continue;
 
-                var sanitized = SanitizeScalarText(f.Value);
+                var sanitized = FormBuilderVisibilityAndOptionResolver.ResolveOptionLabel(
+                    SanitizeScalarText(f.Value),
+                    f.Field?.ValidationRules);
                 if (!string.IsNullOrWhiteSpace(sanitized))
                 {
                     return sanitized;

@@ -30,6 +30,7 @@ import {
   IssueApplicationRequest,
   formatOrDisplay,
   resolveEffectiveTenantId,
+  resolveIssuanceProfile,
 } from '@edge/api';
 import { ApplicationData } from '../../../../types/application';
 import { IssuedDocumentPrintModal } from './IssuedDocumentPrintModal';
@@ -40,43 +41,9 @@ import {
   findMatchingTemplate,
   generateAccountableFormOverlayHtml,
   generateStatutoryDocumentHtml,
+  PreviewFormSchemaForExtraction,
 } from '../../utils/documentPrintGenerator';
-
-type CanonicalDocumentType =
-  | 'License'
-  | 'Certificate'
-  | 'Permit'
-  | 'Accreditation'
-  | 'Admission Slip';
-
-const DOCUMENT_TYPE_OPTIONS: readonly CanonicalDocumentType[] = [
-  'License',
-  'Certificate',
-  'Permit',
-  'Accreditation',
-  'Admission Slip',
-];
-
-function resolveCanonicalDocumentType(
-  serviceName?: string,
-  category?: string,
-  variantName?: string
-): CanonicalDocumentType {
-  const combined = `${serviceName ?? ''} ${category ?? ''} ${variantName ?? ''}`.toUpperCase();
-  if (combined.includes('ADMISSION SLIP') || combined.includes('EXAMINATION') || combined.includes('EXAM')) {
-    return 'Admission Slip';
-  }
-  if (combined.includes('ACCREDITATION')) {
-    return 'Accreditation';
-  }
-  if (combined.includes('PERMIT') && !combined.includes('RADIO STATION LICENSE')) {
-    return 'Permit';
-  }
-  if (combined.includes('LICENSE') || combined.includes('RSL')) {
-    return 'License';
-  }
-  return 'Certificate';
-}
+import { resolvePreviewElements } from '../../../../shared/formPreview/core/formPreviewHelpers';
 
 interface IssueDocumentModalProps {
   visible: boolean;
@@ -157,18 +124,68 @@ export function IssueDocumentModal({
     app.services?.[0]?.serviceVariantName ||
     '';
 
-  const defaultCanonicalDocType = useMemo(
+  const [activeFormSchema, setActiveFormSchema] = useState<PreviewFormSchemaForExtraction | null>(null);
+  const [liveFormFieldValues, setLiveFormFieldValues] = useState<
+    Array<{ fieldId: string; fieldLabel: string; value: string }> | null
+  >(null);
+
+  const effectiveFieldValues = useMemo(() => {
+    if (liveFormFieldValues && liveFormFieldValues.length > 0) {
+      return liveFormFieldValues;
+    }
+    return activeApplicant?.formFieldValues ?? app.formFieldValues;
+  }, [liveFormFieldValues, activeApplicant?.formFieldValues, app.formFieldValues]);
+
+  const activeServiceName = useMemo(() => {
+    if (activeApplicant?.id && app.services && app.services.length > 0) {
+      const matchedSvc = app.services.find((s) => s.applicantId === activeApplicant.id);
+      if (matchedSvc?.serviceName) return matchedSvc.serviceName;
+    }
+    return app.serviceName || app.permitTitle || '';
+  }, [activeApplicant?.id, app.services, app.serviceName, app.permitTitle]);
+
+  // Dynamic authoritative issuance profile derived strictly from the applicant's service & variant
+  const issuanceProfile = useMemo(
     () =>
-      resolveCanonicalDocumentType(
-        app.serviceName || app.permitTitle,
-        app.serviceCategory || app.category,
-        applicationVariant
-      ),
-    [app.serviceName, app.permitTitle, app.serviceCategory, app.category, applicationVariant]
+      resolveIssuanceProfile({
+        serviceName: activeServiceName,
+        serviceCategory: app.serviceCategory || app.category,
+        variantName: applicationVariant,
+        formFieldValues: effectiveFieldValues,
+      }),
+    [
+      activeServiceName,
+      app.serviceCategory,
+      app.category,
+      applicationVariant,
+      effectiveFieldValues,
+    ]
+  );
+
+  const defaultCanonicalDocType = issuanceProfile.canonicalDocumentType;
+
+  // Extract technical details using the EXACT same Form Builder visibility & option-label rules as Application Preview
+  const extractedTech = useMemo(
+    () =>
+      extractTechnicalFieldsFromFormResponses(effectiveFieldValues, {
+        formSchema: activeFormSchema,
+        activeVariantName: applicationVariant,
+      }),
+    [effectiveFieldValues, activeFormSchema, applicationVariant]
+  );
+
+  const resolvedExamElements = useMemo(
+    () =>
+      resolvePreviewElements({
+        element: activeApplicant?.element || app.element || app.elements,
+        elements: activeApplicant?.elements || app.elements,
+        formFieldValues: effectiveFieldValues,
+        variantName: applicationVariant,
+      }),
+    [activeApplicant?.element, activeApplicant?.elements, app.element, app.elements, effectiveFieldValues, applicationVariant]
   );
 
   // Form Fields
-  const [documentType, setDocumentType] = useState<string>(defaultCanonicalDocType);
   const [formNumber, setFormNumber] = useState<string>('');
   const [licenseNumber, setLicenseNumber] = useState<string>('');
   const [callSign, setCallSign] = useState<string>('');
@@ -198,10 +215,84 @@ export function IssueDocumentModal({
   const [applicantPhotoUrl, setApplicantPhotoUrl] = useState<string | null>(null);
   const [applicantPhotosById, setApplicantPhotosById] = useState<Record<string, string>>({});
 
-  const isLicenseCategory =
-    app.category === 'Licenses' ||
-    (typeof app.serviceCategory === 'string' &&
-      app.serviceCategory.toLowerCase().includes('license'));
+  // Load live Form Builder schema & field values for the active applicant (ensures 3-way Form Builder <-> Preview <-> Issuance parity)
+  useEffect(() => {
+    if (!visible || !app.id) return;
+    const targetApplicantId = activeApplicant?.id;
+    if (!targetApplicantId) {
+      setActiveFormSchema(null);
+      setLiveFormFieldValues(null);
+      return;
+    }
+
+    let isMounted = true;
+    const fetchSchema = async () => {
+      const [res, err] = await applicationService.getApplicantServiceFormSubmission(
+        app.id,
+        targetApplicantId
+      );
+      if (!isMounted) return;
+      if (err === null && res?.data && Array.isArray(res.data.sections)) {
+        const mappedSections = res.data.sections.map((sec) => ({
+          id: sec.key,
+          key: sec.key,
+          title: sec.title,
+          metadataJson: sec.metadataJson ?? null,
+          visibilityCondition: sec.visibilityCondition ?? null,
+          fields: (sec.fields ?? []).map((f) => ({
+            id: f.fieldId,
+            fieldId: f.fieldId,
+            label: f.label,
+            type: f.type,
+            validationRules: f.validationRules ?? null,
+            visibilityCondition: f.visibilityCondition ?? null,
+          })),
+        }));
+        setActiveFormSchema({ sections: mappedSections });
+
+        const flattenedValues: Array<{ fieldId: string; fieldLabel: string; value: string }> = [];
+        for (const sec of res.data.sections) {
+          for (const f of sec.fields ?? []) {
+            if (typeof f.value === 'string' && f.value.trim().length > 0) {
+              flattenedValues.push({
+                fieldId: f.fieldId,
+                fieldLabel: f.label || '',
+                value: f.value,
+              });
+            }
+          }
+        }
+        setLiveFormFieldValues(flattenedValues.length > 0 ? flattenedValues : null);
+      }
+    };
+
+    void fetchSchema();
+    return () => {
+      isMounted = false;
+    };
+  }, [visible, app.id, activeApplicant?.id]);
+
+  // Re-hydrate extracted technical fields cleanly whenever activeApplicant or Form Builder data updates
+  useEffect(() => {
+    if (!visible) return;
+    setCallSign(issuanceProfile.showCallSign ? extractedTech.callSign : '');
+    setStationClass(
+      issuanceProfile.showStationClass
+        ? (extractedTech.stationClass || resolvedExamElements || '')
+        : ''
+    );
+    setFrequencyBand(issuanceProfile.showFrequencyBand ? extractedTech.frequencyBand : '');
+  }, [
+    visible,
+    activeApplicant?.id,
+    issuanceProfile.showCallSign,
+    issuanceProfile.showStationClass,
+    issuanceProfile.showFrequencyBand,
+    extractedTech.callSign,
+    extractedTech.stationClass,
+    extractedTech.frequencyBand,
+    resolvedExamElements,
+  ]);
 
   // Load recommended sequential control numbers
   useEffect(() => {
@@ -223,35 +314,29 @@ export function IssueDocumentModal({
       if (err === null && res?.data) {
         const d = res.data;
         setFormNumber(d.recommendedFormNumber ?? '');
-        setLicenseNumber(d.recommendedLicenseNumber ?? '');
+        setLicenseNumber(issuanceProfile.showSecondaryNumber ? (d.recommendedLicenseNumber ?? '') : '');
         setOfficialReceiptNumber(cleanOr(d.officialReceiptNumber ?? rawDefaultOr));
         setOriginalEvaluatorName(d.originalEvaluatorName ?? app.evaluatingOfficer ?? '');
-        setDocumentType(defaultCanonicalDocType);
-        setIsRenewal(Boolean(d.isRenewal));
-        setPreviousExpiryDate(d.previousExpiryDate ? String(d.previousExpiryDate) : '');
+        setIsRenewal(issuanceProfile.showExpiryDate && Boolean(d.isRenewal));
+        setPreviousExpiryDate(
+          issuanceProfile.showExpiryDate && d.previousExpiryDate ? String(d.previousExpiryDate) : ''
+        );
 
-        // Pre-fill technical fields from form values (including nested particulars[].equipments[] & __sectionInstances)
-        const fieldPool = activeApplicant?.formFieldValues ?? app.formFieldValues;
-        const extractedTech = extractTechnicalFieldsFromFormResponses(fieldPool);
-        setCallSign((prev) => prev || extractedTech.callSign);
-        setStationClass((prev) => prev || extractedTech.stationClass);
-        setFrequencyBand((prev) => prev || extractedTech.frequencyBand);
-
-        // Set default expiry date from backend recommendation (or 3 years licenses / 1 year certificates)
-        if (typeof d.recommendedExpiryDate === 'string' && d.recommendedExpiryDate.trim().length > 0) {
+        // Set default expiry date ONLY when this document type carries validity/expiry
+        if (!issuanceProfile.showExpiryDate) {
+          setExpiryDate('');
+        } else if (typeof d.recommendedExpiryDate === 'string' && d.recommendedExpiryDate.trim().length > 0) {
           const parsedRec = new Date(d.recommendedExpiryDate);
           if (!Number.isNaN(parsedRec.getTime())) {
             setExpiryDate(parsedRec.toISOString().split('T')[0] ?? '');
           }
-        } else {
+        } else if (issuanceProfile.defaultValidityYears !== null) {
           const issue = new Date();
           const expiry = new Date();
-          if (isLicenseCategory) {
-            expiry.setFullYear(issue.getFullYear() + 3);
-          } else {
-            expiry.setFullYear(issue.getFullYear() + 1);
-          }
+          expiry.setFullYear(issue.getFullYear() + issuanceProfile.defaultValidityYears);
           setExpiryDate(expiry.toISOString().split('T')[0] ?? '');
+        } else {
+          setExpiryDate('');
         }
 
         // Detect alternate issuer status
@@ -266,17 +351,29 @@ export function IssueDocumentModal({
         // Fallback default format
         const year = new Date().getFullYear();
         const officeCode = app.office ?? 'R07';
-        setFormNumber(`NTC-${officeCode}-${year}-FORM-1001`);
-        if (isLicenseCategory) {
-          setLicenseNumber(`NTC-${officeCode}-${year}-LIC-1001`);
+        const formTag = issuanceProfile.isExamAdmission ? 'ADM' : 'FORM';
+        setFormNumber(`NTC-${officeCode}-${year}-${formTag}-1001`);
+        if (issuanceProfile.showSecondaryNumber) {
+          const secTag =
+            issuanceProfile.canonicalDocumentType === 'License'
+              ? 'LIC'
+              : issuanceProfile.canonicalDocumentType === 'Permit'
+                ? 'PER'
+                : issuanceProfile.canonicalDocumentType === 'Accreditation'
+                  ? 'ACC'
+                  : 'CERT';
+          setLicenseNumber(`NTC-${officeCode}-${year}-${secTag}-1001`);
+        } else {
+          setLicenseNumber('');
+        }
+        if (!issuanceProfile.showExpiryDate) {
+          setExpiryDate('');
+        } else if (issuanceProfile.defaultValidityYears !== null) {
+          const expiry = new Date();
+          expiry.setFullYear(expiry.getFullYear() + issuanceProfile.defaultValidityYears);
+          setExpiryDate(expiry.toISOString().split('T')[0] ?? '');
         }
         setOfficialReceiptNumber(cleanOr(rawDefaultOr));
-        setDocumentType(defaultCanonicalDocType);
-        const fieldPool = activeApplicant?.formFieldValues ?? app.formFieldValues;
-        const extractedTech = extractTechnicalFieldsFromFormResponses(fieldPool);
-        setCallSign((prev) => prev || extractedTech.callSign);
-        setStationClass((prev) => prev || extractedTech.stationClass);
-        setFrequencyBand((prev) => prev || extractedTech.frequencyBand);
       }
     };
 
@@ -285,7 +382,19 @@ export function IssueDocumentModal({
     return () => {
       isMounted = false;
     };
-  }, [visible, app.id, app.office, app.payment?.orNumber, app.evaluatingOfficer, app.formFieldValues, activeApplicant?.formFieldValues, isLicenseCategory, currentOfficerName, defaultCanonicalDocType]);
+  }, [
+    visible,
+    app.id,
+    app.office,
+    app.payment?.orNumber,
+    app.evaluatingOfficer,
+    currentOfficerName,
+    issuanceProfile.showSecondaryNumber,
+    issuanceProfile.showExpiryDate,
+    issuanceProfile.defaultValidityYears,
+    issuanceProfile.isExamAdmission,
+    issuanceProfile.canonicalDocumentType,
+  ]);
 
   const effectiveOrNumber = useMemo(() => {
     if (matchedOp?.officialReceiptNumber && matchedOp.officialReceiptNumber.trim().length > 0) {
@@ -515,14 +624,14 @@ export function IssueDocumentModal({
       paperSize: 'letter',
       orientation: 'portrait',
       calibration: { offsetXmm: 0, offsetYmm: 0, scalePercent: 100 },
-      issuedDocumentType: documentType || defaultCanonicalDocType,
+      issuedDocumentType: defaultCanonicalDocType,
       formNumber: formNumber.trim(),
-      licenseNumber: licenseNumber.trim(),
-      callSign: callSign.trim().toUpperCase(),
-      stationClass: stationClass.trim(),
-      frequencyBand: frequencyBand.trim(),
+      licenseNumber: issuanceProfile.showSecondaryNumber ? licenseNumber.trim() : undefined,
+      callSign: issuanceProfile.showCallSign ? callSign.trim().toUpperCase() : undefined,
+      stationClass: issuanceProfile.showStationClass ? stationClass.trim() : undefined,
+      frequencyBand: issuanceProfile.showFrequencyBand ? frequencyBand.trim() : undefined,
       issueDate,
-      expiryDate,
+      expiryDate: issuanceProfile.showExpiryDate ? expiryDate : undefined,
       officialReceiptNumber: effectiveOrNumber,
       signatoryName: currentOfficerName,
       remarks: remarks.trim(),
@@ -532,8 +641,12 @@ export function IssueDocumentModal({
     };
   }, [
     previewFormat,
-    documentType,
     defaultCanonicalDocType,
+    issuanceProfile.showSecondaryNumber,
+    issuanceProfile.showCallSign,
+    issuanceProfile.showStationClass,
+    issuanceProfile.showFrequencyBand,
+    issuanceProfile.showExpiryDate,
     formNumber,
     licenseNumber,
     callSign,
@@ -554,14 +667,14 @@ export function IssueDocumentModal({
 
   const printModalInitialOptions = useMemo<Partial<DocumentPrintOptions>>(
     () => ({
-      issuedDocumentType: documentType || defaultCanonicalDocType,
+      issuedDocumentType: defaultCanonicalDocType,
       formNumber: formNumber.trim(),
-      licenseNumber: licenseNumber.trim(),
-      callSign: callSign.trim().toUpperCase(),
-      stationClass: stationClass.trim(),
-      frequencyBand: frequencyBand.trim(),
+      licenseNumber: issuanceProfile.showSecondaryNumber ? licenseNumber.trim() : undefined,
+      callSign: issuanceProfile.showCallSign ? callSign.trim().toUpperCase() : undefined,
+      stationClass: issuanceProfile.showStationClass ? stationClass.trim() : undefined,
+      frequencyBand: issuanceProfile.showFrequencyBand ? frequencyBand.trim() : undefined,
       issueDate,
-      expiryDate,
+      expiryDate: issuanceProfile.showExpiryDate ? expiryDate : undefined,
       officialReceiptNumber: effectiveOrNumber,
       signatoryName: currentOfficerName,
       remarks: remarks.trim(),
@@ -570,8 +683,12 @@ export function IssueDocumentModal({
       qrCodeValue: currentPrintOptions.qrCodeValue,
     }),
     [
-      documentType,
       defaultCanonicalDocType,
+      issuanceProfile.showSecondaryNumber,
+      issuanceProfile.showCallSign,
+      issuanceProfile.showStationClass,
+      issuanceProfile.showFrequencyBand,
+      issuanceProfile.showExpiryDate,
       formNumber,
       licenseNumber,
       callSign,
@@ -623,13 +740,13 @@ export function IssueDocumentModal({
         try {
           const [blob, err] = await applicationService.previewIssuedDocumentPdf(app.id, {
             formNumber: formNumber.trim(),
-            licenseNumber: licenseNumber.trim(),
+            licenseNumber: issuanceProfile.showSecondaryNumber ? licenseNumber.trim() : undefined,
             issueDate,
-            expiryDate,
-            documentType: documentType.trim() || defaultCanonicalDocType,
-            stationClass: stationClass.trim(),
-            frequencyBand: frequencyBand.trim(),
-            callSign: callSign.trim().toUpperCase(),
+            expiryDate: issuanceProfile.showExpiryDate ? expiryDate : undefined,
+            documentType: defaultCanonicalDocType,
+            stationClass: issuanceProfile.showStationClass ? stationClass.trim() : undefined,
+            frequencyBand: issuanceProfile.showFrequencyBand ? frequencyBand.trim() : undefined,
+            callSign: issuanceProfile.showCallSign ? callSign.trim().toUpperCase() : undefined,
             remarks: remarks.trim(),
             applicantId: activeApplicant?.id,
           });
@@ -688,8 +805,12 @@ export function IssueDocumentModal({
     licenseNumber,
     issueDate,
     expiryDate,
-    documentType,
     defaultCanonicalDocType,
+    issuanceProfile.showSecondaryNumber,
+    issuanceProfile.showExpiryDate,
+    issuanceProfile.showStationClass,
+    issuanceProfile.showFrequencyBand,
+    issuanceProfile.showCallSign,
     stationClass,
     frequencyBand,
     callSign,
@@ -700,7 +821,7 @@ export function IssueDocumentModal({
 
   const canSubmit =
     formNumber.trim().length > 0 &&
-    (documentType.trim().length > 0 || defaultCanonicalDocType.length > 0) &&
+    defaultCanonicalDocType.length > 0 &&
     !isSubmitting &&
     !isLoadingDefaults;
 
@@ -710,13 +831,28 @@ export function IssueDocumentModal({
     setIsSubmitting(true);
     const payload: IssueApplicationRequest = {
       formNumber: formNumber.trim(),
-      documentType: documentType.trim() || defaultCanonicalDocType,
-      licenseNumber: licenseNumber.trim().length > 0 ? licenseNumber.trim() : undefined,
-      callSign: callSign.trim().length > 0 ? callSign.trim().toUpperCase() : undefined,
-      stationClass: stationClass.trim().length > 0 ? stationClass.trim() : undefined,
-      frequencyBand: frequencyBand.trim().length > 0 ? frequencyBand.trim() : undefined,
+      documentType: defaultCanonicalDocType,
+      licenseNumber:
+        issuanceProfile.showSecondaryNumber && licenseNumber.trim().length > 0
+          ? licenseNumber.trim()
+          : undefined,
+      callSign:
+        issuanceProfile.showCallSign && callSign.trim().length > 0
+          ? callSign.trim().toUpperCase()
+          : undefined,
+      stationClass:
+        issuanceProfile.showStationClass && stationClass.trim().length > 0
+          ? stationClass.trim()
+          : undefined,
+      frequencyBand:
+        issuanceProfile.showFrequencyBand && frequencyBand.trim().length > 0
+          ? frequencyBand.trim()
+          : undefined,
       issueDate: new Date(issueDate || Date.now()).toISOString(),
-      expiryDate: expiryDate.trim().length > 0 ? new Date(expiryDate).toISOString() : undefined,
+      expiryDate:
+        issuanceProfile.showExpiryDate && expiryDate.trim().length > 0
+          ? new Date(expiryDate).toISOString()
+          : undefined,
       remarks: remarks.trim().length > 0 ? remarks.trim() : undefined,
     };
 
@@ -732,7 +868,7 @@ export function IssueDocumentModal({
       return;
     }
 
-    toast.success('Statutory document and license issued successfully.');
+    toast.success(`${defaultCanonicalDocType} issued successfully.`);
     await onSuccess(openPrint);
 
     if (openPrint) {
@@ -776,7 +912,7 @@ export function IssueDocumentModal({
                     { color: isDark ? colors.neutral[100] : COLORS.neutral[900] },
                   ]}
                 >
-                  Issue Statutory Document & License
+                  {issuanceProfile.modalTitle}
                 </Text>
                 <Text
                   style={[
@@ -1199,8 +1335,8 @@ export function IssueDocumentModal({
                         </View>
                       </View>
 
-                      {/* Renewal Notice & Duration Selector */}
-                      {isRenewal && (
+                      {/* Renewal Notice & Duration Selector (only for renewable documents with validity/expiry) */}
+                      {isRenewal && issuanceProfile.showExpiryDate && (
                         <View
                           style={{
                             flexDirection: 'row',
@@ -1297,7 +1433,7 @@ export function IssueDocumentModal({
                         </View>
                       )}
 
-                      {/* Document Type Selector */}
+                      {/* Locked Document Type (derived dynamically from application service) */}
                       <View style={styles.fieldGroup}>
                         <Text
                           style={[
@@ -1305,54 +1441,112 @@ export function IssueDocumentModal({
                             { color: isDark ? colors.neutral[200] : COLORS.neutral[700] },
                           ]}
                         >
-                          Document Type <Text style={styles.required}>*</Text>
+                          Document Type
                         </Text>
-                        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-                          {DOCUMENT_TYPE_OPTIONS.map((option) => {
-                            const isSelected = documentType === option;
-                            return (
-                              <TouchableOpacity
-                                key={option}
-                                onPress={() => setDocumentType(option)}
-                                activeOpacity={0.75}
-                                style={{
-                                  paddingHorizontal: 10,
-                                  paddingVertical: 6,
-                                  borderRadius: RADIUS.sm,
-                                  borderWidth: 1,
-                                  backgroundColor: isSelected
-                                    ? colors.brand[600]
-                                    : isDark
-                                      ? colors.neutral[900]
-                                      : COLORS.neutral[50],
-                                  borderColor: isSelected
-                                    ? colors.brand[600]
-                                    : isDark
-                                      ? colors.neutral[700]
-                                      : COLORS.neutral[300],
-                                }}
-                              >
-                                <Text
-                                  style={{
-                                    fontFamily: TYPOGRAPHY.fonts.primary,
-                                    fontSize: 12,
-                                    fontWeight: isSelected ? '700' : '500',
-                                    color: isSelected
-                                      ? COLORS.neutral.white
-                                      : isDark
-                                        ? colors.neutral[200]
-                                        : COLORS.neutral[700],
-                                  }}
-                                >
-                                  {option}
-                                </Text>
-                              </TouchableOpacity>
-                            );
-                          })}
+                        <View
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 8,
+                            paddingHorizontal: 12,
+                            paddingVertical: 9,
+                            borderRadius: RADIUS.sm,
+                            borderWidth: 1,
+                            backgroundColor: isDark ? 'rgba(37, 99, 235, 0.14)' : '#EFF6FF',
+                            borderColor: isDark ? '#1D4ED8' : '#BFDBFE',
+                          }}
+                        >
+                          <Lucide name="lock" size={13} color={isDark ? '#93C5FD' : '#1D4ED8'} />
+                          <Text
+                            style={{
+                              fontFamily: TYPOGRAPHY.fonts.primary,
+                              fontSize: 13,
+                              fontWeight: '700',
+                              color: isDark ? '#BFDBFE' : '#1E3A8A',
+                            }}
+                          >
+                            {defaultCanonicalDocType}
+                          </Text>
                         </View>
                       </View>
 
-                      {/* Control Numbers: Form Control Number & License/Permit Number */}
+                      {/* Exam Schedule & Elements Summary (Admission Slip parity with Application Preview) */}
+                      {issuanceProfile.isExamAdmission && (
+                        <View
+                          style={[
+                            styles.appTypeCard,
+                            {
+                              backgroundColor: isDark ? colors.neutral[900] : '#F8FAFC',
+                              borderColor: isDark ? colors.neutral[700] : colors.neutral[200],
+                              gap: 6,
+                            },
+                          ]}
+                        >
+                          <Text style={{ fontSize: 11, fontWeight: '700', color: isDark ? colors.neutral[300] : '#334155' }}>
+                            EXAMINATION SCHEDULE &amp; ELEMENTS
+                          </Text>
+                          {Boolean(app.scheduleVenue) && (
+                            <Text style={{ fontSize: 12, color: isDark ? colors.neutral[200] : '#0F172A' }}>
+                              Venue: <Text style={{ fontWeight: '600' }}>{app.scheduleVenue}</Text>
+                            </Text>
+                          )}
+                          {(Boolean(app.scheduleStartDate) || Boolean(app.scheduleStartTime)) && (
+                            <Text style={{ fontSize: 12, color: isDark ? colors.neutral[200] : '#0F172A' }}>
+                              Schedule:{' '}
+                              <Text style={{ fontWeight: '600' }}>
+                                {[
+                                  app.scheduleStartDate
+                                    ? new Date(app.scheduleStartDate).toLocaleDateString('en-US', {
+                                        month: 'long',
+                                        day: 'numeric',
+                                        year: 'numeric',
+                                      })
+                                    : '',
+                                  app.scheduleStartTime || '',
+                                ]
+                                  .filter(Boolean)
+                                  .join(' • ')}
+                              </Text>
+                            </Text>
+                          )}
+                          {Boolean(resolvedExamElements) && (
+                            <Text style={{ fontSize: 12, color: isDark ? colors.neutral[200] : '#0F172A' }}>
+                              Elements: <Text style={{ fontWeight: '600' }}>{resolvedExamElements}</Text>
+                            </Text>
+                          )}
+                        </View>
+                      )}
+
+                      {/* Verified Equipment / Location Summary (Form Builder <-> Preview <-> Accountable Form parity) */}
+                      {!issuanceProfile.isExamAdmission &&
+                        (extractedTech.equipmentDetails.length > 0 || extractedTech.stationLocation.length > 0) && (
+                          <View
+                            style={[
+                              styles.appTypeCard,
+                              {
+                                backgroundColor: isDark ? colors.neutral[900] : '#F8FAFC',
+                                borderColor: isDark ? colors.neutral[700] : colors.neutral[200],
+                                gap: 6,
+                              },
+                            ]}
+                          >
+                            <Text style={{ fontSize: 11, fontWeight: '700', color: isDark ? colors.neutral[300] : '#334155' }}>
+                              VERIFIED FORM PARTICULARS
+                            </Text>
+                            {extractedTech.equipmentDetails.length > 0 && (
+                              <Text style={{ fontSize: 12, color: isDark ? colors.neutral[200] : '#0F172A' }}>
+                                Equipment: <Text style={{ fontWeight: '600' }}>{extractedTech.equipmentDetails}</Text>
+                              </Text>
+                            )}
+                            {extractedTech.stationLocation.length > 0 && (
+                              <Text style={{ fontSize: 12, color: isDark ? colors.neutral[200] : '#0F172A' }}>
+                                Location: <Text style={{ fontWeight: '600' }}>{extractedTech.stationLocation}</Text>
+                              </Text>
+                            )}
+                          </View>
+                        )}
+
+                      {/* Control Numbers: Dynamic per Document Type (Admission Slip hides License/Permit Number) */}
                       <View style={[styles.row, !isDesktop && styles.rowStacked]}>
                         <View style={[styles.fieldGroup, isDesktop && { flex: 1 }]}>
                           <Text
@@ -1361,7 +1555,7 @@ export function IssueDocumentModal({
                               { color: isDark ? colors.neutral[200] : COLORS.neutral[700] },
                             ]}
                           >
-                            Form Control Number <Text style={styles.required}>*</Text>
+                            {issuanceProfile.primaryNumberLabel} <Text style={styles.required}>*</Text>
                           </Text>
                           <TextInput
                             style={[
@@ -1375,57 +1569,21 @@ export function IssueDocumentModal({
                             ]}
                             value={formNumber}
                             onChangeText={setFormNumber}
-                            placeholder="NTC-R07-2026-XXXX"
+                            placeholder={issuanceProfile.primaryNumberPlaceholder}
                             placeholderTextColor={isDark ? colors.neutral[500] : COLORS.neutral[400]}
                             autoCapitalize="characters"
                           />
                         </View>
 
-                        <View style={[styles.fieldGroup, isDesktop && { flex: 1 }]}>
-                          <Text
-                            style={[
-                              styles.label,
-                              { color: isDark ? colors.neutral[200] : COLORS.neutral[700] },
-                            ]}
-                          >
-                            License / Permit Number
-                          </Text>
-                          <TextInput
-                            style={[
-                              styles.input,
-                              styles.monoInput,
-                              {
-                                backgroundColor: isDark ? colors.neutral[900] : COLORS.neutral[50],
-                                borderColor: isDark ? colors.neutral[700] : COLORS.neutral[300],
-                                color: isDark ? colors.neutral[100] : COLORS.neutral[900],
-                              },
-                            ]}
-                            value={licenseNumber}
-                            onChangeText={setLicenseNumber}
-                            placeholder="e.g. NTC-R07-2026-LIC-0012"
-                            placeholderTextColor={isDark ? colors.neutral[500] : COLORS.neutral[400]}
-                            autoCapitalize="characters"
-                          />
-                        </View>
-                      </View>
-
-                      {/* Call Sign, Station Class & Frequency Band (shown for Licenses, Certificates, Permits, or whenever extracted) */}
-                      {(isLicenseCategory ||
-                        documentType === 'License' ||
-                        documentType === 'Certificate' ||
-                        documentType === 'Permit' ||
-                        callSign.trim().length > 0 ||
-                        stationClass.trim().length > 0 ||
-                        frequencyBand.trim().length > 0) && (
-                        <>
-                          <View style={styles.fieldGroup}>
+                        {issuanceProfile.showSecondaryNumber && (
+                          <View style={[styles.fieldGroup, isDesktop && { flex: 1 }]}>
                             <Text
                               style={[
                                 styles.label,
                                 { color: isDark ? colors.neutral[200] : COLORS.neutral[700] },
                               ]}
                             >
-                              Call Sign
+                              {issuanceProfile.secondaryNumberLabel}
                             </Text>
                             <TextInput
                               style={[
@@ -1437,15 +1595,49 @@ export function IssueDocumentModal({
                                   color: isDark ? colors.neutral[100] : COLORS.neutral[900],
                                 },
                               ]}
-                              value={callSign}
-                              onChangeText={setCallSign}
-                              placeholder="e.g. DW7NTC / 4F1ABC"
+                              value={licenseNumber}
+                              onChangeText={setLicenseNumber}
+                              placeholder={issuanceProfile.secondaryNumberPlaceholder}
                               placeholderTextColor={isDark ? colors.neutral[500] : COLORS.neutral[400]}
                               autoCapitalize="characters"
                             />
                           </View>
+                        )}
+                      </View>
 
-                          <View style={[styles.row, !isDesktop && styles.rowStacked]}>
+                      {/* Dynamic Radio / Operator Technical Fields (strictly per application profile) */}
+                      {issuanceProfile.showCallSign && (
+                        <View style={styles.fieldGroup}>
+                          <Text
+                            style={[
+                              styles.label,
+                              { color: isDark ? colors.neutral[200] : COLORS.neutral[700] },
+                            ]}
+                          >
+                            Call Sign
+                          </Text>
+                          <TextInput
+                            style={[
+                              styles.input,
+                              styles.monoInput,
+                              {
+                                backgroundColor: isDark ? colors.neutral[900] : COLORS.neutral[50],
+                                borderColor: isDark ? colors.neutral[700] : COLORS.neutral[300],
+                                color: isDark ? colors.neutral[100] : COLORS.neutral[900],
+                              },
+                            ]}
+                            value={callSign}
+                            onChangeText={setCallSign}
+                            placeholder="e.g. DW7NTC / 4F1ABC"
+                            placeholderTextColor={isDark ? colors.neutral[500] : COLORS.neutral[400]}
+                            autoCapitalize="characters"
+                          />
+                        </View>
+                      )}
+
+                      {(issuanceProfile.showStationClass || issuanceProfile.showFrequencyBand) && (
+                        <View style={[styles.row, !isDesktop && styles.rowStacked]}>
+                          {issuanceProfile.showStationClass && (
                             <View style={[styles.fieldGroup, isDesktop && { flex: 1 }]}>
                               <Text
                                 style={[
@@ -1453,7 +1645,7 @@ export function IssueDocumentModal({
                                   { color: isDark ? colors.neutral[200] : COLORS.neutral[700] },
                                 ]}
                               >
-                                Station Class
+                                {issuanceProfile.stationClassLabel}
                               </Text>
                               <TextInput
                                 style={[
@@ -1466,11 +1658,13 @@ export function IssueDocumentModal({
                                 ]}
                                 value={stationClass}
                                 onChangeText={setStationClass}
-                                placeholder="e.g. Fixed (FX) / Mobile (MO)"
+                                placeholder={issuanceProfile.stationClassPlaceholder}
                                 placeholderTextColor={isDark ? colors.neutral[500] : COLORS.neutral[400]}
                               />
                             </View>
+                          )}
 
+                          {issuanceProfile.showFrequencyBand && (
                             <View style={[styles.fieldGroup, isDesktop && { flex: 1 }]}>
                               <Text
                                 style={[
@@ -1495,11 +1689,11 @@ export function IssueDocumentModal({
                                 placeholderTextColor={isDark ? colors.neutral[500] : COLORS.neutral[400]}
                               />
                             </View>
-                          </View>
-                        </>
+                          )}
+                        </View>
                       )}
 
-                      {/* Dates: Issue Date & Validity Date with DatePickerInput */}
+                      {/* Dates: Issue Date & Validity Date (Validity Date hidden for Admission Slip / Lifetime / Exemption) */}
                       <View style={[styles.row, !isDesktop && styles.rowStacked]}>
                         <View style={[styles.fieldGroup, isDesktop && { flex: 1 }]}>
                           <DatePickerInput
@@ -1511,14 +1705,16 @@ export function IssueDocumentModal({
                           />
                         </View>
 
-                        <View style={[styles.fieldGroup, isDesktop && { flex: 1 }]}>
-                          <DatePickerInput
-                            label="Validity Date"
-                            value={expiryDate}
-                            onChangeText={setExpiryDate}
-                            placeholder="YYYY-MM-DD"
-                          />
-                        </View>
+                        {issuanceProfile.showExpiryDate && (
+                          <View style={[styles.fieldGroup, isDesktop && { flex: 1 }]}>
+                            <DatePickerInput
+                              label="Validity Date"
+                              value={expiryDate}
+                              onChangeText={setExpiryDate}
+                              placeholder="YYYY-MM-DD"
+                            />
+                          </View>
+                        )}
                       </View>
 
                       {/* Remarks */}

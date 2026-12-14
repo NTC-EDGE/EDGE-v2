@@ -1786,6 +1786,15 @@ export interface GeneratedDocumentNumbersDto {
   previousExpiryDate?: string;
   recommendedExpiryDate?: string;
   previousLicenseNumber?: string;
+  canonicalDocumentType?: string;
+  primaryNumberLabel?: string;
+  requiresSecondaryNumber?: boolean;
+  secondaryNumberLabel?: string;
+  requiresExpiryDate?: boolean;
+  supportsCallSign?: boolean;
+  supportsStationClass?: boolean;
+  supportsFrequencyBand?: boolean;
+  isExamAdmission?: boolean;
 }
 
 export interface ApplicantSummaryDto {

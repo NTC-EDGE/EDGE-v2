@@ -182,13 +182,37 @@ public class IssueApplicationCommandHandler : IRequestHandler<IssueApplicationCo
                 : null;
             var itemOrNumber = matchedOp?.OfficialReceiptNumber ?? orNumber;
 
-            var applicantService = appApplicantId.HasValue
-                ? app.ApplicationApplicants?.FirstOrDefault(aa => aa.ApplicantId == appApplicantId.Value)?.Applicant?.Service
-                : app.ApplicationApplicants?.FirstOrDefault()?.Applicant?.Service;
-            var normalizedDocumentType = IssuedDocumentTypeHelper.Normalize(
-                request.DocumentType,
-                applicantService?.Name,
-                applicantService?.ServiceCategory?.Name ?? applicantService?.Group);
+            var matchedApplicant = appApplicantId.HasValue
+                ? app.ApplicationApplicants?.FirstOrDefault(aa => aa.ApplicantId == appApplicantId.Value)?.Applicant
+                : app.ApplicationApplicants?.FirstOrDefault()?.Applicant;
+            var applicantService = matchedApplicant?.Service;
+            var applicantVariant = matchedApplicant?.ServiceVariant;
+
+            var hasServiceContext = applicantService != null &&
+                (!string.IsNullOrWhiteSpace(applicantService.Name) ||
+                 !string.IsNullOrWhiteSpace(applicantService.Code) ||
+                 !string.IsNullOrWhiteSpace(applicantService.ServiceCategory?.Name) ||
+                 !string.IsNullOrWhiteSpace(applicantService.Group));
+
+            var profile = hasServiceContext
+                ? IssuedDocumentTypeHelper.ResolveProfile(
+                    applicantService?.Code,
+                    applicantService?.Name,
+                    applicantService?.ServiceCategory?.Name ?? applicantService?.Group,
+                    applicantVariant?.Description ?? applicantVariant?.Type.ToString())
+                : IssuedDocumentTypeHelper.ResolveProfile(
+                    null,
+                    request.DocumentType,
+                    null,
+                    null);
+
+            if (hasServiceContext && !IssuedDocumentTypeHelper.IsAllowedForProfile(request.DocumentType, profile))
+            {
+                return ApiResponse<IssuedDocumentDto>.Fail(
+                    $"Document type '{request.DocumentType}' is not valid for this {profile.CanonicalDocumentType} application.");
+            }
+
+            var normalizedDocumentType = profile.CanonicalDocumentType;
 
             var issuedDocItem = new IssuedDocumentDetail
             {
@@ -197,12 +221,12 @@ public class IssueApplicationCommandHandler : IRequestHandler<IssueApplicationCo
                 ApplicantId = appApplicantId,
                 DocumentType = normalizedDocumentType,
                 FormNumber = itemFormNum,
-                LicenseNumber = itemLicNum,
-                CallSign = string.IsNullOrWhiteSpace(request.CallSign) ? null : request.CallSign.Trim().ToUpper(),
-                StationClass = string.IsNullOrWhiteSpace(request.StationClass) ? null : request.StationClass.Trim(),
-                FrequencyBand = string.IsNullOrWhiteSpace(request.FrequencyBand) ? null : request.FrequencyBand.Trim(),
+                LicenseNumber = profile.RequiresSecondaryNumber ? itemLicNum : null,
+                CallSign = profile.SupportsCallSign && !string.IsNullOrWhiteSpace(request.CallSign) ? request.CallSign.Trim().ToUpper() : null,
+                StationClass = profile.SupportsStationClass && !string.IsNullOrWhiteSpace(request.StationClass) ? request.StationClass.Trim() : null,
+                FrequencyBand = profile.SupportsFrequencyBand && !string.IsNullOrWhiteSpace(request.FrequencyBand) ? request.FrequencyBand.Trim() : null,
                 IssueDate = request.IssueDate,
-                ExpiryDate = effectiveExpiryDate,
+                ExpiryDate = profile.RequiresExpiryDate ? effectiveExpiryDate : null,
                 OriginalEvaluatorUserId = originalEvaluatorUserId,
                 OriginalEvaluatorName = originalEvaluatorName,
                 IssuedByUserId = userContext.UserId,
@@ -224,9 +248,10 @@ public class IssueApplicationCommandHandler : IRequestHandler<IssueApplicationCo
         app.Status = ApplicationStatus.Completed;
         app.LastModifiedAt = DateTime.UtcNow;
 
+        var docLabel = issuedDoc.DocumentType;
         var historyAction = isAlternateIssuer
-            ? $"Document & License issued by {userContext.StaffName} (Alternate Issuing Officer) on behalf of {originalEvaluatorName}. Form No: {issuedDoc.FormNumber}{(issuedDoc.LicenseNumber != null ? $", License: {issuedDoc.LicenseNumber}" : "")}"
-            : $"Document & License issued by {userContext.StaffName}. Form No: {issuedDoc.FormNumber}{(issuedDoc.LicenseNumber != null ? $", License: {issuedDoc.LicenseNumber}" : "")}";
+            ? $"{docLabel} issued by {userContext.StaffName} (Alternate Issuing Officer) on behalf of {originalEvaluatorName}. Form No: {issuedDoc.FormNumber}{(issuedDoc.LicenseNumber != null ? $", No.: {issuedDoc.LicenseNumber}" : "")}"
+            : $"{docLabel} issued by {userContext.StaffName}. Form No: {issuedDoc.FormNumber}{(issuedDoc.LicenseNumber != null ? $", No.: {issuedDoc.LicenseNumber}" : "")}";
 
         await _repository.AddApplicationHistoryAsync(new ApplicationHistory
         {
@@ -276,6 +301,6 @@ public class IssueApplicationCommandHandler : IRequestHandler<IssueApplicationCo
             Remarks = issuedDoc.Remarks
         };
 
-        return ApiResponse<IssuedDocumentDto>.Success(dto, "Document and License issued successfully.");
+        return ApiResponse<IssuedDocumentDto>.Success(dto, $"{issuedDoc.DocumentType} issued successfully.");
     }
 }

@@ -7,9 +7,17 @@ import {
   formatDisplayScalar,
   formatElementsDisplayValue,
   formatOrDisplay,
+  parseFormDisplayOptions,
   parseSectionInstancesSafe,
+  resolveIssuanceProfile,
+  resolveOptionLabel,
   unwrapJsonValue,
 } from '@edge/api';
+import {
+  isFieldConditionVisibleForPreview,
+  isSectionConditionVisibleForPreview,
+} from '../../../shared/formPreview/core/buildDynamicSections';
+import type { BuildDynamicSectionsOptions } from '../../../shared/formPreview/core/formPreviewTypes';
 import {
   DocumentPrintOptions,
   PAPER_DIMENSIONS,
@@ -107,8 +115,37 @@ export interface ExtractedTechnicalFields {
   coordinates: string;
 }
 
+export interface PreviewFormSchemaForExtraction {
+  sections?: Array<{
+    id?: string;
+    key?: string;
+    title?: string;
+    metadataJson?: string | null;
+    visibilityCondition?: string | null;
+    fields?: Array<{
+      id?: string;
+      fieldId?: string;
+      label?: string;
+      type?: string | null;
+      fieldType?: string | null;
+      options?: unknown[];
+      validationRules?: string | null;
+      visibilityCondition?: string | null;
+      repeaterColumns?: unknown[];
+    }>;
+  }>;
+}
+
+export interface ExtractTechnicalFieldsOptions {
+  formSchema?: PreviewFormSchemaForExtraction | null;
+  activeVariantId?: string | null;
+  activeVariantName?: string | null;
+  activeVariantDescription?: string | null;
+}
+
 export function extractTechnicalFieldsFromFormResponses(
-  fields: ReadonlyArray<{ fieldId?: string; fieldLabel?: string; value?: string }> | undefined
+  fields: ReadonlyArray<{ fieldId?: string; fieldLabel?: string; value?: string }> | undefined,
+  extractionOptions?: ExtractTechnicalFieldsOptions
 ): ExtractedTechnicalFields {
   const result: ExtractedTechnicalFields = {
     callSign: '',
@@ -125,6 +162,113 @@ export function extractTechnicalFieldsFromFormResponses(
   };
   if (!fields || fields.length === 0) return result;
 
+  // Build schema visibility filter and option-label lookup when Form Builder schema is available
+  const schemaFieldIds = new Set<string>();
+  const visibleSchemaFieldIds = new Set<string>();
+  const fieldOptionsById = new Map<string, ReturnType<typeof parseFormDisplayOptions>>();
+  const repeaterColOptionsByFieldId = new Map<string, Map<string, ReturnType<typeof parseFormDisplayOptions>>>();
+
+  const schemaSections = extractionOptions?.formSchema?.sections;
+  if (Array.isArray(schemaSections) && schemaSections.length > 0) {
+    const formValuesMap: Record<string, string> = {};
+    for (const fv of fields) {
+      if (fv.fieldId && typeof fv.value === 'string') {
+        formValuesMap[fv.fieldId] = fv.value;
+        formValuesMap[fv.fieldId.toLowerCase()] = fv.value;
+      }
+      if (fv.fieldLabel && typeof fv.value === 'string') {
+        formValuesMap[fv.fieldLabel] = fv.value;
+        formValuesMap[fv.fieldLabel.toLowerCase()] = fv.value;
+      }
+    }
+    const visOpts: BuildDynamicSectionsOptions = {
+      actorRole: 'evaluator',
+      selectedVariantId: extractionOptions?.activeVariantId ?? undefined,
+      selectedVariantName: extractionOptions?.activeVariantName ?? undefined,
+      formValuesMap,
+    };
+
+    for (const sec of schemaSections) {
+      const secFields = Array.isArray(sec.fields) ? sec.fields : [];
+      const sectionVisible = isSectionConditionVisibleForPreview(
+        {
+          id: sec.id,
+          key: sec.key,
+          title: sec.title,
+          metadataJson: sec.metadataJson ?? undefined,
+          visibilityCondition: sec.visibilityCondition ?? undefined,
+          fields: secFields.map((f) => ({
+            id: f.id,
+            fieldId: f.fieldId,
+            label: f.label,
+            validationRules: f.validationRules ?? undefined,
+            visibilityCondition: f.visibilityCondition ?? undefined,
+          })),
+        },
+        visOpts
+      );
+
+      for (const sf of secFields) {
+        const fid = sf.fieldId || sf.id || '';
+        if (!fid) continue;
+        schemaFieldIds.add(fid);
+
+        const parsedOpts = parseFormDisplayOptions(sf.options, sf.validationRules);
+        if (parsedOpts.length > 0) {
+          fieldOptionsById.set(fid, parsedOpts);
+        }
+
+        // Parse per-column repeater options from repeaterColumns or validationRules
+        const colOptMap = new Map<string, ReturnType<typeof parseFormDisplayOptions>>();
+        const rawCols: unknown[] = [];
+        if (Array.isArray(sf.repeaterColumns)) rawCols.push(...sf.repeaterColumns);
+        if (sf.validationRules) {
+          const parsedRules = unwrapJsonValue(sf.validationRules, 2);
+          if (isPlainRecord(parsedRules)) {
+            if (Array.isArray(parsedRules['repeaterColumns'])) rawCols.push(...parsedRules['repeaterColumns']);
+            if (Array.isArray(parsedRules['columns'])) rawCols.push(...parsedRules['columns']);
+          }
+        }
+        for (const col of rawCols) {
+          if (!isPlainRecord(col)) continue;
+          const colKey =
+            (typeof col['key'] === 'string' && col['key']) ||
+            (typeof col['id'] === 'string' && col['id']) ||
+            (typeof col['name'] === 'string' && col['name']) ||
+            '';
+          if (!colKey) continue;
+          const cOpts = parseFormDisplayOptions(col['options'], null);
+          if (cOpts.length > 0) {
+            colOptMap.set(normalizePropKey(colKey), cOpts);
+          }
+        }
+        if (colOptMap.size > 0) {
+          repeaterColOptionsByFieldId.set(fid, colOptMap);
+        }
+
+        if (!sectionVisible) continue;
+        const fieldVisible = isFieldConditionVisibleForPreview(
+          {
+            id: sf.id,
+            fieldId: sf.fieldId,
+            label: sf.label,
+            validationRules: sf.validationRules ?? undefined,
+            visibilityCondition: sf.visibilityCondition ?? undefined,
+          },
+          visOpts
+        );
+        if (fieldVisible) {
+          visibleSchemaFieldIds.add(fid);
+        }
+      }
+    }
+  }
+
+  const activeFields =
+    schemaFieldIds.size > 0
+      ? fields.filter((fv) => !fv.fieldId || !schemaFieldIds.has(fv.fieldId) || visibleSchemaFieldIds.has(fv.fieldId))
+      : fields;
+
   const makes: string[] = [];
   const models: string[] = [];
   const freqs: string[] = [];
@@ -139,7 +283,11 @@ export function extractTechnicalFieldsFromFormResponses(
   let latVal = '';
   let lngVal = '';
 
-  const ingestObjectRow = (row: Record<string, unknown>, depth = 0): void => {
+  const ingestObjectRow = (
+    row: Record<string, unknown>,
+    depth = 0,
+    colOptsMap?: Map<string, ReturnType<typeof parseFormDisplayOptions>>
+  ): void => {
     if (depth > 4) return;
     for (const [k, v] of Object.entries(row)) {
       if (v === null || v === undefined) continue;
@@ -152,20 +300,24 @@ export function extractTechnicalFieldsFromFormResponses(
         for (const item of unwrappedVal) {
           if (isPlainRecord(item)) {
             handledObjects = true;
-            ingestObjectRow(item, depth + 1);
+            ingestObjectRow(item, depth + 1, colOptsMap);
           }
         }
         if (handledObjects) continue;
       } else if (isPlainRecord(unwrappedVal)) {
         const simpleOpt = extractHumanReadableOptionOrObject(unwrappedVal);
         if (simpleOpt === null) {
-          ingestObjectRow(unwrappedVal, depth + 1);
+          ingestObjectRow(unwrappedVal, depth + 1, colOptsMap);
           continue;
         }
       }
 
-      const cleanV = sanitizeDisplayText(v);
+      let cleanV = sanitizeDisplayText(v);
       if (!cleanV) continue;
+      const colOpts = colOptsMap?.get(nk);
+      if (colOpts && colOpts.length > 0) {
+        cleanV = resolveOptionLabel(cleanV, colOpts);
+      }
 
       if (
         nk === 'make' ||
@@ -218,7 +370,7 @@ export function extractTechnicalFieldsFromFormResponses(
   };
 
   let freqUnitScalar = '';
-  for (const f of fields) {
+  for (const f of activeFields) {
     const lbl = (f.fieldLabel ?? '').toLowerCase();
     if (lbl.includes('frequency unit') || lbl.includes('freq unit')) {
       freqUnitScalar = sanitizeDisplayText(f.value);
@@ -226,10 +378,11 @@ export function extractTechnicalFieldsFromFormResponses(
     }
   }
 
-  for (const field of fields) {
+  for (const field of activeFields) {
     const label = (field.fieldLabel ?? '').toLowerCase();
     const raw = (field.value ?? '').trim();
     if (!raw) continue;
+    const fieldColOpts = field.fieldId ? repeaterColOptionsByFieldId.get(field.fieldId) : undefined;
 
     // Handle __sectionInstances repeatable envelopes
     const sectionInstances = parseSectionInstancesSafe(raw);
@@ -241,12 +394,12 @@ export function extractTechnicalFieldsFromFormResponses(
           for (const row of unwrappedInst) {
             if (isPlainRecord(row)) {
               handledStructured = true;
-              ingestObjectRow(row);
+              ingestObjectRow(row, 0, fieldColOpts);
             }
           }
         } else if (isPlainRecord(unwrappedInst) && extractHumanReadableOptionOrObject(unwrappedInst) === null) {
           handledStructured = true;
-          ingestObjectRow(unwrappedInst);
+          ingestObjectRow(unwrappedInst, 0, fieldColOpts);
         }
       }
       if (handledStructured) continue;
@@ -255,17 +408,21 @@ export function extractTechnicalFieldsFromFormResponses(
     const unwrapped = unwrapJsonValue(raw, 3);
     if (Array.isArray(unwrapped) && unwrapped.some((item) => isPlainRecord(item))) {
       for (const row of unwrapped) {
-        if (isPlainRecord(row)) ingestObjectRow(row);
+        if (isPlainRecord(row)) ingestObjectRow(row, 0, fieldColOpts);
       }
       continue;
     }
     if (isPlainRecord(unwrapped) && extractHumanReadableOptionOrObject(unwrapped) === null) {
-      ingestObjectRow(unwrapped);
+      ingestObjectRow(unwrapped, 0, fieldColOpts);
       continue;
     }
 
-    const scalar = sanitizeDisplayText(raw);
+    let scalar = sanitizeDisplayText(raw);
     if (!scalar) continue;
+    const fOpts = field.fieldId ? fieldOptionsById.get(field.fieldId) : undefined;
+    if (fOpts && fOpts.length > 0) {
+      scalar = resolveOptionLabel(scalar, fOpts);
+    }
 
     if ((label.includes('call sign') || label.includes('preferred call sign')) && !label.includes('trustee')) {
       callSigns.push(scalar.toUpperCase());
@@ -309,7 +466,7 @@ export function extractTechnicalFieldsFromFormResponses(
 
   // Fallback to coarse frequency band if no explicit frequencies were found
   if (freqs.length === 0) {
-    for (const field of fields) {
+    for (const field of activeFields) {
       const label = (field.fieldLabel ?? '').toLowerCase();
       if (label.includes('frequency band') || label.includes('authorized band')) {
         const scalar = sanitizeDisplayText(field.value);
@@ -1156,23 +1313,34 @@ export function buildAccountableFieldValuesMap(
   const techFields = extractTechnicalFieldsFromFormResponses(
     firstApplicant?.formFieldValues ?? app.formFieldValues
   );
+  const profile = resolveIssuanceProfile({
+    serviceName: app.serviceName || app.permitTitle,
+    serviceCategory: app.serviceCategory || app.category,
+    variantName: app.serviceVariantName,
+    formFieldValues: app.formFieldValues,
+  });
   const baseFormNum = safeStr(
     options.formNumber || app.applicationNumber,
     `NTC-${app.office || 'R07'}-${new Date().getFullYear()}-001`
   );
-  const baseLicNum = safeStr(options.licenseNumber, baseFormNum);
-  const callSign = safeStr(options.callSign || techFields.callSign, 'N/A');
+  const baseLicNum = profile.showSecondaryNumber ? safeStr(options.licenseNumber, baseFormNum) : '';
+  const callSign = profile.showCallSign ? safeStr(options.callSign || techFields.callSign, 'N/A') : '';
   const resolvedElement = formatElementsDisplayValue(app.element || app.elements);
-  const stationClass = safeStr(
-    options.stationClass || techFields.stationClass || resolvedElement || app.serviceVariantName,
-    'N/A'
-  );
-  const freqBand = safeStr(options.frequencyBand || techFields.frequencyBand, 'N/A');
+  const stationClass = profile.showStationClass
+    ? safeStr(
+        options.stationClass || techFields.stationClass || resolvedElement || app.serviceVariantName,
+        'N/A'
+      )
+    : '';
+  const freqBand = profile.showFrequencyBand ? safeStr(options.frequencyBand || techFields.frequencyBand, 'N/A') : '';
   const equipmentDetails = safeStr(techFields.equipmentDetails, 'As Registered on Record');
   const issueDateStr = formatDate(options.issueDate || new Date().toISOString());
-  const expiryDateStr = formatDate(
-    options.expiryDate || new Date(Date.now() + 3 * 365 * 24 * 3600 * 1000).toISOString()
-  );
+  const expiryDateStr = profile.showExpiryDate
+    ? formatDate(
+        options.expiryDate ||
+          new Date(Date.now() + (profile.defaultValidityYears ?? 3) * 365 * 24 * 3600 * 1000).toISOString()
+      )
+    : '';
   const orList = extractOrNumbers(
     options.officialReceiptNumber,
     app.payment?.orNumbers,

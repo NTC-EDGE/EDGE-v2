@@ -321,4 +321,157 @@ public class IssueApplicationCommandHandlerTests
             d.DocumentType == "License" &&
             d.FormNumber == "NTC-R07-2026-FORM-7777"), It.IsAny<CancellationToken>()), Times.Once);
     }
+
+    [Fact]
+    public async Task Handle_ShouldRejectMismatchedDocumentType_WhenLicenseApplicationAttemptsAccreditation()
+    {
+        var app = new Domain.Entities.Application
+        {
+            Id = Guid.NewGuid(),
+            Status = ApplicationStatus.ForIssuance,
+            ApplicationApplicants = new List<ApplicationApplicant>
+            {
+                new ApplicationApplicant
+                {
+                    ApplicantId = Guid.NewGuid(),
+                    Applicant = new Applicant
+                    {
+                        Service = new Service
+                        {
+                            Code = "NTC_FLM_LICENSES",
+                            Name = "LICENSES FOR GOVERNMENT AND PRIVATE RADIO STATIONS IN THE FIXED AND LAND MOBILE SERVICE",
+                            ServiceCategory = new ServiceCategory { Name = "Licenses" }
+                        }
+                    }
+                }
+            },
+            OrdersOfPayment = new List<OrderOfPayment>
+            {
+                new OrderOfPayment { Status = OpStatus.Paid, OfficialReceiptNumber = "OR-112233" }
+            }
+        };
+
+        _repositoryMock
+            .Setup(r => r.GetByIdWithDetailsAsync(app.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(app);
+
+        var command = new IssueApplicationCommand
+        {
+            ApplicationId = app.Id,
+            DocumentType = "Accreditation",
+            FormNumber = "NTC-R07-2026-FORM-9001",
+            IssueDate = DateTime.UtcNow
+        };
+
+        var result = await _handler.Handle(command, CancellationToken.None);
+
+        result.Succeeded.Should().BeFalse();
+        result.Message.Should().Contain("not valid for this License application");
+        _repositoryMock.Verify(
+            r => r.AddIssuedDocumentDetailAsync(It.IsAny<IssuedDocumentDetail>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task Handle_ShouldStripLicenseNumberExpiryAndRadioFields_WhenIssuingExamAdmissionSlip()
+    {
+        var app = new Domain.Entities.Application
+        {
+            Id = Guid.NewGuid(),
+            Status = ApplicationStatus.ForIssuance,
+            ApplicationApplicants = new List<ApplicationApplicant>
+            {
+                new ApplicationApplicant
+                {
+                    ApplicantId = Guid.NewGuid(),
+                    Applicant = new Applicant
+                    {
+                        Service = new Service
+                        {
+                            Code = "EXAM_RTG",
+                            Name = "Commercial Radio Operator Examination",
+                            ServiceCategory = new ServiceCategory { Name = "Exams" }
+                        }
+                    }
+                }
+            },
+            OrdersOfPayment = new List<OrderOfPayment>
+            {
+                new OrderOfPayment { Status = OpStatus.Paid, OfficialReceiptNumber = "OR-EXAM-100" }
+            }
+        };
+
+        _repositoryMock
+            .Setup(r => r.GetByIdWithDetailsAsync(app.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(app);
+
+        var command = new IssueApplicationCommand
+        {
+            ApplicationId = app.Id,
+            DocumentType = "Admission Slip",
+            FormNumber = "NTC-R07-2026-ADM-1001",
+            LicenseNumber = "SHOULD-BE-STRIPPED",
+            CallSign = "DX7FAKE",
+            StationClass = "FX",
+            FrequencyBand = "144 MHz",
+            IssueDate = DateTime.UtcNow,
+            ExpiryDate = DateTime.UtcNow.AddYears(3)
+        };
+
+        var result = await _handler.Handle(command, CancellationToken.None);
+
+        result.Succeeded.Should().BeTrue();
+        result.Data.Should().NotBeNull();
+        result.Data!.DocumentType.Should().Be("Admission Slip");
+        result.Data.LicenseNumber.Should().BeNull();
+        result.Data.ExpiryDate.Should().BeNull();
+        result.Data.CallSign.Should().BeNull();
+        result.Data.StationClass.Should().BeNull();
+        result.Data.FrequencyBand.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task GenerateNextDocumentNumber_ShouldOmitLicenseNumberAndExpiryForExamAdmissionSlip()
+    {
+        var app = new Domain.Entities.Application
+        {
+            Id = Guid.NewGuid(),
+            ApplicationApplicants = new List<ApplicationApplicant>
+            {
+                new ApplicationApplicant
+                {
+                    Applicant = new Applicant
+                    {
+                        Service = new Service
+                        {
+                            Code = "EXAM_RTG",
+                            Name = "Commercial Radio Operator Examination",
+                            ServiceCategory = new ServiceCategory { Name = "Exams" }
+                        }
+                    }
+                }
+            }
+        };
+
+        _repositoryMock
+            .Setup(r => r.GetByIdWithDetailsAsync(app.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(app);
+
+        var queryHandler = new EDGE.Application.Applications.Queries.GenerateNextDocumentNumber.GenerateNextDocumentNumberQueryHandler(
+            _repositoryMock.Object);
+
+        var result = await queryHandler.Handle(
+            new EDGE.Application.Applications.Queries.GenerateNextDocumentNumber.GenerateNextDocumentNumberQuery { ApplicationId = app.Id },
+            CancellationToken.None);
+
+        result.Succeeded.Should().BeTrue();
+        result.Data.Should().NotBeNull();
+        result.Data!.CanonicalDocumentType.Should().Be("Admission Slip");
+        result.Data.IsExamAdmission.Should().BeTrue();
+        result.Data.RequiresSecondaryNumber.Should().BeFalse();
+        result.Data.RequiresExpiryDate.Should().BeFalse();
+        result.Data.RecommendedLicenseNumber.Should().BeNull();
+        result.Data.RecommendedExpiryDate.Should().BeNull();
+        result.Data.RecommendedFormNumber.Should().Contain("-ADM-");
+    }
 }
