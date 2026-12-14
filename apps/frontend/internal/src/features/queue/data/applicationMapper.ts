@@ -1315,6 +1315,30 @@ export function mapApplicationDtoToUI(
       };
     })(),
     orNumbers: resolvedOrNumbers,
+    issuanceApprovalStage:
+      'issuanceApprovalStage' in dto && dto.issuanceApprovalStage !== undefined
+        ? dto.issuanceApprovalStage
+        : ('issuedDocumentDetails' in dto && Array.isArray(dto.issuedDocumentDetails)
+            ? dto.issuedDocumentDetails[0]?.approvalStage
+            : undefined),
+    issuanceEndorsedToUserId:
+      'issuanceEndorsedToUserId' in dto ? dto.issuanceEndorsedToUserId : undefined,
+    issuanceEndorsedToName:
+      'issuanceEndorsedToName' in dto ? dto.issuanceEndorsedToName : undefined,
+    issuanceEndorsedToRole:
+      'issuanceEndorsedToRole' in dto ? dto.issuanceEndorsedToRole : undefined,
+    issuancePreparedByName:
+      'issuancePreparedByName' in dto ? dto.issuancePreparedByName : undefined,
+    issuanceChiefApprovedByName:
+      'issuanceChiefApprovedByName' in dto ? dto.issuanceChiefApprovedByName : undefined,
+    issuanceChiefApprovedAt:
+      'issuanceChiefApprovedAt' in dto ? dto.issuanceChiefApprovedAt : undefined,
+    issuanceRdApprovedByName:
+      'issuanceRdApprovedByName' in dto ? dto.issuanceRdApprovedByName : undefined,
+    issuanceRdApprovedAt:
+      'issuanceRdApprovedAt' in dto ? dto.issuanceRdApprovedAt : undefined,
+    issuanceReturnRemarks:
+      'issuanceReturnRemarks' in dto ? dto.issuanceReturnRemarks : undefined,
     issuedDocumentDetails:
       'issuedDocumentDetails' in dto && Array.isArray(dto.issuedDocumentDetails)
         ? dto.issuedDocumentDetails
@@ -1392,6 +1416,9 @@ export function mapActivityDtoToUI(
     mode: dto.submissionMode,
     officialReceiptNumber: dto.officialReceiptNumber && dto.officialReceiptNumber.trim().length > 0 ? dto.officialReceiptNumber.trim() : undefined,
     orNumbers: dto.officialReceiptNumber && dto.officialReceiptNumber.trim().length > 0 ? [dto.officialReceiptNumber.trim()] : [],
+    issuanceApprovalStage: dto.issuanceApprovalStage,
+    issuanceEndorsedToName: dto.issuanceEndorsedToName,
+    issuanceEndorsedToRole: dto.issuanceEndorsedToRole,
     payment: {
       orderOfPaymentId: undefined,
       opNumber: undefined,

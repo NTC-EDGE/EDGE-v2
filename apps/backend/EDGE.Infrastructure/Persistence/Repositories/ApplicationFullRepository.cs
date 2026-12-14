@@ -1172,7 +1172,21 @@ public class ApplicationFullRepository : IApplicationFullRepository
                 IssuedByStaffName = d.IssuedByStaffName,
                 IsAlternateIssuer = d.IsAlternateIssuer,
                 OfficialReceiptNumber = d.OfficialReceiptNumber,
-                Remarks = d.Remarks
+                Remarks = d.Remarks,
+                ApprovalStage = d.ApprovalStage.ToString(),
+                PreparedByUserId = d.PreparedByUserId,
+                PreparedByStaffName = d.PreparedByStaffName,
+                PreparedAt = d.PreparedAt,
+                EndorsedToUserId = d.EndorsedToUserId,
+                EndorsedToName = d.EndorsedToName,
+                EndorsedToRole = d.EndorsedToRole,
+                ChiefApprovedByUserId = d.ChiefApprovedByUserId,
+                ChiefApprovedByName = d.ChiefApprovedByName,
+                ChiefApprovedAt = d.ChiefApprovedAt,
+                RdApprovedByUserId = d.RdApprovedByUserId,
+                RdApprovedByName = d.RdApprovedByName,
+                RdApprovedAt = d.RdApprovedAt,
+                IssuanceReturnRemarks = d.IssuanceReturnRemarks
             })
             .ToListAsync(cancellationToken);
 
@@ -1336,6 +1350,10 @@ public class ApplicationFullRepository : IApplicationFullRepository
                 HasActiveRenewal = appRenewals.Count > 0,
                 ActiveRenewalApplicationId = firstRenewal?.Id,
                 ActiveRenewalReferenceNumber = firstRenewal?.ReferenceNumber,
+                IssuanceApprovalStage = appIssuedDocs.FirstOrDefault()?.ApprovalStage,
+                IssuanceEndorsedToUserId = appIssuedDocs.FirstOrDefault()?.EndorsedToUserId,
+                IssuanceEndorsedToName = appIssuedDocs.FirstOrDefault()?.EndorsedToName,
+                IssuanceEndorsedToRole = appIssuedDocs.FirstOrDefault()?.EndorsedToRole,
                 IssuedDocumentDetails = appIssuedDocs,
                 OfficialReceiptNumber = appOps.Any(o => o.Status == Domain.Enums.OpStatus.Billed || o.Status == Domain.Enums.OpStatus.Processing)
                     ? null
@@ -1741,6 +1759,16 @@ public class ApplicationFullRepository : IApplicationFullRepository
                      !h.Remarks.Contains("Forwarded") &&
                      !h.Remarks.Contains("Forward"))),
                 HasCashierHistory = app.Histories.Any(h => h.StaffRole == "Cashier" || (h.Action != null && h.Action.Contains("Cashier")) || (h.Remarks != null && h.Remarks.Contains("Cashier"))),
+                LatestIssuedDoc = app.IssuedDocumentDetails
+                    .Where(d => !d.IsDeleted)
+                    .OrderByDescending(d => d.LastModifiedAt ?? d.CreatedAt)
+                    .Select(d => new
+                    {
+                        ApprovalStage = d.ApprovalStage.ToString(),
+                        d.EndorsedToName,
+                        d.EndorsedToRole
+                    })
+                    .FirstOrDefault(),
                 RecentHistories = app.Histories
                     .OrderByDescending(h => h.Timestamp)
                     .Take(10)
@@ -1893,7 +1921,7 @@ public class ApplicationFullRepository : IApplicationFullRepository
                 ApplicationStatus.Returned => evaluatingOfficer ?? assignedTo ?? "Unassigned",
                 ApplicationStatus.ForAccountant => accountingOfficer ?? assignedTo ?? "Unassigned",
                 ApplicationStatus.PendingPayment => cashierOfficer ?? assignedTo ?? "Unassigned",
-                ApplicationStatus.ForIssuance => issuingOfficer ?? assignedTo ?? "Unassigned",
+                ApplicationStatus.ForIssuance => (!string.IsNullOrWhiteSpace(x.LatestIssuedDoc?.EndorsedToName) ? x.LatestIssuedDoc.EndorsedToName : null) ?? issuingOfficer ?? assignedTo ?? "Unassigned",
                 ApplicationStatus.Completed or ApplicationStatus.Approved => issuingOfficer ?? evaluatingOfficer ?? assignedTo ?? "Authorized Officer",
                 _ => assignedTo ?? evaluatingOfficer ?? "Unassigned"
             };
@@ -1953,7 +1981,10 @@ public class ApplicationFullRepository : IApplicationFullRepository
                 UpdatedAt = x.UpdatedAt,
                 IsPinned = x.IsPinned,
                 IsArchived = x.IsArchived,
-                OfficialReceiptNumber = string.IsNullOrWhiteSpace(x.OfficialReceiptNumber) ? null : x.OfficialReceiptNumber.Trim()
+                OfficialReceiptNumber = string.IsNullOrWhiteSpace(x.OfficialReceiptNumber) ? null : x.OfficialReceiptNumber.Trim(),
+                IssuanceApprovalStage = x.LatestIssuedDoc?.ApprovalStage,
+                IssuanceEndorsedToName = x.LatestIssuedDoc?.EndorsedToName,
+                IssuanceEndorsedToRole = x.LatestIssuedDoc?.EndorsedToRole
             };
         }).ToList();
 

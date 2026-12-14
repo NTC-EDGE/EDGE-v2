@@ -38,14 +38,21 @@ public static class IssuedDocumentReleaseGateHelper
         bool requireFeedbackBeforeRelease,
         bool hasSubmittedFeedback)
     {
-        bool isActuallyIssued =
+        // Non-staff clients may ONLY access official accountable forms once the application has been officially released
+        // (Completed or Approved) — NEVER while still in ForIssuance even if draft IssuedDocumentDetail rows exist
+        // pending Chief of EOD / Regional Director approval.
+        bool isReleasedForClient =
+            status == ApplicationStatus.Completed ||
+            status == ApplicationStatus.Approved;
+
+        bool isActuallyIssuedForStaff =
             hasExistingIssuedDocs ||
             status == ApplicationStatus.Completed ||
             status == ApplicationStatus.Approved;
 
         if (!isInternalStaff)
         {
-            if (!isActuallyIssued)
+            if (!isReleasedForClient)
             {
                 return new IssuedDocumentReleaseGateResult(
                     IssuedDocumentReleaseDecision.DocumentNotYetIssuedForClient,
@@ -64,7 +71,7 @@ public static class IssuedDocumentReleaseGateHelper
             return new IssuedDocumentReleaseGateResult(IssuedDocumentReleaseDecision.Allowed);
         }
 
-        if (!isActuallyIssued && status != ApplicationStatus.ForIssuance)
+        if (!isActuallyIssuedForStaff && status != ApplicationStatus.ForIssuance)
         {
             return new IssuedDocumentReleaseGateResult(
                 IssuedDocumentReleaseDecision.NotFoundUnissued,

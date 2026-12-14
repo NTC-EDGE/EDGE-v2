@@ -1665,9 +1665,26 @@ namespace EDGE.Infrastructure.Migrations
                     b.Property<Guid>("ApplicationId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("ApprovalStage")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasDefaultValue("Released");
+
                     b.Property<string>("CallSign")
                         .HasMaxLength(50)
                         .HasColumnType("character varying(50)");
+
+                    b.Property<DateTime?>("ChiefApprovedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ChiefApprovedByName")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<Guid?>("ChiefApprovedByUserId")
+                        .HasColumnType("uuid");
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
@@ -1682,6 +1699,17 @@ namespace EDGE.Infrastructure.Migrations
                         .IsRequired()
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
+
+                    b.Property<string>("EndorsedToName")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("EndorsedToRole")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<Guid?>("EndorsedToUserId")
+                        .HasColumnType("uuid");
 
                     b.Property<DateTime?>("ExpiryDate")
                         .HasColumnType("timestamp with time zone");
@@ -1703,6 +1731,10 @@ namespace EDGE.Infrastructure.Migrations
                     b.Property<string>("IsDeletedBy")
                         .IsRequired()
                         .HasColumnType("text");
+
+                    b.Property<string>("IssuanceReturnRemarks")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
 
                     b.Property<DateTime>("IssueDate")
                         .HasColumnType("timestamp with time zone");
@@ -1736,9 +1768,29 @@ namespace EDGE.Infrastructure.Migrations
                     b.Property<Guid?>("OriginalEvaluatorUserId")
                         .HasColumnType("uuid");
 
+                    b.Property<DateTime?>("PreparedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("PreparedByStaffName")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<Guid?>("PreparedByUserId")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("QrVerificationCode")
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
+
+                    b.Property<DateTime?>("RdApprovedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("RdApprovedByName")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<Guid?>("RdApprovedByUserId")
+                        .HasColumnType("uuid");
 
                     b.Property<string>("Remarks")
                         .HasColumnType("text");
@@ -1751,6 +1803,8 @@ namespace EDGE.Infrastructure.Migrations
                     b.HasIndex("ApplicantId");
 
                     b.HasIndex("ApplicationId");
+
+                    b.HasIndex("ApprovalStage");
 
                     b.HasIndex("CallSign");
 

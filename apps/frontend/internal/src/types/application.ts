@@ -1,4 +1,4 @@
-import type { IssuedDocumentDetailDto } from '@edge/api';
+import type { IssuanceApprovalStage, IssuedDocumentDetailDto } from '@edge/api';
 
 export type ApplicationStatus =
   | 'Draft'
@@ -369,6 +369,16 @@ export interface ApplicationData {
     email: string;
   };
   formFieldValues?: Array<{ fieldId: string; fieldLabel: string; value: string }>;
+  issuanceApprovalStage?: IssuanceApprovalStage;
+  issuanceEndorsedToUserId?: string;
+  issuanceEndorsedToName?: string;
+  issuanceEndorsedToRole?: string;
+  issuancePreparedByName?: string;
+  issuanceChiefApprovedByName?: string;
+  issuanceChiefApprovedAt?: string;
+  issuanceRdApprovedByName?: string;
+  issuanceRdApprovedAt?: string;
+  issuanceReturnRemarks?: string;
   issuedDocumentDetails?: IssuedDocumentDetailDto[];
   note: string;
   remarks?: string;

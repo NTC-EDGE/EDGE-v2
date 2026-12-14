@@ -68,6 +68,30 @@ public class GetMyApplicationsQueryHandler : IRequestHandler<GetMyApplicationsQu
             mode: request.Mode,
             cancellationToken: cancellationToken);
 
+        // Never expose unapproved/draft IssuedDocumentDetails to clients while still in ForIssuance
+        if (pagedResult.Items != null)
+        {
+            foreach (var item in pagedResult.Items)
+            {
+                var isReleasedStatus = string.Equals(item.Status, "Completed", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(item.Status, "Approved", StringComparison.OrdinalIgnoreCase);
+
+                if (!isReleasedStatus)
+                {
+                    item.IssuedDocumentDetails = new System.Collections.Generic.List<IssuedDocumentDetailSummaryDto>();
+                    item.IssuanceApprovalStage = null;
+                    item.IssuanceEndorsedToUserId = null;
+                    item.IssuanceEndorsedToName = null;
+                    item.IssuanceEndorsedToRole = null;
+                }
+                else if (item.IssuedDocumentDetails != null)
+                {
+                    item.IssuedDocumentDetails = item.IssuedDocumentDetails
+                        .FindAll(d => string.Equals(d.ApprovalStage, "Released", StringComparison.OrdinalIgnoreCase));
+                }
+            }
+        }
+
         return ApiResponse<PagedApplicationListDto>.Success(pagedResult, "User applications and statistics retrieved successfully.");
     }
 

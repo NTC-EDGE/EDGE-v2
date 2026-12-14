@@ -44,6 +44,8 @@ using EDGE.Application.Applications.Commands.ToggleArchiveApplication;
 using EDGE.Application.Applications.Commands.CreateFormSubmission;
 using EDGE.Application.Applications.Commands.UpdateFormSubmissionValues;
 using EDGE.Application.Applications.Commands.IssueApplication;
+using EDGE.Application.Applications.Commands.SaveIssuanceDraft;
+using EDGE.Application.Applications.Commands.TransitionIssuanceApproval;
 using EDGE.Application.Applications.Commands.SubmitPayment;
 using EDGE.Application.Applications.Queries.GenerateNextDocumentNumber;
 using EDGE.Application.Storage.Queries.GetFileDownload;
@@ -227,6 +229,18 @@ public static class ApplicationEndpoints
             .WithName("IssueApplication")
             .WithSummary("Issue document and license")
             .WithDescription("Issues statutory license, certificate, or permit, assigns form/license control numbers, and marks application completed.");
+
+        group.MapPut("/{id:guid}/issuance-draft", SaveIssuanceDraftEndpoint)
+            .RequireAuthorization(new HasPermissionAttribute(Permissions.ReadApplication))
+            .WithName("SaveIssuanceDraft")
+            .WithSummary("Save issuance draft details")
+            .WithDescription("Saves or updates accountable form and license/permit numbers while keeping the application in ForIssuance, optionally endorsing to Chief of EOD.");
+
+        group.MapPost("/{id:guid}/issuance/transition", TransitionIssuanceApprovalEndpoint)
+            .RequireAuthorization(new HasPermissionAttribute(Permissions.ReadApplication))
+            .WithName("TransitionIssuanceApproval")
+            .WithSummary("Transition post-payment issuance approval stage")
+            .WithDescription("Advances or returns post-payment issuance approval between Evaluator, Chief of EOD, and Regional Director while keeping the application in ForIssuance.");
 
         group.MapGet("/{id:guid}/next-document-numbers", GetNextDocumentNumbersEndpoint)
             .RequireAuthorization(new HasPermissionAttribute(Permissions.IssueApplication))
@@ -856,6 +870,50 @@ public static class ApplicationEndpoints
         return result.Succeeded ? Results.Ok(result) : Results.BadRequest(result);
     }
 
+    public static async Task<IResult> SaveIssuanceDraftEndpoint(
+        Guid id,
+        [FromBody] SaveIssuanceDraftCommand command,
+        IValidator<SaveIssuanceDraftCommand> validator,
+        IMediator mediator,
+        CancellationToken cancellationToken)
+    {
+        var finalCommand = command with { ApplicationId = id };
+        var validationResult = await validator.ValidateAsync(finalCommand, cancellationToken);
+        if (!validationResult.IsValid)
+        {
+            return Results.ValidationProblem(validationResult.ToDictionary());
+        }
+
+        var result = await mediator.Send(finalCommand, cancellationToken);
+        if (!result.Succeeded && result.Message != null && result.Message.StartsWith("403"))
+        {
+            return Results.Json(result, statusCode: StatusCodes.Status403Forbidden);
+        }
+        return result.Succeeded ? Results.Ok(result) : Results.BadRequest(result);
+    }
+
+    public static async Task<IResult> TransitionIssuanceApprovalEndpoint(
+        Guid id,
+        [FromBody] TransitionIssuanceApprovalCommand command,
+        IValidator<TransitionIssuanceApprovalCommand> validator,
+        IMediator mediator,
+        CancellationToken cancellationToken)
+    {
+        var finalCommand = command with { ApplicationId = id };
+        var validationResult = await validator.ValidateAsync(finalCommand, cancellationToken);
+        if (!validationResult.IsValid)
+        {
+            return Results.ValidationProblem(validationResult.ToDictionary());
+        }
+
+        var result = await mediator.Send(finalCommand, cancellationToken);
+        if (!result.Succeeded && result.Message != null && result.Message.StartsWith("403"))
+        {
+            return Results.Json(result, statusCode: StatusCodes.Status403Forbidden);
+        }
+        return result.Succeeded ? Results.Ok(result) : Results.BadRequest(result);
+    }
+
     [HasPermission(Permissions.IssueApplication)]
     public static async Task<IResult> GetNextDocumentNumbersEndpoint(
         Guid id,
@@ -1063,9 +1121,10 @@ public static class ApplicationEndpoints
             }
         }
 
+        var hasReleasedIssuedDocs = existingIssuedDocs.Any(d => d.ApprovalStage == IssuanceApprovalStage.Released);
         var gateResult = EDGE.Application.Applications.Helpers.IssuedDocumentReleaseGateHelper.EvaluateAccess(
             app.Status,
-            existingIssuedDocs.Count > 0,
+            isInternalStaff ? existingIssuedDocs.Count > 0 : hasReleasedIssuedDocs,
             isInternalStaff,
             requireFeedbackBeforeRelease,
             hasSubmittedFeedback);

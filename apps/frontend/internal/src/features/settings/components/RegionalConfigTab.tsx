@@ -82,6 +82,10 @@ interface RegionalConfigTabProps {
   onToggleAllowAssessmentApplications?: (enabled: boolean) => Promise<boolean | void> | boolean | void;
   chargeDuplicateFeeOnCombinedRenewal?: boolean;
   onToggleChargeDuplicateFeeOnCombinedRenewal?: (enabled: boolean) => Promise<boolean | void> | boolean | void;
+  requireIssuanceApprovalChain?: boolean;
+  onToggleRequireIssuanceApprovalChain?: (enabled: boolean) => Promise<boolean | void> | boolean | void;
+  returnToEvaluatorAfterRdApproval?: boolean;
+  onToggleReturnToEvaluatorAfterRdApproval?: (enabled: boolean) => Promise<boolean | void> | boolean | void;
   reportSignatories?: ReportSignatoriesDto;
   onSaveReportSignatories?: (signatories: ReportSignatoriesDto) => Promise<void> | void;
   onEditConfig: (config: RegionalConfigCard) => void;
@@ -122,6 +126,10 @@ export function RegionalConfigTab({
   onToggleAllowAssessmentApplications,
   chargeDuplicateFeeOnCombinedRenewal = true,
   onToggleChargeDuplicateFeeOnCombinedRenewal,
+  requireIssuanceApprovalChain = false,
+  onToggleRequireIssuanceApprovalChain,
+  returnToEvaluatorAfterRdApproval = true,
+  onToggleReturnToEvaluatorAfterRdApproval,
   reportSignatories,
   onSaveReportSignatories,
   onEditConfig,
@@ -171,6 +179,14 @@ export function RegionalConfigTab({
     chargeDuplicateFeeOnCombinedRenewal !== false
   );
   const [isSavingDuplicateFeePolicy, setIsSavingDuplicateFeePolicy] = useState(false);
+  const [isIssuanceApprovalChainEnabled, setIsIssuanceApprovalChainEnabled] = useState(
+    requireIssuanceApprovalChain === true
+  );
+  const [isSavingIssuanceApprovalChain, setIsSavingIssuanceApprovalChain] = useState(false);
+  const [isReturnToEvaluatorAfterRdEnabled, setIsReturnToEvaluatorAfterRdEnabled] = useState(
+    returnToEvaluatorAfterRdApproval !== false
+  );
+  const [isSavingReturnToEvaluatorAfterRd, setIsSavingReturnToEvaluatorAfterRd] = useState(false);
 
   useEffect(() => {
     setIsEmailNotificationActive(enableInternalEmailNotifications !== false);
@@ -211,6 +227,14 @@ export function RegionalConfigTab({
   useEffect(() => {
     setIsChargeDuplicateOnRenewalEnabled(chargeDuplicateFeeOnCombinedRenewal !== false);
   }, [chargeDuplicateFeeOnCombinedRenewal]);
+
+  useEffect(() => {
+    setIsIssuanceApprovalChainEnabled(requireIssuanceApprovalChain === true);
+  }, [requireIssuanceApprovalChain]);
+
+  useEffect(() => {
+    setIsReturnToEvaluatorAfterRdEnabled(returnToEvaluatorAfterRdApproval !== false);
+  }, [returnToEvaluatorAfterRdApproval]);
 
   const normalizedSelectedEndorsementRoles = useMemo(() => {
     const tokens = new Set<string>();
@@ -530,6 +554,78 @@ export function RegionalConfigTab({
     } finally {
       setIsSavingDuplicateFeePolicy(false);
     }
+  };
+
+  const handleToggleIssuanceApprovalChain = async (nextValue: boolean) => {
+    if (isSavingIssuanceApprovalChain) return;
+    const previousValue = isIssuanceApprovalChainEnabled;
+    setIsSavingIssuanceApprovalChain(true);
+    setIsIssuanceApprovalChainEnabled(nextValue);
+    try {
+      if (onToggleRequireIssuanceApprovalChain !== undefined) {
+        const result = await onToggleRequireIssuanceApprovalChain(nextValue);
+        if (result === false) {
+          setIsIssuanceApprovalChainEnabled(previousValue);
+        }
+      }
+    } catch {
+      setIsIssuanceApprovalChainEnabled(previousValue);
+    } finally {
+      setIsSavingIssuanceApprovalChain(false);
+    }
+  };
+
+  const requestToggleIssuanceApprovalChain = (nextValue: boolean) => {
+    if (isSavingIssuanceApprovalChain) return;
+    setPendingConfigConfirm({
+      title: nextValue
+        ? 'Enable Post-Payment Issuance Approval Chain'
+        : 'Disable Post-Payment Issuance Approval Chain',
+      description: nextValue
+        ? 'Require Evaluator draft -> Chief of EOD review -> Regional Director approval before final release?'
+        : 'Allow Evaluators to issue and print accountable forms directly in one step after payment?',
+      changeSummary: `Issuance Approval Chain: ${isIssuanceApprovalChainEnabled ? 'ENABLED (MULTI-STEP)' : 'DISABLED (1-STEP)'} → ${nextValue ? 'ENABLED (MULTI-STEP)' : 'DISABLED (1-STEP)'}`,
+      confirmLabel: 'Confirm & Save',
+      variant: nextValue ? 'primary' : 'warning',
+      onConfirm: async () => {
+        await handleToggleIssuanceApprovalChain(nextValue);
+      },
+    });
+  };
+
+  const handleToggleReturnToEvaluatorAfterRd = async (nextValue: boolean) => {
+    if (isSavingReturnToEvaluatorAfterRd) return;
+    const previousValue = isReturnToEvaluatorAfterRdEnabled;
+    setIsSavingReturnToEvaluatorAfterRd(true);
+    setIsReturnToEvaluatorAfterRdEnabled(nextValue);
+    try {
+      if (onToggleReturnToEvaluatorAfterRdApproval !== undefined) {
+        const result = await onToggleReturnToEvaluatorAfterRdApproval(nextValue);
+        if (result === false) {
+          setIsReturnToEvaluatorAfterRdEnabled(previousValue);
+        }
+      }
+    } catch {
+      setIsReturnToEvaluatorAfterRdEnabled(previousValue);
+    } finally {
+      setIsSavingReturnToEvaluatorAfterRd(false);
+    }
+  };
+
+  const requestToggleReturnToEvaluatorAfterRd = (nextValue: boolean) => {
+    if (isSavingReturnToEvaluatorAfterRd) return;
+    setPendingConfigConfirm({
+      title: 'Confirm Post-RD Release Handoff',
+      description: nextValue
+        ? 'Route RD-approved issuances back to the Evaluator for printing and final release?'
+        : 'Allow the Regional Director to either return to the Evaluator or release directly upon approval?',
+      changeSummary: `Post-RD Handoff: ${isReturnToEvaluatorAfterRdEnabled ? 'RETURN TO EVALUATOR' : 'ALLOW RD DIRECT RELEASE'} → ${nextValue ? 'RETURN TO EVALUATOR' : 'ALLOW RD DIRECT RELEASE'}`,
+      confirmLabel: 'Confirm & Save',
+      variant: 'primary',
+      onConfirm: async () => {
+        await handleToggleReturnToEvaluatorAfterRd(nextValue);
+      },
+    });
   };
 
   const requestToggleChargeDuplicateFee = (nextValue: boolean) => {
@@ -1260,6 +1356,216 @@ export function RegionalConfigTab({
                         name={isChargeDuplicateOnRenewalEnabled ? 'check' : 'minus'}
                         size={11}
                         color={isChargeDuplicateOnRenewalEnabled ? COLORS.brand.indigo : '#059669'}
+                      />
+                    </View>
+                  </View>
+                </Pressable>
+              </View>
+            )}
+
+            {/* 1h. Post-Payment Issuance Approval Chain (Evaluator -> Chief -> RD -> Release) */}
+            <View
+              style={[
+                styles.notificationBanner,
+                {
+                  backgroundColor: isDark ? colors.neutral[900] : colors.cardBg,
+                  borderColor: colors.border,
+                  flexDirection: isMobile ? 'column' : 'row',
+                  alignItems: isMobile ? 'flex-start' : 'center',
+                  justifyContent: 'space-between',
+                  gap: SPACING[12],
+                },
+                SHADOWS.card,
+              ]}
+            >
+              <View style={styles.bannerLeft}>
+                <View
+                  style={[
+                    styles.bannerIconWrapper,
+                    {
+                      backgroundColor: isIssuanceApprovalChainEnabled
+                        ? (isDark ? 'rgba(37, 99, 235, 0.16)' : '#EFF6FF')
+                        : (isDark ? 'rgba(100, 116, 139, 0.14)' : '#F1F5F9'),
+                    },
+                  ]}
+                >
+                  <Lucide
+                    name="git-branch"
+                    size={20}
+                    color={isIssuanceApprovalChainEnabled ? '#2563EB' : colors.textMuted}
+                  />
+                </View>
+                <View style={styles.bannerTextWrapper}>
+                  <Text style={[styles.bannerTitle, { color: colors.text }]}>
+                    Post-Payment Issuance Approval Chain
+                  </Text>
+                  <Text style={[styles.bannerDescription, { color: colors.textMuted }]}>
+                    Route paid applications through Evaluator draft, Chief of EOD, and Regional Director before release.
+                  </Text>
+                </View>
+              </View>
+
+              <Pressable
+                onPress={() => {
+                  requestToggleIssuanceApprovalChain(!isIssuanceApprovalChainEnabled);
+                }}
+                disabled={isSavingIssuanceApprovalChain}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 10,
+                  paddingHorizontal: 12,
+                  paddingVertical: 7,
+                  borderRadius: 12,
+                  backgroundColor: isIssuanceApprovalChainEnabled
+                    ? (isDark ? 'rgba(37, 99, 235, 0.18)' : '#EFF6FF')
+                    : (isDark ? 'rgba(100, 116, 139, 0.18)' : '#F1F5F9'),
+                  borderWidth: 1,
+                  borderColor: isIssuanceApprovalChainEnabled ? '#3B82F6' : colors.border,
+                  opacity: isSavingIssuanceApprovalChain ? 0.6 : 1,
+                }}
+              >
+                <Text
+                  style={[
+                    styles.statusText,
+                    {
+                      color: isIssuanceApprovalChainEnabled ? '#1D4ED8' : colors.textMuted,
+                    },
+                  ]}
+                >
+                  {isIssuanceApprovalChainEnabled ? 'ENABLED' : 'DISABLED'}
+                </Text>
+                <View
+                  style={{
+                    width: 48,
+                    height: 26,
+                    borderRadius: 13,
+                    padding: 3,
+                    backgroundColor: isIssuanceApprovalChainEnabled ? '#2563EB' : colors.neutral[400],
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: isIssuanceApprovalChainEnabled ? 'flex-end' : 'flex-start',
+                  }}
+                >
+                  <View
+                    style={{
+                      width: 20,
+                      height: 20,
+                      borderRadius: 10,
+                      backgroundColor: COLORS.neutral.white,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <Lucide
+                      name={isIssuanceApprovalChainEnabled ? 'check' : 'x'}
+                      size={11}
+                      color={isIssuanceApprovalChainEnabled ? '#2563EB' : colors.neutral[500]}
+                    />
+                  </View>
+                </View>
+              </Pressable>
+            </View>
+
+            {/* 1i. Nested Post-RD Handoff Mode (shown only when Issuance Approval Chain is enabled) */}
+            {isIssuanceApprovalChainEnabled && (
+              <View
+                style={[
+                  styles.notificationBanner,
+                  {
+                    backgroundColor: isDark ? colors.neutral[900] : colors.cardBg,
+                    borderColor: colors.border,
+                    flexDirection: isMobile ? 'column' : 'row',
+                    alignItems: isMobile ? 'flex-start' : 'center',
+                    justifyContent: 'space-between',
+                    gap: SPACING[12],
+                  },
+                  SHADOWS.card,
+                ]}
+              >
+                <View style={styles.bannerLeft}>
+                  <View
+                    style={[
+                      styles.bannerIconWrapper,
+                      {
+                        backgroundColor: isReturnToEvaluatorAfterRdEnabled
+                          ? (isDark ? 'rgba(16, 185, 129, 0.14)' : '#ECFDF5')
+                          : (isDark ? 'rgba(79, 70, 229, 0.14)' : '#EEF2FF'),
+                      },
+                    ]}
+                  >
+                    <Lucide
+                      name="printer"
+                      size={20}
+                      color={isReturnToEvaluatorAfterRdEnabled ? '#059669' : colors.brand.primary}
+                    />
+                  </View>
+                  <View style={styles.bannerTextWrapper}>
+                    <Text style={[styles.bannerTitle, { color: colors.text }]}>
+                      Return to Evaluator After RD Approval
+                    </Text>
+                    <Text style={[styles.bannerDescription, { color: colors.textMuted }]}>
+                      Send RD-approved documents back to the Evaluator for printing and final release.
+                    </Text>
+                  </View>
+                </View>
+
+                <Pressable
+                  onPress={() => {
+                    requestToggleReturnToEvaluatorAfterRd(!isReturnToEvaluatorAfterRdEnabled);
+                  }}
+                  disabled={isSavingReturnToEvaluatorAfterRd}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 10,
+                    paddingHorizontal: 12,
+                    paddingVertical: 7,
+                    borderRadius: 12,
+                    backgroundColor: isReturnToEvaluatorAfterRdEnabled
+                      ? (isDark ? 'rgba(16, 185, 129, 0.18)' : '#ECFDF5')
+                      : (isDark ? 'rgba(79, 70, 229, 0.18)' : '#EEF2FF'),
+                    borderWidth: 1,
+                    borderColor: isReturnToEvaluatorAfterRdEnabled ? '#10B981' : colors.brand.primary,
+                    opacity: isSavingReturnToEvaluatorAfterRd ? 0.6 : 1,
+                  }}
+                >
+                  <Text
+                    style={[
+                      styles.statusText,
+                      {
+                        color: isReturnToEvaluatorAfterRdEnabled ? '#047857' : colors.brand.primary,
+                      },
+                    ]}
+                  >
+                    {isReturnToEvaluatorAfterRdEnabled ? 'EVALUATOR PRINTS' : 'RD MAY RELEASE'}
+                  </Text>
+                  <View
+                    style={{
+                      width: 48,
+                      height: 26,
+                      borderRadius: 13,
+                      padding: 3,
+                      backgroundColor: isReturnToEvaluatorAfterRdEnabled ? '#10B981' : COLORS.brand.indigo,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: isReturnToEvaluatorAfterRdEnabled ? 'flex-end' : 'flex-start',
+                    }}
+                  >
+                    <View
+                      style={{
+                        width: 20,
+                        height: 20,
+                        borderRadius: 10,
+                        backgroundColor: COLORS.neutral.white,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      <Lucide
+                        name={isReturnToEvaluatorAfterRdEnabled ? 'check' : 'minus'}
+                        size={11}
+                        color={isReturnToEvaluatorAfterRdEnabled ? '#059669' : COLORS.brand.indigo}
                       />
                     </View>
                   </View>

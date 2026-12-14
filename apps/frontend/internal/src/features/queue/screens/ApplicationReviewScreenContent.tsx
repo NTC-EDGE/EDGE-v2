@@ -37,6 +37,13 @@ import {
   parsePaymentBreakdown,
 } from "@edge/api";
 import { mapApplicationDtoToUI, isEvaluatorOrSupervisorRole } from "../data/applicationMapper";
+import {
+  getIssuanceStageBadge,
+  isChiefEodRole,
+  isRegionalDirectorRole,
+  resolveIssuanceAction,
+  resolveIssuanceApprovalStage,
+} from "../utils/issuanceApprovalHelpers";
 import { hasClientSubmittedPayment } from "../data/paymentSubmissionHelpers";
 import { ApproveModal } from "../components/modals/ApproveModal";
 import { DeclineModal } from "../components/modals/DeclineModal";
@@ -962,8 +969,33 @@ export function ApplicationReviewScreenContent({
       let auditRemarks = `Notice of Discrepancy: ${trimmedNotice}`;
       let actionTitle = 'Returned with Notice';
 
+      if (app.status === 'ForIssuance' && tenantConfig.requireIssuanceApprovalChain === true) {
+        const [res, err] = await applicationService.transitionIssuanceApproval(app.id, {
+          action: 'ReturnForRevision',
+          remarks: trimmedNotice,
+        });
+        if (err !== null) {
+          const errMsg = typeof err === 'string' && err.trim().length > 0
+            ? err.trim()
+            : 'Please try again.';
+          toast.error(`Failed to return issuance draft: ${errMsg}`);
+          return;
+        }
+        await mutateApplications(app.id);
+        setShowDecline(false);
+        toast.success(res?.message || 'Issuance draft returned for revision.');
+        onClose();
+        return;
+      }
+
       if (isEndorsedToMe && app.endorsedBy) {
-        targetStatus = isPendingPayment ? 'PendingPayment' : isForAccountant ? 'ForAccountant' : 'Evaluating';
+        targetStatus = isForIssuance
+          ? 'ForIssuance'
+          : isPendingPayment
+            ? 'PendingPayment'
+            : isForAccountant
+              ? 'ForAccountant'
+              : 'Evaluating';
         successMessage = `Application returned to ${app.endorsedBy}.`;
         auditRemarks = `Returned by ${officerName} to ${app.endorsedBy}: ${trimmedNotice}`;
         actionTitle = `Returned to ${app.endorsedBy}`;
@@ -1044,7 +1076,13 @@ export function ApplicationReviewScreenContent({
       const roleLabel = person.position || person.role || (isPendingPayment ? 'Cashier' : 'Evaluator');
       const remarks = `Application endorsed to ${person.name} (${roleLabel}) by ${officerName}.${notesSuffix}`;
 
-      const targetStatus = isPendingPayment ? 'PendingPayment' : isForAccountant ? 'ForAccountant' : 'Evaluating';
+      const targetStatus = isForIssuance
+        ? 'ForIssuance'
+        : isPendingPayment
+          ? 'PendingPayment'
+          : isForAccountant
+            ? 'ForAccountant'
+            : 'Evaluating';
 
       const [, err] = await applicationService.updateStatus(app.id, {
         status: targetStatus,
@@ -1111,6 +1149,26 @@ export function ApplicationReviewScreenContent({
   const canActAsAccountant = currentRole === 'Accountant' || canApproveAsAccountant || isAdmin;
   const canActAsCashier = currentRole === 'Cashier' || canVerifyCashier || isAdmin;
   const canActAsReleasing = canIssueDocument || isEvaluatorOrSupervisorRole(currentRole) || isAdmin;
+  const requireIssuanceApprovalChain = tenantConfig.requireIssuanceApprovalChain === true;
+  const returnToEvaluatorAfterRdApproval = tenantConfig.returnToEvaluatorAfterRdApproval !== false;
+  const isIssuanceChainActive = isForIssuance && requireIssuanceApprovalChain;
+  const currentIssuanceStage = resolveIssuanceApprovalStage(app);
+  const issuanceStageBadge = getIssuanceStageBadge(currentIssuanceStage);
+  const canActAsIssuanceParticipant =
+    canActAsReleasing ||
+    isChiefEodRole(currentRole, user?.roles) ||
+    isRegionalDirectorRole(currentRole, user?.roles) ||
+    canApprove ||
+    isAdmin;
+  const issuanceAction = resolveIssuanceAction({
+    requireChain: requireIssuanceApprovalChain,
+    stage: currentIssuanceStage,
+    role: currentRole,
+    userRoles: user?.roles,
+    isAdmin,
+    canIssueOrEvaluate: canActAsReleasing,
+    canApproveApplication: canApprove,
+  });
 
   /** Claim button for unclaimed stages */
   const showClaimBtn = !isEndorsedAwayFromMe && !isStageClaimedByOther && (
@@ -1125,7 +1183,9 @@ export function ApplicationReviewScreenContent({
   /** Show Accountant-specific SOA approve button */
   const showAccountantBtn = isForAccountant && !isEndorsedAwayFromMe && canActAsAccountant && isStageClaimedByMe;
   /** Show Issuing Officer document issue button (Available to all regional Evaluators, Chief of EOD, Regional Director, and Admin) */
-  const showIssueBtn = isForIssuance && !isEndorsedAwayFromMe && canActAsReleasing;
+  const showIssueBtn = isIssuanceChainActive
+    ? canActAsIssuanceParticipant
+    : (isForIssuance && !isEndorsedAwayFromMe && canActAsReleasing);
   /** Show Legal/Evaluator complete button for Requests and Complaints (non-revenue statutory cases) */
   const showLegalResolveBtn = (isEvaluating || (isReturned && !isReturnedToClient)) && isStageClaimedByMe && !isEndorsedAwayFromMe && isComplaintOrRequest && (canActAsLegal || isEvaluatorOrSupervisorRole(currentRole) || isAdmin);
   /** Show Evaluator forward-to-accountant button (Only if actively evaluating or returned by Accountant, not while waiting on client resubmission) */
@@ -1159,7 +1219,7 @@ export function ApplicationReviewScreenContent({
       approveButtonIcon = 'check-circle';
     }
   } else if (showIssueBtn) {
-    approveButtonLabel = 'Release Document';
+    approveButtonLabel = issuanceAction.label;
     approveButtonIcon = 'check-circle';
   } else if (showForwardBtn) {
     if (!hasSoa) {
@@ -1172,30 +1232,39 @@ export function ApplicationReviewScreenContent({
   }
 
   // Primary action button (Approve / Start Evaluation / Take Application / Verify Payment / Approve SOA / Issue Document / Resolve Complaint)
-  const canApproveAction = !isEndorsedAwayFromMe && (
-    (isForIssuance && canActAsReleasing) ||
-    (!isStageClaimedByOther && (showClaimBtn || showLegalResolveBtn || showCashierBtn || showAccountantBtn || showForwardBtn || showIssueBtn))
-  );
+  const canApproveAction =
+    (isIssuanceChainActive && showIssueBtn && issuanceAction.canAct) ||
+    (!isIssuanceChainActive && !isEndorsedAwayFromMe && (
+      (isForIssuance && canActAsReleasing) ||
+      (!isStageClaimedByOther && (showClaimBtn || showLegalResolveBtn || showCashierBtn || showAccountantBtn || showForwardBtn || showIssueBtn))
+    ));
 
   // Return button: Enabled for authorized officers reviewing an application across workflow stages.
   // Enforces the rule: "No one can transact an application without taking/claiming it first".
   // The Return button is ONLY enabled once the officer has claimed authority (or started evaluation).
   // On unclaimed applications (showClaimBtn is true), only Start Evaluation / Take Application is enabled.
-  const canDeclineAction = !isEndorsedAwayFromMe && (
-    (isForIssuance && canActAsReleasing) ||
-    (!isStageClaimedByOther && !showClaimBtn && (
-      ((isEvaluating || isReturned) && isStageClaimedByMe) ||
-      (isForAccountant && canActAsAccountant && isStageClaimedByMe) ||
-      (isPendingPayment && canActAsCashier && isStageClaimedByMe)
-    ))
-  );
+  const canReturnIssuanceInChain =
+    isIssuanceChainActive &&
+    (issuanceAction.mode === 'chief_review' || issuanceAction.mode === 'rd_review');
 
-  const showReturnBtn =
-    canDecline &&
-    !isEndorsedAwayFromMe &&
-    app.queueTab !== "history" &&
-    (canDeclineAction || showClaimBtn) &&
-    ((isForIssuance && canActAsReleasing) || !isStageClaimedByOther);
+  const canDeclineAction = isIssuanceChainActive
+    ? canReturnIssuanceInChain
+    : (!isEndorsedAwayFromMe && (
+        (isForIssuance && canActAsReleasing) ||
+        (!isStageClaimedByOther && !showClaimBtn && (
+          ((isEvaluating || isReturned) && isStageClaimedByMe) ||
+          (isForAccountant && canActAsAccountant && isStageClaimedByMe) ||
+          (isPendingPayment && canActAsCashier && isStageClaimedByMe)
+        ))
+      ));
+
+  const showReturnBtn = isIssuanceChainActive
+    ? canReturnIssuanceInChain && app.queueTab !== "history"
+    : (canDecline &&
+       !isEndorsedAwayFromMe &&
+       app.queueTab !== "history" &&
+       (canDeclineAction || showClaimBtn) &&
+       ((isForIssuance && canActAsReleasing) || !isStageClaimedByOther));
   const isReturnDisabled = !canDeclineAction;
 
   // Endorse button: Available when actively evaluating, or when Cashier is reviewing in PendingPayment
@@ -1324,7 +1393,7 @@ export function ApplicationReviewScreenContent({
       </View>
 
       {/* Endorsed away banner */}
-      {isEndorsedAwayFromMe && (
+      {isEndorsedAwayFromMe && !isIssuanceChainActive && (
         <View style={[sc.endorsedBanner, { backgroundColor: isDark ? '#1E1B4B' : '#EEF2FF', borderBottomColor: isDark ? '#4338CA' : '#C7D2FE' }]}>
           <Lucide name="share-2" size={14} color={isDark ? '#A5B4FC' : '#4F46E5'} />
           <Text style={[sc.endorsedText, { color: isDark ? '#E0E7FF' : '#3730A3' }]}>
@@ -1334,7 +1403,7 @@ export function ApplicationReviewScreenContent({
       )}
 
       {/* Endorsed to me banner */}
-      {isEndorsedToMe && (
+      {isEndorsedToMe && !isIssuanceChainActive && (
         <View style={[sc.endorsedBanner, { backgroundColor: isDark ? '#14532D' : '#F0FDF4', borderBottomColor: isDark ? '#15803D' : '#BBF7D0' }]}>
           <Lucide name="share-2" size={14} color={isDark ? '#4ADE80' : '#16A34A'} />
           <Text style={[sc.endorsedText, { color: isDark ? '#DCFCE7' : '#14532D' }]}>
@@ -1343,14 +1412,67 @@ export function ApplicationReviewScreenContent({
         </View>
       )}
 
-      {/* Ready for document release banner for ForIssuance */}
-      {!isEndorsedAwayFromMe && isForIssuance && canActAsReleasing && (
-        <View style={[sc.endorsedBanner, { backgroundColor: isDark ? '#064E3B' : '#ECFDF5', borderBottomColor: isDark ? '#047857' : '#A7F3D0' }]}>
-          <Lucide name="award" size={14} color={isDark ? '#6EE7B7' : '#059669'} />
-          <Text style={[sc.endorsedText, { color: isDark ? '#D1FAE5' : '#065F46' }]}>
-            Application is verified and awaiting release. Click <Text style={{ fontWeight: '700' }}>"Release Document"</Text> to generate control numbers and issue document.
-          </Text>
+      {/* Ready for document release / Post-payment issuance approval banner for ForIssuance */}
+      {isIssuanceChainActive ? (
+        <View
+          style={[
+            sc.endorsedBanner,
+            {
+              backgroundColor: isDark ? '#0F172A' : '#EFF6FF',
+              borderBottomColor: isDark ? '#334155' : '#BFDBFE',
+              flexDirection: 'row',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+            },
+          ]}
+        >
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, minWidth: 200 }}>
+            <View
+              style={{
+                paddingHorizontal: 8,
+                paddingVertical: 2,
+                borderRadius: 999,
+                backgroundColor: issuanceStageBadge.bg,
+              }}
+            >
+              <Text style={{ fontSize: 10.5, fontWeight: '700', color: issuanceStageBadge.text }}>
+                {issuanceStageBadge.shortLabel}
+              </Text>
+            </View>
+            <Text style={[sc.endorsedText, { color: isDark ? '#E2E8F0' : '#1E3A8A', flex: 1 }]}>
+              {issuanceStageBadge.label}
+              {app.issuanceEndorsedToName ? ` • ${app.issuanceEndorsedToName}` : ''}
+              {app.issuanceReturnRemarks ? ` • Returned: ${app.issuanceReturnRemarks}` : ''}
+            </Text>
+          </View>
+          {canActAsIssuanceParticipant && !issuanceAction.canAct && (
+            <Pressable
+              onPress={() => setShowIssueDoc(true)}
+              style={{
+                paddingHorizontal: 10,
+                paddingVertical: 4,
+                borderRadius: RADIUS.button,
+                borderWidth: 1,
+                borderColor: isDark ? '#60A5FA' : '#2563EB',
+              }}
+            >
+              <Text style={{ fontSize: 11.5, fontWeight: '600', color: isDark ? '#93C5FD' : '#1D4ED8' }}>
+                View Draft
+              </Text>
+            </Pressable>
+          )}
         </View>
+      ) : (
+        !isEndorsedAwayFromMe && isForIssuance && canActAsReleasing && (
+          <View style={[sc.endorsedBanner, { backgroundColor: isDark ? '#064E3B' : '#ECFDF5', borderBottomColor: isDark ? '#047857' : '#A7F3D0' }]}>
+            <Lucide name="award" size={14} color={isDark ? '#6EE7B7' : '#059669'} />
+            <Text style={[sc.endorsedText, { color: isDark ? '#D1FAE5' : '#065F46' }]}>
+              Application is verified and awaiting release. Click <Text style={{ fontWeight: '700' }}>"Release Document"</Text> to generate control numbers and issue document.
+            </Text>
+          </View>
+        )
       )}
 
       {/* Under Review by another officer banner */}
@@ -1637,6 +1759,12 @@ export function ApplicationReviewScreenContent({
           visible={showIssueDoc}
           app={app}
           currentOfficerName={officerName}
+          requireIssuanceApprovalChain={requireIssuanceApprovalChain}
+          returnToEvaluatorAfterRdApproval={returnToEvaluatorAfterRdApproval}
+          currentRole={currentRole}
+          currentUserRoles={user?.roles}
+          isAdmin={isAdmin}
+          canApproveApplication={canApprove}
           onClose={() => setShowIssueDoc(false)}
           onSuccess={async (keepOpenForPrint?: boolean) => {
             await mutateApplications(app.id);
@@ -1760,6 +1888,9 @@ function WorkflowActionBar({
     approveLabel.includes('Take') ||
     approveLabel.includes('Verify') ||
     approveLabel.includes('Issue') ||
+    approveLabel.includes('Issuance') ||
+    approveLabel.includes('Prepare') ||
+    approveLabel.includes('Review') ||
     approveLabel.includes('Approve') ||
     approveLabel.includes('Release') ||
     approveLabel.includes('Resolve') ||

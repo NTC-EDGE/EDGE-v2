@@ -162,4 +162,50 @@ public static class AdministrativeIdentityPolicy
         }
         return false;
     }
+
+    /// <summary>
+    /// Checks whether a role key or display name indicates a Chief of EOD / Division Chief / Supervisor role.
+    /// </summary>
+    public static bool IsChiefEodRole(string? roleKeyOrName)
+    {
+        if (string.IsNullOrWhiteSpace(roleKeyOrName)) return false;
+        var trimmed = roleKeyOrName.Trim().ToLowerInvariant();
+        var normalized = trimmed.Replace("-", "").Replace("_", "").Replace(" ", "");
+        if (normalized.Contains("chiefeod") || normalized.Contains("chiefofeod"))
+        {
+            return true;
+        }
+        var tokens = trimmed.Split(new[] { '.', '-', '_', ' ', '(', ')', ',' }, StringSplitOptions.RemoveEmptyEntries);
+        foreach (var token in tokens)
+        {
+            if (token is "chief" or "chiefeod" or "supervisor")
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Checks whether a role key or display name indicates a Regional Director role.
+    /// </summary>
+    public static bool IsRegionalDirectorRole(string? roleKeyOrName)
+    {
+        if (string.IsNullOrWhiteSpace(roleKeyOrName)) return false;
+        var trimmed = roleKeyOrName.Trim().ToLowerInvariant();
+        var normalized = trimmed.Replace("-", "").Replace("_", "").Replace(" ", "");
+        if (normalized.Contains("regionaldirector"))
+        {
+            return true;
+        }
+        var tokens = trimmed.Split(new[] { '.', '-', '_', ' ', '(', ')', ',' }, StringSplitOptions.RemoveEmptyEntries);
+        foreach (var token in tokens)
+        {
+            if (token is "director" or "regionaldirector" or "rd")
+            {
+                return true;
+            }
+        }
+        return false;
+    }
 }

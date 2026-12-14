@@ -90,8 +90,18 @@ export function getPreviewApplicationMetadata(app: Application) {
       statusUpper === 'COMPLETED');
 
   const issuedDocs = Array.isArray(app.issuedDocumentDetails) ? app.issuedDocumentDetails : [];
+  const hasReleasedIssuedDoc = issuedDocs.some(
+    (doc) => doc.approvalStage === undefined || doc.approvalStage === 'Released'
+  );
+  const isForIssuancePending =
+    rawStatusUpper === 'FORISSUANCE' ||
+    rawStatusUpper === 'FOR_ISSUANCE' ||
+    statusUpper === 'FOR_APPROVAL';
   const hasIssuedDoc =
-    hasForm && !isAssessmentOnly && (isCompletedOrApproved || issuedDocs.length > 0);
+    hasForm &&
+    !isAssessmentOnly &&
+    !isForIssuancePending &&
+    (isCompletedOrApproved || hasReleasedIssuedDoc);
 
   const canPay =
     hasBillingSection &&

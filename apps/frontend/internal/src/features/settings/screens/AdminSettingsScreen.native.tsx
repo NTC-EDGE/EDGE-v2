@@ -524,6 +524,60 @@ export function AdminSettingsScreen(): React.ReactElement {
                   void refetchTenantConfig();
                   return true;
                 }}
+                requireIssuanceApprovalChain={tenantConfig.requireIssuanceApprovalChain === true}
+                onToggleRequireIssuanceApprovalChain={async (enabled) => {
+                  if (effectiveTenantId === undefined || effectiveTenantId.length === 0) {
+                    showToast('Active regional office context is required to update settings.', 'error');
+                    return false;
+                  }
+                  const targetTenantId = effectiveTenantId;
+                  const [res, err] = await safeAsync(
+                    updateTenantConfig({
+                      ...tenantConfig,
+                      tenantId: targetTenantId,
+                      requireIssuanceApprovalChain: enabled,
+                    })
+                  );
+                  if (err || !res) {
+                    showToast(err || 'Failed to update issuance approval workflow setting.', 'error');
+                    return false;
+                  }
+                  showToast(
+                    enabled
+                      ? 'Post-payment issuance approval chain enabled.'
+                      : 'Post-payment issuance approval chain disabled.',
+                    'success'
+                  );
+                  void refetchTenantConfig();
+                  return true;
+                }}
+                returnToEvaluatorAfterRdApproval={tenantConfig.returnToEvaluatorAfterRdApproval ?? true}
+                onToggleReturnToEvaluatorAfterRdApproval={async (enabled) => {
+                  if (effectiveTenantId === undefined || effectiveTenantId.length === 0) {
+                    showToast('Active regional office context is required to update settings.', 'error');
+                    return false;
+                  }
+                  const targetTenantId = effectiveTenantId;
+                  const [res, err] = await safeAsync(
+                    updateTenantConfig({
+                      ...tenantConfig,
+                      tenantId: targetTenantId,
+                      returnToEvaluatorAfterRdApproval: enabled,
+                    })
+                  );
+                  if (err || !res) {
+                    showToast(err || 'Failed to update post-RD handoff setting.', 'error');
+                    return false;
+                  }
+                  showToast(
+                    enabled
+                      ? 'RD approvals will return to the Evaluator for printing and release.'
+                      : 'RD may now either return to Evaluator or release directly.',
+                    'success'
+                  );
+                  void refetchTenantConfig();
+                  return true;
+                }}
                 onToggleCrossFieldOfficeAccess={async (role, enabled) => {
                   if (effectiveTenantId === undefined || effectiveTenantId.length === 0) {
                     showToast('Active regional office context is required to update settings.', 'error');

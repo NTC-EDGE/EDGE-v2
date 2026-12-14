@@ -1,5 +1,6 @@
 using System;
 using EDGE.Domain.Common;
+using EDGE.Domain.Enums;
 
 namespace EDGE.Domain.Entities;
 
@@ -27,6 +28,22 @@ public class IssuedDocumentDetail : AuditableEntity
     public Guid? IssuedByUserId { get; set; }
     public string IssuedByStaffName { get; set; } = string.Empty;
     public bool IsAlternateIssuer { get; set; } = false;
+
+    // Post-payment regional issuance approval workflow tracking
+    public IssuanceApprovalStage ApprovalStage { get; set; } = IssuanceApprovalStage.Released;
+    public Guid? PreparedByUserId { get; set; }
+    public string? PreparedByStaffName { get; set; }
+    public DateTime? PreparedAt { get; set; }
+    public Guid? EndorsedToUserId { get; set; }
+    public string? EndorsedToName { get; set; }
+    public string? EndorsedToRole { get; set; }
+    public Guid? ChiefApprovedByUserId { get; set; }
+    public string? ChiefApprovedByName { get; set; }
+    public DateTime? ChiefApprovedAt { get; set; }
+    public Guid? RdApprovedByUserId { get; set; }
+    public string? RdApprovedByName { get; set; }
+    public DateTime? RdApprovedAt { get; set; }
+    public string? IssuanceReturnRemarks { get; set; }
 
     // Financial cross-reference & verification
     public string? OfficialReceiptNumber { get; set; }

@@ -29,6 +29,10 @@ import {
   hasExplicitAccountantClaim,
   hasExplicitCashierClaim,
 } from "../data/officerResolutionHelpers";
+import {
+  getIssuanceStageBadge,
+  resolveIssuanceApprovalStage,
+} from "../utils/issuanceApprovalHelpers";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -101,7 +105,13 @@ function formatStatusDisplay(application: ApplicationData): string {
   if (s === "pendingpayment" || isSubjectForPayment(application)) return "FOR PAYMENT";
   if (s === "submitted") return "FOR EVALUATION";
   if (s === "evaluating") return "EVALUATING";
-  if (s === "forissuance") return "FOR ISSUANCE";
+  if (s === "forissuance") {
+    const stage = resolveIssuanceApprovalStage(application);
+    if (stage !== null && stage !== "Released") {
+      return getIssuanceStageBadge(stage).shortLabel;
+    }
+    return "FOR ISSUANCE";
+  }
   if (s === "returned") return isReturnedToApplicant(application) ? "RETURNED TO CLIENT" : "RETURNED";
   if (s === "completed" || s === "approved") return "COMPLETE";
   return application.status.toUpperCase();
@@ -115,7 +125,14 @@ function getStatusStyle(application: ApplicationData): { bg: string; text: strin
   if (s === "evaluating")                   return { bg: COLORS.semantic.warning, text: COLORS.neutral.white };
   if (s === "submitted")                    return { bg: COLORS.semantic.info,    text: COLORS.neutral.white };
   if (s === "returned")                     return { bg: COLORS.semantic.error,   text: COLORS.neutral.white };
-  if (s === "forissuance")                  return { bg: '#059669',               text: COLORS.neutral.white };
+  if (s === "forissuance") {
+    const stage = resolveIssuanceApprovalStage(application);
+    if (stage !== null && stage !== "Released") {
+      const badge = getIssuanceStageBadge(stage);
+      return { bg: badge.bg, text: badge.text };
+    }
+    return { bg: '#059669', text: COLORS.neutral.white };
+  }
   if (s === "draft")                        return { bg: COLORS.neutral[400],     text: COLORS.neutral.white };
   return { bg: COLORS.neutral[200], text: COLORS.neutral[700] };
 }

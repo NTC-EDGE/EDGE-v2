@@ -47,6 +47,8 @@ export const DEFAULT_TENANT_CONFIG: RegionalConfigDto = {
   allowCombinationApplications: false,
   allowAssessmentApplications: true,
   chargeDuplicateFeeOnCombinedRenewal: true,
+  requireIssuanceApprovalChain: false,
+  returnToEvaluatorAfterRdApproval: true,
   endorsementOnlyEvaluationRoles: [...DEFAULT_ENDORSEMENT_ONLY_EVALUATION_ROLES],
   reportSignatories: DEFAULT_REPORT_SIGNATORIES,
 };
@@ -130,6 +132,10 @@ export const updateTenantConfig = async (
       config.allowAssessmentApplications ?? DEFAULT_TENANT_CONFIG.allowAssessmentApplications,
     chargeDuplicateFeeOnCombinedRenewal:
       config.chargeDuplicateFeeOnCombinedRenewal ?? DEFAULT_TENANT_CONFIG.chargeDuplicateFeeOnCombinedRenewal,
+    requireIssuanceApprovalChain:
+      config.requireIssuanceApprovalChain ?? DEFAULT_TENANT_CONFIG.requireIssuanceApprovalChain,
+    returnToEvaluatorAfterRdApproval:
+      config.returnToEvaluatorAfterRdApproval ?? DEFAULT_TENANT_CONFIG.returnToEvaluatorAfterRdApproval,
     endorsementOnlyEvaluationRoles:
       config.endorsementOnlyEvaluationRoles ?? [...DEFAULT_ENDORSEMENT_ONLY_EVALUATION_ROLES],
     reportSignatories: config.reportSignatories ?? DEFAULT_REPORT_SIGNATORIES,

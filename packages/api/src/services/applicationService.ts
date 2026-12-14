@@ -16,6 +16,8 @@ import {
   ApplicantRequirementItemDto,
   FeeCalculationResultDto,
   IssueApplicationRequest,
+  SaveIssuanceDraftRequest,
+  TransitionIssuanceApprovalRequest,
   IssuedDocumentDetailDto,
   GeneratedDocumentNumbersDto,
   SubmitPaymentRequest,
@@ -435,6 +437,28 @@ export const applicationService = {
     return safeAsync(async () => {
       const response = await apiClient.post<ApiResponse<IssuedDocumentDetailDto>>(
         `/api/v2/applications/${id}/issue`,
+        body,
+        { timeout: HEAVY_API_TIMEOUT_MS }
+      );
+      return response.data;
+    });
+  },
+
+  async saveIssuanceDraft(id: string, body: SaveIssuanceDraftRequest) {
+    return safeAsync(async () => {
+      const response = await apiClient.put<ApiResponse<IssuedDocumentDetailDto>>(
+        `/api/v2/applications/${id}/issuance-draft`,
+        body,
+        { timeout: HEAVY_API_TIMEOUT_MS }
+      );
+      return response.data;
+    });
+  },
+
+  async transitionIssuanceApproval(id: string, body: TransitionIssuanceApprovalRequest) {
+    return safeAsync(async () => {
+      const response = await apiClient.post<ApiResponse<IssuedDocumentDetailDto>>(
+        `/api/v2/applications/${id}/issuance/transition`,
         body,
         { timeout: HEAVY_API_TIMEOUT_MS }
       );

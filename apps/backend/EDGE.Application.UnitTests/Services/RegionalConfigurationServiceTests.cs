@@ -271,4 +271,37 @@ public class RegionalConfigurationServiceTests
         var disabledSummary = await _service.GetClientServiceVisibilitySummaryAsync();
         disabledSummary.TenantAssessmentApplicationsMap[_testTenantId].Should().BeFalse();
     }
+
+    [Fact]
+    public async Task IssuanceApprovalWorkflowSettings_ShouldDefaultSafely_AndRoundTripPerTenant()
+    {
+        _context.Tenants.Add(new Tenant
+        {
+            Id = _testTenantId,
+            Code = "10",
+            Name = "Region X - Northern Mindanao",
+            IsActive = true
+        });
+        await _context.SaveChangesAsync();
+
+        var initial = await _service.GetConfigurationAsync(_testTenantId);
+        initial.RequireIssuanceApprovalChain.Should().BeFalse();
+        initial.ReturnToEvaluatorAfterRdApproval.Should().BeTrue();
+
+        await _service.UpdateConfigurationAsync(new RegionalConfigurationDto
+        {
+            TenantId = _testTenantId,
+            TenantCode = "10",
+            TenantName = "Region X - Northern Mindanao",
+            RcCodeSoa = "61",
+            RcCodeOp = "61",
+            FundCluster = "01",
+            RequireIssuanceApprovalChain = true,
+            ReturnToEvaluatorAfterRdApproval = false
+        });
+
+        var updated = await _service.GetConfigurationAsync(_testTenantId);
+        updated.RequireIssuanceApprovalChain.Should().BeTrue();
+        updated.ReturnToEvaluatorAfterRdApproval.Should().BeFalse();
+    }
 }

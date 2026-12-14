@@ -28,6 +28,7 @@ import {
   storageService,
   ApplicantRequirementItemDto,
   IssueApplicationRequest,
+  IssuanceTransitionAction,
   formatOrDisplay,
   resolveEffectiveTenantId,
   resolveIssuanceProfile,
@@ -44,11 +45,31 @@ import {
   PreviewFormSchemaForExtraction,
 } from '../../utils/documentPrintGenerator';
 import { resolvePreviewElements } from '../../../../shared/formPreview/core/formPreviewHelpers';
+import {
+  getIssuanceStageBadge,
+  resolveIssuanceAction,
+  resolveIssuanceApprovalStage,
+} from '../../utils/issuanceApprovalHelpers';
+
+const ISSUANCE_STEP_LABELS: readonly string[] = [
+  '1. Draft',
+  '2. Chief',
+  '3. RD',
+  '4. Release',
+];
+
+const RD_RETURN_TARGETS: readonly ('Evaluator' | 'Chief')[] = ['Evaluator', 'Chief'];
 
 interface IssueDocumentModalProps {
   visible: boolean;
   app: ApplicationData;
   currentOfficerName: string;
+  requireIssuanceApprovalChain?: boolean;
+  returnToEvaluatorAfterRdApproval?: boolean;
+  currentRole?: string;
+  currentUserRoles?: readonly string[];
+  isAdmin?: boolean;
+  canApproveApplication?: boolean;
   onClose: () => void;
   onSuccess: (keepOpenForPrint?: boolean) => Promise<void> | void;
 }
@@ -57,6 +78,12 @@ export function IssueDocumentModal({
   visible,
   app,
   currentOfficerName,
+  requireIssuanceApprovalChain = false,
+  returnToEvaluatorAfterRdApproval = true,
+  currentRole = '',
+  currentUserRoles,
+  isAdmin = false,
+  canApproveApplication = false,
   onClose,
   onSuccess,
 }: IssueDocumentModalProps) {
@@ -68,6 +95,37 @@ export function IssueDocumentModal({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showPrintModal, setShowPrintModal] = useState(false);
   const [selectedApplicantIndex, setSelectedApplicantIndex] = useState<number>(0);
+  const [reviewRemarks, setReviewRemarks] = useState('');
+  const [showReturnBox, setShowReturnBox] = useState(false);
+  const [returnTarget, setReturnTarget] = useState<'Evaluator' | 'Chief'>('Evaluator');
+
+  const currentIssuanceStage = useMemo(() => resolveIssuanceApprovalStage(app), [app]);
+  const issuanceStageBadge = useMemo(
+    () => getIssuanceStageBadge(currentIssuanceStage),
+    [currentIssuanceStage]
+  );
+  const issuanceAction = useMemo(
+    () =>
+      resolveIssuanceAction({
+        requireChain: requireIssuanceApprovalChain,
+        stage: currentIssuanceStage,
+        role: currentRole,
+        userRoles: currentUserRoles,
+        isAdmin,
+        canIssueOrEvaluate: true,
+        canApproveApplication,
+      }),
+    [
+      requireIssuanceApprovalChain,
+      currentIssuanceStage,
+      currentRole,
+      currentUserRoles,
+      isAdmin,
+      canApproveApplication,
+    ]
+  );
+  const isFormEditable =
+    issuanceAction.mode === 'direct' || issuanceAction.mode === 'prepare';
 
   const applicantsList = app.applicantsList ?? [];
   const isBulkApp =
@@ -75,6 +133,16 @@ export function IssueDocumentModal({
     app.mode === 'Bulk' ||
     applicantsList.length > 1;
   const activeApplicant = isBulkApp ? applicantsList[selectedApplicantIndex] : applicantsList[0];
+
+  const existingDraftDoc = useMemo(() => {
+    const docs = app.issuedDocumentDetails ?? [];
+    if (docs.length === 0) return undefined;
+    if (activeApplicant?.id) {
+      const matched = docs.find((d) => d.applicantId === activeApplicant.id);
+      if (matched !== undefined) return matched;
+    }
+    return docs[selectedApplicantIndex] ?? docs[0];
+  }, [app.issuedDocumentDetails, activeApplicant?.id, selectedApplicantIndex]);
 
   const matchedSoa = useMemo(() => {
     if (!app.soasList || app.soasList.length === 0) return undefined;
@@ -275,6 +343,24 @@ export function IssueDocumentModal({
   // Re-hydrate extracted technical fields cleanly whenever activeApplicant or Form Builder data updates
   useEffect(() => {
     if (!visible) return;
+    if (existingDraftDoc !== undefined) {
+      setCallSign(
+        issuanceProfile.showCallSign
+          ? (existingDraftDoc.callSign ?? extractedTech.callSign)
+          : ''
+      );
+      setStationClass(
+        issuanceProfile.showStationClass
+          ? (existingDraftDoc.stationClass ?? extractedTech.stationClass ?? resolvedExamElements ?? '')
+          : ''
+      );
+      setFrequencyBand(
+        issuanceProfile.showFrequencyBand
+          ? (existingDraftDoc.frequencyBand ?? extractedTech.frequencyBand)
+          : ''
+      );
+      return;
+    }
     setCallSign(issuanceProfile.showCallSign ? extractedTech.callSign : '');
     setStationClass(
       issuanceProfile.showStationClass
@@ -285,6 +371,7 @@ export function IssueDocumentModal({
   }, [
     visible,
     activeApplicant?.id,
+    existingDraftDoc,
     issuanceProfile.showCallSign,
     issuanceProfile.showStationClass,
     issuanceProfile.showFrequencyBand,
@@ -294,22 +381,73 @@ export function IssueDocumentModal({
     resolvedExamElements,
   ]);
 
-  // Load recommended sequential control numbers
+  // Load recommended sequential control numbers or prefill saved issuance draft
   useEffect(() => {
     if (!visible || !app.id) return;
 
     let isMounted = true;
+    setShowReturnBox(false);
+    setReviewRemarks('');
+    setReturnTarget('Evaluator');
+
+    const rawDefaultOr = (app.payment?.orNumbers && app.payment.orNumbers.length > 0)
+      ? app.payment.orNumbers.join(', ')
+      : (app.payment?.orNumber ?? '');
+    const cleanOr = (val: string) => formatOrDisplay(val);
+
+    if (existingDraftDoc !== undefined && existingDraftDoc.formNumber.trim().length > 0) {
+      setFormNumber(existingDraftDoc.formNumber);
+      setLicenseNumber(
+        issuanceProfile.showSecondaryNumber ? (existingDraftDoc.licenseNumber ?? '') : ''
+      );
+      setOfficialReceiptNumber(cleanOr(existingDraftDoc.officialReceiptNumber ?? rawDefaultOr));
+      setOriginalEvaluatorName(
+        existingDraftDoc.originalEvaluatorName ??
+          existingDraftDoc.preparedByStaffName ??
+          app.evaluatingOfficer ??
+          ''
+      );
+      if (typeof existingDraftDoc.issueDate === 'string' && existingDraftDoc.issueDate.trim().length > 0) {
+        const parsedIssue = new Date(existingDraftDoc.issueDate);
+        if (!Number.isNaN(parsedIssue.getTime())) {
+          setIssueDate(parsedIssue.toISOString().split('T')[0] ?? '');
+        }
+      }
+      if (!issuanceProfile.showExpiryDate) {
+        setExpiryDate('');
+      } else if (
+        typeof existingDraftDoc.expiryDate === 'string' &&
+        existingDraftDoc.expiryDate.trim().length > 0
+      ) {
+        const parsedExpiry = new Date(existingDraftDoc.expiryDate);
+        if (!Number.isNaN(parsedExpiry.getTime())) {
+          setExpiryDate(parsedExpiry.toISOString().split('T')[0] ?? '');
+        }
+      } else {
+        setExpiryDate('');
+      }
+      setRemarks(existingDraftDoc.remarks ?? '');
+      const orig = (
+        existingDraftDoc.originalEvaluatorName ??
+        app.evaluatingOfficer ??
+        ''
+      )
+        .trim()
+        .toLowerCase();
+      const curr = currentOfficerName.trim().toLowerCase();
+      setIsAlternateIssuer(orig.length > 0 && curr.length > 0 && orig !== curr);
+      setIsLoadingDefaults(false);
+      return () => {
+        isMounted = false;
+      };
+    }
+
     setIsLoadingDefaults(true);
 
     const loadRecommendations = async () => {
       const [res, err] = await applicationService.getNextDocumentNumbers(app.id);
       if (!isMounted) return;
       setIsLoadingDefaults(false);
-
-      const rawDefaultOr = (app.payment?.orNumbers && app.payment.orNumbers.length > 0)
-        ? app.payment.orNumbers.join(', ')
-        : (app.payment?.orNumber ?? '');
-      const cleanOr = (val: string) => formatOrDisplay(val);
 
       if (err === null && res?.data) {
         const d = res.data;
@@ -388,6 +526,7 @@ export function IssueDocumentModal({
     app.office,
     app.payment?.orNumber,
     app.evaluatingOfficer,
+    existingDraftDoc,
     currentOfficerName,
     issuanceProfile.showSecondaryNumber,
     issuanceProfile.showExpiryDate,
@@ -825,36 +964,100 @@ export function IssueDocumentModal({
     !isSubmitting &&
     !isLoadingDefaults;
 
+  const buildPayload = (): IssueApplicationRequest => ({
+    formNumber: formNumber.trim(),
+    documentType: defaultCanonicalDocType,
+    licenseNumber:
+      issuanceProfile.showSecondaryNumber && licenseNumber.trim().length > 0
+        ? licenseNumber.trim()
+        : undefined,
+    callSign:
+      issuanceProfile.showCallSign && callSign.trim().length > 0
+        ? callSign.trim().toUpperCase()
+        : undefined,
+    stationClass:
+      issuanceProfile.showStationClass && stationClass.trim().length > 0
+        ? stationClass.trim()
+        : undefined,
+    frequencyBand:
+      issuanceProfile.showFrequencyBand && frequencyBand.trim().length > 0
+        ? frequencyBand.trim()
+        : undefined,
+    issueDate: new Date(issueDate || Date.now()).toISOString(),
+    expiryDate:
+      issuanceProfile.showExpiryDate && expiryDate.trim().length > 0
+        ? new Date(expiryDate).toISOString()
+        : undefined,
+    remarks: remarks.trim().length > 0 ? remarks.trim() : undefined,
+  });
+
+  const handleSaveDraft = async (endorseToChief: boolean) => {
+    if (!canSubmit) return;
+
+    setIsSubmitting(true);
+    const basePayload = buildPayload();
+    const [, err] = await applicationService.saveIssuanceDraft(app.id, {
+      ...basePayload,
+      endorseToChief,
+      endorsementRemarks:
+        endorseToChief && remarks.trim().length > 0 ? remarks.trim() : undefined,
+    });
+    setIsSubmitting(false);
+
+    if (err !== null) {
+      const errMsg =
+        typeof err === 'string' && err.trim().length > 0
+          ? err.trim()
+          : 'Failed to save issuance draft.';
+      toast.error(errMsg);
+      return;
+    }
+
+    toast.success(
+      endorseToChief
+        ? 'Issuance draft saved and endorsed to Chief of EOD.'
+        : 'Issuance draft saved.'
+    );
+    await onSuccess(false);
+  };
+
+  const handleTransitionApproval = async (
+    action: IssuanceTransitionAction,
+    target?: 'Evaluator' | 'Chief'
+  ) => {
+    if (isSubmitting) return;
+    const trimmedReview = reviewRemarks.trim();
+    if (action === 'ReturnForRevision' && trimmedReview.length === 0) {
+      toast.error('Please enter return remarks.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    const [res, err] = await applicationService.transitionIssuanceApproval(app.id, {
+      action,
+      returnTarget: action === 'ReturnForRevision' ? target : undefined,
+      remarks: trimmedReview.length > 0 ? trimmedReview : undefined,
+    });
+    setIsSubmitting(false);
+
+    if (err !== null) {
+      const errMsg =
+        typeof err === 'string' && err.trim().length > 0
+          ? err.trim()
+          : 'Failed to update issuance approval status.';
+      toast.error(errMsg);
+      return;
+    }
+
+    toast.success(res?.message || 'Issuance approval updated.');
+    await onSuccess(false);
+  };
+
   const handleConfirm = async (openPrint = false) => {
     if (!canSubmit) return;
 
     setIsSubmitting(true);
-    const payload: IssueApplicationRequest = {
-      formNumber: formNumber.trim(),
-      documentType: defaultCanonicalDocType,
-      licenseNumber:
-        issuanceProfile.showSecondaryNumber && licenseNumber.trim().length > 0
-          ? licenseNumber.trim()
-          : undefined,
-      callSign:
-        issuanceProfile.showCallSign && callSign.trim().length > 0
-          ? callSign.trim().toUpperCase()
-          : undefined,
-      stationClass:
-        issuanceProfile.showStationClass && stationClass.trim().length > 0
-          ? stationClass.trim()
-          : undefined,
-      frequencyBand:
-        issuanceProfile.showFrequencyBand && frequencyBand.trim().length > 0
-          ? frequencyBand.trim()
-          : undefined,
-      issueDate: new Date(issueDate || Date.now()).toISOString(),
-      expiryDate:
-        issuanceProfile.showExpiryDate && expiryDate.trim().length > 0
-          ? new Date(expiryDate).toISOString()
-          : undefined,
-      remarks: remarks.trim().length > 0 ? remarks.trim() : undefined,
-    };
+    const payload = buildPayload();
 
     const [, err] = await applicationService.issueApplication(app.id, payload);
     setIsSubmitting(false);
@@ -992,6 +1195,110 @@ export function IssueDocumentModal({
             applicantEmail={activeApplicant?.email ?? app.applicantsList?.[0]?.email ?? app.companyDetails?.email}
             defaultClientType={isBulkApp ? 'Business' : 'Citizen'}
           />
+
+          {/* Post-Payment Issuance Approval Chain Progress Strip */}
+          {requireIssuanceApprovalChain && (
+            <View
+              style={{
+                padding: SPACING[10],
+                borderRadius: RADIUS.input,
+                borderWidth: 1,
+                borderColor: isDark ? colors.neutral[700] : '#DBEAFE',
+                backgroundColor: isDark ? colors.neutral[900] : '#F8FAFC',
+                marginBottom: SPACING[10],
+                gap: 8,
+              }}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  {ISSUANCE_STEP_LABELS.map((stepLabel, idx) => {
+                    const isDone = issuanceStageBadge.stepIndex > idx;
+                    const isActive = issuanceStageBadge.stepIndex === idx;
+                    return (
+                      <View
+                        key={stepLabel}
+                        style={{
+                          paddingHorizontal: 8,
+                          paddingVertical: 3,
+                          borderRadius: 999,
+                          backgroundColor: isDone
+                            ? '#059669'
+                            : isActive
+                              ? issuanceStageBadge.bg
+                              : (isDark ? colors.neutral[800] : '#E2E8F0'),
+                        }}
+                      >
+                        <Text
+                          style={{
+                            fontSize: 11,
+                            fontWeight: '700',
+                            color: isDone || isActive
+                              ? '#FFFFFF'
+                              : (isDark ? colors.neutral[400] : '#64748B'),
+                          }}
+                        >
+                          {stepLabel}
+                        </Text>
+                      </View>
+                    );
+                  })}
+                </View>
+                <Text
+                  style={{
+                    fontSize: 11.5,
+                    fontWeight: '700',
+                    color: isDark ? colors.neutral[200] : '#1E293B',
+                  }}
+                >
+                  {issuanceStageBadge.label}
+                </Text>
+              </View>
+
+              {(app.issuanceChiefApprovedByName || app.issuanceRdApprovedByName) && (
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
+                  {app.issuanceChiefApprovedByName && (
+                    <Text style={{ fontSize: 11.5, color: isDark ? '#34D399' : '#047857', fontWeight: '600' }}>
+                      Chief: {app.issuanceChiefApprovedByName}
+                    </Text>
+                  )}
+                  {app.issuanceRdApprovedByName && (
+                    <Text style={{ fontSize: 11.5, color: isDark ? '#34D399' : '#047857', fontWeight: '600' }}>
+                      RD: {app.issuanceRdApprovedByName}
+                    </Text>
+                  )}
+                </View>
+              )}
+
+              {typeof (app.issuanceReturnRemarks ?? existingDraftDoc?.issuanceReturnRemarks) === 'string' &&
+                (app.issuanceReturnRemarks ?? existingDraftDoc?.issuanceReturnRemarks ?? '').trim().length > 0 && (
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 6,
+                      paddingHorizontal: 8,
+                      paddingVertical: 6,
+                      borderRadius: RADIUS.sm,
+                      backgroundColor: isDark ? 'rgba(220, 38, 38, 0.16)' : '#FEF2F2',
+                      borderWidth: 1,
+                      borderColor: isDark ? '#B91C1C' : '#FECACA',
+                    }}
+                  >
+                    <Lucide name="alert-circle" size={14} color={isDark ? '#FCA5A5' : '#DC2626'} />
+                    <Text
+                      style={{
+                        flex: 1,
+                        fontSize: 12,
+                        color: isDark ? '#FECACA' : '#991B1B',
+                        fontWeight: '600',
+                      }}
+                    >
+                      Returned: {app.issuanceReturnRemarks ?? existingDraftDoc?.issuanceReturnRemarks}
+                    </Text>
+                  </View>
+                )}
+            </View>
+          )}
 
           {/* Alternate Evaluator Disclaimer Banner */}
           {isAlternateIssuer && (
@@ -1227,7 +1534,10 @@ export function IssueDocumentModal({
               {(isDesktop || mobileTab === 'form') && (
                 <View style={[styles.formColumn, isDesktop && { flex: 1, maxWidth: 480 }]}>
                   <ScrollView style={styles.scrollArea} showsVerticalScrollIndicator={false}>
-                    <View style={styles.fields}>
+                    <View
+                      style={[styles.fields, !isFormEditable && { opacity: 0.85 }]}
+                      pointerEvents={isFormEditable ? 'auto' : 'none'}
+                    >
                       {/* Application Type & Variant Banner */}
                       <View
                         style={[
@@ -1746,81 +2056,427 @@ export function IssueDocumentModal({
                         />
                       </View>
                     </View>
+
+                    {/* Chief / RD Review & Return Remarks Input */}
+                    {(issuanceAction.mode === 'chief_review' || issuanceAction.mode === 'rd_review') && (
+                      <View
+                        style={{
+                          marginTop: SPACING[12],
+                          padding: SPACING[12],
+                          borderRadius: RADIUS.input,
+                          borderWidth: 1,
+                          borderColor: showReturnBox
+                            ? '#EF4444'
+                            : (isDark ? colors.neutral[700] : '#CBD5E1'),
+                          backgroundColor: isDark ? colors.neutral[900] : '#F8FAFC',
+                          gap: 8,
+                        }}
+                      >
+                        <Text
+                          style={[
+                            styles.label,
+                            { color: isDark ? colors.neutral[200] : COLORS.neutral[700], marginBottom: 0 },
+                          ]}
+                        >
+                          {showReturnBox ? 'Return Remarks (Required)' : 'Approval / Endorsement Remarks'}
+                        </Text>
+                        {showReturnBox && issuanceAction.mode === 'rd_review' && (
+                          <View style={{ flexDirection: 'row', gap: 8 }}>
+                            {RD_RETURN_TARGETS.map((tgt) => (
+                              <Pressable
+                                key={tgt}
+                                onPress={() => setReturnTarget(tgt)}
+                                style={{
+                                  paddingHorizontal: 10,
+                                  paddingVertical: 5,
+                                  borderRadius: RADIUS.sm,
+                                  borderWidth: 1,
+                                  borderColor: returnTarget === tgt ? '#DC2626' : (isDark ? colors.neutral[600] : '#CBD5E1'),
+                                  backgroundColor: returnTarget === tgt
+                                    ? (isDark ? 'rgba(220, 38, 38, 0.2)' : '#FEF2F2')
+                                    : 'transparent',
+                                }}
+                              >
+                                <Text
+                                  style={{
+                                    fontSize: 12,
+                                    fontWeight: '600',
+                                    color: returnTarget === tgt ? '#DC2626' : (isDark ? colors.neutral[300] : '#475569'),
+                                  }}
+                                >
+                                  Return to {tgt}
+                                </Text>
+                              </Pressable>
+                            ))}
+                          </View>
+                        )}
+                        <TextInput
+                          style={[
+                            styles.input,
+                            styles.textArea,
+                            {
+                              backgroundColor: isDark ? colors.neutral[800] : COLORS.neutral.white,
+                              borderColor: isDark ? colors.neutral[600] : COLORS.neutral[300],
+                              color: isDark ? colors.neutral[100] : COLORS.neutral[900],
+                            },
+                          ]}
+                          value={reviewRemarks}
+                          onChangeText={setReviewRemarks}
+                          placeholder={
+                            showReturnBox
+                              ? 'Specify what needs correction before re-endorsement...'
+                              : 'Optional remarks for this endorsement or approval...'
+                          }
+                          placeholderTextColor={isDark ? colors.neutral[500] : COLORS.neutral[400]}
+                          multiline
+                          numberOfLines={2}
+                        />
+                      </View>
+                    )}
                   </ScrollView>
 
                   {/* Actions Bar */}
-                  <View style={styles.actions}>
-                    <Pressable
-                      style={[
-                        styles.cancelBtn,
-                        { borderColor: isDark ? colors.neutral[600] : COLORS.neutral[300] },
-                      ]}
-                      onPress={onClose}
-                      disabled={isSubmitting}
-                    >
-                      <Text
+                  <View style={[styles.actions, { flexWrap: 'wrap' }]}>
+                    {issuanceAction.mode === 'direct' && (
+                      <>
+                        <Pressable
+                          style={[
+                            styles.cancelBtn,
+                            { borderColor: isDark ? colors.neutral[600] : COLORS.neutral[300] },
+                          ]}
+                          onPress={onClose}
+                          disabled={isSubmitting}
+                        >
+                          <Text
+                            style={[
+                              styles.cancelText,
+                              { color: isDark ? colors.neutral[300] : COLORS.neutral[700] },
+                            ]}
+                          >
+                            Cancel
+                          </Text>
+                        </Pressable>
+
+                        <Pressable
+                          style={[
+                            styles.confirmBtn,
+                            !canSubmit && styles.confirmBtnDisabled,
+                            {
+                              backgroundColor: canSubmit
+                                ? (isDark ? '#166534' : '#15803D')
+                                : (isDark ? colors.neutral[700] : COLORS.neutral[300]),
+                            },
+                          ]}
+                          onPress={() => void handleConfirm(false)}
+                          disabled={!canSubmit}
+                        >
+                          {isSubmitting ? (
+                            <ActivityIndicator size="small" color={COLORS.neutral.white} />
+                          ) : (
+                            <>
+                              <Lucide name="check-circle" size={16} color={COLORS.neutral.white} />
+                              <Text style={styles.confirmText}>Sign &amp; Issue</Text>
+                            </>
+                          )}
+                        </Pressable>
+
+                        <Pressable
+                          style={[
+                            styles.confirmBtn,
+                            !canSubmit && styles.confirmBtnDisabled,
+                            {
+                              backgroundColor: canSubmit
+                                ? (isDark ? '#1E40AF' : '#1D4ED8')
+                                : (isDark ? colors.neutral[700] : COLORS.neutral[300]),
+                            },
+                          ]}
+                          onPress={() => void handleConfirm(true)}
+                          disabled={!canSubmit}
+                        >
+                          {isSubmitting ? (
+                            <ActivityIndicator size="small" color={COLORS.neutral.white} />
+                          ) : (
+                            <>
+                              <Lucide name="printer" size={16} color={COLORS.neutral.white} />
+                              <Text style={styles.confirmText}>Issue &amp; Print</Text>
+                            </>
+                          )}
+                        </Pressable>
+                      </>
+                    )}
+
+                    {issuanceAction.mode === 'prepare' && (
+                      <>
+                        <Pressable
+                          style={[
+                            styles.cancelBtn,
+                            { borderColor: isDark ? colors.neutral[600] : COLORS.neutral[300] },
+                          ]}
+                          onPress={onClose}
+                          disabled={isSubmitting}
+                        >
+                          <Text
+                            style={[
+                              styles.cancelText,
+                              { color: isDark ? colors.neutral[300] : COLORS.neutral[700] },
+                            ]}
+                          >
+                            Cancel
+                          </Text>
+                        </Pressable>
+
+                        <Pressable
+                          style={[
+                            styles.confirmBtn,
+                            !canSubmit && styles.confirmBtnDisabled,
+                            {
+                              backgroundColor: canSubmit
+                                ? (isDark ? '#0369A1' : '#0284C7')
+                                : (isDark ? colors.neutral[700] : COLORS.neutral[300]),
+                            },
+                          ]}
+                          onPress={() => void handleSaveDraft(false)}
+                          disabled={!canSubmit}
+                        >
+                          {isSubmitting ? (
+                            <ActivityIndicator size="small" color={COLORS.neutral.white} />
+                          ) : (
+                            <>
+                              <Lucide name="save" size={15} color={COLORS.neutral.white} />
+                              <Text style={styles.confirmText}>Save Draft</Text>
+                            </>
+                          )}
+                        </Pressable>
+
+                        <Pressable
+                          style={[
+                            styles.confirmBtn,
+                            !canSubmit && styles.confirmBtnDisabled,
+                            {
+                              backgroundColor: canSubmit
+                                ? (isDark ? '#6D28D9' : '#7C3AED')
+                                : (isDark ? colors.neutral[700] : COLORS.neutral[300]),
+                            },
+                          ]}
+                          onPress={() => void handleSaveDraft(true)}
+                          disabled={!canSubmit}
+                        >
+                          {isSubmitting ? (
+                            <ActivityIndicator size="small" color={COLORS.neutral.white} />
+                          ) : (
+                            <>
+                              <Lucide name="send" size={15} color={COLORS.neutral.white} />
+                              <Text style={styles.confirmText}>Endorse to Chief</Text>
+                            </>
+                          )}
+                        </Pressable>
+                      </>
+                    )}
+
+                    {issuanceAction.mode === 'chief_review' && (
+                      <>
+                        <Pressable
+                          style={[
+                            styles.cancelBtn,
+                            {
+                              borderColor: showReturnBox ? '#DC2626' : (isDark ? '#EF4444' : '#FCA5A5'),
+                              backgroundColor: showReturnBox ? '#DC2626' : 'transparent',
+                            },
+                          ]}
+                          onPress={() => {
+                            if (!showReturnBox) {
+                              setShowReturnBox(true);
+                            } else {
+                              void handleTransitionApproval('ReturnForRevision', 'Evaluator');
+                            }
+                          }}
+                          disabled={isSubmitting}
+                        >
+                          <Text
+                            style={[
+                              styles.cancelText,
+                              { color: showReturnBox ? COLORS.neutral.white : '#DC2626' },
+                            ]}
+                          >
+                            {showReturnBox ? 'Confirm Return' : 'Return'}
+                          </Text>
+                        </Pressable>
+
+                        <Pressable
+                          style={[
+                            styles.confirmBtn,
+                            { backgroundColor: isDark ? '#B45309' : '#D97706' },
+                          ]}
+                          onPress={() => void handleTransitionApproval('EndorseToRd')}
+                          disabled={isSubmitting}
+                        >
+                          {isSubmitting ? (
+                            <ActivityIndicator size="small" color={COLORS.neutral.white} />
+                          ) : (
+                            <>
+                              <Lucide name="send" size={15} color={COLORS.neutral.white} />
+                              <Text style={styles.confirmText}>Endorse to RD</Text>
+                            </>
+                          )}
+                        </Pressable>
+                      </>
+                    )}
+
+                    {issuanceAction.mode === 'rd_review' && (
+                      <>
+                        <Pressable
+                          style={[
+                            styles.cancelBtn,
+                            {
+                              borderColor: showReturnBox ? '#DC2626' : (isDark ? '#EF4444' : '#FCA5A5'),
+                              backgroundColor: showReturnBox ? '#DC2626' : 'transparent',
+                            },
+                          ]}
+                          onPress={() => {
+                            if (!showReturnBox) {
+                              setShowReturnBox(true);
+                            } else {
+                              void handleTransitionApproval('ReturnForRevision', returnTarget);
+                            }
+                          }}
+                          disabled={isSubmitting}
+                        >
+                          <Text
+                            style={[
+                              styles.cancelText,
+                              { color: showReturnBox ? COLORS.neutral.white : '#DC2626' },
+                            ]}
+                          >
+                            {showReturnBox ? 'Confirm Return' : 'Return'}
+                          </Text>
+                        </Pressable>
+
+                        <Pressable
+                          style={[
+                            styles.confirmBtn,
+                            { backgroundColor: isDark ? '#166534' : '#15803D' },
+                          ]}
+                          onPress={() => void handleTransitionApproval('ApproveForRelease')}
+                          disabled={isSubmitting}
+                        >
+                          {isSubmitting ? (
+                            <ActivityIndicator size="small" color={COLORS.neutral.white} />
+                          ) : (
+                            <>
+                              <Lucide name="check-circle" size={15} color={COLORS.neutral.white} />
+                              <Text style={styles.confirmText}>Approve for Issuance</Text>
+                            </>
+                          )}
+                        </Pressable>
+
+                        {!returnToEvaluatorAfterRdApproval && (
+                          <Pressable
+                            style={[
+                              styles.confirmBtn,
+                              { backgroundColor: isDark ? '#1E40AF' : '#1D4ED8' },
+                            ]}
+                            onPress={() => void handleConfirm(true)}
+                            disabled={isSubmitting || !canSubmit}
+                          >
+                            {isSubmitting ? (
+                              <ActivityIndicator size="small" color={COLORS.neutral.white} />
+                            ) : (
+                              <>
+                                <Lucide name="printer" size={15} color={COLORS.neutral.white} />
+                                <Text style={styles.confirmText}>Approve &amp; Release</Text>
+                              </>
+                            )}
+                          </Pressable>
+                        )}
+                      </>
+                    )}
+
+                    {issuanceAction.mode === 'final_release' && (
+                      <>
+                        <Pressable
+                          style={[
+                            styles.cancelBtn,
+                            { borderColor: isDark ? colors.neutral[600] : COLORS.neutral[300] },
+                          ]}
+                          onPress={() => setShowPrintModal(true)}
+                          disabled={isSubmitting}
+                        >
+                          <Text
+                            style={[
+                              styles.cancelText,
+                              { color: isDark ? colors.neutral[200] : COLORS.neutral[800] },
+                            ]}
+                          >
+                            Print Form
+                          </Text>
+                        </Pressable>
+
+                        <Pressable
+                          style={[
+                            styles.confirmBtn,
+                            !canSubmit && styles.confirmBtnDisabled,
+                            {
+                              backgroundColor: canSubmit
+                                ? (isDark ? '#166534' : '#15803D')
+                                : (isDark ? colors.neutral[700] : COLORS.neutral[300]),
+                            },
+                          ]}
+                          onPress={() => void handleConfirm(false)}
+                          disabled={!canSubmit}
+                        >
+                          {isSubmitting ? (
+                            <ActivityIndicator size="small" color={COLORS.neutral.white} />
+                          ) : (
+                            <>
+                              <Lucide name="check-circle" size={15} color={COLORS.neutral.white} />
+                              <Text style={styles.confirmText}>Release to Client</Text>
+                            </>
+                          )}
+                        </Pressable>
+
+                        <Pressable
+                          style={[
+                            styles.confirmBtn,
+                            !canSubmit && styles.confirmBtnDisabled,
+                            {
+                              backgroundColor: canSubmit
+                                ? (isDark ? '#1E40AF' : '#1D4ED8')
+                                : (isDark ? colors.neutral[700] : COLORS.neutral[300]),
+                            },
+                          ]}
+                          onPress={() => void handleConfirm(true)}
+                          disabled={!canSubmit}
+                        >
+                          {isSubmitting ? (
+                            <ActivityIndicator size="small" color={COLORS.neutral.white} />
+                          ) : (
+                            <>
+                              <Lucide name="printer" size={15} color={COLORS.neutral.white} />
+                              <Text style={styles.confirmText}>Release &amp; Print</Text>
+                            </>
+                          )}
+                        </Pressable>
+                      </>
+                    )}
+
+                    {issuanceAction.mode === 'view_only' && (
+                      <Pressable
                         style={[
-                          styles.cancelText,
-                          { color: isDark ? colors.neutral[300] : COLORS.neutral[700] },
+                          styles.cancelBtn,
+                          { borderColor: isDark ? colors.neutral[600] : COLORS.neutral[300] },
                         ]}
+                        onPress={onClose}
                       >
-                        Cancel
-                      </Text>
-                    </Pressable>
-
-                    <Pressable
-                      style={[
-                        styles.confirmBtn,
-                        !canSubmit && styles.confirmBtnDisabled,
-                        {
-                          backgroundColor: canSubmit
-                            ? isDark
-                              ? '#166534'
-                              : '#15803D'
-                            : isDark
-                              ? colors.neutral[700]
-                              : COLORS.neutral[300],
-                        },
-                      ]}
-                      onPress={() => void handleConfirm(false)}
-                      disabled={!canSubmit}
-                    >
-                      {isSubmitting ? (
-                        <ActivityIndicator size="small" color={COLORS.neutral.white} />
-                      ) : (
-                        <>
-                          <Lucide name="check-circle" size={16} color={COLORS.neutral.white} />
-                          <Text style={styles.confirmText}>Sign &amp; Issue</Text>
-                        </>
-                      )}
-                    </Pressable>
-
-                    <Pressable
-                      style={[
-                        styles.confirmBtn,
-                        !canSubmit && styles.confirmBtnDisabled,
-                        {
-                          backgroundColor: canSubmit
-                            ? isDark
-                              ? '#1E40AF'
-                              : '#1D4ED8'
-                            : isDark
-                              ? colors.neutral[700]
-                              : COLORS.neutral[300],
-                        },
-                      ]}
-                      onPress={() => void handleConfirm(true)}
-                      disabled={!canSubmit}
-                    >
-                      {isSubmitting ? (
-                        <ActivityIndicator size="small" color={COLORS.neutral.white} />
-                      ) : (
-                        <>
-                          <Lucide name="printer" size={16} color={COLORS.neutral.white} />
-                          <Text style={styles.confirmText}>Issue &amp; Print</Text>
-                        </>
-                      )}
-                    </Pressable>
+                        <Text
+                          style={[
+                            styles.cancelText,
+                            { color: isDark ? colors.neutral[300] : COLORS.neutral[700] },
+                          ]}
+                        >
+                          Close
+                        </Text>
+                      </Pressable>
+                    )}
                   </View>
                 </View>
               )}

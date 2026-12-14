@@ -53,6 +53,8 @@ export interface RegionalConfigDto {
   allowCombinationApplications?: boolean;
   allowAssessmentApplications?: boolean;
   chargeDuplicateFeeOnCombinedRenewal?: boolean;
+  requireIssuanceApprovalChain?: boolean;
+  returnToEvaluatorAfterRdApproval?: boolean;
   endorsementOnlyEvaluationRoles?: string[];
   reportSignatories?: ReportSignatoriesDto;
 }

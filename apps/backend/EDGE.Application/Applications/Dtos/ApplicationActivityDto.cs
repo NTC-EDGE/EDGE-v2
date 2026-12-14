@@ -41,6 +41,9 @@ public class ApplicationActivityDto
     public bool IsPinned { get; set; }
     public bool IsArchived { get; set; }
     public string? OfficialReceiptNumber { get; set; }
+    public string? IssuanceApprovalStage { get; set; }
+    public string? IssuanceEndorsedToName { get; set; }
+    public string? IssuanceEndorsedToRole { get; set; }
 }
 
 public class PagedApplicationActivitiesDto

@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
+using EDGE.Domain.Authorization;
 using EDGE.Domain.Constants;
 using EDGE.Domain.Enums;
 using EDGE.Application.Applicants.Dtos;
@@ -19,13 +20,19 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
 {
     private readonly IApplicationFullRepository _repository;
     private readonly ITenantDataVisibilityService? _tenantDataVisibilityService;
+    private readonly ITenantContextService? _tenantContextService;
+    private readonly IUserAuthorizationService? _userAuthService;
 
     public GetApplicationByIdQueryHandler(
         IApplicationFullRepository repository,
-        ITenantDataVisibilityService? tenantDataVisibilityService = null)
+        ITenantDataVisibilityService? tenantDataVisibilityService = null,
+        ITenantContextService? tenantContextService = null,
+        IUserAuthorizationService? userAuthService = null)
     {
         _repository = repository;
         _tenantDataVisibilityService = tenantDataVisibilityService;
+        _tenantContextService = tenantContextService;
+        _userAuthService = userAuthService;
     }
 
     private static string? FormatServiceVariantType(ServiceVariantType? type)
@@ -218,11 +225,41 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
                 h.Action.Contains("issued by", StringComparison.OrdinalIgnoreCase))));
 
         var latestIssuedDoc = (app.IssuedDocumentDetails ?? Enumerable.Empty<Domain.Entities.IssuedDocumentDetail>())
-            .OrderByDescending(d => d.IssueDate)
-            .FirstOrDefault(d => !string.IsNullOrWhiteSpace(d.IssuedByStaffName) || d.IssuedByUserId.HasValue);
+            .Where(d => !d.IsDeleted)
+            .OrderByDescending(d => d.LastModifiedAt ?? d.IssueDate)
+            .FirstOrDefault();
 
-        var resolvedIssuingOfficer = latestIssuedDoc?.IssuedByStaffName ?? issuingHistory?.StaffName;
-        var resolvedIssuingOfficerId = latestIssuedDoc?.IssuedByUserId ?? issuingHistory?.PerformedByUserId;
+        bool canViewDraftIssuedDocs = true;
+        if (effectiveStatus != Domain.Enums.ApplicationStatus.Completed &&
+            effectiveStatus != Domain.Enums.ApplicationStatus.Approved &&
+            latestIssuedDoc != null &&
+            latestIssuedDoc.ApprovalStage != Domain.Enums.IssuanceApprovalStage.Released)
+        {
+            if (_tenantContextService != null)
+            {
+                var isStaff = await _tenantContextService.IsCurrentUserSuperAdminAsync(cancellationToken)
+                    || (app.TenantId != Guid.Empty && await _tenantContextService.IsUserActiveMemberAsync(app.TenantId, cancellationToken));
+                if (!isStaff && _userAuthService != null)
+                {
+                    isStaff = await _userAuthService.HasAnyPermissionAsync(new[]
+                    {
+                        Domain.Authorization.Permissions.IssueApplication,
+                        Domain.Authorization.Permissions.EvaluateApplication,
+                        Domain.Authorization.Permissions.ApproveApplication,
+                        Domain.Authorization.Permissions.ViewAllApplications
+                    }, cancellationToken);
+                }
+                canViewDraftIssuedDocs = isStaff;
+            }
+        }
+
+        var visibleIssuedDocs = (app.IssuedDocumentDetails ?? Enumerable.Empty<Domain.Entities.IssuedDocumentDetail>())
+            .Where(d => !d.IsDeleted && (canViewDraftIssuedDocs || d.ApprovalStage == Domain.Enums.IssuanceApprovalStage.Released))
+            .ToList();
+        var primaryVisibleDoc = visibleIssuedDocs.OrderByDescending(d => d.LastModifiedAt ?? d.IssueDate).FirstOrDefault();
+
+        var resolvedIssuingOfficer = primaryVisibleDoc?.IssuedByStaffName ?? issuingHistory?.StaffName;
+        var resolvedIssuingOfficerId = primaryVisibleDoc?.IssuedByUserId ?? issuingHistory?.PerformedByUserId;
 
         var dto = new ApplicationDto
         {
@@ -641,7 +678,17 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
             HasActiveRenewal = (app.Renewals ?? Enumerable.Empty<Domain.Entities.Application>()).Any(r => r.Status != ApplicationStatus.Draft && r.Status != ApplicationStatus.Returned),
             ActiveRenewalApplicationId = (app.Renewals ?? Enumerable.Empty<Domain.Entities.Application>()).Where(r => r.Status != ApplicationStatus.Draft && r.Status != ApplicationStatus.Returned).Select(r => (Guid?)r.Id).FirstOrDefault(),
             ActiveRenewalReferenceNumber = (app.Renewals ?? Enumerable.Empty<Domain.Entities.Application>()).Where(r => r.Status != ApplicationStatus.Draft && r.Status != ApplicationStatus.Returned).Select(r => r.ReferenceNumber).FirstOrDefault(),
-            IssuedDocumentDetails = (app.IssuedDocumentDetails ?? Enumerable.Empty<Domain.Entities.IssuedDocumentDetail>()).Select(d => new IssuedDocumentDetailSummaryDto
+            IssuanceApprovalStage = primaryVisibleDoc?.ApprovalStage.ToString(),
+            IssuanceEndorsedToUserId = primaryVisibleDoc?.EndorsedToUserId,
+            IssuanceEndorsedToName = primaryVisibleDoc?.EndorsedToName,
+            IssuanceEndorsedToRole = primaryVisibleDoc?.EndorsedToRole,
+            IssuancePreparedByName = primaryVisibleDoc?.PreparedByStaffName,
+            IssuanceChiefApprovedByName = primaryVisibleDoc?.ChiefApprovedByName,
+            IssuanceChiefApprovedAt = primaryVisibleDoc?.ChiefApprovedAt,
+            IssuanceRdApprovedByName = primaryVisibleDoc?.RdApprovedByName,
+            IssuanceRdApprovedAt = primaryVisibleDoc?.RdApprovedAt,
+            IssuanceReturnRemarks = primaryVisibleDoc?.IssuanceReturnRemarks,
+            IssuedDocumentDetails = visibleIssuedDocs.Select(d => new IssuedDocumentDetailSummaryDto
             {
                 Id = d.Id,
                 ApplicationId = d.ApplicationId,
@@ -662,7 +709,21 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
                 OfficialReceiptNumber = d.OfficialReceiptNumber,
                 QrVerificationCode = d.QrVerificationCode,
                 DocumentFileUrl = d.DocumentFileUrl,
-                Remarks = d.Remarks
+                Remarks = d.Remarks,
+                ApprovalStage = d.ApprovalStage.ToString(),
+                PreparedByUserId = d.PreparedByUserId,
+                PreparedByStaffName = d.PreparedByStaffName,
+                PreparedAt = d.PreparedAt,
+                EndorsedToUserId = d.EndorsedToUserId,
+                EndorsedToName = d.EndorsedToName,
+                EndorsedToRole = d.EndorsedToRole,
+                ChiefApprovedByUserId = d.ChiefApprovedByUserId,
+                ChiefApprovedByName = d.ChiefApprovedByName,
+                ChiefApprovedAt = d.ChiefApprovedAt,
+                RdApprovedByUserId = d.RdApprovedByUserId,
+                RdApprovedByName = d.RdApprovedByName,
+                RdApprovedAt = d.RdApprovedAt,
+                IssuanceReturnRemarks = d.IssuanceReturnRemarks
             }).ToList(),
             CorrectionAuditTrails = app.CorrectionAuditTrails.Select(c => new CorrectionAuditTrailDto
             {

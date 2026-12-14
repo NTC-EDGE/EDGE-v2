@@ -142,6 +142,7 @@ export interface IssuedDocumentSummary {
   expiryDate?: string;
   officialReceiptNumber?: string;
   remarks?: string;
+  approvalStage?: string;
 }
 
 export interface FilingUserSummary {

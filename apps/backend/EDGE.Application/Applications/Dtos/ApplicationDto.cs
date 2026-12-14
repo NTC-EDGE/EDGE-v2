@@ -81,6 +81,16 @@ public class ApplicationDto
     public bool HasActiveRenewal { get; set; }
     public Guid? ActiveRenewalApplicationId { get; set; }
     public string? ActiveRenewalReferenceNumber { get; set; }
+    public string? IssuanceApprovalStage { get; set; }
+    public Guid? IssuanceEndorsedToUserId { get; set; }
+    public string? IssuanceEndorsedToName { get; set; }
+    public string? IssuanceEndorsedToRole { get; set; }
+    public string? IssuancePreparedByName { get; set; }
+    public string? IssuanceChiefApprovedByName { get; set; }
+    public DateTime? IssuanceChiefApprovedAt { get; set; }
+    public string? IssuanceRdApprovedByName { get; set; }
+    public DateTime? IssuanceRdApprovedAt { get; set; }
+    public string? IssuanceReturnRemarks { get; set; }
     public List<IssuedDocumentDetailSummaryDto> IssuedDocumentDetails { get; set; } = new();
 }
 

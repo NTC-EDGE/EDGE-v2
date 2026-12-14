@@ -109,6 +109,12 @@ public class RegionalConfigurationService : IRegionalConfigurationService
         var chargeDuplicateFeeOnCombinedRenewalConfig = await _systemConfigRepository.GetByKeyAsync($"TenantConfig:{resolvedTenantId}:ChargeDuplicateFeeOnCombinedRenewal", cancellationToken)
             ?? await _systemConfigRepository.GetByKeyAsync($"RegionalConfig:{cleanCode}:ChargeDuplicateFeeOnCombinedRenewal", cancellationToken);
 
+        var requireIssuanceApprovalChainConfig = await _systemConfigRepository.GetByKeyAsync($"TenantConfig:{resolvedTenantId}:RequireIssuanceApprovalChain", cancellationToken)
+            ?? await _systemConfigRepository.GetByKeyAsync($"RegionalConfig:{cleanCode}:RequireIssuanceApprovalChain", cancellationToken);
+
+        var returnToEvaluatorAfterRdApprovalConfig = await _systemConfigRepository.GetByKeyAsync($"TenantConfig:{resolvedTenantId}:ReturnToEvaluatorAfterRdApproval", cancellationToken)
+            ?? await _systemConfigRepository.GetByKeyAsync($"RegionalConfig:{cleanCode}:ReturnToEvaluatorAfterRdApproval", cancellationToken);
+
         var endorsementOnlyRolesConfig = await _systemConfigRepository.GetByKeyAsync($"TenantConfig:{resolvedTenantId}:EndorsementOnlyEvaluationRoles", cancellationToken)
             ?? await _systemConfigRepository.GetByKeyAsync($"RegionalConfig:{cleanCode}:EndorsementOnlyEvaluationRoles", cancellationToken);
 
@@ -135,6 +141,13 @@ public class RegionalConfigurationService : IRegionalConfigurationService
         var chargeDuplicateFeeOnCombinedRenewal = chargeDuplicateFeeOnCombinedRenewalConfig == null
             || !bool.TryParse(chargeDuplicateFeeOnCombinedRenewalConfig.Value, out var parsedChargeDuplicateFee)
             || parsedChargeDuplicateFee;
+        var requireIssuanceApprovalChain =
+            requireIssuanceApprovalChainConfig != null
+            && bool.TryParse(requireIssuanceApprovalChainConfig.Value, out var parsedRequireIssuanceApprovalChain)
+            && parsedRequireIssuanceApprovalChain;
+        var returnToEvaluatorAfterRdApproval = returnToEvaluatorAfterRdApprovalConfig == null
+            || !bool.TryParse(returnToEvaluatorAfterRdApprovalConfig.Value, out var parsedReturnToEvaluatorAfterRd)
+            || parsedReturnToEvaluatorAfterRd;
         var endorsementOnlyEvaluationRoles = ParseEndorsementOnlyEvaluationRoles(endorsementOnlyRolesConfig?.Value);
 
         async Task<string> ReadSignatoryAsync(string fieldKey, string defaultValue)
@@ -217,6 +230,8 @@ public class RegionalConfigurationService : IRegionalConfigurationService
             AllowCombinationApplications = allowCombinationApplications,
             AllowAssessmentApplications = allowAssessmentApplications,
             ChargeDuplicateFeeOnCombinedRenewal = chargeDuplicateFeeOnCombinedRenewal,
+            RequireIssuanceApprovalChain = requireIssuanceApprovalChain,
+            ReturnToEvaluatorAfterRdApproval = returnToEvaluatorAfterRdApproval,
             EndorsementOnlyEvaluationRoles = endorsementOnlyEvaluationRoles,
             ReportSignatories = signatories
         };
@@ -244,6 +259,8 @@ public class RegionalConfigurationService : IRegionalConfigurationService
         await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:AllowCombinationApplications", dto.AllowCombinationApplications.ToString().ToLowerInvariant(), $"Whether applicants in tenant {tenantId} may combine multiple transaction actions (e.g., Renewal + Modification + Duplicate) in a single application form; when false, each action must be filed separately", cancellationToken, "Boolean");
         await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:AllowAssessmentApplications", dto.AllowAssessmentApplications.ToString().ToLowerInvariant(), $"Whether applicants in tenant {tenantId} are offered Applications for Assessment (For Assessment Only) on the Client Portal; enabled by default", cancellationToken, "Boolean");
         await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:ChargeDuplicateFeeOnCombinedRenewal", dto.ChargeDuplicateFeeOnCombinedRenewal.ToString().ToLowerInvariant(), $"Whether statutory Duplicate Copy Fee (P120) is charged alongside Renewal fees on combined Renewal + Duplicate applications for tenant {tenantId}", cancellationToken, "Boolean");
+        await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:RequireIssuanceApprovalChain", dto.RequireIssuanceApprovalChain.ToString().ToLowerInvariant(), $"Whether post-payment issuance requires multi-step approval (Evaluator draft -> Chief of EOD -> Regional Director -> final release) for tenant {tenantId}", cancellationToken, "Boolean");
+        await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:ReturnToEvaluatorAfterRdApproval", dto.ReturnToEvaluatorAfterRdApproval.ToString().ToLowerInvariant(), $"Whether Regional Director issuance approval routes back to the preparing Evaluator for printing and final release in tenant {tenantId}", cancellationToken, "Boolean");
         var normalizedEndorsementOnlyRoles = NormalizeEndorsementOnlyEvaluationRoles(dto.EndorsementOnlyEvaluationRoles);
         await SetOrUpdateConfigAsync(
             $"TenantConfig:{tenantId}:EndorsementOnlyEvaluationRoles",

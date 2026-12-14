@@ -900,10 +900,22 @@ public class ApplicationDbContext : DbContext, IUnitOfWork
             entity.Property(e => e.DocumentType).HasMaxLength(100);
             entity.Property(e => e.IssuedByStaffName).IsRequired().HasMaxLength(200);
             entity.Property(e => e.OriginalEvaluatorName).HasMaxLength(200);
+            entity.Property(e => e.ApprovalStage)
+                  .HasConversion<string>()
+                  .IsRequired()
+                  .HasMaxLength(50)
+                  .HasDefaultValue(IssuanceApprovalStage.Released);
+            entity.Property(e => e.PreparedByStaffName).HasMaxLength(200);
+            entity.Property(e => e.EndorsedToName).HasMaxLength(200);
+            entity.Property(e => e.EndorsedToRole).HasMaxLength(100);
+            entity.Property(e => e.ChiefApprovedByName).HasMaxLength(200);
+            entity.Property(e => e.RdApprovedByName).HasMaxLength(200);
+            entity.Property(e => e.IssuanceReturnRemarks).HasMaxLength(1000);
             entity.Property(e => e.OfficialReceiptNumber).HasMaxLength(100);
             entity.Property(e => e.QrVerificationCode).HasMaxLength(200);
 
             entity.HasIndex(e => e.ApplicationId);
+            entity.HasIndex(e => e.ApprovalStage);
             entity.HasIndex(e => e.FormNumber);
             entity.HasIndex(e => e.LicenseNumber);
             entity.HasIndex(e => e.CallSign);

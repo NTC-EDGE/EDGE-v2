@@ -1720,6 +1720,16 @@ export interface ApplicationDto {
   ordersOfPayment: OrderOfPaymentDto[];
   histories: ApplicationHistoryDto[];
   correctionAuditTrails: CorrectionAuditTrailDto[];
+  issuanceApprovalStage?: IssuanceApprovalStage;
+  issuanceEndorsedToUserId?: string;
+  issuanceEndorsedToName?: string;
+  issuanceEndorsedToRole?: string;
+  issuancePreparedByName?: string;
+  issuanceChiefApprovedByName?: string;
+  issuanceChiefApprovedAt?: string;
+  issuanceRdApprovedByName?: string;
+  issuanceRdApprovedAt?: string;
+  issuanceReturnRemarks?: string;
   issuedDocumentDetails?: IssuedDocumentDetailDto[];
   evaluatingOfficer?: string;
   evaluatingOfficerId?: string;
@@ -1736,6 +1746,19 @@ export interface ApplicationDto {
   activeRenewalApplicationId?: string;
   activeRenewalReferenceNumber?: string;
 }
+
+export type IssuanceApprovalStage =
+  | 'Draft'
+  | 'PendingChiefApproval'
+  | 'PendingRdApproval'
+  | 'ApprovedForRelease'
+  | 'Released';
+
+export type IssuanceTransitionAction =
+  | 'EndorseToChief'
+  | 'EndorseToRd'
+  | 'ApproveForRelease'
+  | 'ReturnForRevision';
 
 export interface IssuedDocumentDetailDto {
   id: string;
@@ -1758,6 +1781,20 @@ export interface IssuedDocumentDetailDto {
   qrVerificationCode?: string;
   documentFileUrl?: string;
   remarks?: string;
+  approvalStage?: IssuanceApprovalStage;
+  preparedByUserId?: string;
+  preparedByStaffName?: string;
+  preparedAt?: string;
+  endorsedToUserId?: string;
+  endorsedToName?: string;
+  endorsedToRole?: string;
+  chiefApprovedByUserId?: string;
+  chiefApprovedByName?: string;
+  chiefApprovedAt?: string;
+  rdApprovedByUserId?: string;
+  rdApprovedByName?: string;
+  rdApprovedAt?: string;
+  issuanceReturnRemarks?: string;
 }
 
 export interface IssueApplicationRequest {
@@ -1770,6 +1807,21 @@ export interface IssueApplicationRequest {
   frequencyBand?: string;
   issueDate: string;
   expiryDate?: string;
+  remarks?: string;
+}
+
+export interface SaveIssuanceDraftRequest extends IssueApplicationRequest {
+  endorseToChief?: boolean;
+  targetUserId?: string;
+  targetOfficerName?: string;
+  endorsementRemarks?: string;
+}
+
+export interface TransitionIssuanceApprovalRequest {
+  action: IssuanceTransitionAction;
+  targetUserId?: string;
+  targetOfficerName?: string;
+  returnTarget?: 'Evaluator' | 'Chief';
   remarks?: string;
 }
 
@@ -1873,6 +1925,10 @@ export interface ApplicationSummaryDto {
   ordersOfPayment?: OrderOfPaymentDto[];
   histories?: ApplicationHistoryDto[];
   correctionAuditTrails?: CorrectionAuditTrailDto[];
+  issuanceApprovalStage?: IssuanceApprovalStage;
+  issuanceEndorsedToUserId?: string;
+  issuanceEndorsedToName?: string;
+  issuanceEndorsedToRole?: string;
   issuedDocumentDetails?: IssuedDocumentDetailDto[];
   evaluatingOfficer?: string;
   evaluatingOfficerId?: string;
@@ -1952,6 +2008,9 @@ export interface ApplicationActivityDto {
   isPinned: boolean;
   isArchived: boolean;
   officialReceiptNumber?: string;
+  issuanceApprovalStage?: IssuanceApprovalStage;
+  issuanceEndorsedToName?: string;
+  issuanceEndorsedToRole?: string;
 }
 
 export interface PagedApplicationActivitiesDto {

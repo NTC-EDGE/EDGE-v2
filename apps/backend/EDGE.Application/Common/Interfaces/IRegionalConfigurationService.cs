@@ -60,6 +60,8 @@ public class RegionalConfigurationDto
     public bool AllowCombinationApplications { get; set; } = false;
     public bool AllowAssessmentApplications { get; set; } = true;
     public bool ChargeDuplicateFeeOnCombinedRenewal { get; set; } = true;
+    public bool RequireIssuanceApprovalChain { get; set; } = false;
+    public bool ReturnToEvaluatorAfterRdApproval { get; set; } = true;
     public List<string> EndorsementOnlyEvaluationRoles { get; set; } = new()
     {
         "regional_director",
