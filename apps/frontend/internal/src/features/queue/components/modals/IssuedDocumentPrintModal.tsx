@@ -518,6 +518,16 @@ export function IssuedDocumentPrintModal({
     };
   }, [visible, app.id, app.requirements, applicantsList, app.tenantId, isBulkApp, effectiveApplicantId]);
 
+  const matchedIssuedDoc = useMemo(() => {
+    const docs = app.issuedDocumentDetails;
+    if (!docs || docs.length === 0) return undefined;
+    if (effectiveApplicantId) {
+      const byApplicant = docs.find((d) => d.applicantId === effectiveApplicantId);
+      if (byApplicant) return byApplicant;
+    }
+    return docs[0];
+  }, [app.issuedDocumentDetails, effectiveApplicantId]);
+
   const currentPrintOptions = useMemo<DocumentPrintOptions>(() => ({
     paperSize,
     outputMode: activeTarget === 'accountable' ? 'accountable_form' : outputMode,
@@ -527,24 +537,57 @@ export function IssuedDocumentPrintModal({
     calibration: calib.calibration,
     showGhostWatermark,
     selectedTemplateId: activeTemplate.id,
-    issuedDocumentType: initialOptions?.issuedDocumentType || app.serviceName || 'Statutory License & Certificate',
-    formNumber: initialOptions?.formNumber || app.applicationNumber,
-    licenseNumber: initialOptions?.licenseNumber || app.applicationNumber,
-    callSign: initialOptions?.callSign,
-    stationClass: initialOptions?.stationClass,
-    frequencyBand: initialOptions?.frequencyBand,
-    issueDate: initialOptions?.issueDate || new Date().toISOString(),
-    expiryDate: initialOptions?.expiryDate || new Date(Date.now() + 3 * 365 * 24 * 3600 * 1000).toISOString(),
-    officialReceiptNumber: initialOptions?.officialReceiptNumber || app.payment?.orNumber || '',
-    signatoryName: initialOptions?.signatoryName || app.issuingOfficer || app.evaluatingOfficer || 'REGIONAL DIRECTOR',
+    issuedDocumentType:
+      initialOptions?.issuedDocumentType ||
+      matchedIssuedDoc?.documentType ||
+      app.serviceName ||
+      'Statutory License & Certificate',
+    formNumber:
+      initialOptions?.formNumber ||
+      matchedIssuedDoc?.formNumber ||
+      app.applicationNumber,
+    licenseNumber:
+      initialOptions?.licenseNumber ||
+      matchedIssuedDoc?.licenseNumber ||
+      matchedIssuedDoc?.formNumber ||
+      app.applicationNumber,
+    callSign: initialOptions?.callSign || matchedIssuedDoc?.callSign,
+    stationClass: initialOptions?.stationClass || matchedIssuedDoc?.stationClass,
+    frequencyBand: initialOptions?.frequencyBand || matchedIssuedDoc?.frequencyBand,
+    issueDate:
+      initialOptions?.issueDate ||
+      matchedIssuedDoc?.issueDate ||
+      new Date().toISOString(),
+    expiryDate:
+      initialOptions?.expiryDate ||
+      matchedIssuedDoc?.expiryDate ||
+      new Date(Date.now() + 3 * 365 * 24 * 3600 * 1000).toISOString(),
+    officialReceiptNumber:
+      initialOptions?.officialReceiptNumber ||
+      matchedIssuedDoc?.officialReceiptNumber ||
+      app.payment?.orNumber ||
+      '',
+    signatoryName:
+      initialOptions?.signatoryName ||
+      matchedIssuedDoc?.issuedByStaffName ||
+      app.issuingOfficer ||
+      app.evaluatingOfficer ||
+      'REGIONAL DIRECTOR',
     signatoryTitle: 'Regional Director / Authorized Officer',
-    remarks: initialOptions?.remarks || app.note || '',
+    remarks:
+      initialOptions?.remarks ||
+      matchedIssuedDoc?.remarks ||
+      app.note ||
+      '',
     applicantPhotoUrl:
       (effectiveApplicantId && applicantPhotosById[effectiveApplicantId]) ||
       applicantPhotoUrl ||
       initialOptions?.applicantPhotoUrl,
     applicantPhotosById,
-    qrCodeValue: initialOptions?.qrCodeValue || `NTC-VERIFY-${app.referenceNumber || app.applicationNumber || app.id.slice(0, 8).toUpperCase()}`,
+    qrCodeValue:
+      initialOptions?.qrCodeValue ||
+      matchedIssuedDoc?.qrVerificationCode ||
+      `NTC-VERIFY-${app.referenceNumber || app.applicationNumber || app.id.slice(0, 8).toUpperCase()}`,
   }), [
     paperSize,
     outputMode,
@@ -559,6 +602,7 @@ export function IssuedDocumentPrintModal({
     applicantPhotoUrl,
     applicantPhotosById,
     initialOptions,
+    matchedIssuedDoc,
     app,
   ]);
 

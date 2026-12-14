@@ -3,9 +3,12 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
+using EDGE.Application.Applications.Common;
+using EDGE.Application.Applications.Dtos;
 using EDGE.Application.Applications.Helpers;
 using EDGE.Domain.Entities;
 using EDGE.Infrastructure.Printing.Models;
+using EDGE.Infrastructure.Printing.Services.AcroForm;
 
 namespace EDGE.Infrastructure.Printing.Services;
 
@@ -18,7 +21,8 @@ public static class IssuedDocumentPrintMapper
 {
     public static IssuedDocumentModel MapToPrintModel(
         IssuedDocumentDetail doc,
-        EDGE.Domain.Entities.Application? app = null)
+        EDGE.Domain.Entities.Application? app = null,
+        RegionalSignatoriesDto? regionalSignatories = null)
     {
         var model = new IssuedDocumentModel();
 
@@ -28,10 +32,20 @@ public static class IssuedDocumentPrintMapper
         model.ReferenceNumber = app?.ReferenceNumber ?? doc.FormNumber;
         model.ApplicationNumber = app?.ApplicationNumber ?? app?.ReferenceNumber;
 
-        // 1. Resolve Service, Variant, and Category
+        // 1. Resolve Applicant FIRST (scoped to doc.ApplicantId for bulk applications)
         var appApplicants = app?.ApplicationApplicants ?? Enumerable.Empty<ApplicationApplicant>();
-        var primaryService = appApplicants.Select(aa => aa?.Applicant?.Service).FirstOrDefault(s => s != null);
-        var primaryVariant = appApplicants.Select(aa => aa?.Applicant?.ServiceVariant).FirstOrDefault(v => v != null);
+        var isBulkApp = app != null && (app.SubmissionMode == Domain.Enums.SubmissionMode.Bulk || (app.ApplicationApplicants?.Count ?? 0) > 1);
+        var applicant = doc.Applicant
+            ?? (doc.ApplicantId.HasValue
+                ? app?.ApplicationApplicants?.FirstOrDefault(aa => aa.ApplicantId == doc.ApplicantId.Value)?.Applicant
+                : null)
+            ?? app?.ApplicationApplicants?.OrderBy(aa => aa.SequenceOrder).Select(aa => aa.Applicant).FirstOrDefault();
+
+        // 2. Resolve Service, Variant, and Category (preferring the target applicant's Service/Variant for bulk)
+        var primaryService = applicant?.Service
+            ?? appApplicants.Select(aa => aa?.Applicant?.Service).FirstOrDefault(s => s != null);
+        var primaryVariant = applicant?.ServiceVariant
+            ?? appApplicants.Select(aa => aa?.Applicant?.ServiceVariant).FirstOrDefault(v => v != null);
         var serviceName = primaryService?.Name ?? "Statutory Application";
         var serviceCode = primaryService?.Code ?? string.Empty;
         var categoryName = primaryService?.ServiceCategory?.Name ?? primaryService?.Group ?? string.Empty;
@@ -41,18 +55,15 @@ public static class IssuedDocumentPrintMapper
         model.ServiceCode = serviceCode;
         model.ServiceCategory = !string.IsNullOrWhiteSpace(categoryName) ? categoryName : "Telecommunications";
 
-        // 2. Resolve Applicant / Licensee / Examinee (scoped to doc.ApplicantId for bulk applications)
-        var isBulkApp = app != null && (app.SubmissionMode == Domain.Enums.SubmissionMode.Bulk || (app.ApplicationApplicants?.Count ?? 0) > 1);
-        var applicant = doc.Applicant
-            ?? (doc.ApplicantId.HasValue
-                ? app?.ApplicationApplicants?.FirstOrDefault(aa => aa.ApplicantId == doc.ApplicantId.Value)?.Applicant
-                : null)
-            ?? app?.ApplicationApplicants?.OrderBy(aa => aa.SequenceOrder).Select(aa => aa.Applicant).FirstOrDefault();
-
         var applicantFieldValues = (app?.FormSubmissions ?? Enumerable.Empty<FormSubmission>())
             .Where(fs => applicant != null && fs.ApplicantId == applicant.Id)
             .SelectMany(fs => fs.FieldValues ?? Enumerable.Empty<FormFieldValue>())
             .ToList();
+
+        if (applicantFieldValues.Count == 0 && applicant?.FormSubmission?.FieldValues != null)
+        {
+            applicantFieldValues = applicant.FormSubmission.FieldValues.ToList();
+        }
 
         if (applicantFieldValues.Count == 0 && !isBulkApp)
         {
@@ -124,15 +135,15 @@ public static class IssuedDocumentPrintMapper
             resolvedApplicantName = !isBulkApp && !string.IsNullOrWhiteSpace(filingUserFullName) ? filingUserFullName : "Grantee";
         }
 
-        var addressFromFields = FindScalarFieldValue(applicantFieldValues, "complete address", "street address", "address");
+        var addressFromFields = FindScalarFieldValueExcluding(
+            applicantFieldValues,
+            new[] { "email", "dealer", "supplier", "seller", "source", "seminar", "exam", "club" },
+            "complete address", "mailing address", "street address", "residential address", "business address", "company address", "address");
 
         model.LicenseeName = resolvedApplicantName;
         model.CompanyName = isCompanyApplicant ? resolvedCompanyName : null;
         model.AuthorizedRepresentative = repNameFromFields;
-        model.Address = (!string.IsNullOrWhiteSpace(applicantPerson?.Address) ? applicantPerson.Address : null)
-            ?? (!string.IsNullOrWhiteSpace(addressFromFields) ? addressFromFields : null)
-            ?? (!string.IsNullOrWhiteSpace(applicant?.CompanyDetail?.Address) ? applicant.CompanyDetail.Address : null)
-            ?? (!isBulkApp ? company?.Address : null)
+        model.Address = BuildStructuredAddress(applicantPerson, applicant?.CompanyDetail ?? (!isBulkApp ? company : null), addressFromFields)
             ?? "Address on Record";
 
         model.ContactNumber = (!string.IsNullOrWhiteSpace(applicantPerson?.ContactNumber) ? applicantPerson.ContactNumber : null)
@@ -169,18 +180,33 @@ public static class IssuedDocumentPrintMapper
                 .SelectMany(fs => fs.FieldValues ?? Enumerable.Empty<FormFieldValue>())
                 .ToList() ?? new List<FormFieldValue>());
 
-        // Extract Equipment, Station, & Technical Details (including Form Builder Repeater Rows)
+        // Extract Equipment, Station, & Technical Details (including Form Builder Repeater Rows & nested equipments[])
         ExtractEquipmentAndTechnicalDetails(allFieldValues, model);
 
-        model.CallSign ??= FindScalarFieldValue(allFieldValues, "call sign", "preferred call sign");
-        model.StationClass ??= FindScalarFieldValue(allFieldValues, "station class", "class of station", "class of amateur") ?? "Commercial Station";
-        model.FrequencyBand ??= model.FrequencyRange ?? FindScalarFieldValue(allFieldValues, "frequency band", "frequency range", "frequency(ies)", "frequency");
-        model.FrequencyRange ??= model.FrequencyBand;
+        model.CallSign ??= FindScalarFieldValueExcluding(allFieldValues, new[] { "trustee" }, "assigned call sign", "call sign", "preferred call sign")
+            ?? FindScalarFieldValue(allFieldValues, "call sign", "preferred call sign");
+        model.StationClass ??= FindScalarFieldValue(allFieldValues, "station class", "class of station", "class of amateur");
+        var explicitFreq = FindScalarFieldValueExcluding(
+            allFieldValues,
+            new[] { "unit", "band" },
+            "assigned frequency", "assigned frequencies", "operating frequency", "frequency(ies)", "frequency range", "frequencies", "frequency");
+        var freqUnit = FindScalarFieldValue(allFieldValues, "frequency unit", "freq unit");
+        if (!string.IsNullOrWhiteSpace(explicitFreq) && !string.IsNullOrWhiteSpace(freqUnit) &&
+            !explicitFreq.Contains(freqUnit, StringComparison.OrdinalIgnoreCase))
+        {
+            explicitFreq = $"{explicitFreq} {freqUnit}";
+        }
+        var coarseFreqBand = FindScalarFieldValueExcluding(allFieldValues, new[] { "unit" }, "frequency band", "authorized band");
+        model.FrequencyRange ??= explicitFreq ?? model.FrequencyBand ?? coarseFreqBand;
+        model.FrequencyBand ??= model.FrequencyRange ?? explicitFreq ?? coarseFreqBand;
 
-        var locationValue = FindScalarFieldValue(allFieldValues, "station location", "stationlocation", "exact location", "station address", "installation address", "venue");
+        var locationValue = FindScalarFieldValueExcluding(
+            allFieldValues,
+            new[] { "email", "dealer", "supplier", "seller", "source" },
+            "station location", "stationlocation", "exact location", "station address", "installation address", "base of operation", "site address", "venue");
         model.LocationOrServiceArea = locationValue ?? model.LocationOrServiceArea ?? model.Address;
         model.StationLocation = locationValue ?? model.StationLocation ?? model.LocationOrServiceArea;
-        model.ServiceArea ??= FindScalarFieldValue(allFieldValues, "service area", "points of comm", "coverage area") ?? model.LocationOrServiceArea;
+        model.ServiceArea ??= FindScalarFieldValue(allFieldValues, "service area", "area of operation", "points of comm", "coverage area") ?? model.LocationOrServiceArea;
         model.ApplicationStatusLabel = primaryVariant?.Type.ToString().ToUpperInvariant() ?? primaryVariant?.Description;
 
         // 4. Validity & Financial Cross-Reference
@@ -194,7 +220,14 @@ public static class IssuedDocumentPrintMapper
             model.NoOfYears ??= Math.Max(1, (int)Math.Round(totalDays / 365.25)).ToString();
         }
 
-        var paidOp = app?.OrdersOfPayment?.FirstOrDefault(o => o.Status == Domain.Enums.OpStatus.Paid)
+        // Scope OP lookup to the applicant's SOA when available (for bulk applications)
+        var applicantSoaId = applicant != null
+            ? app?.StatementsOfAccount?.FirstOrDefault(s => !s.IsDeleted && s.ApplicantId == applicant.Id)?.Id
+            : null;
+        var paidOp = (applicantSoaId.HasValue
+                ? app?.OrdersOfPayment?.FirstOrDefault(o => o.StatementOfAccountId == applicantSoaId.Value && o.Status == Domain.Enums.OpStatus.Paid)
+                : null)
+            ?? app?.OrdersOfPayment?.FirstOrDefault(o => o.Status == Domain.Enums.OpStatus.Paid)
             ?? app?.OrdersOfPayment?.OrderByDescending(o => o.CreatedAt).FirstOrDefault();
 
         model.OfficialReceiptNumber = doc.OfficialReceiptNumber
@@ -204,11 +237,15 @@ public static class IssuedDocumentPrintMapper
         model.OrDate = paidOp?.PaidAt?.ToString("MM/dd/yyyy") ?? model.IssueDate.ToString("MM/dd/yyyy");
         var regionalOfficeLabel = !string.IsNullOrWhiteSpace(app?.Office)
             ? app.Office
-            : (!string.IsNullOrWhiteSpace(app?.Region?.Name) ? $"NTC {app.Region.Name}" : null);
+            : (!string.IsNullOrWhiteSpace(regionalSignatories?.OfficeName)
+                ? regionalSignatories.OfficeName
+                : (!string.IsNullOrWhiteSpace(app?.Region?.Name) ? $"NTC {app.Region.Name}" : null));
 
-        model.OrBy = !string.IsNullOrWhiteSpace(regionalOfficeLabel)
-            ? $"Special Collecting Officer, {regionalOfficeLabel}"
-            : "Special Collecting Officer";
+        model.OrBy = !string.IsNullOrWhiteSpace(regionalSignatories?.CollectingOfficerName)
+            ? regionalSignatories.CollectingOfficerName.Trim()
+            : (!string.IsNullOrWhiteSpace(regionalOfficeLabel)
+                ? $"Special Collecting Officer, {regionalOfficeLabel}"
+                : "Special Collecting Officer");
 
         // 5. Regional & Signatories
         model.QrVerificationCode = doc.QrVerificationCode ?? $"NTC-VERIFY-{doc.Id.ToString("N")[..12].ToUpperInvariant()}";
@@ -217,21 +254,49 @@ public static class IssuedDocumentPrintMapper
             ? app.Office
             : (!string.IsNullOrWhiteSpace(app?.Tenant?.Name)
                 ? app.Tenant.Name
-                : (app?.Region?.Name ?? string.Empty));
+                : (!string.IsNullOrWhiteSpace(regionalSignatories?.OfficeName)
+                    ? regionalSignatories.OfficeName
+                    : (app?.Region?.Name ?? string.Empty)));
         model.PlaceCreated = !string.IsNullOrWhiteSpace(model.RegionalOffice) ? model.RegionalOffice : "Quezon City, Philippines";
 
-        model.SignatoryName = !string.IsNullOrWhiteSpace(doc.IssuedByStaffName)
-            ? doc.IssuedByStaffName
-            : "REGIONAL DIRECTOR";
-        model.SignatoryTitle = "Regional Director / Authorized Signatory";
+        var resolvedDirectorName = !string.IsNullOrWhiteSpace(regionalSignatories?.RegionalDirectorName)
+            ? regionalSignatories.RegionalDirectorName.Trim()
+            : (!string.IsNullOrWhiteSpace(regionalSignatories?.ChiefEodName)
+                ? regionalSignatories.ChiefEodName.Trim()
+                : (!string.IsNullOrWhiteSpace(doc.IssuedByStaffName) &&
+                   !string.Equals(doc.IssuedByStaffName.Trim(), "Authorized Licensing Officer", StringComparison.OrdinalIgnoreCase)
+                    ? doc.IssuedByStaffName.Trim()
+                    : "REGIONAL DIRECTOR"));
+
+        model.SignatoryName = resolvedDirectorName;
+        model.SignatoryTitle = !string.IsNullOrWhiteSpace(regionalSignatories?.RegionalDirectorTitle)
+            ? regionalSignatories.RegionalDirectorTitle.Trim()
+            : "Regional Director / Authorized Signatory";
+        model.SignatorySignatureBytes = SignatoryImageHelper.TryDecodeInlineSignatureBytes(
+            regionalSignatories?.RegionalDirectorSignature ?? regionalSignatories?.ChiefEodSignature);
+
         model.OriginalEvaluatorName = doc.OriginalEvaluatorName;
-        model.EvaluatorName = doc.OriginalEvaluatorName ?? "Licensing Officer";
+        model.EvaluatorName = !string.IsNullOrWhiteSpace(doc.OriginalEvaluatorName)
+            ? doc.OriginalEvaluatorName.Trim()
+            : (!string.IsNullOrWhiteSpace(regionalSignatories?.ChiefEodName)
+                ? regionalSignatories.ChiefEodName.Trim()
+                : "Licensing Officer");
+        model.EvaluatorSignatureBytes = SignatoryImageHelper.TryDecodeInlineSignatureBytes(
+            regionalSignatories?.ChiefEodSignature);
         model.Remarks = doc.Remarks;
         model.IsAlternateIssuer = doc.IsAlternateIssuer;
 
         // 6. Template & Category Resolution (Exam, Accreditation, Certificates)
         var variantDesc = primaryVariant?.Description ?? primaryVariant?.Type.ToString();
-        ResolveCategoryAndTemplate(model, serviceCode, serviceName, categoryName, variantDesc, allFieldValues);
+        ResolveCategoryAndTemplate(model, serviceCode, serviceName, categoryName, variantDesc, allFieldValues, app, primaryVariant);
+
+        // Apply "Commercial Station" fallback ONLY for non-exam, non-ROC, non-amateur commercial radio station licenses
+        if (string.IsNullOrWhiteSpace(model.StationClass) &&
+            string.Equals(model.DocumentType, "License", StringComparison.OrdinalIgnoreCase) &&
+            !(serviceName.Contains("AMATEUR", StringComparison.OrdinalIgnoreCase)))
+        {
+            model.StationClass = "Commercial Station";
+        }
 
         var allAppRequirements = (app?.ApplicationRequirements ?? Enumerable.Empty<ApplicationRequirement>()).ToList();
         var candidateRequirements = allAppRequirements
@@ -366,7 +431,9 @@ public static class IssuedDocumentPrintMapper
         string serviceName,
         string categoryName,
         string? variantName,
-        List<FormFieldValue> fieldValues)
+        List<FormFieldValue> fieldValues,
+        EDGE.Domain.Entities.Application? app = null,
+        ServiceVariant? primaryVariant = null)
     {
         var sName = serviceName.ToUpperInvariant();
         var cName = categoryName.ToUpperInvariant();
@@ -388,15 +455,46 @@ public static class IssuedDocumentPrintMapper
             model.DocumentTitle = "EXAMINATION ADMISSION SLIP";
 
             model.Exam = !string.IsNullOrWhiteSpace(serviceName) ? serviceName.ToUpperInvariant() : "COMMERCIAL RADIO OPERATOR EXAMINATION";
-            var venueVal = FindScalarFieldValue(fieldValues, "exam venue", "test center", "venue", "place of exam");
+
+            var scheduleVenue = !string.IsNullOrWhiteSpace(app?.Schedule?.Venue) ? app.Schedule.Venue.Trim() : null;
+            var venueVal = scheduleVenue
+                ?? FindScalarFieldValue(fieldValues, "exam venue", "test center", "venue", "place of exam");
             model.ExamVenue = venueVal ?? "NTC Examination Center / Regional Office";
 
-            var examDateVal = FindScalarFieldValue(fieldValues, "exam date", "date of exam", "schedule");
+            var scheduleDate = app?.Schedule != null && app.Schedule.StartDate != default
+                ? app.Schedule.StartDate.ToString("MM/dd/yyyy")
+                : null;
+            var examDateVal = scheduleDate
+                ?? FindScalarFieldValue(fieldValues, "exam date", "date of exam", "schedule");
             model.ExamDate = examDateVal ?? model.IssueDate.ToString("MM/dd/yyyy");
-            model.ExamTime = FindScalarFieldValue(fieldValues, "exam time", "time of exam") ?? "08:00 AM";
 
-            var elementsVal = FindScalarFieldValue(fieldValues, "selected exam elements", "exam element", "elements", "subjects");
-            model.ExamElements = elementsVal ?? "Elements 1, 2, 3, 4";
+            var scheduleTime = !string.IsNullOrWhiteSpace(app?.Schedule?.StartTime) ? app.Schedule.StartTime.Trim() : null;
+            model.ExamTime = scheduleTime
+                ?? FindScalarFieldValue(fieldValues, "exam time", "time of exam")
+                ?? "08:00 AM";
+
+            var variantElements = (primaryVariant?.ServiceVariantElements ?? Enumerable.Empty<ServiceVariantElement>())
+                .Where(e => e != null)
+                .ToList();
+            var rawElementField = FindField(fieldValues, "selected exam elements", "exam element", "elements", "subjects");
+            var resolvedElements = rawElementField != null
+                ? ElementDisplayResolver.Resolve(rawElementField.Value, variantElements)
+                : null;
+            if (string.IsNullOrWhiteSpace(resolvedElements) && variantElements.Count > 0)
+            {
+                var variantElems = variantElements
+                    .Select(ElementDisplayResolver.FormatVariantElement)
+                    .Where(s => !string.IsNullOrWhiteSpace(s))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                if (variantElems.Count > 0)
+                {
+                    resolvedElements = string.Join(", ", variantElems);
+                }
+            }
+            model.ExamElements = resolvedElements
+                ?? FindScalarFieldValue(fieldValues, "selected exam elements", "exam element", "elements", "subjects")
+                ?? "Elements 1, 2, 3, 4";
             return;
         }
 
@@ -477,7 +575,11 @@ public static class IssuedDocumentPrintMapper
             else
                 model.TemplateName = "Service-2-ROC.pdf";
 
-            model.Exam = sName;
+            var certType = FindScalarFieldValue(fieldValues, "type of certificate", "certificate type", "operator class", "class of operator");
+            model.Category ??= certType ?? (!string.IsNullOrWhiteSpace(variantName) ? variantName : null);
+            model.Exam = certType ?? (!string.IsNullOrWhiteSpace(variantName) ? variantName.ToUpperInvariant() : sName);
+            model.ExamVenue ??= FindScalarFieldValue(fieldValues, "seminar / exam address", "exam venue", "place of exam", "exam address", "venue");
+            model.ExamDate ??= FindScalarFieldValue(fieldValues, "date of exam", "exam date", "seminar / exam date", "date of seminar");
             return;
         }
 
@@ -726,57 +828,157 @@ public static class IssuedDocumentPrintMapper
         var emissions = new List<string>();
         var antennas = new List<string>();
         var locations = new List<string>();
+        var serviceAreas = new List<string>();
+        var callSigns = new List<string>();
+        var stationClasses = new List<string>();
         int totalUnits = 0;
+
+        string? freqUnitScalar = FindScalarFieldValue(fieldValues, "frequency unit", "freq unit");
+        string? bwUnitScalar = FindScalarFieldValue(fieldValues, "bandwidth unit");
+
+        void IngestJsonNode(JsonElement node)
+        {
+            if (node.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in node.EnumerateArray())
+                {
+                    if (item.ValueKind == JsonValueKind.Object)
+                    {
+                        int nestedUnits = 0;
+                        ExtractRepeaterRowObject(
+                            item,
+                            makes, models, serials, frequencies, powers, bandwidths, emissions,
+                            antennas, locations, serviceAreas, callSigns, stationClasses, model, ref nestedUnits);
+                        totalUnits += Math.Max(1, nestedUnits);
+                    }
+                    else if (item.ValueKind == JsonValueKind.String)
+                    {
+                        var innerRaw = item.GetString()?.Trim();
+                        if (!string.IsNullOrWhiteSpace(innerRaw) &&
+                            ((innerRaw.StartsWith("[", StringComparison.Ordinal) && innerRaw.EndsWith("]", StringComparison.Ordinal)) ||
+                             (innerRaw.StartsWith("{", StringComparison.Ordinal) && innerRaw.EndsWith("}", StringComparison.Ordinal))))
+                        {
+                            try
+                            {
+                                using var innerDoc = JsonDocument.Parse(innerRaw);
+                                IngestJsonNode(innerDoc.RootElement);
+                            }
+                            catch { }
+                        }
+                    }
+                }
+            }
+            else if (node.ValueKind == JsonValueKind.Object)
+            {
+                // Unwrap repeatable section envelopes: {"__sectionInstances": true, "instances": [...]} or {"__sectionInstances": [...]}
+                if (TryGetSectionInstancesArray(node, out var instancesArr))
+                {
+                    foreach (var inst in instancesArr.EnumerateArray())
+                    {
+                        IngestJsonNode(inst);
+                    }
+                    return;
+                }
+
+                int nestedUnits = 0;
+                ExtractRepeaterRowObject(
+                    node,
+                    makes, models, serials, frequencies, powers, bandwidths, emissions,
+                    antennas, locations, serviceAreas, callSigns, stationClasses, model, ref nestedUnits);
+                if (nestedUnits > 0) totalUnits += nestedUnits;
+            }
+        }
 
         foreach (var f in fieldValues)
         {
             if (string.IsNullOrWhiteSpace(f.Value)) continue;
 
-            var trimmed = f.Value.Trim();
+            var trimmed = UnwrapDoubleEncodedJsonString(f.Value.Trim());
             if ((trimmed.StartsWith("[", StringComparison.Ordinal) && trimmed.EndsWith("]", StringComparison.Ordinal)) ||
                 (trimmed.StartsWith("{", StringComparison.Ordinal) && trimmed.EndsWith("}", StringComparison.Ordinal)))
             {
+                bool handledAsStructured = false;
                 try
                 {
                     using var doc = JsonDocument.Parse(trimmed);
                     if (doc.RootElement.ValueKind == JsonValueKind.Array)
                     {
-                        foreach (var item in doc.RootElement.EnumerateArray())
+                        // Check if this is an array of objects (repeater) vs array of scalar strings (checkboxes)
+                        bool hasObjectItems = doc.RootElement.EnumerateArray().Any(e => e.ValueKind == JsonValueKind.Object);
+                        if (hasObjectItems)
                         {
-                            if (item.ValueKind != JsonValueKind.Object) continue;
-                            totalUnits++;
-                            ExtractRepeaterRowObject(item, makes, models, serials, frequencies, powers, bandwidths, emissions, antennas, locations, model);
+                            IngestJsonNode(doc.RootElement);
+                            handledAsStructured = true;
                         }
                     }
                     else if (doc.RootElement.ValueKind == JsonValueKind.Object)
                     {
-                        ExtractRepeaterRowObject(doc.RootElement, makes, models, serials, frequencies, powers, bandwidths, emissions, antennas, locations, model);
+                        if (TryGetSectionInstancesArray(doc.RootElement, out var instancesArr))
+                        {
+                            bool hasStructuredInstances = instancesArr.EnumerateArray().Any(e =>
+                                e.ValueKind == JsonValueKind.Object ||
+                                e.ValueKind == JsonValueKind.Array ||
+                                (e.ValueKind == JsonValueKind.String &&
+                                 (e.GetString()?.TrimStart().StartsWith("[", StringComparison.Ordinal) == true ||
+                                  e.GetString()?.TrimStart().StartsWith("{", StringComparison.Ordinal) == true)));
+                            if (hasStructuredInstances)
+                            {
+                                IngestJsonNode(doc.RootElement);
+                                handledAsStructured = true;
+                            }
+                        }
+                        else if (TryExtractWrapperOptionText(doc.RootElement) == null)
+                        {
+                            IngestJsonNode(doc.RootElement);
+                            handledAsStructured = true;
+                        }
                     }
                 }
                 catch
                 {
                     // Never copy malformed JSON into printable fields
+                    continue;
                 }
-                continue;
+
+                if (handledAsStructured) continue;
             }
+
+            var scalarVal = SanitizeScalarText(f.Value);
+            if (string.IsNullOrWhiteSpace(scalarVal)) continue;
 
             var label = (f.CustomLabel ?? f.Field?.Label ?? string.Empty).ToLowerInvariant();
             if (label.Contains("make", StringComparison.Ordinal) && !label.Contains("serial", StringComparison.Ordinal))
-                makes.Add(trimmed);
+                makes.Add(scalarVal);
             else if (label.Contains("model", StringComparison.Ordinal) && !label.Contains("serial", StringComparison.Ordinal))
-                models.Add(trimmed);
+                models.Add(scalarVal);
             else if (label.Contains("serial", StringComparison.Ordinal))
-                serials.Add(trimmed);
-            else if (label.Contains("frequency", StringComparison.Ordinal) && !label.Contains("unit", StringComparison.Ordinal))
-                frequencies.Add(trimmed);
+                serials.Add(scalarVal);
+            else if (label.Contains("frequency", StringComparison.Ordinal) &&
+                     !label.Contains("unit", StringComparison.Ordinal) &&
+                     !label.Contains("band", StringComparison.Ordinal))
+            {
+                var combinedFreq = !string.IsNullOrWhiteSpace(freqUnitScalar) &&
+                                   !scalarVal.Contains(freqUnitScalar, StringComparison.OrdinalIgnoreCase) &&
+                                   double.TryParse(scalarVal, out _)
+                    ? $"{scalarVal} {freqUnitScalar}"
+                    : scalarVal;
+                frequencies.Add(combinedFreq);
+            }
             else if (label.Contains("power", StringComparison.Ordinal))
-                powers.Add(trimmed);
+                powers.Add(scalarVal);
             else if (label.Contains("bandwidth", StringComparison.Ordinal) && !label.Contains("unit", StringComparison.Ordinal))
-                bandwidths.Add(trimmed);
+            {
+                var combinedBw = !string.IsNullOrWhiteSpace(bwUnitScalar) &&
+                                 !scalarVal.Contains(bwUnitScalar, StringComparison.OrdinalIgnoreCase) &&
+                                 double.TryParse(scalarVal, out _)
+                    ? $"{scalarVal} {bwUnitScalar}"
+                    : scalarVal;
+                bandwidths.Add(combinedBw);
+            }
             else if (label.Contains("emission", StringComparison.Ordinal))
-                emissions.Add(trimmed);
+                emissions.Add(scalarVal);
             else if (label.Contains("antenna", StringComparison.Ordinal))
-                antennas.Add(trimmed);
+                antennas.Add(scalarVal);
         }
 
         var distinctMakes = makes.Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
@@ -788,6 +990,9 @@ public static class IssuedDocumentPrintMapper
         var distinctEmissions = emissions.Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var distinctAntennas = antennas.Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var distinctLocations = locations.Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var distinctServiceAreas = serviceAreas.Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var distinctCallSigns = callSigns.Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var distinctStationClasses = stationClasses.Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
         if (distinctMakes.Count > 0 || distinctModels.Count > 0)
         {
@@ -835,6 +1040,21 @@ public static class IssuedDocumentPrintMapper
             model.LocationOrServiceArea ??= model.StationLocation;
         }
 
+        if (distinctServiceAreas.Count > 0)
+        {
+            model.ServiceArea ??= string.Join("; ", distinctServiceAreas);
+        }
+
+        if (distinctCallSigns.Count > 0)
+        {
+            model.CallSign ??= string.Join(", ", distinctCallSigns);
+        }
+
+        if (distinctStationClasses.Count > 0)
+        {
+            model.StationClass ??= string.Join(", ", distinctStationClasses);
+        }
+
         if (totalUnits > 0)
         {
             model.Quantity = totalUnits.ToString();
@@ -852,13 +1072,23 @@ public static class IssuedDocumentPrintMapper
 
         // Additional structured scalar fields
         model.HoursOfOperation ??= FindScalarFieldValue(fieldValues, "hours of operation");
-        model.NatureOfService ??= FindScalarFieldValue(fieldValues, "nature of service");
+        model.NatureOfService ??= FindScalarFieldValue(fieldValues, "nature of service", "service nature");
         model.Latitude ??= FindScalarFieldValue(fieldValues, "latitude");
         model.Longitude ??= FindScalarFieldValue(fieldValues, "longitude");
-        model.Diameter ??= FindScalarFieldValue(fieldValues, "diameter");
+        model.Diameter ??= FindScalarFieldValue(fieldValues, "dish diameter", "diameter");
         model.Polarization ??= FindScalarFieldValue(fieldValues, "polarization");
+        model.AzimuthAndAngleOfElevation ??= FindScalarFieldValue(fieldValues, "azimuth", "angle of elevation");
+        model.Satellite ??= FindScalarFieldValue(fieldValues, "satellite");
+        model.TypeModelDish ??= FindScalarFieldValue(fieldValues, "dish make", "type/model of dish");
+        model.LNALNBMakeTypeModel ??= FindScalarFieldValue(fieldValues, "lna/lnb make", "lnb make");
+        model.LNALNBRange ??= FindScalarFieldValue(fieldValues, "lna/lnb range", "lnb frequency");
+        model.LNALNBSerialNumber ??= FindScalarFieldValue(fieldValues, "lna/lnb serial", "lnb serial");
+        model.ReceiverMakeTypeModel ??= FindScalarFieldValue(fieldValues, "receiver make", "receiver model");
+        model.ReceiverRange ??= FindScalarFieldValue(fieldValues, "receiver range", "receiver frequency");
+        model.ReceiverSerialNumber ??= FindScalarFieldValue(fieldValues, "receiver serial");
+        model.ReceiveFrequency ??= FindScalarFieldValue(fieldValues, "received frequency", "receive frequency");
         model.BSDNumber ??= FindScalarFieldValue(fieldValues, "bsd no");
-        model.ExamRating ??= FindScalarFieldValue(fieldValues, "ratings", "rating", "exam score");
+        model.ExamRating ??= FindScalarFieldValueExcluding(fieldValues, new[] { "operating" }, "exam rating", "ratings", "rating", "exam score");
         model.NoOfYears ??= FindScalarFieldValue(fieldValues, "number of years", "no. of years");
         model.SourceOfEquipment ??= FindScalarFieldValue(fieldValues, "name of dealer", "authorized seller", "source of equipment");
         model.AddressOfSource ??= FindScalarFieldValue(fieldValues, "dealer / supplier address", "seller address", "address of source");
@@ -887,15 +1117,40 @@ public static class IssuedDocumentPrintMapper
         List<string> emissions,
         List<string> antennas,
         List<string> locations,
-        IssuedDocumentModel model)
+        List<string> serviceAreas,
+        List<string> callSigns,
+        List<string> stationClasses,
+        IssuedDocumentModel model,
+        ref int nestedEquipmentUnits)
     {
         foreach (var prop in item.EnumerateObject())
         {
+            var normKey = NormalizePropertyKey(prop.Name);
+
+            // Recurse into nested equipment / serial arrays or objects (including JSON-encoded strings like "equipments": "[{...}]")
+            if (TryEnumerateNestedObjects(prop.Value, out var nestedObjects))
+            {
+                bool isEquipmentList = normKey.Contains("equip", StringComparison.Ordinal) ||
+                                       normKey.Contains("unit", StringComparison.Ordinal) ||
+                                       normKey.Contains("device", StringComparison.Ordinal) ||
+                                       normKey.Contains("serial", StringComparison.Ordinal);
+                foreach (var nested in nestedObjects)
+                {
+                    if (isEquipmentList) nestedEquipmentUnits++;
+                    ExtractRepeaterRowObject(
+                        nested,
+                        makes, models, serials, frequencies, powers, bandwidths, emissions,
+                        antennas, locations, serviceAreas, callSigns, stationClasses, model, ref nestedEquipmentUnits);
+                }
+                continue;
+            }
+
             var valStr = ExtractJsonElementScalar(prop.Value);
             if (string.IsNullOrWhiteSpace(valStr)) continue;
 
-            var normKey = NormalizePropertyKey(prop.Name);
-            if (normKey is "make" or "maketype" or "maketypemodel" or "brand" or "equipmentmake" or "equipmentname")
+            if (normKey is "make" or "maketype" or "maketypemodel" or "makemodel" or "makemodeltype" or "nametypemodel"
+                or "brand" or "equipmentmake" or "equipmentname" or "devicetype" or "typeofequipment" or "typeofequipmentdevice"
+                or "transceiver")
             {
                 makes.Add(valStr);
             }
@@ -903,12 +1158,19 @@ public static class IssuedDocumentPrintMapper
             {
                 models.Add(valStr);
             }
-            else if (normKey.Contains("serial", StringComparison.Ordinal))
+            else if (normKey is "sn" or "serialno" or "serialnumber" or "equipmentserials" || normKey.Contains("serial", StringComparison.Ordinal))
             {
-                serials.Add(valStr);
+                if (normKey.Contains("lnb", StringComparison.Ordinal) || normKey.Contains("lna", StringComparison.Ordinal))
+                    model.LNALNBSerialNumber ??= valStr;
+                else if (normKey.Contains("receiver", StringComparison.Ordinal) || normKey.Contains("reciever", StringComparison.Ordinal))
+                    model.ReceiverSerialNumber ??= valStr;
+                else
+                    serials.Add(valStr);
             }
             else if (normKey.Contains("freq", StringComparison.Ordinal) && !normKey.Contains("unit", StringComparison.Ordinal))
             {
+                if (normKey.Contains("receive", StringComparison.Ordinal) || normKey.Contains("recieve", StringComparison.Ordinal))
+                    model.ReceiveFrequency ??= valStr;
                 frequencies.Add(valStr);
             }
             else if (normKey.Contains("power", StringComparison.Ordinal))
@@ -927,13 +1189,22 @@ public static class IssuedDocumentPrintMapper
             {
                 antennas.Add(valStr);
             }
-            else if (normKey.Contains("stationlocation", StringComparison.Ordinal) || normKey == "location")
+            else if (normKey is "exactlocation" or "location" or "siteaddress" or "installationaddress" or "stationaddress" or "baseofoperation"
+                     || normKey.Contains("stationlocation", StringComparison.Ordinal))
             {
                 locations.Add(valStr);
             }
-            else if (normKey is "classofstation" or "stationclass")
+            else if (normKey is "servicearea" or "areaofoperation" or "coveragearea" or "pointsofcomm")
             {
-                model.StationClass ??= valStr;
+                serviceAreas.Add(valStr);
+            }
+            else if (normKey is "callsign" or "preferredcallsign" or "assignedcallsign")
+            {
+                callSigns.Add(valStr);
+            }
+            else if (normKey is "classofstation" or "stationclass" or "classofamateur")
+            {
+                stationClasses.Add(valStr);
             }
             else if (normKey == "latitude")
             {
@@ -942,6 +1213,18 @@ public static class IssuedDocumentPrintMapper
             else if (normKey == "longitude")
             {
                 model.Longitude ??= valStr;
+            }
+            else if (normKey is "hoursofoperation")
+            {
+                model.HoursOfOperation ??= valStr;
+            }
+            else if (normKey is "natureofservice")
+            {
+                model.NatureOfService ??= valStr;
+            }
+            else if (normKey is "remarks" or "note" or "notes")
+            {
+                model.Remarks ??= valStr;
             }
             else if (normKey.Contains("satellite", StringComparison.Ordinal))
             {
@@ -955,7 +1238,251 @@ public static class IssuedDocumentPrintMapper
             {
                 model.Polarization ??= valStr;
             }
+            else if (normKey.Contains("azimuth", StringComparison.Ordinal) || normKey.Contains("elevation", StringComparison.Ordinal))
+            {
+                model.AzimuthAndAngleOfElevation = string.IsNullOrWhiteSpace(model.AzimuthAndAngleOfElevation)
+                    ? valStr
+                    : $"{model.AzimuthAndAngleOfElevation} / {valStr}";
+            }
+            else if (normKey.Contains("lnb", StringComparison.Ordinal) || normKey.Contains("lna", StringComparison.Ordinal))
+            {
+                if (normKey.Contains("range", StringComparison.Ordinal))
+                    model.LNALNBRange ??= valStr;
+                else
+                    model.LNALNBMakeTypeModel ??= valStr;
+            }
+            else if (normKey.Contains("receiver", StringComparison.Ordinal) || normKey.Contains("reciever", StringComparison.Ordinal))
+            {
+                if (normKey.Contains("range", StringComparison.Ordinal))
+                    model.ReceiverRange ??= valStr;
+                else
+                    model.ReceiverMakeTypeModel ??= valStr;
+            }
+            else if (normKey.Contains("dish", StringComparison.Ordinal))
+            {
+                model.TypeModelDish ??= valStr;
+            }
+            else if (normKey is "quantity" or "noofunits" or "numberofunits" or "units" && int.TryParse(valStr, out var parsedQty) && parsedQty > 0)
+            {
+                nestedEquipmentUnits = Math.Max(nestedEquipmentUnits, parsedQty);
+            }
         }
+    }
+
+    private static bool TryEnumerateNestedObjects(JsonElement value, out List<JsonElement> nestedObjects)
+    {
+        nestedObjects = new List<JsonElement>();
+
+        if (value.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var el in value.EnumerateArray())
+            {
+                if (el.ValueKind == JsonValueKind.Object)
+                {
+                    nestedObjects.Add(el.Clone());
+                }
+            }
+            return nestedObjects.Count > 0;
+        }
+
+        if (value.ValueKind == JsonValueKind.Object)
+        {
+            if (TryGetSectionInstancesArray(value, out var instArr))
+            {
+                foreach (var el in instArr.EnumerateArray())
+                {
+                    if (el.ValueKind == JsonValueKind.Object)
+                    {
+                        nestedObjects.Add(el.Clone());
+                    }
+                }
+                return nestedObjects.Count > 0;
+            }
+
+            if (TryExtractWrapperOptionText(value) == null)
+            {
+                nestedObjects.Add(value.Clone());
+                return true;
+            }
+            return false;
+        }
+
+        if (value.ValueKind == JsonValueKind.String)
+        {
+            var raw = UnwrapDoubleEncodedJsonString(value.GetString()?.Trim() ?? string.Empty);
+            if ((raw.StartsWith("[", StringComparison.Ordinal) && raw.EndsWith("]", StringComparison.Ordinal)) ||
+                (raw.StartsWith("{", StringComparison.Ordinal) && raw.EndsWith("}", StringComparison.Ordinal)))
+            {
+                try
+                {
+                    using var nestedDoc = JsonDocument.Parse(raw);
+                    return TryEnumerateNestedObjects(nestedDoc.RootElement, out nestedObjects);
+                }
+                catch
+                {
+                    return false;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool TryGetSectionInstancesArray(JsonElement obj, out JsonElement instancesArr)
+    {
+        instancesArr = default;
+        if (obj.ValueKind != JsonValueKind.Object) return false;
+
+        if (obj.TryGetProperty("__sectionInstances", out var secProp))
+        {
+            if (secProp.ValueKind == JsonValueKind.Array)
+            {
+                instancesArr = secProp;
+                return true;
+            }
+            if (obj.TryGetProperty("instances", out var instProp) && instProp.ValueKind == JsonValueKind.Array)
+            {
+                instancesArr = instProp;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string UnwrapDoubleEncodedJsonString(string raw)
+    {
+        var current = raw;
+        for (int i = 0; i < 3; i++)
+        {
+            if (current.Length >= 2 && current.StartsWith("\"", StringComparison.Ordinal) && current.EndsWith("\"", StringComparison.Ordinal))
+            {
+                try
+                {
+                    var unwrapped = JsonSerializer.Deserialize<string>(current);
+                    if (!string.IsNullOrWhiteSpace(unwrapped))
+                    {
+                        current = unwrapped.Trim();
+                        continue;
+                    }
+                }
+                catch
+                {
+                    break;
+                }
+            }
+            break;
+        }
+        return current;
+    }
+
+    private static string? TryExtractWrapperOptionText(JsonElement obj)
+    {
+        if (obj.ValueKind != JsonValueKind.Object) return null;
+
+        var allowedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "id", "_id", "key", "uid", "label", "displaylabel", "displayname", "text", "title", "name",
+            "value", "code", "description", "elementcode", "elementname", "selected", "checked", "disabled",
+            "fee", "amount", "price", "sortorder", "order", "serialnumber", "serial", "serialno", "sn"
+        };
+
+        var props = obj.EnumerateObject().ToList();
+        if (props.Count == 0) return null;
+        if (!props.All(p => allowedKeys.Contains(p.Name))) return null;
+
+        string? ReadProp(params string[] names)
+        {
+            foreach (var n in names)
+            {
+                var found = props.FirstOrDefault(p => string.Equals(p.Name, n, StringComparison.OrdinalIgnoreCase));
+                if (found.Value.ValueKind == JsonValueKind.String)
+                {
+                    var s = found.Value.GetString()?.Trim();
+                    if (!string.IsNullOrWhiteSpace(s) && !Guid.TryParse(s, out _)) return s;
+                }
+                else if (found.Value.ValueKind == JsonValueKind.Number)
+                {
+                    return found.Value.GetRawText();
+                }
+            }
+            return null;
+        }
+
+        var code = ReadProp("elementCode", "code");
+        var desc = ReadProp("elementName", "description", "name");
+        if (!string.IsNullOrWhiteSpace(code) && !string.IsNullOrWhiteSpace(desc))
+        {
+            return desc.Contains(code, StringComparison.OrdinalIgnoreCase) ? desc : $"{code} - {desc}";
+        }
+
+        return ReadProp("label", "displayLabel", "displayName", "text", "title", "elementName", "description", "name", "serialNumber", "serialNo", "serial", "sn", "code", "value");
+    }
+
+    private static string? BuildStructuredAddress(
+        ApplicantDetail? person,
+        CompanyDetail? company,
+        string? addressFromFields)
+    {
+        var segments = new List<string>();
+        void AddSegment(string? raw, string? prefix = null)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return;
+            var clean = raw.Trim();
+            if (IsPlaceholderText(clean)) return;
+            if (segments.Any(existing => existing.Contains(clean, StringComparison.OrdinalIgnoreCase))) return;
+            if (!string.IsNullOrWhiteSpace(prefix) && !clean.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && !clean.StartsWith("Barangay", StringComparison.OrdinalIgnoreCase))
+            {
+                segments.Add($"{prefix} {clean}");
+            }
+            else
+            {
+                segments.Add(clean);
+            }
+        }
+
+        if (person != null)
+        {
+            AddSegment(person.Address);
+            AddSegment(person.Barangay?.Name, "Brgy.");
+            AddSegment(person.Barangay?.Municipality?.Name);
+            AddSegment(person.Barangay?.Municipality?.Province?.Name);
+            AddSegment(person.Barangay?.Municipality?.Province?.Region?.Name);
+            AddSegment(person.ZipCode);
+        }
+
+        if (segments.Count > 0)
+        {
+            return string.Join(", ", segments);
+        }
+
+        if (!string.IsNullOrWhiteSpace(addressFromFields) && !IsPlaceholderText(addressFromFields))
+        {
+            return addressFromFields.Trim();
+        }
+
+        if (!string.IsNullOrWhiteSpace(company?.Address) && !IsPlaceholderText(company.Address))
+        {
+            return company.Address.Trim();
+        }
+
+        return null;
+    }
+
+    private static bool IsPlaceholderText(string value)
+    {
+        var trimmed = value.Trim();
+        return trimmed.Length == 0 ||
+               trimmed.Equals("N/A", StringComparison.OrdinalIgnoreCase) ||
+               trimmed.Equals("NA", StringComparison.OrdinalIgnoreCase) ||
+               trimmed.Equals("NONE", StringComparison.OrdinalIgnoreCase) ||
+               trimmed.Equals("NULL", StringComparison.OrdinalIgnoreCase) ||
+               trimmed == "-" ||
+               trimmed == "--" ||
+               trimmed == "[]" ||
+               trimmed == "{}" ||
+               trimmed == "[{}]" ||
+               trimmed.Equals("[object Object]", StringComparison.OrdinalIgnoreCase);
     }
 
     private static string NormalizePropertyKey(string key)
@@ -982,6 +1509,7 @@ public static class IssuedDocumentPrintMapper
             JsonValueKind.Array => string.Join(", ", el.EnumerateArray()
                 .Select(ExtractJsonElementScalar)
                 .Where(s => !string.IsNullOrWhiteSpace(s))),
+            JsonValueKind.Object => TryExtractWrapperOptionText(el),
             _ => null
         };
     }
@@ -989,12 +1517,14 @@ public static class IssuedDocumentPrintMapper
     /// <summary>
     /// Ensures raw JSON form responses (repeater arrays, serialized objects) never leak
     /// verbatim into plain-text fields on issued documents.
-    /// Converts JSON string arrays (e.g. checkbox selections) to readable comma-separated text.
+    /// Unwraps repeatable __sectionInstances envelopes, option wrapper objects, and
+    /// JSON string arrays (e.g. checkbox selections) into readable comma-separated text.
     /// </summary>
     public static string? SanitizeScalarText(string? rawValue)
     {
         if (string.IsNullOrWhiteSpace(rawValue)) return null;
-        var trimmed = rawValue.Trim();
+        var trimmed = UnwrapDoubleEncodedJsonString(rawValue.Trim());
+        if (IsPlaceholderText(trimmed)) return null;
 
         if ((trimmed.StartsWith("[", StringComparison.Ordinal) && trimmed.EndsWith("]", StringComparison.Ordinal)) ||
             (trimmed.StartsWith("{", StringComparison.Ordinal) && trimmed.EndsWith("}", StringComparison.Ordinal)))
@@ -1009,16 +1539,29 @@ public static class IssuedDocumentPrintMapper
                     {
                         if (item.ValueKind == JsonValueKind.String)
                         {
-                            var s = item.GetString()?.Trim();
+                            var s = SanitizeScalarText(item.GetString());
                             if (!string.IsNullOrWhiteSpace(s)) scalarItems.Add(s);
                         }
                         else if (item.ValueKind == JsonValueKind.Number)
                         {
                             scalarItems.Add(item.GetRawText());
                         }
+                        else if (item.ValueKind == JsonValueKind.Object)
+                        {
+                            var optText = TryExtractWrapperOptionText(item);
+                            if (string.IsNullOrWhiteSpace(optText))
+                            {
+                                // Contains nested multi-column repeater row — do not dump raw JSON as scalar text
+                                return null;
+                            }
+                            scalarItems.Add(optText);
+                        }
+                        else if (item.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+                        {
+                            continue;
+                        }
                         else
                         {
-                            // Contains nested object/repeater row — do not dump raw JSON as scalar text
                             return null;
                         }
                     }
@@ -1026,7 +1569,22 @@ public static class IssuedDocumentPrintMapper
                     return scalarItems.Count > 0 ? string.Join(", ", scalarItems.Distinct(StringComparer.OrdinalIgnoreCase)) : null;
                 }
 
-                // Raw JSON object — do not dump verbatim into scalar text fields
+                if (doc.RootElement.ValueKind == JsonValueKind.Object)
+                {
+                    if (TryGetSectionInstancesArray(doc.RootElement, out var instancesArr))
+                    {
+                        var vals = instancesArr.EnumerateArray()
+                            .Select(ExtractJsonElementScalar)
+                            .Where(s => !string.IsNullOrWhiteSpace(s))
+                            .Distinct(StringComparer.OrdinalIgnoreCase)
+                            .ToList();
+                        return vals.Count > 0 ? string.Join(", ", vals) : null;
+                    }
+
+                    // Unwrap recognized single-value option/element objects; reject arbitrary raw objects
+                    return TryExtractWrapperOptionText(doc.RootElement);
+                }
+
                 return null;
             }
             catch
@@ -1044,18 +1602,41 @@ public static class IssuedDocumentPrintMapper
 
     private static string? FindScalarFieldValue(List<FormFieldValue> fieldValues, params string[] keywords)
     {
-        foreach (var f in fieldValues)
-        {
-            if (string.IsNullOrWhiteSpace(f.Value)) continue;
-            bool labelMatched = keywords.Any(k =>
-                (f.CustomLabel != null && f.CustomLabel.Contains(k, StringComparison.OrdinalIgnoreCase)) ||
-                (f.Field?.Label != null && f.Field.Label.Contains(k, StringComparison.OrdinalIgnoreCase)));
-            if (!labelMatched) continue;
+        return FindScalarFieldValueExcluding(fieldValues, Array.Empty<string>(), keywords);
+    }
 
-            var sanitized = SanitizeScalarText(f.Value);
-            if (!string.IsNullOrWhiteSpace(sanitized))
+    private static string? FindScalarFieldValueExcluding(
+        List<FormFieldValue> fieldValues,
+        string[] excludeKeywords,
+        params string[] keywords)
+    {
+        // Prioritize keywords in order so exact/high-priority labels win over generic fallbacks
+        foreach (var k in keywords)
+        {
+            foreach (var f in fieldValues)
             {
-                return sanitized;
+                if (string.IsNullOrWhiteSpace(f.Value)) continue;
+
+                var customLabel = f.CustomLabel ?? string.Empty;
+                var fieldLabel = f.Field?.Label ?? string.Empty;
+                var combinedLabel = $"{customLabel} {fieldLabel}";
+
+                if (excludeKeywords.Length > 0 &&
+                    excludeKeywords.Any(ex => combinedLabel.Contains(ex, StringComparison.OrdinalIgnoreCase)))
+                {
+                    continue;
+                }
+
+                bool labelMatched =
+                    customLabel.Contains(k, StringComparison.OrdinalIgnoreCase) ||
+                    fieldLabel.Contains(k, StringComparison.OrdinalIgnoreCase);
+                if (!labelMatched) continue;
+
+                var sanitized = SanitizeScalarText(f.Value);
+                if (!string.IsNullOrWhiteSpace(sanitized))
+                {
+                    return sanitized;
+                }
             }
         }
 
@@ -1064,10 +1645,14 @@ public static class IssuedDocumentPrintMapper
 
     private static FormFieldValue? FindField(List<FormFieldValue> fieldValues, params string[] keywords)
     {
-        return fieldValues.FirstOrDefault(f =>
-            !string.IsNullOrWhiteSpace(f.Value) &&
-            keywords.Any(k =>
-                (f.CustomLabel != null && f.CustomLabel.Contains(k, StringComparison.OrdinalIgnoreCase)) ||
-                (f.Field?.Label != null && f.Field.Label.Contains(k, StringComparison.OrdinalIgnoreCase))));
+        foreach (var k in keywords)
+        {
+            var found = fieldValues.FirstOrDefault(f =>
+                !string.IsNullOrWhiteSpace(f.Value) &&
+                ((f.CustomLabel != null && f.CustomLabel.Contains(k, StringComparison.OrdinalIgnoreCase)) ||
+                 (f.Field?.Label != null && f.Field.Label.Contains(k, StringComparison.OrdinalIgnoreCase))));
+            if (found != null) return found;
+        }
+        return null;
     }
 }

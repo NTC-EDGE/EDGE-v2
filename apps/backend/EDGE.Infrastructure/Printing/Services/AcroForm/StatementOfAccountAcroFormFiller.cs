@@ -565,14 +565,16 @@ public static class StatementOfAccountAcroFormFiller
         bool bold)
     {
         if (string.IsNullOrWhiteSpace(value)) return;
-        var text = value.Trim();
-        var maxChars = Math.Max(6, (int)(width / (fontSize * 0.52f)));
-        if (text.Length > maxChars)
-        {
-            text = text[..Math.Max(1, maxChars - 1)] + "…";
-        }
+        var text = AcroFormTextFitHelper.NormalizeForPdfText(value);
+        if (string.IsNullOrWhiteSpace(text)) return;
 
-        var paragraph = new Paragraph(text).SetFontSize(fontSize);
+        float usableWidth = Math.Max(8f, width - 3f);
+        float estimatedWidth = text.Length * fontSize * 0.52f;
+        float fittedSize = estimatedWidth > usableWidth && estimatedWidth > 0.01f
+            ? Math.Clamp(fontSize * (usableWidth / estimatedWidth), 4.5f, fontSize)
+            : fontSize;
+
+        var paragraph = new Paragraph(text).SetFontSize(fittedSize);
         if (bold) paragraph.SetBold();
 
         float anchorX = alignment switch
@@ -581,18 +583,13 @@ public static class StatementOfAccountAcroFormFiller
             TextAlignment.RIGHT => x + width - 1.5f,
             _ => x + 1.5f
         };
-        float baselineY = y + Math.Max(1.0f, (height - fontSize) / 2f) + 0.5f;
+        float baselineY = y + Math.Max(1.0f, (height - fittedSize) / 2f) + 0.5f;
         layoutCanvas.ShowTextAligned(paragraph, anchorX, baselineY, alignment);
     }
 
     private static void SetField(PdfAcroForm form, string fieldName, string? value)
     {
-        if (string.IsNullOrWhiteSpace(value)) return;
-        var field = form.GetField(fieldName);
-        if (field != null)
-        {
-            field.SetValue(value);
-        }
+        AcroFormTextFitHelper.SetFieldFitted(form, fieldName, value);
     }
 
     private static void DrawCheckbox(PdfCanvas canvas, float x, float y, float w, float h, float boxSize, bool isChecked)

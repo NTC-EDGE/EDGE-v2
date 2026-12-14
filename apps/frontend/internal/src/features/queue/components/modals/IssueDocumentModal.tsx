@@ -36,6 +36,7 @@ import { IssuedDocumentPrintModal } from './IssuedDocumentPrintModal';
 import { ClientFeedbackStatusBanner } from '../../features/walkInFeedback/components/ClientFeedbackStatusBanner';
 import { DocumentPrintOptions } from '../../types/documentPrintTypes';
 import {
+  extractTechnicalFieldsFromFormResponses,
   findMatchingTemplate,
   generateAccountableFormOverlayHtml,
   generateStatutoryDocumentHtml,
@@ -75,22 +76,6 @@ function resolveCanonicalDocumentType(
     return 'License';
   }
   return 'Certificate';
-}
-
-function extractCleanScalarFieldValue(
-  fields: ReadonlyArray<{ fieldLabel?: string; value?: string }> | undefined,
-  keywords: readonly string[]
-): string {
-  if (!fields || fields.length === 0) return '';
-  for (const field of fields) {
-    const label = (field.fieldLabel ?? '').toLowerCase();
-    const raw = (field.value ?? '').trim();
-    if (!raw || raw.startsWith('{') || raw.startsWith('[')) continue;
-    if (keywords.some((kw) => label.includes(kw))) {
-      return raw;
-    }
-  }
-  return '';
 }
 
 interface IssueDocumentModalProps {
@@ -245,11 +230,12 @@ export function IssueDocumentModal({
         setIsRenewal(Boolean(d.isRenewal));
         setPreviousExpiryDate(d.previousExpiryDate ? String(d.previousExpiryDate) : '');
 
-        // Pre-fill technical fields from clean scalar form values when available
+        // Pre-fill technical fields from form values (including nested particulars[].equipments[] & __sectionInstances)
         const fieldPool = activeApplicant?.formFieldValues ?? app.formFieldValues;
-        setCallSign((prev) => prev || extractCleanScalarFieldValue(fieldPool, ['call sign', 'preferred call sign']));
-        setStationClass((prev) => prev || extractCleanScalarFieldValue(fieldPool, ['station class', 'class of station', 'class of amateur']));
-        setFrequencyBand((prev) => prev || extractCleanScalarFieldValue(fieldPool, ['frequency band', 'frequency range', 'frequency(ies)', 'frequency']));
+        const extractedTech = extractTechnicalFieldsFromFormResponses(fieldPool);
+        setCallSign((prev) => prev || extractedTech.callSign);
+        setStationClass((prev) => prev || extractedTech.stationClass);
+        setFrequencyBand((prev) => prev || extractedTech.frequencyBand);
 
         // Set default expiry date from backend recommendation (or 3 years licenses / 1 year certificates)
         if (typeof d.recommendedExpiryDate === 'string' && d.recommendedExpiryDate.trim().length > 0) {
@@ -287,9 +273,10 @@ export function IssueDocumentModal({
         setOfficialReceiptNumber(cleanOr(rawDefaultOr));
         setDocumentType(defaultCanonicalDocType);
         const fieldPool = activeApplicant?.formFieldValues ?? app.formFieldValues;
-        setCallSign((prev) => prev || extractCleanScalarFieldValue(fieldPool, ['call sign', 'preferred call sign']));
-        setStationClass((prev) => prev || extractCleanScalarFieldValue(fieldPool, ['station class', 'class of station', 'class of amateur']));
-        setFrequencyBand((prev) => prev || extractCleanScalarFieldValue(fieldPool, ['frequency band', 'frequency range', 'frequency(ies)', 'frequency']));
+        const extractedTech = extractTechnicalFieldsFromFormResponses(fieldPool);
+        setCallSign((prev) => prev || extractedTech.callSign);
+        setStationClass((prev) => prev || extractedTech.stationClass);
+        setFrequencyBand((prev) => prev || extractedTech.frequencyBand);
       }
     };
 
@@ -1422,8 +1409,14 @@ export function IssueDocumentModal({
                         </View>
                       </View>
 
-                      {/* Call Sign, Station Class & Frequency Band (if applicable) */}
-                      {(isLicenseCategory || documentType === 'License') && (
+                      {/* Call Sign, Station Class & Frequency Band (shown for Licenses, Certificates, Permits, or whenever extracted) */}
+                      {(isLicenseCategory ||
+                        documentType === 'License' ||
+                        documentType === 'Certificate' ||
+                        documentType === 'Permit' ||
+                        callSign.trim().length > 0 ||
+                        stationClass.trim().length > 0 ||
+                        frequencyBand.trim().length > 0) && (
                         <>
                           <View style={styles.fieldGroup}>
                             <Text

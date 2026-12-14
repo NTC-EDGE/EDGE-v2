@@ -1,3 +1,5 @@
+import type { IssuedDocumentDetailDto } from '@edge/api';
+
 export type ApplicationStatus =
   | 'Draft'
   | 'Submitted'
@@ -367,6 +369,7 @@ export interface ApplicationData {
     email: string;
   };
   formFieldValues?: Array<{ fieldId: string; fieldLabel: string; value: string }>;
+  issuedDocumentDetails?: IssuedDocumentDetailDto[];
   note: string;
   remarks?: string;
   soaRemarks?: string;

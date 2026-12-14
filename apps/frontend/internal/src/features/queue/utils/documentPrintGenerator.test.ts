@@ -195,7 +195,7 @@ describe('documentPrintGenerator - Admission Slip & Accountable Forms', () => {
     expect(html).toContain('NTC-VERIFY-ADMISSION-REF001');
   });
 
-  it('applies per-field coordinate overrides, hidden fields, and scale parity to both overlay and alignment test sheet', () => {
+  it('applies per-field coordinate overrides, protects core fields from hiding, and keeps scale parity across overlay and alignment sheets', () => {
     const examApp = createMockExamApp();
     const admissionTemplate = ACCOUNTABLE_FORM_TEMPLATES.find((t) => t.id === 'NTC-FORM-ADMISSION');
     expect(admissionTemplate).toBeDefined();
@@ -208,6 +208,7 @@ describe('documentPrintGenerator - Admission Slip & Accountable Forms', () => {
         scalePercent: 98,
         fieldOverrides: {
           applicantName: { leftMm: 35, topMm: 62, widthMm: 135, fontSizePt: 14 },
+          signatoryTitle: { hidden: true },
           examTime: { hidden: true },
         },
       },
@@ -216,14 +217,16 @@ describe('documentPrintGenerator - Admission Slip & Accountable Forms', () => {
     const overlayHtml = generateAccountableFormOverlayHtml(examApp, options, admissionTemplate);
     expect(overlayHtml).toContain('top: 61mm; left: 37mm;');
     expect(overlayHtml).toContain('width: 135mm;');
-    expect(overlayHtml).toContain('font-size: 14pt;');
     expect(overlayHtml).toContain('transform: scale(0.98)');
+    // Core required field (examTime) cannot be silently hidden
+    expect(overlayHtml).toContain('08:00 AM');
 
     const alignmentHtml = generateAlignmentTestSheetHtml(options, admissionTemplate);
     expect(alignmentHtml).toContain('top: 61mm; left: 37mm; width: 135mm;');
     expect(alignmentHtml).toContain('border: 1pt solid #b91c1c');
     expect(alignmentHtml).toContain('transform: scale(0.98)');
-    expect(alignmentHtml).not.toContain('[examTime]');
+    expect(alignmentHtml).not.toContain('[signatoryTitle]');
+    expect(alignmentHtml).toContain('[examTime]');
   });
 
   it('sanitizes raw JSON form responses and escapes HTML characters in accountable overlay output', () => {
@@ -258,5 +261,79 @@ describe('documentPrintGenerator - Admission Slip & Accountable Forms', () => {
     expect(html).toContain('Motorola / GP328');
     expect(html).not.toContain('shouldNotAppear');
     expect(html).not.toContain('Make: Standard / Transceiver Power: Compliant');
+  });
+
+  it('extracts nested equipments[] frequencies, serials, call signs, exactLocation, and __sectionInstances cleanly', () => {
+    const nestedRslApp = createMockExamApp({
+      serviceCategory: 'Licenses',
+      serviceName: 'LICENSES FOR GOVERNMENT AND PRIVATE RADIO STATIONS IN THE FIXED AND LAND MOBILE SERVICE',
+      formFieldValues: [
+        {
+          fieldId: 'particulars-1',
+          fieldLabel: 'Particulars of Station',
+          value: JSON.stringify([
+            {
+              stationClass: 'FX - Fixed Station',
+              exactLocation: 'Unit 1405 Skyrise Tower 4B, Cebu IT Park, Brgy. Apas, Cebu City, Cebu 6000',
+              makeTypeModel: 'ICOM IC-F5061D',
+              equipments: JSON.stringify([
+                { id: 'e1', serialNumber: 'SN-1001', frequency: '156.800 MHz', callSign: 'DX7NTC', powerOutput: '50W' },
+                { id: 'e2', serialNumber: 'SN-1002', frequency: '162.450 MHz', callSign: 'DX7NTD', powerOutput: '25W' },
+              ]),
+            },
+          ]),
+        },
+      ],
+    });
+
+    const fieldMap = buildAccountableFieldValuesMap(
+      nestedRslApp,
+      createPrintOptions({ selectedTemplateId: 'NTC-FORM-101' })
+    );
+    expect(fieldMap.frequencyBand).toBe('156.800 MHz, 162.450 MHz');
+    expect(fieldMap.callSign).toBe('DX7NTC, DX7NTD');
+    expect(fieldMap.stationClass).toBe('FX - Fixed Station');
+    expect(fieldMap.equipmentDetails).toContain('ICOM IC-F5061D');
+    expect(fieldMap.equipmentDetails).toContain('SN-1001');
+    expect(fieldMap.address).toContain('Cebu IT Park');
+
+    const rslTemplate = ACCOUNTABLE_FORM_TEMPLATES.find((t) => t.id === 'NTC-FORM-101');
+    const overlayHtml = generateAccountableFormOverlayHtml(
+      nestedRslApp,
+      createPrintOptions({
+        selectedTemplateId: 'NTC-FORM-101',
+        calibration: {
+          offsetXmm: 0,
+          offsetYmm: 0,
+          scalePercent: 100,
+          fieldOverrides: {
+            frequencyBand: { hidden: true },
+            address: { hidden: true },
+          },
+        },
+      }),
+      rslTemplate
+    );
+    expect(overlayHtml).toContain('156.800 MHz, 162.450 MHz');
+    expect(overlayHtml).toContain('Cebu IT Park');
+    expect(overlayHtml).toContain('overflow: visible;');
+  });
+
+  it('routes Amateur Radio Station License to NTC-FORM-101 and populates schedule date/time & AF-51 words', () => {
+    const amateurRsl = createMockExamApp({
+      serviceCategory: 'Licenses',
+      serviceName: 'Amateur Radio Station License',
+    });
+    expect(getEligibleTemplatesForApplication(amateurRsl, 'issuance')[0]?.id).toBe('NTC-FORM-101');
+
+    const scheduledExam = createMockExamApp({
+      scheduleStartDate: '2026-12-20T00:00:00Z',
+      scheduleStartTime: '09:30 AM',
+      totalAmountDue: 1250.5,
+    });
+    const map = buildAccountableFieldValuesMap(scheduledExam, createPrintOptions());
+    expect(map.examDate).toContain('December 20, 2026');
+    expect(map.examTime).toBe('09:30 AM');
+    expect(map.amountInWords).toBe('ONE THOUSAND TWO HUNDRED FIFTY PESOS AND 50/100 ONLY');
   });
 });

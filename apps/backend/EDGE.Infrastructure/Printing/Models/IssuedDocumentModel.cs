@@ -135,6 +135,10 @@ public class IssuedDocumentModel
     public bool IsAlternateIssuer { get; set; }
     public string? OriginalEvaluatorName { get; set; }
 
+    // Optional e-signature images resolved from Regional Signatories configuration
+    public byte[]? SignatorySignatureBytes { get; set; }
+    public byte[]? EvaluatorSignatureBytes { get; set; }
+
     // Applicant ID Photo (1" x 1")
     public Guid? ApplicantPhotoStoredFileId { get; set; }
     public string? ApplicantPhotoUrl { get; set; }

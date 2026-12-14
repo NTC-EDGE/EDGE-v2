@@ -39,14 +39,15 @@ public static class OfficialReceiptAcroFormFiller
             var form = PdfAcroForm.GetAcroForm(pdfDoc, true);
             if (form != null)
             {
-                SetField(form, "ORNumber", model.ReceiptNo);
-                SetField(form, "DateCreated", model.Date);
-                SetField(form, "ApplicantName", model.Payor);
+                var fontCache = new AcroFormFontCache();
+                SetField(form, "ORNumber", model.ReceiptNo, fontCache);
+                SetField(form, "DateCreated", model.Date, fontCache);
+                SetField(form, "ApplicantName", model.Payor, fontCache);
 
                 string amountStr = model.TotalAmount.HasValue && model.TotalAmount.Value > 0 ? model.TotalAmount.Value.ToString("N2") : string.Empty;
-                SetField(form, "Amount", amountStr);
-                SetField(form, "Total", amountStr);
-                SetField(form, "AmountInWords", model.AmountInWords);
+                SetField(form, "Amount", amountStr, fontCache);
+                SetField(form, "Total", amountStr, fontCache);
+                SetField(form, "AmountInWords", model.AmountInWords, fontCache);
 
                 var safeItems = (model.Items ?? new System.Collections.Generic.List<OfficialReceiptItem>())
                     .Where(i => i != null);
@@ -57,8 +58,8 @@ public static class OfficialReceiptAcroFormFiller
                             ? $"{i.NatureOfCollection}: PHP {i.Amount.Value:N2}"
                             : i.NatureOfCollection)
                         .Where(s => !string.IsNullOrWhiteSpace(s)));
-                SetField(form, "DetailsOfPayment", !string.IsNullOrWhiteSpace(details) ? details : "Assessment & Regulatory Fees");
-                SetField(form, "Cashier", model.CollectingOfficer ?? "Collecting Officer");
+                SetField(form, "DetailsOfPayment", !string.IsNullOrWhiteSpace(details) ? details : "Assessment & Regulatory Fees", fontCache);
+                SetField(form, "Cashier", model.CollectingOfficer ?? "Collecting Officer", fontCache);
 
                 // Payment mode checkboxes (CheckBox0: Cash, CheckBox1: Check)
                 if (model.SelectedPaymentType == PaymentType.Cash)
@@ -68,7 +69,7 @@ public static class OfficialReceiptAcroFormFiller
                 else if (model.SelectedPaymentType == PaymentType.Check || model.SelectedPaymentType == PaymentType.CheckOrPmo)
                 {
                     SetCheckboxChecked(form, "CheckBox1");
-                    SetField(form, "CheckDate", model.DateOfTreasuryWarrantCheckMoneyOrder);
+                    SetField(form, "CheckDate", model.DateOfTreasuryWarrantCheckMoneyOrder, fontCache);
                 }
 
                 // Flatten all fields to bake into the official government document
@@ -150,21 +151,9 @@ public static class OfficialReceiptAcroFormFiller
         QrCodeRenderHelper.StampQrOnPdfPage(pdfDoc, page, rect, payload);
     }
 
-    private static void SetField(PdfAcroForm form, string fieldName, string? value)
+    private static void SetField(PdfAcroForm form, string fieldName, string? value, AcroFormFontCache fontCache)
     {
-        if (string.IsNullOrWhiteSpace(value)) return;
-        var field = form.GetField(fieldName);
-        if (field != null)
-        {
-            try
-            {
-                field.SetValue(value);
-            }
-            catch
-            {
-                // Ignore individual AcroForm field write errors so the rest of the receipt still renders
-            }
-        }
+        AcroFormTextFitHelper.SetFieldFitted(form, fieldName, value, fontCache);
     }
 
     private static void SetCheckboxChecked(PdfAcroForm form, string fieldName)

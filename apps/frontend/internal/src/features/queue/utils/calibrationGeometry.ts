@@ -76,6 +76,43 @@ export function computeSheetDimensionsMm(
   };
 }
 
+const CORE_REQUIRED_ACCOUNTABLE_FIELD_IDS = new Set<string>([
+  'formNumber',
+  'licenseNumber',
+  'applicantName',
+  'address',
+  'callSign',
+  'stationClass',
+  'serviceCategory',
+  'serviceName',
+  'frequencyBand',
+  'equipmentDetails',
+  'issueDate',
+  'expiryDate',
+  'orNumber',
+  'signatoryName',
+  'examFor',
+  'examVenue',
+  'examDate',
+  'examTime',
+  'totalAmount',
+  'amountInWords',
+  'monthOf',
+  'licenseFee',
+  'filingFee',
+  'inspectionFee',
+  'sufFee',
+  'dstFee',
+]);
+
+/**
+ * Core accountable fields (service name, location/address, frequencies, applicant name,
+ * control numbers, dates, fees, signatory) must never be silently hidden on official forms.
+ */
+export function isCoreRequiredAccountableField(fieldId: string): boolean {
+  return CORE_REQUIRED_ACCOUNTABLE_FIELD_IDS.has(fieldId);
+}
+
 export function getDefaultFieldDimensionsMm(field: AccountableFormFieldCoordinate): {
   widthMm: number;
   heightMm: number;
@@ -125,7 +162,7 @@ export function resolveTemplateFields(
         ? override.fontSizePt
         : (field.fontSizePt ?? 10)
     );
-    const hidden = override?.hidden === true;
+    const hidden = !isCoreRequiredAccountableField(field.id) && override?.hidden === true;
 
     const deltaTopMm = roundMm(configuredTopMm - field.topMm);
     const deltaLeftMm = roundMm(configuredLeftMm - field.leftMm);

@@ -72,6 +72,9 @@ describe('calibrationGeometry & printer profile persistence', () => {
           widthMm: 130,
           fontSizePt: 13,
         },
+        signatoryTitle: {
+          hidden: true,
+        },
         examTime: {
           hidden: true,
         },
@@ -90,9 +93,14 @@ describe('calibrationGeometry & printer profile persistence', () => {
     expect(nameField?.deltaTopMm).toBe(2);
     expect(nameField?.isModified).toBe(true);
 
+    // Optional field can be hidden
+    const sigTitleField = resolved.find((f) => f.id === 'signatoryTitle');
+    expect(sigTitleField?.hidden).toBe(true);
+    expect(sigTitleField?.isModified).toBe(true);
+
+    // Core required field cannot be hidden
     const timeField = resolved.find((f) => f.id === 'examTime');
-    expect(timeField?.hidden).toBe(true);
-    expect(timeField?.isModified).toBe(true);
+    expect(timeField?.hidden).toBe(false);
   });
 
   it('nudges a field with arrow-key increments and prunes override when moved back to default', () => {

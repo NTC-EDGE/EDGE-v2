@@ -471,22 +471,39 @@ export function ApplicationReviewScreenContent({
     let templateId: string | undefined;
     if (form?.name) {
       const nameLower = form.name.toLowerCase();
-      if (nameLower.includes('101') || nameLower.includes('radio station') || nameLower.includes('rsl')) {
+      if (nameLower.includes('admission') || nameLower.includes('exam') || nameLower.includes('1-01')) {
+        templateId = 'NTC-FORM-ADMISSION';
+      } else if (nameLower.includes('101') || nameLower.includes('radio station') || nameLower.includes('rsl')) {
         templateId = 'NTC-FORM-101';
-      } else if (nameLower.includes('102') || nameLower.includes('operator') || nameLower.includes('amateur')) {
-        templateId = 'NTC-FORM-102';
       } else if (nameLower.includes('301') || nameLower.includes('permit') || nameLower.includes('registration')) {
         templateId = 'NTC-FORM-301';
+      } else if (nameLower.includes('102') || nameLower.includes('operator') || nameLower.includes('amateur')) {
+        templateId = 'NTC-FORM-102';
       } else if (nameLower.includes('51') || nameLower.includes('receipt') || nameLower.includes('official receipt')) {
         templateId = 'AF-51';
+      } else if (nameLower.includes('soa') || nameLower.includes('statement of account')) {
+        templateId = 'NTC-FORM-SOA';
       }
     }
+    const latestIssued = selectedApplication?.issuedDocumentDetails?.[0];
     setIssuedPrintInitialOptions({
       outputMode: form?.section === 'ACCOUNTABLE FORM' ? 'accountable_form' : 'plain_paper',
       selectedTemplateId: templateId,
+      issuedDocumentType: latestIssued?.documentType,
+      formNumber: latestIssued?.formNumber,
+      licenseNumber: latestIssued?.licenseNumber,
+      callSign: latestIssued?.callSign,
+      stationClass: latestIssued?.stationClass,
+      frequencyBand: latestIssued?.frequencyBand,
+      issueDate: latestIssued?.issueDate,
+      expiryDate: latestIssued?.expiryDate,
+      officialReceiptNumber: latestIssued?.officialReceiptNumber,
+      signatoryName: latestIssued?.issuedByStaffName,
+      remarks: latestIssued?.remarks,
+      qrCodeValue: latestIssued?.qrVerificationCode,
     });
     setShowIssuedPrintModal(true);
-  }, []);
+  }, [selectedApplication?.issuedDocumentDetails]);
 
   const handleCloseAnimated = () => {
     Animated.timing(fadeAnim, { toValue: 0, duration: 180, useNativeDriver: true }).start(() => {

@@ -20,6 +20,7 @@ import {
 import {
   ResolvedAccountableField,
   countModifiedFields,
+  isCoreRequiredAccountableField,
   resolveTemplateFields,
   roundMm,
 } from '../../utils/calibrationGeometry';
@@ -649,34 +650,56 @@ export function CalibrationInspectorPanel({
                   {selectedField.label}
                 </Text>
                 <View style={styles.inlineIconActions}>
-                  <TouchableOpacity
-                    onPress={() =>
-                      onUpdateFieldOverride(selectedField.id, {
-                        hidden: !selectedField.hidden,
-                      })
-                    }
-                    style={[
-                      styles.miniActionBtn,
-                      {
-                        backgroundColor: isDark ? colors.neutral[900] : colors.neutral[100],
-                        borderColor: isDark ? colors.neutral[700] : colors.neutral[300],
-                      },
-                    ]}
-                  >
-                    <Lucide
-                      name={selectedField.hidden ? 'eye-off' : 'eye'}
-                      size={11}
-                      color={selectedField.hidden ? '#DC2626' : colors.neutral[600]}
-                    />
-                    <Text
+                  {isCoreRequiredAccountableField(selectedField.id) ? (
+                    <View
                       style={[
-                        styles.miniActionText,
-                        { color: isDark ? colors.neutral[300] : colors.neutral[700] },
+                        styles.miniActionBtn,
+                        {
+                          backgroundColor: isDark ? colors.neutral[900] : '#EFF6FF',
+                          borderColor: isDark ? colors.neutral[700] : '#BFDBFE',
+                        },
                       ]}
                     >
-                      {selectedField.hidden ? 'Hidden' : 'Visible'}
-                    </Text>
-                  </TouchableOpacity>
+                      <Lucide name="eye" size={11} color="#2563EB" />
+                      <Text
+                        style={[
+                          styles.miniActionText,
+                          { color: isDark ? '#93C5FD' : '#1D4ED8' },
+                        ]}
+                      >
+                        Required
+                      </Text>
+                    </View>
+                  ) : (
+                    <TouchableOpacity
+                      onPress={() =>
+                        onUpdateFieldOverride(selectedField.id, {
+                          hidden: !selectedField.hidden,
+                        })
+                      }
+                      style={[
+                        styles.miniActionBtn,
+                        {
+                          backgroundColor: isDark ? colors.neutral[900] : colors.neutral[100],
+                          borderColor: isDark ? colors.neutral[700] : colors.neutral[300],
+                        },
+                      ]}
+                    >
+                      <Lucide
+                        name={selectedField.hidden ? 'eye-off' : 'eye'}
+                        size={11}
+                        color={selectedField.hidden ? '#DC2626' : colors.neutral[600]}
+                      />
+                      <Text
+                        style={[
+                          styles.miniActionText,
+                          { color: isDark ? colors.neutral[300] : colors.neutral[700] },
+                        ]}
+                      >
+                        {selectedField.hidden ? 'Hidden' : 'Visible'}
+                      </Text>
+                    </TouchableOpacity>
+                  )}
 
                   {selectedField.isModified && (
                     <TouchableOpacity

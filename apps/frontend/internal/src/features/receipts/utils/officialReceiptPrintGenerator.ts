@@ -10,7 +10,10 @@ import {
   PageOrientation,
   PAPER_DIMENSIONS,
 } from '../../queue/types/documentPrintTypes';
-import { openDocumentPrintWindow } from '../../queue/utils/documentPrintGenerator';
+import {
+  computeAutoFitFontSizePt,
+  openDocumentPrintWindow,
+} from '../../queue/utils/documentPrintGenerator';
 import { generateScannableQrSvg } from '../../queue/utils/qrSvgGenerator';
 
 export interface OfficialReceiptPrintOptions {
@@ -35,6 +38,15 @@ export const OFFICIAL_RECEIPT_PORTRAIT_DIMENSIONS = {
   widthMm: 139.7, // 5.5 inches
   heightMm: 215.9, // 8.5 inches
 };
+
+function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 function safeStr(val: unknown, fallback = ''): string {
   if (val === null || val === undefined) return fallback;
@@ -450,20 +462,31 @@ function generateOfficialReceiptOverlayHtml(
     ? receipt.lineItems
     : [{ id: '1', feeCode: 'REG-01', description: 'Payment of Regulatory Fees', amount: receipt.amount }];
 
+  // Keep all line items cleanly above Total Amount (top: 136mm) without clipping or overlapping
+  const rowStepMm = Math.min(6.5, Math.max(4.0, 60 / Math.max(1, lineItems.length)));
   const lineItemsHtml = lineItems.map((item, idx) => {
-    const topPos = 72 + offsetY + (idx * 6.5);
+    const topPos = Math.round((72 + offsetY + (idx * rowStepMm)) * 10) / 10;
+    const descText = safeStr(item.description, 'Regulatory Fee');
+    const descFontPt = computeAutoFitFontSizePt(descText, 62, Math.max(4.0, rowStepMm - 0.5), 8);
     return `
-      <div style="position: absolute; top: ${topPos}mm; left: ${12 + offsetX}mm; width: 62mm; font-size: 8pt; white-space: nowrap; overflow: hidden;">
-        ${item.description}
+      <div class="field" style="top: ${topPos}mm; left: ${12 + offsetX}mm; width: 62mm; font-size: ${descFontPt}pt;">
+        ${escapeHtml(descText)}
       </div>
-      <div style="position: absolute; top: ${topPos}mm; left: ${76 + offsetX}mm; width: 22mm; font-size: 8pt; font-family: monospace; text-align: center;">
-        ${item.feeCode}
+      <div class="field" style="top: ${topPos}mm; left: ${76 + offsetX}mm; width: 22mm; font-size: ${Math.min(8, descFontPt)}pt; font-family: monospace; text-align: center;">
+        ${escapeHtml(safeStr(item.feeCode))}
       </div>
-      <div style="position: absolute; top: ${topPos}mm; left: ${100 + offsetX}mm; width: 28mm; font-size: 8.5pt; font-weight: bold; text-align: right;">
+      <div class="field" style="top: ${topPos}mm; left: ${100 + offsetX}mm; width: 28mm; font-size: 8.5pt; font-weight: bold; text-align: right;">
         ${item.amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
       </div>
     `;
   }).join('\n');
+
+  const agencyFontPt = computeAutoFitFontSizePt(agencyOffice, 95, 7.5, 8.5);
+  const payorNameText = safeStr(receipt.payorName);
+  const payorNameFontPt = computeAutoFitFontSizePt(payorNameText, 105, 7.5, 9);
+  const payorAddrText = safeStr(receipt.payorAddress);
+  const payorAddrFontPt = computeAutoFitFontSizePt(payorAddrText, 105, 18, 8);
+  const amountWordsFontPt = computeAutoFitFontSizePt(amountWords, 114, 11, 8);
 
   const activeLogos = options.reportLogos ?? buildReportLogoConfig();
   const orQrCode = `NTC-OR-${safeStr(receipt.officialReceiptNumber, 'OFFICIAL')}`;
@@ -473,7 +496,7 @@ function generateOfficialReceiptOverlayHtml(
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>Accountable Form 51 Overlay - ${receipt.officialReceiptNumber}</title>
+  <title>Accountable Form 51 Overlay - ${escapeHtml(safeStr(receipt.officialReceiptNumber))}</title>
   <style>
     @page {
       size: ${sizeCss};
@@ -486,12 +509,12 @@ function generateOfficialReceiptOverlayHtml(
     }
     body {
       width: ${widthMm}mm;
-      height: ${heightMm}mm;
+      min-height: ${heightMm}mm;
       margin: 0;
       padding: 0;
       position: relative;
       background: transparent;
-      overflow: hidden;
+      overflow: visible;
       font-family: Arial, Helvetica, sans-serif;
       color: #000000;
       transform: scale(${scale});
@@ -502,33 +525,37 @@ function generateOfficialReceiptOverlayHtml(
     .field {
       position: absolute;
       line-height: 1.2;
+      white-space: normal;
+      word-break: break-word;
+      overflow-wrap: anywhere;
+      overflow: visible;
     }
   </style>
 </head>
 <body>
   <!-- Date Field -->
   <div class="field" style="top: ${26 + offsetY}mm; left: ${24 + offsetX}mm; width: 45mm; font-size: 8.5pt;">
-    ${dateStr}
+    ${escapeHtml(dateStr)}
   </div>
 
   <!-- Official Receipt Number (if not pre-numbered, fills designated box) -->
   <div class="field" style="top: ${22 + offsetY}mm; left: ${92 + offsetX}mm; width: 38mm; font-size: 11pt; font-weight: bold; font-family: monospace; text-align: right; color: #dc2626;">
-    ${receipt.officialReceiptNumber}
+    ${escapeHtml(safeStr(receipt.officialReceiptNumber))}
   </div>
 
   <!-- Agency / Office -->
-  <div class="field" style="top: ${36 + offsetY}mm; left: ${30 + offsetX}mm; width: 95mm; font-size: 8.5pt;">
-    ${agencyOffice}
+  <div class="field" style="top: ${36 + offsetY}mm; left: ${30 + offsetX}mm; width: 95mm; font-size: ${agencyFontPt}pt;">
+    ${escapeHtml(agencyOffice)}
   </div>
 
   <!-- Payor Name -->
-  <div class="field" style="top: ${44 + offsetY}mm; left: ${22 + offsetX}mm; width: 105mm; font-size: 9pt; font-weight: bold;">
-    ${receipt.payorName}
+  <div class="field" style="top: ${44 + offsetY}mm; left: ${22 + offsetX}mm; width: 105mm; font-size: ${payorNameFontPt}pt; font-weight: bold;">
+    ${escapeHtml(payorNameText)}
   </div>
 
   <!-- Payor Address -->
-  <div class="field" style="top: ${52 + offsetY}mm; left: ${22 + offsetX}mm; width: 105mm; font-size: 8pt;">
-    ${safeStr(receipt.payorAddress)}
+  <div class="field" style="top: ${52 + offsetY}mm; left: ${22 + offsetX}mm; width: 105mm; font-size: ${payorAddrFontPt}pt;">
+    ${escapeHtml(payorAddrText)}
   </div>
 
   <!-- Dynamic Line Items -->
@@ -536,22 +563,22 @@ function generateOfficialReceiptOverlayHtml(
 
   <!-- Total Amount (in Figures) -->
   <div class="field" style="top: ${136 + offsetY}mm; left: ${98 + offsetX}mm; width: 30mm; font-size: 9.5pt; font-weight: bold; text-align: right;">
-    ${amountStr}
+    ${escapeHtml(amountStr)}
   </div>
 
   <!-- Total Amount in Words -->
-  <div class="field" style="top: ${146 + offsetY}mm; left: ${14 + offsetX}mm; width: 114mm; font-size: 8pt; line-height: 1.2; text-transform: uppercase;">
-    ${amountWords}
+  <div class="field" style="top: ${146 + offsetY}mm; left: ${14 + offsetX}mm; width: 114mm; font-size: ${amountWordsFontPt}pt; line-height: 1.2; text-transform: uppercase;">
+    ${escapeHtml(amountWords)}
   </div>
 
   <!-- Payment Mode Checkbox indicators -->
   <div class="field" style="top: ${158 + offsetY}mm; left: ${14 + offsetX}mm; width: 114mm; font-size: 7.5pt;">
-    ${receipt.paymentMethod === 'Cash' ? '✔ CASH' : receipt.paymentMethod === 'Check' ? `✔ CHECK: ${safeStr(receipt.checkNumber)} (${safeStr(receipt.checkBank)})` : `✔ ${receipt.paymentMethod.toUpperCase()}`}
+    ${escapeHtml(receipt.paymentMethod === 'Cash' ? '✔ CASH' : receipt.paymentMethod === 'Check' ? `✔ CHECK: ${safeStr(receipt.checkNumber)} (${safeStr(receipt.checkBank)})` : `✔ ${receipt.paymentMethod.toUpperCase()}`)}
   </div>
 
   <!-- Collecting Officer Name -->
   <div class="field" style="top: ${188 + offsetY}mm; left: ${70 + offsetX}mm; width: 58mm; font-size: 8.5pt; font-weight: bold; text-align: center; text-transform: uppercase;">
-    ${collectingOfficer}
+    ${escapeHtml(collectingOfficer)}
   </div>
 </body>
 </html>`;

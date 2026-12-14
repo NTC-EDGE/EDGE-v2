@@ -1315,6 +1315,10 @@ export function mapApplicationDtoToUI(
       };
     })(),
     orNumbers: resolvedOrNumbers,
+    issuedDocumentDetails:
+      'issuedDocumentDetails' in dto && Array.isArray(dto.issuedDocumentDetails)
+        ? dto.issuedDocumentDetails
+        : undefined,
     correctionAuditTrail: dto.correctionAuditTrails?.map((c) => ({
       id: c.id,
       action: `${c.fieldName}: ${c.oldValue} → ${c.newValue}`,

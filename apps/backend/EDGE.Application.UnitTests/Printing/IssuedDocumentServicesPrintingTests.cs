@@ -535,4 +535,232 @@ public class IssuedDocumentServicesPrintingTests
         var mapped = IssuedDocumentPrintMapper.MapToPrintModel(doc, app);
         Assert.Equal(expectedTemplate, mapped.TemplateName);
     }
+
+    [Fact]
+    public void RadioStationLicense_ExtractsNestedEquipments_SectionInstances_LongServiceNameAndLocation_AndRendersUntruncatedPdfText()
+    {
+        var applicantId = Guid.NewGuid();
+        var longServiceName = "LICENSES FOR GOVERNMENT AND PRIVATE RADIO STATIONS IN THE FIXED AND LAND MOBILE SERVICE";
+        var longLocation = "Unit 1405 Skyrise Tower 4B, Cebu IT Park, Brgy. Apas, Cebu City, Cebu, Central Visayas 6000";
+
+        var nestedParticularsJson =
+            "[{\"_id\":\"row-1\",\"stationClass\":\"FX - Fixed Station\",\"exactLocation\":\"" + longLocation + "\"," +
+            "\"makeTypeModel\":\"ICOM IC-F5061D\",\"longitude\":\"123° 53' E\",\"latitude\":\"10° 19' N\"," +
+            "\"equipments\":\"[{\\\"id\\\":\\\"eq-1\\\",\\\"serialNumber\\\":\\\"SN-ICOM-001\\\",\\\"frequency\\\":\\\"156.800 MHz\\\",\\\"callSign\\\":\\\"DX7NTC\\\",\\\"powerOutput\\\":\\\"50W\\\",\\\"emission\\\":\\\"16K0F3E\\\"}," +
+            "{\\\"id\\\":\\\"eq-2\\\",\\\"serialNumber\\\":\\\"SN-ICOM-002\\\",\\\"frequency\\\":\\\"162.450 MHz\\\",\\\"callSign\\\":\\\"DX7NTD\\\",\\\"powerOutput\\\":\\\"25W\\\",\\\"emission\\\":\\\"11K0F3E\\\"}]\"}]";
+
+        var sectionWrappedHours = "{\"__sectionInstances\":true,\"instances\":[\"24 Hours (H24)\"]}";
+
+        var app = new EDGE.Domain.Entities.Application
+        {
+            Id = Guid.NewGuid(),
+            ApplicationNumber = "APP-RSL-2026-888",
+            ReferenceNumber = "REF-RSL-2026-888",
+            Office = "Regional Office No. VII",
+            ApplicationApplicants = new List<ApplicationApplicant>
+            {
+                new ApplicationApplicant
+                {
+                    ApplicantId = applicantId,
+                    Applicant = new EDGE.Domain.Entities.Applicant
+                    {
+                        Id = applicantId,
+                        Service = new Service
+                        {
+                            Code = "NTC_FLM_LICENSES",
+                            Name = longServiceName,
+                            ServiceCategory = new ServiceCategory { Name = "Licenses" }
+                        },
+                        ServiceVariant = new ServiceVariant { Description = "New" },
+                        ApplicantDetail = new ApplicantDetail
+                        {
+                            FirstName = "MARIA",
+                            LastName = "SANTOS",
+                            Address = "123 Osmena Blvd",
+                            Barangay = new Barangay
+                            {
+                                Name = "Kamputhaw",
+                                Municipality = new Municipality
+                                {
+                                    Name = "Cebu City",
+                                    Province = new Province { Name = "Cebu" }
+                                }
+                            },
+                            ZipCode = "6000"
+                        }
+                    }
+                }
+            },
+            FormSubmissions = new List<FormSubmission>
+            {
+                new FormSubmission
+                {
+                    ApplicantId = applicantId,
+                    FieldValues = new List<FormFieldValue>
+                    {
+                        new FormFieldValue { CustomLabel = "Email Address", Value = "maria@example.com" },
+                        new FormFieldValue { CustomLabel = "Particulars of Station & Equipment", Value = nestedParticularsJson },
+                        new FormFieldValue { CustomLabel = "Hours of Operation", Value = sectionWrappedHours }
+                    }
+                }
+            }
+        };
+
+        var doc = new IssuedDocumentDetail
+        {
+            Id = Guid.NewGuid(),
+            ApplicationId = app.Id,
+            ApplicantId = applicantId,
+            DocumentType = "License",
+            FormNumber = "RSL-2026-888",
+            LicenseNumber = "RSL-2026-888",
+            IssueDate = new DateTime(2026, 12, 14),
+            ExpiryDate = new DateTime(2029, 12, 14),
+            OfficialReceiptNumber = "OR-2026-7777"
+        };
+
+        var signatories = new EDGE.Application.Applications.Dtos.RegionalSignatoriesDto
+        {
+            RegionalDirectorName = "ENGR. ROBERTO C. VILLANUEVA",
+            RegionalDirectorTitle = "Regional Director, NTC Region VII",
+            CollectingOfficerName = "JUAN DELA CRUZ"
+        };
+
+        var mapped = IssuedDocumentPrintMapper.MapToPrintModel(doc, app, signatories);
+
+        Assert.Equal("Service-9-Radio-Station-License.pdf", mapped.TemplateName);
+        Assert.Contains("156.800 MHz", mapped.FrequencyRange);
+        Assert.Contains("162.450 MHz", mapped.FrequencyRange);
+        Assert.Contains("SN-ICOM-001", mapped.SerialNumber);
+        Assert.Contains("SN-ICOM-002", mapped.SerialNumber);
+        Assert.Contains("DX7NTC", mapped.CallSign);
+        Assert.Contains("DX7NTD", mapped.CallSign);
+        Assert.Equal("ICOM IC-F5061D", mapped.MakeTypeModel);
+        Assert.Contains("50W", mapped.PowerOutput);
+        Assert.Contains("16K0F3E", mapped.EmissionType);
+        Assert.Equal("FX - Fixed Station", mapped.StationClass);
+        Assert.Equal("2", mapped.Quantity);
+        Assert.Equal(longLocation, mapped.StationLocation);
+        Assert.Equal("24 Hours (H24)", mapped.HoursOfOperation);
+        Assert.Equal("ENGR. ROBERTO C. VILLANUEVA", mapped.SignatoryName);
+        Assert.Contains("Brgy. Kamputhaw", mapped.Address);
+        Assert.DoesNotContain("maria@example.com", mapped.Address);
+
+        // Fill Service-9-Radio-Station-License.pdf and verify full text (frequencies, serials, long service name & location) is present in flattened PDF
+        var printingService = new FormPrintingService();
+        var pdfBytes = printingService.PrintIssuedDocument(mapped);
+        Assert.True(pdfBytes.Length > 5000);
+
+        using var ms = new MemoryStream(pdfBytes);
+        using var reader = new PdfReader(ms);
+        using var pdfDoc = new PdfDocument(reader);
+        var extracted = iText.Kernel.Pdf.Canvas.Parser.PdfTextExtractor.GetTextFromPage(pdfDoc.GetPage(1));
+        var normalizedPdfText = System.Text.RegularExpressions.Regex.Replace(extracted, @"\s+", " ");
+
+        Assert.Contains("156.800 MHz", normalizedPdfText);
+        Assert.Contains("162.450 MHz", normalizedPdfText);
+        Assert.Contains("SN-ICOM-001", normalizedPdfText);
+        Assert.Contains("ICOM IC-F5061D", normalizedPdfText);
+        Assert.Contains("FIXED AND LAND MOBILE SERVICE", normalizedPdfText);
+        Assert.Contains("Cebu IT Park", normalizedPdfText);
+        Assert.Contains("ENGR. ROBERTO C. VILLANUEVA", normalizedPdfText);
+    }
+
+    [Fact]
+    public void AdmissionSlip_UsesAppScheduleVenueDateTime_AndResolvesVariantElements()
+    {
+        var applicantId = Guid.NewGuid();
+        var elemId = Guid.NewGuid();
+        var app = new EDGE.Domain.Entities.Application
+        {
+            Id = Guid.NewGuid(),
+            Schedule = new Schedule
+            {
+                Venue = "NTC Region VII Examination Hall, Subangdaku, Mandaue City",
+                StartDate = new DateTime(2026, 12, 20),
+                StartTime = "09:30 AM"
+            },
+            ApplicationApplicants = new List<ApplicationApplicant>
+            {
+                new ApplicationApplicant
+                {
+                    ApplicantId = applicantId,
+                    Applicant = new EDGE.Domain.Entities.Applicant
+                    {
+                        Id = applicantId,
+                        Service = new Service
+                        {
+                            Code = "EXAM_RTG",
+                            Name = "Commercial Radio Operator Examination",
+                            ServiceCategory = new ServiceCategory { Name = "Exams" }
+                        },
+                        ServiceVariant = new ServiceVariant
+                        {
+                            Description = "1RTG",
+                            ServiceVariantElements = new List<ServiceVariantElement>
+                            {
+                                new ServiceVariantElement { Id = elemId, Code = "Element 1", Description = "Radio Laws & Regulations" }
+                            }
+                        }
+                    }
+                }
+            },
+            FormSubmissions = new List<FormSubmission>
+            {
+                new FormSubmission
+                {
+                    ApplicantId = applicantId,
+                    FieldValues = new List<FormFieldValue>
+                    {
+                        new FormFieldValue { CustomLabel = "Selected Exam Elements", Value = elemId.ToString() }
+                    }
+                }
+            }
+        };
+
+        var doc = new IssuedDocumentDetail
+        {
+            Id = Guid.NewGuid(),
+            ApplicantId = applicantId,
+            DocumentType = "Admission Slip",
+            FormNumber = "ADM-2026-001",
+            IssueDate = new DateTime(2026, 12, 14)
+        };
+
+        var mapped = IssuedDocumentPrintMapper.MapToPrintModel(doc, app);
+        Assert.Equal("Service-1-Admission-Slip.pdf", mapped.TemplateName);
+        Assert.Equal("NTC Region VII Examination Hall, Subangdaku, Mandaue City", mapped.ExamVenue);
+        Assert.Equal("12/20/2026", mapped.ExamDate);
+        Assert.Equal("09:30 AM", mapped.ExamTime);
+        Assert.Contains("Element 1", mapped.ExamElements);
+        Assert.Contains("Radio Laws", mapped.ExamElements);
+    }
+
+    [Fact]
+    public void AcroFormTextFitHelper_AutoScalesAndWrapsLongServiceNameAndTightBoxes()
+    {
+        var font = iText.Kernel.Font.PdfFontFactory.CreateFont(iText.IO.Font.Constants.StandardFonts.HELVETICA_BOLD);
+
+        // Long Service Name in ToOperate (329x16, fixed 12pt) -> shrinks & wraps cleanly without clipping
+        var (toOperateSize, toOperateWrap) = EDGE.Infrastructure.Printing.Services.AcroForm.AcroFormTextFitHelper.ComputeBestFit(
+            font,
+            "LICENSES FOR GOVERNMENT AND PRIVATE RADIO STATIONS IN THE FIXED AND LAND MOBILE SERVICE",
+            329f,
+            16f,
+            12f,
+            alreadyMultiline: false);
+        Assert.True(toOperateSize >= 4.5f && toOperateSize < 12f);
+        Assert.True(toOperateWrap);
+
+        // Tall single-line Note box (507x55, fixed 10pt) -> enables multiline automatically
+        var (noteSize, noteWrap) = EDGE.Infrastructure.Printing.Services.AcroForm.AcroFormTextFitHelper.ComputeBestFit(
+            font,
+            "Authorized for continuous 24-hour fixed and land mobile operations across Cebu, Bohol, Negros Oriental, and Siquijor subject to NTC frequency coordination guidelines.",
+            507f,
+            55f,
+            10f,
+            alreadyMultiline: false);
+        Assert.True(noteWrap);
+        Assert.True(noteSize >= 7.0f);
+    }
 }
