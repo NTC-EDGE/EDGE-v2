@@ -34,6 +34,7 @@ import { InternalAnnouncementModal } from '../../announcements/components/Intern
 import { UserRole, NAV_GROUP_ORDER, ROLE_NAVIGATION_LINKS, NavigationLink } from '../context/RoleContext';
 import { UserProfile as UserProfileType } from '../../auth/context/AuthContext';
 import { EditAccountModal } from '../../auth/components/EditAccountModal';
+import { requestAccountSettingsTab } from '../../settings/utils/settingsUtils';
 import { openQueueApplication } from '../../queue/data/internalApplicationNavigationHelper';
 
 // ─── Constants & Storage ──────────────────────────────────────────────────────
@@ -793,6 +794,7 @@ export function Header({
                     style={styles.dropdownItem}
                     onPress={() => {
                       setProfileOpen(false);
+                      requestAccountSettingsTab('profile');
                       if (onNavigate !== undefined) {
                         onNavigate('AccountSettings');
                       } else {
@@ -805,6 +807,23 @@ export function Header({
                       Account Settings
                     </Text>
                   </Pressable>
+
+                  {/* Device-Local Printer & Accountable Forms Setup */}
+                  {onNavigate !== undefined && (
+                    <Pressable
+                      style={styles.dropdownItem}
+                      onPress={() => {
+                        setProfileOpen(false);
+                        requestAccountSettingsTab('printers');
+                        onNavigate('AccountSettings');
+                      }}
+                    >
+                      <Lucide name="printer" size={13} color={dropdownText} />
+                      <Text style={[styles.dropdownItemText, { color: dropdownText }]}>
+                        Printers &amp; Forms
+                      </Text>
+                    </Pressable>
+                  )}
 
                   <View
                     style={[

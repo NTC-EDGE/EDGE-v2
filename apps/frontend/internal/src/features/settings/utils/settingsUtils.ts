@@ -1,6 +1,18 @@
 import { parseAuthError } from "@edge/api";
 
-export type TabType = "profile" | "security" | "appearance" | "support";
+export type TabType = "profile" | "security" | "appearance" | "printers" | "support";
+
+let pendingAccountSettingsTab: TabType | null = null;
+
+export function requestAccountSettingsTab(tab: TabType): void {
+  pendingAccountSettingsTab = tab;
+}
+
+export function consumeRequestedAccountSettingsTab(): TabType | null {
+  const next = pendingAccountSettingsTab;
+  pendingAccountSettingsTab = null;
+  return next;
+}
 
 export interface PasswordChecklist {
   hasMinLength: boolean;

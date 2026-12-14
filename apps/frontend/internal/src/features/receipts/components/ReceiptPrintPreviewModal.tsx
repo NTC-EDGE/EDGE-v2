@@ -11,11 +11,17 @@ import {
 } from 'react-native';
 import { Icon as Lucide, useTheme } from '@edge/ui';
 import { OfficialReceiptDto, parseApiError, receiptService, usePublicSystemConfig } from '@edge/api';
+import { useAuthContext } from '../../auth/context/AuthContext';
 import {
+  DEFAULT_PRINTER_PROFILE_ID,
+  NamedPrinterProfile,
+  PaperSize,
   PrintOutputMode,
   getActivePrinterProfileId,
+  listNamedPrinterProfiles,
   loadUserReportPrintConfig,
   saveUserReportPrintConfig,
+  setActivePrinterProfileId,
 } from '../../queue/types/documentPrintTypes';
 import {
   generateOfficialReceiptPrintHtml,
@@ -38,11 +44,24 @@ export function ReceiptPrintPreviewModal({
 }: ReceiptPrintPreviewModalProps) {
   const { colors } = useTheme();
   const { config: publicSystemConfig } = usePublicSystemConfig();
+  const { user, clerkUser } = useAuthContext();
+  const effectiveLegacyUserId = userId ?? user?.id ?? clerkUser?.id ?? null;
+  const activeUserName = user?.name || clerkUser?.fullName || user?.email || undefined;
 
   const [viewFormat, setViewFormat] = useState<'pdf' | 'physical'>('pdf');
   const [outputMode, setOutputMode] = useState<PrintOutputMode>('plain_paper');
+  const [paperSize, setPaperSize] = useState<PaperSize>('letter');
+  const [customWidthMm, setCustomWidthMm] = useState<number | undefined>(undefined);
+  const [customHeightMm, setCustomHeightMm] = useState<number | undefined>(undefined);
+  const [printerProfiles, setPrinterProfiles] = useState<NamedPrinterProfile[]>(() =>
+    listNamedPrinterProfiles(effectiveLegacyUserId)
+  );
+  const [activePrinterId, setActivePrinterIdState] = useState<string>(() =>
+    getActivePrinterProfileId(effectiveLegacyUserId)
+  );
   const [offsetX, setOffsetX] = useState<number>(0);
   const [offsetY, setOffsetY] = useState<number>(0);
+  const [scalePercent, setScalePercent] = useState<number>(100);
   const [showCalibrationSettings, setShowCalibrationSettings] = useState<boolean>(false);
   const [isSavedFeedback, setIsSavedFeedback] = useState<boolean>(false);
   const [showActionMenu, setShowActionMenu] = useState<boolean>(false);
@@ -52,25 +71,44 @@ export function ReceiptPrintPreviewModal({
   const [pdfError, setPdfError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState<number>(0);
 
+  const hydrateFromDevicePrinter = (printerId: string) => {
+    const savedConfig = loadUserReportPrintConfig('AF-51', effectiveLegacyUserId, printerId);
+    if (savedConfig !== null) {
+      if (savedConfig.outputMode !== undefined) {
+        setOutputMode(savedConfig.outputMode);
+      }
+      if (savedConfig.paperSize !== undefined) {
+        setPaperSize(savedConfig.paperSize);
+      }
+      if (savedConfig.orTemplate !== undefined) {
+        setOrTemplate(savedConfig.orTemplate);
+      }
+      setCustomWidthMm(savedConfig.customWidthMm);
+      setCustomHeightMm(savedConfig.customHeightMm);
+      setOffsetX(savedConfig.calibration.offsetXmm);
+      setOffsetY(savedConfig.calibration.offsetYmm);
+      setScalePercent(savedConfig.calibration.scalePercent);
+    } else {
+      setPaperSize('letter');
+      setCustomWidthMm(undefined);
+      setCustomHeightMm(undefined);
+      setOffsetX(0);
+      setOffsetY(0);
+      setScalePercent(100);
+    }
+  };
+
   useEffect(() => {
     if (visible) {
       setViewFormat('pdf');
-      setOrTemplate('landscape');
       setShowActionMenu(false);
-      const activePrinterId = getActivePrinterProfileId(userId);
-      const savedConfig = loadUserReportPrintConfig('AF-51', userId, activePrinterId);
-      if (savedConfig !== null) {
-        if (savedConfig.outputMode !== undefined) {
-          setOutputMode(savedConfig.outputMode);
-        }
-        setOffsetX(savedConfig.calibration.offsetXmm);
-        setOffsetY(savedConfig.calibration.offsetYmm);
-      } else {
-        setOffsetX(0);
-        setOffsetY(0);
-      }
+      const profiles = listNamedPrinterProfiles(effectiveLegacyUserId);
+      setPrinterProfiles(profiles);
+      const currentPrinterId = getActivePrinterProfileId(effectiveLegacyUserId);
+      setActivePrinterIdState(currentPrinterId);
+      hydrateFromDevicePrinter(currentPrinterId);
     }
-  }, [visible, userId]);
+  }, [visible, effectiveLegacyUserId]);
 
   useEffect(() => {
     let active = true;
@@ -143,24 +181,32 @@ export function ReceiptPrintPreviewModal({
 
   if (receipt === null) return null;
 
+  const handleSelectDevicePrinter = (nextPrinterId: string) => {
+    setActivePrinterProfileId(nextPrinterId, effectiveLegacyUserId);
+    setActivePrinterIdState(nextPrinterId);
+    hydrateFromDevicePrinter(nextPrinterId);
+  };
+
   const handleSaveCalibration = () => {
-    const activePrinterId = getActivePrinterProfileId(userId);
-    const existing = loadUserReportPrintConfig('AF-51', userId, activePrinterId);
+    const targetPrinterId = activePrinterId || DEFAULT_PRINTER_PROFILE_ID;
+    const existing = loadUserReportPrintConfig('AF-51', effectiveLegacyUserId, targetPrinterId);
     saveUserReportPrintConfig(
       'AF-51',
       {
-        paperSize: existing?.paperSize ?? 'letter',
+        paperSize: paperSize,
         outputMode,
-        orientation: existing?.orientation ?? 'portrait',
-        customWidthMm: existing?.customWidthMm,
-        customHeightMm: existing?.customHeightMm,
+        orientation: orTemplate === 'landscape' ? 'landscape' : 'portrait',
+        orTemplate,
+        customWidthMm: customWidthMm ?? existing?.customWidthMm,
+        customHeightMm: customHeightMm ?? existing?.customHeightMm,
         offsetXmm: offsetX,
         offsetYmm: offsetY,
-        scalePercent: existing?.calibration.scalePercent ?? 100,
+        scalePercent,
         fieldOverrides: existing?.calibration.fieldOverrides,
+        updatedByName: activeUserName,
       },
-      userId,
-      activePrinterId
+      effectiveLegacyUserId,
+      targetPrinterId
     );
     setIsSavedFeedback(true);
     setTimeout(() => {
@@ -196,12 +242,14 @@ export function ReceiptPrintPreviewModal({
 
     const printOptions: OfficialReceiptPrintOptions = {
       outputMode,
-      paperSize: 'letter',
+      paperSize,
       orientation: orTemplate === 'landscape' ? 'landscape' : 'portrait',
+      customWidthMm,
+      customHeightMm,
       calibration: {
         offsetXmm: offsetX,
         offsetYmm: offsetY,
-        scalePercent: 100,
+        scalePercent,
       },
       collectingOfficerName: receipt.issuedByUserName ?? undefined,
       agencyOffice: 'National Telecommunications Commission',
@@ -618,14 +666,47 @@ export function ReceiptPrintPreviewModal({
               <View style={styles.calibrationHeader}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                   <Lucide name="settings" size={14} color="#0f172a" />
-                  <Text style={styles.calibrationTitle}>Workstation Printer Tray Calibration (Accountable Form No. 51)</Text>
+                  <Text style={styles.calibrationTitle}>This Device&apos;s Printer Tray Calibration (AF-51)</Text>
                 </View>
-                {isSavedFeedback && <Text style={styles.savedFeedbackText}>Saved to workstation profile!</Text>}
+                {isSavedFeedback && <Text style={styles.savedFeedbackText}>Saved on this device!</Text>}
               </View>
 
               <Text style={styles.calibrationDescription}>
-                Adjust feeder offsets if your physical hard-copy receipt fields print slightly shifted. Holds settings in local profile.
+                Saved on this computer even when users change. Adjust X/Y offsets or switch this PC&apos;s printer profile.
               </Text>
+
+              {printerProfiles.length > 1 && (
+                <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+                  <Text style={styles.calibrationLabel}>Printer:</Text>
+                  {printerProfiles.map((profile) => {
+                    const isSelected = profile.id === activePrinterId;
+                    return (
+                      <TouchableOpacity
+                        key={profile.id}
+                        onPress={() => handleSelectDevicePrinter(profile.id)}
+                        style={{
+                          paddingHorizontal: 8,
+                          paddingVertical: 4,
+                          borderRadius: 6,
+                          borderWidth: 1,
+                          borderColor: isSelected ? colors.brand.primary : '#cbd5e1',
+                          backgroundColor: isSelected ? '#eff6ff' : '#ffffff',
+                        }}
+                      >
+                        <Text
+                          style={{
+                            fontSize: 11,
+                            fontWeight: isSelected ? '700' : '500',
+                            color: isSelected ? colors.brand.primary : '#475569',
+                          }}
+                        >
+                          {profile.name}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              )}
 
               <View style={styles.calibrationControls}>
                 <View style={styles.calibrationField}>

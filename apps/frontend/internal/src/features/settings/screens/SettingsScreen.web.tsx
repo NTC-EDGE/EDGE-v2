@@ -28,14 +28,16 @@ import { useAppNavigation } from "../../../navigation/types";
 import { useTabQueryParam } from "../../../hooks/useTabQueryParam";
 import {
   TabType,
+  consumeRequestedAccountSettingsTab,
   getErrorMessage,
   isObjectWithCreatePassword,
   calculatePasswordStrength,
   validatePasswordChange,
 } from "../utils/settingsUtils";
 import { HelpAndSupportTab } from "../components/HelpAndSupportTab";
+import { PrintSettingsTab } from "../components/PrintSettingsTab";
 
-const VALID_SETTINGS_TABS: readonly TabType[] = ["profile", "security", "appearance", "support"];
+const VALID_SETTINGS_TABS: readonly TabType[] = ["profile", "security", "appearance", "printers", "support"];
 
 export function SettingsScreen(): React.ReactElement {
   const { colors, isDark, setMode } = useTheme();
@@ -47,6 +49,13 @@ export function SettingsScreen(): React.ReactElement {
 
   const [activeTab, setActiveTab] = useTabQueryParam<TabType>("tab", "profile", VALID_SETTINGS_TABS);
   const [isEditingProfile, setIsEditingProfile] = useState(false);
+
+  useEffect(() => {
+    const requested = consumeRequestedAccountSettingsTab();
+    if (requested !== null) {
+      setActiveTab(requested);
+    }
+  }, [setActiveTab]);
 
   const handleBackToDashboard = () => {
     navigation.navigate("Dashboard");
@@ -217,6 +226,7 @@ export function SettingsScreen(): React.ReactElement {
     { id: "profile", label: "Profile", icon: "user" },
     { id: "security", label: "Security", icon: "shield" },
     { id: "appearance", label: "Appearance", icon: "sun" },
+    { id: "printers", label: "Printers & Forms", icon: "printer" },
     { id: "support", label: "Help & Support", icon: "help-circle" },
   ];
 
@@ -595,6 +605,12 @@ export function SettingsScreen(): React.ReactElement {
                     trackColor={{ false: colors.border, true: colors.brand.primary }}
                   />
                 </View>
+              </AnimatedCard>
+            )}
+
+            {activeTab === "printers" && (
+              <AnimatedCard delay={0} padding={0}>
+                <PrintSettingsTab />
               </AnimatedCard>
             )}
 

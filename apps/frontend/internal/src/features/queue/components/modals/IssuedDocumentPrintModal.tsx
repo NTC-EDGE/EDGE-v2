@@ -790,6 +790,7 @@ export function IssuedDocumentPrintModal({
       customWidthMm: Number.isNaN(parsedCustomWidthMm) ? 215.9 : parsedCustomWidthMm,
       customHeightMm: Number.isNaN(parsedCustomHeightMm) ? 279.4 : parsedCustomHeightMm,
       displayLabel: activeTemplate.title,
+      updatedByName: user?.name || clerkUser?.fullName || user?.email || undefined,
     });
   };
 

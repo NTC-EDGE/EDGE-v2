@@ -39,7 +39,6 @@ import {
 } from '../types/adminSettingsTypes';
 import { RegionalConfigTab } from '../components/RegionalConfigTab';
 import { ServiceTreeConfigTab } from '../components/ServiceTreeConfigTab';
-import { PrintSettingsTab } from '../components/PrintSettingsTab';
 import { SoaNotesTab } from '../components/SoaNotesTab';
 import {
   AdminSettingsModal,
@@ -50,9 +49,9 @@ import { DeleteAdminItemModal } from '../components/DeleteAdminItemModal';
 import { useAuthContext } from '../../auth/context/AuthContext';
 import { useTabQueryParam } from '../../../hooks/useTabQueryParam';
 
-export type AdminTabType = 'regional-details' | 'branch-directory' | 'services-studio' | 'soa-notes' | 'print-settings';
+export type AdminTabType = 'regional-details' | 'branch-directory' | 'services-studio' | 'soa-notes';
 
-const VALID_ADMIN_TABS: readonly AdminTabType[] = ['regional-details', 'branch-directory', 'services-studio', 'soa-notes', 'print-settings'];
+const VALID_ADMIN_TABS: readonly AdminTabType[] = ['regional-details', 'branch-directory', 'services-studio', 'soa-notes'];
 
 interface TabItem {
   id: AdminTabType;
@@ -85,12 +84,6 @@ const TABS: TabItem[] = [
     label: 'SOA Notes & Billing Terms',
     subtitle: 'Regional assessment & legal billing notes',
     icon: 'file-text',
-  },
-  {
-    id: 'print-settings',
-    label: 'Printing & Accountable Forms',
-    subtitle: 'Paper sizes, templates & calibration',
-    icon: 'printer',
   },
 ];
 
@@ -746,12 +739,6 @@ export function AdminSettingsScreen(): React.ReactElement {
         {activeTab === 'soa-notes' && (
           <AnimatedCard delay={0} padding={0} style={styles.tabContentCard}>
             <SoaNotesTab tenantId={effectiveTenantId} tenantName={user?.tenantName ?? activeTenant?.name} />
-          </AnimatedCard>
-        )}
-
-        {activeTab === 'print-settings' && (
-          <AnimatedCard delay={0} padding={0} style={styles.tabContentCard}>
-            <PrintSettingsTab />
           </AnimatedCard>
         )}
       </View>

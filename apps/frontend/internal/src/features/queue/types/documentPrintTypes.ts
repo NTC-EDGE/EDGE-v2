@@ -247,50 +247,22 @@ export const ACCOUNTABLE_FORM_TEMPLATES: AccountableFormTemplate[] = [
       { id: 'signatoryName', label: 'Collecting Officer', topMm: 160, leftMm: 115, widthMm: 65, fontSizePt: 10, fontWeight: 'bold', textAlign: 'center', uppercase: true },
     ],
   },
-  {
-    id: 'NTC-FORM-SOA',
-    code: 'NTC Form - SOA Assessment',
-    title: 'Statement of Account / Cashier Assessment (soa-report-template.pdf)',
-    category: 'General',
-    defaultPaperSize: 'a4',
-    defaultOrientation: 'portrait',
-    dimensions: { widthMm: 210, heightMm: 297 },
-    fields: [
-      { id: 'monthOf', label: 'Month of Assessment', topMm: 24, leftMm: 155, widthMm: 45, fontSizePt: 10, fontWeight: 'bold' },
-      { id: 'licenseFee', label: 'License Fee (4-02-01-060)', topMm: 62, leftMm: 155, widthMm: 45, fontSizePt: 10, textAlign: 'right' },
-      { id: 'filingFee', label: 'Filing Fee (4-02-01-130)', topMm: 42, leftMm: 155, widthMm: 45, fontSizePt: 10, textAlign: 'right' },
-      { id: 'inspectionFee', label: 'Inspection Fee (4-02-01-100)', topMm: 68, leftMm: 155, widthMm: 45, fontSizePt: 10, textAlign: 'right' },
-      { id: 'sufFee', label: "Spectrum User's Fee (4-02-01-080)", topMm: 74, leftMm: 155, widthMm: 45, fontSizePt: 10, textAlign: 'right' },
-      { id: 'dstFee', label: 'DST (4-01-04-010)', topMm: 232, leftMm: 155, widthMm: 45, fontSizePt: 10, textAlign: 'right' },
-      { id: 'totalAmount', label: 'Total Amount Due', topMm: 252, leftMm: 155, widthMm: 45, fontSizePt: 11, fontWeight: 'bold', textAlign: 'right' },
-    ],
-  },
 ];
 
 export interface ReportPrintProfile {
   id: string;
   name: string;
-  category: 'Cashier' | 'Licensing' | 'Permits' | 'Billing' | 'General';
+  category: 'Cashier' | 'Licensing' | 'Permits' | 'Exams';
   description: string;
   defaultPaperSize: PaperSize;
   defaultOutputMode: PrintOutputMode;
   defaultOrientation: PageOrientation;
   defaultCustomWidthMm?: number;
   defaultCustomHeightMm?: number;
-  associatedTemplateId?: string;
+  associatedTemplateId: string;
 }
 
 export const REPORT_PRINT_PROFILES: ReportPrintProfile[] = [
-  {
-    id: 'NTC-FORM-ADMISSION',
-    name: 'Radio Operator Examination Admission Slip (Form 1-01)',
-    category: 'General',
-    description: 'Radio Operator Examination Admission Slip with 1x1 Photo & QR Verification',
-    defaultPaperSize: 'letter',
-    defaultOutputMode: 'accountable_form',
-    defaultOrientation: 'portrait',
-    associatedTemplateId: 'NTC-FORM-ADMISSION',
-  },
   {
     id: 'AF-51',
     name: 'Official Receipt (Accountable Form 51)',
@@ -332,38 +304,26 @@ export const REPORT_PRINT_PROFILES: ReportPrintProfile[] = [
     associatedTemplateId: 'NTC-FORM-301',
   },
   {
-    id: 'soa',
-    name: 'Statement of Account (soa-report-template.pdf)',
-    category: 'Billing',
-    description: 'Official statutory fee calculation and cashier assessment template',
-    defaultPaperSize: 'a4',
-    defaultOutputMode: 'plain_paper',
-    defaultOrientation: 'portrait',
-    associatedTemplateId: 'NTC-FORM-SOA',
-  },
-  {
-    id: 'op',
-    name: 'Order of Payment (OP)',
-    category: 'Billing',
-    description: 'Order of Payment voucher for cashier collection',
+    id: 'NTC-FORM-ADMISSION',
+    name: 'Radio Operator Examination Admission Slip (Form 1-01)',
+    category: 'Exams',
+    description: 'Examination Admission Slip with 1x1 Photo & QR Verification',
     defaultPaperSize: 'letter',
-    defaultOutputMode: 'plain_paper',
+    defaultOutputMode: 'accountable_form',
     defaultOrientation: 'portrait',
-  },
-  {
-    id: 'general_statutory',
-    name: 'General Statutory License (Plain Bond Paper)',
-    category: 'General',
-    description: 'Full statutory document layout with official seal watermark & QR',
-    defaultPaperSize: 'folio',
-    defaultOutputMode: 'plain_paper',
-    defaultOrientation: 'portrait',
+    associatedTemplateId: 'NTC-FORM-ADMISSION',
   },
 ];
 
-const STORAGE_PROFILE_PREFIX = 'ntc_edge_printer_profile_';
-const STORAGE_PRINTER_LIST_PREFIX = 'ntc_edge_printer_devices_';
-const STORAGE_ACTIVE_PRINTER_PREFIX = 'ntc_edge_active_printer_';
+// Device-scoped localStorage keys (persist across user logouts/account switches on this computer)
+const DEVICE_PROFILE_PREFIX = 'ntc_edge_device_print_profile_';
+const DEVICE_PRINTER_LIST_KEY = 'ntc_edge_device_printer_devices';
+const DEVICE_ACTIVE_PRINTER_KEY = 'ntc_edge_device_active_printer';
+
+// Legacy per-user / global prefixes (read-only fallback for automatic one-time migration to device scope)
+const LEGACY_PROFILE_PREFIX = 'ntc_edge_printer_profile_';
+const LEGACY_PRINTER_LIST_PREFIX = 'ntc_edge_printer_devices_';
+const LEGACY_ACTIVE_PRINTER_PREFIX = 'ntc_edge_active_printer_';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -438,10 +398,12 @@ export interface StoredUserReportPrintConfig {
   paperSize?: PaperSize;
   outputMode?: PrintOutputMode;
   orientation?: PageOrientation;
+  orTemplate?: 'landscape' | 'portrait';
   customWidthMm?: number;
   customHeightMm?: number;
   calibration: PrinterCalibration;
   updatedAt?: string;
+  updatedByName?: string;
 }
 
 /**
@@ -482,6 +444,9 @@ export function parseStoredPrintConfig(raw: unknown): StoredUserReportPrintConfi
   if (isPaperSize(raw.paperSize)) parsed.paperSize = raw.paperSize;
   if (isPrintOutputMode(raw.outputMode)) parsed.outputMode = raw.outputMode;
   if (isPageOrientation(raw.orientation)) parsed.orientation = raw.orientation;
+  if (raw.orTemplate === 'landscape' || raw.orTemplate === 'portrait') {
+    parsed.orTemplate = raw.orTemplate;
+  }
   if (isFiniteNumber(raw.customWidthMm) && raw.customWidthMm > 0) {
     parsed.customWidthMm = raw.customWidthMm;
   }
@@ -489,25 +454,28 @@ export function parseStoredPrintConfig(raw: unknown): StoredUserReportPrintConfi
     parsed.customHeightMm = raw.customHeightMm;
   }
   if (typeof raw.updatedAt === 'string') parsed.updatedAt = raw.updatedAt;
+  if (typeof raw.updatedByName === 'string' && raw.updatedByName.trim().length > 0) {
+    parsed.updatedByName = raw.updatedByName.trim();
+  }
 
   return parsed;
 }
 
-function getPrinterListStorageKey(userId?: string | null): string {
+function getLegacyPrinterListStorageKey(userId?: string | null): string {
   const userSegment = userId !== null && userId !== undefined && userId.trim() !== ''
     ? sanitizeSegment(userId)
     : 'global';
-  return `${STORAGE_PRINTER_LIST_PREFIX}${userSegment}`;
+  return `${LEGACY_PRINTER_LIST_PREFIX}${userSegment}`;
 }
 
-function getActivePrinterStorageKey(userId?: string | null): string {
+function getLegacyActivePrinterStorageKey(userId?: string | null): string {
   const userSegment = userId !== null && userId !== undefined && userId.trim() !== ''
     ? sanitizeSegment(userId)
     : 'global';
-  return `${STORAGE_ACTIVE_PRINTER_PREFIX}${userSegment}`;
+  return `${LEGACY_ACTIVE_PRINTER_PREFIX}${userSegment}`;
 }
 
-export function getReportProfileStorageKey(
+function getLegacyReportProfileStorageKey(
   profileId: string,
   userId?: string | null,
   printerProfileId?: string | null
@@ -521,17 +489,33 @@ export function getReportProfileStorageKey(
     printerProfileId.trim() !== DEFAULT_PRINTER_PROFILE_ID
       ? `__printer_${sanitizeSegment(printerProfileId)}`
       : '';
-  return `${STORAGE_PROFILE_PREFIX}${userSegment}${profileId}${normalizedPrinter}`;
+  return `${LEGACY_PROFILE_PREFIX}${userSegment}${profileId}${normalizedPrinter}`;
 }
 
-export function listNamedPrinterProfiles(userId?: string | null): NamedPrinterProfile[] {
-  const fallbackList: NamedPrinterProfile[] = [DEFAULT_PRINTER_PROFILE];
-  if (typeof localStorage === 'undefined') return fallbackList;
+/**
+ * Returns the device-scoped storage key for an accountable form calibration profile.
+ * Intentionally excludes userId so calibration persists on this computer across user logins/logouts.
+ */
+export function getReportProfileStorageKey(
+  profileId: string,
+  _userId?: string | null,
+  printerProfileId?: string | null
+): string {
+  const normalizedPrinter =
+    printerProfileId !== null &&
+    printerProfileId !== undefined &&
+    printerProfileId.trim() !== '' &&
+    printerProfileId.trim() !== DEFAULT_PRINTER_PROFILE_ID
+      ? `__printer_${sanitizeSegment(printerProfileId)}`
+      : '';
+  return `${DEVICE_PROFILE_PREFIX}${sanitizeSegment(profileId)}${normalizedPrinter}`;
+}
+
+function parsePrinterProfilesListJson(rawJson: string | null): NamedPrinterProfile[] | null {
+  if (rawJson === null) return null;
   try {
-    const rawJson = localStorage.getItem(getPrinterListStorageKey(userId));
-    if (rawJson === null) return fallbackList;
     const parsed: unknown = JSON.parse(rawJson);
-    if (!Array.isArray(parsed)) return fallbackList;
+    if (!Array.isArray(parsed)) return null;
     const profiles: NamedPrinterProfile[] = [];
     for (const item of parsed) {
       if (isRecord(item) && typeof item.id === 'string' && typeof item.name === 'string') {
@@ -546,8 +530,36 @@ export function listNamedPrinterProfiles(userId?: string | null): NamedPrinterPr
         }
       }
     }
+    if (profiles.length === 0) return null;
     const hasDefault = profiles.some((p) => p.id === DEFAULT_PRINTER_PROFILE_ID);
     return hasDefault ? profiles : [DEFAULT_PRINTER_PROFILE, ...profiles];
+  } catch {
+    return null;
+  }
+}
+
+export function listNamedPrinterProfiles(legacyUserId?: string | null): NamedPrinterProfile[] {
+  const fallbackList: NamedPrinterProfile[] = [DEFAULT_PRINTER_PROFILE];
+  if (typeof localStorage === 'undefined') return fallbackList;
+  try {
+    const deviceParsed = parsePrinterProfilesListJson(localStorage.getItem(DEVICE_PRINTER_LIST_KEY));
+    if (deviceParsed !== null) return deviceParsed;
+
+    // One-time migration from legacy user/global printer list on this device
+    const legacyCandidates: string[] = [];
+    if (legacyUserId !== null && legacyUserId !== undefined && legacyUserId.trim() !== '') {
+      legacyCandidates.push(getLegacyPrinterListStorageKey(legacyUserId));
+    }
+    legacyCandidates.push(getLegacyPrinterListStorageKey(null));
+
+    for (const candidateKey of legacyCandidates) {
+      const migrated = parsePrinterProfilesListJson(localStorage.getItem(candidateKey));
+      if (migrated !== null) {
+        saveNamedPrinterProfilesList(migrated);
+        return migrated;
+      }
+    }
+    return fallbackList;
   } catch {
     return fallbackList;
   }
@@ -555,24 +567,37 @@ export function listNamedPrinterProfiles(userId?: string | null): NamedPrinterPr
 
 function saveNamedPrinterProfilesList(
   profiles: NamedPrinterProfile[],
-  userId?: string | null
+  _legacyUserId?: string | null
 ): void {
   if (typeof localStorage === 'undefined') return;
   try {
-    localStorage.setItem(getPrinterListStorageKey(userId), JSON.stringify(profiles));
+    localStorage.setItem(DEVICE_PRINTER_LIST_KEY, JSON.stringify(profiles));
   } catch {
     // ignore storage quota errors
   }
 }
 
-export function getActivePrinterProfileId(userId?: string | null): string {
+export function getActivePrinterProfileId(legacyUserId?: string | null): string {
   if (typeof localStorage === 'undefined') return DEFAULT_PRINTER_PROFILE_ID;
   try {
-    const saved = localStorage.getItem(getActivePrinterStorageKey(userId));
+    const profiles = listNamedPrinterProfiles(legacyUserId);
+    const saved = localStorage.getItem(DEVICE_ACTIVE_PRINTER_KEY);
     if (saved !== null && saved.trim() !== '') {
-      const profiles = listNamedPrinterProfiles(userId);
       if (profiles.some((p) => p.id === saved.trim())) {
         return saved.trim();
+      }
+    }
+
+    const legacyKeys: string[] = [];
+    if (legacyUserId !== null && legacyUserId !== undefined && legacyUserId.trim() !== '') {
+      legacyKeys.push(getLegacyActivePrinterStorageKey(legacyUserId));
+    }
+    legacyKeys.push(getLegacyActivePrinterStorageKey(null));
+    for (const key of legacyKeys) {
+      const legacySaved = localStorage.getItem(key);
+      if (legacySaved !== null && legacySaved.trim() !== '' && profiles.some((p) => p.id === legacySaved.trim())) {
+        setActivePrinterProfileId(legacySaved.trim());
+        return legacySaved.trim();
       }
     }
   } catch {
@@ -583,11 +608,11 @@ export function getActivePrinterProfileId(userId?: string | null): string {
 
 export function setActivePrinterProfileId(
   printerProfileId: string,
-  userId?: string | null
+  _legacyUserId?: string | null
 ): void {
   if (typeof localStorage === 'undefined') return;
   try {
-    localStorage.setItem(getActivePrinterStorageKey(userId), printerProfileId);
+    localStorage.setItem(DEVICE_ACTIVE_PRINTER_KEY, printerProfileId);
   } catch {
     // ignore
   }
@@ -692,26 +717,52 @@ export function deleteNamedPrinterProfile(
 
 export function loadUserReportPrintConfig(
   profileId: string,
-  userId?: string | null,
+  legacyUserId?: string | null,
   printerProfileId?: string | null
 ): StoredUserReportPrintConfig | null {
   if (typeof localStorage === 'undefined') return null;
   try {
-    const key = getReportProfileStorageKey(profileId, userId, printerProfileId);
-    const saved = localStorage.getItem(key);
+    const deviceKey = getReportProfileStorageKey(profileId, null, printerProfileId);
+    const saved = localStorage.getItem(deviceKey);
     if (saved !== null) {
       const parsed: unknown = JSON.parse(saved);
       const normalized = parseStoredPrintConfig(parsed);
       if (normalized !== null) return normalized;
     }
-    if (userId !== null && userId !== undefined && userId.trim() !== '') {
-      const globalSaved = localStorage.getItem(
-        getReportProfileStorageKey(profileId, null, printerProfileId)
-      );
-      if (globalSaved !== null) {
-        const parsed: unknown = JSON.parse(globalSaved);
+
+    // One-time migration from legacy user/global calibration keys on this device
+    const legacyKeys: string[] = [];
+    if (legacyUserId !== null && legacyUserId !== undefined && legacyUserId.trim() !== '') {
+      legacyKeys.push(getLegacyReportProfileStorageKey(profileId, legacyUserId, printerProfileId));
+    }
+    legacyKeys.push(getLegacyReportProfileStorageKey(profileId, null, printerProfileId));
+
+    for (const legacyKey of legacyKeys) {
+      const legacySaved = localStorage.getItem(legacyKey);
+      if (legacySaved !== null) {
+        const parsed: unknown = JSON.parse(legacySaved);
         const normalized = parseStoredPrintConfig(parsed);
-        if (normalized !== null) return normalized;
+        if (normalized !== null) {
+          saveUserReportPrintConfig(
+            profileId,
+            {
+              paperSize: normalized.paperSize ?? 'letter',
+              outputMode: normalized.outputMode ?? 'accountable_form',
+              orientation: normalized.orientation ?? 'portrait',
+              orTemplate: normalized.orTemplate,
+              customWidthMm: normalized.customWidthMm,
+              customHeightMm: normalized.customHeightMm,
+              offsetXmm: normalized.calibration.offsetXmm,
+              offsetYmm: normalized.calibration.offsetYmm,
+              scalePercent: normalized.calibration.scalePercent,
+              fieldOverrides: normalized.calibration.fieldOverrides,
+              updatedByName: normalized.updatedByName,
+            },
+            null,
+            printerProfileId
+          );
+          return normalized;
+        }
       }
     }
   } catch {
@@ -724,23 +775,25 @@ export interface SaveUserReportPrintConfigOptions {
   paperSize: PaperSize;
   outputMode: PrintOutputMode;
   orientation: PageOrientation;
+  orTemplate?: 'landscape' | 'portrait';
   customWidthMm?: number;
   customHeightMm?: number;
   offsetXmm: number;
   offsetYmm: number;
   scalePercent?: number;
   fieldOverrides?: Record<string, FieldCoordinateOverride>;
+  updatedByName?: string;
 }
 
 export function saveUserReportPrintConfig(
   profileId: string,
   options: SaveUserReportPrintConfigOptions,
-  userId?: string | null,
+  _legacyUserId?: string | null,
   printerProfileId?: string | null
 ): void {
   if (typeof localStorage === 'undefined') return;
   try {
-    const key = getReportProfileStorageKey(profileId, userId, printerProfileId);
+    const key = getReportProfileStorageKey(profileId, null, printerProfileId);
     const scalePercent = isFiniteNumber(options.scalePercent)
       ? Math.min(120, Math.max(80, options.scalePercent))
       : 100;
@@ -758,6 +811,9 @@ export function saveUserReportPrintConfig(
         paperSize: options.paperSize,
         outputMode: options.outputMode,
         orientation: options.orientation,
+        ...(options.orTemplate === 'landscape' || options.orTemplate === 'portrait'
+          ? { orTemplate: options.orTemplate }
+          : {}),
         ...(isFiniteNumber(options.customWidthMm) ? { customWidthMm: options.customWidthMm } : {}),
         ...(isFiniteNumber(options.customHeightMm) ? { customHeightMm: options.customHeightMm } : {}),
         offsetXmm: options.offsetXmm,
@@ -765,6 +821,9 @@ export function saveUserReportPrintConfig(
         scalePercent,
         calibration,
         updatedAt: new Date().toISOString(),
+        ...(typeof options.updatedByName === 'string' && options.updatedByName.trim().length > 0
+          ? { updatedByName: options.updatedByName.trim() }
+          : {}),
       })
     );
   } catch {

@@ -1,9 +1,11 @@
 import {
   ACCOUNTABLE_FORM_TEMPLATES,
   DEFAULT_PRINTER_PROFILE_ID,
+  REPORT_PRINT_PROFILES,
   createNamedPrinterProfile,
   deleteNamedPrinterProfile,
   exportPrinterProfileBundle,
+  getReportProfileStorageKey,
   importPrinterProfileBundle,
   listNamedPrinterProfiles,
   loadUserReportPrintConfig,
@@ -230,5 +232,98 @@ describe('calibrationGeometry & printer profile persistence', () => {
     const afterDelete = deleteNamedPrinterProfile(epson.id, userId);
     expect(afterDelete.some((p) => p.id === epson.id)).toBe(false);
     expect(loadUserReportPrintConfig('NTC-FORM-101', userId, epson.id)).toBeNull();
+  });
+
+  it('persists calibration by device across different users and allows subsequent users to edit it', () => {
+    saveUserReportPrintConfig(
+      'AF-51',
+      {
+        paperSize: 'letter',
+        outputMode: 'accountable_form',
+        orientation: 'landscape',
+        orTemplate: 'landscape',
+        offsetXmm: 2.5,
+        offsetYmm: -1.5,
+        scalePercent: 98,
+        updatedByName: 'Cashier Alice',
+      },
+      'cashier-alice',
+      DEFAULT_PRINTER_PROFILE_ID
+    );
+
+    // Storage key does not include userId
+    expect(getReportProfileStorageKey('AF-51', 'cashier-alice')).toBe(
+      getReportProfileStorageKey('AF-51', 'cashier-bob')
+    );
+
+    // Different user (or null userId) on the same device sees the exact saved calibration
+    const loadedByBob = loadUserReportPrintConfig('AF-51', 'cashier-bob', DEFAULT_PRINTER_PROFILE_ID);
+    expect(loadedByBob?.calibration.offsetXmm).toBe(2.5);
+    expect(loadedByBob?.calibration.offsetYmm).toBe(-1.5);
+    expect(loadedByBob?.calibration.scalePercent).toBe(98);
+    expect(loadedByBob?.orTemplate).toBe('landscape');
+
+    const loadedWithNullUser = loadUserReportPrintConfig('AF-51', null, DEFAULT_PRINTER_PROFILE_ID);
+    expect(loadedWithNullUser?.calibration.offsetXmm).toBe(2.5);
+
+    // Bob can update the device calibration when needed
+    saveUserReportPrintConfig(
+      'AF-51',
+      {
+        paperSize: 'letter',
+        outputMode: 'accountable_form',
+        orientation: 'portrait',
+        orTemplate: 'portrait',
+        offsetXmm: 3.0,
+        offsetYmm: 0.5,
+        scalePercent: 100,
+        updatedByName: 'Cashier Bob',
+      },
+      'cashier-bob',
+      DEFAULT_PRINTER_PROFILE_ID
+    );
+
+    const updatedForAlice = loadUserReportPrintConfig('AF-51', 'cashier-alice', DEFAULT_PRINTER_PROFILE_ID);
+    expect(updatedForAlice?.calibration.offsetXmm).toBe(3.0);
+    expect(updatedForAlice?.calibration.offsetYmm).toBe(0.5);
+    expect(updatedForAlice?.orTemplate).toBe('portrait');
+  });
+
+  it('migrates legacy per-user localStorage calibration into device storage on first read', () => {
+    localStorage.setItem(
+      'ntc_edge_printer_profile_legacy-user-1_NTC-FORM-102',
+      JSON.stringify({
+        paperSize: 'letter',
+        outputMode: 'accountable_form',
+        orientation: 'portrait',
+        offsetXmm: -2.0,
+        offsetYmm: 1.5,
+        scalePercent: 102,
+      })
+    );
+
+    const migrated = loadUserReportPrintConfig('NTC-FORM-102', 'legacy-user-1', DEFAULT_PRINTER_PROFILE_ID);
+    expect(migrated?.calibration.offsetXmm).toBe(-2.0);
+    expect(migrated?.calibration.offsetYmm).toBe(1.5);
+    expect(migrated?.calibration.scalePercent).toBe(102);
+
+    // Subsequent different user on the same device now gets the migrated device config
+    const loadedByAnotherUser = loadUserReportPrintConfig('NTC-FORM-102', 'other-officer', DEFAULT_PRINTER_PROFILE_ID);
+    expect(loadedByAnotherUser?.calibration.offsetXmm).toBe(-2.0);
+    expect(loadedByAnotherUser?.calibration.offsetYmm).toBe(1.5);
+  });
+
+  it('exposes only active physical accountable forms in REPORT_PRINT_PROFILES (no dead soa/op/general_statutory entries)', () => {
+    const ids = REPORT_PRINT_PROFILES.map((p) => p.id);
+    expect(ids).toEqual([
+      'AF-51',
+      'NTC-FORM-101',
+      'NTC-FORM-102',
+      'NTC-FORM-301',
+      'NTC-FORM-ADMISSION',
+    ]);
+    expect(ids).not.toContain('soa');
+    expect(ids).not.toContain('op');
+    expect(ids).not.toContain('general_statutory');
   });
 });

@@ -488,8 +488,6 @@ export function ApplicationReviewScreenContent({
         templateId = 'NTC-FORM-102';
       } else if (nameLower.includes('51') || nameLower.includes('receipt') || nameLower.includes('official receipt')) {
         templateId = 'AF-51';
-      } else if (nameLower.includes('soa') || nameLower.includes('statement of account')) {
-        templateId = 'NTC-FORM-SOA';
       }
     }
     const latestIssued = selectedApplication?.issuedDocumentDetails?.[0];

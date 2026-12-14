@@ -18,6 +18,7 @@ import {
   TYPOGRAPHY,
 } from '@edge/ui';
 import { useAuthContext } from '../../auth/context/AuthContext';
+import { useRole } from '../../shell/context/RoleContext';
 import {
   PaperSize,
   PrintOutputMode,
@@ -35,7 +36,16 @@ import {
 import { usePrinterCalibration } from '../../queue/hooks/usePrinterCalibration';
 import { AccountableFormCalibrationCanvas } from '../../queue/components/calibration/AccountableFormCalibrationCanvas';
 import { CalibrationInspectorPanel } from '../../queue/components/calibration/CalibrationInspectorPanel';
-import { roundMm } from '../../queue/utils/calibrationGeometry';
+
+const PAPER_SIZE_OPTIONS: readonly PaperSize[] = ['letter', 'a4', 'folio', 'legal', 'custom'];
+
+function getDefaultProfileIdForRole(role: string): string {
+  const normalized = role.trim().toLowerCase();
+  if (normalized.includes('cashier')) {
+    return 'AF-51';
+  }
+  return 'NTC-FORM-101';
+}
 
 export function PrintSettingsTab() {
   const { colors, isDark } = useTheme();
@@ -43,19 +53,26 @@ export function PrintSettingsTab() {
   const isDesktop = viewportWidth >= 1024;
   const isMobile = viewportWidth < 768;
   const { user, clerkUser } = useAuthContext();
+  const { currentRole } = useRole();
   const activeUserId = user?.id ?? clerkUser?.id ?? null;
   const activeUserName = user?.name || clerkUser?.fullName || user?.email || 'Officer';
 
-  const [selectedProfileId, setSelectedProfileId] = useState<string>(REPORT_PRINT_PROFILES[0]?.id ?? 'AF-51');
+  const [selectedProfileId, setSelectedProfileId] = useState<string>(() => {
+    const preferred = getDefaultProfileIdForRole(currentRole);
+    return REPORT_PRINT_PROFILES.some((p) => p.id === preferred)
+      ? preferred
+      : (REPORT_PRINT_PROFILES[0]?.id ?? 'AF-51');
+  });
   const activeProfile = useMemo<ReportPrintProfile>(() => {
     return REPORT_PRINT_PROFILES.find((p) => p.id === selectedProfileId) ?? REPORT_PRINT_PROFILES[0] ?? {
       id: 'AF-51',
-      name: 'Official Receipt',
+      name: 'Official Receipt (Accountable Form 51)',
       category: 'Cashier',
-      description: 'Collecting Officer receipts',
+      description: 'Cashier & Collection Officer receipts for verified payments',
       defaultPaperSize: 'letter',
       defaultOutputMode: 'accountable_form',
       defaultOrientation: 'portrait',
+      associatedTemplateId: 'AF-51',
     };
   }, [selectedProfileId]);
 
@@ -66,10 +83,7 @@ export function PrintSettingsTab() {
   const [customHeightMm, setCustomHeightMm] = useState<string>('279.4');
 
   const associatedTemplate = useMemo<AccountableFormTemplate | undefined>(() => {
-    if (activeProfile.associatedTemplateId) {
-      return ACCOUNTABLE_FORM_TEMPLATES.find((t) => t.id === activeProfile.associatedTemplateId);
-    }
-    return undefined;
+    return ACCOUNTABLE_FORM_TEMPLATES.find((t) => t.id === activeProfile.associatedTemplateId);
   }, [activeProfile.associatedTemplateId]);
 
   const parsedCustomWidthMm = parseFloat(customWidthMm);
@@ -109,6 +123,7 @@ export function PrintSettingsTab() {
       customWidthMm: Number.isNaN(parsedCustomWidthMm) ? 215.9 : parsedCustomWidthMm,
       customHeightMm: Number.isNaN(parsedCustomHeightMm) ? 279.4 : parsedCustomHeightMm,
       displayLabel: activeProfile.name,
+      updatedByName: activeUserName,
     });
   };
 
@@ -146,33 +161,47 @@ export function PrintSettingsTab() {
           <View style={{ flex: 1, minWidth: 0 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <Text style={[styles.headerTitle, { color: isDark ? colors.neutral[100] : colors.neutral[900] }]}>
-                Printing Sizes &amp; Accountable Forms Configuration
+                Printers &amp; Accountable Forms
               </Text>
               <View
                 style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 4,
                   paddingHorizontal: 8,
                   paddingVertical: 2,
                   borderRadius: RADIUS.xs,
-                  backgroundColor: isDark ? '#1E293B' : '#EFF6FF',
+                  backgroundColor: isDark ? 'rgba(16, 185, 129, 0.16)' : '#ECFDF5',
                   borderWidth: 1,
-                  borderColor: isDark ? '#3B82F6' : '#93C5FD',
+                  borderColor: isDark ? '#059669' : '#A7F3D0',
                 }}
               >
-                <Text style={{ fontSize: 10.5, fontWeight: '700', color: isDark ? '#93C5FD' : '#1D4ED8' }}>
-                  User: {activeUserName}
+                <Lucide name="monitor" size={11} color={isDark ? '#34D399' : '#047857'} />
+                <Text style={{ fontSize: 10.5, fontWeight: '700', color: isDark ? '#34D399' : '#047857' }}>
+                  Saved on This Device
                 </Text>
               </View>
             </View>
             <Text style={[styles.headerSubtitle, { color: isDark ? colors.neutral[400] : colors.neutral[500] }]}>
-              Customize paper stock sizes, output modes, and workstation printer tray calibration per report type and user workstation.
+              Stored on this computer even when users switch accounts. SOA, OP, and statutory reports use standard server PDFs.
             </Text>
           </View>
         </View>
 
-        <TouchableOpacity onPress={handleTestPrint} style={styles.testPrintBtn} activeOpacity={0.8}>
-          <Lucide name="crosshair" size={16} color="#FFFFFF" />
-          <Text style={styles.testPrintBtnText}>Test Alignment Sheet</Text>
-        </TouchableOpacity>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <TouchableOpacity onPress={handleTestPrint} style={styles.testPrintBtn} activeOpacity={0.8}>
+            <Lucide name="crosshair" size={15} color="#FFFFFF" />
+            <Text style={styles.testPrintBtnText}>Alignment Sheet</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={handleSaveProfile}
+            style={[styles.saveBtn, { backgroundColor: colors.brand[600], paddingHorizontal: 14, paddingVertical: 10 }]}
+            activeOpacity={0.8}
+          >
+            <Lucide name="save" size={15} color="#FFFFFF" />
+            <Text style={styles.saveBtnText}>Save</Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
       {/* Profile Selector Section */}
@@ -188,11 +217,11 @@ export function PrintSettingsTab() {
         <View style={styles.profileCardHeader}>
           <Lucide name="layers" size={17} color={isDark ? colors.brand[400] : colors.brand[600]} />
           <Text style={[styles.cardTitle, { color: isDark ? colors.neutral[100] : colors.neutral[900] }]}>
-            Select Report / Service to Configure
+            Accountable Form
           </Text>
         </View>
         <Text style={[styles.cardDesc, { color: isDark ? colors.neutral[400] : colors.neutral[500] }]}>
-          Each document type (e.g. Cashier Official Receipt, Radio Station License, Operator Certificate, SOA) retains its own independent paper size and printer tray offsets.
+          Select a pre-printed form to adjust paper size, output mode, and tray alignment for this computer.
         </Text>
 
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.profilePillsContainer}>
@@ -201,8 +230,7 @@ export function PrintSettingsTab() {
             const categoryBadgeColor =
               profile.category === 'Cashier' ? '#059669' :
               profile.category === 'Licensing' ? '#2563EB' :
-              profile.category === 'Permits' ? '#7C3AED' :
-              profile.category === 'Billing' ? '#D97706' : '#475569';
+              profile.category === 'Permits' ? '#7C3AED' : '#D97706';
 
             return (
               <TouchableOpacity
@@ -283,7 +311,7 @@ export function PrintSettingsTab() {
           </Text>
 
           <View style={styles.pillsWrap}>
-            {(['letter', 'a4', 'folio', 'legal', 'custom'] as PaperSize[]).map((sizeKey) => {
+            {PAPER_SIZE_OPTIONS.map((sizeKey) => {
               const isSelected = paperSize === sizeKey;
               const dim = PAPER_DIMENSIONS[sizeKey];
               return (
@@ -472,68 +500,7 @@ export function PrintSettingsTab() {
           </View>
         </View>
 
-        {/* Section 3: Physical Workstation Calibration */}
-        <View
-          style={[
-            styles.card,
-            {
-              backgroundColor: isDark ? colors.neutral[900] : COLORS.neutral.white,
-              borderColor: isDark ? colors.neutral[700] : colors.neutral[200],
-            },
-          ]}
-        >
-          <View style={styles.cardHeader}>
-            <Lucide name="sliders" size={18} color="#059669" />
-            <Text style={[styles.cardTitle, { color: isDark ? colors.neutral[100] : colors.neutral[900] }]}>
-              Workstation Feeder Tray Calibration ({calib.activePrinterName})
-            </Text>
-          </View>
-          <Text style={[styles.cardDesc, { color: isDark ? colors.neutral[400] : colors.neutral[500] }]}>
-            Fine-tune physical margin shifts so text lands accurately inside the printer tray feeder for {activeProfile.name}.
-          </Text>
-
-          <View style={styles.calibrationGrid}>
-            <View style={styles.calibItem}>
-              <Text style={[styles.calibLabel, { color: isDark ? colors.neutral[300] : colors.neutral[700] }]}>
-                Horizontal Shift (X Offset):
-              </Text>
-              <View style={styles.calibInputWrap}>
-                <TouchableOpacity onPress={() => calib.handleChangeOffsetX(roundMm(calib.offsetXmm - 1))} style={styles.calibBtn}>
-                  <Text style={styles.calibBtnText}>-1mm</Text>
-                </TouchableOpacity>
-                <View style={[styles.calibBox, { borderColor: isDark ? colors.neutral[700] : colors.neutral[300] }]}>
-                  <Text style={[styles.calibText, { color: isDark ? colors.neutral[100] : colors.neutral[900] }]}>
-                    {calib.offsetXmm > 0 ? `+${calib.offsetXmm.toFixed(1)}` : calib.offsetXmm.toFixed(1)} mm
-                  </Text>
-                </View>
-                <TouchableOpacity onPress={() => calib.handleChangeOffsetX(roundMm(calib.offsetXmm + 1))} style={styles.calibBtn}>
-                  <Text style={styles.calibBtnText}>+1mm</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-
-            <View style={styles.calibItem}>
-              <Text style={[styles.calibLabel, { color: isDark ? colors.neutral[300] : colors.neutral[700] }]}>
-                Vertical Shift (Y Offset):
-              </Text>
-              <View style={styles.calibInputWrap}>
-                <TouchableOpacity onPress={() => calib.handleChangeOffsetY(roundMm(calib.offsetYmm - 1))} style={styles.calibBtn}>
-                  <Text style={styles.calibBtnText}>-1mm</Text>
-                </TouchableOpacity>
-                <View style={[styles.calibBox, { borderColor: isDark ? colors.neutral[700] : colors.neutral[300] }]}>
-                  <Text style={[styles.calibText, { color: isDark ? colors.neutral[100] : colors.neutral[900] }]}>
-                    {calib.offsetYmm > 0 ? `+${calib.offsetYmm.toFixed(1)}` : calib.offsetYmm.toFixed(1)} mm
-                  </Text>
-                </View>
-                <TouchableOpacity onPress={() => calib.handleChangeOffsetY(roundMm(calib.offsetYmm + 1))} style={styles.calibBtn}>
-                  <Text style={styles.calibBtnText}>+1mm</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-          </View>
-        </View>
-
-        {/* Section 4: Interactive Accountable Form Calibration Canvas */}
+        {/* Interactive Printer Profile, Tray Offset & Field Coordinate Calibration */}
         {associatedTemplate !== undefined && (
           <View
             style={[
@@ -547,11 +514,11 @@ export function PrintSettingsTab() {
             <View style={styles.cardHeader}>
               <Lucide name="map-pin" size={18} color="#DC2626" />
               <Text style={[styles.cardTitle, { color: isDark ? colors.neutral[100] : colors.neutral[900] }]}>
-                Interactive Accountable Form Calibration ({associatedTemplate.code})
+                Tray &amp; Field Calibration ({associatedTemplate.code})
               </Text>
             </View>
             <Text style={[styles.cardDesc, { color: isDark ? colors.neutral[400] : colors.neutral[500] }]}>
-              Click any red-bordered section and use Arrow Keys (or drag with mouse) to match your physical pre-printed accountable form. Changes are saved per printer profile.
+              Adjust global X/Y tray offsets, scale, or drag individual fields to match this computer&apos;s printer.
             </Text>
 
             <View
@@ -608,20 +575,6 @@ export function PrintSettingsTab() {
             </View>
           </View>
         )}
-      </View>
-
-      {/* Save Button */}
-      <View style={styles.saveButtonBar}>
-        <TouchableOpacity
-          onPress={handleSaveProfile}
-          style={[styles.saveBtn, { backgroundColor: colors.brand[600] }]}
-          activeOpacity={0.8}
-        >
-          <Lucide name="save" size={16} color="#FFFFFF" />
-          <Text style={styles.saveBtnText}>
-            Save Configuration for {activeProfile.name}
-          </Text>
-        </TouchableOpacity>
       </View>
     </ScrollView>
   );

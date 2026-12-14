@@ -700,13 +700,7 @@ export function getEligibleTemplatesForApplication(
   app: ApplicationData,
   documentCategory: 'billing' | 'issuance' | 'receipt' = 'issuance'
 ): AccountableFormTemplate[] {
-  // 1. Billing Context (Statement of Account)
-  if (documentCategory === 'billing') {
-    const soaTemplates = ACCOUNTABLE_FORM_TEMPLATES.filter((t) => t.id === 'NTC-FORM-SOA');
-    return soaTemplates.length > 0 ? soaTemplates : [ACCOUNTABLE_FORM_TEMPLATES[0]];
-  }
-
-  // 2. Receipt Context (Official Receipt)
+  // 1. Receipt Context (Official Receipt)
   if (documentCategory === 'receipt') {
     const receiptTemplates = ACCOUNTABLE_FORM_TEMPLATES.filter((t) => t.id === 'AF-51');
     return receiptTemplates.length > 0 ? receiptTemplates : [ACCOUNTABLE_FORM_TEMPLATES[0]];
@@ -768,7 +762,7 @@ export function getEligibleTemplatesForApplication(
 
   // Fallback: match by closest non-financial category
   const matchedByCategory = ACCOUNTABLE_FORM_TEMPLATES.filter((t) => {
-    if (t.id === 'NTC-FORM-SOA' || t.id === 'AF-51') return false;
+    if (t.id === 'AF-51') return false;
     if (category.includes('exam') && t.category === 'Exams') return true;
     if (category.includes('license') && t.category === 'Licenses') return true;
     if (category.includes('cert') && t.category === 'Certificates') return true;
