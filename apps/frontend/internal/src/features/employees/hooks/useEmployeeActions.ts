@@ -195,9 +195,18 @@ export function useEmployeeActions({
 
       await refetch();
       const employeeName = `${res?.firstName ?? data.firstName ?? ''} ${res?.lastName ?? data.lastName ?? ''}`.trim();
+      const emailSent = res?.welcomeEmailSent === true || res?.invitationSent === true;
+      const tempPwd =
+        typeof res?.temporaryPassword === 'string' && res.temporaryPassword.length > 0
+          ? res.temporaryPassword
+          : null;
       const successMessage = isEmailInvitation
-        ? `Account created for ${employeeName}. An invitation email was sent to ${data.email ?? 'the employee'}.`
-        : `Account manually created for ${employeeName}.`;
+        ? emailSent
+          ? `Account created for ${employeeName}. Onboarding email sent to ${data.email ?? 'the employee'}.`
+          : `Account created for ${employeeName}. They can sign in or use Forgot Password with ${data.email ?? 'their email'}.`
+        : tempPwd !== null
+          ? `Account created for ${employeeName}. Temporary password: ${tempPwd}`
+          : `Account manually created for ${employeeName}.`;
       showToast(successMessage, 'success');
       setIsFormModalOpen(false);
       setEditingEmployee(null);

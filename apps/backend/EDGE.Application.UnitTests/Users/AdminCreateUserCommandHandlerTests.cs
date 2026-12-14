@@ -26,11 +26,21 @@ public class AdminCreateUserCommandHandlerTests
     private readonly Mock<IUserAuthorizationService> _userAuthorizationServiceMock = new();
     private readonly Mock<IUnitOfWork> _unitOfWorkMock = new();
     private readonly Mock<ILogger<AdminCreateUserCommandHandler>> _loggerMock = new();
+    private readonly Mock<IEmailService> _emailServiceMock = new();
 
     private readonly AdminCreateUserCommandHandler _handler;
 
     public AdminCreateUserCommandHandlerTests()
     {
+        _emailServiceMock
+            .Setup(e => e.SendEmailAsync(
+                It.IsAny<string>(),
+                It.IsAny<string?>(),
+                It.IsAny<string>(),
+                It.IsAny<string>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+
         _handler = new AdminCreateUserCommandHandler(
             _clerkUserServiceMock.Object,
             _userRepositoryMock.Object,
@@ -41,7 +51,8 @@ public class AdminCreateUserCommandHandlerTests
             _currentUserServiceMock.Object,
             _userAuthorizationServiceMock.Object,
             _unitOfWorkMock.Object,
-            _loggerMock.Object);
+            _loggerMock.Object,
+            emailService: _emailServiceMock.Object);
     }
 
     [Fact]
@@ -108,6 +119,7 @@ public class AdminCreateUserCommandHandlerTests
         result.LastName.Should().Be("Santos");
         result.RoleKey.Should().Be("evaluator");
         result.InvitationSent.Should().BeTrue();
+        result.WelcomeEmailSent.Should().BeTrue();
 
         _clerkUserServiceMock.Verify(c => c.CreateUserAsync(It.Is<CreateClerkUserPayload>(p =>
             p.EmailAddress == "new.evaluator@ntc.gov.ph" &&
@@ -115,10 +127,16 @@ public class AdminCreateUserCommandHandlerTests
             p.LastName == "Santos"
         )), Times.Once);
 
-        _clerkUserServiceMock.Verify(c => c.CreateInvitationAsync(It.Is<CreateClerkInvitationPayload>(p =>
-            p.EmailAddress == "new.evaluator@ntc.gov.ph" &&
-            p.Notify == true
-        )), Times.Once);
+        // Must NOT call conflicting Clerk /v1/invitations alongside /v1/users
+        _clerkUserServiceMock.Verify(c => c.CreateInvitationAsync(It.IsAny<CreateClerkInvitationPayload>()), Times.Never);
+
+        // Sends onboarding welcome email via IEmailService instead
+        _emailServiceMock.Verify(e => e.SendEmailAsync(
+            "new.evaluator@ntc.gov.ph",
+            "Maria Santos",
+            It.Is<string>(s => s.Contains("NTC EDGE")),
+            It.Is<string>(b => b.Contains("new.evaluator@ntc.gov.ph")),
+            It.IsAny<CancellationToken>()), Times.Once);
 
         _userRepositoryMock.Verify(u => u.AddAsync(It.Is<User>(user =>
             user.AuthUserId == "user_clerk123" &&
@@ -296,5 +314,75 @@ public class AdminCreateUserCommandHandlerTests
         // Assert
         await act.Should().ThrowAsync<InvalidOperationException>()
             .WithMessage("*An account with the email address 'clerk.user@ntc.gov.ph' already exists*");
+    }
+
+    [Fact]
+    public async Task Handle_ShouldCreateRegionalAdmin_AndAllowManualBlankPasswordAutoGeneration()
+    {
+        var tenantId = Guid.NewGuid();
+        var tenant = new Tenant { Id = tenantId, Name = "Region VII", IsActive = true };
+        var adminRole = new Role { Id = Guid.NewGuid(), Key = "admin", Name = "Administrator", IsSystemRole = false };
+
+        _tenantRepositoryMock.Setup(t => t.GetByIdAsync(tenantId, It.IsAny<CancellationToken>())).ReturnsAsync(tenant);
+        _userAuthorizationServiceMock.Setup(u => u.HasRoleAsync("superadmin", It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        _roleRepositoryMock.Setup(r => r.GetByIdAsync(adminRole.Id, It.IsAny<CancellationToken>())).ReturnsAsync(adminRole);
+        _userRepositoryMock.Setup(u => u.GetByEmailAsync("regional.admin@ntc.gov.ph", It.IsAny<CancellationToken>())).ReturnsAsync((User?)null);
+        _clerkUserServiceMock.Setup(c => c.GetUsersByEmailAsync("regional.admin@ntc.gov.ph")).ReturnsAsync(new List<ClerkUserResponse>());
+        _clerkUserServiceMock.Setup(c => c.CreateUserAsync(It.IsAny<CreateClerkUserPayload>()))
+            .ReturnsAsync(new ClerkUserResponse { Id = "user_reg_admin_1", FirstName = "Juan", LastName = "Dela Cruz" });
+
+        var command = new AdminCreateUserCommand(
+            Email: "regional.admin@ntc.gov.ph",
+            FirstName: "Juan",
+            LastName: "Dela Cruz",
+            RoleKey: "admin",
+            RoleId: adminRole.Id,
+            TenantId: tenantId,
+            SendInvitation: false,
+            Password: null);
+
+        var validator = new AdminCreateUserCommandValidator();
+        validator.Validate(command).IsValid.Should().BeTrue();
+
+        var result = await _handler.Handle(command, CancellationToken.None);
+
+        result.RoleKey.Should().Be("admin");
+        result.WelcomeEmailSent.Should().BeTrue();
+        result.TemporaryPassword.Should().StartWith("NtcStaff_");
+        _clerkUserServiceMock.Verify(c => c.CreateInvitationAsync(It.IsAny<CreateClerkInvitationPayload>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Handle_ShouldAllowRegionalAdminToCreateMember_AndReconcileWebhookRace()
+    {
+        var tenantId = Guid.NewGuid();
+        var tenant = new Tenant { Id = tenantId, Name = "Region IV-A", IsActive = true };
+        var evalRole = new Role { Id = Guid.NewGuid(), Key = "evaluator", Name = "Evaluator", IsSystemRole = false };
+        var webhookCreatedUser = new User { Id = Guid.NewGuid(), AuthUserId = "user_clerk_race", Email = "eval.r4a@ntc.gov.ph" };
+
+        _tenantRepositoryMock.Setup(t => t.GetByIdAsync(tenantId, It.IsAny<CancellationToken>())).ReturnsAsync(tenant);
+        _userAuthorizationServiceMock.Setup(u => u.HasRoleAsync("superadmin", It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        _userAuthorizationServiceMock.Setup(u => u.HasPermissionAsync(Permissions.ManageUsers, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        _roleRepositoryMock.Setup(r => r.GetByKeyAsync("evaluator", It.IsAny<CancellationToken>())).ReturnsAsync(evalRole);
+        _userRepositoryMock.Setup(u => u.GetByEmailAsync("eval.r4a@ntc.gov.ph", It.IsAny<CancellationToken>())).ReturnsAsync((User?)null);
+        _clerkUserServiceMock.Setup(c => c.GetUsersByEmailAsync("eval.r4a@ntc.gov.ph")).ReturnsAsync(new List<ClerkUserResponse>());
+        _clerkUserServiceMock.Setup(c => c.CreateUserAsync(It.IsAny<CreateClerkUserPayload>()))
+            .ReturnsAsync(new ClerkUserResponse { Id = "user_clerk_race", FirstName = "Ana", LastName = "Reyes" });
+        _userRepositoryMock.Setup(u => u.GetByAuthUserIdAsync("user_clerk_race", It.IsAny<CancellationToken>())).ReturnsAsync(webhookCreatedUser);
+
+        var command = new AdminCreateUserCommand(
+            Email: "eval.r4a@ntc.gov.ph",
+            FirstName: "Ana",
+            LastName: "Reyes",
+            RoleKey: "evaluator",
+            TenantId: tenantId,
+            SendInvitation: true);
+
+        var result = await _handler.Handle(command, CancellationToken.None);
+
+        result.Id.Should().Be(webhookCreatedUser.Id);
+        result.WelcomeEmailSent.Should().BeTrue();
+        _userRepositoryMock.Verify(u => u.AddAsync(It.IsAny<User>(), It.IsAny<CancellationToken>()), Times.Never);
+        _tenantMemberRepositoryMock.Verify(m => m.AddAsync(It.Is<TenantMember>(tm => tm.UserId == webhookCreatedUser.Id && tm.RoleId == evalRole.Id), It.IsAny<CancellationToken>()), Times.Once);
     }
 }

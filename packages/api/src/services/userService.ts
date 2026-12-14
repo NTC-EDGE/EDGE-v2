@@ -42,6 +42,9 @@ export interface CreateUserApiResponse {
   position?: string;
   designation?: string;
   isSuperAdmin: boolean;
+  invitationSent?: boolean;
+  welcomeEmailSent?: boolean;
+  temporaryPassword?: string | null;
   createdAt: string;
 }
 

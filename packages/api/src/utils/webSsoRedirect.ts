@@ -20,6 +20,10 @@ export function isWebSsoCallbackSearch(search: string): boolean {
   if (typeof search !== 'string' || search.length === 0) {
     return false;
   }
+  // Never treat Clerk invitation/sign-in ticket links as OAuth SSO callbacks
+  if (search.includes('__clerk_ticket')) {
+    return false;
+  }
   return (
     search.includes('sso_callback=1') ||
     search.includes('__clerk_status') ||

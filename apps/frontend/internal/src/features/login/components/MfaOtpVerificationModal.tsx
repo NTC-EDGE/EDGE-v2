@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   StyleSheet,
   Text,
@@ -48,6 +48,15 @@ export function MfaOtpVerificationModal({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [resendSuccess, setResendSuccess] = useState<string | null>(null);
   const [isFocused, setIsFocused] = useState(false);
+
+  useEffect(() => {
+    if (!visible) return;
+    const primaryStrategy = supportedFactors[0]?.strategy ?? "email_code";
+    setSelectedStrategy(primaryStrategy);
+    setOtpCode("");
+    setErrorMessage(null);
+    setResendSuccess(null);
+  }, [visible, supportedFactors]);
 
   const currentFactorInfo = supportedFactors.find((f) => f.strategy === selectedStrategy) ?? activeFactor;
 

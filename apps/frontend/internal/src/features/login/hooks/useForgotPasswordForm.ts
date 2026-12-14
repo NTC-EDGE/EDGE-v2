@@ -338,37 +338,33 @@ export function useForgotPasswordForm() {
           return;
         }
 
-        // 2. Standard Clerk Legacy flow (SignInResource)
-        let createdSignIn: unknown = signIn;
-        try {
-          createdSignIn = await signIn.create({
-            strategy: "reset_password_email_code",
-            identifier: trimmedEmail,
-          });
-        } catch {
-          createdSignIn = await signIn.create({
-            identifier: trimmedEmail,
-          });
-        }
+        // 2. Standard Clerk Legacy flow (SignInResource): create once, then prepareFirstFactor exactly once
+        const createdSignIn: unknown = await signIn.create({
+          identifier: trimmedEmail,
+        });
 
         const targetFactor = extractSupportedResetFactor(createdSignIn, signIn);
 
         if (
-          targetFactor !== null &&
-          targetFactor.emailAddressId.length > 0 &&
-          typeof signIn.prepareFirstFactor === "function"
+          targetFactor === null ||
+          targetFactor.emailAddressId.length === 0 ||
+          typeof signIn.prepareFirstFactor !== "function"
         ) {
-          if (targetFactor.strategy === "reset_password_email_code") {
-            await signIn.prepareFirstFactor({
-              strategy: "reset_password_email_code",
-              emailAddressId: targetFactor.emailAddressId,
-            });
-          } else {
-            await signIn.prepareFirstFactor({
-              strategy: "email_code",
-              emailAddressId: targetFactor.emailAddressId,
-            });
-          }
+          throw new Error(
+            "Password reset via email OTP is not available for this account. Please verify your email or contact your administrator."
+          );
+        }
+
+        if (targetFactor.strategy === "reset_password_email_code") {
+          await signIn.prepareFirstFactor({
+            strategy: "reset_password_email_code",
+            emailAddressId: targetFactor.emailAddressId,
+          });
+        } else {
+          await signIn.prepareFirstFactor({
+            strategy: "email_code",
+            emailAddressId: targetFactor.emailAddressId,
+          });
         }
       } catch (err: unknown) {
         throw new Error(extractBackendErrorMessage(err));

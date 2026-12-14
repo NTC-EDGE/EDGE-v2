@@ -429,7 +429,7 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
 
       setIsSubmitting(true);
       try {
-        await createUser({
+        const created = await createUser({
           email: newEmployeeData.email.trim().toLowerCase(),
           firstName: newEmployeeData.firstName.trim(),
           lastName: newEmployeeData.lastName.trim(),
@@ -456,10 +456,25 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
         setIsAddEmployeeOpen(false);
 
         const fullName = `${newEmployeeData.firstName} ${newEmployeeData.lastName}`.trim();
+        const emailSent = created.welcomeEmailSent === true || created.invitationSent === true;
+        const tempPwd =
+          typeof created.temporaryPassword === "string" && created.temporaryPassword.length > 0
+            ? created.temporaryPassword
+            : null;
         if (isEmailInvitation) {
-          showToast.success(`Employee account created for ${fullName}. An invitation email was sent to ${newEmployeeData.email}.`);
+          showToast.success(
+            emailSent
+              ? `Account created for ${fullName}. Onboarding email sent to ${newEmployeeData.email}.`
+              : `Account created for ${fullName}. They can sign in or use Forgot Password with ${newEmployeeData.email}.`
+          );
+        } else if (tempPwd !== null) {
+          showToast.success(
+            `Account created for ${fullName} (${currentTenant.name}). Temporary password: ${tempPwd}`
+          );
         } else {
-          showToast.success(`Employee account created for ${fullName} and automatically assigned to ${currentTenant.name}.`);
+          showToast.success(
+            `Account created for ${fullName} and assigned to ${currentTenant.name}.`
+          );
         }
       } catch (err: unknown) {
         showToast.error(getErrorMessage(err, "Failed to create employee account."));

@@ -130,17 +130,9 @@ export function ForgotPasswordScreen() {
     }
 
     try {
-      let si = signIn;
-      try {
-        si = await signIn.create({
-          strategy: "reset_password_email_code",
-          identifier: email.trim(),
-        });
-      } catch {
-        si = await signIn.create({
-          identifier: email.trim(),
-        });
-      }
+      const si = await signIn.create({
+        identifier: email.trim(),
+      });
 
       const firstFactors = extractResetFactors(
         si.supportedFirstFactors ?? signIn.supportedFirstFactors,
@@ -152,18 +144,23 @@ export function ForgotPasswordScreen() {
       const emailFactor = firstFactors.find((f) => f.strategy === "email_code");
       const targetFactor = resetFactor || emailFactor;
 
-      if (targetFactor && typeof signIn.prepareFirstFactor === "function") {
-        const emailAddressId =
-          targetFactor.emailAddressId || targetFactor.email_address_id || "";
-        const strategy =
-          targetFactor.strategy === "email_code"
-            ? "email_code"
-            : "reset_password_email_code";
-        await signIn.prepareFirstFactor({
-          strategy,
-          emailAddressId,
-        });
+      if (!targetFactor || typeof signIn.prepareFirstFactor !== "function") {
+        setGeneralError(
+          "Password reset via email OTP is not available for this account. Please verify your email or contact support.",
+        );
+        return;
       }
+
+      const emailAddressId =
+        targetFactor.emailAddressId || targetFactor.email_address_id || "";
+      const strategy =
+        targetFactor.strategy === "email_code"
+          ? "email_code"
+          : "reset_password_email_code";
+      await signIn.prepareFirstFactor({
+        strategy,
+        emailAddressId,
+      });
 
       setPendingVerification(true);
     } catch (err: unknown) {
@@ -243,6 +240,25 @@ export function ForgotPasswordScreen() {
           session: result.createdSessionId || signIn.createdSessionId,
         });
         setSuccess(true);
+      } else if (result.status === "needs_new_password" && typeof signIn.resetPassword === "function") {
+        const resetResult = await signIn.resetPassword({ password: newPassword });
+        if (resetResult.status === "complete") {
+          await setActive({
+            session: resetResult.createdSessionId || signIn.createdSessionId,
+          });
+          setSuccess(true);
+        } else {
+          setGeneralError(
+            "Password updated. Please return to sign in to complete device verification.",
+          );
+        }
+      } else if (
+        result.status === "needs_second_factor" ||
+        result.status === "needs_client_trust"
+      ) {
+        setGeneralError(
+          "Your password has been reset. Please return to Sign In to complete your 6-digit email verification.",
+        );
       } else {
         setGeneralError(
           "Failed to complete password reset. Status: " + result.status,

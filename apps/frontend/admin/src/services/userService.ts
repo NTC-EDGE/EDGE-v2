@@ -40,6 +40,13 @@ export interface CreateUserRequest {
   redirectUrl?: string;
 }
 
+export interface CreateUserResponse extends User {
+  invitationSent?: boolean;
+  welcomeEmailSent?: boolean;
+  temporaryPassword?: string | null;
+  resolvedRedirectUrl?: string | null;
+}
+
 export interface SyncedUserSummary {
   id: string;
   authUserId: string;
@@ -85,8 +92,8 @@ export function useUserService() {
   /**
    * Creates a new user account via Clerk and syncs database & tenant membership.
    */
-  const createUser = async (data: CreateUserRequest): Promise<User> => {
-    return post<User, CreateUserRequest>('/api/v2/users', data);
+  const createUser = async (data: CreateUserRequest): Promise<CreateUserResponse> => {
+    return post<CreateUserResponse, CreateUserRequest>('/api/v2/users', data);
   };
 
   /**

@@ -20,8 +20,15 @@ public class AdminCreateUserCommandValidator : AbstractValidator<AdminCreateUser
             .MaximumLength(100).WithMessage("Last name must not exceed 100 characters.");
 
         RuleFor(x => x.RoleKey)
-            .NotEmpty().WithMessage("Role key is required.")
-            .MaximumLength(50).WithMessage("Role key must not exceed 50 characters.");
+            .NotEmpty()
+            .When(x => !x.RoleId.HasValue || x.RoleId.Value == Guid.Empty)
+            .WithMessage("Role key or role ID is required.");
+
+        When(x => !string.IsNullOrEmpty(x.RoleKey), () =>
+        {
+            RuleFor(x => x.RoleKey)
+                .MaximumLength(50).WithMessage("Role key must not exceed 50 characters.");
+        });
 
         When(x => !string.IsNullOrEmpty(x.MiddleName), () =>
         {
@@ -41,14 +48,7 @@ public class AdminCreateUserCommandValidator : AbstractValidator<AdminCreateUser
                 .MaximumLength(50).WithMessage("Contact number must not exceed 50 characters.");
         });
 
-        When(x => !x.SendInvitation, () =>
-        {
-            RuleFor(x => x.Password)
-                .NotEmpty().WithMessage("Password is required when creating a user with manual password setup.")
-                .MinimumLength(8).WithMessage("Password must be at least 8 characters long.");
-        });
-
-        When(x => x.SendInvitation && !string.IsNullOrEmpty(x.Password), () =>
+        When(x => !string.IsNullOrWhiteSpace(x.Password), () =>
         {
             RuleFor(x => x.Password)
                 .MinimumLength(8).WithMessage("Password must be at least 8 characters long.");

@@ -172,6 +172,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [isMembershipVerified, setIsMembershipVerified] = useState<boolean>(false);
   const [isRestoringSession, setIsRestoringSession] = useState<boolean>(true);
   const [mfaFactors, setMfaFactors] = useState<SupportedFactor[] | null>(null);
+  const [mfaStage, setMfaStage] = useState<"first_factor" | "second_factor" | null>(null);
 
   const [backendStaffClaims, setBackendStaffClaims] = useState<{
     userId?: string;
@@ -645,6 +646,86 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setIsMembershipVerified(false);
     setSelectedRegionState(undefined);
     setMfaFactors(null);
+    setMfaStage(null);
+
+    const dispatchOtpCode = async (
+      stage: "first_factor" | "second_factor",
+      strategy: MfaStrategy
+    ): Promise<void> => {
+      if (strategy === "totp") {
+        return;
+      }
+      if (stage === "second_factor") {
+        if (strategy === "email_code") {
+          const sendRes = await signIn.mfa.sendEmailCode();
+          if (sendRes.error !== null && sendRes.error !== undefined) {
+            throw sendRes.error;
+          }
+        } else if (strategy === "phone_code") {
+          const sendRes = await signIn.mfa.sendPhoneCode();
+          if (sendRes.error !== null && sendRes.error !== undefined) {
+            throw sendRes.error;
+          }
+        }
+        return;
+      }
+
+      if (strategy === "email_code") {
+        const sendRes = await signIn.emailCode.sendCode();
+        if (sendRes.error !== null && sendRes.error !== undefined) {
+          throw sendRes.error;
+        }
+      } else if (strategy === "phone_code") {
+        const sendRes = await signIn.phoneCode.sendCode();
+        if (sendRes.error !== null && sendRes.error !== undefined) {
+          throw sendRes.error;
+        }
+      }
+    };
+
+    const prepareChallengeFromCurrentSignIn = async (fallbackEmail: string): Promise<boolean> => {
+      const status = signIn.status;
+      if (
+        status !== "needs_second_factor" &&
+        status !== "needs_client_trust" &&
+        status !== "needs_first_factor"
+      ) {
+        return false;
+      }
+
+      const stage: "first_factor" | "second_factor" =
+        status === "needs_second_factor" || status === "needs_client_trust"
+          ? "second_factor"
+          : "first_factor";
+
+      const rawFactors =
+        stage === "second_factor"
+          ? (Array.isArray(signIn.supportedSecondFactors) ? signIn.supportedSecondFactors : [])
+          : (Array.isArray(signIn.supportedFirstFactors) ? signIn.supportedFirstFactors : []);
+
+      const factors: SupportedFactor[] = [];
+      for (const f of rawFactors) {
+        const strat = extractStrategy(f);
+        if (strat !== undefined) {
+          factors.push({
+            strategy: strat,
+            safeIdentifier: extractSafeIdentifier(f),
+          });
+        }
+      }
+
+      if (factors.length === 0) {
+        factors.push({ strategy: "email_code", safeIdentifier: fallbackEmail });
+      }
+
+      // Prefer email_code or phone_code if available so OTP is dispatched cleanly
+      const initialFactor = factors[0];
+      await dispatchOtpCode(stage, initialFactor.strategy);
+
+      setMfaStage(stage);
+      setMfaFactors(factors);
+      return true;
+    };
 
     // Step 1: Regular Clerk Credentials Authentication
     try {
@@ -678,7 +759,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
         const createFn = typeof signIn === "object" && signIn !== null ? Reflect.get(signIn, "create") : undefined;
         if (isStrategyInvalid && typeof createFn === "function") {
-          await Reflect.apply(createFn, signIn, [{ identifier: email }]);
+          const createRes: unknown = await Reflect.apply(createFn, signIn, [{ identifier: email }]);
+          if (typeof createRes === "object" && createRes !== null) {
+            const createErr = Reflect.get(createRes, "error");
+            if (createErr !== null && createErr !== undefined) {
+              throw createErr;
+            }
+          }
         } else {
           throw pwErr;
         }
@@ -688,47 +775,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         failedLoginCountRef.current = 0;
         lockoutUntilMsRef.current = 0;
         await signIn.finalize();
-      } else if (
-        signIn.status === "needs_second_factor" ||
-        signIn.status === "needs_client_trust" ||
-        signIn.status === "needs_first_factor"
-      ) {
-        // Extract supported factors (email_code, phone_code, totp)
-        const factors: SupportedFactor[] = [];
-        const rawFactors = signIn.supportedSecondFactors ?? signIn.supportedFirstFactors ?? [];
-
-        for (const f of rawFactors) {
-          const strat = extractStrategy(f);
-          if (strat !== undefined) {
-            factors.push({
-              strategy: strat,
-              safeIdentifier: extractSafeIdentifier(f),
-            });
-          }
-        }
-
-        if (factors.length === 0) {
-          factors.push({ strategy: "email_code", safeIdentifier: email });
-        }
-
-        // Trigger initial code dispatch for email/phone if applicable
-        try {
-          if (factors[0].strategy === "email_code") {
-            await signIn.emailCode.sendCode();
-          } else if (factors[0].strategy === "phone_code") {
-            await signIn.phoneCode.sendCode();
-          }
-        } catch {
-          // Code might already be dispatched automatically by Clerk
-        }
-
-        setMfaFactors(factors);
+      } else if (await prepareChallengeFromCurrentSignIn(email)) {
+        // OTP challenge dispatched cleanly and modal opened
       } else {
         throw new Error(`Authentication incomplete: status is ${signIn.status}`);
       }
     } catch (err: unknown) {
       setIsMembershipVerified(false);
       setMfaFactors(null);
+      setMfaStage(null);
       failedLoginCountRef.current += 1;
       if (
         publicConfig.maxFailedLogins > 0 &&
@@ -750,18 +805,68 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       throw new Error("Authentication service is not loaded yet.");
     }
 
+    const effectiveStage: "first_factor" | "second_factor" =
+      mfaStage ??
+      (signIn.status === "needs_second_factor" || signIn.status === "needs_client_trust"
+        ? "second_factor"
+        : "first_factor");
+
     try {
-      if (strategy === "email_code") {
-        const res = await signIn.emailCode.verifyCode({ code });
-        if (res.error) throw res.error;
-      } else if (strategy === "phone_code") {
-        const res = await signIn.phoneCode.verifyCode({ code });
-        if (res.error) throw res.error;
+      if (effectiveStage === "second_factor") {
+        if (strategy === "email_code") {
+          const res = await signIn.mfa.verifyEmailCode({ code });
+          if (res.error !== null && res.error !== undefined) throw res.error;
+        } else if (strategy === "phone_code") {
+          const res = await signIn.mfa.verifyPhoneCode({ code });
+          if (res.error !== null && res.error !== undefined) throw res.error;
+        } else if (strategy === "totp") {
+          const res = await signIn.mfa.verifyTOTP({ code });
+          if (res.error !== null && res.error !== undefined) throw res.error;
+        }
+      } else {
+        if (strategy === "email_code") {
+          const res = await signIn.emailCode.verifyCode({ code });
+          if (res.error !== null && res.error !== undefined) throw res.error;
+        } else if (strategy === "phone_code") {
+          const res = await signIn.phoneCode.verifyCode({ code });
+          if (res.error !== null && res.error !== undefined) throw res.error;
+        }
       }
 
       if (signIn.status === "complete") {
         await signIn.finalize();
         setMfaFactors(null);
+        setMfaStage(null);
+      } else if (
+        signIn.status === "needs_second_factor" ||
+        signIn.status === "needs_client_trust"
+      ) {
+        // First factor passed and Clerk now requires a second factor / Client Trust OTP
+        const secondFactorsRaw = Array.isArray(signIn.supportedSecondFactors)
+          ? signIn.supportedSecondFactors
+          : [];
+        const nextFactors: SupportedFactor[] = [];
+        for (const f of secondFactorsRaw) {
+          const strat = extractStrategy(f);
+          if (strat !== undefined) {
+            nextFactors.push({
+              strategy: strat,
+              safeIdentifier: extractSafeIdentifier(f),
+            });
+          }
+        }
+        if (nextFactors.length === 0) {
+          nextFactors.push({ strategy: "email_code" });
+        }
+        if (nextFactors[0].strategy === "email_code") {
+          const sendRes = await signIn.mfa.sendEmailCode();
+          if (sendRes.error !== null && sendRes.error !== undefined) throw sendRes.error;
+        } else if (nextFactors[0].strategy === "phone_code") {
+          const sendRes = await signIn.mfa.sendPhoneCode();
+          if (sendRes.error !== null && sendRes.error !== undefined) throw sendRes.error;
+        }
+        setMfaStage("second_factor");
+        setMfaFactors(nextFactors);
       } else {
         throw new Error(`Verification incomplete: status is ${signIn.status}`);
       }
@@ -772,12 +877,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const resendMfaOtp = async (strategy: MfaStrategy) => {
-    if (signIn === null || signIn === undefined) return;
+    if (signIn === null || signIn === undefined) {
+      throw new Error("Authentication service is not loaded yet.");
+    }
+
+    const effectiveStage: "first_factor" | "second_factor" =
+      mfaStage ??
+      (signIn.status === "needs_second_factor" || signIn.status === "needs_client_trust"
+        ? "second_factor"
+        : "first_factor");
+
     try {
-      if (strategy === "email_code") {
-        await signIn.emailCode.sendCode();
-      } else if (strategy === "phone_code") {
-        await signIn.phoneCode.sendCode();
+      if (effectiveStage === "second_factor") {
+        if (strategy === "email_code") {
+          const res = await signIn.mfa.sendEmailCode();
+          if (res.error !== null && res.error !== undefined) throw res.error;
+        } else if (strategy === "phone_code") {
+          const res = await signIn.mfa.sendPhoneCode();
+          if (res.error !== null && res.error !== undefined) throw res.error;
+        }
+      } else {
+        if (strategy === "email_code") {
+          const res = await signIn.emailCode.sendCode();
+          if (res.error !== null && res.error !== undefined) throw res.error;
+        } else if (strategy === "phone_code") {
+          const res = await signIn.phoneCode.sendCode();
+          if (res.error !== null && res.error !== undefined) throw res.error;
+        }
       }
     } catch (err: unknown) {
       const parsedMessage = parseApiError(err);
@@ -787,6 +913,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const cancelMfaVerification = () => {
     setMfaFactors(null);
+    setMfaStage(null);
   };
 
   const handleConfirmRegion = async (selectedRegionCode: string) => {

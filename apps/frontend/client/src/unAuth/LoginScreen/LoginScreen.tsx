@@ -97,6 +97,7 @@ export function LoginScreen() {
 
   // Email Code (OTP) verification state
   const [pendingEmailCode, setPendingEmailCode] = useState(false);
+  const [emailCodePhase, setEmailCodePhase] = useState<"first" | "second">("first");
   const [emailCode, setEmailCode] = useState("");
   const [emailCodeInfo, setEmailCodeInfo] = useState("");
 
@@ -200,6 +201,7 @@ export function LoginScreen() {
           emailAddressId,
         });
 
+        setEmailCodePhase("first");
         setEmailCodeInfo(
           `A 6-digit verification code has been sent to ${emailCodeFactor.safeIdentifier || emailCodeFactor.safe_identifier || targetEmail}.`,
         );
@@ -243,19 +245,46 @@ export function LoginScreen() {
     }
 
     try {
-      await signIn.create({
+      const signInAttempt = await signIn.create({
         identifier: email.trim(),
         password,
       });
 
-      if (signIn.status === "complete") {
-        await setActive({ session: signIn.createdSessionId });
+      const currentStatus = signInAttempt.status ?? signIn.status;
+      if (currentStatus === "complete") {
+        await setActive({ session: signInAttempt.createdSessionId ?? signIn.createdSessionId });
         setSuccess(true);
       } else if (
-        signIn.status === "needs_first_factor" ||
-        signIn.status === "needs_second_factor"
+        currentStatus === "needs_second_factor" ||
+        currentStatus === "needs_client_trust"
       ) {
-        const firstFactors = extractFirstFactors(signIn.supportedFirstFactors);
+        const secondFactors = extractFirstFactors(
+          signInAttempt.supportedSecondFactors ?? signIn.supportedSecondFactors,
+        );
+        const emailCodeFactor = secondFactors.find((f) => f.strategy === "email_code");
+
+        if (emailCodeFactor && typeof signIn.prepareSecondFactor === "function") {
+          const emailAddressId =
+            emailCodeFactor.emailAddressId || emailCodeFactor.email_address_id || "";
+          await signIn.prepareSecondFactor({
+            strategy: "email_code",
+            ...(emailAddressId.length > 0 ? { emailAddressId } : {}),
+          });
+          setEmailCodePhase("second");
+          setEmailCode("");
+          setEmailCodeInfo(
+            `A 6-digit verification code has been sent to ${emailCodeFactor.safeIdentifier || emailCodeFactor.safe_identifier || email}.`,
+          );
+          setPendingEmailCode(true);
+        } else {
+          setGeneralError(
+            "Additional verification is required, but email OTP is not enabled for this account.",
+          );
+        }
+      } else if (currentStatus === "needs_first_factor") {
+        const firstFactors = extractFirstFactors(
+          signInAttempt.supportedFirstFactors ?? signIn.supportedFirstFactors,
+        );
         const emailCodeFactor = firstFactors.find((f) => f.strategy === "email_code");
 
         if (emailCodeFactor && typeof signIn.prepareFirstFactor === "function") {
@@ -265,15 +294,17 @@ export function LoginScreen() {
             strategy: "email_code",
             emailAddressId,
           });
+          setEmailCodePhase("first");
+          setEmailCode("");
           setEmailCodeInfo(
             `A 6-digit verification code has been sent to ${emailCodeFactor.safeIdentifier || emailCodeFactor.safe_identifier || email}.`,
           );
           setPendingEmailCode(true);
         } else {
-          setGeneralError(`Sign-in incomplete: status is ${signIn.status}`);
+          setGeneralError(`Sign-in incomplete: status is ${currentStatus}`);
         }
       } else {
-        setGeneralError(`Sign-in incomplete: status is ${signIn.status}`);
+        setGeneralError(`Sign-in incomplete: status is ${currentStatus}`);
       }
     } catch (err: unknown) {
       if (isClerkStrategyInvalidError(err)) {
@@ -310,16 +341,46 @@ export function LoginScreen() {
     }
 
     try {
-      const result = await signIn.attemptFirstFactor({
-        strategy: "email_code",
-        code: emailCode.trim(),
-      });
+      const result =
+        emailCodePhase === "second"
+          ? await signIn.attemptSecondFactor({
+              strategy: "email_code",
+              code: emailCode.trim(),
+            })
+          : await signIn.attemptFirstFactor({
+              strategy: "email_code",
+              code: emailCode.trim(),
+            });
 
-      if (result.status === "complete" || signIn.status === "complete") {
+      const nextStatus = result.status ?? signIn.status;
+      if (nextStatus === "complete") {
         await setActive({ session: result.createdSessionId || signIn.createdSessionId });
         setSuccess(true);
+      } else if (
+        nextStatus === "needs_second_factor" ||
+        nextStatus === "needs_client_trust"
+      ) {
+        const secondFactors = extractFirstFactors(
+          result.supportedSecondFactors ?? signIn.supportedSecondFactors,
+        );
+        const emailCodeFactor = secondFactors.find((f) => f.strategy === "email_code");
+        if (emailCodeFactor && typeof signIn.prepareSecondFactor === "function") {
+          const emailAddressId =
+            emailCodeFactor.emailAddressId || emailCodeFactor.email_address_id || "";
+          await signIn.prepareSecondFactor({
+            strategy: "email_code",
+            ...(emailAddressId.length > 0 ? { emailAddressId } : {}),
+          });
+          setEmailCodePhase("second");
+          setEmailCode("");
+          setEmailCodeInfo(
+            `A second 6-digit verification code has been sent to ${emailCodeFactor.safeIdentifier || emailCodeFactor.safe_identifier || email}.`,
+          );
+        } else {
+          setGeneralError(`Sign-in status: ${nextStatus}`);
+        }
       } else {
-        setGeneralError(`Sign-in status: ${result.status}`);
+        setGeneralError(`Sign-in status: ${nextStatus}`);
       }
     } catch (err: unknown) {
       console.error("Email code verify error:", err);
@@ -342,35 +403,57 @@ export function LoginScreen() {
     setGeneralError("");
 
     try {
-      const firstFactors = extractFirstFactors(signIn?.supportedFirstFactors);
-      const emailCodeFactor = firstFactors.find((f) => f.strategy === "email_code");
-
-      if (emailCodeFactor && typeof signIn?.prepareFirstFactor === "function") {
-        const emailAddressId =
-          emailCodeFactor.emailAddressId || emailCodeFactor.email_address_id || "";
-        await signIn.prepareFirstFactor({
-          strategy: "email_code",
-          emailAddressId,
-        });
-        setEmailCodeInfo(
-          `New verification code sent to ${emailCodeFactor.safeIdentifier || emailCodeFactor.safe_identifier || email}.`,
-        );
-      } else if (signIn && typeof signIn.create === "function") {
-        await signIn.create({ identifier: email.trim() });
-        const refreshedFactors = extractFirstFactors(signIn.supportedFirstFactors);
-        const refreshedEmailFactor = refreshedFactors.find(
-          (f) => f.strategy === "email_code",
-        );
-        if (refreshedEmailFactor && typeof signIn.prepareFirstFactor === "function") {
+      if (emailCodePhase === "second") {
+        const secondFactors = extractFirstFactors(signIn?.supportedSecondFactors);
+        const emailCodeFactor = secondFactors.find((f) => f.strategy === "email_code");
+        if (emailCodeFactor && typeof signIn?.prepareSecondFactor === "function") {
           const emailAddressId =
-            refreshedEmailFactor.emailAddressId ||
-            refreshedEmailFactor.email_address_id ||
-            "";
+            emailCodeFactor.emailAddressId || emailCodeFactor.email_address_id || "";
+          await signIn.prepareSecondFactor({
+            strategy: "email_code",
+            ...(emailAddressId.length > 0 ? { emailAddressId } : {}),
+          });
+          setEmailCodeInfo(
+            `New verification code sent to ${emailCodeFactor.safeIdentifier || emailCodeFactor.safe_identifier || email}.`,
+          );
+        } else {
+          setCodeError("Email OTP verification is not available for this sign-in session. Please go back and sign in again.");
+        }
+      } else {
+        const firstFactors = extractFirstFactors(signIn?.supportedFirstFactors);
+        const emailCodeFactor = firstFactors.find((f) => f.strategy === "email_code");
+
+        if (emailCodeFactor && typeof signIn?.prepareFirstFactor === "function") {
+          const emailAddressId =
+            emailCodeFactor.emailAddressId || emailCodeFactor.email_address_id || "";
           await signIn.prepareFirstFactor({
             strategy: "email_code",
             emailAddressId,
           });
-          setEmailCodeInfo(`New verification code sent to ${email.trim()}.`);
+          setEmailCodeInfo(
+            `New verification code sent to ${emailCodeFactor.safeIdentifier || emailCodeFactor.safe_identifier || email}.`,
+          );
+        } else if (signIn && typeof signIn.create === "function") {
+          const si = await signIn.create({ identifier: email.trim() });
+          const refreshedFactors = extractFirstFactors(
+            si.supportedFirstFactors ?? signIn.supportedFirstFactors,
+          );
+          const refreshedEmailFactor = refreshedFactors.find(
+            (f) => f.strategy === "email_code",
+          );
+          if (refreshedEmailFactor && typeof signIn.prepareFirstFactor === "function") {
+            const emailAddressId =
+              refreshedEmailFactor.emailAddressId ||
+              refreshedEmailFactor.email_address_id ||
+              "";
+            await signIn.prepareFirstFactor({
+              strategy: "email_code",
+              emailAddressId,
+            });
+            setEmailCodeInfo(`New verification code sent to ${email.trim()}.`);
+          } else {
+            setCodeError("This account does not support email code verification.");
+          }
         }
       }
     } catch (err: unknown) {

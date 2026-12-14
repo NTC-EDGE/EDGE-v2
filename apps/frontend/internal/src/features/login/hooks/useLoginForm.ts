@@ -55,35 +55,27 @@ export function useLoginForm() {
       return;
     }
 
-    const createFn = isRecordObject(signIn) ? Reflect.get(signIn, "create") : undefined;
-    if (typeof createFn !== "function") {
-      return;
-    }
-
     hasProcessedTicketRef.current = true;
 
     const exchangeTicket = async () => {
       const [res, err] = await safeAsync(async () => {
-        const created: unknown = await Reflect.apply(createFn, signIn, [
-          { strategy: "ticket", ticket: ticket.trim() },
-        ]);
+        const trimmedTicket = ticket.trim();
+        const ticketRes = await signIn.ticket({ ticket: trimmedTicket });
+        if (ticketRes.error !== null && ticketRes.error !== undefined) {
+          throw ticketRes.error;
+        }
 
-        if (isRecordObject(created)) {
-          const status = Reflect.get(created, "status");
-          const createdSessionId = Reflect.get(created, "createdSessionId");
-          const finalizeFn = Reflect.get(signIn, "finalize");
+        if (signIn.status === "complete") {
+          await signIn.finalize();
+        } else {
           const setActiveFn = isRecordObject(clerk) ? Reflect.get(clerk, "setActive") : undefined;
-
-          if (status === "complete") {
-            if (typeof finalizeFn === "function") {
-              await Reflect.apply(finalizeFn, signIn, []);
-            } else if (
-              typeof createdSessionId === "string" &&
-              createdSessionId.length > 0 &&
-              typeof setActiveFn === "function"
-            ) {
-              await Reflect.apply(setActiveFn, clerk, [{ session: createdSessionId }]);
-            }
+          const createdSessionId = isRecordObject(signIn) ? Reflect.get(signIn, "createdSessionId") : undefined;
+          if (
+            typeof createdSessionId === "string" &&
+            createdSessionId.length > 0 &&
+            typeof setActiveFn === "function"
+          ) {
+            await Reflect.apply(setActiveFn, clerk, [{ session: createdSessionId }]);
           }
         }
 
