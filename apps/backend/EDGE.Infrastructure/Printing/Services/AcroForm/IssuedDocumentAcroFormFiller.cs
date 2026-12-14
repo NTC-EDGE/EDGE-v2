@@ -58,16 +58,25 @@ public static class IssuedDocumentAcroFormFiller
 
                 SetField(form, "ApplicantName", displayName);
                 SetField(form, "ApplicantName.", displayName);
+                SetField(form, "CompanyName", model.CompanyName ?? displayName);
+                SetField(form, "AuthorizedRepresentative", model.AuthorizedRepresentative ?? model.LicenseeName);
                 SetField(form, "ApplicantAddress", model.Address);
                 SetField(form, "StationLocation", model.StationLocation ?? model.LocationOrServiceArea ?? model.Address);
+                SetField(form, "Location", model.StationLocation ?? model.LocationOrServiceArea ?? model.Address);
+                SetField(form, "ServiceArea", model.ServiceArea ?? model.LocationOrServiceArea ?? model.Address);
                 SetField(form, "ContactNumber", model.ContactNumber);
                 SetField(form, "FaxNumber", model.FaxNumber);
 
-                // 2. Control, Registration, and Permit Numbers
+                // 2. Control, Registration, License, Certificate, and Permit Numbers
                 var regNo = model.RegistrationNumber ?? model.LicenseNumber ?? model.FormNumber ?? model.ReferenceNumber;
                 var permitNo = model.PermitNumber ?? model.LicenseNumber ?? model.FormNumber ?? model.ReferenceNumber;
+                var licNo = model.LicenseNumber ?? model.FormNumber ?? model.RegistrationNumber ?? model.ReferenceNumber;
                 SetField(form, "RegistrationNumber", regNo);
                 SetField(form, "PermitNumber", permitNo);
+                SetField(form, "LicenseNumber", licNo);
+                SetField(form, "LicencesNumber", licNo);
+                SetField(form, "CertificateNumber", regNo);
+                SetField(form, "Number", licNo);
                 SetField(form, "BSDNumber", model.BSDNumber ?? regNo);
 
                 // 3. Dates & Validity
@@ -75,30 +84,83 @@ public static class IssuedDocumentAcroFormFiller
                 var dateLongStr = model.IssueDate.ToString("MMMM dd, yyyy");
                 SetField(form, "DateCreated", dateStr);
                 SetField(form, "DateCreated.", dateStr);
+                SetField(form, "CreatedAt", dateStr);
                 SetField(form, "DateIssued", dateStr);
                 SetField(form, "Date", dateStr);
+                SetField(form, "PlaceCreated", model.PlaceCreated ?? model.RegionalOffice);
 
                 var expiryStr = model.ExpiryDate?.ToString("MM/dd/yyyy") ?? model.ValidityPeriod ?? string.Empty;
                 var expiryLongStr = model.ExpiryDate?.ToString("MMMM dd, yyyy") ?? model.ValidityPeriod ?? "THREE (3) YEARS";
                 SetField(form, "ValidUntil", expiryStr);
+                SetField(form, "ValidityUntil", expiryStr);
                 SetField(form, "Validity", expiryLongStr);
+                SetField(form, "ValidityPeriod", model.ValidityPeriod ?? expiryLongStr);
+                SetField(form, "ValidityDays", model.ValidityDays);
+                SetField(form, "NoOfYears", model.NoOfYears);
+                SetField(form, "Effectivity", !string.IsNullOrWhiteSpace(expiryStr) ? $"{dateStr} - {expiryStr}" : dateStr);
                 SetField(form, "DateFrom", dateStr);
                 SetField(form, "DateTo", expiryStr);
+                SetField(form, "ValidFrom", dateStr);
+                SetField(form, "ValidTo", expiryStr);
 
                 // 4. Station & Call Sign Classifications
                 SetField(form, "CallSign", model.CallSign);
                 SetField(form, "Class", model.StationClass ?? model.Category);
+                SetField(form, "StationClass", model.StationClass ?? model.Category);
+                SetField(form, "ClassOfStation", model.StationClass ?? model.Category);
                 SetField(form, "Category", model.Category ?? model.StationClass);
+                SetField(form, "NatureOfService", model.NatureOfService ?? model.ServiceCategory);
+                SetField(form, "HoursOfOperation", model.HoursOfOperation);
+                SetField(form, "ToOperate", model.ServiceName ?? model.StationClass);
+                SetField(form, "ApplicationStatus", model.ApplicationStatusLabel);
+                SetField(form, "Status", model.ApplicationStatusLabel);
 
-                // 5. Equipment Specifications (Certificates, Permits, WDN/SRD/RFID)
-                SetField(form, "MakeTypeModel", model.MakeTypeModel ?? model.EquipmentDetails);
+                // 5. Equipment & Radio Technical Specifications (Licenses, Certificates, Permits, WDN/SRD/RFID)
+                var equipmentSummary = model.MakeTypeModel ?? model.EquipmentDetails;
+                var freqSummary = model.FrequencyRange ?? model.FrequencyBand;
+                SetField(form, "MakeTypeModel", equipmentSummary);
+                SetField(form, "Equipment", equipmentSummary);
+                SetField(form, "ParticularsOfEquipment", equipmentSummary);
+                SetField(form, "PARTICULARS OF EQUIPMENT", equipmentSummary);
+                SetField(form, "ParticularsOfEquipment2", model.OtherEquipment);
                 SetField(form, "SerialNumber", model.SerialNumber);
                 SetField(form, "Quantity", model.Quantity ?? "1");
                 SetField(form, "NumberOfUnits", model.NumberOfUnits ?? model.Quantity ?? "1");
                 SetField(form, "OtherEquipment", model.OtherEquipment ?? model.FrequencyBand);
-                SetField(form, "AuthorizedEquipment", model.AuthorizedEquipment ?? model.EquipmentDetails);
-                SetField(form, "FrequencyRange", model.FrequencyRange ?? model.FrequencyBand);
+                SetField(form, "AuthorizedEquipment", model.AuthorizedEquipment ?? equipmentSummary);
+                SetField(form, "FrequencyRange", freqSummary);
+                SetField(form, "Frequency", freqSummary);
+                SetField(form, "Frequencies", freqSummary);
+                SetField(form, "FREQUENCY BANDS ONASSIGNED FREQUENCIES", freqSummary);
+                SetField(form, "Range", freqSummary);
                 SetField(form, "PowerOutput", model.PowerOutput);
+                SetField(form, "Power", model.PowerOutput);
+                SetField(form, "POWER", model.PowerOutput);
+                SetField(form, "Bandwidth", model.Bandwidth);
+                SetField(form, "TypeOfEmission", model.EmissionType);
+                SetField(form, "ClassOfEmission", model.EmissionType);
+                SetField(form, "TypeEmmission", model.EmissionType);
+                SetField(form, "CLASS OFEMISSION", model.EmissionType);
+                SetField(form, "ParticularsOfAntenna", model.ParticularsOfAntenna);
+                SetField(form, "Latitude", model.Latitude);
+                SetField(form, "Longitude", model.Longitude);
+
+                // 5B. Transport / Storage / Maritime / Aviation / VAS Specifics
+                SetField(form, "Origin", model.Origin);
+                SetField(form, "Destination", model.Destination);
+                SetField(form, "ReasonForMovement", model.ReasonForMovement);
+                SetField(form, "SourceOfEquipment", model.SourceOfEquipment);
+                SetField(form, "AddressOfSource", model.AddressOfSource);
+                SetField(form, "PermitToPurchaseNumber", model.PermitToPurchaseNumber);
+                SetField(form, "PlaceOfStorage", model.PlaceOfStorage);
+                SetField(form, "IntendedUseOfEquipment", model.IntendedUseOfEquipment);
+                SetField(form, "EquipmentIntendedUse", model.IntendedUseOfEquipment);
+                SetField(form, "ShipName", model.ShipName);
+                SetField(form, "ShipType", model.ShipType);
+                SetField(form, "RegistrationMark", model.RegistrationMark);
+                SetField(form, "TypeOfAircraft", model.TypeOfAircraft);
+                SetField(form, "OwnerOfAircraft", model.OwnerOfAircraft);
+                SetField(form, "ValueAddedServices", model.ValueAddedServices);
 
                 // 6. TVRO Specific Parameters
                 SetField(form, "Diameter", model.Diameter);
@@ -108,6 +170,12 @@ public static class IssuedDocumentAcroFormFiller
                 SetField(form, "LNALNBMakeTypeModel", model.LNALNBMakeTypeModel ?? model.MakeTypeModel);
                 SetField(form, "LNALNBRange", model.LNALNBRange ?? model.FrequencyRange);
                 SetField(form, "LNALNBSerialNumber", model.LNALNBSerialNumber ?? model.SerialNumber);
+                SetField(form, "LNA/LNBSerialNumber", model.LNALNBSerialNumber ?? model.SerialNumber);
+                SetField(form, "Satellite", model.Satellite);
+                SetField(form, "RecieverMakeTypeModel", model.ReceiverMakeTypeModel ?? model.MakeTypeModel);
+                SetField(form, "RecieverRange", model.ReceiverRange ?? model.FrequencyRange);
+                SetField(form, "RecieverSerialNumber", model.ReceiverSerialNumber ?? model.SerialNumber);
+                SetField(form, "RecieveFrequency", model.ReceiveFrequency ?? freqSummary);
 
                 // 7. Examination Details (Service 1 Admission Slip & Service 2 ROC)
                 SetField(form, "Exam", model.Exam ?? model.ServiceName);
@@ -115,6 +183,7 @@ public static class IssuedDocumentAcroFormFiller
                 SetField(form, "ExamTime", model.ExamTime ?? "08:00 AM");
                 SetField(form, "ExamVenue", model.ExamVenue ?? "NTC Regional Office / Examination Hall");
                 SetField(form, "ExamRating", model.ExamRating);
+                SetField(form, "Rating", model.ExamRating);
                 SetField(form, "Elements", model.ExamElements ?? "Elements 1, 2, 3, 4");
                 SetField(form, "Others", model.Others);
 
@@ -133,6 +202,7 @@ public static class IssuedDocumentAcroFormFiller
                 var director = !string.IsNullOrWhiteSpace(model.SignatoryName) ? model.SignatoryName : "REGIONAL DIRECTOR";
                 SetField(form, "Director", director);
                 SetField(form, "Director.", director);
+                SetField(form, "directorX", director);
                 SetField(form, "Commissioner", model.CommissionerName ?? "COMMISSIONER");
 
                 var evaluator = !string.IsNullOrWhiteSpace(model.EvaluatorName) ? model.EvaluatorName : (model.OriginalEvaluatorName ?? "Licensing Officer");
@@ -191,18 +261,20 @@ public static class IssuedDocumentAcroFormFiller
 
     private static void SetField(PdfAcroForm form, string fieldName, string? value)
     {
-        if (string.IsNullOrWhiteSpace(value)) return;
+        var sanitized = IssuedDocumentPrintMapper.SanitizeScalarText(value);
+        if (string.IsNullOrWhiteSpace(sanitized)) return;
+
         var field = form.GetField(fieldName);
         if (field == null) return;
         try
         {
             if (field is PdfTextFormField textField)
             {
-                textField.SetValue(value);
+                textField.SetValue(sanitized);
             }
             else if (!(field is PdfButtonFormField))
             {
-                field.SetValue(value);
+                field.SetValue(sanitized);
             }
         }
         catch

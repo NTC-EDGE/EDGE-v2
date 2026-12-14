@@ -233,6 +233,16 @@ export function IssuedDocumentPrintModal({
   const [pdfError, setPdfError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState<number>(0);
 
+  const initialFormNumber = initialOptions?.formNumber;
+  const initialLicenseNumber = initialOptions?.licenseNumber;
+  const initialIssueDate = initialOptions?.issueDate;
+  const initialExpiryDate = initialOptions?.expiryDate;
+  const initialDocType = initialOptions?.issuedDocumentType;
+  const initialStationClass = initialOptions?.stationClass;
+  const initialFrequencyBand = initialOptions?.frequencyBand;
+  const initialCallSign = initialOptions?.callSign;
+  const initialRemarks = initialOptions?.remarks;
+
   // Load official statutory PDF from backend / cloud template
   useEffect(() => {
     let active = true;
@@ -246,11 +256,15 @@ export function IssuedDocumentPrintModal({
       const loadBlob = async () => {
         try {
           const [blob, err] = await applicationService.previewIssuedDocumentPdf(app.id, {
-            formNumber: initialOptions?.formNumber,
-            licenseNumber: initialOptions?.licenseNumber,
-            issueDate: initialOptions?.issueDate,
-            expiryDate: initialOptions?.expiryDate,
-            documentType: initialOptions?.issuedDocumentType,
+            formNumber: initialFormNumber,
+            licenseNumber: initialLicenseNumber,
+            issueDate: initialIssueDate,
+            expiryDate: initialExpiryDate,
+            documentType: initialDocType,
+            stationClass: initialStationClass,
+            frequencyBand: initialFrequencyBand,
+            callSign: initialCallSign,
+            remarks: initialRemarks,
             applicantId: effectiveApplicantId,
           });
 
@@ -260,7 +274,7 @@ export function IssuedDocumentPrintModal({
             const errDetail =
               typeof err === 'string' && err.trim().length > 0
                 ? err
-                : 'Failed to load official statutory PDF template from cloud.';
+                : 'Failed to load official statutory PDF template.';
             setPdfError(errDetail);
             setIsLoadingPdf(false);
             return;
@@ -290,7 +304,22 @@ export function IssuedDocumentPrintModal({
         window.URL.revokeObjectURL(createdUrl);
       }
     };
-  }, [visible, app.id, activeTarget, initialOptions, effectiveApplicantId, reloadKey]);
+  }, [
+    visible,
+    app.id,
+    activeTarget,
+    initialFormNumber,
+    initialLicenseNumber,
+    initialIssueDate,
+    initialExpiryDate,
+    initialDocType,
+    initialStationClass,
+    initialFrequencyBand,
+    initialCallSign,
+    initialRemarks,
+    effectiveApplicantId,
+    reloadKey,
+  ]);
 
   // Applicant 1x1 Photo URL(s) for accountable form / admission slip
   const [applicantPhotoUrl, setApplicantPhotoUrl] = useState<string | null>(
@@ -501,14 +530,15 @@ export function IssuedDocumentPrintModal({
     issuedDocumentType: initialOptions?.issuedDocumentType || app.serviceName || 'Statutory License & Certificate',
     formNumber: initialOptions?.formNumber || app.applicationNumber,
     licenseNumber: initialOptions?.licenseNumber || app.applicationNumber,
-    stationClass: initialOptions?.stationClass || 'Commercial Fixed / Mobile Station',
-    frequencyBand: initialOptions?.frequencyBand || '144.0000 MHz - 146.0000 MHz',
+    callSign: initialOptions?.callSign,
+    stationClass: initialOptions?.stationClass,
+    frequencyBand: initialOptions?.frequencyBand,
     issueDate: initialOptions?.issueDate || new Date().toISOString(),
     expiryDate: initialOptions?.expiryDate || new Date(Date.now() + 3 * 365 * 24 * 3600 * 1000).toISOString(),
-    officialReceiptNumber: initialOptions?.officialReceiptNumber || app.payment?.orNumber || 'OR-RECORDED',
+    officialReceiptNumber: initialOptions?.officialReceiptNumber || app.payment?.orNumber || '',
     signatoryName: initialOptions?.signatoryName || app.issuingOfficer || app.evaluatingOfficer || 'REGIONAL DIRECTOR',
     signatoryTitle: 'Regional Director / Authorized Officer',
-    remarks: initialOptions?.remarks || app.note || 'Standard statutory authorization',
+    remarks: initialOptions?.remarks || app.note || '',
     applicantPhotoUrl:
       (effectiveApplicantId && applicantPhotosById[effectiveApplicantId]) ||
       applicantPhotoUrl ||
@@ -559,11 +589,15 @@ export function IssuedDocumentPrintModal({
     if (activeTarget === 'pdf') {
       try {
         const [pdfBlob, err] = await applicationService.previewIssuedDocumentPdf(app.id, {
-          formNumber: initialOptions?.formNumber,
-          licenseNumber: initialOptions?.licenseNumber,
-          issueDate: initialOptions?.issueDate,
-          expiryDate: initialOptions?.expiryDate,
-          documentType: initialOptions?.issuedDocumentType,
+          formNumber: initialFormNumber,
+          licenseNumber: initialLicenseNumber,
+          issueDate: initialIssueDate,
+          expiryDate: initialExpiryDate,
+          documentType: initialDocType,
+          stationClass: initialStationClass,
+          frequencyBand: initialFrequencyBand,
+          callSign: initialCallSign,
+          remarks: initialRemarks,
           applicantId: effectiveApplicantId,
         });
 
@@ -575,18 +609,24 @@ export function IssuedDocumentPrintModal({
           }
           return;
         }
+
+        if (Platform.OS === 'web') {
+          toast.error(
+            typeof err === 'string' && err.trim().length > 0
+              ? err
+              : 'Unable to open the official document PDF for printing.'
+          );
+          return;
+        }
       } catch (err) {
-        console.warn('Direct blob fetch failed, falling back to direct URL open:', err);
+        if (Platform.OS === 'web') {
+          toast.error(parseApiError(err, 'Unable to open the official document PDF for printing.'));
+          return;
+        }
       }
 
       const url = applicationService.getIssuedDocumentPrintUrl(app.id, effectiveApplicantId);
-      if (Platform.OS === 'web' && typeof window !== 'undefined') {
-        const printWindow = window.open(url, '_blank');
-        if (printWindow !== null) {
-          printWindow.focus();
-        }
-        return;
-      }
+      void Linking.openURL(url);
     } else if (activeTarget === 'accountable') {
       const html = generateAccountableFormOverlayHtml(effectiveApp, currentPrintOptions, activeTemplate);
       openDocumentPrintWindow(html);
@@ -613,11 +653,15 @@ export function IssuedDocumentPrintModal({
   const handleDownload = async () => {
     try {
       const [pdfBlob, err] = await applicationService.downloadIssuedDocumentPdf(app.id, {
-        formNumber: initialOptions?.formNumber,
-        licenseNumber: initialOptions?.licenseNumber,
-        issueDate: initialOptions?.issueDate,
-        expiryDate: initialOptions?.expiryDate,
-        documentType: initialOptions?.issuedDocumentType,
+        formNumber: initialFormNumber,
+        licenseNumber: initialLicenseNumber,
+        issueDate: initialIssueDate,
+        expiryDate: initialExpiryDate,
+        documentType: initialDocType,
+        stationClass: initialStationClass,
+        frequencyBand: initialFrequencyBand,
+        callSign: initialCallSign,
+        remarks: initialRemarks,
         applicantId: effectiveApplicantId,
       });
 
@@ -631,13 +675,13 @@ export function IssuedDocumentPrintModal({
         const blobUrl = window.URL.createObjectURL(pdfBlob);
         const link = document.createElement('a');
         link.href = blobUrl;
-        const docTitle = (initialOptions?.issuedDocumentType || app.serviceName || 'Document').replace(
+        const docTitle = (initialDocType || app.serviceName || 'Document').replace(
           /\s+/g,
           '_'
         );
         const ref =
-          initialOptions?.licenseNumber ||
-          initialOptions?.formNumber ||
+          initialLicenseNumber ||
+          initialFormNumber ||
           app.referenceNumber ||
           app.id.slice(0, 8);
         link.download = `${docTitle}_${ref}.pdf`;
@@ -648,16 +692,24 @@ export function IssuedDocumentPrintModal({
         toast.success('Official statutory document downloaded successfully.');
         return;
       }
+
+      if (Platform.OS === 'web') {
+        toast.error(
+          typeof err === 'string' && err.trim().length > 0
+            ? err
+            : 'Unable to download the official document PDF.'
+        );
+        return;
+      }
     } catch (err) {
-      console.warn('Direct blob download failed, falling back to direct URL open:', err);
+      if (Platform.OS === 'web') {
+        toast.error(parseApiError(err, 'Unable to download the official document PDF.'));
+        return;
+      }
     }
 
-    const url = applicationService.getIssuedDocumentDownloadUrl(app.id);
-    if (Platform.OS === 'web' && typeof window !== 'undefined') {
-      window.open(url, '_blank');
-    } else {
-      void Linking.openURL(url);
-    }
+    const url = applicationService.getIssuedDocumentDownloadUrl(app.id, effectiveApplicantId);
+    void Linking.openURL(url);
   };
 
   const handleSavePreferences = () => {

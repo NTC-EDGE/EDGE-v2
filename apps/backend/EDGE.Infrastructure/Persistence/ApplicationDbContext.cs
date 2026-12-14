@@ -897,7 +897,7 @@ public class ApplicationDbContext : DbContext, IUnitOfWork
             entity.Property(e => e.FormNumber).IsRequired().HasMaxLength(100);
             entity.Property(e => e.LicenseNumber).HasMaxLength(100);
             entity.Property(e => e.CallSign).HasMaxLength(50);
-            entity.Property(e => e.DocumentType).HasMaxLength(50);
+            entity.Property(e => e.DocumentType).HasMaxLength(100);
             entity.Property(e => e.IssuedByStaffName).IsRequired().HasMaxLength(200);
             entity.Property(e => e.OriginalEvaluatorName).HasMaxLength(200);
             entity.Property(e => e.OfficialReceiptNumber).HasMaxLength(100);

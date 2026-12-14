@@ -273,4 +273,52 @@ public class IssueApplicationCommandHandlerTests
 
         _unitOfWorkMock.Verify(u => u.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
+
+    [Fact]
+    public async Task ValidatorAndHandler_ShouldAcceptAndNormalizeLongServiceNameAsDocumentType()
+    {
+        // Arrange: 87-character seeded FLM Radio Station License service name
+        const string longServiceName = "LICENSES FOR GOVERNMENT AND PRIVATE RADIO STATIONS IN THE FIXED AND LAND MOBILE SERVICE";
+        var app = new Domain.Entities.Application
+        {
+            Id = Guid.NewGuid(),
+            Status = ApplicationStatus.ForIssuance,
+            OrdersOfPayment = new List<OrderOfPayment>
+            {
+                new OrderOfPayment
+                {
+                    Status = OpStatus.Paid,
+                    OfficialReceiptNumber = "OR-554433"
+                }
+            }
+        };
+
+        _repositoryMock
+            .Setup(r => r.GetByIdWithDetailsAsync(app.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(app);
+
+        var command = new IssueApplicationCommand
+        {
+            ApplicationId = app.Id,
+            DocumentType = longServiceName,
+            FormNumber = "NTC-R07-2026-FORM-7777",
+            LicenseNumber = "NTC-R07-2026-LIC-7777",
+            IssueDate = DateTime.UtcNow,
+            ExpiryDate = DateTime.UtcNow.AddYears(3)
+        };
+
+        // Act
+        var validator = new IssueApplicationCommandValidator();
+        var validation = await validator.ValidateAsync(command);
+        var result = await _handler.Handle(command, CancellationToken.None);
+
+        // Assert
+        validation.IsValid.Should().BeTrue();
+        result.Succeeded.Should().BeTrue();
+        result.Data.Should().NotBeNull();
+        result.Data!.DocumentType.Should().Be("License");
+        _repositoryMock.Verify(r => r.AddIssuedDocumentDetailAsync(It.Is<IssuedDocumentDetail>(d =>
+            d.DocumentType == "License" &&
+            d.FormNumber == "NTC-R07-2026-FORM-7777"), It.IsAny<CancellationToken>()), Times.Once);
+    }
 }

@@ -401,4 +401,138 @@ public class IssuedDocumentServicesPrintingTests
         Assert.Equal(1500.00m, mapped.AmountPaid);
         Assert.Equal("National Capital Region", mapped.RegionalOffice);
     }
+
+    [Fact]
+    public void IssuedDocumentPrintMapper_SanitizesJsonFormResponsesAndRoutesSeededServices()
+    {
+        var doc = new IssuedDocumentDetail
+        {
+            Id = Guid.NewGuid(),
+            DocumentType = "LICENSES FOR GOVERNMENT AND PRIVATE RADIO STATIONS IN THE FIXED AND LAND MOBILE SERVICE",
+            FormNumber = "NTC-R07-2026-FORM-5555",
+            LicenseNumber = "NTC-R07-2026-LIC-5555",
+            IssueDate = new DateTime(2026, 11, 1),
+            ExpiryDate = new DateTime(2029, 11, 1),
+            IssuedByStaffName = "DIR. ENGR. SANTOS"
+        };
+
+        var service = new Service
+        {
+            Code = "NTC_1_11",
+            Name = "LICENSES FOR GOVERNMENT AND PRIVATE RADIO STATIONS IN THE FIXED AND LAND MOBILE SERVICE",
+            ServiceCategory = new ServiceCategory { Name = "Licenses" }
+        };
+
+        var applicant = new EDGE.Domain.Entities.Applicant
+        {
+            Service = service,
+            ApplicantDetail = new ApplicantDetail
+            {
+                FirstName = "Pedro",
+                LastName = "Reyes",
+                Address = "456 Mango Ave., Cebu City"
+            }
+        };
+
+        var app = new EDGE.Domain.Entities.Application
+        {
+            Id = Guid.NewGuid(),
+            ApplicationNumber = "APP-2026-FLM-001",
+            ReferenceNumber = "REF-2026-FLM-001",
+            Office = "Region VII",
+            ApplicationApplicants = new List<ApplicationApplicant>
+            {
+                new ApplicationApplicant { Applicant = applicant }
+            },
+            FormSubmissions = new List<FormSubmission>
+            {
+                new FormSubmission
+                {
+                    FieldValues = new List<FormFieldValue>
+                    {
+                        // Repeater JSON whose label contains "Station Location" — must NOT leak raw JSON into StationLocation!
+                        new FormFieldValue
+                        {
+                            CustomLabel = "Station Location & Equipment Repeater",
+                            Value = "[{\"Make / Type / Model\": \"Motorola GP328\", \"Serial No.\": \"MOT-001\", \"Frequency (MHz)\": \"145.500 MHz\", \"Power Output (W)\": \"5W\", \"Station Location\": \"Mandaue City\"}]"
+                        },
+                        new FormFieldValue
+                        {
+                            CustomLabel = "Intended Use of Equipment",
+                            Value = "[\"New Radio Station\", \"Additional Equipment\"]"
+                        }
+                    }
+                }
+            }
+        };
+
+        var mapped = IssuedDocumentPrintMapper.MapToPrintModel(doc, app);
+
+        Assert.Equal("License", mapped.DocumentType);
+        Assert.Equal("Service-9-Radio-Station-License.pdf", mapped.TemplateName);
+        Assert.Equal("Motorola GP328", mapped.MakeTypeModel);
+        Assert.Equal("MOT-001", mapped.SerialNumber);
+        Assert.Equal("145.500 MHz", mapped.FrequencyBand);
+        Assert.Equal("5W", mapped.PowerOutput);
+        Assert.Equal("Mandaue City", mapped.StationLocation);
+        Assert.Equal("New Radio Station, Additional Equipment", mapped.IntendedUseOfEquipment);
+        Assert.DoesNotContain("{", mapped.StationLocation);
+        Assert.DoesNotContain("[", mapped.StationLocation);
+        Assert.DoesNotContain("[", mapped.IntendedUseOfEquipment);
+
+        // Verify the resulting model fills Service-9-Radio-Station-License.pdf cleanly (including LicenseNumber & Frequency)
+        var printingService = new FormPrintingService();
+        var pdfBytes = printingService.PrintIssuedDocument(mapped);
+        Assert.NotNull(pdfBytes);
+        Assert.True(pdfBytes.Length > 5000);
+    }
+
+    [Theory]
+    [InlineData("NTC_AMA_LICENSES", "LICENSE IN THE AMATEUR SERVICE", "Licenses", "New", "Service-3-Amateur-License.pdf")]
+    [InlineData("NTC_1_09", "PERMITS IN THE AMATEUR SERVICE", "Permits", "Permit to Purchase/Possess", "Service-3-Permit-to-PurchasePossess-Amateur.pdf")]
+    [InlineData("NTC_AERO_LICENSES", "LICENSE IN THE AERONAUTICAL SERVICE", "Licenses", "New", "Service-4-ASL.pdf")]
+    [InlineData("NTC_MAR_LICENSES", "LICENSE IN THE MARITIME SERVICE", "Licenses", "New", "Service-5-Ship-Station-License.pdf")]
+    [InlineData("NTC_FLM_PERMITS", "PERMITS TO GOVERNMENT AND PRIVATE RADIO STATIONS IN THE FIXED AND LAND MOBILE SERVICE", "Permits", "Permit to Purchase", "Service-9-Permit-to-Purchase-for-Private-Government.pdf")]
+    [InlineData("NTC_EQUIP_PERMITS", "PERMITS FOR RADIO COMMUNICATIONS EQUIPMENT", "Permits", "Dealer", "Service-15-RCE-Dealers-Permit.pdf")]
+    [InlineData("NTC_MP_PERMITS", "PERMITS FOR MOBILE PHONE", "Permits", "Retailer", "Service-15-Mobile-Phone-Retailer-Permit.pdf")]
+    [InlineData("EXAM_RTG", "Radiotelegraphy Examination", "Exams", "New", "Service-1-Admission-Slip.pdf")]
+    public void IssuedDocumentPrintMapper_RoutesCurrentSeededServiceCodesToExactTemplates(
+        string code,
+        string name,
+        string category,
+        string variantDesc,
+        string expectedTemplate)
+    {
+        var doc = new IssuedDocumentDetail
+        {
+            Id = Guid.NewGuid(),
+            DocumentType = name,
+            FormNumber = "NTC-2026-0001",
+            IssueDate = new DateTime(2026, 11, 1)
+        };
+
+        var app = new EDGE.Domain.Entities.Application
+        {
+            Id = Guid.NewGuid(),
+            ApplicationApplicants = new List<ApplicationApplicant>
+            {
+                new ApplicationApplicant
+                {
+                    Applicant = new EDGE.Domain.Entities.Applicant
+                    {
+                        Service = new Service
+                        {
+                            Code = code,
+                            Name = name,
+                            ServiceCategory = new ServiceCategory { Name = category }
+                        },
+                        ServiceVariant = new ServiceVariant { Description = variantDesc }
+                    }
+                }
+            }
+        };
+
+        var mapped = IssuedDocumentPrintMapper.MapToPrintModel(doc, app);
+        Assert.Equal(expectedTemplate, mapped.TemplateName);
+    }
 }

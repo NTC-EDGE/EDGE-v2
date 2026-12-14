@@ -3,8 +3,13 @@ import {
   containsTechnicalErrorDetail,
   parseApiError,
   parseAuthError,
+  parseBlobApiError,
   sanitizeUserFacingMessage,
 } from "./apiErrorService";
+import {
+  isValidGuidString,
+  sanitizeIssuedDocumentPdfParams,
+} from "./applicationService";
 
 describe("apiErrorService confidentiality & sanitization", () => {
   it("prioritizes friendly code mapping over raw Clerk longMessage/message", () => {
@@ -155,5 +160,51 @@ describe("apiErrorService confidentiality & sanitization", () => {
     expect(parseAuthError({ clerkError: true, message: "Clerk: broken" }, "Auth failed")).toBe(
       "Auth failed"
     );
+  });
+
+  it("parses JSON error payloads wrapped in a Blob response from PDF preview endpoints", async () => {
+    const jsonPayload = JSON.stringify({
+      code: "DOCUMENT_NOT_YET_ISSUED",
+      message: "Your official license or permit is still being prepared.",
+    });
+    const fakeBlob = new Blob([jsonPayload], { type: "application/json" });
+    const err = {
+      response: {
+        status: 409,
+        data: fakeBlob,
+      },
+    };
+
+    const parsed = await parseBlobApiError(err, "Fallback PDF error");
+    expect(parsed).toBe("Your official license or permit is still being prepared.");
+  });
+
+  it("omits non-GUID applicantId values when sanitizing issued-document PDF query params", () => {
+    expect(isValidGuidString("app-0")).toBe(false);
+    expect(isValidGuidString("")).toBe(false);
+    expect(isValidGuidString("50000000-0000-0000-0000-000000000073")).toBe(true);
+
+    const sanitizedInvalid = sanitizeIssuedDocumentPdfParams({
+      formNumber: " NTC-R07-2026-001 ",
+      documentType: "License",
+      applicantId: "app-0",
+      callSign: "DW7NTC",
+      stationClass: "FX",
+      frequencyBand: "145.500 MHz",
+    });
+    expect(sanitizedInvalid).toEqual({
+      formNumber: "NTC-R07-2026-001",
+      documentType: "License",
+      callSign: "DW7NTC",
+      stationClass: "FX",
+      frequencyBand: "145.500 MHz",
+    });
+
+    const sanitizedValid = sanitizeIssuedDocumentPdfParams({
+      applicantId: "50000000-0000-0000-0000-000000000073",
+    });
+    expect(sanitizedValid).toEqual({
+      applicantId: "50000000-0000-0000-0000-000000000073",
+    });
   });
 });

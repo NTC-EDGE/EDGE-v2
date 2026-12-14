@@ -1,5 +1,6 @@
 import { apiClient, HEAVY_API_TIMEOUT_MS } from '../apiClient';
 import { safeAsync } from '../utils/safeAsync';
+import { parseApiError, parseBlobApiError } from './apiErrorService';
 import {
   ApiResponse,
   ApplicationDto,
@@ -20,6 +21,87 @@ import {
   SubmitPaymentRequest,
   CombinationRequirementsResultDto,
 } from '../types';
+
+const GUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isValidGuidString(value: string | undefined): value is string {
+  return typeof value === 'string' && GUID_REGEX.test(value.trim());
+}
+
+export interface IssuedDocumentPdfPreviewParams {
+  formNumber?: string;
+  licenseNumber?: string;
+  issueDate?: string;
+  expiryDate?: string;
+  documentType?: string;
+  applicantId?: string;
+  stationClass?: string;
+  frequencyBand?: string;
+  callSign?: string;
+  remarks?: string;
+}
+
+export function sanitizeIssuedDocumentPdfParams(
+  params?: IssuedDocumentPdfPreviewParams
+): Record<string, string> | undefined {
+  if (!params) return undefined;
+  const clean: Record<string, string> = {};
+  const setTrimmed = (key: string, val?: string) => {
+    if (typeof val === 'string' && val.trim().length > 0) {
+      clean[key] = val.trim();
+    }
+  };
+  setTrimmed('formNumber', params.formNumber);
+  setTrimmed('licenseNumber', params.licenseNumber);
+  setTrimmed('issueDate', params.issueDate);
+  setTrimmed('expiryDate', params.expiryDate);
+  setTrimmed('documentType', params.documentType);
+  setTrimmed('stationClass', params.stationClass);
+  setTrimmed('frequencyBand', params.frequencyBand);
+  setTrimmed('callSign', params.callSign);
+  setTrimmed('remarks', params.remarks);
+  if (isValidGuidString(params.applicantId)) {
+    clean.applicantId = params.applicantId.trim();
+  }
+  return Object.keys(clean).length > 0 ? clean : undefined;
+}
+
+async function fetchPdfBlob(
+  url: string,
+  params: Record<string, string | boolean> | undefined,
+  fallbackErrorMessage: string
+): Promise<[Blob | null, string | null]> {
+  try {
+    const response = await apiClient.get<Blob>(url, {
+      params,
+      responseType: 'blob',
+      timeout: HEAVY_API_TIMEOUT_MS,
+    });
+    const blob = response.data;
+    if (!(blob instanceof Blob) || blob.size === 0) {
+      return [null, fallbackErrorMessage];
+    }
+    const contentType = (blob.type || '').toLowerCase();
+    if (contentType.includes('json') || contentType.includes('text/html')) {
+      try {
+        const text = await blob.text();
+        if (text.trim().startsWith('{')) {
+          const parsed: unknown = JSON.parse(text);
+          if (typeof parsed === 'object' && parsed !== null) {
+            return [null, parseApiError({ response: { status: response.status, data: parsed } }, fallbackErrorMessage)];
+          }
+        }
+      } catch {
+        // fall through to generic message
+      }
+      return [null, fallbackErrorMessage];
+    }
+    return [blob, null];
+  } catch (err: unknown) {
+    const message = await parseBlobApiError(err, fallbackErrorMessage);
+    return [null, message];
+  }
+}
 
 export const applicationService = {
   async getApplications(params?: {
@@ -595,62 +677,37 @@ export const applicationService = {
 
   getIssuedDocumentPrintUrl(applicationId: string, applicantId?: string): string {
     const base = typeof apiClient.defaults.baseURL === 'string' ? apiClient.defaults.baseURL.trim().replace(/\/+$/, '') : '';
-    const query = applicantId ? `?applicantId=${encodeURIComponent(applicantId)}` : '';
+    const query = isValidGuidString(applicantId) ? `?applicantId=${encodeURIComponent(applicantId.trim())}` : '';
     return `${base}/api/v2/applications/${applicationId}/issued-document/print${query}`;
   },
 
   getIssuedDocumentDownloadUrl(applicationId: string, applicantId?: string): string {
     const base = typeof apiClient.defaults.baseURL === 'string' ? apiClient.defaults.baseURL.trim().replace(/\/+$/, '') : '';
-    const query = applicantId ? `&applicantId=${encodeURIComponent(applicantId)}` : '';
+    const query = isValidGuidString(applicantId) ? `&applicantId=${encodeURIComponent(applicantId.trim())}` : '';
     return `${base}/api/v2/applications/${applicationId}/issued-document/print?download=true${query}`;
   },
 
   async previewIssuedDocumentPdf(
     applicationId: string,
-    params?: {
-      formNumber?: string;
-      licenseNumber?: string;
-      issueDate?: string;
-      expiryDate?: string;
-      documentType?: string;
-      applicantId?: string;
-    }
+    params?: IssuedDocumentPdfPreviewParams
   ) {
-    return safeAsync(async () => {
-      const response = await apiClient.get<Blob>(
-        `/api/v2/applications/${applicationId}/issued-document/print`,
-        {
-          params,
-          responseType: 'blob',
-          timeout: HEAVY_API_TIMEOUT_MS,
-        }
-      );
-      return response.data;
-    });
+    return fetchPdfBlob(
+      `/api/v2/applications/${applicationId}/issued-document/print`,
+      sanitizeIssuedDocumentPdfParams(params),
+      'Unable to generate the document preview. Please try again.'
+    );
   },
 
   async downloadIssuedDocumentPdf(
     applicationId: string,
-    params?: {
-      formNumber?: string;
-      licenseNumber?: string;
-      issueDate?: string;
-      expiryDate?: string;
-      documentType?: string;
-      applicantId?: string;
-    }
+    params?: IssuedDocumentPdfPreviewParams
   ) {
-    return safeAsync(async () => {
-      const response = await apiClient.get<Blob>(
-        `/api/v2/applications/${applicationId}/issued-document/print?download=true`,
-        {
-          params,
-          responseType: 'blob',
-          timeout: HEAVY_API_TIMEOUT_MS,
-        }
-      );
-      return response.data;
-    });
+    const cleanParams = sanitizeIssuedDocumentPdfParams(params);
+    return fetchPdfBlob(
+      `/api/v2/applications/${applicationId}/issued-document/print`,
+      { ...(cleanParams ?? {}), download: true },
+      'Unable to download the issued document. Please try again.'
+    );
   },
 
   getApplicationFormPrintUrl(applicationId: string, applicantId?: string, formCode?: string): string {
@@ -671,37 +728,25 @@ export const applicationService = {
   },
 
   async previewApplicationFormPdf(applicationId: string, applicantId?: string, formCode?: string) {
-    return safeAsync(async () => {
-      const params: Record<string, string> = {};
-      if (applicantId) params.applicantId = applicantId;
-      if (formCode) params.formCode = formCode;
-      const response = await apiClient.get<Blob>(
-        `/api/v2/applications/${applicationId}/form/print`,
-        {
-          params: Object.keys(params).length > 0 ? params : undefined,
-          responseType: 'blob',
-          timeout: HEAVY_API_TIMEOUT_MS,
-        }
-      );
-      return response.data;
-    });
+    const params: Record<string, string> = {};
+    if (isValidGuidString(applicantId)) params.applicantId = applicantId.trim();
+    if (formCode && formCode.trim().length > 0) params.formCode = formCode.trim();
+    return fetchPdfBlob(
+      `/api/v2/applications/${applicationId}/form/print`,
+      Object.keys(params).length > 0 ? params : undefined,
+      'Unable to generate the application form preview. Please try again.'
+    );
   },
 
   async downloadApplicationFormPdf(applicationId: string, applicantId?: string, formCode?: string) {
-    return safeAsync(async () => {
-      const params: Record<string, string> = {};
-      if (applicantId) params.applicantId = applicantId;
-      if (formCode) params.formCode = formCode;
-      const response = await apiClient.get<Blob>(
-        `/api/v2/applications/${applicationId}/form/print?download=true`,
-        {
-          params: Object.keys(params).length > 0 ? params : undefined,
-          responseType: 'blob',
-          timeout: HEAVY_API_TIMEOUT_MS,
-        }
-      );
-      return response.data;
-    });
+    const params: Record<string, string | boolean> = { download: true };
+    if (isValidGuidString(applicantId)) params.applicantId = applicantId.trim();
+    if (formCode && formCode.trim().length > 0) params.formCode = formCode.trim();
+    return fetchPdfBlob(
+      `/api/v2/applications/${applicationId}/form/print`,
+      params,
+      'Unable to download the application form PDF. Please try again.'
+    );
   },
 
   async getCombinationRequirements(

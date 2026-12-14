@@ -54,9 +54,38 @@ public class IssuedDocumentModel
     public string? NumberOfUnits { get; set; }
     public string? FrequencyRange { get; set; }
     public string? PowerOutput { get; set; }
+    public string? Bandwidth { get; set; }
+    public string? EmissionType { get; set; }
+    public string? HoursOfOperation { get; set; }
+    public string? NatureOfService { get; set; }
+    public string? ParticularsOfAntenna { get; set; }
+    public string? Latitude { get; set; }
+    public string? Longitude { get; set; }
+    public string? ServiceArea { get; set; }
     public string? RegistrationNumber { get; set; }
     public string? PermitNumber { get; set; }
     public string? BSDNumber { get; set; }
+    public string? ApplicationStatusLabel { get; set; }
+    public string? ValidityDays { get; set; }
+    public string? NoOfYears { get; set; }
+    public string? PlaceCreated { get; set; }
+    public string? AuthorizedRepresentative { get; set; }
+
+    // Permit Movement / Storage / Maritime / Aviation / VAS Specifics
+    public string? Origin { get; set; }
+    public string? Destination { get; set; }
+    public string? ReasonForMovement { get; set; }
+    public string? SourceOfEquipment { get; set; }
+    public string? AddressOfSource { get; set; }
+    public string? PermitToPurchaseNumber { get; set; }
+    public string? PlaceOfStorage { get; set; }
+    public string? IntendedUseOfEquipment { get; set; }
+    public string? ShipName { get; set; }
+    public string? ShipType { get; set; }
+    public string? RegistrationMark { get; set; }
+    public string? TypeOfAircraft { get; set; }
+    public string? OwnerOfAircraft { get; set; }
+    public string? ValueAddedServices { get; set; }
 
     // TVRO Specifics
     public string? Diameter { get; set; }
@@ -66,6 +95,11 @@ public class IssuedDocumentModel
     public string? LNALNBMakeTypeModel { get; set; }
     public string? LNALNBRange { get; set; }
     public string? LNALNBSerialNumber { get; set; }
+    public string? Satellite { get; set; }
+    public string? ReceiverMakeTypeModel { get; set; }
+    public string? ReceiverRange { get; set; }
+    public string? ReceiverSerialNumber { get; set; }
+    public string? ReceiveFrequency { get; set; }
 
     // Examination Specifics
     public string? Exam { get; set; }

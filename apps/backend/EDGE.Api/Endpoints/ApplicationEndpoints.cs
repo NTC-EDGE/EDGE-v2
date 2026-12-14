@@ -975,7 +975,7 @@ public static class ApplicationEndpoints
         [FromQuery] string? issueDate,
         [FromQuery] string? expiryDate,
         [FromQuery] string? documentType,
-        [FromQuery] Guid? applicantId,
+        [FromQuery] string? applicantId,
         IApplicationFullRepository repository,
         IFormPrintingService printingService,
         IFeedbackRepository feedbackRepository,
@@ -984,8 +984,20 @@ public static class ApplicationEndpoints
         ITenantDataVisibilityService tenantDataVisibilityService,
         HttpContext httpContext,
         [FromQuery] bool? download = null,
+        [FromQuery] string? stationClass = null,
+        [FromQuery] string? frequencyBand = null,
+        [FromQuery] string? callSign = null,
+        [FromQuery] string? remarks = null,
         CancellationToken cancellationToken = default)
     {
+        Guid? parsedApplicantId = null;
+        if (!string.IsNullOrWhiteSpace(applicantId) &&
+            Guid.TryParse(applicantId.Trim(), out var parsedGuid) &&
+            parsedGuid != Guid.Empty)
+        {
+            parsedApplicantId = parsedGuid;
+        }
+
         var app = await repository.GetByIdWithDetailsAsync(id, true, cancellationToken);
         if (app == null)
         {
@@ -1007,6 +1019,21 @@ public static class ApplicationEndpoints
         var isInternalStaff = await tenantContextService.IsCurrentUserSuperAdminAsync(cancellationToken)
             || (app.TenantId != Guid.Empty
                 && await tenantContextService.IsUserActiveMemberAsync(app.TenantId, cancellationToken));
+
+        if (!isInternalStaff && app.TenantId == Guid.Empty)
+        {
+            var userAuthService = httpContext?.RequestServices?.GetService<IUserAuthorizationService>();
+            if (userAuthService != null)
+            {
+                isInternalStaff = await userAuthService.HasAnyPermissionAsync(new[]
+                {
+                    Permissions.IssueApplication,
+                    Permissions.EvaluateApplication,
+                    Permissions.ReadApplication,
+                    Permissions.ViewAllApplications
+                }, cancellationToken);
+            }
+        }
 
         var orderedAppApplicants = (app.ApplicationApplicants ?? Enumerable.Empty<ApplicationApplicant>())
             .OrderBy(aa => aa.SequenceOrder)
@@ -1071,7 +1098,11 @@ public static class ApplicationEndpoints
         }
 
         var paidOp = (app.OrdersOfPayment ?? Enumerable.Empty<OrderOfPayment>()).FirstOrDefault(o => o.Status == OpStatus.Paid);
-        var defaultDocType = orderedAppApplicants.FirstOrDefault()?.Applicant?.Service?.Name ?? "Statutory License";
+        var defaultService = orderedAppApplicants.FirstOrDefault()?.Applicant?.Service;
+        var defaultDocType = EDGE.Application.Applications.Helpers.IssuedDocumentTypeHelper.Normalize(
+            null,
+            defaultService?.Name,
+            defaultService?.ServiceCategory?.Name ?? defaultService?.Group);
 
         IssuedDocumentDetail BuildDocForApplicant(ApplicationApplicant? aa, int idx, int totalCount)
         {
@@ -1101,25 +1132,31 @@ public static class ApplicationEndpoints
                 ? app.OrdersOfPayment?.FirstOrDefault(o => o.StatementOfAccountId == matchedSoa.Id && o.Status == OpStatus.Paid)
                 : null;
 
+            var applicantService = aa?.Applicant?.Service ?? defaultService;
+            var normalizedDocType = EDGE.Application.Applications.Helpers.IssuedDocumentTypeHelper.Normalize(
+                !string.IsNullOrWhiteSpace(documentType) ? documentType : matchedDoc?.DocumentType,
+                applicantService?.Name,
+                applicantService?.ServiceCategory?.Name ?? applicantService?.Group);
+
             var doc = new IssuedDocumentDetail
             {
                 Id = matchedDoc?.Id ?? Guid.NewGuid(),
                 ApplicationId = app.Id,
                 ApplicantId = targetAppId,
                 Applicant = aa?.Applicant,
-                DocumentType = !string.IsNullOrWhiteSpace(documentType) ? documentType.Trim() : (matchedDoc?.DocumentType ?? defaultDocType),
+                DocumentType = normalizedDocType,
                 FormNumber = resolvedForm,
                 LicenseNumber = resolvedLic,
-                CallSign = matchedDoc?.CallSign,
-                StationClass = matchedDoc?.StationClass,
-                FrequencyBand = matchedDoc?.FrequencyBand,
+                CallSign = !string.IsNullOrWhiteSpace(callSign) ? callSign.Trim().ToUpperInvariant() : matchedDoc?.CallSign,
+                StationClass = !string.IsNullOrWhiteSpace(stationClass) ? stationClass.Trim() : matchedDoc?.StationClass,
+                FrequencyBand = !string.IsNullOrWhiteSpace(frequencyBand) ? frequencyBand.Trim() : matchedDoc?.FrequencyBand,
                 IssueDate = matchedDoc?.IssueDate ?? DateTime.UtcNow,
                 ExpiryDate = matchedDoc?.ExpiryDate ?? DateTime.UtcNow.AddYears(3),
                 OfficialReceiptNumber = matchedApplicantOp?.OfficialReceiptNumber ?? matchedDoc?.OfficialReceiptNumber ?? paidOp?.OfficialReceiptNumber ?? "OR-RECORDED",
                 IssuedByStaffName = matchedDoc?.IssuedByStaffName ?? "Authorized Licensing Officer",
                 OriginalEvaluatorName = matchedDoc?.OriginalEvaluatorName,
                 QrVerificationCode = matchedDoc?.QrVerificationCode ?? $"NTC-VERIFY-{(matchedDoc?.Id ?? targetAppId ?? app.Id).ToString("N")[..12].ToUpperInvariant()}",
-                Remarks = matchedDoc?.Remarks
+                Remarks = !string.IsNullOrWhiteSpace(remarks) ? remarks.Trim() : matchedDoc?.Remarks
             };
 
             if (!string.IsNullOrWhiteSpace(issueDate) && DateTime.TryParse(issueDate, out var parsedIssue))
@@ -1166,9 +1203,9 @@ public static class ApplicationEndpoints
             }
         }
 
-        if (applicantId.HasValue && applicantId.Value != Guid.Empty)
+        if (parsedApplicantId.HasValue)
         {
-            var matchedIdx = orderedAppApplicants.FindIndex(aa => aa.ApplicantId == applicantId.Value);
+            var matchedIdx = orderedAppApplicants.FindIndex(aa => aa.ApplicantId == parsedApplicantId.Value);
             var matchedAa = matchedIdx >= 0 ? orderedAppApplicants[matchedIdx] : orderedAppApplicants.FirstOrDefault();
             var singleDoc = BuildDocForApplicant(matchedAa, matchedIdx >= 0 ? matchedIdx : 0, 1);
             var singleModel = IssuedDocumentPrintMapper.MapToPrintModel(singleDoc, app);

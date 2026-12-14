@@ -41,6 +41,58 @@ import {
   generateStatutoryDocumentHtml,
 } from '../../utils/documentPrintGenerator';
 
+type CanonicalDocumentType =
+  | 'License'
+  | 'Certificate'
+  | 'Permit'
+  | 'Accreditation'
+  | 'Admission Slip';
+
+const DOCUMENT_TYPE_OPTIONS: readonly CanonicalDocumentType[] = [
+  'License',
+  'Certificate',
+  'Permit',
+  'Accreditation',
+  'Admission Slip',
+];
+
+function resolveCanonicalDocumentType(
+  serviceName?: string,
+  category?: string,
+  variantName?: string
+): CanonicalDocumentType {
+  const combined = `${serviceName ?? ''} ${category ?? ''} ${variantName ?? ''}`.toUpperCase();
+  if (combined.includes('ADMISSION SLIP') || combined.includes('EXAMINATION') || combined.includes('EXAM')) {
+    return 'Admission Slip';
+  }
+  if (combined.includes('ACCREDITATION')) {
+    return 'Accreditation';
+  }
+  if (combined.includes('PERMIT') && !combined.includes('RADIO STATION LICENSE')) {
+    return 'Permit';
+  }
+  if (combined.includes('LICENSE') || combined.includes('RSL')) {
+    return 'License';
+  }
+  return 'Certificate';
+}
+
+function extractCleanScalarFieldValue(
+  fields: ReadonlyArray<{ fieldLabel?: string; value?: string }> | undefined,
+  keywords: readonly string[]
+): string {
+  if (!fields || fields.length === 0) return '';
+  for (const field of fields) {
+    const label = (field.fieldLabel ?? '').toLowerCase();
+    const raw = (field.value ?? '').trim();
+    if (!raw || raw.startsWith('{') || raw.startsWith('[')) continue;
+    if (keywords.some((kw) => label.includes(kw))) {
+      return raw;
+    }
+  }
+  return '';
+}
+
 interface IssueDocumentModalProps {
   visible: boolean;
   app: ApplicationData;
@@ -120,10 +172,21 @@ export function IssueDocumentModal({
     app.services?.[0]?.serviceVariantName ||
     '';
 
+  const defaultCanonicalDocType = useMemo(
+    () =>
+      resolveCanonicalDocumentType(
+        app.serviceName || app.permitTitle,
+        app.serviceCategory || app.category,
+        applicationVariant
+      ),
+    [app.serviceName, app.permitTitle, app.serviceCategory, app.category, applicationVariant]
+  );
+
   // Form Fields
-  const [documentType, setDocumentType] = useState<string>(applicationType);
+  const [documentType, setDocumentType] = useState<string>(defaultCanonicalDocType);
   const [formNumber, setFormNumber] = useState<string>('');
   const [licenseNumber, setLicenseNumber] = useState<string>('');
+  const [callSign, setCallSign] = useState<string>('');
   const [stationClass, setStationClass] = useState<string>('');
   const [frequencyBand, setFrequencyBand] = useState<string>('');
   const [issueDate, setIssueDate] = useState<string>(
@@ -144,6 +207,7 @@ export function IssueDocumentModal({
   const [previewFormat, setPreviewFormat] = useState<'accountable' | 'pdf'>('pdf');
   const [mobileTab, setMobileTab] = useState<'form' | 'preview'>('form');
   const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
+  const [pdfError, setPdfError] = useState<string | null>(null);
   const [isLoadingPdf, setIsLoadingPdf] = useState<boolean>(false);
   const [reloadKey, setReloadKey] = useState<number>(0);
   const [applicantPhotoUrl, setApplicantPhotoUrl] = useState<string | null>(null);
@@ -177,17 +241,32 @@ export function IssueDocumentModal({
         setLicenseNumber(d.recommendedLicenseNumber ?? '');
         setOfficialReceiptNumber(cleanOr(d.officialReceiptNumber ?? rawDefaultOr));
         setOriginalEvaluatorName(d.originalEvaluatorName ?? app.evaluatingOfficer ?? '');
-        setDocumentType(applicationType);
+        setDocumentType(defaultCanonicalDocType);
+        setIsRenewal(Boolean(d.isRenewal));
+        setPreviousExpiryDate(d.previousExpiryDate ? String(d.previousExpiryDate) : '');
 
-        // Set default expiry date (e.g. 3 years for licenses, 1 year for certificates)
-        const issue = new Date();
-        const expiry = new Date();
-        if (isLicenseCategory) {
-          expiry.setFullYear(issue.getFullYear() + 3);
+        // Pre-fill technical fields from clean scalar form values when available
+        const fieldPool = activeApplicant?.formFieldValues ?? app.formFieldValues;
+        setCallSign((prev) => prev || extractCleanScalarFieldValue(fieldPool, ['call sign', 'preferred call sign']));
+        setStationClass((prev) => prev || extractCleanScalarFieldValue(fieldPool, ['station class', 'class of station', 'class of amateur']));
+        setFrequencyBand((prev) => prev || extractCleanScalarFieldValue(fieldPool, ['frequency band', 'frequency range', 'frequency(ies)', 'frequency']));
+
+        // Set default expiry date from backend recommendation (or 3 years licenses / 1 year certificates)
+        if (typeof d.recommendedExpiryDate === 'string' && d.recommendedExpiryDate.trim().length > 0) {
+          const parsedRec = new Date(d.recommendedExpiryDate);
+          if (!Number.isNaN(parsedRec.getTime())) {
+            setExpiryDate(parsedRec.toISOString().split('T')[0] ?? '');
+          }
         } else {
-          expiry.setFullYear(issue.getFullYear() + 1);
+          const issue = new Date();
+          const expiry = new Date();
+          if (isLicenseCategory) {
+            expiry.setFullYear(issue.getFullYear() + 3);
+          } else {
+            expiry.setFullYear(issue.getFullYear() + 1);
+          }
+          setExpiryDate(expiry.toISOString().split('T')[0] ?? '');
         }
-        setExpiryDate(expiry.toISOString().split('T')[0] ?? '');
 
         // Detect alternate issuer status
         const orig = (d.originalEvaluatorName ?? app.evaluatingOfficer ?? '').trim().toLowerCase();
@@ -206,7 +285,11 @@ export function IssueDocumentModal({
           setLicenseNumber(`NTC-${officeCode}-${year}-LIC-1001`);
         }
         setOfficialReceiptNumber(cleanOr(rawDefaultOr));
-        setDocumentType(applicationType);
+        setDocumentType(defaultCanonicalDocType);
+        const fieldPool = activeApplicant?.formFieldValues ?? app.formFieldValues;
+        setCallSign((prev) => prev || extractCleanScalarFieldValue(fieldPool, ['call sign', 'preferred call sign']));
+        setStationClass((prev) => prev || extractCleanScalarFieldValue(fieldPool, ['station class', 'class of station', 'class of amateur']));
+        setFrequencyBand((prev) => prev || extractCleanScalarFieldValue(fieldPool, ['frequency band', 'frequency range', 'frequency(ies)', 'frequency']));
       }
     };
 
@@ -215,7 +298,7 @@ export function IssueDocumentModal({
     return () => {
       isMounted = false;
     };
-  }, [visible, app.id, app.office, app.payment?.orNumber, app.evaluatingOfficer, isLicenseCategory, currentOfficerName, applicationType]);
+  }, [visible, app.id, app.office, app.payment?.orNumber, app.evaluatingOfficer, app.formFieldValues, activeApplicant?.formFieldValues, isLicenseCategory, currentOfficerName, defaultCanonicalDocType]);
 
   const effectiveOrNumber = useMemo(() => {
     if (matchedOp?.officialReceiptNumber && matchedOp.officialReceiptNumber.trim().length > 0) {
@@ -445,9 +528,10 @@ export function IssueDocumentModal({
       paperSize: 'letter',
       orientation: 'portrait',
       calibration: { offsetXmm: 0, offsetYmm: 0, scalePercent: 100 },
-      issuedDocumentType: documentType || applicationType,
+      issuedDocumentType: documentType || defaultCanonicalDocType,
       formNumber: formNumber.trim(),
       licenseNumber: licenseNumber.trim(),
+      callSign: callSign.trim().toUpperCase(),
       stationClass: stationClass.trim(),
       frequencyBand: frequencyBand.trim(),
       issueDate,
@@ -462,9 +546,10 @@ export function IssueDocumentModal({
   }, [
     previewFormat,
     documentType,
-    applicationType,
+    defaultCanonicalDocType,
     formNumber,
     licenseNumber,
+    callSign,
     stationClass,
     frequencyBand,
     issueDate,
@@ -479,6 +564,42 @@ export function IssueDocumentModal({
     app.applicationNumber,
     app.id,
   ]);
+
+  const printModalInitialOptions = useMemo<Partial<DocumentPrintOptions>>(
+    () => ({
+      issuedDocumentType: documentType || defaultCanonicalDocType,
+      formNumber: formNumber.trim(),
+      licenseNumber: licenseNumber.trim(),
+      callSign: callSign.trim().toUpperCase(),
+      stationClass: stationClass.trim(),
+      frequencyBand: frequencyBand.trim(),
+      issueDate,
+      expiryDate,
+      officialReceiptNumber: effectiveOrNumber,
+      signatoryName: currentOfficerName,
+      remarks: remarks.trim(),
+      applicantPhotoUrl: currentPrintOptions.applicantPhotoUrl,
+      applicantPhotosById,
+      qrCodeValue: currentPrintOptions.qrCodeValue,
+    }),
+    [
+      documentType,
+      defaultCanonicalDocType,
+      formNumber,
+      licenseNumber,
+      callSign,
+      stationClass,
+      frequencyBand,
+      issueDate,
+      expiryDate,
+      effectiveOrNumber,
+      currentOfficerName,
+      remarks,
+      currentPrintOptions.applicantPhotoUrl,
+      applicantPhotosById,
+      currentPrintOptions.qrCodeValue,
+    ]
+  );
 
   const activeTemplate = useMemo(() => {
     return findMatchingTemplate(effectiveAppForPreview);
@@ -509,6 +630,7 @@ export function IssueDocumentModal({
 
     if (visible && app?.id && Platform.OS === 'web' && previewFormat === 'pdf') {
       setIsLoadingPdf(true);
+      setPdfError(null);
 
       const loadBlob = async () => {
         try {
@@ -517,7 +639,11 @@ export function IssueDocumentModal({
             licenseNumber: licenseNumber.trim(),
             issueDate,
             expiryDate,
-            documentType: applicationType,
+            documentType: documentType.trim() || defaultCanonicalDocType,
+            stationClass: stationClass.trim(),
+            frequencyBand: frequencyBand.trim(),
+            callSign: callSign.trim().toUpperCase(),
+            remarks: remarks.trim(),
             applicantId: activeApplicant?.id,
           });
 
@@ -526,12 +652,19 @@ export function IssueDocumentModal({
           if (err === null && blob !== null && typeof window !== 'undefined') {
             createdUrl = window.URL.createObjectURL(blob);
             setPdfBlobUrl(createdUrl);
+            setPdfError(null);
           } else {
             setPdfBlobUrl(null);
+            setPdfError(
+              typeof err === 'string' && err.trim().length > 0
+                ? err
+                : 'Unable to load the document PDF preview. Please retry.'
+            );
           }
         } catch {
           if (!active) return;
           setPdfBlobUrl(null);
+          setPdfError('Unable to load the document PDF preview. Please retry.');
         } finally {
           if (active) {
             setIsLoadingPdf(false);
@@ -560,9 +693,29 @@ export function IssueDocumentModal({
         window.URL.revokeObjectURL(createdUrl);
       }
     };
-  }, [visible, app.id, previewFormat, formNumber, licenseNumber, issueDate, expiryDate, applicationType, activeApplicant?.id, reloadKey]);
+  }, [
+    visible,
+    app.id,
+    previewFormat,
+    formNumber,
+    licenseNumber,
+    issueDate,
+    expiryDate,
+    documentType,
+    defaultCanonicalDocType,
+    stationClass,
+    frequencyBand,
+    callSign,
+    remarks,
+    activeApplicant?.id,
+    reloadKey,
+  ]);
 
-  const canSubmit = formNumber.trim().length > 0 && !isSubmitting && !isLoadingDefaults;
+  const canSubmit =
+    formNumber.trim().length > 0 &&
+    (documentType.trim().length > 0 || defaultCanonicalDocType.length > 0) &&
+    !isSubmitting &&
+    !isLoadingDefaults;
 
   const handleConfirm = async (openPrint = false) => {
     if (!canSubmit) return;
@@ -570,8 +723,9 @@ export function IssueDocumentModal({
     setIsSubmitting(true);
     const payload: IssueApplicationRequest = {
       formNumber: formNumber.trim(),
-      documentType: documentType.trim() || applicationType,
+      documentType: documentType.trim() || defaultCanonicalDocType,
       licenseNumber: licenseNumber.trim().length > 0 ? licenseNumber.trim() : undefined,
+      callSign: callSign.trim().length > 0 ? callSign.trim().toUpperCase() : undefined,
       stationClass: stationClass.trim().length > 0 ? stationClass.trim() : undefined,
       frequencyBand: frequencyBand.trim().length > 0 ? frequencyBand.trim() : undefined,
       issueDate: new Date(issueDate || Date.now()).toISOString(),
@@ -584,8 +738,8 @@ export function IssueDocumentModal({
 
     if (err !== null) {
       const errMsg =
-        typeof err === 'object' && err !== null && Reflect.has(err, 'message')
-          ? String(Reflect.get(err, 'message'))
+        typeof err === 'string' && err.trim().length > 0
+          ? err.trim()
           : 'Failed to issue document.';
       toast.error(errMsg);
       return;
@@ -1156,6 +1310,61 @@ export function IssueDocumentModal({
                         </View>
                       )}
 
+                      {/* Document Type Selector */}
+                      <View style={styles.fieldGroup}>
+                        <Text
+                          style={[
+                            styles.label,
+                            { color: isDark ? colors.neutral[200] : COLORS.neutral[700] },
+                          ]}
+                        >
+                          Document Type <Text style={styles.required}>*</Text>
+                        </Text>
+                        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                          {DOCUMENT_TYPE_OPTIONS.map((option) => {
+                            const isSelected = documentType === option;
+                            return (
+                              <TouchableOpacity
+                                key={option}
+                                onPress={() => setDocumentType(option)}
+                                activeOpacity={0.75}
+                                style={{
+                                  paddingHorizontal: 10,
+                                  paddingVertical: 6,
+                                  borderRadius: RADIUS.sm,
+                                  borderWidth: 1,
+                                  backgroundColor: isSelected
+                                    ? colors.brand[600]
+                                    : isDark
+                                      ? colors.neutral[900]
+                                      : COLORS.neutral[50],
+                                  borderColor: isSelected
+                                    ? colors.brand[600]
+                                    : isDark
+                                      ? colors.neutral[700]
+                                      : COLORS.neutral[300],
+                                }}
+                              >
+                                <Text
+                                  style={{
+                                    fontFamily: TYPOGRAPHY.fonts.primary,
+                                    fontSize: 12,
+                                    fontWeight: isSelected ? '700' : '500',
+                                    color: isSelected
+                                      ? COLORS.neutral.white
+                                      : isDark
+                                        ? colors.neutral[200]
+                                        : COLORS.neutral[700],
+                                  }}
+                                >
+                                  {option}
+                                </Text>
+                              </TouchableOpacity>
+                            );
+                          })}
+                        </View>
+                      </View>
+
                       {/* Control Numbers: Form Control Number & License/Permit Number */}
                       <View style={[styles.row, !isDesktop && styles.rowStacked]}>
                         <View style={[styles.fieldGroup, isDesktop && { flex: 1 }]}>
@@ -1213,59 +1422,88 @@ export function IssueDocumentModal({
                         </View>
                       </View>
 
-                      {/* Station Class & Frequency Band (if applicable) */}
-                      {isLicenseCategory && (
-                        <View style={[styles.row, !isDesktop && styles.rowStacked]}>
-                          <View style={[styles.fieldGroup, isDesktop && { flex: 1 }]}>
+                      {/* Call Sign, Station Class & Frequency Band (if applicable) */}
+                      {(isLicenseCategory || documentType === 'License') && (
+                        <>
+                          <View style={styles.fieldGroup}>
                             <Text
                               style={[
                                 styles.label,
                                 { color: isDark ? colors.neutral[200] : COLORS.neutral[700] },
                               ]}
                             >
-                              Station Class
+                              Call Sign
                             </Text>
                             <TextInput
                               style={[
                                 styles.input,
+                                styles.monoInput,
                                 {
                                   backgroundColor: isDark ? colors.neutral[900] : COLORS.neutral[50],
                                   borderColor: isDark ? colors.neutral[700] : COLORS.neutral[300],
                                   color: isDark ? colors.neutral[100] : COLORS.neutral[900],
                                 },
                               ]}
-                              value={stationClass}
-                              onChangeText={setStationClass}
-                              placeholder="e.g. Fixed (FX) / Mobile (MO)"
+                              value={callSign}
+                              onChangeText={setCallSign}
+                              placeholder="e.g. DW7NTC / 4F1ABC"
                               placeholderTextColor={isDark ? colors.neutral[500] : COLORS.neutral[400]}
+                              autoCapitalize="characters"
                             />
                           </View>
 
-                          <View style={[styles.fieldGroup, isDesktop && { flex: 1 }]}>
-                            <Text
-                              style={[
-                                styles.label,
-                                { color: isDark ? colors.neutral[200] : COLORS.neutral[700] },
-                              ]}
-                            >
-                              Frequency / Band
-                            </Text>
-                            <TextInput
-                              style={[
-                                styles.input,
-                                {
-                                  backgroundColor: isDark ? colors.neutral[900] : COLORS.neutral[50],
-                                  borderColor: isDark ? colors.neutral[700] : COLORS.neutral[300],
-                                  color: isDark ? colors.neutral[100] : COLORS.neutral[900],
-                                },
-                              ]}
-                              value={frequencyBand}
-                              onChangeText={setFrequencyBand}
-                              placeholder="e.g. 144 - 146 MHz"
-                              placeholderTextColor={isDark ? colors.neutral[500] : COLORS.neutral[400]}
-                            />
+                          <View style={[styles.row, !isDesktop && styles.rowStacked]}>
+                            <View style={[styles.fieldGroup, isDesktop && { flex: 1 }]}>
+                              <Text
+                                style={[
+                                  styles.label,
+                                  { color: isDark ? colors.neutral[200] : COLORS.neutral[700] },
+                                ]}
+                              >
+                                Station Class
+                              </Text>
+                              <TextInput
+                                style={[
+                                  styles.input,
+                                  {
+                                    backgroundColor: isDark ? colors.neutral[900] : COLORS.neutral[50],
+                                    borderColor: isDark ? colors.neutral[700] : COLORS.neutral[300],
+                                    color: isDark ? colors.neutral[100] : COLORS.neutral[900],
+                                  },
+                                ]}
+                                value={stationClass}
+                                onChangeText={setStationClass}
+                                placeholder="e.g. Fixed (FX) / Mobile (MO)"
+                                placeholderTextColor={isDark ? colors.neutral[500] : COLORS.neutral[400]}
+                              />
+                            </View>
+
+                            <View style={[styles.fieldGroup, isDesktop && { flex: 1 }]}>
+                              <Text
+                                style={[
+                                  styles.label,
+                                  { color: isDark ? colors.neutral[200] : COLORS.neutral[700] },
+                                ]}
+                              >
+                                Frequency / Band
+                              </Text>
+                              <TextInput
+                                style={[
+                                  styles.input,
+                                  {
+                                    backgroundColor: isDark ? colors.neutral[900] : COLORS.neutral[50],
+                                    borderColor: isDark ? colors.neutral[700] : COLORS.neutral[300],
+                                    color: isDark ? colors.neutral[100] : COLORS.neutral[900],
+                                  },
+                                ]}
+                                value={frequencyBand}
+                                onChangeText={setFrequencyBand}
+                                placeholder="e.g. 144 - 146 MHz"
+                                placeholderTextColor={isDark ? colors.neutral[500] : COLORS.neutral[400]}
+                              />
+                            </View>
                           </View>
-                        </View>
+                        </>
                       )}
 
                       {/* Dates: Issue Date & Validity Date with DatePickerInput */}
@@ -1597,6 +1835,81 @@ export function IssueDocumentModal({
                           Generating official statutory document PDF...
                         </Text>
                       </View>
+                    ) : pdfError !== null ? (
+                      <View
+                        style={[
+                          styles.previewFallback,
+                          {
+                            padding: SPACING[20],
+                            gap: 10,
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                          },
+                        ]}
+                      >
+                        <Lucide name="alert-triangle" size={28} color="#EF4444" />
+                        <Text
+                          style={{
+                            fontFamily: TYPOGRAPHY.fonts.primary,
+                            fontSize: 14,
+                            fontWeight: '700',
+                            color: isDark ? colors.neutral[100] : COLORS.neutral[900],
+                            textAlign: 'center',
+                          }}
+                        >
+                          Unable to Load Document Preview
+                        </Text>
+                        <Text
+                          style={{
+                            fontFamily: TYPOGRAPHY.fonts.primary,
+                            fontSize: 12.5,
+                            color: isDark ? colors.neutral[400] : COLORS.neutral[600],
+                            textAlign: 'center',
+                            maxWidth: 360,
+                          }}
+                        >
+                          {pdfError}
+                        </Text>
+                        <View style={{ flexDirection: 'row', gap: 8, marginTop: 4 }}>
+                          <TouchableOpacity
+                            onPress={() => setReloadKey((k) => k + 1)}
+                            activeOpacity={0.8}
+                            style={{
+                              flexDirection: 'row',
+                              alignItems: 'center',
+                              gap: 6,
+                              paddingHorizontal: 12,
+                              paddingVertical: 8,
+                              borderRadius: RADIUS.sm,
+                              backgroundColor: colors.brand[600],
+                            }}
+                          >
+                            <Lucide name="refresh-cw" size={13} color={COLORS.neutral.white} />
+                            <Text style={{ color: COLORS.neutral.white, fontSize: 12, fontWeight: '600' }}>
+                              Retry
+                            </Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            onPress={() => setPreviewFormat('accountable')}
+                            activeOpacity={0.8}
+                            style={{
+                              flexDirection: 'row',
+                              alignItems: 'center',
+                              gap: 6,
+                              paddingHorizontal: 12,
+                              paddingVertical: 8,
+                              borderRadius: RADIUS.sm,
+                              borderWidth: 1,
+                              borderColor: isDark ? colors.neutral[600] : COLORS.neutral[300],
+                            }}
+                          >
+                            <Lucide name="layers" size={13} color={isDark ? colors.neutral[200] : COLORS.neutral[700]} />
+                            <Text style={{ color: isDark ? colors.neutral[200] : COLORS.neutral[700], fontSize: 12, fontWeight: '600' }}>
+                              Accountable Form
+                            </Text>
+                          </TouchableOpacity>
+                        </View>
+                      </View>
                     ) : pdfBlobUrl && Platform.OS === 'web' ? (
                       React.createElement('iframe', {
                         src: `${pdfBlobUrl}#toolbar=0&navpanes=0`,
@@ -1643,21 +1956,7 @@ export function IssueDocumentModal({
         <IssuedDocumentPrintModal
           visible={showPrintModal}
           app={app}
-          initialOptions={{
-            issuedDocumentType: documentType || applicationType,
-            formNumber,
-            licenseNumber,
-            stationClass,
-            frequencyBand,
-            issueDate,
-            expiryDate,
-            officialReceiptNumber: effectiveOrNumber,
-            signatoryName: currentOfficerName,
-            remarks,
-            applicantPhotoUrl: currentPrintOptions.applicantPhotoUrl,
-            applicantPhotosById,
-            qrCodeValue: currentPrintOptions.qrCodeValue,
-          }}
+          initialOptions={printModalInitialOptions}
           onClose={() => {
             setShowPrintModal(false);
           }}

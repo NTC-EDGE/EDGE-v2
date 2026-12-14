@@ -546,3 +546,48 @@ export function parseAuthError(
   logTechnicalError("Authentication flow error", err);
   return parseApiError(err, defaultFallback);
 }
+
+/**
+ * Async parser for requests made with `responseType: "blob"` (e.g., PDF previews/downloads).
+ * When an API returns JSON error payloads with `responseType: "blob"`, Axios stores the body
+ * in a `Blob`; this reads and parses it before delegating to `parseApiError`.
+ */
+export async function parseBlobApiError(
+  err: unknown,
+  defaultFallback = DEFAULT_FALLBACK
+): Promise<string> {
+  if (typeof err === "object" && err !== null) {
+    const response = getProperty(err, "response");
+    if (isRecord(response)) {
+      const data = getProperty(response, "data");
+      const status = getProperty(response, "status");
+      if (typeof data === "object" && data !== null) {
+        const textFn = getProperty(data, "text");
+        if (typeof textFn === "function") {
+          try {
+            const rawText: unknown = await Reflect.apply(textFn, data, []);
+            if (typeof rawText === "string" && rawText.trim().length > 0) {
+              const trimmed = rawText.trim();
+              if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+                try {
+                  const parsed: unknown = JSON.parse(trimmed);
+                  if (isRecord(parsed)) {
+                    return parseApiError(
+                      { response: { status, data: parsed } },
+                      defaultFallback
+                    );
+                  }
+                } catch {
+                  // Fall through to standard parser
+                }
+              }
+            }
+          } catch {
+            // Fall through to standard parser
+          }
+        }
+      }
+    }
+  }
+  return parseApiError(err, defaultFallback);
+}

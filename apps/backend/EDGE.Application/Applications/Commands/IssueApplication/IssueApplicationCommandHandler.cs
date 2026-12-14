@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
 using Microsoft.Extensions.Logging;
+using EDGE.Application.Applications.Helpers;
 using EDGE.Application.Common.Interfaces;
 using EDGE.Application.Common.Models;
 using EDGE.Domain.Authorization;
@@ -181,12 +182,20 @@ public class IssueApplicationCommandHandler : IRequestHandler<IssueApplicationCo
                 : null;
             var itemOrNumber = matchedOp?.OfficialReceiptNumber ?? orNumber;
 
+            var applicantService = appApplicantId.HasValue
+                ? app.ApplicationApplicants?.FirstOrDefault(aa => aa.ApplicantId == appApplicantId.Value)?.Applicant?.Service
+                : app.ApplicationApplicants?.FirstOrDefault()?.Applicant?.Service;
+            var normalizedDocumentType = IssuedDocumentTypeHelper.Normalize(
+                request.DocumentType,
+                applicantService?.Name,
+                applicantService?.ServiceCategory?.Name ?? applicantService?.Group);
+
             var issuedDocItem = new IssuedDocumentDetail
             {
                 Id = Guid.NewGuid(),
                 ApplicationId = app.Id,
                 ApplicantId = appApplicantId,
-                DocumentType = string.IsNullOrWhiteSpace(request.DocumentType) ? "Certificate" : request.DocumentType.Trim(),
+                DocumentType = normalizedDocumentType,
                 FormNumber = itemFormNum,
                 LicenseNumber = itemLicNum,
                 CallSign = string.IsNullOrWhiteSpace(request.CallSign) ? null : request.CallSign.Trim().ToUpper(),

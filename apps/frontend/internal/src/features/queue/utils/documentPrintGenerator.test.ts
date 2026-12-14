@@ -2,6 +2,8 @@ import {
   getEligibleTemplatesForApplication,
   generateAccountableFormOverlayHtml,
   generateAlignmentTestSheetHtml,
+  buildAccountableFieldValuesMap,
+  sanitizeDisplayText,
 } from './documentPrintGenerator';
 import { ApplicationData } from '../../../types/application';
 import { DocumentPrintOptions, ACCOUNTABLE_FORM_TEMPLATES } from '../types/documentPrintTypes';
@@ -222,5 +224,39 @@ describe('documentPrintGenerator - Admission Slip & Accountable Forms', () => {
     expect(alignmentHtml).toContain('border: 1pt solid #b91c1c');
     expect(alignmentHtml).toContain('transform: scale(0.98)');
     expect(alignmentHtml).not.toContain('[examTime]');
+  });
+
+  it('sanitizes raw JSON form responses and escapes HTML characters in accountable overlay output', () => {
+    expect(sanitizeDisplayText('["Element 1", "Element 2"]')).toBe('Element 1, Element 2');
+    expect(sanitizeDisplayText('[{"make":"Motorola","model":"GP328"}]', 'Fallback')).toBe('Fallback');
+    expect(sanitizeDisplayText('{"raw":"object"}', 'Fallback')).toBe('Fallback');
+
+    const rslApp = createMockExamApp({
+      serviceCategory: 'Licenses',
+      serviceName: 'Radio Station License (RSL)',
+      applicant: 'ACME <TELECOM> & CORP',
+      note: '[{"rawKey":"shouldNotAppear"}]',
+      formFieldValues: [
+        {
+          fieldId: 'eq-1',
+          fieldLabel: 'Particulars of Equipment',
+          value: '[{"make":"Motorola","model":"GP328","frequency":"145.500 MHz","stationClass":"FX"}]',
+        },
+      ],
+    });
+    const rslTemplate = ACCOUNTABLE_FORM_TEMPLATES.find((t) => t.id === 'NTC-FORM-101');
+    const options = createPrintOptions({ selectedTemplateId: 'NTC-FORM-101' });
+
+    const fieldMap = buildAccountableFieldValuesMap(rslApp, options);
+    expect(fieldMap.equipmentDetails).toBe('Motorola / GP328');
+    expect(fieldMap.frequencyBand).toBe('145.500 MHz');
+    expect(fieldMap.stationClass).toBe('FX');
+    expect(fieldMap.remarks).toBe('');
+
+    const html = generateAccountableFormOverlayHtml(rslApp, options, rslTemplate);
+    expect(html).toContain('ACME &lt;TELECOM&gt; &amp; CORP');
+    expect(html).toContain('Motorola / GP328');
+    expect(html).not.toContain('shouldNotAppear');
+    expect(html).not.toContain('Make: Standard / Transceiver Power: Compliant');
   });
 });

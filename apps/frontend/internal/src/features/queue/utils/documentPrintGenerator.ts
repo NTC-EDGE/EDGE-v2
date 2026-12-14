@@ -14,10 +14,144 @@ import {
 import { resolveTemplateFields } from './calibrationGeometry';
 import { generateScannableQrSvg } from './qrSvgGenerator';
 
-function safeStr(val: unknown, fallback = ''): string {
+function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function isPlainRecord(val: unknown): val is Record<string, unknown> {
+  return typeof val === 'object' && val !== null && !Array.isArray(val);
+}
+
+/**
+ * Sanitizes text values for printable HTML output so raw JSON form responses
+ * (repeater arrays or serialized objects) never appear verbatim inside issued forms.
+ */
+export function sanitizeDisplayText(val: unknown, fallback = ''): string {
   if (val === null || val === undefined) return fallback;
   const str = String(val).trim();
-  return str.length > 0 ? str : fallback;
+  if (str.length === 0) return fallback;
+
+  if ((str.startsWith('[') && str.endsWith(']')) || (str.startsWith('{') && str.endsWith('}'))) {
+    try {
+      const parsed: unknown = JSON.parse(str);
+      if (Array.isArray(parsed)) {
+        const scalars: string[] = [];
+        for (const item of parsed) {
+          if (typeof item === 'string' && item.trim().length > 0) {
+            scalars.push(item.trim());
+          } else if (typeof item === 'number') {
+            scalars.push(String(item));
+          } else {
+            return fallback;
+          }
+        }
+        return scalars.length > 0 ? scalars.join(', ') : fallback;
+      }
+      return fallback;
+    } catch {
+      if (str.startsWith('[{') || str.startsWith('{"')) {
+        return fallback;
+      }
+    }
+  }
+
+  return str;
+}
+
+function safeStr(val: unknown, fallback = ''): string {
+  return sanitizeDisplayText(val, fallback);
+}
+
+function normalizePropKey(key: string): string {
+  return key.toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+function extractTechnicalFieldsFromFormResponses(
+  fields: ReadonlyArray<{ fieldLabel?: string; value?: string }> | undefined
+): {
+  callSign: string;
+  stationClass: string;
+  frequencyBand: string;
+  equipmentDetails: string;
+  stationLocation: string;
+} {
+  const result = {
+    callSign: '',
+    stationClass: '',
+    frequencyBand: '',
+    equipmentDetails: '',
+    stationLocation: '',
+  };
+  if (!fields || fields.length === 0) return result;
+
+  const makes: string[] = [];
+  const models: string[] = [];
+  const freqs: string[] = [];
+
+  for (const field of fields) {
+    const label = (field.fieldLabel ?? '').toLowerCase();
+    const raw = (field.value ?? '').trim();
+    if (!raw) continue;
+
+    if ((raw.startsWith('[') && raw.endsWith(']')) || (raw.startsWith('{') && raw.endsWith('}'))) {
+      try {
+        const parsed: unknown = JSON.parse(raw);
+        const rows = Array.isArray(parsed) ? parsed : [parsed];
+        for (const row of rows) {
+          if (!isPlainRecord(row)) continue;
+          for (const [k, v] of Object.entries(row)) {
+            const cleanV = sanitizeDisplayText(v);
+            if (!cleanV) continue;
+            const nk = normalizePropKey(k);
+            if (nk === 'make' || nk === 'maketype' || nk === 'maketypemodel' || nk === 'brand') {
+              makes.push(cleanV);
+            } else if (nk === 'model' || nk === 'typemodel') {
+              models.push(cleanV);
+            } else if (nk.includes('freq') && !nk.includes('unit')) {
+              freqs.push(cleanV);
+            } else if (!result.stationClass && (nk === 'stationclass' || nk === 'classofstation')) {
+              result.stationClass = cleanV;
+            } else if (!result.stationLocation && (nk === 'stationlocation' || nk === 'location')) {
+              result.stationLocation = cleanV;
+            }
+          }
+        }
+      } catch {
+        // Ignore malformed JSON
+      }
+      continue;
+    }
+
+    if (!result.callSign && (label.includes('call sign') || label.includes('preferred call sign'))) {
+      result.callSign = raw.toUpperCase();
+    } else if (!result.stationClass && (label.includes('station class') || label.includes('class of station') || label.includes('class of amateur'))) {
+      result.stationClass = raw;
+    } else if (label.includes('frequency') && !label.includes('unit')) {
+      freqs.push(raw);
+    } else if (label.includes('make') && !label.includes('serial')) {
+      makes.push(raw);
+    } else if (label.includes('model') && !label.includes('serial')) {
+      models.push(raw);
+    } else if (!result.stationLocation && (label.includes('station location') || label.includes('exact location') || label.includes('station address'))) {
+      result.stationLocation = raw;
+    }
+  }
+
+  const combinedEquip = Array.from(new Set([...makes, ...models])).filter((s) => s.length > 0);
+  if (combinedEquip.length > 0) {
+    result.equipmentDetails = combinedEquip.join(' / ');
+  }
+  const uniqueFreqs = Array.from(new Set(freqs)).filter((s) => s.length > 0);
+  if (uniqueFreqs.length > 0) {
+    result.frequencyBand = uniqueFreqs.join(', ');
+  }
+
+  return result;
 }
 
 function formatDate(val?: string | null): string {
@@ -174,12 +308,17 @@ export function generateStatutoryDocumentHtml(
 ): string {
   const { sizeCss, widthMm, heightMm } = getPaperSizeCss(options);
 
+  const techFields = extractTechnicalFieldsFromFormResponses(
+    app.applicantsList?.[0]?.formFieldValues ?? app.formFieldValues
+  );
   const docTitle = safeStr(options.issuedDocumentType || app.serviceName, 'STATUTORY REGULATORY LICENSE');
   const baseFormNum = safeStr(options.formNumber || app.applicationNumber, `NTC-${app.office || 'R07'}-${new Date().getFullYear()}-FORM-001`);
-  const baseLicNum = safeStr(options.licenseNumber, `NTC-${app.office || 'R07'}-${new Date().getFullYear()}-LIC-001`);
-  const callSign = safeStr(options.callSign, 'N/A');
-  const stationClass = safeStr(options.stationClass, 'Land Mobile / Fixed Station');
-  const freqBand = safeStr(options.frequencyBand, '144.000 - 146.000 MHz (VHF)');
+  const baseLicNum = safeStr(options.licenseNumber, baseFormNum);
+  const callSign = safeStr(options.callSign || techFields.callSign, 'N/A');
+  const stationClass = safeStr(options.stationClass || techFields.stationClass, 'N/A');
+  const freqBand = safeStr(options.frequencyBand || techFields.frequencyBand, 'N/A');
+  const equipmentSummary = safeStr(techFields.equipmentDetails, 'As Registered on Record');
+  const serviceAreaSummary = safeStr(techFields.stationLocation || formatFullAddress(app), 'Authorized NTC Service Area');
   const issueDateStr = formatDate(options.issueDate || new Date().toISOString());
   const expiryDateStr = formatDate(options.expiryDate || new Date(Date.now() + 3 * 365 * 24 * 3600 * 1000).toISOString());
   const orList = extractOrNumbers(options.officialReceiptNumber, app.payment?.orNumbers, app.orNumbers, app.payment?.orNumber);
@@ -251,7 +390,7 @@ export function generateStatutoryDocumentHtml(
               <div class="republic-text">Republic of the Philippines</div>
               <div class="dept-text">Department of Information and Communications Technology</div>
               <div class="agency-name">National Telecommunications Commission</div>
-              <div class="office-sub">${officeName}</div>
+              <div class="office-sub">${escapeHtml(officeName)}</div>
             </div>
             <div class="header-qr-corner">
               ${headerQrHtml}
@@ -259,19 +398,19 @@ export function generateStatutoryDocumentHtml(
           </div>
 
           <div class="doc-title-box">
-            <div class="doc-main-title">${docTitle}</div>
+            <div class="doc-main-title">${escapeHtml(docTitle)}</div>
           </div>
 
           <div class="control-row">
-            <div class="control-item">FORM NO: <strong class="mono">${formNum}</strong></div>
-            <div class="control-item">LICENSE / CERT NO: <strong class="mono">${licNum}</strong></div>
-            <div class="control-item">OR NO: <strong>${orNumber}</strong></div>
+            <div class="control-item">FORM NO: <strong class="mono">${escapeHtml(formNum)}</strong></div>
+            <div class="control-item">LICENSE / CERT NO: <strong class="mono">${escapeHtml(licNum)}</strong></div>
+            <div class="control-item">OR NO: <strong>${escapeHtml(orNumber)}</strong></div>
           </div>
 
           <div class="licensee-box">
             <div class="licensee-label">Grantee / Registered Entity:</div>
-            <div class="licensee-name">${applicantName}</div>
-            <div class="licensee-addr">📍 ${fullAddress}</div>
+            <div class="licensee-name">${escapeHtml(applicantName)}</div>
+            <div class="licensee-addr">${escapeHtml(fullAddress)}</div>
           </div>
 
           <table class="data-table">
@@ -286,11 +425,11 @@ export function generateStatutoryDocumentHtml(
             </thead>
             <tbody>
               <tr>
-                <td class="val-bold mono" style="font-size: 11pt; color: #1e3a8a;">${callSign}</td>
-                <td class="val-bold">${stationClass}</td>
-                <td>${safeStr(app.serviceCategory, 'Telecommunications')}</td>
-                <td>${issueDateStr}</td>
-                <td class="val-bold" style="color: #b91c1c;">${expiryDateStr}</td>
+                <td class="val-bold mono" style="font-size: 11pt; color: #1e3a8a;">${escapeHtml(callSign)}</td>
+                <td class="val-bold">${escapeHtml(stationClass)}</td>
+                <td>${escapeHtml(safeStr(app.serviceCategory, 'Telecommunications'))}</td>
+                <td>${escapeHtml(issueDateStr)}</td>
+                <td class="val-bold" style="color: #b91c1c;">${escapeHtml(expiryDateStr)}</td>
               </tr>
             </tbody>
           </table>
@@ -305,9 +444,9 @@ export function generateStatutoryDocumentHtml(
             </thead>
             <tbody>
               <tr>
-                <td class="mono">${freqBand}</td>
-                <td>Transceiver Unit / Compliant Output Power</td>
-                <td>Authorized NTC Coordinates / Field Zones</td>
+                <td class="mono">${escapeHtml(freqBand)}</td>
+                <td>${escapeHtml(equipmentSummary)}</td>
+                <td>${escapeHtml(serviceAreaSummary)}</td>
               </tr>
             </tbody>
           </table>
@@ -321,8 +460,8 @@ export function generateStatutoryDocumentHtml(
           <div class="footer-sign-section">
             <div class="signature-box">
               <div class="sign-line"></div>
-              <div class="sign-name">${signatoryName}</div>
-              <div class="sign-title">${signatoryTitle}</div>
+              <div class="sign-name">${escapeHtml(signatoryName)}</div>
+              <div class="sign-title">${escapeHtml(signatoryTitle)}</div>
             </div>
           </div>
 
@@ -620,14 +759,19 @@ export function buildAccountableFieldValuesMap(
   app: ApplicationData,
   options: DocumentPrintOptions
 ): Record<string, string> {
+  const firstApplicant = app.applicantsList?.[0];
+  const techFields = extractTechnicalFieldsFromFormResponses(
+    firstApplicant?.formFieldValues ?? app.formFieldValues
+  );
   const baseFormNum = safeStr(
     options.formNumber || app.applicationNumber,
     `NTC-${app.office || 'R07'}-${new Date().getFullYear()}-001`
   );
   const baseLicNum = safeStr(options.licenseNumber, baseFormNum);
-  const callSign = safeStr(options.callSign, 'N/A');
-  const stationClass = safeStr(options.stationClass, 'Station Class A');
-  const freqBand = safeStr(options.frequencyBand, '144.000 - 146.000 MHz');
+  const callSign = safeStr(options.callSign || techFields.callSign, 'N/A');
+  const stationClass = safeStr(options.stationClass || techFields.stationClass, 'N/A');
+  const freqBand = safeStr(options.frequencyBand || techFields.frequencyBand, 'N/A');
+  const equipmentDetails = safeStr(techFields.equipmentDetails, 'As Registered on Record');
   const issueDateStr = formatDate(options.issueDate || new Date().toISOString());
   const expiryDateStr = formatDate(
     options.expiryDate || new Date(Date.now() + 3 * 365 * 24 * 3600 * 1000).toISOString()
@@ -647,12 +791,12 @@ export function buildAccountableFieldValuesMap(
   const signatoryTitle = safeStr(options.signatoryTitle, 'Regional Director / Authorized Signatory');
   const serviceName = safeStr(app.serviceName, 'Radio Service');
   const serviceCategory = safeStr(app.serviceCategory, 'Commercial');
-  const remarks = safeStr(options.remarks || app.note, 'None');
+  const remarks = safeStr(options.remarks || app.note, '');
   const totalAmount = app.totalAmountDue
     ? `PHP ${app.totalAmountDue.toLocaleString('en-US', { minimumFractionDigits: 2 })}`
     : 'N/A';
   const examFor = safeStr(
-    options.issuedDocumentType || app.serviceVariantName || app.serviceName,
+    app.serviceVariantName || app.serviceName || options.issuedDocumentType,
     'Commercial Radio Operator Examination'
   );
   const examVenue = safeStr(
@@ -663,7 +807,6 @@ export function buildAccountableFieldValuesMap(
   const examTime = safeStr(
     options.remarks && options.remarks.includes(':') ? options.remarks : '08:00 AM'
   );
-  const firstApplicant = app.applicantsList?.[0];
   const applicantName = safeStr(firstApplicant?.name || app.applicant, 'Applicant Name');
   const fullAddress =
     firstApplicant !== undefined &&
@@ -696,7 +839,7 @@ export function buildAccountableFieldValuesMap(
     examTime,
     applicantPhoto: safeStr(itemPhotoSrc, ''),
     frequencyBand: freqBand,
-    equipmentDetails: 'Make: Standard / Transceiver Power: Compliant',
+    equipmentDetails,
     issueDate: issueDateStr,
     expiryDate: expiryDateStr,
     orNumber,
@@ -733,9 +876,6 @@ export function generateAccountableFormOverlayHtml(
 
   const baseFormNum = safeStr(options.formNumber || app.applicationNumber, `NTC-${app.office || 'R07'}-${new Date().getFullYear()}-001`);
   const baseLicNum = safeStr(options.licenseNumber, baseFormNum);
-  const callSign = safeStr(options.callSign, 'N/A');
-  const stationClass = safeStr(options.stationClass, 'Station Class A');
-  const freqBand = safeStr(options.frequencyBand, '144.000 - 146.000 MHz');
   const issueDateStr = formatDate(options.issueDate || new Date().toISOString());
   const expiryDateStr = formatDate(options.expiryDate || new Date(Date.now() + 3 * 365 * 24 * 3600 * 1000).toISOString());
   const orList = extractOrNumbers(options.officialReceiptNumber, app.payment?.orNumbers, app.orNumbers, app.payment?.orNumber);
@@ -745,10 +885,10 @@ export function generateAccountableFormOverlayHtml(
   const signatoryTitle = safeStr(options.signatoryTitle, 'Regional Director / Authorized Signatory');
   const serviceName = safeStr(app.serviceName, 'Radio Service');
   const serviceCategory = safeStr(app.serviceCategory, 'Commercial');
-  const remarks = safeStr(options.remarks || app.note, 'None');
+  const remarks = safeStr(options.remarks || app.note, '');
   const totalAmount = app.totalAmountDue ? `PHP ${app.totalAmountDue.toLocaleString('en-US', { minimumFractionDigits: 2 })}` : 'N/A';
 
-  const examFor = safeStr(options.issuedDocumentType || app.serviceVariantName || app.serviceName, 'Commercial Radio Operator Examination');
+  const examFor = safeStr(app.serviceVariantName || app.serviceName || options.issuedDocumentType, 'Commercial Radio Operator Examination');
   const examVenue = safeStr(app.scheduleVenue || app.office, 'NTC Central Office / Regional Examination Center');
   const examDate = formatDate(options.issueDate || app.createdAt);
   const examTime = safeStr(options.remarks && options.remarks.includes(':') ? options.remarks : '08:00 AM');
@@ -760,6 +900,13 @@ export function generateAccountableFormOverlayHtml(
   const baseQrCodeVal = options.qrCodeValue || safeStr(app.referenceNumber || app.applicationNumber || app.id, 'NTC-VERIFY');
 
   const sheetsHtml = applicants.map((appItem, idx) => {
+    const itemFields = 'formFieldValues' in appItem ? appItem.formFieldValues : app.formFieldValues;
+    const itemTech = extractTechnicalFieldsFromFormResponses(itemFields ?? app.formFieldValues);
+    const callSign = safeStr(options.callSign || itemTech.callSign, 'N/A');
+    const stationClass = safeStr(options.stationClass || itemTech.stationClass, 'N/A');
+    const freqBand = safeStr(options.frequencyBand || itemTech.frequencyBand, 'N/A');
+    const equipmentDetails = safeStr(itemTech.equipmentDetails, 'As Registered on Record');
+
     const applicantName = safeStr(appItem.name || app.applicant, 'Applicant Name');
     const fullAddress = 'streetAddress' in appItem || 'address' in appItem
       ? formatApplicantItemAddress(appItem, defaultAddress)
@@ -787,7 +934,7 @@ export function generateAccountableFormOverlayHtml(
       examTime: examTime,
       applicantPhoto: safeStr(itemPhotoSrc, ''),
       frequencyBand: freqBand,
-      equipmentDetails: `Make: Standard / Transceiver Power: Compliant`,
+      equipmentDetails: equipmentDetails,
       issueDate: issueDateStr,
       expiryDate: expiryDateStr,
       orNumber: orNumber,
@@ -849,7 +996,7 @@ export function generateAccountableFormOverlayHtml(
 
       return `
         <div class="overlay-field" style="top: ${topPos}mm; left: ${leftPos}mm; ${widthStyle} ${fontStyle} ${weightStyle} ${alignStyle} ${fontFam}">
-          ${displayVal}
+          ${escapeHtml(displayVal)}
         </div>
       `;
     }).join('\n');
