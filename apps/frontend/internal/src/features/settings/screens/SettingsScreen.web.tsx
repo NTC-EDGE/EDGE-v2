@@ -36,6 +36,7 @@ import {
 } from "../utils/settingsUtils";
 import { HelpAndSupportTab } from "../components/HelpAndSupportTab";
 import { PrintSettingsTab } from "../components/PrintSettingsTab";
+import { subscribeAccountSettingsTab } from "../../shell/utils/globalSearchRegistry";
 
 const VALID_SETTINGS_TABS: readonly TabType[] = ["profile", "security", "appearance", "printers", "support"];
 
@@ -55,6 +56,9 @@ export function SettingsScreen(): React.ReactElement {
     if (requested !== null) {
       setActiveTab(requested);
     }
+    return subscribeAccountSettingsTab((nextTab) => {
+      setActiveTab(nextTab);
+    });
   }, [setActiveTab]);
 
   const handleBackToDashboard = () => {

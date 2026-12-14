@@ -34,6 +34,7 @@ import {
 } from "../utils/settingsUtils";
 import { HelpAndSupportTab } from "../components/HelpAndSupportTab";
 import { PrintSettingsTab } from "../components/PrintSettingsTab";
+import { subscribeAccountSettingsTab } from "../../shell/utils/globalSearchRegistry";
 
 export function SettingsScreen(): React.ReactElement {
   const { colors, isDark, setMode } = useTheme();
@@ -49,6 +50,9 @@ export function SettingsScreen(): React.ReactElement {
     if (requested !== null) {
       setActiveTab(requested);
     }
+    return subscribeAccountSettingsTab((nextTab) => {
+      setActiveTab(nextTab);
+    });
   }, []);
 
   const handleBackToDashboard = () => {

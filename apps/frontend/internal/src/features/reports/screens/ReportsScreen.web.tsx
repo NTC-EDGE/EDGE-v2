@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   StyleSheet,
   View,
@@ -30,6 +30,10 @@ import {
 } from '../hooks/useReportsState';
 import { StatutoryReportPreviewModal } from '../components/StatutoryReportPreviewModal';
 import { StatutoryReportSummary, StatutoryReportCode, StatutoryReportMetadata } from '../types/statutoryReports';
+import {
+  consumeRequestedReportsCategory,
+  subscribeReportsCategory,
+} from '../../shell/utils/globalSearchRegistry';
 
 type FeatherIconName = React.ComponentProps<typeof Lucide>['name'];
 type TenantReportCategory = 'all' | 'finance' | 'applications' | 'operations' | 'csm';
@@ -64,7 +68,19 @@ export function ReportsScreen() {
   const state = useReportsState();
 
   // Selected Category Filter for the 10 Official Tenant Reports
-  const [tenantCategory, setTenantCategory] = useState<TenantReportCategory>('all');
+  const [tenantCategory, setTenantCategory] = useState<TenantReportCategory>(
+    () => consumeRequestedReportsCategory() ?? 'all'
+  );
+
+  useEffect(() => {
+    const requested = consumeRequestedReportsCategory();
+    if (requested !== null) {
+      setTenantCategory(requested);
+    }
+    return subscribeReportsCategory((nextCategory) => {
+      setTenantCategory(nextCategory);
+    });
+  }, []);
 
   // Filtered list of the 10 official tenant reports
   const displayedReports = useMemo(() => {

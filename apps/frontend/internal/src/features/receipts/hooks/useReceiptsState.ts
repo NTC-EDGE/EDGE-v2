@@ -21,6 +21,10 @@ import {
   PaymentMethod,
 } from '@edge/api';
 import { useAuthContext } from '../../auth/context/AuthContext';
+import {
+  consumeRequestedReceiptTab,
+  subscribeReceiptTab,
+} from '../../shell/utils/globalSearchRegistry';
 
 export type ReceiptTab = 'pending_payments' | 'receipts' | 'booklets' | 'deposits' | 'accounts' | 'reports';
 
@@ -77,7 +81,52 @@ export function useReceiptsState(options: UseReceiptsStateOptions | boolean = tr
     ? 'reports'
     : 'receipts';
 
-  const [activeTab, setActiveTab] = useState<ReceiptTab>(initialTab);
+  const isReceiptTabAllowed = useCallback(
+    (tab: ReceiptTab): boolean => {
+      switch (tab) {
+        case 'pending_payments':
+        case 'receipts':
+          return canViewReceiptsTab;
+        case 'booklets':
+          return canViewBookletsTab;
+        case 'deposits':
+          return canViewDepositsTab;
+        case 'accounts':
+          return canViewAccountsTab;
+        case 'reports':
+          return canViewReportsTab;
+      }
+    },
+    [canViewReceiptsTab, canViewBookletsTab, canViewDepositsTab, canViewAccountsTab, canViewReportsTab]
+  );
+
+  const [activeTab, setActiveTab] = useState<ReceiptTab>(() => {
+    const requested = consumeRequestedReceiptTab();
+    if (requested !== null) {
+      if (
+        (requested === 'pending_payments' || requested === 'receipts') && canViewReceiptsTab ||
+        (requested === 'booklets' && canViewBookletsTab) ||
+        (requested === 'deposits' && canViewDepositsTab) ||
+        (requested === 'accounts' && canViewAccountsTab) ||
+        (requested === 'reports' && canViewReportsTab)
+      ) {
+        return requested;
+      }
+    }
+    return initialTab;
+  });
+
+  useEffect(() => {
+    const requested = consumeRequestedReceiptTab();
+    if (requested !== null && isReceiptTabAllowed(requested)) {
+      setActiveTab(requested);
+    }
+    return subscribeReceiptTab((nextTab) => {
+      if (isReceiptTabAllowed(nextTab)) {
+        setActiveTab(nextTab);
+      }
+    });
+  }, [isReceiptTabAllowed]);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [paymentMethodFilter, setPaymentMethodFilter] = useState<string>('all');

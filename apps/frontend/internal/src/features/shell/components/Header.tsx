@@ -36,6 +36,7 @@ import { UserProfile as UserProfileType } from '../../auth/context/AuthContext';
 import { EditAccountModal } from '../../auth/components/EditAccountModal';
 import { requestAccountSettingsTab } from '../../settings/utils/settingsUtils';
 import { openQueueApplication } from '../../queue/data/internalApplicationNavigationHelper';
+import { GlobalSearchBar } from './GlobalSearchBar';
 
 // ─── Constants & Storage ──────────────────────────────────────────────────────
 
@@ -508,6 +509,9 @@ export function Header({
 
       {/* ── Right: Controls ─────────────────────────────────────────────── */}
       <View style={[styles.right, isVeryNarrow && styles.rightVeryNarrow]}>
+        {/* Role-based Global Search Bar */}
+        <GlobalSearchBar onNavigate={onNavigate} isMobile={isMobile} />
+
         {/* Theme toggle — icon only */}
         <ThemeToggle
           variant="icon"

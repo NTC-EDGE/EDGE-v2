@@ -37,6 +37,7 @@ import {
 } from "../utils/settingsUtils";
 import { HelpAndSupportTab } from "../components/HelpAndSupportTab";
 import { PrintSettingsTab } from "../components/PrintSettingsTab";
+import { subscribeAccountSettingsTab } from "../../shell/utils/globalSearchRegistry";
 
 const isThemeMode = (val: string | null): val is "light" | "dark" =>
   val === "light" || val === "dark";
@@ -55,6 +56,9 @@ export function SettingsScreen(): React.ReactElement {
     if (requested !== null) {
       setActiveTab(requested);
     }
+    return subscribeAccountSettingsTab((nextTab) => {
+      setActiveTab(nextTab);
+    });
   }, []);
 
   const handleBackToDashboard = () => {

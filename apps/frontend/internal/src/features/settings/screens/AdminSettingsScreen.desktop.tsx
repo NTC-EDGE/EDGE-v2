@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   StyleSheet,
   View,
@@ -40,6 +40,10 @@ import {
 import { RegionalConfigTab } from '../components/RegionalConfigTab';
 import { ServiceTreeConfigTab } from '../components/ServiceTreeConfigTab';
 import { SoaNotesTab } from '../components/SoaNotesTab';
+import {
+  consumeRequestedAdminSettingsTab,
+  subscribeAdminSettingsTab,
+} from '../../shell/utils/globalSearchRegistry';
 import {
   AdminSettingsModal,
   ModalType,
@@ -117,7 +121,19 @@ export function AdminSettingsScreen(): React.ReactElement {
   const { width } = useWindowDimensions();
   const isMobile = width < 768;
 
-  const [activeTab, setActiveTab] = useState<AdminTabType>('regional-details');
+  const [activeTab, setActiveTab] = useState<AdminTabType>(
+    () => consumeRequestedAdminSettingsTab() ?? 'regional-details'
+  );
+
+  useEffect(() => {
+    const requested = consumeRequestedAdminSettingsTab();
+    if (requested !== null) {
+      setActiveTab(requested);
+    }
+    return subscribeAdminSettingsTab((nextTab) => {
+      setActiveTab(nextTab);
+    });
+  }, []);
 
   // Mouse Drag-to-Scroll Web Ref & Handlers
   const tabScrollRef = useRef<ScrollView>(null);
