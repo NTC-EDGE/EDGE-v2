@@ -106,6 +106,7 @@ export interface ThemeColors {
   text: string;
   textMuted: string;
   subtext: string;
+  placeholder: string;
   border: string;
 }
 

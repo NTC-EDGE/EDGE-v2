@@ -18,6 +18,16 @@ const PASSWORD_REVEAL_CSS = `
     width: 0 !important;
     margin: 0 !important;
   }
+  /* Soften all input placeholders so hints are never mistaken for actual entered values */
+  input::placeholder,
+  textarea::placeholder {
+    opacity: 0.56 !important;
+    font-weight: 400 !important;
+  }
+  /* Dark header inline search already sets an explicit calibrated rgba placeholder color */
+  #edge-global-search-root input::placeholder {
+    opacity: 1 !important;
+  }
 `;
 
 /**

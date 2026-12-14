@@ -497,7 +497,7 @@ const styles = StyleSheet.create({
     fontFamily: TYPOGRAPHY.fonts.primary,
   },
   placeholderText: {
-    color: '#94A3B8',
+    color: 'rgba(100, 116, 139, 0.52)',
   },
   selectedText: {
     color: '#0F172A',

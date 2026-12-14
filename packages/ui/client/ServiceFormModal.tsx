@@ -102,7 +102,7 @@ export function ServiceFormModal({
             <Text style={[styles.label, { color: colors.textMuted }]}>Applicant Full Name</Text>
             <TextInput
               placeholder="e.g. Juan dela Cruz / Acme Corp."
-              placeholderTextColor={colors.neutral[400]}
+              placeholderTextColor={Platform.OS === "web" ? colors.neutral[400] : colors.placeholder}
               value={name}
               onChangeText={setName}
               style={[styles.input, { backgroundColor: isDark ? colors.neutral[800] : colors.neutral[50], borderColor: colors.border, color: colors.text }]}
@@ -112,7 +112,7 @@ export function ServiceFormModal({
             <Text style={[styles.label, { color: colors.textMuted }]}>Contact Email</Text>
             <TextInput
               placeholder="e.g. applicant@domain.com"
-              placeholderTextColor={colors.neutral[400]}
+              placeholderTextColor={Platform.OS === "web" ? colors.neutral[400] : colors.placeholder}
               value={email}
               onChangeText={setEmail}
               style={[styles.input, { backgroundColor: isDark ? colors.neutral[800] : colors.neutral[50], borderColor: colors.border, color: colors.text }]}
@@ -124,7 +124,7 @@ export function ServiceFormModal({
             <Text style={[styles.label, { color: colors.textMuted }]}>Additional Details / Notes (Optional)</Text>
             <TextInput
               placeholder="Provide any additional specifications or request context..."
-              placeholderTextColor={colors.neutral[400]}
+              placeholderTextColor={Platform.OS === "web" ? colors.neutral[400] : colors.placeholder}
               value={notes}
               onChangeText={setNotes}
               style={[styles.input, styles.textArea, { backgroundColor: isDark ? colors.neutral[800] : colors.neutral[50], borderColor: colors.border, color: colors.text }]}

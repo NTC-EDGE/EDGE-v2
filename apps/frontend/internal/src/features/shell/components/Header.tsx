@@ -279,9 +279,16 @@ export function Header({
   const clampedNotifWidth = Math.min(320, Math.max(240, width - 24));
   const [profileOpen, setProfileOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [selectedAnnouncement, setSelectedAnnouncement] = useState<SystemAnnouncementDto | null>(null);
   const [readNotifIds, setReadNotifIds] = useState<Set<string>>(() => getStoredReadNotifs(user?.email));
+
+  useEffect(() => {
+    if (!isMobile && mobileSearchOpen) {
+      setMobileSearchOpen(false);
+    }
+  }, [isMobile, mobileSearchOpen]);
 
   useEffect(() => {
     if (user?.email !== undefined && user?.email !== '') {
@@ -509,8 +516,15 @@ export function Header({
 
       {/* ── Right: Controls ─────────────────────────────────────────────── */}
       <View style={[styles.right, isVeryNarrow && styles.rightVeryNarrow]}>
-        {/* Role-based Global Search Bar */}
-        <GlobalSearchBar onNavigate={onNavigate} isMobile={isMobile} />
+        {/* Role-based Inline Global Search Bar (no modal) */}
+        {!(isMobile && mobileSearchOpen) && (
+          <GlobalSearchBar
+            onNavigate={onNavigate}
+            isMobile={isMobile}
+            mobileExpanded={false}
+            onMobileExpandedChange={setMobileSearchOpen}
+          />
+        )}
 
         {/* Theme toggle — icon only */}
         <ThemeToggle
@@ -885,6 +899,16 @@ export function Header({
         )}
       </View>
 
+      {/* Inline Full-Width Mobile Search Bar inside Header (no modal) */}
+      {isMobile && mobileSearchOpen && (
+        <GlobalSearchBar
+          onNavigate={onNavigate}
+          isMobile={true}
+          mobileExpanded={true}
+          onMobileExpandedChange={setMobileSearchOpen}
+        />
+      )}
+
       <EditAccountModal
         visible={settingsModalOpen}
         onClose={() => setSettingsModalOpen(false)}
@@ -902,12 +926,14 @@ export function Header({
 
 const styles = StyleSheet.create({
   header: {
+    position: 'relative',
     height: 64,
     backgroundColor: '#0F2C59',
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: SPACING[16],
-    zIndex: 100,
+    zIndex: 200,
+    overflow: 'visible',
     borderBottomWidth: 3,
     borderBottomColor: '#D97706',
     gap: SPACING[12],
@@ -963,6 +989,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: SPACING[8],
     marginLeft: 'auto',
+    overflow: 'visible',
+    zIndex: 210,
   },
   rightVeryNarrow: {
     gap: SPACING[4],

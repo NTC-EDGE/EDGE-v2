@@ -182,7 +182,9 @@ export function DatePickerInput({
               outline: "none",
               fontFamily: TYPOGRAPHY.fonts.primary,
               fontSize: "14px",
-              color: isDark ? colors.neutral[100] : colors.neutral[900],
+              color: normalizedDateValue
+                ? (isDark ? colors.neutral[100] : colors.neutral[900])
+                : colors.placeholder,
               cursor: disabled ? "not-allowed" : "pointer",
               colorScheme: isDark ? "dark" : "light",
             }}
@@ -206,7 +208,7 @@ export function DatePickerInput({
           <Text
             style={[
               styles.textValue,
-              { color: normalizedDateValue ? (isDark ? colors.neutral[100] : colors.neutral[900]) : colors.neutral[400] },
+              { color: normalizedDateValue ? (isDark ? colors.neutral[100] : colors.neutral[900]) : colors.placeholder },
             ]}
           >
             {normalizedDateValue || placeholder}

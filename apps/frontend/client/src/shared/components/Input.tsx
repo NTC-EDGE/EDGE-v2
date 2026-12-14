@@ -114,7 +114,7 @@ export function Input({
         ) : null}
         <TextInput
           placeholder={placeholder}
-          placeholderTextColor={COLORS.neutral[400]}
+          placeholderTextColor={Platform.OS === 'web' ? COLORS.neutral[400] : 'rgba(100, 116, 139, 0.50)'}
           value={value}
           onChangeText={handleTextChange}
           editable={editable}

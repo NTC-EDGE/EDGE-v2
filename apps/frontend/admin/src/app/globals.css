@@ -97,6 +97,13 @@ body {
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
 }
 
+/* Keep placeholder text visually distinct and softer than actual entered values */
+input::placeholder,
+textarea::placeholder {
+  opacity: 0.56 !important;
+  font-weight: 400;
+}
+
 /* Customized scrollbar for dashboard */
 ::-webkit-scrollbar {
   width: 6px;

@@ -97,7 +97,7 @@ export function SearchBar({
         value={text}
         onChangeText={handleChangeText}
         placeholder={placeholder}
-        placeholderTextColor={colors.neutral[400]}
+        placeholderTextColor={Platform.OS === 'web' ? colors.neutral[400] : colors.placeholder}
         onFocus={() => setIsFocused(true)}
         onBlur={() => setIsFocused(false)}
         autoFocus={autoFocus}
