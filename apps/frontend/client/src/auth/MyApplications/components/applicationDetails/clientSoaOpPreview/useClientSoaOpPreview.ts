@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Platform } from 'react-native';
-import { applicationService, usePublicSystemConfig } from '@edge/api';
+import { applicationService, parseApiError, usePublicSystemConfig } from '@edge/api';
 import { Application } from '../../../data/applicationsData';
 import { ClientReportTab, PreviewViewFormat, OrTemplateOrientation } from './clientSoaOpPreviewTypes';
 import {
@@ -174,8 +174,8 @@ export function useClientSoaOpPreview(
           }
         } catch (fetchErr: unknown) {
           if (!active) return;
-          const msg = fetchErr instanceof Error ? fetchErr.message : 'Error loading official PDF';
-          setPdfError(msg);
+          console.error('[useClientSoaOpPreview] Official PDF load failed:', fetchErr);
+          setPdfError(parseApiError(fetchErr, 'Unable to load the official PDF. Please try again.'));
           setIsLoadingPdf(false);
         }
       };

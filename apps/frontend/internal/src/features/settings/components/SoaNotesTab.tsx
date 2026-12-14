@@ -16,7 +16,7 @@ import {
   useTheme,
   toast,
 } from '@edge/ui';
-import { SoaNote, soaNoteService, useSoaNotes } from '@edge/api';
+import { parseApiError, SoaNote, soaNoteService, useSoaNotes } from '@edge/api';
 
 interface SoaNotesTabProps {
   tenantId?: string;
@@ -132,8 +132,8 @@ export function SoaNotesTab({ tenantId, tenantName }: SoaNotesTabProps) {
         }
       }
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Error saving SOA note template.';
-      toast.error(msg);
+      console.error('[SoaNotesTab] Save error:', err);
+      toast.error(parseApiError(err, 'Error saving SOA note template.'));
     } finally {
       setIsSaving(false);
     }
@@ -152,8 +152,8 @@ export function SoaNotesTab({ tenantId, tenantName }: SoaNotesTabProps) {
         toast.error('Failed to delete SOA note.');
       }
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Error deleting SOA note template.';
-      toast.error(msg);
+      console.error('[SoaNotesTab] Delete error:', err);
+      toast.error(parseApiError(err, 'Error deleting SOA note template.'));
     } finally {
       setIsDeleting(false);
     }

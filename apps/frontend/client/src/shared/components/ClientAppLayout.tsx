@@ -1090,12 +1090,6 @@ export function ClientAppLayout({
                 <Text style={styles.profileDetailLabel}>Email Address</Text>
                 <Text style={styles.profileDetailValue}>{userProfile?.email || "N/A"}</Text>
               </View>
-              <View style={styles.profileDetailRow}>
-                <Text style={styles.profileDetailLabel}>Clerk ID</Text>
-                <Text style={styles.profileDetailValue} numberOfLines={1} ellipsizeMode="middle">
-                  {clerkUser?.id || "N/A"}
-                </Text>
-              </View>
             </View>
 
             <TouchableOpacity

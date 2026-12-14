@@ -48,7 +48,7 @@ export function SupportHeaderBanner({ metrics, onSyncClerk, syncLoading = false 
               ) : (
                 <RefreshCw className="w-4 h-4 text-white" />
               )}
-              <span>{syncLoading ? "Syncing Users..." : "Sync Users from Clerk"}</span>
+              <span>{syncLoading ? "Syncing Users..." : "Sync Directory Users"}</span>
             </button>
           </div>
         )}

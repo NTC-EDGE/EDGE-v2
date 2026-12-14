@@ -1409,7 +1409,6 @@ public static class ApplicationEndpoints
         var safeFileName = SanitizePdfFileName(rawFileName);
 
         httpContext.Response.Headers["X-Edge-Form-Code"] = resolvedFormCode;
-        httpContext.Response.Headers["X-Edge-Pdf-Engine"] = "iText7-Overlay";
 
         if (download == true)
         {

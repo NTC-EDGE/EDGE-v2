@@ -9,6 +9,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { GlobalLoadingModal, Icon, TYPOGRAPHY, ThemeProvider } from "@edge/ui";
 import {
   isWebSsoCallbackSearch,
+  parseAuthError,
   setTokenProvider,
   storeOneTimeSsoError,
   stripSsoCallbackParams,
@@ -117,11 +118,10 @@ function AppContent() {
       ])
     )
       .catch((err: unknown) => {
-        console.error("[ClientApp] Clerk SSO redirect callback error:", err);
-        const message =
-          err instanceof Error && err.message.trim().length > 0
-            ? err.message
-            : "Google sign-in could not be completed. Please try again.";
+        const message = parseAuthError(
+          err,
+          "Google sign-in could not be completed. Please try again."
+        );
         storeOneTimeSsoError(CLIENT_SSO_ERROR_KEY, message);
       })
       .finally(() => {

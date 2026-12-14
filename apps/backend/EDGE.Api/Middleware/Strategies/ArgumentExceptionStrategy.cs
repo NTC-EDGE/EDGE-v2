@@ -11,36 +11,18 @@ public class ArgumentExceptionStrategy : IExceptionStrategy
 
     public (HttpStatusCode StatusCode, string Message, Dictionary<string, string[]>? Errors) Handle(Exception exception)
     {
-        if (exception is ArgumentNullException argNullEx)
+        if (exception is ArgumentNullException)
         {
-            var missingParam = !string.IsNullOrEmpty(argNullEx.ParamName) ? argNullEx.ParamName : "Required input";
-            var errors = new Dictionary<string, string[]>
-            {
-                { missingParam, new[] { $"{missingParam} is required." } }
-            };
-            return (HttpStatusCode.BadRequest, $"The required field '{missingParam}' is missing or null.", errors);
+            return (
+                HttpStatusCode.BadRequest,
+                "A required input field is missing. Please review your entries and try again.",
+                null);
         }
 
-        if (exception is ArgumentOutOfRangeException argOutEx)
-        {
-            var outParam = !string.IsNullOrEmpty(argOutEx.ParamName) ? argOutEx.ParamName : "Input";
-            var errors = new Dictionary<string, string[]>
-            {
-                { outParam, new[] { argOutEx.Message } }
-            };
-            return (HttpStatusCode.BadRequest, argOutEx.Message, errors);
-        }
+        var safeMessage = ErrorMessageSanitizer.SanitizeForClient(
+            exception.Message,
+            "One or more input values are invalid. Please review your entries and try again.");
 
-        var argEx = (ArgumentException)exception;
-        Dictionary<string, string[]>? argErrors = null;
-        if (!string.IsNullOrEmpty(argEx.ParamName))
-        {
-            argErrors = new Dictionary<string, string[]>
-            {
-                { argEx.ParamName, new[] { argEx.Message } }
-            };
-        }
-
-        return (HttpStatusCode.BadRequest, argEx.Message, argErrors);
+        return (HttpStatusCode.BadRequest, safeMessage, null);
     }
 }

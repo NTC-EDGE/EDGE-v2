@@ -30,6 +30,7 @@ import {
 import { FieldOfficeFilterOption } from '../hooks/useReportsState';
 import {
   ApplicationSummaryDto,
+  parseApiError,
   TenantTransactionDto,
   OfficialReceiptDto,
   FeedbackDto,
@@ -290,9 +291,8 @@ export function StatutoryReportPreviewModal({
           }
         } catch (fetchErr: unknown) {
           if (!active) return;
-          const errorMessage =
-            fetchErr instanceof Error ? fetchErr.message : 'Error generating official PDF report';
-          setPdfError(errorMessage);
+          console.error('[StatutoryReportPreviewModal] PDF load failed:', fetchErr);
+          setPdfError(parseApiError(fetchErr, 'Error generating official PDF report.'));
           setIsLoadingPdf(false);
         }
       };

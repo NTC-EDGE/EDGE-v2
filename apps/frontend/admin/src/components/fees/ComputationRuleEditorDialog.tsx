@@ -7,6 +7,7 @@ import {
   FormRuleSyncIssueDto,
   ServiceVariantComputationRuleDto,
   UpsertComputationRulePayload,
+  parseApiError,
 } from "@edge/api";
 import {
   Dialog,
@@ -192,8 +193,9 @@ export function ComputationRuleEditorDialog({
     try {
       await onSave(payload, rule ? rule.id : null);
       onOpenChange(false);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Failed to save rule.");
+    } catch (err: unknown) {
+      console.error("[ComputationRuleEditorDialog] Save failed:", err);
+      setErrorMsg(parseApiError(err, "Failed to save rule."));
     } finally {
       setSaving(false);
     }

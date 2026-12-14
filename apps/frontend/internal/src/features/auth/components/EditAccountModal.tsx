@@ -13,7 +13,7 @@ import {
   ScrollView,
 } from 'react-native';
 import { COLORS, SPACING, RADIUS, SHADOWS, TYPOGRAPHY, Icon as Lucide, useTheme } from '@edge/ui';
-import { userService } from '@edge/api';
+import { parseAuthError, userService } from '@edge/api';
 import { useAuthContext } from '../context/AuthContext';
 
 interface EditAccountModalProps {
@@ -27,24 +27,7 @@ type UserResourceType = NonNullable<ReturnType<typeof useAuthContext>['clerkUser
 type EmailAddressResourceType = Awaited<ReturnType<UserResourceType['createEmailAddress']>>;
 
 function getErrorMessage(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  
-  if (typeof error === 'object' && error !== null) {
-    // Check for Clerk-style error response which contains an 'errors' array
-    const errors = Reflect.get(error, 'errors');
-    if (Array.isArray(errors) && errors.length > 0) {
-      const firstError = errors[0];
-      if (typeof firstError === 'object' && firstError !== null) {
-        const msg = Reflect.get(firstError, 'message');
-        if (typeof msg === 'string') {
-          return msg;
-        }
-      }
-    }
-    const message = Reflect.get(error, 'message');
-    if (typeof message === 'string') return message;
-  }
-  return 'An error occurred. Please try again.';
+  return parseAuthError(error, 'An error occurred while updating your account. Please try again.');
 }
 
 export function EditAccountModal({ visible, onClose }: EditAccountModalProps) {

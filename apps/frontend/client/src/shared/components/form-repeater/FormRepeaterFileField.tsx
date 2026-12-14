@@ -33,8 +33,8 @@ export function FormRepeaterFileField({
         }
       }
     } catch (err: unknown) {
-      const errMsg = err instanceof Error ? err.message : 'Failed to pick file';
-      Alert.alert('File Selection Error', errMsg);
+      console.error('[FormRepeaterFileField] Failed to pick file:', err);
+      Alert.alert('File Selection Error', 'Unable to select the file. Please try again.');
     }
   };
 

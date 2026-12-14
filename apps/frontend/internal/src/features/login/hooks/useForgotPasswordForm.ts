@@ -1,9 +1,8 @@
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { isClerkAPIResponseError } from "@clerk/expo";
 import { useSignIn } from "@clerk/expo/legacy";
-import { parseApiError, safeAsync } from "@edge/api";
+import { parseAuthError, safeAsync } from "@edge/api";
 import {
   forgotPasswordRequestSchema,
   forgotPasswordResetSchema,
@@ -167,123 +166,14 @@ function isStrategyInvalidError(err: unknown): boolean {
 }
 
 /**
- * Extracts the real backend error message from Clerk or API error response objects,
- * avoiding generic frontend fallback messages and prioritizing actual server details.
+ * Sanitizes authentication and API errors for end users while preserving
+ * full technical details in developer console logs.
  */
-function extractBackendErrorMessage(err: unknown): string {
-  const fallbackMessage = "An unexpected error occurred. Please try again.";
-
-  if (err === null || err === undefined) {
-    return fallbackMessage;
-  }
-  if (typeof err === "string" && err.trim().length > 0) {
-    return err.trim();
-  }
-
-  // 1. Official Clerk API response error
-  if (isClerkAPIResponseError(err)) {
-    const firstErr = err.errors[0];
-    if (firstErr !== undefined) {
-      if (typeof firstErr.longMessage === "string" && firstErr.longMessage.trim().length > 0) {
-        return firstErr.longMessage.trim();
-      }
-      if (typeof firstErr.message === "string" && firstErr.message.trim().length > 0) {
-        return firstErr.message.trim();
-      }
-    }
-  }
-
-  if (isRecord(err)) {
-    // 2. Clerk API errors array: { errors: [{ message, longMessage, long_message }] }
-    const errors = getArrayProp(err, "errors");
-    if (errors !== null && errors.length > 0) {
-      const firstErr = errors[0];
-      if (isRecord(firstErr)) {
-        const longMsg =
-          getNonEmptyStringProp(firstErr, "longMessage") ??
-          getNonEmptyStringProp(firstErr, "long_message");
-        if (longMsg !== undefined) {
-          return longMsg;
-        }
-        const msg = getNonEmptyStringProp(firstErr, "message");
-        if (msg !== undefined) {
-          return msg;
-        }
-      }
-    }
-
-    // 3. Direct longMessage on error object (e.g. ClerkError)
-    const directLongMsg =
-      getNonEmptyStringProp(err, "longMessage") ??
-      getNonEmptyStringProp(err, "long_message");
-    if (directLongMsg !== undefined) {
-      return directLongMsg;
-    }
-
-    // 4. Direct verification error property: { firstFactorVerification: { error: { message, longMessage } } }
-    const firstFactorVerification = getRecordProp(err, "firstFactorVerification");
-    if (firstFactorVerification !== null) {
-      const vErr = getRecordProp(firstFactorVerification, "error");
-      if (vErr !== null) {
-        const longMsg =
-          getNonEmptyStringProp(vErr, "longMessage") ??
-          getNonEmptyStringProp(vErr, "long_message");
-        if (longMsg !== undefined) {
-          return longMsg;
-        }
-        const msg = getNonEmptyStringProp(vErr, "message");
-        if (msg !== undefined) {
-          return msg;
-        }
-      }
-    }
-
-    // 5. Direct error property: { error: { message, longMessage } }
-    const singleErr = getRecordProp(err, "error");
-    if (singleErr !== null) {
-      const subMsg = extractBackendErrorMessage(singleErr);
-      if (subMsg.length > 0 && !subMsg.includes("unexpected error")) {
-        return subMsg;
-      }
-    }
-
-    // 6. Cause property
-    const cause = getSafeProperty(err, "cause");
-    if (cause !== undefined && cause !== null) {
-      const causeMsg = extractBackendErrorMessage(cause);
-      if (causeMsg.length > 0 && !causeMsg.includes("unexpected error")) {
-        return causeMsg;
-      }
-    }
-
-    // 7. Backend ApiResponse / ProblemDetails format
-    const response = getRecordProp(err, "response");
-    if (response !== null) {
-      const data = getRecordProp(response, "data");
-      if (data !== null) {
-        const message = getNonEmptyStringProp(data, "message");
-        if (message !== undefined) {
-          return message;
-        }
-        const detail = getNonEmptyStringProp(data, "detail");
-        if (detail !== undefined) {
-          return detail;
-        }
-      }
-    }
-
-    // 8. Standard message property
-    const message = getNonEmptyStringProp(err, "message");
-    if (message !== undefined) {
-      return message;
-    }
-  }
-
-  if (err instanceof Error && err.message.trim().length > 0) {
-    return err.message.trim();
-  }
-
-  return parseApiError(err, fallbackMessage);
+function extractSafeResetErrorMessage(
+  err: unknown,
+  fallbackMessage = "Unable to process your password reset request. Please try again."
+): string {
+  return parseAuthError(err, fallbackMessage);
 }
 
 export function useForgotPasswordForm() {
@@ -367,7 +257,12 @@ export function useForgotPasswordForm() {
           });
         }
       } catch (err: unknown) {
-        throw new Error(extractBackendErrorMessage(err));
+        throw new Error(
+          extractSafeResetErrorMessage(
+            err,
+            "Failed to send password reset instructions. Please try again."
+          )
+        );
       }
     });
 
@@ -495,14 +390,8 @@ export function useForgotPasswordForm() {
             return;
           }
 
-          // Check if backend returned specific error details
-          const backendError = extractBackendErrorMessage(result);
-          if (backendError.length > 0 && !backendError.toLowerCase().includes("unexpected error")) {
-            throw new Error(backendError);
-          }
-
-          const statusStr = resultStatus ?? "unverified";
-          throw new Error(`Verification status: ${statusStr}. Please check your code and try again.`);
+          console.error("[useForgotPasswordForm] Incomplete reset verification status:", resultStatus, result);
+          throw new Error("Verification could not be completed. Please check your code and try again.");
         }
 
         // 3. Alternative legacy resetPassword
@@ -518,7 +407,12 @@ export function useForgotPasswordForm() {
           "Password reset is not supported by the current authentication session. Please refresh and try again."
         );
       } catch (err: unknown) {
-        throw new Error(extractBackendErrorMessage(err));
+        throw new Error(
+          extractSafeResetErrorMessage(
+            err,
+            "Failed to reset password. Please check your code and try again."
+          )
+        );
       }
     });
 

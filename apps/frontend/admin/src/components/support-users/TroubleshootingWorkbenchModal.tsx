@@ -80,7 +80,7 @@ export function TroubleshootingWorkbenchModal({
                     <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5 flex items-center gap-x-3 gap-y-1 flex-wrap break-all">
                       <span>Email: <strong className="text-slate-900 dark:text-slate-200">{selectedUser.email}</strong></span>
                       <span>Region: <strong className="text-cyan-600 dark:text-cyan-300">{selectedUser.regionName}</strong></span>
-                      <span>Auth Provider: <strong className="text-indigo-600 dark:text-indigo-300">{selectedUser.authProvider}</strong></span>
+                      <span>Auth Method: <strong className="text-indigo-600 dark:text-indigo-300">{selectedUser.authProvider === "Clerk" ? "Managed Identity" : selectedUser.authProvider}</strong></span>
                     </p>
                   </div>
                 </div>

@@ -55,8 +55,8 @@ public class SyncClerkUsersCommandHandler : IRequestHandler<SyncClerkUsersComman
 
         if (!isSuperAdminCaller && !hasManageUsers)
         {
-            _logger.LogWarning("Unauthorized Clerk user sync attempt by AuthUserId: {UserId}", _currentUserService.UserId);
-            throw new UnauthorizedAccessException("You do not have permission to sync users from Clerk.");
+            _logger.LogWarning("Unauthorized directory user sync attempt by AuthUserId: {UserId}", _currentUserService.UserId);
+            throw new UnauthorizedAccessException("You do not have permission to synchronize directory users.");
         }
 
         // 2. Fetch all users from Clerk across all pages
@@ -104,8 +104,8 @@ public class SyncClerkUsersCommandHandler : IRequestHandler<SyncClerkUsersComman
                     Id = Guid.NewGuid(),
                     AuthUserId = clerkUser.Id,
                     Email = primaryEmail,
-                    FirstName = !string.IsNullOrWhiteSpace(clerkUser.FirstName) ? clerkUser.FirstName.Trim() : "Clerk",
-                    LastName = !string.IsNullOrWhiteSpace(clerkUser.LastName) ? clerkUser.LastName.Trim() : "User",
+                    FirstName = !string.IsNullOrWhiteSpace(clerkUser.FirstName) ? clerkUser.FirstName.Trim() : "User",
+                    LastName = !string.IsNullOrWhiteSpace(clerkUser.LastName) ? clerkUser.LastName.Trim() : "Account",
                     IsSuperAdmin = metaIsSuperAdmin,
                     IsDeleted = false,
                     IsDeletedBy = string.Empty
@@ -268,7 +268,7 @@ public class SyncClerkUsersCommandHandler : IRequestHandler<SyncClerkUsersComman
             CreatedUsers = createdCount,
             UpdatedUsers = updatedCount,
             TenantMembershipsCreated = membershipsCreated,
-            Message = $"Successfully synchronized {clerkUsers.Count} Clerk users ({createdCount} newly created, {updatedCount} updated, {membershipsCreated} memberships established).",
+            Message = $"Successfully synchronized {clerkUsers.Count} directory users ({createdCount} newly created, {updatedCount} updated, {membershipsCreated} memberships established).",
             SyncedUsers = syncedSummaryList
         };
     }

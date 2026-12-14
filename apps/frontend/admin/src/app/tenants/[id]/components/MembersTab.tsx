@@ -942,7 +942,7 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
             </DialogTitle>
             <DialogDescription className="text-xs text-slate-500 dark:text-slate-400">
               {addMode === "create"
-                ? `Create a new staff user account via Clerk with automatic membership in ${currentTenant.name}.`
+                ? `Create a new staff user account with automatic membership in ${currentTenant.name}.`
                 : `Select an existing platform user account and configure their deployment in ${currentTenant.name}.`}
             </DialogDescription>
           </DialogHeader>
@@ -1089,7 +1089,7 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
                         </span>
                       </div>
                       <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-tight">
-                        Dispatches an official Clerk email invitation link for the employee to choose their password.
+                        Dispatches an official email invitation link for the employee to choose their password.
                       </p>
                     </div>
 

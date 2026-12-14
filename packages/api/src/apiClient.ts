@@ -120,7 +120,7 @@ export function useAuthenticatedSWR<Data = unknown, Error = unknown>(
   const customFetcher = async (url: string): Promise<Data> => {
     // If server was recently flagged offline, check if 15 seconds have passed before allowing automated background refetch
     if (isServerUnreachable && Date.now() - lastUnreachableTimestamp < 15000) {
-      throw new Error('[EDGE API] Server currently unreachable. Automated retries paused.');
+      throw new Error('Unable to connect to the server. Please try again in a moment.');
     }
 
     let token: string | null = null;

@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { Platform } from 'react-native';
 import { useForm, SubmitHandler } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
+import { parseApiError } from '@edge/api';
 import { Employee } from '../types/employeeTypes';
 import {
   createEmployeeFormSchema,
@@ -165,11 +166,8 @@ export function useEmployeeForm({
       setPendingSubmitData(null);
     } catch (err: unknown) {
       setPendingSubmitData(null);
-      if (err instanceof Error) {
-        setErrorMessage(err.message);
-      } else if (typeof err === 'string') {
-        setErrorMessage(err);
-      }
+      console.error('[useEmployeeForm] Save error:', err);
+      setErrorMessage(parseApiError(err, 'Failed to save employee details. Please try again.'));
     } finally {
       setIsConfirmingSave(false);
     }

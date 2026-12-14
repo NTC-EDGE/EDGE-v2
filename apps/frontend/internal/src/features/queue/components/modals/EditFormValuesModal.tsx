@@ -10,7 +10,7 @@ import {
   ActivityIndicator,
 } from "react-native";
 import { useTheme, COLORS, SPACING, RADIUS, TYPOGRAPHY, Icon, toast, DatePickerInput } from "@edge/ui";
-import { applicationService, useGeographicLocations } from "@edge/api";
+import { applicationService, parseApiError, useGeographicLocations } from "@edge/api";
 import { LocationSuggestionInput } from "./LocationSuggestionInput";
 import { EvaluatorRepeaterEditor } from "./EvaluatorRepeaterEditor";
 import {
@@ -114,11 +114,8 @@ function parseSectionInstancesEnvelope(raw: string): string[] | null {
 }
 
 function extractError(err: unknown): string {
-  if (typeof err === "object" && err !== null && Reflect.has(err, "message")) {
-    return String(Reflect.get(err, "message"));
-  }
-  if (typeof err === "string") return err;
-  return "An unexpected error occurred. Please try again.";
+  console.error("[EditFormValuesModal] Error:", err);
+  return parseApiError(err, "An unexpected error occurred. Please try again.");
 }
 
 interface EditFormFieldItem {

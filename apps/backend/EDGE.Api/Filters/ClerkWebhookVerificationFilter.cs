@@ -22,7 +22,8 @@ public class ClerkWebhookVerificationFilter : IEndpointFilter
         var webhookSecret = EDGE.Infrastructure.Extensions.ClerkConfigurationExtensions.GetClerkWebhookSecret(configuration);
         if (string.IsNullOrEmpty(webhookSecret))
         {
-            return Results.BadRequest("Webhook secret not configured");
+            Serilog.Log.Error("Webhook verification skipped because webhook signing secret is not configured.");
+            return Results.BadRequest(new { Succeeded = false, Message = "Webhook verification failed." });
         }
 
         var request = httpContext.Request;

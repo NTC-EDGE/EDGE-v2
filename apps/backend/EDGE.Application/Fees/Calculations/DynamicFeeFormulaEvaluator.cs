@@ -263,9 +263,9 @@ public static partial class DynamicFeeFormulaEvaluator
                 surcharge: 50.00m
             );
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            return (false, $"Formula validation failed: {ex.Message}");
+            return (false, "Formula syntax is invalid. Please check operators, parentheses, and variable names.");
         }
 
         return (true, null);

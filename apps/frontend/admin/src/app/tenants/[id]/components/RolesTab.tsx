@@ -28,7 +28,7 @@ import {
 } from "@/components/ui/dialog";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
 import { ActionMenu } from "@/components/ui/action-menu";
-import { showToast } from "@/components/ui/toast-notification";
+import { showToast, getErrorMessage } from "@/components/ui/toast-notification";
 import { Tenant, Role } from "@edge/api";
 import { useRoleService } from "@/services/roleService";
 import {
@@ -161,7 +161,8 @@ export function RolesTab({ currentTenant }: RolesTabProps) {
       await mutateRoles();
       setIsCreateOpen(false);
     } catch (err: unknown) {
-      showToast.error(err instanceof Error ? err.message : "Failed to create custom role.");
+      console.error("[RolesTab] Create custom role failed:", err);
+      showToast.error(getErrorMessage(err, "Failed to create custom role."));
     } finally {
       setIsSubmitting(false);
     }
@@ -191,7 +192,8 @@ export function RolesTab({ currentTenant }: RolesTabProps) {
       await mutateRoles();
       setIsDuplicateOpen(false);
     } catch (err: unknown) {
-      showToast.error(err instanceof Error ? err.message : "Failed to duplicate role.");
+      console.error("[RolesTab] Duplicate role failed:", err);
+      showToast.error(getErrorMessage(err, "Failed to duplicate role."));
     } finally {
       setIsSubmitting(false);
     }
@@ -219,7 +221,8 @@ export function RolesTab({ currentTenant }: RolesTabProps) {
       await mutateRoles();
       setIsEditOpen(false);
     } catch (err: unknown) {
-      showToast.error(err instanceof Error ? err.message : "Failed to update role.");
+      console.error("[RolesTab] Update role failed:", err);
+      showToast.error(getErrorMessage(err, "Failed to update role."));
     } finally {
       setIsSubmitting(false);
     }
@@ -236,7 +239,8 @@ export function RolesTab({ currentTenant }: RolesTabProps) {
       await mutateRoles();
       setIsDeleteOpen(false);
     } catch (err: unknown) {
-      showToast.error(err instanceof Error ? err.message : "Failed to delete role.");
+      console.error("[RolesTab] Delete role failed:", err);
+      showToast.error(getErrorMessage(err, "Failed to delete role."));
     } finally {
       setIsSubmitting(false);
     }
@@ -760,7 +764,8 @@ function RolePermissionsModal({
       await mutate();
       onClose();
     } catch (err: unknown) {
-      showToast.error(err instanceof Error ? err.message : "Failed to update permissions.");
+      console.error("[RolesTab] Update permissions failed:", err);
+      showToast.error(getErrorMessage(err, "Failed to update permissions."));
     } finally {
       setIsSaving(false);
     }

@@ -11,7 +11,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Loader2 } from "lucide-react";
-import { Municipality, Province } from "@edge/api";
+import { Municipality, parseApiError, Province } from "@edge/api";
 
 export interface CreateMunicipalityDialogProps {
   open: boolean;
@@ -55,8 +55,9 @@ export function CreateMunicipalityDialog({
     setError(null);
     try {
       await onSubmit({ provinceId, code: code.trim(), name: name.trim() });
-    } catch (err: any) {
-      setError(err?.message || "Failed to create municipality.");
+    } catch (err: unknown) {
+      console.error("[MunicipalityDialogs] Create failed:", err);
+      setError(parseApiError(err, "Failed to create municipality."));
     } finally {
       setLoading(false);
     }
@@ -180,8 +181,9 @@ export function EditMunicipalityDialog({
     setError(null);
     try {
       await onSubmit(selectedMunicipality.id, { provinceId, code: code.trim(), name: name.trim() });
-    } catch (err: any) {
-      setError(err?.message || "Failed to update municipality.");
+    } catch (err: unknown) {
+      console.error("[MunicipalityDialogs] Update failed:", err);
+      setError(parseApiError(err, "Failed to update municipality."));
     } finally {
       setLoading(false);
     }

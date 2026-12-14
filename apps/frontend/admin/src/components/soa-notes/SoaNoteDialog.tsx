@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import { AlertCircle, FileText, Sparkles, Building2 } from "lucide-react";
-import { SoaNote } from "@edge/api";
+import { parseApiError, SoaNote } from "@edge/api";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -73,8 +73,8 @@ export function SoaNoteDialog({
         tenantId: tenantId.trim() ? tenantId : null,
       });
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Failed to save SOA note template.";
-      setErrorMsg(msg);
+      console.error("[SoaNoteDialog] Save failed:", err);
+      setErrorMsg(parseApiError(err, "Failed to save SOA note template."));
     }
   };
 

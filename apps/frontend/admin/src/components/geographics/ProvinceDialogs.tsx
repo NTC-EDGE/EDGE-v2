@@ -11,7 +11,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Loader2 } from "lucide-react";
-import { Province, Region } from "@edge/api";
+import { parseApiError, Province, Region } from "@edge/api";
 
 export interface CreateProvinceDialogProps {
   open: boolean;
@@ -55,8 +55,9 @@ export function CreateProvinceDialog({
     setError(null);
     try {
       await onSubmit({ regionId, code: code.trim(), name: name.trim() });
-    } catch (err: any) {
-      setError(err?.message || "Failed to create province.");
+    } catch (err: unknown) {
+      console.error("[ProvinceDialogs] Create failed:", err);
+      setError(parseApiError(err, "Failed to create province."));
     } finally {
       setLoading(false);
     }
@@ -180,8 +181,9 @@ export function EditProvinceDialog({
     setError(null);
     try {
       await onSubmit(selectedProvince.id, { regionId, code: code.trim(), name: name.trim() });
-    } catch (err: any) {
-      setError(err?.message || "Failed to update province.");
+    } catch (err: unknown) {
+      console.error("[ProvinceDialogs] Update failed:", err);
+      setError(parseApiError(err, "Failed to update province."));
     } finally {
       setLoading(false);
     }

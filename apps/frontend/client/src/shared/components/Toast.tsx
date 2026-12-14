@@ -8,6 +8,7 @@ import {
   View,
 } from "react-native";
 import { Icon } from "@edge/ui";
+import { parseApiError } from "@edge/api";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -156,52 +157,25 @@ export function useToast(): ToastContextValue {
   return ctx;
 }
 
-// ─── Utility: extract a human-readable message from an axios error ────────────
+// ─── Utility: extract a safe, user-readable message from an API or runtime error ───
 
-export function extractApiErrorMessage(err: unknown): string {
-  if (err === null || err === undefined) return "An unexpected error occurred.";
-
-  // Axios response error — try to pull backend message/errors
-  const axiosErr = err as { response?: { data?: unknown; status?: number } };
-  if (axiosErr.response !== undefined) {
-    const status = axiosErr.response.status;
-    if (status === 403) return ""; // Handled globally by 403 forbidden listener
-
-    const data = axiosErr.response.data;
-    if (data !== null && data !== undefined && typeof data === "object") {
-      const d = data as Record<string, unknown>;
-      // Standard EDGE ApiResponse shape: { message, errors[] }
-      if (typeof d["message"] === "string" && d["message"].length > 0) {
-        return d["message"];
-      }
-      if (Array.isArray(d["errors"]) && d["errors"].length > 0) {
-        return (d["errors"] as string[]).join(" ");
-      }
-      // ASP.NET ValidationProblem shape: { title, detail, errors }
-      if (typeof d["title"] === "string" && d["title"].length > 0) {
-        return d["title"];
-      }
-      if (typeof d["detail"] === "string" && d["detail"].length > 0) {
-        return d["detail"];
-      }
-    }
-    // HTTP status fallback
-    if (status === 401) return "You are not authorized. Please sign in again.";
-    if (status === 404) return "The requested resource was not found.";
-    if (status === 409) return "A conflict occurred. This record may already exist.";
-    if (typeof status === "number" && status >= 500) return "A server error occurred. Please try again later.";
+function getHttpStatus(err: unknown): number | undefined {
+  if (typeof err !== "object" || err === null) return undefined;
+  const response = Reflect.get(err, "response");
+  if (typeof response === "object" && response !== null) {
+    const status = Reflect.get(response, "status");
+    if (typeof status === "number") return status;
   }
+  return undefined;
+}
 
-  // Network error
-  const errObj = err as { code?: string; message?: string };
-  if (errObj.code === "ERR_NETWORK" || errObj.code === "ECONNREFUSED" || errObj.code === "ETIMEDOUT") {
-    return "Cannot reach the server. Please check your internet connection.";
-  }
-  if (typeof errObj.message === "string" && errObj.message.length > 0) {
-    return errObj.message;
-  }
-
-  return "An unexpected error occurred. Please try again.";
+export function extractApiErrorMessage(
+  err: unknown,
+  fallback = "An unexpected error occurred. Please try again."
+): string {
+  if (err === null || err === undefined) return fallback;
+  if (getHttpStatus(err) === 403) return ""; // Handled globally by 403 forbidden listener
+  return parseApiError(err, fallback);
 }
 
 // ─── Styles ───────────────────────────────────────────────────────────────────

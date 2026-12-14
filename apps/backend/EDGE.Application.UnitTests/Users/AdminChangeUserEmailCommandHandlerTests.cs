@@ -87,8 +87,9 @@ public class AdminChangeUserEmailCommandHandlerTests
         var command = new AdminChangeUserEmailCommand(userId, "clerk_taken@test.com");
 
         var act = () => _handler.Handle(command, CancellationToken.None);
-        await act.Should().ThrowAsync<InvalidOperationException>()
-            .WithMessage("*already exists in Clerk*");
+        var ex = (await act.Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage("*already exists*")).Which;
+        ex.Message.Should().NotContainEquivalentOf("in Clerk");
     }
 
     [Fact]

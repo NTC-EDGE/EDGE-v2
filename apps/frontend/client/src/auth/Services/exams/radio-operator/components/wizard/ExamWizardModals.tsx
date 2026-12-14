@@ -1,6 +1,7 @@
 import React, { useRef, useState } from "react";
 import { ActivityIndicator, Modal, View, Text, TouchableOpacity } from "react-native";
 import { Icon, COLORS, TYPOGRAPHY } from "@edge/ui";
+import { parseApiError } from "@edge/api";
 import { ValidatedInput } from "../../../../../../shared/components/ValidatedInput";
 import { SubmissionFailureModal } from "../../../../shared/components/SubmissionFailureModal";
 import { useToast } from "../../../../../../shared/components/Toast";
@@ -89,10 +90,10 @@ export function ExamWizardModals({
     } catch (err: unknown) {
       setIsConfirmModalOpen(false);
       console.error("Exam application submission failed:", err);
-      const msg =
-        err instanceof Error && err.message.length > 0
-          ? err.message
-          : "Failed to submit exam application. Please try again.";
+      const msg = parseApiError(
+        err,
+        "Failed to submit exam application. Please try again."
+      );
       setFailureErrorMessage(msg);
       setIsFailureModalOpen(true);
       toast.error("Submission Incomplete", msg);
@@ -130,11 +131,11 @@ export function ExamWizardModals({
         "Your exam application progress has been saved as a draft."
       );
     } catch (draftErr: unknown) {
-      const draftMsg =
-        draftErr instanceof Error && draftErr.message.length > 0
-          ? draftErr.message
-          : "Failed to save draft. Please check your connection.";
-      toast.error("Draft Save Failed", draftMsg);
+      console.error("Failed to save exam draft:", draftErr);
+      toast.error(
+        "Draft Save Failed",
+        parseApiError(draftErr, "Failed to save draft. Please check your connection.")
+      );
     } finally {
       setIsSavingDraftState(false);
     }

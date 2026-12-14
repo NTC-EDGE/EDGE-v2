@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { AlertCircle, GitBranch } from "lucide-react";
-import { RemapUacsAccountPayload, UacsAccountDto } from "@edge/api";
+import { parseApiError, RemapUacsAccountPayload, UacsAccountDto } from "@edge/api";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -64,12 +64,9 @@ export function RemapUacsAccountDialog({
         deactivateSource: normalizedTarget !== null ? deactivateSource : false,
       });
       onOpenChange(false);
-    } catch (err) {
-      const msg =
-        err instanceof Error && err.message.trim().length > 0
-          ? err.message
-          : "Failed to remap UACS account.";
-      setErrorMsg(msg);
+    } catch (err: unknown) {
+      console.error("[RemapUacsAccountDialog] Remap failed:", err);
+      setErrorMsg(parseApiError(err, "Failed to remap UACS account."));
     } finally {
       setSubmitting(false);
     }

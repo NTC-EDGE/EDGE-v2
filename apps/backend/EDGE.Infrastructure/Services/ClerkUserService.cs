@@ -1,5 +1,7 @@
 using Microsoft.Extensions.Logging;
+using EDGE.Application.Common.Exceptions;
 using EDGE.Application.Common.Interfaces;
+using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -88,7 +90,12 @@ public class ClerkUserService : IClerkUserService
                     _logger.LogError("Clerk create user retry failed for {Email}. Status: {Status} Error: {Error} RawBody: {Body}",
                         payload.EmailAddress, response.StatusCode, errorDetails, responseBody);
 
-                    throw new InvalidOperationException($"Clerk create user failed: {errorDetails}");
+                    throw BuildIdentityProviderException(
+                        "create user",
+                        responseBody,
+                        response.StatusCode,
+                        errorDetails,
+                        "Unable to create the user account right now. Please try again later.");
                 }
             }
             else
@@ -96,15 +103,25 @@ public class ClerkUserService : IClerkUserService
                 _logger.LogError("Clerk create user failed for {Email}. Status: {Status} Error: {Error} RawBody: {Body}",
                     payload.EmailAddress, response.StatusCode, errorDetails, responseBody);
 
-                throw new InvalidOperationException($"Clerk create user failed: {errorDetails}");
+                throw BuildIdentityProviderException(
+                    "create user",
+                    responseBody,
+                    response.StatusCode,
+                    errorDetails,
+                    "Unable to create the user account right now. Please try again later.");
             }
         }
 
         var userResponse = JsonSerializer.Deserialize<ClerkUserResponse>(responseBody, ResponseSerializerOptions);
         if (userResponse == null)
         {
-            throw new InvalidOperationException(
-                $"Failed to deserialize Clerk user response. Status: {(int)response.StatusCode} {response.StatusCode}.");
+            _logger.LogError("Failed to deserialize Clerk user response. Status: {Status} Body: {Body}",
+                response.StatusCode, responseBody);
+            throw new IdentityProviderException(
+                "Unable to create the user account right now. Please try again later.",
+                $"Failed to deserialize Clerk user response. Status: {(int)response.StatusCode} {response.StatusCode}.",
+                "deserialization_failed",
+                isTransient: true);
         }
 
         _logger.LogInformation("Clerk user creation successful for user Id: {UserId}", userResponse.Id);
@@ -219,7 +236,12 @@ public class ClerkUserService : IClerkUserService
             _logger.LogError("Clerk get users by email failed for {Email}. Status: {Status} Error: {Error} RawBody: {Body}",
                 email, response.StatusCode, errorDetails, responseBody);
 
-            throw new InvalidOperationException($"Clerk get users by email failed: {errorDetails}");
+            throw BuildIdentityProviderException(
+                "lookup user by email",
+                responseBody,
+                response.StatusCode,
+                errorDetails,
+                "Unable to verify account availability right now. Please try again later.");
         }
 
         _logger.LogInformation("Clerk get users by email successful. Email: {Email} Response: {Response}", email, responseBody);
@@ -259,12 +281,77 @@ public class ClerkUserService : IClerkUserService
                 _logger.LogError("Clerk get user by id failed. UserId: {UserId} Status: {Status} RawBody: {Body}", userId, response.StatusCode, responseBody);
             }
 
-            throw new InvalidOperationException($"Clerk get user by id failed: {(int)response.StatusCode} {response.StatusCode}");
+            throw new IdentityProviderException(
+                "Unable to retrieve account details right now. Please try again later.",
+                $"Clerk get user by id failed: {(int)response.StatusCode} {response.StatusCode}",
+                "lookup_failed",
+                isTransient: (int)response.StatusCode >= 500 || response.StatusCode == HttpStatusCode.TooManyRequests);
         }
 
         _logger.LogInformation("Clerk get user by id successful. UserId: {UserId} Response: {Response}", userId, responseBody);
         var userResponse = JsonSerializer.Deserialize<ClerkUserResponse>(responseBody, ResponseSerializerOptions);
         return userResponse;
+    }
+
+    private IdentityProviderException BuildIdentityProviderException(
+        string operation,
+        string responseBody,
+        HttpStatusCode statusCode,
+        string errorDetails,
+        string defaultUserMessage)
+    {
+        var parsed = TryParseError(responseBody);
+        var firstCode = parsed?.Errors?.FirstOrDefault()?.Code ?? string.Empty;
+        var combined = $"{firstCode} {errorDetails}";
+        var isTransient = (int)statusCode >= 500 || statusCode == HttpStatusCode.TooManyRequests;
+
+        if (combined.Contains("form_identifier_exists", StringComparison.OrdinalIgnoreCase) ||
+            combined.Contains("form_identifier_not_unique", StringComparison.OrdinalIgnoreCase) ||
+            combined.Contains("already exists", StringComparison.OrdinalIgnoreCase) ||
+            combined.Contains("already taken", StringComparison.OrdinalIgnoreCase))
+        {
+            return new IdentityProviderException(
+                "An account with this email address already exists.",
+                $"Clerk {operation} failed: {errorDetails}",
+                "duplicate_email",
+                isTransient: false);
+        }
+
+        if (combined.Contains("form_password_pwned", StringComparison.OrdinalIgnoreCase))
+        {
+            return new IdentityProviderException(
+                "This password is too common or has appeared in a data breach. Please choose a stronger password.",
+                $"Clerk {operation} failed: {errorDetails}",
+                "weak_password",
+                isTransient: false);
+        }
+
+        if (combined.Contains("form_password_length_too_short", StringComparison.OrdinalIgnoreCase) ||
+            combined.Contains("form_password_not_strong_enough", StringComparison.OrdinalIgnoreCase))
+        {
+            return new IdentityProviderException(
+                "Password does not meet security requirements. Use at least 8 characters.",
+                $"Clerk {operation} failed: {errorDetails}",
+                "weak_password",
+                isTransient: false);
+        }
+
+        if (statusCode == HttpStatusCode.TooManyRequests ||
+            combined.Contains("rate_limit", StringComparison.OrdinalIgnoreCase) ||
+            combined.Contains("too_many_requests", StringComparison.OrdinalIgnoreCase))
+        {
+            return new IdentityProviderException(
+                "Too many requests. Please wait a moment and try again.",
+                $"Clerk {operation} failed: {errorDetails}",
+                "rate_limited",
+                isTransient: true);
+        }
+
+        return new IdentityProviderException(
+            defaultUserMessage,
+            $"Clerk {operation} failed ({(int)statusCode}): {errorDetails}",
+            string.IsNullOrWhiteSpace(firstCode) ? "provider_error" : firstCode,
+            isTransient: isTransient);
     }
 
     private string ExtractErrorDetails(string responseBody, System.Net.HttpStatusCode statusCode)
@@ -335,7 +422,12 @@ public class ClerkUserService : IClerkUserService
             _logger.LogError("Clerk metadata update failed for {UserId}. Status: {Status} Error: {Error} Body: {Body}",
                 userId, response.StatusCode, errorDetails, responseBody);
 
-            throw new InvalidOperationException($"Clerk update metadata failed for {userId}: {errorDetails}");
+            throw BuildIdentityProviderException(
+                "update metadata",
+                responseBody,
+                response.StatusCode,
+                errorDetails,
+                "Unable to update account settings right now. Please try again later.");
         }
 
         _logger.LogInformation("Clerk metadata update successful for user {UserId}. Response: {Response}", userId, responseBody);
@@ -370,7 +462,11 @@ public class ClerkUserService : IClerkUserService
         var existingUser = await GetUserByIdAsync(userId);
         if (existingUser == null)
         {
-            throw new InvalidOperationException($"Clerk user with ID '{userId}' was not found.");
+            _logger.LogWarning("External identity account '{UserId}' was not found during email update.", userId);
+            throw new IdentityProviderException(
+                "The target user account could not be found.",
+                $"Clerk user with ID '{userId}' was not found.",
+                "user_not_found");
         }
 
         var oldEmailIds = existingUser.EmailAddresses
@@ -410,13 +506,23 @@ public class ClerkUserService : IClerkUserService
                 _logger.LogError("Clerk create email address failed for {Email}. Status: {Status} Error: {Error} Body: {Body}",
                     normalizedEmail, response.StatusCode, errorDetails, responseBody);
 
-                throw new InvalidOperationException($"Clerk change email failed: {errorDetails}");
+                throw BuildIdentityProviderException(
+                    "change email",
+                    responseBody,
+                    response.StatusCode,
+                    errorDetails,
+                    "Unable to update login email right now. Please try again later.");
             }
 
             var createdEmail = JsonSerializer.Deserialize<ClerkEmailAddress>(responseBody, ResponseSerializerOptions);
             if (createdEmail == null || string.IsNullOrWhiteSpace(createdEmail.Id))
             {
-                throw new InvalidOperationException("Failed to parse newly created Clerk email address.");
+                _logger.LogError("Failed to parse newly created Clerk email address. Body: {Body}", responseBody);
+                throw new IdentityProviderException(
+                    "Unable to update login email right now. Please try again later.",
+                    "Failed to parse newly created Clerk email address.",
+                    "deserialization_failed",
+                    isTransient: true);
             }
 
             targetEmailId = createdEmail.Id;
@@ -470,7 +576,12 @@ public class ClerkUserService : IClerkUserService
             _logger.LogError("Clerk create invitation failed for {Email}. Status: {Status} Error: {Error} Body: {Body}",
                 payload.EmailAddress, response.StatusCode, errorDetails, responseBody);
 
-            throw new InvalidOperationException($"Clerk create invitation failed: {errorDetails}");
+            throw BuildIdentityProviderException(
+                "create invitation",
+                responseBody,
+                response.StatusCode,
+                errorDetails,
+                "Unable to send the account invitation right now. Please try again later.");
         }
 
         _logger.LogInformation("Clerk invitation created and delivered successfully for email: {Email}", payload.EmailAddress);
@@ -496,7 +607,12 @@ public class ClerkUserService : IClerkUserService
                 _logger.LogError("Clerk get all users failed. Status: {Status} Error: {Error} Body: {Body}",
                     response.StatusCode, errorDetails, responseBody);
 
-                throw new InvalidOperationException($"Clerk get all users failed: {errorDetails}");
+                throw BuildIdentityProviderException(
+                    "list users",
+                    responseBody,
+                    response.StatusCode,
+                    errorDetails,
+                    "Unable to synchronize directory users right now. Please try again later.");
             }
 
             var batch = JsonSerializer.Deserialize<List<ClerkUserResponse>>(responseBody, ResponseSerializerOptions) ?? new List<ClerkUserResponse>();

@@ -10,7 +10,7 @@ import {
   TextInput,
 } from 'react-native';
 import { Icon as Lucide, useTheme } from '@edge/ui';
-import { OfficialReceiptDto, receiptService, usePublicSystemConfig } from '@edge/api';
+import { OfficialReceiptDto, parseApiError, receiptService, usePublicSystemConfig } from '@edge/api';
 import {
   PrintOutputMode,
   getActivePrinterProfileId,
@@ -103,8 +103,8 @@ export function ReceiptPrintPreviewModal({
           }
         } catch (fetchErr: unknown) {
           if (!active) return;
-          const errorMessage = fetchErr instanceof Error ? fetchErr.message : 'Error loading official OR PDF';
-          setPdfError(errorMessage);
+          console.error('[ReceiptPrintPreviewModal] PDF load failed:', fetchErr);
+          setPdfError(parseApiError(fetchErr, 'Error loading official OR PDF.'));
           setIsLoadingPdf(false);
         }
       };

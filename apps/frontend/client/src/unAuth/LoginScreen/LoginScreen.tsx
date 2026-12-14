@@ -20,6 +20,7 @@ import {
   buildSameTabSsoUrls,
   consumeOneTimeSsoError,
   isGoogleSsoEnabled,
+  parseAuthError,
   startWebSameTabSso,
 } from "@edge/api";
 import { isClerkAPIResponseError, useSSO } from "@clerk/expo";
@@ -217,14 +218,9 @@ export function LoginScreen() {
         }
       }
     } catch (err: unknown) {
-      console.error("Start email code flow error:", err);
-      let errMsg = "Failed to send verification code. Please try again.";
-      if (isClerkAPIResponseError(err)) {
-        errMsg = err.errors[0]?.message || errMsg;
-      } else if (err instanceof Error) {
-        errMsg = err.message;
-      }
-      setGeneralError(errMsg);
+      setGeneralError(
+        parseAuthError(err, "Failed to send verification code. Please try again."),
+      );
     } finally {
       setLoading(false);
     }
@@ -301,10 +297,12 @@ export function LoginScreen() {
           );
           setPendingEmailCode(true);
         } else {
-          setGeneralError(`Sign-in incomplete: status is ${currentStatus}`);
+          console.error("[LoginScreen] Incomplete first-factor sign-in status:", currentStatus);
+          setGeneralError("Sign-in could not be completed. Please try again.");
         }
       } else {
-        setGeneralError(`Sign-in incomplete: status is ${currentStatus}`);
+        console.error("[LoginScreen] Incomplete sign-in status:", currentStatus);
+        setGeneralError("Sign-in could not be completed. Please try again.");
       }
     } catch (err: unknown) {
       if (isClerkStrategyInvalidError(err)) {
@@ -312,13 +310,7 @@ export function LoginScreen() {
         return;
       }
 
-      let errMsg = "Invalid email or password.";
-      if (isClerkAPIResponseError(err)) {
-        errMsg = err.errors[0]?.message || errMsg;
-      } else if (err instanceof Error) {
-        errMsg = err.message;
-      }
-      setGeneralError(errMsg);
+      setGeneralError(parseAuthError(err, "Invalid email or password."));
     } finally {
       setLoading(false);
     }
@@ -377,20 +369,17 @@ export function LoginScreen() {
             `A second 6-digit verification code has been sent to ${emailCodeFactor.safeIdentifier || emailCodeFactor.safe_identifier || email}.`,
           );
         } else {
-          setGeneralError(`Sign-in status: ${nextStatus}`);
+          console.error("[LoginScreen] Unhandled second-factor status after OTP:", nextStatus);
+          setGeneralError("Additional verification is required. Please try signing in again.");
         }
       } else {
-        setGeneralError(`Sign-in status: ${nextStatus}`);
+        console.error("[LoginScreen] Incomplete sign-in status after OTP:", nextStatus);
+        setGeneralError("Verification could not be completed. Please try again.");
       }
     } catch (err: unknown) {
-      console.error("Email code verify error:", err);
-      let errMsg = "Invalid verification code. Please check and try again.";
-      if (isClerkAPIResponseError(err)) {
-        errMsg = err.errors[0]?.message || errMsg;
-      } else if (err instanceof Error) {
-        errMsg = err.message;
-      }
-      setCodeError(errMsg);
+      setCodeError(
+        parseAuthError(err, "Invalid verification code. Please check and try again."),
+      );
     } finally {
       setLoading(false);
     }
@@ -457,13 +446,7 @@ export function LoginScreen() {
         }
       }
     } catch (err: unknown) {
-      let errMsg = "Failed to resend code.";
-      if (isClerkAPIResponseError(err)) {
-        errMsg = err.errors[0]?.message || errMsg;
-      } else if (err instanceof Error) {
-        errMsg = err.message;
-      }
-      setCodeError(errMsg);
+      setCodeError(parseAuthError(err, "Failed to resend code. Please try again."));
     } finally {
       setResendingCode(false);
     }
@@ -505,39 +488,7 @@ export function LoginScreen() {
         );
       }
     } catch (err: unknown) {
-      console.error("Google sign-in error:", err);
-      let errMsg = "Google sign-in failed. Please try again.";
-      if (isClerkAPIResponseError(err)) {
-        const firstErr = err.errors[0];
-        const code = firstErr?.code;
-        if (
-          code === "external_account_not_found" ||
-          code === "account_not_found" ||
-          code === "user_not_found" ||
-          code === "form_identifier_not_found" ||
-          code === "not_allowed_to_sign_up" ||
-          code === "identifier_not_found"
-        ) {
-          errMsg =
-            "The selected Google account is not yet registered. Please make sure to sign in with a registered account.";
-        } else {
-          errMsg = firstErr?.message ?? errMsg;
-        }
-      } else if (err instanceof Error) {
-        const msg = err.message.toLowerCase();
-        if (
-          msg.includes("not found") ||
-          msg.includes("not yet registered") ||
-          msg.includes("no user") ||
-          msg.includes("external account")
-        ) {
-          errMsg =
-            "The selected Google account is not yet registered. Please make sure to sign in with a registered account.";
-        } else {
-          errMsg = err.message;
-        }
-      }
-      setGeneralError(errMsg);
+      setGeneralError(parseAuthError(err, "Google sign-in failed. Please try again."));
     } finally {
       setGoogleLoading(false);
     }

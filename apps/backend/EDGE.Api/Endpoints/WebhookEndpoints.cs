@@ -66,7 +66,15 @@ public static class WebhookEndpoints
                         var user = await mediator.Send(new GetUserByAuthUserIdQuery(sessionData.UserId));
                         if (user == null)
                         {
-                            var clerkUser = await clerkUserService.GetUserByIdAsync(sessionData.UserId);
+                            EDGE.Application.Common.Interfaces.ClerkUserResponse? clerkUser = null;
+                            try
+                            {
+                                clerkUser = await clerkUserService.GetUserByIdAsync(sessionData.UserId);
+                            }
+                            catch (Exception ex)
+                            {
+                                Serilog.Log.Warning(ex, "Webhook session.created identity lookup failed for {UserId}", sessionData.UserId);
+                            }
                             if (clerkUser != null)
                             {
                                 var cmd = new CreateUserCommand(

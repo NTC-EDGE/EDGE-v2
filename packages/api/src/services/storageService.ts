@@ -12,7 +12,7 @@ export const storageService = {
   async uploadFile(file: Blob | File, fileName: string, category: string, tenantId: string) {
     return safeAsync(async () => {
       if (!tenantId || tenantId.trim() === '' || tenantId === '00000000-0000-0000-0000-000000000000') {
-        throw new Error('Tenant ID is strictly required for storage file upload to maintain multi-tenant isolation.');
+        throw new Error('Please select an office before uploading files.');
       }
 
       const formData = new FormData();
@@ -54,10 +54,10 @@ export const storageService = {
   async deleteFile(fileId: string, tenantId: string) {
     return safeAsync(async () => {
       if (!fileId || fileId.trim() === '') {
-        throw new Error('File ID is required for storage file deletion.');
+        throw new Error('Unable to delete the selected file. Please refresh and try again.');
       }
       if (!tenantId || tenantId.trim() === '' || tenantId === '00000000-0000-0000-0000-000000000000') {
-        throw new Error('Tenant ID is strictly required for storage file deletion.');
+        throw new Error('Please select an office before deleting files.');
       }
 
       const url = `/api/v2/tenants/${tenantId}/storage/files/${fileId}`;

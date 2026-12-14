@@ -3,7 +3,7 @@ import { View, TouchableOpacity, ScrollView, Text, useWindowDimensions } from 'r
 import { Icon, SPACING, TYPOGRAPHY } from '@edge/ui';
 import * as DocumentPicker from 'expo-document-picker';
 import { useAuth } from '@clerk/expo';
-import { apiClient } from '@edge/api';
+import { apiClient, parseApiError } from '@edge/api';
 import {
   ApiApplicationDto,
   ApplicationDocument,
@@ -317,11 +317,11 @@ export function ApplicationDetailsPage({
         refetch();
       }
     } catch (err: unknown) {
-      const message =
-        err instanceof Error && err.message.length > 0
-          ? err.message
-          : 'Failed to create official application.';
-      toast.error('Submission Failed', message);
+      console.error('[ApplicationDetailsPage] Convert application failed:', err);
+      toast.error(
+        'Submission Failed',
+        parseApiError(err, 'Failed to create official application.')
+      );
     } finally {
       setIsConverting(false);
     }
@@ -344,11 +344,11 @@ export function ApplicationDetailsPage({
       }));
       refetch();
     } catch (err: unknown) {
-      const message =
-        err instanceof Error && err.message.length > 0
-          ? err.message
-          : 'Failed to submit re-assessment request.';
-      toast.error('Request Failed', message);
+      console.error('[ApplicationDetailsPage] Reassessment request failed:', err);
+      toast.error(
+        'Request Failed',
+        parseApiError(err, 'Failed to submit re-assessment request.')
+      );
       throw err;
     } finally {
       setIsReprocessing(false);

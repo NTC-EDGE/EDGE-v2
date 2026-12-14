@@ -166,8 +166,16 @@ public static class UserEndpoints
 
         if (user is null)
         {
-            // Auto-heal / Auto-provision user from Clerk if database was reset
-            var clerkUser = await clerkUserService.GetUserByIdAsync(authUserId);
+            // Auto-heal / Auto-provision user from external identity provider if database was reset
+            EDGE.Application.Common.Interfaces.ClerkUserResponse? clerkUser = null;
+            try
+            {
+                clerkUser = await clerkUserService.GetUserByIdAsync(authUserId);
+            }
+            catch (Exception ex)
+            {
+                Serilog.Log.Warning(ex, "External identity lookup failed during /users/me auto-provision for {AuthUserId}", authUserId);
+            }
             if (clerkUser is not null)
             {
                 var primaryEmail = clerkUser.EmailAddresses.FirstOrDefault()?.EmailAddress?.Trim().ToLowerInvariant() ?? string.Empty;
@@ -219,8 +227,8 @@ public static class UserEndpoints
                         Id = Guid.NewGuid(),
                         AuthUserId = authUserId,
                         Email = primaryEmail,
-                        FirstName = !string.IsNullOrWhiteSpace(clerkUser.FirstName) ? clerkUser.FirstName.Trim() : "Clerk",
-                        LastName = !string.IsNullOrWhiteSpace(clerkUser.LastName) ? clerkUser.LastName.Trim() : "User",
+                        FirstName = !string.IsNullOrWhiteSpace(clerkUser.FirstName) ? clerkUser.FirstName.Trim() : "User",
+                        LastName = !string.IsNullOrWhiteSpace(clerkUser.LastName) ? clerkUser.LastName.Trim() : "Account",
                         IsSuperAdmin = isSuperAdmin
                     };
                     await userRepository.AddAsync(newUser);
@@ -446,9 +454,19 @@ public static class UserEndpoints
             var result = await mediator.Send(command);
             return result is not null ? Results.Ok(result) : Results.NotFound(new { message = $"User with ID '{id}' was not found." });
         }
+        catch (EDGE.Application.Common.Exceptions.IdentityProviderException ex)
+        {
+            var safeMessage = EDGE.Api.Middleware.ErrorMessageSanitizer.SanitizeForClient(
+                ex.UserMessage,
+                "Unable to update login email right now. Please try again later.");
+            return Results.BadRequest(new { message = safeMessage });
+        }
         catch (InvalidOperationException ex)
         {
-            return Results.BadRequest(new { message = ex.Message });
+            var safeMessage = EDGE.Api.Middleware.ErrorMessageSanitizer.SanitizeForClient(
+                ex.Message,
+                "Unable to update login email right now. Please try again later.");
+            return Results.BadRequest(new { message = safeMessage });
         }
     }
 
@@ -484,7 +502,10 @@ public static class UserEndpoints
         }
         catch (InvalidOperationException ex)
         {
-            return Results.BadRequest(new { message = ex.Message });
+            var safeMessage = EDGE.Api.Middleware.ErrorMessageSanitizer.SanitizeForClient(
+                ex.Message,
+                "Unable to update user privileges right now.");
+            return Results.BadRequest(new { message = safeMessage });
         }
     }
 
@@ -522,11 +543,24 @@ public static class UserEndpoints
         }
         catch (UnauthorizedAccessException ex)
         {
-            return Results.Json(new { message = ex.Message }, statusCode: StatusCodes.Status403Forbidden);
+            var safeMessage = EDGE.Api.Middleware.ErrorMessageSanitizer.SanitizeForClient(
+                ex.Message,
+                "You do not have permission to create this user account.");
+            return Results.Json(new { message = safeMessage }, statusCode: StatusCodes.Status403Forbidden);
+        }
+        catch (EDGE.Application.Common.Exceptions.IdentityProviderException ex)
+        {
+            var safeMessage = EDGE.Api.Middleware.ErrorMessageSanitizer.SanitizeForClient(
+                ex.UserMessage,
+                "Unable to create the user account right now. Please try again later.");
+            return Results.BadRequest(new { message = safeMessage });
         }
         catch (InvalidOperationException ex)
         {
-            return Results.BadRequest(new { message = ex.Message });
+            var safeMessage = EDGE.Api.Middleware.ErrorMessageSanitizer.SanitizeForClient(
+                ex.Message,
+                "Unable to create the user account right now. Please try again later.");
+            return Results.BadRequest(new { message = safeMessage });
         }
     }
 
@@ -581,11 +615,24 @@ public static class UserEndpoints
         }
         catch (UnauthorizedAccessException ex)
         {
-            return Results.Json(new { message = ex.Message }, statusCode: StatusCodes.Status403Forbidden);
+            var safeMessage = EDGE.Api.Middleware.ErrorMessageSanitizer.SanitizeForClient(
+                ex.Message,
+                "You do not have permission to synchronize directory users.");
+            return Results.Json(new { message = safeMessage }, statusCode: StatusCodes.Status403Forbidden);
+        }
+        catch (EDGE.Application.Common.Exceptions.IdentityProviderException ex)
+        {
+            var safeMessage = EDGE.Api.Middleware.ErrorMessageSanitizer.SanitizeForClient(
+                ex.UserMessage,
+                "Unable to synchronize directory users right now. Please try again later.");
+            return Results.BadRequest(new { message = safeMessage });
         }
         catch (InvalidOperationException ex)
         {
-            return Results.BadRequest(new { message = ex.Message });
+            var safeMessage = EDGE.Api.Middleware.ErrorMessageSanitizer.SanitizeForClient(
+                ex.Message,
+                "Unable to synchronize directory users right now. Please try again later.");
+            return Results.BadRequest(new { message = safeMessage });
         }
     }
 

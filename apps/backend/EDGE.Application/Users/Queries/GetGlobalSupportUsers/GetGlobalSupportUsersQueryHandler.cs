@@ -63,7 +63,7 @@ public class GetGlobalSupportUsersQueryHandler : IRequestHandler<GetGlobalSuppor
                 LastLoginAt = u.LastOnline ?? u.CreatedAt,
                 LastOnline = u.LastOnline,
                 FailedLoginAttempts = 0,
-                AuthProvider = "Clerk",
+                AuthProvider = "Managed Identity",
                 AssignedRoles = assignedRoles,
                 CreatedAt = u.CreatedAt,
                 OpenTicketsCount = 0,

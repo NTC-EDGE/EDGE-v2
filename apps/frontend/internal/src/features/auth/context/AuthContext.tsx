@@ -5,6 +5,7 @@ import { useAuth, useClerk, useUser, useSignIn, useSignUp } from "@clerk/expo";
 import { Icon, TYPOGRAPHY } from "@edge/ui";
 import {
   parseApiError,
+  parseAuthError,
   verifyStaffMembership,
   fetchMyTenantMemberships,
   usePublicSystemConfig,
@@ -244,11 +245,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       ])
     )
       .catch((err: unknown) => {
-        console.error("[AuthContext] Clerk SSO redirect callback error:", err);
-        const msg =
-          err instanceof Error && err.message.trim().length > 0
-            ? err.message
-            : "Google sign-in could not be completed. Please verify your staff account and try again.";
+        const msg = parseAuthError(
+          err,
+          "Google sign-in could not be completed. Please verify your staff account and try again."
+        );
         storeOneTimeSsoError("edge_internal_sso_error", msg);
       })
       .finally(() => {
@@ -622,7 +622,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const loginWithClerk = async (email: string, password: string) => {
     if (!isClerkEnabled) {
-      throw new Error("Clerk publishable key is not configured.");
+      console.error("[AuthContext] Auth configuration missing during login.");
+      throw new Error("Sign-in is temporarily unavailable. Please try again later.");
     }
 
     if (publicConfig.internalMaintenanceMode) {
@@ -715,7 +716,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       if (factors.length === 0) {
-        factors.push({ strategy: "email_code", safeIdentifier: fallbackEmail });
+        console.error("[AuthContext] Challenge requested with no supported verification factors.", {
+          status,
+          stage,
+        });
+        throw new Error(
+          "Additional verification is required for this account. Please contact your system administrator."
+        );
       }
 
       // Prefer email_code or phone_code if available so OTP is dispatched cleanly
@@ -778,7 +785,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       } else if (await prepareChallengeFromCurrentSignIn(email)) {
         // OTP challenge dispatched cleanly and modal opened
       } else {
-        throw new Error(`Authentication incomplete: status is ${signIn.status}`);
+        console.error("[AuthContext] Incomplete sign-in status:", signIn.status);
+        throw new Error("Sign-in could not be completed. Please try again.");
       }
     } catch (err: unknown) {
       setIsMembershipVerified(false);
@@ -795,7 +803,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           `Maximum failed sign-in attempts (${publicConfig.maxFailedLogins}) reached. Account temporarily locked for 5 minutes.`
         );
       }
-      const parsedMessage = parseApiError(err);
+      const parsedMessage = parseAuthError(err, "Invalid email or password. Please try again.");
       throw new Error(parsedMessage);
     }
   };
@@ -856,7 +864,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           }
         }
         if (nextFactors.length === 0) {
-          nextFactors.push({ strategy: "email_code" });
+          console.error("[AuthContext] Second factor requested with no available verification factors.");
+          throw new Error(
+            "Additional verification is required for this account. Please contact your system administrator."
+          );
         }
         if (nextFactors[0].strategy === "email_code") {
           const sendRes = await signIn.mfa.sendEmailCode();
@@ -868,10 +879,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setMfaStage("second_factor");
         setMfaFactors(nextFactors);
       } else {
-        throw new Error(`Verification incomplete: status is ${signIn.status}`);
+        console.error("[AuthContext] Incomplete MFA verification status:", signIn.status);
+        throw new Error("Verification could not be completed. Please try again.");
       }
     } catch (err: unknown) {
-      const parsedMessage = parseApiError(err);
+      const parsedMessage = parseAuthError(
+        err,
+        "Invalid verification code. Please check and try again."
+      );
       throw new Error(parsedMessage);
     }
   };
@@ -906,7 +921,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
       }
     } catch (err: unknown) {
-      const parsedMessage = parseApiError(err);
+      const parsedMessage = parseAuthError(
+        err,
+        "Unable to resend verification code. Please try again."
+      );
       throw new Error(parsedMessage);
     }
   };
@@ -959,7 +977,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signUpWithClerk = async (email: string, password: string): Promise<boolean> => {
     if (!isClerkEnabled) {
-      throw new Error("Clerk publishable key is not configured.");
+      console.error("[AuthContext] Auth configuration missing during sign-up.");
+      throw new Error("Sign-up is temporarily unavailable. Please try again later.");
     }
 
     if (signUp === null || signUp === undefined) {
@@ -999,14 +1018,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await signUp.verifications.sendEmailCode();
       return false;
     } catch (err: unknown) {
-      const parsedMessage = parseApiError(err);
+      const parsedMessage = parseAuthError(err, "Unable to create account. Please try again.");
       throw new Error(parsedMessage);
     }
   };
 
   const verifySignUp = async (code: string) => {
     if (!isClerkEnabled) {
-      throw new Error("Clerk publishable key is not configured.");
+      console.error("[AuthContext] Auth configuration missing during sign-up verification.");
+      throw new Error("Verification is temporarily unavailable. Please try again later.");
     }
 
     if (signUp === null || signUp === undefined) {
@@ -1019,10 +1039,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (signUp.status === "complete") {
         await signUp.finalize();
       } else {
-        throw new Error(`Sign up incomplete: status is ${signUp.status}`);
+        console.error("[AuthContext] Incomplete sign-up status:", signUp.status);
+        throw new Error("Verification could not be completed. Please try again.");
       }
     } catch (err: unknown) {
-      const parsedMessage = parseApiError(err);
+      const parsedMessage = parseAuthError(
+        err,
+        "Verification failed. Please check the code and try again."
+      );
       throw new Error(parsedMessage);
     }
   };

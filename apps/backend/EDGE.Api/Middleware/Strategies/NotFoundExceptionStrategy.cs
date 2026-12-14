@@ -12,6 +12,10 @@ public class NotFoundExceptionStrategy : IExceptionStrategy
 
     public (HttpStatusCode StatusCode, string Message, Dictionary<string, string[]>? Errors) Handle(Exception exception)
     {
-        return (HttpStatusCode.NotFound, exception.Message, null);
+        var safeMessage = ErrorMessageSanitizer.SanitizeForClient(
+            exception.Message,
+            "The requested record could not be found.");
+
+        return (HttpStatusCode.NotFound, safeMessage, null);
     }
 }

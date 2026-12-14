@@ -167,8 +167,8 @@ public class SmtpEmailService : IEmailService
         if (!effectiveEnabled)
         {
             var disabledReason = !_options.Enabled && overrides?.EmailEnabled != true
-                ? "Email delivery is disabled in backend appsettings/environment (Email:Enabled=false)."
-                : "Outbound email delivery is disabled in System Configuration (EMAIL_ENABLED=false).";
+                ? "Outbound email delivery is disabled in server configuration."
+                : "Outbound email delivery is disabled in System Configuration.";
             _logger.LogInformation("{Reason} Skipped email to '{ToEmail}' with Subject: '{Subject}'.", disabledReason, toEmail, subject);
             return new EmailDispatchResult(
                 Succeeded: false,
@@ -212,7 +212,7 @@ public class SmtpEmailService : IEmailService
             return new EmailDispatchResult(
                 Succeeded: false,
                 Simulated: false,
-                Message: "Port 465 (Implicit SSL) is not supported by .NET SmtpClient.",
+                Message: "Port 465 (Implicit SSL) is not supported for outbound SMTP.",
                 ErrorDetail: "Change SMTP Port to 587 with SSL/STARTTLS enabled (recommended by Gmail, Office 365, Brevo, SendGrid, and AWS SES).",
                 ResolvedHost: smtpHost,
                 ResolvedPort: smtpPort,
@@ -318,12 +318,11 @@ public class SmtpEmailService : IEmailService
         {
             _logger.LogError(ex, "SMTP delivery failed to '{ToEmail}' via {Host}:{Port} (StatusCode={StatusCode}).", toEmail, smtpHost, smtpPort, ex.StatusCode);
             var hint = BuildSmtpHint(ex);
-            var rawDetail = ex.InnerException != null ? $"{ex.Message} ({ex.InnerException.Message})" : ex.Message;
             return new EmailDispatchResult(
                 Succeeded: false,
                 Simulated: false,
                 Message: hint,
-                ErrorDetail: $"SMTP {ex.StatusCode}: {rawDetail}",
+                ErrorDetail: "Check SMTP server settings and server logs for full diagnostic details.",
                 ResolvedHost: smtpHost,
                 ResolvedPort: smtpPort,
                 UseSsl: useSsl,
@@ -338,7 +337,7 @@ public class SmtpEmailService : IEmailService
                 Succeeded: false,
                 Simulated: false,
                 Message: "Invalid sender or recipient email format.",
-                ErrorDetail: ex.Message,
+                ErrorDetail: "Verify both the sender and recipient email addresses are formatted correctly.",
                 ResolvedHost: smtpHost,
                 ResolvedPort: smtpPort,
                 UseSsl: useSsl,
@@ -349,15 +348,14 @@ public class SmtpEmailService : IEmailService
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to send SMTP email to '{ToEmail}' via {Host}:{Port}.", toEmail, smtpHost, smtpPort);
-            var detail = ex.InnerException != null ? $"{ex.Message} ({ex.InnerException.Message})" : ex.Message;
             var message = ex is SocketException || ex.InnerException is SocketException
-                ? $"Could not connect to SMTP host '{smtpHost}:{smtpPort}'. Check hostname, port, and firewall."
+                ? "Could not connect to the configured SMTP server. Check hostname, port, and firewall."
                 : "SMTP delivery failed.";
             return new EmailDispatchResult(
                 Succeeded: false,
                 Simulated: false,
                 Message: message,
-                ErrorDetail: detail,
+                ErrorDetail: "Check server logs for detailed network diagnostics.",
                 ResolvedHost: smtpHost,
                 ResolvedPort: smtpPort,
                 UseSsl: useSsl,
@@ -388,7 +386,7 @@ public class SmtpEmailService : IEmailService
         {
             return "SMTP server rejected the Sender From Email Address. Verify the sender domain/address is authorized by your SMTP provider.";
         }
-        return $"SMTP server returned error ({ex.StatusCode}).";
+        return "SMTP server rejected the email delivery request. Verify SMTP settings and check server logs.";
     }
 
     private static string? ResolveNtcLogoPath()

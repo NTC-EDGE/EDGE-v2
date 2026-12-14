@@ -4,6 +4,7 @@ import {
   Meeting,
   MeetingParticipant,
   MeetingPoll,
+  parseApiError,
   safeAsync,
   realTimeService,
   ActiveRoomPeerSnapshot,
@@ -649,9 +650,9 @@ export function useMeetingRoom(
       }
     });
 
-    void realTimeService.joinMeeting(meetingCode).catch((err) => {
-      const msg = err instanceof Error ? err.message : 'Could not join meeting room.';
-      pushNotice(msg, 'error');
+    void realTimeService.joinMeeting(meetingCode).catch((err: unknown) => {
+      console.error('[useMeetingRoom] Failed to join meeting:', err);
+      pushNotice(parseApiError(err, 'Could not join meeting room.'), 'error');
     });
 
     return () => {
@@ -907,9 +908,9 @@ export function useMeetingRoom(
         await realTimeService.admitParticipant(meeting.meetingCode, req.connectionId, sanitizedId);
         setWaitingRequests((prev) => prev.filter((r) => r.connectionId !== req.connectionId));
         pushNotice(`Admitted ${req.userName}.`, 'success');
-      } catch (err) {
-        const detail = err instanceof Error && err.message ? ` (${err.message})` : '';
-        pushNotice(`Failed to admit ${req.userName}${detail}.`, 'error');
+      } catch (err: unknown) {
+        console.error('[useMeetingRoom] Failed to admit participant:', err);
+        pushNotice(`Failed to admit ${req.userName}. Please try again.`, 'error');
       }
     },
     [meeting, pushNotice]

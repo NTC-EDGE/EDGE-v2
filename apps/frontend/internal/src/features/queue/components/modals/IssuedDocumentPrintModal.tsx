@@ -25,6 +25,7 @@ import {
 } from '@edge/ui';
 import {
   applicationService,
+  parseApiError,
   storageService,
   ApplicantRequirementItemDto,
   ApplicationFeedbackStatusDto,
@@ -272,9 +273,8 @@ export function IssuedDocumentPrintModal({
           }
         } catch (fetchErr: unknown) {
           if (!active) return;
-          const msg =
-            fetchErr instanceof Error ? fetchErr.message : 'Error loading official document template';
-          setPdfError(msg);
+          console.error('[IssuedDocumentPrintModal] PDF load failed:', fetchErr);
+          setPdfError(parseApiError(fetchErr, 'Error loading official document template.'));
           setIsLoadingPdf(false);
         }
       };

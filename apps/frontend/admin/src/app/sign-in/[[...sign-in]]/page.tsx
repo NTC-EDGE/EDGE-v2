@@ -26,7 +26,7 @@ const POLICY_CONTENT: Record<string, { title: string; body: string }> = {
   },
   "Security Policy": {
     title: "Information Security & Session Policy",
-    body: "Administrative sessions are protected by TLS 1.3 encryption, short-lived cryptographic Clerk JWTs, and strict role-based access controls (RBAC). Unauthorized access attempts or privilege escalation actions are automatically logged and reported.",
+    body: "Administrative sessions are protected by TLS 1.3 encryption, short-lived encrypted session tokens, and strict role-based access controls (RBAC). Unauthorized access attempts or privilege escalation actions are automatically logged and reported.",
   },
 };
 

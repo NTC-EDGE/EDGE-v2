@@ -213,12 +213,18 @@ public class AdminCreateUserCommandHandler : IRequestHandler<AdminCreateUserComm
             clerkUser = await _clerkUserService.CreateUserAsync(clerkPayload);
             _logger.LogInformation("Successfully created Clerk user with Id: {ClerkId} for email: {Email}", clerkUser.Id, normalizedEmail);
         }
+        catch (EDGE.Application.Common.Exceptions.IdentityProviderException ex)
+            when (string.Equals(ex.ErrorCode, "duplicate_email", StringComparison.OrdinalIgnoreCase))
+        {
+            _logger.LogWarning("User creation rejected by identity provider: Email '{Email}' is already taken.", normalizedEmail);
+            throw new InvalidOperationException($"An account with the email address '{normalizedEmail}' already exists. One email address must be associated with only one account across all regions.");
+        }
         catch (InvalidOperationException ex) when (ex.Message.Contains("form_identifier_exists", StringComparison.OrdinalIgnoreCase) ||
                                                    ex.Message.Contains("form_identifier_not_unique", StringComparison.OrdinalIgnoreCase) ||
                                                    ex.Message.Contains("already exists", StringComparison.OrdinalIgnoreCase) ||
                                                    ex.Message.Contains("already taken", StringComparison.OrdinalIgnoreCase))
         {
-            _logger.LogWarning("User creation rejected by Clerk: Email '{Email}' is already taken.", normalizedEmail);
+            _logger.LogWarning("User creation rejected by identity provider: Email '{Email}' is already taken.", normalizedEmail);
             throw new InvalidOperationException($"An account with the email address '{normalizedEmail}' already exists. One email address must be associated with only one account across all regions.");
         }
 

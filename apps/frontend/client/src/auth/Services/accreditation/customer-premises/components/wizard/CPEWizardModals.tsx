@@ -1,6 +1,7 @@
 import React, { useRef, useState } from "react";
 import { ActivityIndicator, Modal, View, Text, TouchableOpacity, TextInput, Alert } from "react-native";
 import { Icon, COLORS, TYPOGRAPHY } from "@edge/ui";
+import { parseApiError } from "@edge/api";
 import { ApplicantData } from "../../types/cpeTypes";
 import { useToast } from "../../../../../../shared/components/Toast";
 import { SubmissionFailureModal } from "../../../../shared/components/SubmissionFailureModal";
@@ -80,7 +81,7 @@ export function CPEWizardModals({
     } catch (err: unknown) {
       setIsConfirmModalOpen(false);
       console.error("Failed to submit CPE application:", err);
-      const msg = err instanceof Error && err.message.length > 0 ? err.message : "Filing submission failed. Please try again.";
+      const msg = parseApiError(err, "Filing submission failed. Please try again.");
       setFailureErrorMessage(msg);
       setIsFailureModalOpen(true);
       toast.error("Submission Incomplete", msg);
@@ -105,11 +106,11 @@ export function CPEWizardModals({
         "Your CPE accreditation application progress has been saved as a draft."
       );
     } catch (draftErr: unknown) {
-      const draftMsg =
-        draftErr instanceof Error && draftErr.message.length > 0
-          ? draftErr.message
-          : "Failed to save draft. Please check your connection.";
-      toast.error("Draft Save Failed", draftMsg);
+      console.error("Failed to save CPE draft:", draftErr);
+      toast.error(
+        "Draft Save Failed",
+        parseApiError(draftErr, "Failed to save draft. Please check your connection.")
+      );
     } finally {
       setIsSavingDraftState(false);
     }

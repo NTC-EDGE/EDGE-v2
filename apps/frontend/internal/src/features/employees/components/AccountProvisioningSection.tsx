@@ -72,7 +72,7 @@ export function AccountProvisioningSection({
 
           <Text style={styles.methodCardTitle}>Send Email Invitation</Text>
           <Text style={styles.methodCardSubtitle}>
-            Clerk sends an official onboarding email link for the employee to set their password.
+            Sends an official onboarding email link for the employee to set their password.
           </Text>
         </Pressable>
 

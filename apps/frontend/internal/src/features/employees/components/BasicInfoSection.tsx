@@ -156,7 +156,7 @@ export function BasicInfoSection({ control, isMobile, isEditing = false }: Basic
               )}
               {isEditing && (
                 <Text style={{ fontSize: 11, color: COLORS.neutral[500], marginTop: 4 }}>
-                  To modify this employee&apos;s primary login email in Clerk, use the &quot;Change Login Email&quot; action in the accounts list.
+                  To modify this employee&apos;s primary login email, use the &quot;Change Login Email&quot; action in the accounts list.
                 </Text>
               )}
             </>

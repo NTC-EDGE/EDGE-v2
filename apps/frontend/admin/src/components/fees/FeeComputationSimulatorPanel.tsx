@@ -23,6 +23,7 @@ import {
   SimulatedFeeCalculationResultDto,
   SimulateVariantComputationPayload,
   VariantElementOptionDto,
+  parseApiError,
 } from "@edge/api";
 import { Button } from "@/components/ui/button";
 import { useFeesService } from "@/services/feesService";
@@ -527,8 +528,9 @@ export function FeeComputationSimulatorPanel({
     try {
       const res = await simulateVariantComputation(serviceVariantId, payload);
       setResult(res);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Simulation failed.");
+    } catch (err: unknown) {
+      console.error("[FeeComputationSimulatorPanel] Simulation failed:", err);
+      setErrorMsg(parseApiError(err, "Simulation failed."));
     } finally {
       setRunning(false);
     }

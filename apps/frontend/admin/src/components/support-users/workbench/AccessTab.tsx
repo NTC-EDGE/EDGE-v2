@@ -97,8 +97,9 @@ export function AccessTab({ user, diagnosticData, onUserUpdated }: AccessTabProp
           : `Super Admin privilege revoked for ${user.firstName} ${user.lastName}.`,
       });
       setConfirmSuperAdminOpen(false);
-    } catch {
-      setFeedback({ type: "error", msg: "Failed to update Super Admin status via PATCH endpoint." });
+    } catch (err: unknown) {
+      console.error("[AccessTab] Failed to update Super Admin status:", err);
+      setFeedback({ type: "error", msg: "Failed to update Super Admin status. Please try again." });
     } finally {
       setSaving(false);
     }
@@ -293,7 +294,7 @@ export function AccessTab({ user, diagnosticData, onUserUpdated }: AccessTabProp
             ))}
           </div>
         ) : (
-          <p className="text-xs text-slate-500 italic">No effective permissions loaded from diagnostics endpoint.</p>
+          <p className="text-xs text-slate-500 italic">No effective permissions available for this account.</p>
         )}
       </div>
     </div>

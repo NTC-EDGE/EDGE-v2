@@ -11,6 +11,7 @@ import {
   SupportTicketDto,
   SupportTicketStatus,
   Region,
+  parseApiError,
 } from "@edge/api";
 import { toast } from "sonner";
 import { useSupportService } from "@/services/supportService";
@@ -49,7 +50,9 @@ function normalizeSupportUsers(data: unknown): GlobalSupportUser[] {
     mfaMethod: (u.mfaMethod as string) ?? (u.mfaEnabled ? "Authenticator App (TOTP)" : null),
     lastLoginAt: (u.lastLoginAt as string) ?? (u.lastOnline as string) ?? (u.createdAt as string) ?? null,
     failedLoginAttempts: typeof u.failedLoginAttempts === "number" ? u.failedLoginAttempts : 0,
-    authProvider: ((u.authProvider as string) || "Clerk") as GlobalSupportUser["authProvider"],
+    authProvider: ((u.authProvider as string) === "Clerk" || !u.authProvider
+      ? "Managed Identity"
+      : (u.authProvider as string)) as GlobalSupportUser["authProvider"],
     assignedRoles: Array.isArray(u.assignedRoles)
       ? (u.assignedRoles as string[])
       : Boolean(u.isSuperAdmin)
@@ -136,11 +139,11 @@ function GlobalUserDirectoryContent() {
     setSyncLoading(true);
     try {
       const result = await syncClerkUsers(true);
-      toast.success(result.message || "Clerk users synchronized successfully.");
+      toast.success(result.message || "Directory users synchronized successfully.");
       await mutateUsers();
     } catch (err: unknown) {
-      const errorMsg = err instanceof Error ? err.message : "Failed to synchronize Clerk users.";
-      toast.error(errorMsg);
+      console.error("[SupportUsers] Directory sync failed:", err);
+      toast.error(parseApiError(err, "Failed to synchronize directory users."));
     } finally {
       setSyncLoading(false);
     }

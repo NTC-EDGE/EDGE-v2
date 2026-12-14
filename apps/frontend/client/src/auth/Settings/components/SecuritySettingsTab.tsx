@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { View, Text, StyleSheet, TouchableOpacity, TextInput, useWindowDimensions } from "react-native";
 import { COLORS, TYPOGRAPHY, SPACING, Icon } from "@edge/ui";
+import { parseAuthError } from "@edge/api";
 import { useAuth } from "@clerk/expo";
 import { useApi } from "../../../shared/hooks/useApi";
 import { Button } from "../../../shared/components/Button";
@@ -125,13 +126,10 @@ export function SecuritySettingsTab({
       setNewPassword("");
       setConfirmPassword("");
     } catch (err: unknown) {
-      const errorMessage =
-        err instanceof Error && err.message.length > 0
-          ? err.message
-          : hasPassword
-          ? "Failed to update password. Please verify your current password."
-          : "Failed to set password. Please try again.";
-      toast.error("Failed", errorMessage);
+      const fallbackMessage = hasPassword
+        ? "Failed to update password. Please verify your current password."
+        : "Failed to set password. Please try again.";
+      toast.error("Failed", parseAuthError(err, fallbackMessage));
     } finally {
       setIsChangingPassword(false);
     }
@@ -180,13 +178,6 @@ export function SecuritySettingsTab({
         </View>
 
         <View style={styles.securityGrid}>
-          <View style={[styles.securityItem, isMobile && { width: "100%" }]}>
-            <Text style={styles.securityItemLabel}>Account ID</Text>
-            <Text style={styles.securityItemValue} numberOfLines={1} ellipsizeMode="middle">
-              {clerkUser?.id || "N/A"}
-            </Text>
-          </View>
-
           <View style={[styles.securityItem, isMobile && { width: "100%" }]}>
             <Text style={styles.securityItemLabel}>Primary Email</Text>
             <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>

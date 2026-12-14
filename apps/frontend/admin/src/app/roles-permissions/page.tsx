@@ -26,7 +26,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
 import { isForbiddenError, PageForbiddenState } from "@/components/PageForbiddenState";
-import { showToast } from "@/components/ui/toast-notification";
+import { showToast, getErrorMessage } from "@/components/ui/toast-notification";
 import { Role, CreateRoleCommand, UpdateRoleCommand } from "@edge/api";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -100,8 +100,9 @@ function RoleFormDialog({
         description: description.trim(),
         isSystemRole,
       });
-    } catch (err) {
-      setFormError(err instanceof Error ? err.message : "An unexpected error occurred.");
+    } catch (err: unknown) {
+      console.error("[RolesPermissionsPage] Role form submission failed:", err);
+      setFormError(getErrorMessage(err, "An unexpected error occurred."));
     } finally {
       setIsSubmitting(false);
     }

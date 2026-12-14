@@ -15,7 +15,7 @@ import { Input } from "../../shared/components/Input";
 import { Button } from "../../shared/components/Button";
 import { Logo } from "../../shared/components/Logo";
 import { useAppNavigation } from "../../navigation";
-import { isClerkAPIResponseError } from "@clerk/expo";
+import { parseAuthError } from "@edge/api";
 import { useSignIn } from "@clerk/expo/legacy";
 
 interface ResetFirstFactor {
@@ -164,14 +164,9 @@ export function ForgotPasswordScreen() {
 
       setPendingVerification(true);
     } catch (err: unknown) {
-      console.error("Forgot password request error:", err);
-      let errMsg = "Failed to send reset instructions.";
-      if (isClerkAPIResponseError(err)) {
-        errMsg = err.errors[0]?.message || errMsg;
-      } else if (err instanceof Error) {
-        errMsg = err.message;
-      }
-      setGeneralError(errMsg);
+      setGeneralError(
+        parseAuthError(err, "Failed to send reset instructions. Please try again."),
+      );
     } finally {
       setLoading(false);
     }
@@ -260,20 +255,16 @@ export function ForgotPasswordScreen() {
           "Your password has been reset. Please return to Sign In to complete your 6-digit email verification.",
         );
       } else {
-        setGeneralError(
-          "Failed to complete password reset. Status: " + result.status,
-        );
+        console.error("[ForgotPasswordScreen] Incomplete reset status:", result.status);
+        setGeneralError("Failed to complete password reset. Please try again.");
       }
     } catch (err: unknown) {
-      console.error("Password reset verification error:", err);
-      let errMsg =
-        "Failed to reset password. Please check the code and try again.";
-      if (isClerkAPIResponseError(err)) {
-        errMsg = err.errors[0]?.message || errMsg;
-      } else if (err instanceof Error) {
-        errMsg = err.message;
-      }
-      setGeneralError(errMsg);
+      setGeneralError(
+        parseAuthError(
+          err,
+          "Failed to reset password. Please check the code and try again.",
+        ),
+      );
     } finally {
       setLoading(false);
     }

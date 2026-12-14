@@ -22,7 +22,7 @@ import {
   TYPOGRAPHY,
   toast,
 } from '@edge/ui';
-import { applicationService, extractOrNumbers, useTenantConfig, mutateApplications } from '@edge/api';
+import { applicationService, extractOrNumbers, parseApiError, useTenantConfig, mutateApplications } from '@edge/api';
 import { ApplicationData } from '../../../../types/application';
 import {
   generateSoaPrintableHtml,
@@ -292,8 +292,8 @@ export function SoaReportPreviewModal({
           if (!active) {
             return;
           }
-          const errorMessage = fetchErr instanceof Error ? fetchErr.message : 'Error generating official document';
-          setPdfError(errorMessage);
+          console.error('[SoaReportPreviewModal] PDF load failed:', fetchErr);
+          setPdfError(parseApiError(fetchErr, 'Error generating official document.'));
           setIsLoadingPdf(false);
         }
       };

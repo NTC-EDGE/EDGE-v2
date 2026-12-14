@@ -24,6 +24,7 @@ import {
   generateSafeUsername,
   isClerkUnknownParamError,
   isGoogleSsoEnabled,
+  parseAuthError,
   startWebSameTabSso,
 } from "@edge/api";
 
@@ -220,30 +221,21 @@ export function SignUpScreen() {
         }
       }
     } catch (err: unknown) {
-      let errMsg = "Sign up failed. Please check your inputs.";
       if (isClerkAPIResponseError(err)) {
         const firstErr = err.errors[0];
         const errCode = firstErr?.code || "";
-        const rawMsg = firstErr?.message || "";
         if (
           errCode === "form_identifier_exists" ||
-          errCode === "form_identifier_not_unique" ||
-          rawMsg.toLowerCase().includes("already exists") ||
-          rawMsg.toLowerCase().includes("taken") ||
-          rawMsg.toLowerCase().includes("in use")
+          errCode === "form_identifier_not_unique"
         ) {
-          errMsg =
-            "An account with this email address already exists. One email address must be associated with only one account.";
           setEmailError(
             "This email address is already in use by an existing account.",
           );
-        } else {
-          errMsg = rawMsg || errMsg;
         }
-      } else if (err instanceof Error) {
-        errMsg = err.message;
       }
-      setGeneralError(errMsg);
+      setGeneralError(
+        parseAuthError(err, "Sign up failed. Please check your inputs and try again."),
+      );
     } finally {
       setLoading(false);
     }
@@ -274,19 +266,15 @@ export function SignUpScreen() {
         await setActive({ session: completeSignUp.createdSessionId });
         setSuccess(true);
       } else {
+        console.error("[SignUpScreen] Incomplete verification status:", completeSignUp.status);
         setGeneralError(
-          "Verification failed. Verification status is: " +
-            completeSignUp.status,
+          "Verification could not be completed. Please check your code and try again.",
         );
       }
     } catch (err: unknown) {
-      let errMsg = "Verification failed. Please check the code.";
-      if (isClerkAPIResponseError(err)) {
-        errMsg = err.errors[0]?.message || errMsg;
-      } else if (err instanceof Error) {
-        errMsg = err.message;
-      }
-      setGeneralError(errMsg);
+      setGeneralError(
+        parseAuthError(err, "Verification failed. Please check the code and try again."),
+      );
     } finally {
       setLoading(false);
     }
@@ -304,13 +292,9 @@ export function SignUpScreen() {
         `A new 6-digit verification code was sent to ${email.trim()}.`,
       );
     } catch (err: unknown) {
-      let errMsg = "Failed to resend verification code.";
-      if (isClerkAPIResponseError(err)) {
-        errMsg = err.errors[0]?.message || errMsg;
-      } else if (err instanceof Error) {
-        errMsg = err.message;
-      }
-      setCodeError(errMsg);
+      setCodeError(
+        parseAuthError(err, "Failed to resend verification code. Please try again."),
+      );
     } finally {
       setResendingCode(false);
     }
@@ -348,13 +332,9 @@ export function SignUpScreen() {
         setSuccess(true);
       }
     } catch (err: unknown) {
-      let errMsg = "Google registration failed. Please try again.";
-      if (isClerkAPIResponseError(err)) {
-        errMsg = err.errors[0]?.message || errMsg;
-      } else if (err instanceof Error) {
-        errMsg = err.message;
-      }
-      setGeneralError(errMsg);
+      setGeneralError(
+        parseAuthError(err, "Google registration failed. Please try again."),
+      );
     } finally {
       setGoogleLoading(false);
     }

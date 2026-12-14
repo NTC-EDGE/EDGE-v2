@@ -70,7 +70,7 @@ public partial class StatutoryReportDocument : IDocument
         Title = $"{_model.Code} - {_model.Title}",
         Author = "National Telecommunications Commission (EDGE v2)",
         Subject = _model.LegalBasis,
-        Creator = "NTC EDGE QuestPDF Engine"
+        Creator = "NTC EDGE Document Engine"
     };
 
     private bool IsLandscape =>

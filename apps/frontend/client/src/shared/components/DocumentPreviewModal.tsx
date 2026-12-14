@@ -13,7 +13,7 @@ import {
   Linking,
 } from "react-native";
 import { Icon, TYPOGRAPHY, ImageCropRotateModal, EditedImageResult } from "@edge/ui";
-import { storageService } from "@edge/api";
+import { parseApiError, storageService } from "@edge/api";
 
 export interface DocumentPreviewFile {
   name: string;
@@ -150,10 +150,9 @@ export function DocumentPreviewModal({
         }
       } catch (err: unknown) {
         if (!active) return;
+        console.error("[DocumentPreviewModal] Failed to load remote preview:", err);
         setRemoteLoadError(
-          err instanceof Error && err.message.trim().length > 0
-            ? err.message
-            : "Unable to load document preview from server."
+          parseApiError(err, "Unable to load document preview from server.")
         );
       } finally {
         if (active) setIsLoadingRemoteBlob(false);

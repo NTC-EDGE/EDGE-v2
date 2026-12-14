@@ -1,3 +1,5 @@
+import { parseAuthError } from "@edge/api";
+
 export type TabType = "profile" | "security" | "appearance" | "support";
 
 export interface PasswordChecklist {
@@ -18,16 +20,7 @@ export interface ThemeColorsMinimal {
 }
 
 export function getErrorMessage(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  if (
-    typeof error === "object" &&
-    error !== null &&
-    "message" in error &&
-    typeof error.message === "string"
-  ) {
-    return error.message;
-  }
-  return "An unexpected error occurred.";
+  return parseAuthError(error, "An unexpected error occurred. Please try again.");
 }
 
 export function isObjectWithCreatePassword(obj: unknown): obj is {

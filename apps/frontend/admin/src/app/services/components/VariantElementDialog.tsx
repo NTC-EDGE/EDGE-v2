@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { Layers, AlertCircle } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
-import { Element, ServiceVariant } from "@edge/api";
+import { Element, parseApiError, ServiceVariant } from "@edge/api";
 import { ServiceItem } from "@/services/catalogService";
 import { ServiceVariantElement } from "@/services/feesService";
 import { SearchableSelect } from "@/components/ui/searchable-select";
@@ -135,8 +135,8 @@ export function VariantElementDialog({
         description: description.trim(),
       });
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : "Failed to save variant element.";
-      setError(message);
+      console.error("[VariantElementDialog] Save failed:", err);
+      setError(parseApiError(err, "Failed to save variant element."));
     }
   };
 

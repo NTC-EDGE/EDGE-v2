@@ -1,4 +1,5 @@
 import React, { useRef, useState } from "react";
+import { parseApiError } from "@edge/api";
 import { DeclarationModal } from "./DeclarationModal";
 import { FeedbackModal } from "./FeedbackModal";
 import { PostSubmissionSuccessModal } from "./PostSubmissionSuccessModal";
@@ -72,10 +73,8 @@ export function GeneralWizardModals({
       setIsPostSubmissionModalOpen(true);
     } catch (err: unknown) {
       setIsConfirmModalOpen(false);
-      const message =
-        err instanceof Error && err.message.length > 0
-          ? err.message
-          : "Submission failed. Please try again.";
+      console.error("[GeneralWizardModals] Submission failed:", err);
+      const message = parseApiError(err, "Submission failed. Please try again.");
       setFailureErrorMessage(message);
       setIsFailureModalOpen(true);
       toast.error("Submission Incomplete", message);
@@ -100,11 +99,11 @@ export function GeneralWizardModals({
         "Your application progress and documents have been saved as a draft."
       );
     } catch (draftErr: unknown) {
-      const draftMsg =
-        draftErr instanceof Error && draftErr.message.length > 0
-          ? draftErr.message
-          : "Failed to save draft. Please check your connection.";
-      toast.error("Draft Save Failed", draftMsg);
+      console.error("[GeneralWizardModals] Draft save failed:", draftErr);
+      toast.error(
+        "Draft Save Failed",
+        parseApiError(draftErr, "Failed to save draft. Please check your connection.")
+      );
     } finally {
       setIsSavingDraftState(false);
     }

@@ -66,7 +66,7 @@ export function ChangeEmployeeEmailModal({
             <View style={styles.headerTitleGroup}>
               <Text style={styles.modalTitle}>Change Login Email</Text>
               <Text style={styles.modalSubtitle}>
-                Update primary identity and login credential in Clerk.
+                Update primary account identity and login email.
               </Text>
             </View>
 

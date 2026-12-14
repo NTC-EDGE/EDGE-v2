@@ -25,7 +25,7 @@ public record GlobalSupportUserDto
     public DateTime? LastLoginAt { get; init; }
     public DateTime? LastOnline { get; init; }
     public int FailedLoginAttempts { get; init; }
-    public string AuthProvider { get; init; } = "Clerk";
+    public string AuthProvider { get; init; } = "Managed Identity";
     public List<string> AssignedRoles { get; init; } = new();
     public DateTimeOffset CreatedAt { get; init; }
     public int OpenTicketsCount { get; init; }

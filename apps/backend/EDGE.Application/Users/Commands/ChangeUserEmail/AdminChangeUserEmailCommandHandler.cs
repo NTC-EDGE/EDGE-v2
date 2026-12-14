@@ -50,15 +50,25 @@ public class AdminChangeUserEmailCommandHandler : IRequestHandler<AdminChangeUse
             throw new InvalidOperationException($"An account with the email address '{normalizedNewEmail}' already exists.");
         }
 
-        // 2. Verify uniqueness in Clerk
-        var existingClerkUsers = await _clerkUserService.GetUsersByEmailAsync(normalizedNewEmail);
-        if (existingClerkUsers.Any(u => !string.Equals(u.Id, user.AuthUserId, StringComparison.OrdinalIgnoreCase)))
+        // 2. Verify uniqueness in external identity provider
+        List<ClerkUserResponse> existingClerkUsers;
+        try
         {
-            _logger.LogWarning("Admin change user email rejected: Email '{Email}' already exists for another Clerk user.", normalizedNewEmail);
-            throw new InvalidOperationException($"An account with the email address '{normalizedNewEmail}' already exists in Clerk.");
+            existingClerkUsers = await _clerkUserService.GetUsersByEmailAsync(normalizedNewEmail);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to verify email availability in identity provider for {Email}", normalizedNewEmail);
+            throw new InvalidOperationException("Unable to verify email availability right now. Please try again later.");
         }
 
-        // 3. Synchronize primary email change to Clerk if user has an external AuthUserId
+        if (existingClerkUsers.Any(u => !string.Equals(u.Id, user.AuthUserId, StringComparison.OrdinalIgnoreCase)))
+        {
+            _logger.LogWarning("Admin change user email rejected: Email '{Email}' already exists for another identity account.", normalizedNewEmail);
+            throw new InvalidOperationException($"An account with the email address '{normalizedNewEmail}' already exists.");
+        }
+
+        // 3. Synchronize primary email change if user has an external AuthUserId
         if (!string.IsNullOrWhiteSpace(user.AuthUserId) && user.AuthUserId.StartsWith("user_"))
         {
             try
@@ -67,8 +77,8 @@ public class AdminChangeUserEmailCommandHandler : IRequestHandler<AdminChangeUse
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Failed to update primary email in Clerk for user {UserId} ({AuthUserId}) to {Email}", user.Id, user.AuthUserId, normalizedNewEmail);
-                throw new InvalidOperationException("Failed to update login email in identity provider. Please try again later.");
+                _logger.LogError(ex, "Failed to update primary email in identity provider for user {UserId} ({AuthUserId}) to {Email}", user.Id, user.AuthUserId, normalizedNewEmail);
+                throw new InvalidOperationException("Failed to update login email right now. Please try again later.");
             }
         }
 

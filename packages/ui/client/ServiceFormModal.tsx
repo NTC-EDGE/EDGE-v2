@@ -58,11 +58,8 @@ export function ServiceFormModal({
       setNotes("");
       setFileAttached(false);
     } catch (err: unknown) {
-      if (err instanceof Error) {
-        setError(err.message);
-      } else {
-        setError("An error occurred during submission. Please try again.");
-      }
+      console.error("[ServiceFormModal] Submission error:", err);
+      setError("An error occurred during submission. Please try again.");
     }
   };
 

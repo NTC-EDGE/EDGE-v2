@@ -36,9 +36,9 @@ export default function App() {
       <ThemeProvider>
         <View style={styles.configErrorContainer}>
           <View style={styles.configErrorCard}>
-            <Text style={styles.configErrorTitle}>Authentication Configuration Missing</Text>
+            <Text style={styles.configErrorTitle}>Sign-In Temporarily Unavailable</Text>
             <Text style={styles.configErrorBody}>
-              EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY is not configured for this build. Please verify the environment variables and redeploy.
+              The authentication service is currently unavailable. Please try again later or contact your system administrator.
             </Text>
           </View>
           <StatusBar style="dark" />

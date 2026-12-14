@@ -21,7 +21,7 @@ import {
   TYPOGRAPHY,
   toast,
 } from '@edge/ui';
-import { applicationService } from '@edge/api';
+import { applicationService, parseApiError } from '@edge/api';
 import { ApplicationData } from '../../../../types/application';
 import {
   detectCanonicalForm,
@@ -202,11 +202,8 @@ export function ApplicationFormPdfPreviewModal({
           }
         } catch (fetchErr: unknown) {
           if (!active) return;
-          const msg =
-            fetchErr instanceof Error
-              ? fetchErr.message
-              : 'Error generating official application form PDF';
-          setPdfError(msg);
+          console.error('[ApplicationFormPdfPreviewModal] PDF load failed:', fetchErr);
+          setPdfError(parseApiError(fetchErr, 'Error generating official application form PDF.'));
           setIsLoadingPdf(false);
         }
       };

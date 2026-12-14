@@ -475,7 +475,7 @@ export interface GlobalSupportUser {
   mfaMethod?: string | null;
   lastLoginAt?: string | null;
   failedLoginAttempts: number;
-  authProvider: "Clerk" | "Local" | "AzureAD" | "GovSSO";
+  authProvider: "Managed Identity" | "Clerk" | "Local" | "AzureAD" | "GovSSO";
   assignedRoles: string[];
   createdAt: string;
   openTicketsCount: number;

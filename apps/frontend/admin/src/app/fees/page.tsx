@@ -37,7 +37,7 @@ import { CreateRecordDialog } from "@/components/fees/CreateRecordDialog";
 import { EditRecordDialog } from "@/components/fees/EditRecordDialog";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
 import { isForbiddenError, PageForbiddenState } from "@/components/PageForbiddenState";
-import { showToast } from "@/components/ui/toast-notification";
+import { showToast, getErrorMessage } from "@/components/ui/toast-notification";
 
 type FeeRecordTabType = "fees" | "service-fees" | "service-variant-fees" | "service-variant-element-fees";
 type TabType = FeeRecordTabType | "uacs-accounts" | "conditional-rules";
@@ -689,12 +689,11 @@ function FeesNotesContent() {
           `UACS account '${payload.uacsAccount.code}' is now ${newStatus ? "Active" : "Inactive"}.`
         );
       }
-    } catch (err) {
-      const msg =
-        err instanceof Error && err.message.trim().length > 0
-          ? err.message
-          : "An error occurred while executing the transaction.";
-      showToast.error(msg);
+    } catch (err: unknown) {
+      console.error("[FeesPage] Transaction failed:", err);
+      showToast.error(
+        getErrorMessage(err, "An error occurred while executing the transaction.")
+      );
     } finally {
       setIsProcessing(false);
       setConfirmOpen(false);

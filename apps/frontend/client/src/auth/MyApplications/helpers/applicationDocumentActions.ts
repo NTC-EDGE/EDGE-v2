@@ -1,5 +1,5 @@
 import { Platform, Alert } from 'react-native';
-import { storageService, applicationService } from '@edge/api';
+import { storageService, applicationService, parseApiError } from '@edge/api';
 import { ApplicationDocument, Application, RawRequirement } from '../data/applicationsData';
 import { DocumentPreviewFile } from '../../../shared/components/DocumentPreviewModal';
 import { resolveApplicationTenantId, isGuid } from '../../../shared/helpers/tenantHelper';
@@ -260,9 +260,7 @@ export async function downloadApplicationDocument(
       }
     } catch (err) {
       console.warn('[applicationDocumentActions] Download error:', err);
-      if (err instanceof Error && err.message.trim().length > 0) {
-        downloadFailureMessage = err.message.trim();
-      }
+      downloadFailureMessage = parseApiError(err, 'Unable to download the document right now.');
     }
   }
 
