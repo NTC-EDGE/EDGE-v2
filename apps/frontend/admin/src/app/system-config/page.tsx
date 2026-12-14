@@ -2,8 +2,13 @@
 
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { useRouter } from "next/navigation";
+import { useUser } from "@clerk/nextjs";
 import { safeAsync } from "@edge/api";
-import { useSystemConfigService, SystemConfig } from "@/services/systemConfigService";
+import {
+  useSystemConfigService,
+  SystemConfig,
+  SendTestEmailResult,
+} from "@/services/systemConfigService";
 import {
   Sliders,
   Shield,
@@ -11,6 +16,7 @@ import {
   UploadCloud,
   Power,
   Save,
+  Send,
   CheckCircle,
   Settings,
   Search,
@@ -29,6 +35,7 @@ import {
   ChevronUp,
 } from "lucide-react";
 import { ToastNotification, ToastMessage, getErrorMessage } from "@/components/ui/toast-notification";
+import { Button } from "@/components/ui/button";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
 import { isForbiddenError, PageForbiddenState } from "@/components/PageForbiddenState";
 import { ReportLogoBrandingSection } from "@/components/system-config/ReportLogoBrandingSection";
@@ -273,7 +280,8 @@ type PendingNavigationTarget = { type: "route"; href: string } | null;
 
 export default function SystemConfigPage() {
   const router = useRouter();
-  const { useSystemConfigs, updateSystemConfig } = useSystemConfigService();
+  const { useSystemConfigs, updateSystemConfig, sendTestEmail } = useSystemConfigService();
+  const { user: clerkUser } = useUser();
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [expandedGroups, setExpandedGroups] = useState<Set<ConfigGroupId>>(() => new Set<ConfigGroupId>());
   const [searchCollapsedGroups, setSearchCollapsedGroups] = useState<Set<ConfigGroupId>>(() => new Set<ConfigGroupId>());
@@ -287,6 +295,18 @@ export default function SystemConfigPage() {
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [isConfirmSaveOpen, setIsConfirmSaveOpen] = useState(false);
+
+  // Test email diagnostic state
+  const [testRecipientEmail, setTestRecipientEmail] = useState("");
+  const [isSendingTestEmail, setIsSendingTestEmail] = useState(false);
+  const [testEmailResult, setTestEmailResult] = useState<SendTestEmailResult | null>(null);
+
+  useEffect(() => {
+    const primaryEmail = clerkUser?.primaryEmailAddress?.emailAddress ?? "";
+    if (primaryEmail.length > 0 && testRecipientEmail.length === 0) {
+      setTestRecipientEmail(primaryEmail);
+    }
+  }, [clerkUser?.primaryEmailAddress?.emailAddress, testRecipientEmail.length]);
 
   // Unsaved changes navigation guard modal state
   const [pendingNavigation, setPendingNavigation] = useState<PendingNavigationTarget>(null);
@@ -599,6 +619,59 @@ export default function SystemConfigPage() {
   const isInternalMaint = isGlobalMaint || configsState["INTERNAL_MAINTENANCE_MODE"] === "true";
   const isEmailEnabled = (configsState["EMAIL_ENABLED"] ?? "true") === "true";
   const isSmtpSslEnabled = (configsState["SMTP_USE_SSL"] ?? "true") === "true";
+
+  const handleSendTestEmail = async () => {
+    const trimmedRecipient = testRecipientEmail.trim();
+    if (trimmedRecipient.length === 0 || !trimmedRecipient.includes("@")) {
+      setToast({ message: "Enter a valid recipient email address.", type: "error" });
+      return;
+    }
+
+    setIsSendingTestEmail(true);
+    setTestEmailResult(null);
+
+    const parsedPort = Number.parseInt((configsState["SMTP_PORT"] ?? "587").trim(), 10);
+    const [res, err] = await safeAsync(
+      sendTestEmail({
+        recipientEmail: trimmedRecipient,
+        emailEnabled: isEmailEnabled,
+        smtpServer: (configsState["SMTP_SERVER"] ?? "").trim() || undefined,
+        smtpPort: Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : 587,
+        useSsl: isSmtpSslEnabled,
+        smtpUsername: (configsState["SMTP_USERNAME"] ?? "").trim() || undefined,
+        smtpPassword: configsState["SMTP_PASSWORD"] || undefined,
+        fromEmail: (configsState["SMTP_FROM_EMAIL"] ?? "").trim() || undefined,
+        fromName: (configsState["SMTP_FROM_NAME"] ?? "").trim() || undefined,
+      })
+    );
+
+    setIsSendingTestEmail(false);
+
+    if (err !== null || res === null) {
+      const errMsg = getErrorMessage(err, "Failed to send test email.");
+      setTestEmailResult({
+        succeeded: false,
+        simulated: false,
+        message: errMsg,
+        errorDetail: null,
+        resolvedHost: (configsState["SMTP_SERVER"] ?? "").trim() || null,
+        resolvedPort: Number.isFinite(parsedPort) ? parsedPort : 587,
+        useSsl: isSmtpSslEnabled,
+        fromAddress: (configsState["SMTP_FROM_EMAIL"] ?? "").trim() || null,
+        hasCredentials: Boolean((configsState["SMTP_USERNAME"] ?? "").trim()),
+        durationMs: 0,
+      });
+      setToast({ message: errMsg, type: "error" });
+      return;
+    }
+
+    setTestEmailResult(res);
+    if (res.succeeded && !res.simulated) {
+      setToast({ message: `Test email sent to ${trimmedRecipient}.`, type: "success" });
+    } else {
+      setToast({ message: res.message, type: "error" });
+    }
+  };
 
   const renewalMilestonesCount = (configsState["Renewal:DaysBeforeExpiration"] ?? "60,30,15,1,0")
     .split(",")
@@ -1305,6 +1378,71 @@ export default function SystemConfigPage() {
                     disabledLabel="DISABLED"
                     onChange={(next) => handleChange("SMTP_USE_SSL", next ? "true" : "false")}
                   />
+                </div>
+
+                {/* Test Email Delivery Card */}
+                <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-bold text-slate-900 dark:text-white">
+                        Test Email Delivery
+                      </p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        {dirtyCountByCategory.Email > 0
+                          ? "Tests your current form settings before saving."
+                          : "Sends a live test email using the active SMTP settings."}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+                    <input
+                      type="email"
+                      placeholder="Recipient email address"
+                      value={testRecipientEmail}
+                      onChange={(e) => setTestRecipientEmail(e.target.value)}
+                      className="flex-1 px-3.5 py-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-800 rounded-xl text-sm text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
+                    />
+                    <Button
+                      type="button"
+                      onClick={() => void handleSendTestEmail()}
+                      loading={isSendingTestEmail}
+                      loadingText="Sending..."
+                      className="bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl px-4 h-10 shrink-0"
+                    >
+                      <Send className="h-4 w-4 mr-2" />
+                      Send Test Email
+                    </Button>
+                  </div>
+
+                  {testEmailResult !== null && (
+                    <div
+                      className={`p-3.5 rounded-xl border text-xs space-y-1 ${
+                        testEmailResult.succeeded && !testEmailResult.simulated
+                          ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-800 dark:text-emerald-300"
+                          : "bg-rose-500/10 border-rose-500/30 text-rose-800 dark:text-rose-300"
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 font-semibold">
+                        {testEmailResult.succeeded && !testEmailResult.simulated ? (
+                          <CheckCircle className="h-4 w-4 shrink-0" />
+                        ) : (
+                          <AlertTriangle className="h-4 w-4 shrink-0" />
+                        )}
+                        <span>{testEmailResult.message}</span>
+                      </div>
+                      {testEmailResult.errorDetail !== null && testEmailResult.errorDetail.length > 0 && (
+                        <p className="opacity-90 break-words">{testEmailResult.errorDetail}</p>
+                      )}
+                      {testEmailResult.resolvedHost !== null && testEmailResult.resolvedHost.length > 0 && (
+                        <p className="opacity-75 font-mono text-[11px]">
+                          {testEmailResult.resolvedHost}:{testEmailResult.resolvedPort} ·{" "}
+                          {testEmailResult.useSsl ? "TLS" : "Plain"} · From{" "}
+                          {testEmailResult.fromAddress ?? "n/a"} · {testEmailResult.durationMs}ms
+                        </p>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
             </CollapsibleConfigGroup>

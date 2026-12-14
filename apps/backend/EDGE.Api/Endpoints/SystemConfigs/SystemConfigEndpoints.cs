@@ -14,6 +14,7 @@ using EDGE.Application.Common.Interfaces;
 using EDGE.Domain.Authorization;
 using EDGE.Infrastructure.Authorization;
 using EDGE.Application.SystemConfigs.Commands.ResetReportLogo;
+using EDGE.Application.SystemConfigs.Commands.SendTestEmail;
 using EDGE.Application.SystemConfigs.Commands.UpdateSystemConfig;
 using EDGE.Application.SystemConfigs.Commands.UploadReportLogo;
 using EDGE.Application.SystemConfigs.Queries.GetSystemConfigs;
@@ -86,6 +87,15 @@ public static class SystemConfigEndpoints
             .Produces(StatusCodes.Status401Unauthorized)
             .Produces(StatusCodes.Status403Forbidden);
 
+        configs.MapPost("/email/test", SendTestEmail)
+            .WithName("SendTestEmail")
+            .WithSummary("Send SMTP test email")
+            .WithDescription("Tests outbound SMTP configuration by dispatching a diagnostic test email and returning connection details.")
+            .Produces<EmailDispatchResult>(StatusCodes.Status200OK)
+            .Produces<HttpValidationProblemDetails>(StatusCodes.Status400BadRequest)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces(StatusCodes.Status403Forbidden);
+
         return group;
     }
 
@@ -124,6 +134,23 @@ public static class SystemConfigEndpoints
         }
 
         var result = await mediator.Send(command);
+        return Results.Ok(result);
+    }
+
+    [HasPermission(Permissions.SystemAdmin)]
+    public static async Task<IResult> SendTestEmail(
+        SendTestEmailCommand command,
+        IValidator<SendTestEmailCommand> validator,
+        IMediator mediator,
+        CancellationToken cancellationToken)
+    {
+        var validationResult = await validator.ValidateAsync(command, cancellationToken);
+        if (!validationResult.IsValid)
+        {
+            return Results.ValidationProblem(validationResult.ToDictionary());
+        }
+
+        var result = await mediator.Send(command, cancellationToken);
         return Results.Ok(result);
     }
 
