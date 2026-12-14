@@ -12,6 +12,11 @@ import {
   AccountableFormTemplate,
 } from '../types/documentPrintTypes';
 import { resolveTemplateFields } from './calibrationGeometry';
+import {
+  extractHumanReadableOptionOrObject,
+  formatDisplayScalar,
+  unwrapJsonValue,
+} from '@edge/api';
 import { generateScannableQrSvg } from './qrSvgGenerator';
 
 function escapeHtml(raw: string): string {
@@ -33,33 +38,42 @@ function isPlainRecord(val: unknown): val is Record<string, unknown> {
  */
 export function sanitizeDisplayText(val: unknown, fallback = ''): string {
   if (val === null || val === undefined) return fallback;
-  const str = String(val).trim();
-  if (str.length === 0) return fallback;
+  const unwrapped = unwrapJsonValue(val, 3);
+  if (unwrapped === null || unwrapped === undefined) return fallback;
 
-  if ((str.startsWith('[') && str.endsWith(']')) || (str.startsWith('{') && str.endsWith('}'))) {
-    try {
-      const parsed: unknown = JSON.parse(str);
-      if (Array.isArray(parsed)) {
-        const scalars: string[] = [];
-        for (const item of parsed) {
-          if (typeof item === 'string' && item.trim().length > 0) {
-            scalars.push(item.trim());
-          } else if (typeof item === 'number') {
-            scalars.push(String(item));
-          } else {
-            return fallback;
-          }
+  if (Array.isArray(unwrapped)) {
+    const scalars: string[] = [];
+    for (const item of unwrapped) {
+      if (typeof item === 'string' && item.trim().length > 0) {
+        scalars.push(item.trim());
+      } else if (typeof item === 'number' && Number.isFinite(item)) {
+        scalars.push(String(item));
+      } else if (isPlainRecord(item)) {
+        // Unwrap single-value option/element objects, reject full multi-column repeater rows
+        const simple = extractHumanReadableOptionOrObject(item);
+        if (simple === null) {
+          return fallback;
         }
-        return scalars.length > 0 ? scalars.join(', ') : fallback;
-      }
-      return fallback;
-    } catch {
-      if (str.startsWith('[{') || str.startsWith('{"')) {
+        if (simple.length > 0) {
+          scalars.push(simple);
+        }
+      } else {
         return fallback;
       }
     }
+    return scalars.length > 0 ? scalars.join(', ') : fallback;
   }
 
+  if (isPlainRecord(unwrapped)) {
+    const simple = extractHumanReadableOptionOrObject(unwrapped);
+    return simple !== null && simple.length > 0 ? simple : fallback;
+  }
+
+  const str = formatDisplayScalar(unwrapped);
+  if (str.length === 0) return fallback;
+  if (str.startsWith('[{') || str.startsWith('{"')) {
+    return fallback;
+  }
   return str;
 }
 

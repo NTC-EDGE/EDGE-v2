@@ -10,7 +10,14 @@ import {
   ActivityIndicator,
 } from "react-native";
 import { useTheme, COLORS, SPACING, RADIUS, TYPOGRAPHY, Icon, toast, DatePickerInput } from "@edge/ui";
-import { applicationService, parseApiError, useGeographicLocations } from "@edge/api";
+import {
+  applicationService,
+  formatDisplayScalar,
+  parseApiError,
+  parseSectionInstancesSafe,
+  unwrapJsonValue,
+  useGeographicLocations,
+} from "@edge/api";
 import { LocationSuggestionInput } from "./LocationSuggestionInput";
 import { EvaluatorRepeaterEditor } from "./EvaluatorRepeaterEditor";
 import {
@@ -98,19 +105,20 @@ function isRepeaterFormField(field: EditFormFieldItem): boolean {
 }
 
 function parseSectionInstancesEnvelope(raw: string): string[] | null {
-  const trimmed = (raw || "").trim();
-  if (!trimmed.startsWith("{") || !trimmed.includes("__sectionInstances")) return null;
-  try {
-    const parsed: unknown = JSON.parse(trimmed);
-    if (isRecord(parsed) && Array.isArray(parsed["__sectionInstances"])) {
-      return parsed["__sectionInstances"].map((item) =>
-        typeof item === "string" ? item : item !== null && item !== undefined ? String(item) : ""
-      );
-    }
-  } catch {
-    return null;
+  return parseSectionInstancesSafe(raw);
+}
+
+function parseMultiChoiceSelection(rawVal: string): string[] {
+  const unwrapped = unwrapJsonValue(rawVal);
+  if (Array.isArray(unwrapped)) {
+    return unwrapped
+      .map((item) => formatDisplayScalar(item).trim())
+      .filter((s) => s.length > 0);
   }
-  return null;
+  return rawVal
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
 }
 
 function extractError(err: unknown): string {
@@ -801,10 +809,7 @@ export function EditFormValuesModal({
                         ) : isMultiCheckbox ? (
                           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
                             {choiceOptions.map((opt) => {
-                              const selectedList = currentVal
-                                .split(",")
-                                .map((s) => s.trim())
-                                .filter(Boolean);
+                              const selectedList = parseMultiChoiceSelection(currentVal);
                               const isChecked = selectedList.some(
                                 (s) => s.toLowerCase() === opt.value.trim().toLowerCase()
                               );

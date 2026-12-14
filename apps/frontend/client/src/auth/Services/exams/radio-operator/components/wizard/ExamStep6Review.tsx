@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { View, Text, TouchableOpacity, Image } from "react-native";
 import { Icon, COLORS, TYPOGRAPHY } from "@edge/ui";
+import { isUuidString } from "@edge/api";
 import { ExamApplicantData } from "../../types/examTypes";
 import { getUploadItemFileName } from "../../helpers/examMapping";
 import { styles } from "../ExamFilingWizard.styles";
@@ -83,9 +84,9 @@ export function ExamStep6Review({
             EXAMINATION PATHWAYS & SCHEDULE
           </Text>
         </View>
-        {renderReviewRow("Region", selectedRegionId)}
+        {renderReviewRow("Region", selectedRegionId && !isUuidString(selectedRegionId) ? selectedRegionId : "NTC Regional Office")}
         {renderReviewRow("Application Mode", appMode)}
-        {renderReviewRow("NTC Office", selectedOfficeId)}
+        {renderReviewRow("NTC Office", selectedOfficeId && !isUuidString(selectedOfficeId) ? selectedOfficeId : "Selected Processing Office")}
         {renderReviewRow("Scheduled Exam Date", examDateDisplay)}
         {renderReviewRow("Exam Time", examTimeDisplay)}
         {renderReviewRow("Examination Venue", venueDisplay)}

@@ -3,6 +3,7 @@ import {
   buildDocumentVerificationUrl,
   buildReportLogoConfig,
   extractOrNumbers,
+  formatDisplayScalar,
   formatOrDisplay,
   ReportLogoConfig,
 } from '@edge/api';
@@ -10,8 +11,8 @@ import { generateScannableQrSvg } from './qrSvgGenerator';
 
 function safeString(val: unknown, fallback = 'N/A'): string {
   if (val === null || val === undefined) return fallback;
-  const str = String(val).trim();
-  return str.length > 0 ? str : fallback;
+  const formatted = formatDisplayScalar(val).trim();
+  return formatted.length > 0 ? formatted : fallback;
 }
 
 export function formatAddress(app: ApplicationData): string {
@@ -1697,7 +1698,10 @@ export function resolveParticularNumber(app: ApplicationData): string {
       );
     });
     if (match && match.value && match.value.trim().length > 0) {
-      return match.value.trim();
+      const cleanVal = formatDisplayScalar(match.value);
+      if (cleanVal.length > 0) {
+        return cleanVal;
+      }
     }
   }
 

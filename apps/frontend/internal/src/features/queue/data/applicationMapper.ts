@@ -1,4 +1,12 @@
-import { ApplicationDto, ApplicationSummaryDto, ApplicationActivityDto, ApplicationRequirementDto, extractOrNumbers, formatOrDisplay } from '@edge/api';
+import {
+  ApplicationDto,
+  ApplicationSummaryDto,
+  ApplicationActivityDto,
+  ApplicationRequirementDto,
+  extractOrNumbers,
+  formatElementsDisplayValue,
+  formatOrDisplay,
+} from '@edge/api';
 import {
   ApplicationData,
   ApplicationCategory,
@@ -592,11 +600,11 @@ export function mapApplicationDtoToUI(
 
     const elementFromFv = findFv((lbl) => lbl.includes('element') || lbl.includes('station class'));
     const resolvedElement =
-      (typeof appItem.element === 'string' && appItem.element.trim().length > 0 ? appItem.element.trim() : undefined) ??
-      (typeof appItem.elements === 'string' && appItem.elements.trim().length > 0 ? appItem.elements.trim() : undefined) ??
-      (typeof dto.element === 'string' && dto.element.trim().length > 0 ? dto.element.trim() : undefined) ??
-      (typeof dto.elements === 'string' && dto.elements.trim().length > 0 ? dto.elements.trim() : undefined) ??
-      elementFromFv ??
+      formatElementsDisplayValue(appItem.element) ??
+      formatElementsDisplayValue(appItem.elements) ??
+      formatElementsDisplayValue(dto.element) ??
+      formatElementsDisplayValue(dto.elements) ??
+      formatElementsDisplayValue(elementFromFv) ??
       undefined;
 
     const appTypeFromFv = findFv((lbl, id) =>
@@ -1100,8 +1108,20 @@ export function mapApplicationDtoToUI(
     includeDuplicate: Boolean(dto.includeDuplicate || dto.services?.[0]?.includeDuplicate || applicantsList[0]?.includeDuplicate),
     combinationLabel: dto.combinationLabel ?? dto.services?.[0]?.combinationLabel ?? applicantsList[0]?.combinationLabel ?? null,
     artaProcessingTier: dto.artaProcessingTier ?? dto.services?.[0]?.artaProcessingTier ?? applicantsList[0]?.artaProcessingTier ?? null,
-    element: dto.element ?? dto.elements ?? applicantsList[0]?.element ?? applicantsList[0]?.elements ?? dto.services?.[0]?.element ?? undefined,
-    elements: dto.elements ?? dto.element ?? applicantsList[0]?.elements ?? applicantsList[0]?.element ?? dto.services?.[0]?.elements ?? undefined,
+    element:
+      formatElementsDisplayValue(dto.element) ??
+      formatElementsDisplayValue(dto.elements) ??
+      formatElementsDisplayValue(applicantsList[0]?.element) ??
+      formatElementsDisplayValue(applicantsList[0]?.elements) ??
+      formatElementsDisplayValue(dto.services?.[0]?.element) ??
+      undefined,
+    elements:
+      formatElementsDisplayValue(dto.elements) ??
+      formatElementsDisplayValue(dto.element) ??
+      formatElementsDisplayValue(applicantsList[0]?.elements) ??
+      formatElementsDisplayValue(applicantsList[0]?.element) ??
+      formatElementsDisplayValue(dto.services?.[0]?.elements) ??
+      undefined,
     office: dto.office ?? '',
     applicantsList,
     formFieldValues: (dto.applicants?.[0]?.formFieldValues ?? applicantsList[0]?.formFieldValues ?? []).map((f) => ({
@@ -1112,7 +1132,14 @@ export function mapApplicationDtoToUI(
     services: dto.services?.length
       ? dto.services.map((s) => {
           const matchedApp = applicantsList.find((a) => a.id === s.applicantId) || applicantsList[0];
-          const svcElement = s.element ?? s.elements ?? matchedApp?.element ?? matchedApp?.elements ?? dto.element ?? dto.elements ?? undefined;
+          const svcElement =
+            formatElementsDisplayValue(s.element) ??
+            formatElementsDisplayValue(s.elements) ??
+            formatElementsDisplayValue(matchedApp?.element) ??
+            formatElementsDisplayValue(matchedApp?.elements) ??
+            formatElementsDisplayValue(dto.element) ??
+            formatElementsDisplayValue(dto.elements) ??
+            undefined;
           const svcAppType = s.applicationType ?? matchedApp?.applicationType ?? dto.serviceVariantType ?? undefined;
           return {
             id: s.id,
@@ -1137,8 +1164,18 @@ export function mapApplicationDtoToUI(
           serviceVariantId: a.serviceVariantId,
           serviceVariantName: a.serviceVariantName ?? dto.serviceVariantName ?? '',
           applicationType: a.applicationType ?? dto.serviceVariantType ?? undefined,
-          element: a.element ?? a.elements ?? dto.element ?? dto.elements ?? undefined,
-          elements: a.elements ?? a.element ?? dto.elements ?? dto.element ?? undefined,
+          element:
+            formatElementsDisplayValue(a.element) ??
+            formatElementsDisplayValue(a.elements) ??
+            formatElementsDisplayValue(dto.element) ??
+            formatElementsDisplayValue(dto.elements) ??
+            undefined,
+          elements:
+            formatElementsDisplayValue(a.elements) ??
+            formatElementsDisplayValue(a.element) ??
+            formatElementsDisplayValue(dto.elements) ??
+            formatElementsDisplayValue(dto.element) ??
+            undefined,
           submissionId: a.submissionId,
         })),
     createdAt: dto.createdAt,

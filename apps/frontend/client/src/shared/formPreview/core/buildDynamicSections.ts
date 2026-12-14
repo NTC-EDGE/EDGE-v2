@@ -11,6 +11,11 @@
  */
 
 import {
+  formatDisplayScalar,
+  parseFormDisplayOptions,
+  parseSectionInstancesSafe,
+} from '@edge/api';
+import {
   DynamicSectionGroup,
   FormFieldValue,
   BuildDynamicSectionsOptions,
@@ -35,6 +40,9 @@ export type PreviewRawField = {
   id?: string;
   fieldId?: string;
   label?: string;
+  type?: string | null;
+  fieldType?: string | null;
+  options?: unknown[];
   validationRules?: string | null;
   visibilityCondition?: string | null;
   repeaterColumns?: unknown[];
@@ -152,11 +160,24 @@ function parseRepeaterColumnsFromArray(rawArr: unknown[]): PreviewRepeaterColumn
   const cols: PreviewRepeaterColumnDef[] = [];
   for (const item of rawArr) {
     if (!isRecord(item)) continue;
-    const key = typeof item['key'] === 'string' ? item['key'].trim() : '';
-    const label = typeof item['label'] === 'string' ? item['label'].trim() : key;
+    const rawLabel = typeof item['label'] === 'string' ? item['label'].trim() : '';
+    const key =
+      (typeof item['key'] === 'string' && item['key'].trim()) ||
+      (typeof item['id'] === 'string' && item['id'].trim()) ||
+      (typeof item['name'] === 'string' && item['name'].trim()) ||
+      (rawLabel.length > 0 ? rawLabel.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') : '');
+    const label = rawLabel || key;
     if (!key) continue;
+    const type = typeof item['type'] === 'string' && item['type'].trim().length > 0 ? item['type'].trim() : undefined;
+    const options = parseFormDisplayOptions(item['options']);
     const condition = parseRepeaterColumnCondition(item['condition']);
-    cols.push({ key, label: label || key, ...(condition ? { condition } : {}) });
+    cols.push({
+      key,
+      label: label || key,
+      ...(type ? { type } : {}),
+      ...(options.length > 0 ? { options } : {}),
+      ...(condition ? { condition } : {}),
+    });
   }
   return cols;
 }
@@ -181,19 +202,7 @@ export function parseRepeaterColumnsFromField(
 }
 
 function parseSectionInstancesEnvelope(rawVal: string): string[] | null {
-  const trimmed = rawVal.trim();
-  if (!trimmed.startsWith('{') || !trimmed.includes('__sectionInstances')) return null;
-  try {
-    const parsed: unknown = JSON.parse(trimmed);
-    if (isRecord(parsed) && Array.isArray(parsed['__sectionInstances'])) {
-      return parsed['__sectionInstances'].map((item) =>
-        typeof item === 'string' ? item.trim() : item !== null && item !== undefined ? String(item).trim() : ''
-      );
-    }
-  } catch {
-    return null;
-  }
-  return null;
+  return parseSectionInstancesSafe(rawVal);
 }
 
 function toStringArray(val: unknown): string[] {
@@ -355,7 +364,7 @@ function extractComparableValues(rawVal: string): string[] {
       const parsed: unknown = JSON.parse(trimmed);
       if (Array.isArray(parsed)) {
         return parsed
-          .map((item) => (typeof item === 'string' ? item.toLowerCase().trim() : String(item).toLowerCase().trim()))
+          .map((item) => formatDisplayScalar(item).toLowerCase().trim())
           .filter(Boolean);
       }
     } catch {
@@ -826,10 +835,16 @@ export function buildDynamicSections(
         const isNtcAssignedField =
           accessMode === 'client_readonly' ||
           (actorRole === 'evaluator' && accessMode === 'evaluator_only');
+        const fieldType =
+          (typeof field.type === 'string' && field.type.trim().length > 0 ? field.type.trim() : undefined) ??
+          (typeof field.fieldType === 'string' && field.fieldType.trim().length > 0 ? field.fieldType.trim() : undefined);
+        const fieldOptions = parseFormDisplayOptions(field.options, field.validationRules);
         return {
           field,
           fieldId,
           fieldLabel,
+          fieldType,
+          fieldOptions,
           idLower,
           labelLower,
           resolvedLabel,
@@ -938,6 +953,8 @@ export function buildDynamicSections(
                 fieldId: `${mf.fieldId}__inst_${instIdx}`,
                 label: mf.resolvedLabel || mf.matchedFv?.fieldLabel || mf.fieldLabel,
                 value: instVal.trim(),
+                ...(mf.fieldType ? { fieldType: mf.fieldType } : {}),
+                ...(mf.fieldOptions.length > 0 ? { options: mf.fieldOptions } : {}),
                 ...(mf.repeaterColumns ? { repeaterColumns: mf.repeaterColumns } : {}),
               });
             } else if (mf.isNtcAssignedField && (mf.resolvedLabel || mf.fieldLabel)) {
@@ -983,6 +1000,8 @@ export function buildDynamicSections(
             fieldId: mf.fieldId,
             label: mf.resolvedLabel || mf.matchedFv.fieldLabel,
             value: mf.matchedFv.value.trim(),
+            ...(mf.fieldType ? { fieldType: mf.fieldType } : {}),
+            ...(mf.fieldOptions.length > 0 ? { options: mf.fieldOptions } : {}),
             ...(mf.repeaterColumns ? { repeaterColumns: mf.repeaterColumns } : {}),
           });
           markFieldRendered(mf);

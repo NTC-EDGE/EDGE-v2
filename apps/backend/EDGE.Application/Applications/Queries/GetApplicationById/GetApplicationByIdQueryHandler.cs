@@ -6,6 +6,7 @@ using MediatR;
 using EDGE.Domain.Constants;
 using EDGE.Domain.Enums;
 using EDGE.Application.Applicants.Dtos;
+using EDGE.Application.Applications.Common;
 using EDGE.Application.Applications.Dtos;
 using EDGE.Application.Applications.Helpers;
 using EDGE.Application.Common.Helpers;
@@ -490,33 +491,21 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
                         }
                     }
 
-                    var applicantElement = applicantDto.FormFieldValues.FirstOrDefault(fv =>
+                    var variantElementsPool = (a?.ServiceVariant?.ServiceVariantElements ?? Enumerable.Empty<Domain.Entities.ServiceVariantElement>())
+                        .Concat(primaryVariant?.ServiceVariantElements ?? Enumerable.Empty<Domain.Entities.ServiceVariantElement>())
+                        .ToList();
+
+                    var rawApplicantElement = applicantDto.FormFieldValues.FirstOrDefault(fv =>
                         fv != null &&
                         (FormFieldConstants.ElementFieldIds.Contains(fv.FieldId) ||
                         fv.FieldLabel.Contains("element", StringComparison.OrdinalIgnoreCase) ||
                         fv.FieldLabel.Contains("station class", StringComparison.OrdinalIgnoreCase)))?.Value;
 
-                    if (!string.IsNullOrWhiteSpace(applicantElement) && Guid.TryParse(applicantElement, out var parsedElemGuid))
-                    {
-                        var matchedElem = a?.ServiceVariant?.ServiceVariantElements?.FirstOrDefault(e => e.Id == parsedElemGuid)
-                            ?? primaryVariant?.ServiceVariantElements?.FirstOrDefault(e => e.Id == parsedElemGuid);
-                        if (matchedElem != null)
-                        {
-                            applicantElement = !string.IsNullOrWhiteSpace(matchedElem.Code) && !string.IsNullOrWhiteSpace(matchedElem.Description)
-                                ? $"{matchedElem.Code} — {matchedElem.Description}"
-                                : (!string.IsNullOrWhiteSpace(matchedElem.Description) ? matchedElem.Description : matchedElem.Code);
-                        }
-                    }
+                    var applicantElement = ElementDisplayResolver.Resolve(rawApplicantElement, variantElementsPool);
 
                     if (string.IsNullOrWhiteSpace(applicantElement) && a?.ServiceVariant?.ServiceVariantElements != null && a.ServiceVariant.ServiceVariantElements.Any())
                     {
-                        var firstElem = a.ServiceVariant.ServiceVariantElements.FirstOrDefault();
-                        if (firstElem != null)
-                        {
-                            applicantElement = !string.IsNullOrWhiteSpace(firstElem.Code) && !string.IsNullOrWhiteSpace(firstElem.Description)
-                                ? $"{firstElem.Code} — {firstElem.Description}"
-                                : (!string.IsNullOrWhiteSpace(firstElem.Description) ? firstElem.Description : firstElem.Code);
-                        }
+                        applicantElement = ElementDisplayResolver.FormatVariantElement(a.ServiceVariant.ServiceVariantElements.FirstOrDefault());
                     }
 
                     applicantDto.Element = applicantElement;
@@ -701,29 +690,12 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
                 (fv.CustomLabel != null && (fv.CustomLabel.Contains("element", StringComparison.OrdinalIgnoreCase) || fv.CustomLabel.Contains("station class", StringComparison.OrdinalIgnoreCase))));
             if (matchFv != null && !string.IsNullOrWhiteSpace(matchFv.Value))
             {
-                var val = matchFv.Value;
-                if (Guid.TryParse(val, out var parsedMatchGuid))
-                {
-                    var matchedElem = primaryVariant?.ServiceVariantElements?.FirstOrDefault(e => e.Id == parsedMatchGuid);
-                    if (matchedElem != null)
-                    {
-                        val = !string.IsNullOrWhiteSpace(matchedElem.Code) && !string.IsNullOrWhiteSpace(matchedElem.Description)
-                            ? $"{matchedElem.Code} — {matchedElem.Description}"
-                            : (!string.IsNullOrWhiteSpace(matchedElem.Description) ? matchedElem.Description : matchedElem.Code);
-                    }
-                }
-                dto.Element = val;
+                dto.Element = ElementDisplayResolver.Resolve(matchFv.Value, primaryVariant?.ServiceVariantElements);
             }
         }
         if (string.IsNullOrWhiteSpace(dto.Element) && primaryVariant?.ServiceVariantElements != null && primaryVariant.ServiceVariantElements.Any())
         {
-            var firstElem = primaryVariant.ServiceVariantElements.FirstOrDefault();
-            if (firstElem != null)
-            {
-                dto.Element = !string.IsNullOrWhiteSpace(firstElem.Code) && !string.IsNullOrWhiteSpace(firstElem.Description)
-                    ? $"{firstElem.Code} — {firstElem.Description}"
-                    : (!string.IsNullOrWhiteSpace(firstElem.Description) ? firstElem.Description : firstElem.Code);
-            }
+            dto.Element = ElementDisplayResolver.FormatVariantElement(primaryVariant.ServiceVariantElements.FirstOrDefault());
         }
 
         foreach (var svc in dto.Services)

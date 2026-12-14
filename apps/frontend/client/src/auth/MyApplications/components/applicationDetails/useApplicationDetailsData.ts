@@ -281,7 +281,21 @@ export function useApplicationDetailsData(initialApp: Application) {
       findField((l) => l.includes('barangay')) ||
       '';
 
+    const detailsCityName =
+      details !== null && typeof details === 'object' && 'cityMunicipalityName' in details && typeof details.cityMunicipalityName === 'string' && details.cityMunicipalityName !== 'N/A'
+        ? details.cityMunicipalityName
+        : null;
+    const detailsProvinceName =
+      details !== null && typeof details === 'object' && 'provinceName' in details && typeof details.provinceName === 'string' && details.provinceName !== 'N/A'
+        ? details.provinceName
+        : null;
+    const detailsRegionName =
+      details !== null && typeof details === 'object' && 'regionName' in details && typeof details.regionName === 'string' && details.regionName !== 'N/A'
+        ? details.regionName
+        : null;
+
     const resolvedCity =
+      detailsCityName ||
       (details?.cityMunicipality && details.cityMunicipality !== 'N/A' ? details.cityMunicipality : null) ||
       (details?.city && details.city !== 'N/A' ? details.city : null) ||
       (app.cityMunicipality && app.cityMunicipality !== 'N/A' ? app.cityMunicipality : null) ||
@@ -289,12 +303,14 @@ export function useApplicationDetailsData(initialApp: Application) {
       '';
 
     const resolvedProvince =
+      detailsProvinceName ||
       (details?.province && details.province !== 'N/A' ? details.province : null) ||
       (app.province && app.province !== 'N/A' ? app.province : null) ||
       findField((l) => l.includes('province')) ||
       '';
 
     const resolvedRegion =
+      detailsRegionName ||
       (details?.region && details.region !== 'N/A' ? details.region : null) ||
       (app.region && app.region !== 'N/A' ? app.region : null) ||
       findField((l) => l.includes('region')) ||

@@ -1,4 +1,5 @@
 import { Icon } from '@edge/ui';
+import { FormDisplayOption } from '@edge/api';
 
 // ─── Field Value ─────────────────────────────────────────────────────────────
 
@@ -19,6 +20,8 @@ export interface PreviewRepeaterColumnCondition {
 export interface PreviewRepeaterColumnDef {
   key: string;
   label: string;
+  type?: string;
+  options?: FormDisplayOption[];
   condition?: PreviewRepeaterColumnCondition;
 }
 
@@ -26,6 +29,8 @@ export interface DynamicSectionField {
   fieldId: string;
   label: string;
   value: string;
+  fieldType?: string;
+  options?: FormDisplayOption[];
   repeaterColumns?: PreviewRepeaterColumnDef[];
 }
 

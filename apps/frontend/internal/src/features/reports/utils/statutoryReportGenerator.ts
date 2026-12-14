@@ -8,6 +8,7 @@ import {
   buildReportLogoConfig,
   Fee,
   FeedbackDto,
+  formatElementsDisplayValue,
   OfficialReceiptDto,
   parseNtcCsmSurveyRatings,
   ReportLogoConfig,
@@ -1273,7 +1274,14 @@ export function filterApplicationsForStatutoryReport(
   if (reportCode === 'NTC-EXAM-MST-01' && options.scheduleFilter && options.scheduleFilter !== 'all') {
     const target = options.scheduleFilter.trim().toLowerCase();
     return applications.filter((app) => {
-      const label = (app.serviceVariantName ?? app.element ?? app.serviceName ?? '').trim().toLowerCase();
+      const label = (
+        app.serviceVariantName ||
+        formatElementsDisplayValue(app.element) ||
+        app.serviceName ||
+        ''
+      )
+        .trim()
+        .toLowerCase();
       return label === target || label.includes(target);
     });
   }
@@ -1799,9 +1807,9 @@ export function generateStatutoryCsv(
         const roomNum = Math.floor(i / 30) + 1;
         const room = `Room ${roomNum}`;
         const examClass =
-          c?.serviceVariantName ??
-          c?.element ??
-          c?.serviceName ??
+          c?.serviceVariantName ||
+          formatElementsDisplayValue(c?.element) ||
+          c?.serviceName ||
           'Radio Operator Examination (Commercial / Amateur)';
         const refNo = c?.applicationNumber ?? c?.referenceNumber ?? `EXM-${i + 1}`;
         const examineeName = (c?.applicants?.[0]?.name ?? c?.filingUser?.name ?? 'Candidate Name').toUpperCase();
@@ -2908,7 +2916,7 @@ function renderExamMasterlistHtml(
   const distinctClasses = Array.from(
     new Set(
       candidates
-        .map((c) => c.serviceVariantName ?? c.element ?? c.serviceName ?? '')
+        .map((c) => c.serviceVariantName || formatElementsDisplayValue(c.element) || c.serviceName || '')
         .filter((s) => s.trim().length > 0)
     )
   );
@@ -2920,7 +2928,11 @@ function renderExamMasterlistHtml(
   const rows = candidates.map((c, i) => {
     const name = (c?.applicants?.[0]?.name ?? c?.filingUser?.name ?? 'Candidate Name').toUpperCase();
     const refNo = c?.applicationNumber ?? c?.referenceNumber ?? `EXM-${i + 1}`;
-    const examClass = c?.serviceVariantName ?? c?.element ?? c?.serviceName ?? 'ROCE';
+    const examClass =
+      c?.serviceVariantName ||
+      formatElementsDisplayValue(c?.element) ||
+      c?.serviceName ||
+      'ROCE';
     return `
       <tr>
         <td style="border: 1px solid #000; padding: 6px; text-align: center; font-weight: bold;">${i + 1}</td>

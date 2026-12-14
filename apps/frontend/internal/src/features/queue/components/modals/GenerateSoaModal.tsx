@@ -28,6 +28,7 @@ import {
   CreateSoaLineItemRequest,
   IssuedToTypeDto,
   FeeCalculationResultDto,
+  formatElementsDisplayValue,
   useSoaNotes,
   useTenantConfig,
   useAdminFees,
@@ -1384,29 +1385,33 @@ export function GenerateSoaModal({
                   </Text>
                 </View>
 
-                {calculatedFees?.element && (
-                  <View
-                    style={[
-                      styles.tagPill,
-                      {
-                        backgroundColor: isDark ? colors.neutral[800] : COLORS.neutral.white,
-                        borderColor: isDark ? colors.neutral[700] : colors.neutral[300],
-                      },
-                    ]}
-                  >
-                    <Text
+                {(() => {
+                  const cleanElement = formatElementsDisplayValue(calculatedFees?.element);
+                  if (!cleanElement) return null;
+                  return (
+                    <View
                       style={[
-                        styles.tagText,
-                        { color: isDark ? colors.neutral[300] : colors.neutral[700] },
+                        styles.tagPill,
+                        {
+                          backgroundColor: isDark ? colors.neutral[800] : COLORS.neutral.white,
+                          borderColor: isDark ? colors.neutral[700] : colors.neutral[300],
+                        },
                       ]}
                     >
-                      Element / Class:{' '}
-                      <Text style={{ fontWeight: TYPOGRAPHY.weights.bold }}>
-                        {calculatedFees.element}
+                      <Text
+                        style={[
+                          styles.tagText,
+                          { color: isDark ? colors.neutral[300] : colors.neutral[700] },
+                        ]}
+                      >
+                        Element / Class:{' '}
+                        <Text style={{ fontWeight: TYPOGRAPHY.weights.bold }}>
+                          {cleanElement}
+                        </Text>
                       </Text>
-                    </Text>
-                  </View>
-                )}
+                    </View>
+                  );
+                })()}
 
                 <View
                   style={[

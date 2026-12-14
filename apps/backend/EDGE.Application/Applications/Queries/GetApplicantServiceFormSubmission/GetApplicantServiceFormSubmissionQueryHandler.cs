@@ -178,6 +178,7 @@ public class GetApplicantServiceFormSubmissionQueryHandler : IRequestHandler<Get
                 Required = requiredSectionKeys.Contains(fs.Key),
                 OrderIndex = projectedSections.Count,
                 VisibilityCondition = isCustomized ? secVis : null,
+                MetadataJson = FormSectionDto.ExtractEffectiveMetadataJson(fs),
                 Fields = uniqueSfs
                     .Select((sf, idx) =>
                     {

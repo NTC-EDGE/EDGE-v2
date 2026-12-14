@@ -37,6 +37,9 @@ export interface BaseApplicationPreviewProps {
         id?: string;
         fieldId?: string;
         label?: string;
+        type?: string | null;
+        fieldType?: string | null;
+        options?: unknown[];
         validationRules?: string | null;
         visibilityCondition?: string | null;
         repeaterColumns?: unknown[];

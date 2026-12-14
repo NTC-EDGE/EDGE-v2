@@ -524,9 +524,23 @@ public class ApplicationFullRepository : IApplicationFullRepository
             })
             .ToListAsync(cancellationToken);
 
+        var referencedElemGuids527 = EDGE.Application.Applications.Common.ElementDisplayResolver.ExtractReferencedGuids(
+            results.Select(r => r.Element).Concat(results.SelectMany(r => r.Applicants.Select(a => a.Element))));
+        var summaryVariantElements = referencedElemGuids527.Count > 0
+            ? await _context.Set<ServiceVariantElement>()
+                .AsNoTracking()
+                .Where(e => referencedElemGuids527.Contains(e.Id))
+                .ToListAsync(cancellationToken)
+            : new List<ServiceVariantElement>();
+
         foreach (var item in results)
         {
-            item.Element ??= item.Applicants.FirstOrDefault(a => !string.IsNullOrWhiteSpace(a.Element))?.Element;
+            foreach (var applicant in item.Applicants)
+            {
+                applicant.Element = EDGE.Application.Applications.Common.ElementDisplayResolver.Resolve(applicant.Element, summaryVariantElements);
+            }
+            item.Element = EDGE.Application.Applications.Common.ElementDisplayResolver.Resolve(item.Element, summaryVariantElements)
+                ?? item.Applicants.FirstOrDefault(a => !string.IsNullOrWhiteSpace(a.Element))?.Element;
             PopulateSummaryOfficers(item);
         }
 
@@ -1235,12 +1249,22 @@ public class ApplicationFullRepository : IApplicationFullRepository
                 ? (decimal?)activeSoas.Sum(s => s.TotalAmount)
                 : appSoas.OrderByDescending(s => s.CreatedAt).Select(s => (decimal?)s.TotalAmount).FirstOrDefault();
 
+            var referencedPagedGuids = EDGE.Application.Applications.Common.ElementDisplayResolver.ExtractReferencedGuids(
+                appApplicants.Select(aa => aa.SubmissionId.HasValue && elementBySubmissionId.TryGetValue(aa.SubmissionId.Value, out var se) ? se : null)
+                    .Append(elementByAppId.TryGetValue(app.Id, out var ae) ? ae : null));
+            var pagedVariantElements = referencedPagedGuids.Count > 0
+                ? await _context.Set<ServiceVariantElement>()
+                    .AsNoTracking()
+                    .Where(e => referencedPagedGuids.Contains(e.Id))
+                    .ToListAsync(cancellationToken)
+                : null;
+
             var mappedApplicants = appApplicants.Select(aa =>
             {
                 string? appElem = null;
                 if (aa.SubmissionId.HasValue && elementBySubmissionId.TryGetValue(aa.SubmissionId.Value, out var subElem))
                 {
-                    appElem = subElem;
+                    appElem = EDGE.Application.Applications.Common.ElementDisplayResolver.Resolve(subElem, pagedVariantElements);
                 }
 
                 string applicantStatus = aa.ApplicantStatus.HasValue
@@ -1272,8 +1296,9 @@ public class ApplicationFullRepository : IApplicationFullRepository
                 };
             }).ToList();
 
-            elementByAppId.TryGetValue(app.Id, out var resolvedAppElement);
-            resolvedAppElement ??= mappedApplicants.FirstOrDefault(a => !string.IsNullOrWhiteSpace(a.Element))?.Element;
+            elementByAppId.TryGetValue(app.Id, out var rawResolvedAppElement);
+            var resolvedAppElement = EDGE.Application.Applications.Common.ElementDisplayResolver.Resolve(rawResolvedAppElement, pagedVariantElements)
+                ?? mappedApplicants.FirstOrDefault(a => !string.IsNullOrWhiteSpace(a.Element))?.Element;
 
             var dto = new EDGE.Application.Applications.Dtos.ApplicationSummaryDto
             {
@@ -1762,7 +1787,8 @@ public class ApplicationFullRepository : IApplicationFullRepository
                 ?? "Individual";
 
             string serviceName = x.PrimaryApplicant?.ServiceName ?? "Application";
-            string? element = x.PrimaryApplicant?.Element ?? x.TopElement;
+            string? element = EDGE.Application.Applications.Common.ElementDisplayResolver.Resolve(x.PrimaryApplicant?.Element)
+                ?? EDGE.Application.Applications.Common.ElementDisplayResolver.Resolve(x.TopElement);
 
             var accountingHistoryEntry = x.RecentHistories
                 .Where(h => !string.IsNullOrWhiteSpace(h.StaffName) &&

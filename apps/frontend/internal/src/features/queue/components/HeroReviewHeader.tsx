@@ -1,6 +1,7 @@
 import React from 'react';
 import { View, Text, StyleSheet, useWindowDimensions } from 'react-native';
 import { Icon, TYPOGRAPHY, RADIUS, SPACING, useTheme } from '@edge/ui';
+import { formatElementsDisplayValue } from '@edge/api';
 
 export interface AppliedServiceDetail {
   id?: string;
@@ -319,27 +320,33 @@ export function HeroReviewHeader({
                   </Text>
                 </View>
               )}
-              {Boolean(activeServices[0]?.element || element) && (
-                <View
-                  style={[
-                    styles.tagBadge,
-                    {
-                      backgroundColor: isDark ? 'rgba(13, 148, 136, 0.15)' : '#F0FDFA',
-                      borderColor: isDark ? '#0D9488' : '#99F6E4',
-                    },
-                  ]}
-                >
-                  <Icon name="cpu" size={10} color={isDark ? '#2DD4BF' : '#0D9488'} />
-                  <Text
+              {(() => {
+                const displayElement =
+                  formatElementsDisplayValue(activeServices[0]?.element) ??
+                  formatElementsDisplayValue(element);
+                if (!displayElement) return null;
+                return (
+                  <View
                     style={[
-                      styles.tagBadgeText,
-                      { color: isDark ? '#2DD4BF' : '#0D9488', fontWeight: '600' },
+                      styles.tagBadge,
+                      {
+                        backgroundColor: isDark ? 'rgba(13, 148, 136, 0.15)' : '#F0FDFA',
+                        borderColor: isDark ? '#0D9488' : '#99F6E4',
+                      },
                     ]}
                   >
-                    Elements: {(activeServices[0]?.element || element || '').replace(/^elements?:\s*/i, '')}
-                  </Text>
-                </View>
-              )}
+                    <Icon name="cpu" size={10} color={isDark ? '#2DD4BF' : '#0D9488'} />
+                    <Text
+                      style={[
+                        styles.tagBadgeText,
+                        { color: isDark ? '#2DD4BF' : '#0D9488', fontWeight: '600' },
+                      ]}
+                    >
+                      Elements: {displayElement.replace(/^elements?:\s*/i, '')}
+                    </Text>
+                  </View>
+                );
+              })()}
             </View>
           </View>
         </View>
@@ -430,27 +437,31 @@ export function HeroReviewHeader({
                       </Text>
                     </View>
                   )}
-                  {Boolean(svc.element) && (
-                    <View
-                      style={[
-                        styles.tagBadge,
-                        {
-                          backgroundColor: isDark ? 'rgba(20, 184, 166, 0.15)' : '#F0FDFA',
-                          borderColor: isDark ? '#0D9488' : '#99F6E4',
-                        },
-                      ]}
-                    >
-                      <Icon name="cpu" size={10} color={isDark ? '#2DD4BF' : '#0D9488'} />
-                      <Text
+                  {(() => {
+                    const svcDisplayElement = formatElementsDisplayValue(svc.element);
+                    if (!svcDisplayElement) return null;
+                    return (
+                      <View
                         style={[
-                          styles.tagBadgeText,
-                          { color: isDark ? '#2DD4BF' : '#0D9488', fontWeight: '600' },
+                          styles.tagBadge,
+                          {
+                            backgroundColor: isDark ? 'rgba(20, 184, 166, 0.15)' : '#F0FDFA',
+                            borderColor: isDark ? '#0D9488' : '#99F6E4',
+                          },
                         ]}
                       >
-                        Elements: {(svc.element || '').replace(/^elements?:\s*/i, '')}
-                      </Text>
-                    </View>
-                  )}
+                        <Icon name="cpu" size={10} color={isDark ? '#2DD4BF' : '#0D9488'} />
+                        <Text
+                          style={[
+                            styles.tagBadgeText,
+                            { color: isDark ? '#2DD4BF' : '#0D9488', fontWeight: '600' },
+                          ]}
+                        >
+                          Elements: {svcDisplayElement.replace(/^elements?:\s*/i, '')}
+                        </Text>
+                      </View>
+                    );
+                  })()}
                 </View>
               </View>
             ))}

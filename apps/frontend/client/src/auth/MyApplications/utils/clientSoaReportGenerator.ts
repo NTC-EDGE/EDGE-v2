@@ -2,14 +2,15 @@ import { Application, SoaLineItem } from '../data/applicationsData';
 import {
   buildReportLogoConfig,
   extractOrNumbers,
+  formatDisplayScalar,
   formatOrDisplay,
+  isPlaceholderDisplayValue,
   ReportLogoConfig,
 } from '@edge/api';
 
 function safeString(val: unknown, fallback = 'N/A'): string {
-  if (val === null || val === undefined) return fallback;
-  const str = String(val).trim();
-  return str.length > 0 ? str : fallback;
+  const formatted = formatDisplayScalar(val);
+  return formatted.length > 0 ? formatted : fallback;
 }
 
 export function formatAddress(app: Application): string {
@@ -20,7 +21,10 @@ export function formatAddress(app: Application): string {
     app.province,
     app.region,
     app.zipCode,
-  ].filter((p): p is string => Boolean(p && typeof p === 'string' && p.trim() !== ''));
+  ].filter(
+    (p): p is string =>
+      Boolean(p && typeof p === 'string' && p.trim() !== '' && !isPlaceholderDisplayValue(p))
+  );
   return parts.length > 0 ? parts.join(', ') : 'N/A';
 }
 

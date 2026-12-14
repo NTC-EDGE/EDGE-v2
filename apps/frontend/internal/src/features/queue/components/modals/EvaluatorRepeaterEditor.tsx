@@ -1,6 +1,7 @@
 import React, { useMemo } from "react";
 import { View, Text, TextInput, TouchableOpacity, StyleSheet } from "react-native";
 import { useTheme, COLORS, RADIUS, TYPOGRAPHY, Icon, DatePickerInput } from "@edge/ui";
+import { formatDisplayScalar, isInternalFormMetadataKey } from "@edge/api";
 import {
   EvaluatorRepeaterColumn,
   EvaluatorRepeaterOption,
@@ -36,13 +37,25 @@ export function EvaluatorRepeaterEditor({
   // Combine schema columns with any keys present in existing rows so no legacy data is hidden
   const effectiveColumns = useMemo<EvaluatorRepeaterColumn[]>(() => {
     const map = new Map<string, EvaluatorRepeaterColumn>();
+    const schemaNormalizedKeys = new Map<string, string>();
     for (const col of schemaColumns) {
       map.set(col.key, col);
+      const normKey = col.key.toLowerCase().replace(/[^a-z0-9]/g, "");
+      if (normKey) schemaNormalizedKeys.set(normKey, col.key);
+      const normLabel = col.label.toLowerCase().replace(/[^a-z0-9]/g, "");
+      if (normLabel && !schemaNormalizedKeys.has(normLabel)) {
+        schemaNormalizedKeys.set(normLabel, col.key);
+      }
     }
     for (const row of parsed.rows) {
       for (const key of Object.keys(row)) {
-        if (key === "_id" || key === "id") continue;
+        if (isInternalFormMetadataKey(key)) continue;
         if (!map.has(key)) {
+          const normKey = key.toLowerCase().replace(/[^a-z0-9]/g, "");
+          const canonicalKey = schemaNormalizedKeys.get(normKey);
+          if (canonicalKey && row[canonicalKey] !== undefined && row[canonicalKey] !== null && String(row[canonicalKey]).trim().length > 0) {
+            continue;
+          }
           map.set(key, {
             key,
             label: humanizeColumnKey(key),
@@ -159,12 +172,20 @@ export function EvaluatorRepeaterEditor({
                   .filter((col) => isEvaluatorRepeaterColumnVisible(col, effectiveColumns, row))
                   .map((col) => {
                   const rawCellVal = row[col.key];
+                  const trimmedRaw = typeof rawCellVal === "string" ? rawCellVal.trim() : "";
+                  const looksLikeStructuredJson =
+                    (trimmedRaw.startsWith("{") && trimmedRaw.endsWith("}")) ||
+                    (trimmedRaw.startsWith("[") && trimmedRaw.endsWith("]"));
                   const cellStr =
                     rawCellVal === undefined || rawCellVal === null
                       ? ""
                       : typeof rawCellVal === "string"
-                      ? rawCellVal
-                      : JSON.stringify(rawCellVal);
+                      ? looksLikeStructuredJson
+                        ? formatDisplayScalar(rawCellVal) || rawCellVal
+                        : rawCellVal
+                      : typeof rawCellVal === "number" || typeof rawCellVal === "boolean"
+                      ? String(rawCellVal)
+                      : formatDisplayScalar(rawCellVal) || JSON.stringify(rawCellVal);
                   const isEvalCol =
                     col.accessMode === "client_readonly" || col.accessMode === "evaluator_only";
                   const colReadOnly = disabled || col.accessMode === "readonly_all";
