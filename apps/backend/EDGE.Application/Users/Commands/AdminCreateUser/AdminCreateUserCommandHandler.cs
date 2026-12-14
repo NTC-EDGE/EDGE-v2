@@ -157,12 +157,19 @@ public class AdminCreateUserCommandHandler : IRequestHandler<AdminCreateUserComm
             throw new UnauthorizedAccessException("Only Super Administrators can assign system roles.");
         }
 
-        // 4. Verify One Email Per Account Rule (No duplicate email allowed across any region)
+        // 4. Verify One Email Per Account Rule (No duplicate active email allowed across any region)
         var existingUser = await _userRepository.GetByEmailAsync(normalizedEmail, cancellationToken);
+        User? softDeletedUserToReactivate = null;
         if (existingUser != null)
         {
-            _logger.LogWarning("Admin user creation rejected: Email '{Email}' is already registered in the system (UserId: {UserId}).", normalizedEmail, existingUser.Id);
-            throw new InvalidOperationException($"An account with the email address '{normalizedEmail}' already exists. One email address must be associated with only one account across all regions.");
+            if (!existingUser.IsDeleted)
+            {
+                _logger.LogWarning("Admin user creation rejected: Email '{Email}' is already registered in the system (UserId: {UserId}).", normalizedEmail, existingUser.Id);
+                throw new InvalidOperationException($"An account with the email address '{normalizedEmail}' already exists. One email address must be associated with only one account across all regions.");
+            }
+
+            softDeletedUserToReactivate = existingUser;
+            _logger.LogInformation("Re-provisioning previously soft-deleted user record {UserId} for email '{Email}'.", existingUser.Id, normalizedEmail);
         }
 
         var existingClerkUsers = await _clerkUserService.GetUsersByEmailAsync(normalizedEmail);
@@ -170,6 +177,32 @@ public class AdminCreateUserCommandHandler : IRequestHandler<AdminCreateUserComm
         {
             _logger.LogWarning("Admin user creation rejected: Email '{Email}' is already registered in Clerk.", normalizedEmail);
             throw new InvalidOperationException($"An account with the email address '{normalizedEmail}' already exists. One email address must be associated with only one account across all regions.");
+        }
+
+        // 4b. Pre-validate FieldOffice BEFORE creating the user in Clerk to prevent orphaned Clerk accounts
+        Guid? resolvedFieldOfficeId = request.FieldOfficeId;
+        FieldOffice? mainFieldOffice = null;
+
+        if (_fieldOfficeRepository != null)
+        {
+            var tenantOffices = await _fieldOfficeRepository.GetByTenantIdAsync(targetTenantId, cancellationToken);
+            mainFieldOffice = tenantOffices.FirstOrDefault(f => f.Category == FieldOfficeCategory.Main)
+                              ?? tenantOffices.FirstOrDefault();
+
+            if (resolvedFieldOfficeId.HasValue && resolvedFieldOfficeId.Value != Guid.Empty)
+            {
+                var selectedOffice = tenantOffices.FirstOrDefault(f => f.Id == resolvedFieldOfficeId.Value)
+                                     ?? await _fieldOfficeRepository.GetByIdAsync(resolvedFieldOfficeId.Value, cancellationToken);
+                if (selectedOffice == null || selectedOffice.TenantId != targetTenantId)
+                {
+                    throw new InvalidOperationException("The selected field office does not belong to the specified regional tenant.");
+                }
+                resolvedFieldOfficeId = selectedOffice.Id;
+            }
+            else if (mainFieldOffice != null)
+            {
+                resolvedFieldOfficeId = mainFieldOffice.Id;
+            }
         }
 
         // 5. Resolve Portal Sign-In URL for Welcome / Onboarding Email
@@ -228,143 +261,152 @@ public class AdminCreateUserCommandHandler : IRequestHandler<AdminCreateUserComm
             throw new InvalidOperationException($"An account with the email address '{normalizedEmail}' already exists. One email address must be associated with only one account across all regions.");
         }
 
-        // 7. Create or Reconcile Local Database User (handles fast Clerk user.created webhook race safely)
-        var existingByAuthId = await _userRepository.GetByAuthUserIdAsync(clerkUser.Id, cancellationToken);
+        // 7. Create or Reconcile Local Database User & Membership atomically (rollback Clerk user on DB failure)
         User user;
-        if (existingByAuthId != null)
+        try
         {
-            user = existingByAuthId;
-            user.Email = normalizedEmail;
-            user.FirstName = request.FirstName.Trim();
-            user.LastName = request.LastName.Trim();
-            user.MiddleName = request.MiddleName?.Trim();
-            user.Suffix = request.Suffix?.Trim();
-            user.ContactNumber = request.ContactNumber?.Trim();
-            if (!string.IsNullOrWhiteSpace(request.ESignature))
+            var existingByAuthId = await _userRepository.GetByAuthUserIdAsync(clerkUser.Id, cancellationToken);
+            if (existingByAuthId != null)
             {
-                user.ESignature = request.ESignature;
-            }
-            user.IsSuperAdmin = request.IsSuperAdmin;
-        }
-        else
-        {
-            user = new User
-            {
-                Id = Guid.NewGuid(),
-                AuthUserId = clerkUser.Id,
-                Email = normalizedEmail,
-                FirstName = request.FirstName.Trim(),
-                LastName = request.LastName.Trim(),
-                MiddleName = request.MiddleName?.Trim(),
-                Suffix = request.Suffix?.Trim(),
-                ContactNumber = request.ContactNumber?.Trim(),
-                ESignature = request.ESignature,
-                IsSuperAdmin = request.IsSuperAdmin
-            };
-            await _userRepository.AddAsync(user, cancellationToken);
-        }
-
-        // 7. Create or Update Tenant Membership (Ensuring TenantId and FieldOfficeId are always assigned)
-        Guid? resolvedFieldOfficeId = request.FieldOfficeId;
-        FieldOffice? mainFieldOffice = null;
-
-        if (_fieldOfficeRepository != null)
-        {
-            var tenantOffices = await _fieldOfficeRepository.GetByTenantIdAsync(targetTenantId, cancellationToken);
-            mainFieldOffice = tenantOffices.FirstOrDefault(f => f.Category == FieldOfficeCategory.Main)
-                              ?? tenantOffices.FirstOrDefault();
-
-            if (resolvedFieldOfficeId.HasValue && resolvedFieldOfficeId.Value != Guid.Empty)
-            {
-                var selectedOffice = tenantOffices.FirstOrDefault(f => f.Id == resolvedFieldOfficeId.Value)
-                                     ?? await _fieldOfficeRepository.GetByIdAsync(resolvedFieldOfficeId.Value, cancellationToken);
-                if (selectedOffice == null || selectedOffice.TenantId != targetTenantId)
+                user = existingByAuthId;
+                user.IsDeleted = false;
+                user.IsDeletedBy = string.Empty;
+                user.Email = normalizedEmail;
+                user.FirstName = request.FirstName.Trim();
+                user.LastName = request.LastName.Trim();
+                user.MiddleName = request.MiddleName?.Trim();
+                user.Suffix = request.Suffix?.Trim();
+                user.ContactNumber = request.ContactNumber?.Trim();
+                if (!string.IsNullOrWhiteSpace(request.ESignature))
                 {
-                    throw new InvalidOperationException("The selected field office does not belong to the specified regional tenant.");
+                    user.ESignature = request.ESignature;
                 }
-                resolvedFieldOfficeId = selectedOffice.Id;
+                user.IsSuperAdmin = request.IsSuperAdmin;
             }
-            else if (mainFieldOffice != null)
+            else if (softDeletedUserToReactivate != null)
             {
-                resolvedFieldOfficeId = mainFieldOffice.Id;
+                user = softDeletedUserToReactivate;
+                user.AuthUserId = clerkUser.Id;
+                user.IsDeleted = false;
+                user.IsDeletedBy = string.Empty;
+                user.Email = normalizedEmail;
+                user.FirstName = request.FirstName.Trim();
+                user.LastName = request.LastName.Trim();
+                user.MiddleName = request.MiddleName?.Trim();
+                user.Suffix = request.Suffix?.Trim();
+                user.ContactNumber = request.ContactNumber?.Trim();
+                if (!string.IsNullOrWhiteSpace(request.ESignature))
+                {
+                    user.ESignature = request.ESignature;
+                }
+                user.IsSuperAdmin = request.IsSuperAdmin;
             }
-        }
-
-        TenantMember targetMember;
-        var existingMembership = await _tenantMemberRepository.GetByTenantAndUserAsync(targetTenantId, user.Id, cancellationToken);
-        if (existingMembership == null)
-        {
-            targetMember = new TenantMember
+            else
             {
-                Id = Guid.NewGuid(),
-                TenantId = targetTenantId,
-                UserId = user.Id,
-                RoleId = role.Id,
-                FieldOfficeId = resolvedFieldOfficeId,
-                JobTitle = request.JobTitle?.Trim(),
-                Level = request.Level?.Trim(),
-                Division = request.Division?.Trim() ?? string.Empty,
-                Position = request.Position?.Trim() ?? string.Empty,
-                Designation = request.Designation?.Trim()
-            };
-            await _tenantMemberRepository.AddAsync(targetMember, cancellationToken);
-        }
-        else
-        {
-            targetMember = existingMembership;
-            existingMembership.RoleId = role.Id;
-            if (resolvedFieldOfficeId.HasValue) existingMembership.FieldOfficeId = resolvedFieldOfficeId.Value;
-            if (!string.IsNullOrWhiteSpace(request.JobTitle)) existingMembership.JobTitle = request.JobTitle.Trim();
-            if (!string.IsNullOrWhiteSpace(request.Level)) existingMembership.Level = request.Level.Trim();
-            if (!string.IsNullOrWhiteSpace(request.Division)) existingMembership.Division = request.Division.Trim();
-            if (!string.IsNullOrWhiteSpace(request.Position)) existingMembership.Position = request.Position.Trim();
-            if (!string.IsNullOrWhiteSpace(request.Designation)) existingMembership.Designation = request.Designation.Trim();
-        }
-
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
-
-        // If the tenant had no Main Office yet, auto-create it now using the newly created member as OIC
-        if (_fieldOfficeRepository != null && mainFieldOffice == null)
-        {
-            var cleanTenantName = targetTenant.Name.Trim();
-            var mainOfficeName = cleanTenantName.EndsWith("Main Office", StringComparison.OrdinalIgnoreCase)
-                ? cleanTenantName
-                : $"{cleanTenantName} - Main Office";
-            var mainOfficeCode = $"{(string.IsNullOrWhiteSpace(targetTenant.Code) ? "NTC" : targetTenant.Code.Trim().ToUpperInvariant())}-MAIN";
-
-            mainFieldOffice = new FieldOffice
-            {
-                Id = Guid.NewGuid(),
-                TenantId = targetTenantId,
-                Name = mainOfficeName,
-                Code = mainOfficeCode,
-                Category = FieldOfficeCategory.Main,
-                Description = !string.IsNullOrWhiteSpace(targetTenant.Description)
-                    ? targetTenant.Description
-                    : $"Regional Main Office for {cleanTenantName}",
-                RegionId = targetTenant.RegionId,
-                Address = cleanTenantName,
-                ContactPhone = string.Empty,
-                ContactEmail = string.Empty,
-                OfficerInChargeId = targetMember.Id,
-                IsActive = true,
-                AllowSpectrumInspection = true,
-                AllowPermitIssuance = true,
-                AllowComplaintReception = true
-            };
-
-            await _fieldOfficeRepository.AddAsync(mainFieldOffice, cancellationToken);
-            if (!targetMember.FieldOfficeId.HasValue || targetMember.FieldOfficeId.Value == Guid.Empty)
-            {
-                targetMember.FieldOfficeId = mainFieldOffice.Id;
-                resolvedFieldOfficeId = mainFieldOffice.Id;
+                user = new User
+                {
+                    Id = Guid.NewGuid(),
+                    AuthUserId = clerkUser.Id,
+                    Email = normalizedEmail,
+                    FirstName = request.FirstName.Trim(),
+                    LastName = request.LastName.Trim(),
+                    MiddleName = request.MiddleName?.Trim(),
+                    Suffix = request.Suffix?.Trim(),
+                    ContactNumber = request.ContactNumber?.Trim(),
+                    ESignature = request.ESignature,
+                    IsSuperAdmin = request.IsSuperAdmin
+                };
+                await _userRepository.AddAsync(user, cancellationToken);
             }
+
+            TenantMember targetMember;
+            var existingMembership = await _tenantMemberRepository.GetByTenantAndUserAsync(targetTenantId, user.Id, cancellationToken);
+            if (existingMembership == null)
+            {
+                targetMember = new TenantMember
+                {
+                    Id = Guid.NewGuid(),
+                    TenantId = targetTenantId,
+                    UserId = user.Id,
+                    RoleId = role.Id,
+                    FieldOfficeId = resolvedFieldOfficeId,
+                    JobTitle = request.JobTitle?.Trim(),
+                    Level = request.Level?.Trim(),
+                    Division = request.Division?.Trim() ?? string.Empty,
+                    Position = request.Position?.Trim() ?? string.Empty,
+                    Designation = request.Designation?.Trim()
+                };
+                await _tenantMemberRepository.AddAsync(targetMember, cancellationToken);
+            }
+            else
+            {
+                targetMember = existingMembership;
+                existingMembership.IsDeleted = false;
+                existingMembership.IsDeletedBy = string.Empty;
+                existingMembership.IsVacant = false;
+                existingMembership.RoleId = role.Id;
+                if (resolvedFieldOfficeId.HasValue) existingMembership.FieldOfficeId = resolvedFieldOfficeId.Value;
+                if (!string.IsNullOrWhiteSpace(request.JobTitle)) existingMembership.JobTitle = request.JobTitle.Trim();
+                if (!string.IsNullOrWhiteSpace(request.Level)) existingMembership.Level = request.Level.Trim();
+                if (!string.IsNullOrWhiteSpace(request.Division)) existingMembership.Division = request.Division.Trim();
+                if (!string.IsNullOrWhiteSpace(request.Position)) existingMembership.Position = request.Position.Trim();
+                if (!string.IsNullOrWhiteSpace(request.Designation)) existingMembership.Designation = request.Designation.Trim();
+            }
+
             await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+            // If the tenant had no Main Office yet, auto-create it now using the newly created member as OIC
+            if (_fieldOfficeRepository != null && mainFieldOffice == null)
+            {
+                var cleanTenantName = targetTenant.Name.Trim();
+                var mainOfficeName = cleanTenantName.EndsWith("Main Office", StringComparison.OrdinalIgnoreCase)
+                    ? cleanTenantName
+                    : $"{cleanTenantName} - Main Office";
+                var mainOfficeCode = $"{(string.IsNullOrWhiteSpace(targetTenant.Code) ? "NTC" : targetTenant.Code.Trim().ToUpperInvariant())}-MAIN";
+
+                mainFieldOffice = new FieldOffice
+                {
+                    Id = Guid.NewGuid(),
+                    TenantId = targetTenantId,
+                    Name = mainOfficeName,
+                    Code = mainOfficeCode,
+                    Category = FieldOfficeCategory.Main,
+                    Description = !string.IsNullOrWhiteSpace(targetTenant.Description)
+                        ? targetTenant.Description
+                        : $"Regional Main Office for {cleanTenantName}",
+                    RegionId = targetTenant.RegionId,
+                    Address = cleanTenantName,
+                    ContactPhone = string.Empty,
+                    ContactEmail = string.Empty,
+                    OfficerInChargeId = targetMember.Id,
+                    IsActive = true,
+                    AllowSpectrumInspection = true,
+                    AllowPermitIssuance = true,
+                    AllowComplaintReception = true
+                };
+
+                await _fieldOfficeRepository.AddAsync(mainFieldOffice, cancellationToken);
+                if (!targetMember.FieldOfficeId.HasValue || targetMember.FieldOfficeId.Value == Guid.Empty)
+                {
+                    targetMember.FieldOfficeId = mainFieldOffice.Id;
+                    resolvedFieldOfficeId = mainFieldOffice.Id;
+                }
+                await _unitOfWork.SaveChangesAsync(cancellationToken);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Database persistence failed after creating Clerk user {ClerkId} for {Email}. Rolling back Clerk user.", clerkUser.Id, normalizedEmail);
+            await _clerkUserService.DeleteUserAsync(clerkUser.Id);
+            throw;
         }
 
         // 8. Dispatch Branded Account Onboarding / Welcome Email via IEmailService (never blocks provisioning)
         var welcomeEmailSent = false;
-        if (_emailService != null && (request.SendInvitation || isAutoGeneratedPassword))
+        string? emailDeliveryMessage = null;
+        var shouldSendEmail = request.SendWelcomeEmail ?? (request.SendInvitation || isAutoGeneratedPassword);
+
+        if (_emailService != null && shouldSendEmail)
         {
             try
             {
@@ -381,18 +423,56 @@ public class AdminCreateUserCommandHandler : IRequestHandler<AdminCreateUserComm
                     temporaryPassword: isAutoGeneratedPassword ? rawPassword : null,
                     isInvitationMode: request.SendInvitation);
 
-                welcomeEmailSent = await _emailService.SendEmailAsync(
+                var dispatchResult = await _emailService.SendEmailWithDiagnosticsAsync(
                     normalizedEmail,
                     fullName,
                     subject,
                     htmlBody,
-                    cancellationToken);
+                    overrides: null,
+                    cancellationToken: cancellationToken);
+
+                if (dispatchResult != null)
+                {
+                    welcomeEmailSent = dispatchResult.Succeeded && !dispatchResult.Simulated;
+                    emailDeliveryMessage = welcomeEmailSent
+                        ? dispatchResult.Message
+                        : (string.IsNullOrWhiteSpace(dispatchResult.ErrorDetail)
+                            ? dispatchResult.Message
+                            : $"{dispatchResult.Message} {dispatchResult.ErrorDetail}");
+                }
+                else
+                {
+                    welcomeEmailSent = await _emailService.SendEmailAsync(
+                        normalizedEmail,
+                        fullName,
+                        subject,
+                        htmlBody,
+                        cancellationToken);
+                    emailDeliveryMessage = welcomeEmailSent
+                        ? "Onboarding email sent."
+                        : "Onboarding email could not be delivered. Check System Configuration > Email settings.";
+                }
             }
             catch (Exception ex)
             {
                 _logger.LogWarning(ex, "Failed to send onboarding welcome email to {Email}. User account was still provisioned cleanly.", normalizedEmail);
+                emailDeliveryMessage = "Onboarding email could not be delivered. Check System Configuration > Email settings.";
             }
         }
+        else if (!shouldSendEmail)
+        {
+            emailDeliveryMessage = "Welcome email was not requested for this account.";
+        }
+        else
+        {
+            emailDeliveryMessage = "Email service is unavailable on this server.";
+        }
+
+        // Always return the generated temporary password if manual mode OR if invitation email failed,
+        // so the admin can securely share credentials instead of locking the new user out.
+        var exposedTemporaryPassword = isAutoGeneratedPassword && (!request.SendInvitation || !welcomeEmailSent)
+            ? rawPassword
+            : null;
 
         return new AdminCreateUserResultDto
         {
@@ -415,13 +495,14 @@ public class AdminCreateUserCommandHandler : IRequestHandler<AdminCreateUserComm
             IsSuperAdmin = user.IsSuperAdmin,
             InvitationSent = welcomeEmailSent,
             WelcomeEmailSent = welcomeEmailSent,
-            TemporaryPassword = !request.SendInvitation && isAutoGeneratedPassword ? rawPassword : null,
+            EmailDeliveryMessage = emailDeliveryMessage,
+            TemporaryPassword = exposedTemporaryPassword,
             ResolvedRedirectUrl = redirectUrl,
             CreatedAt = user.CreatedAt
         };
     }
 
-    private static string BuildWelcomeEmailHtml(
+    internal static string BuildWelcomeEmailHtml(
         string fullName,
         string email,
         string roleName,
@@ -438,8 +519,8 @@ public class AdminCreateUserCommandHandler : IRequestHandler<AdminCreateUserComm
         var safeTempPwd = !string.IsNullOrWhiteSpace(temporaryPassword) ? WebUtility.HtmlEncode(temporaryPassword) : null;
 
         var credentialsBlock = safeTempPwd != null
-            ? $"<p style=\"margin:12px 0;padding:12px 14px;background:#F8FAFC;border:1px solid #CBD5E1;border-radius:8px;font-family:monospace;font-size:14px;\"><strong>Email:</strong> {safeEmail}<br/><strong>Temporary Password:</strong> {safeTempPwd}</p><p style=\"color:#475569;font-size:13px;\">Sign in with these credentials or use <strong>Forgot Password</strong> to set a personal password. On a new device, a 6-digit verification OTP will be sent to this email.</p>"
-            : $"<p style=\"margin:12px 0;padding:12px 14px;background:#F8FAFC;border:1px solid #CBD5E1;border-radius:8px;font-size:14px;\"><strong>Email:</strong> {safeEmail}</p><p style=\"color:#475569;font-size:13px;\">{(isInvitationMode ? "Use <strong>Forgot Password</strong> on the sign-in screen to set your password and receive a 6-digit OTP code at this email address." : "Sign in using the credentials provided by your administrator. On a new device, a 6-digit verification OTP will be sent to this email.")}</p>";
+            ? $"<p style=\"margin:12px 0;padding:12px 14px;background:#F8FAFC;border:1px solid #CBD5E1;border-radius:8px;font-family:monospace;font-size:14px;\"><strong>Email:</strong> {safeEmail}<br/><strong>Temporary Password:</strong> {safeTempPwd}</p><p style=\"color:#475569;font-size:13px;\">Sign in with these credentials or use <strong>Forgot Password</strong> to set a personal password. If email verification is enabled, a 6-digit verification code will be sent to this email.</p>"
+            : $"<p style=\"margin:12px 0;padding:12px 14px;background:#F8FAFC;border:1px solid #CBD5E1;border-radius:8px;font-size:14px;\"><strong>Email:</strong> {safeEmail}</p><p style=\"color:#475569;font-size:13px;\">{(isInvitationMode ? "Sign in using the password provided by your administrator, or use <strong>Forgot Password</strong> on the sign-in screen to set a personal password." : "Sign in using the credentials provided by your administrator.")}</p>";
 
         var actionButton = safeUrl != null
             ? $"<p style=\"margin:20px 0;\"><a href=\"{safeUrl}\" style=\"display:inline-block;padding:11px 20px;background:#1E3A8A;color:#FFFFFF;text-decoration:none;border-radius:8px;font-weight:600;\">Open NTC EDGE Portal</a></p>"
@@ -454,7 +535,7 @@ public class AdminCreateUserCommandHandler : IRequestHandler<AdminCreateUserComm
 </div>";
     }
 
-    private static string GenerateSecureTemporaryPassword()
+    internal static string GenerateSecureTemporaryPassword()
     {
         var randomBytes = new byte[8];
         RandomNumberGenerator.Fill(randomBytes);

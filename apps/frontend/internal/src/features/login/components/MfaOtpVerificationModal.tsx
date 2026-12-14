@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   StyleSheet,
   Text,
@@ -48,15 +48,47 @@ export function MfaOtpVerificationModal({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [resendSuccess, setResendSuccess] = useState<string | null>(null);
   const [isFocused, setIsFocused] = useState(false);
+  const dispatchedStrategiesRef = useRef<Set<MfaStrategy>>(new Set());
 
   useEffect(() => {
-    if (!visible) return;
+    if (!visible) {
+      dispatchedStrategiesRef.current = new Set();
+      return;
+    }
     const primaryStrategy = supportedFactors[0]?.strategy ?? "email_code";
     setSelectedStrategy(primaryStrategy);
+    dispatchedStrategiesRef.current = new Set([primaryStrategy]);
     setOtpCode("");
     setErrorMessage(null);
     setResendSuccess(null);
   }, [visible, supportedFactors]);
+
+  const handleSelectStrategy = async (nextStrategy: MfaStrategy) => {
+    if (nextStrategy === selectedStrategy) {
+      return;
+    }
+    setSelectedStrategy(nextStrategy);
+    setOtpCode("");
+    setErrorMessage(null);
+    setResendSuccess(null);
+
+    if (
+      nextStrategy !== "totp" &&
+      onResendOtp !== undefined &&
+      !dispatchedStrategiesRef.current.has(nextStrategy)
+    ) {
+      setIsResending(true);
+      try {
+        await onResendOtp(nextStrategy);
+        dispatchedStrategiesRef.current.add(nextStrategy);
+        setResendSuccess("A verification code has been sent.");
+      } catch (err: unknown) {
+        setErrorMessage(parseApiError(err));
+      } finally {
+        setIsResending(false);
+      }
+    }
+  };
 
   const currentFactorInfo = supportedFactors.find((f) => f.strategy === selectedStrategy) ?? activeFactor;
 
@@ -177,13 +209,8 @@ export function MfaOtpVerificationModal({
                         { backgroundColor: isDark ? colors.neutral[700] : colors.cardBg },
                       ],
                     ]}
-                    onPress={() => {
-                      setSelectedStrategy(factor.strategy);
-                      setOtpCode("");
-                      setErrorMessage(null);
-                      setResendSuccess(null);
-                    }}
-                    disabled={isSubmitting}
+                    onPress={() => void handleSelectStrategy(factor.strategy)}
+                    disabled={isSubmitting || isResending}
                   >
                     <Text
                       style={[

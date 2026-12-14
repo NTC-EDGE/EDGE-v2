@@ -30,6 +30,7 @@ export function useEmployeeForm({
   const [isFieldOfficeDropdownOpen, setIsFieldOfficeDropdownOpen] = useState(false);
   const [isCameraActive, setIsCameraActive] = useState(false);
   const [isUploadDialogOpen, setIsUploadDialogOpen] = useState(false);
+  const [uploadedSignatureDataUri, setUploadedSignatureDataUri] = useState<string | undefined>(undefined);
   const [pendingSubmitData, setPendingSubmitData] = useState<EmployeeFormData | null>(null);
   const [isConfirmingSave, setIsConfirmingSave] = useState(false);
 
@@ -90,6 +91,7 @@ export function useEmployeeForm({
     }
     setIsRoleDropdownOpen(false);
     setIsFieldOfficeDropdownOpen(false);
+    setUploadedSignatureDataUri(initialEmployee?.signatureUri);
     setPendingSubmitData(null);
     setIsConfirmingSave(false);
   }, [initialEmployee, visible]);
@@ -103,6 +105,13 @@ export function useEmployeeForm({
         const file = input.files?.[0];
         if (file) {
           form.setValue('signatureFileName', file.name, { shouldValidate: true });
+          const reader = new FileReader();
+          reader.onload = () => {
+            if (typeof reader.result === 'string') {
+              setUploadedSignatureDataUri(reader.result);
+            }
+          };
+          reader.readAsDataURL(file);
           setIsUploadDialogOpen(false);
         }
       };
@@ -158,7 +167,7 @@ export function useEmployeeForm({
         signatureDisplay: data.signatureDisplay,
         signatureUri:
           data.signatureFileName !== null && data.signatureFileName !== undefined
-            ? 'mock_signature.png'
+            ? uploadedSignatureDataUri
             : undefined,
         provisioningMethod: data.provisioningMethod,
         password: data.password ? data.password.trim() : undefined,

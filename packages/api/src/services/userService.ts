@@ -22,6 +22,7 @@ export interface CreateUserApiRequest {
   eSignature?: string;
   isSuperAdmin?: boolean;
   sendInvitation?: boolean;
+  sendWelcomeEmail?: boolean;
   redirectUrl?: string;
 }
 
@@ -44,8 +45,27 @@ export interface CreateUserApiResponse {
   isSuperAdmin: boolean;
   invitationSent?: boolean;
   welcomeEmailSent?: boolean;
+  emailDeliveryMessage?: string | null;
   temporaryPassword?: string | null;
+  resolvedRedirectUrl?: string | null;
   createdAt: string;
+}
+
+export interface ResendOnboardingEmailRequest {
+  tenantId?: string;
+  resetTemporaryPassword?: boolean;
+  redirectUrl?: string;
+}
+
+export interface ResendOnboardingEmailResponse {
+  userId: string;
+  email: string;
+  succeeded: boolean;
+  simulated: boolean;
+  message: string;
+  errorDetail?: string | null;
+  temporaryPassword?: string | null;
+  resolvedRedirectUrl?: string | null;
 }
 
 export interface UpdateUserApiRequest {
@@ -183,6 +203,19 @@ export const userService = {
       const response = await apiClient.put<CreateUserApiResponse>(`/api/v2/users/${id}`, data);
       return response.data;
     }, 'Failed to update user account');
+  },
+
+  /**
+   * Resend staff onboarding email (optionally issuing a fresh temporary password)
+   */
+  async resendOnboardingEmail(id: string, data?: ResendOnboardingEmailRequest) {
+    return safeAsync(async () => {
+      const response = await apiClient.post<ResendOnboardingEmailResponse>(
+        `/api/v2/users/${id}/resend-onboarding`,
+        data ?? { resetTemporaryPassword: true }
+      );
+      return response.data;
+    }, 'Failed to resend onboarding email');
   },
 
   /**

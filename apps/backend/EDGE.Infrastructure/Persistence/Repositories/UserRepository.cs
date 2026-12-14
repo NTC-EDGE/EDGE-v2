@@ -11,11 +11,16 @@ public class UserRepository : IUserRepository
 {
     private readonly ApplicationDbContext _context;
     private readonly ILogger<UserRepository>? _logger;
+    private readonly IClerkUserService? _clerkUserService;
 
-    public UserRepository(ApplicationDbContext context, ILogger<UserRepository>? logger = null)
+    public UserRepository(
+        ApplicationDbContext context,
+        ILogger<UserRepository>? logger = null,
+        IClerkUserService? clerkUserService = null)
     {
         _context = context;
         _logger = logger;
+        _clerkUserService = clerkUserService;
     }
 
     public async Task<User?> GetByEmailAsync(string email, CancellationToken cancellationToken = default)
@@ -203,6 +208,11 @@ public class UserRepository : IUserRepository
         var user = await GetByAuthUserIdAsync(authUserId, cancellationToken);
         if (user != null)
         {
+            if (user.IsDeleted)
+            {
+                _logger?.LogWarning("Blocked login resolution for soft-deleted user {UserId} (AuthUserId: {AuthUserId}).", user.Id, authUserId);
+                return null;
+            }
             return user;
         }
 
@@ -212,6 +222,11 @@ public class UserRepository : IUserRepository
             user = await GetByIdAsync(parsedUserId, cancellationToken);
             if (user != null)
             {
+                if (user.IsDeleted)
+                {
+                    _logger?.LogWarning("Blocked login resolution for soft-deleted user {UserId}.", user.Id);
+                    return null;
+                }
                 return user;
             }
         }
@@ -219,16 +234,86 @@ public class UserRepository : IUserRepository
         var ipAddress = currentUserService.IpAddress ?? "Unknown IP";
         var tenantScope = currentUserService.TenantId?.ToString() ?? "Global";
 
-        // 3. Fallback auto-linking via verified email
-        if (!string.IsNullOrWhiteSpace(currentUserService.Email) && currentUserService.IsEmailVerified)
+        // 2b. If JWT lacks email (default Clerk session token), resolve primary email & metadata via Clerk API
+        string? effectiveEmail = currentUserService.Email;
+        bool isEmailVerified = currentUserService.IsEmailVerified;
+        string? clerkFullName = currentUserService.FullName;
+        bool clerkMetaSuperAdmin = false;
+        string? clerkMetaRoleKey = null;
+        Guid? clerkMetaTenantId = null;
+
+        if (string.IsNullOrWhiteSpace(effectiveEmail) &&
+            _clerkUserService != null &&
+            authUserId.StartsWith("user_", StringComparison.Ordinal))
         {
-            var cleanEmail = currentUserService.Email.Trim().ToLowerInvariant();
+            try
+            {
+                var clerkUser = await _clerkUserService.GetUserByIdAsync(authUserId);
+                if (clerkUser != null)
+                {
+                    effectiveEmail = clerkUser.GetPrimaryEmail();
+                    isEmailVerified = !string.IsNullOrWhiteSpace(effectiveEmail);
+                    var combinedName = string.Join(" ", new[] { clerkUser.FirstName, clerkUser.LastName }
+                        .Where(s => !string.IsNullOrWhiteSpace(s))
+                        .Select(s => s!.Trim()));
+                    if (!string.IsNullOrWhiteSpace(combinedName))
+                    {
+                        clerkFullName = combinedName;
+                    }
+
+                    if (clerkUser.PublicMetadata.HasValue && clerkUser.PublicMetadata.Value.ValueKind == System.Text.Json.JsonValueKind.Object)
+                    {
+                        var meta = clerkUser.PublicMetadata.Value;
+                        if (meta.TryGetProperty("is_super_admin", out var isa))
+                        {
+                            if (isa.ValueKind == System.Text.Json.JsonValueKind.True) clerkMetaSuperAdmin = true;
+                            else if (isa.ValueKind == System.Text.Json.JsonValueKind.String && bool.TryParse(isa.GetString(), out var parsedB)) clerkMetaSuperAdmin = parsedB;
+                        }
+                        if (meta.TryGetProperty("role", out var r) && r.ValueKind == System.Text.Json.JsonValueKind.String)
+                        {
+                            clerkMetaRoleKey = r.GetString()?.Trim();
+                            if (string.Equals(clerkMetaRoleKey, "superadmin", StringComparison.OrdinalIgnoreCase))
+                            {
+                                clerkMetaSuperAdmin = true;
+                            }
+                        }
+                        if (meta.TryGetProperty("tenant_id", out var tid) && tid.ValueKind == System.Text.Json.JsonValueKind.String &&
+                            Guid.TryParse(tid.GetString(), out var parsedTid))
+                        {
+                            clerkMetaTenantId = parsedTid;
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogWarning(ex, "Clerk identity lookup fallback failed for AuthUserId '{AuthUserId}'.", authUserId);
+            }
+        }
+
+        // 3. Fallback auto-linking via verified email
+        if (!string.IsNullOrWhiteSpace(effectiveEmail) && isEmailVerified)
+        {
+            var cleanEmail = effectiveEmail.Trim().ToLowerInvariant();
             var candidateUser = await GetByEmailAsync(cleanEmail, cancellationToken);
 
             if (candidateUser != null)
             {
-                candidateUser.AuthUserId = authUserId;
-                if (currentUserService.IsSuperAdminClaim || AdministrativeIdentityPolicy.IsSuperAdminEmail(cleanEmail))
+                if (candidateUser.IsDeleted)
+                {
+                    _logger?.LogWarning("Blocked auto-link for soft-deleted user {UserId} ({Email}).", candidateUser.Id, cleanEmail);
+                    return null;
+                }
+
+                if (!candidateUser.TryLinkExternalAuthUserId(authUserId))
+                {
+                    _logger?.LogWarning(
+                        "Security Audit: Rejected auto-link of AuthUserId '{IncomingId}' to email '{Email}' because account is already bound to '{ExistingId}'.",
+                        authUserId, cleanEmail, candidateUser.AuthUserId);
+                    return null;
+                }
+
+                if (currentUserService.IsSuperAdminClaim || clerkMetaSuperAdmin || AdministrativeIdentityPolicy.IsSuperAdminEmail(cleanEmail))
                 {
                     candidateUser.IsSuperAdmin = true;
                 }
@@ -247,15 +332,15 @@ public class UserRepository : IUserRepository
             }
             else
             {
-                // 4. Secure Auto-provisioning: only grant administrative roles if verified claims or exact seed admin emails match
-                var isSuperAdmin = currentUserService.IsSuperAdminClaim || AdministrativeIdentityPolicy.IsSuperAdminEmail(cleanEmail);
+                // 4. Secure Auto-provisioning: honor verified claims, Clerk public_metadata, or exact seed admin emails
+                var isSuperAdmin = currentUserService.IsSuperAdminClaim || clerkMetaSuperAdmin || AdministrativeIdentityPolicy.IsSuperAdminEmail(cleanEmail);
                 var isAdmin = isSuperAdmin || currentUserService.IsAdminClaim || AdministrativeIdentityPolicy.IsAdministrativeEmail(cleanEmail);
 
                 string initialFirst = isSuperAdmin ? "Super" : (isAdmin ? "Regional" : "User");
                 string initialLast = isSuperAdmin ? "Administrator" : (isAdmin ? "Admin" : "Account");
-                if (!User.IsPlaceholderDisplayName(currentUserService.FullName))
+                if (!User.IsPlaceholderDisplayName(clerkFullName))
                 {
-                    var nameParts = currentUserService.FullName!.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                    var nameParts = clerkFullName!.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
                     if (nameParts.Length >= 2)
                     {
                         initialFirst = nameParts[0];
@@ -283,8 +368,38 @@ public class UserRepository : IUserRepository
                 {
                     await _context.Users.AddAsync(newUser, cancellationToken);
 
-                    // If verified claims or seed admin emails indicate an administrator, assign default tenant membership
-                    if (isAdmin || isSuperAdmin)
+                    // Honor Clerk public_metadata tenant_id + role when present, otherwise assign default admin membership if admin
+                    if (clerkMetaTenantId.HasValue && clerkMetaTenantId.Value != Guid.Empty)
+                    {
+                        var metaTenantExists = await _context.Tenants.AnyAsync(t => t.Id == clerkMetaTenantId.Value && !t.IsDeleted, cancellationToken);
+                        if (metaTenantExists)
+                        {
+                            Role? matchedRole = null;
+                            if (!string.IsNullOrWhiteSpace(clerkMetaRoleKey))
+                            {
+                                var rk = clerkMetaRoleKey.ToLowerInvariant();
+                                matchedRole = await _context.Roles
+                                    .FirstOrDefaultAsync(r => r.Key.ToLower() == rk && (r.TenantId == null || r.TenantId == clerkMetaTenantId.Value), cancellationToken);
+                            }
+                            if (matchedRole == null && isSuperAdmin)
+                            {
+                                matchedRole = await _context.Roles.FirstOrDefaultAsync(r => r.Id == SeedConstants.Roles.SuperAdminRoleId, cancellationToken);
+                            }
+
+                            if (matchedRole != null)
+                            {
+                                await _context.TenantMembers.AddAsync(new TenantMember
+                                {
+                                    Id = Guid.NewGuid(),
+                                    TenantId = clerkMetaTenantId.Value,
+                                    UserId = newUser.Id,
+                                    RoleId = matchedRole.Id,
+                                    CreatedAt = DateTime.UtcNow
+                                }, cancellationToken);
+                            }
+                        }
+                    }
+                    else if (isAdmin || isSuperAdmin)
                     {
                         var defaultTenantId = SeedConstants.DefaultTenantId;
                         var targetRoleId = isSuperAdmin
@@ -315,17 +430,17 @@ public class UserRepository : IUserRepository
                 {
                     _logger?.LogWarning(ex, "Database concurrency/exception while auto-provisioning '{Email}'. Attempting retrieval...", cleanEmail);
                     var freshUser = await GetByEmailAsync(cleanEmail, cancellationToken);
-                    if (freshUser != null)
+                    if (freshUser != null && !freshUser.IsDeleted)
                     {
                         return freshUser;
                     }
                 }
             }
         }
-        else if (!string.IsNullOrWhiteSpace(currentUserService.Email) && !currentUserService.IsEmailVerified)
+        else if (!string.IsNullOrWhiteSpace(effectiveEmail) && !isEmailVerified)
         {
             _logger?.LogWarning("Security Audit: Skipping auto-linking from IP '{IpAddress}' [Tenant: {TenantScope}] for AuthUserId '{AuthUserId}' because email '{Email}' is unverified.",
-                ipAddress, tenantScope, authUserId, currentUserService.Email);
+                ipAddress, tenantScope, authUserId, effectiveEmail);
         }
 
         return null;

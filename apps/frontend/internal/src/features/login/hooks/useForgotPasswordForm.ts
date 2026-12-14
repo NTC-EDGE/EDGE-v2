@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useSignIn } from "@clerk/expo/legacy";
+import { useSignIn } from "@clerk/expo";
 import { parseAuthError, safeAsync } from "@edge/api";
 import {
   forgotPasswordRequestSchema,
@@ -10,174 +10,8 @@ import {
   ForgotPasswordResetFormData,
 } from "../schemas/authSchemas";
 
-type ResetSupportedStrategy = "reset_password_email_code" | "email_code";
-
-interface ClerkSupportedResetFactor {
-  strategy: ResetSupportedStrategy;
-  emailAddressId: string;
-}
-
-interface ClerkFutureSendCodeCapable {
-  sendCode: () => Promise<unknown>;
-}
-
-interface ClerkFutureResetCapable {
-  verifyCode: (params: { code: string }) => Promise<unknown>;
-  submitPassword: (params: { password: string }) => Promise<unknown>;
-}
-
-interface ClerkSignInWithFinalize {
-  finalize: () => Promise<unknown>;
-}
-
-function isRecord(val: unknown): val is Record<string, unknown> {
-  return typeof val === "object" && val !== null && !Array.isArray(val);
-}
-
-/**
- * Safely reads a property from an unknown target object using guarded property lookup.
- * Protects against non-object targets, missing keys, and throwing getters/proxies
- * across varying Clerk SDK versions.
- */
-function getSafeProperty(target: unknown, key: string): unknown {
-  if (!isRecord(target)) {
-    return undefined;
-  }
-  try {
-    if (!(key in target)) {
-      return undefined;
-    }
-    return target[key];
-  } catch {
-    return undefined;
-  }
-}
-
-function getNonEmptyStringProp(target: unknown, key: string): string | undefined {
-  const val = getSafeProperty(target, key);
-  if (typeof val === "string" && val.trim().length > 0) {
-    return val.trim();
-  }
-  return undefined;
-}
-
-function getRecordProp(target: unknown, key: string): Record<string, unknown> | null {
-  const val = getSafeProperty(target, key);
-  return isRecord(val) ? val : null;
-}
-
-function getArrayProp(target: unknown, key: string): unknown[] | null {
-  const val = getSafeProperty(target, key);
-  return Array.isArray(val) ? val : null;
-}
-
-function isFutureSendCodeCapable(val: unknown): val is ClerkFutureSendCodeCapable {
-  return isRecord(val) && typeof getSafeProperty(val, "sendCode") === "function";
-}
-
-function isFutureResetCapable(val: unknown): val is ClerkFutureResetCapable {
-  return (
-    isRecord(val) &&
-    typeof getSafeProperty(val, "verifyCode") === "function" &&
-    typeof getSafeProperty(val, "submitPassword") === "function"
-  );
-}
-
-function isSignInWithFinalize(val: unknown): val is ClerkSignInWithFinalize {
-  return isRecord(val) && typeof getSafeProperty(val, "finalize") === "function";
-}
-
-function throwIfResultHasError(result: unknown): void {
-  const errorProp = getSafeProperty(result, "error");
-  if (errorProp !== undefined && errorProp !== null) {
-    throw errorProp;
-  }
-}
-
-function isResetSupportedStrategy(val: unknown): val is ResetSupportedStrategy {
-  return val === "reset_password_email_code" || val === "email_code";
-}
-
-function extractSupportedResetFactor(
-  primarySignIn: unknown,
-  fallbackSignIn: unknown
-): ClerkSupportedResetFactor | null {
-  const rawFactors =
-    getArrayProp(primarySignIn, "supportedFirstFactors") ??
-    getArrayProp(fallbackSignIn, "supportedFirstFactors") ??
-    [];
-
-  let resetFactor: ClerkSupportedResetFactor | null = null;
-  let emailFactor: ClerkSupportedResetFactor | null = null;
-
-  for (const factor of rawFactors) {
-    if (!isRecord(factor)) {
-      continue;
-    }
-    const strategy = getSafeProperty(factor, "strategy");
-    if (!isResetSupportedStrategy(strategy)) {
-      continue;
-    }
-    const emailAddressId =
-      getNonEmptyStringProp(factor, "emailAddressId") ??
-      getNonEmptyStringProp(factor, "email_address_id") ??
-      "";
-
-    const parsedFactor: ClerkSupportedResetFactor = {
-      strategy,
-      emailAddressId,
-    };
-
-    if (strategy === "reset_password_email_code" && resetFactor === null) {
-      resetFactor = parsedFactor;
-    } else if (strategy === "email_code" && emailFactor === null) {
-      emailFactor = parsedFactor;
-    }
-  }
-
-  return resetFactor ?? emailFactor;
-}
-
-function isStrategyInvalidError(err: unknown): boolean {
-  if (!isRecord(err)) {
-    return false;
-  }
-  if (getNonEmptyStringProp(err, "code") === "strategy_for_user_invalid") {
-    return true;
-  }
-  const errors = getArrayProp(err, "errors");
-  if (errors !== null) {
-    const matched = errors.some((item) => {
-      if (!isRecord(item)) {
-        return false;
-      }
-      if (getNonEmptyStringProp(item, "code") === "strategy_for_user_invalid") {
-        return true;
-      }
-      const itemMsg = getNonEmptyStringProp(item, "message");
-      return itemMsg !== undefined && itemMsg.toLowerCase().includes("strategy");
-    });
-    if (matched) {
-      return true;
-    }
-  }
-  const directMsg = getNonEmptyStringProp(err, "message");
-  return directMsg !== undefined && directMsg.toLowerCase().includes("strategy");
-}
-
-/**
- * Sanitizes authentication and API errors for end users while preserving
- * full technical details in developer console logs.
- */
-function extractSafeResetErrorMessage(
-  err: unknown,
-  fallbackMessage = "Unable to process your password reset request. Please try again."
-): string {
-  return parseAuthError(err, fallbackMessage);
-}
-
 export function useForgotPasswordForm() {
-  const { signIn, setActive, isLoaded } = useSignIn();
+  const { signIn } = useSignIn();
 
   const [step, setStep] = useState<"request" | "reset" | "success">("request");
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -202,7 +36,7 @@ export function useForgotPasswordForm() {
     setToastMessage(null);
     setIsSubmitting(true);
 
-    if (!isLoaded || signIn === null || signIn === undefined) {
+    if (signIn === null || signIn === undefined) {
       setToastMessage("Authentication service is not loaded yet. Please wait a moment.");
       setIsSubmitting(false);
       return;
@@ -212,55 +46,24 @@ export function useForgotPasswordForm() {
 
     const [, error] = await safeAsync(async () => {
       try {
-        // 1. Support Clerk Expo v3 Future API if resetPasswordEmailCode is present on runtime signIn
-        const resetEmailObj = getRecordProp(signIn, "resetPasswordEmailCode");
+        await signIn.reset();
 
-        if (isFutureSendCodeCapable(resetEmailObj)) {
-          if (typeof signIn.create === "function") {
-            const createRes = await signIn.create({
-              identifier: trimmedEmail,
-            });
-            throwIfResultHasError(createRes);
-          }
-
-          const sendRes = await resetEmailObj.sendCode();
-          throwIfResultHasError(sendRes);
-          return;
-        }
-
-        // 2. Standard Clerk Legacy flow (SignInResource): create once, then prepareFirstFactor exactly once
-        const createdSignIn: unknown = await signIn.create({
+        const createRes = await signIn.create({
           identifier: trimmedEmail,
         });
-
-        const targetFactor = extractSupportedResetFactor(createdSignIn, signIn);
-
-        if (
-          targetFactor === null ||
-          targetFactor.emailAddressId.length === 0 ||
-          typeof signIn.prepareFirstFactor !== "function"
-        ) {
-          throw new Error(
-            "Password reset via email OTP is not available for this account. Please verify your email or contact your administrator."
-          );
+        if (createRes.error !== null && createRes.error !== undefined) {
+          throw createRes.error;
         }
 
-        if (targetFactor.strategy === "reset_password_email_code") {
-          await signIn.prepareFirstFactor({
-            strategy: "reset_password_email_code",
-            emailAddressId: targetFactor.emailAddressId,
-          });
-        } else {
-          await signIn.prepareFirstFactor({
-            strategy: "email_code",
-            emailAddressId: targetFactor.emailAddressId,
-          });
+        const sendRes = await signIn.resetPasswordEmailCode.sendCode();
+        if (sendRes.error !== null && sendRes.error !== undefined) {
+          throw sendRes.error;
         }
       } catch (err: unknown) {
         throw new Error(
-          extractSafeResetErrorMessage(
+          parseAuthError(
             err,
-            "Failed to send password reset instructions. Please try again."
+            "Failed to send password reset code. Please check your email and try again."
           )
         );
       }
@@ -279,7 +82,7 @@ export function useForgotPasswordForm() {
     setToastMessage(null);
     setIsSubmitting(true);
 
-    if (!isLoaded || signIn === null || signIn === undefined) {
+    if (signIn === null || signIn === undefined) {
       setToastMessage("Authentication service is not loaded yet. Please wait a moment.");
       setIsSubmitting(false);
       return;
@@ -289,126 +92,46 @@ export function useForgotPasswordForm() {
 
     const [, error] = await safeAsync(async () => {
       try {
-        // 1. Support Clerk Expo v3 Future API if resetPasswordEmailCode is present on runtime signIn
-        const resetEmailObj = getRecordProp(signIn, "resetPasswordEmailCode");
-
-        if (isFutureResetCapable(resetEmailObj)) {
-          const verifyRes = await resetEmailObj.verifyCode({
+        // Only verify the code if signIn is not already at needs_new_password (handles password-policy retries cleanly)
+        if (signIn.status !== "needs_new_password") {
+          const verifyRes = await signIn.resetPasswordEmailCode.verifyCode({
             code: trimmedCode,
           });
-          throwIfResultHasError(verifyRes);
-
-          const submitRes = await resetEmailObj.submitPassword({
-            password: data.newPassword,
-          });
-          throwIfResultHasError(submitRes);
-
-          if (isSignInWithFinalize(signIn)) {
-            const finRes = await signIn.finalize();
-            throwIfResultHasError(finRes);
-          } else if (typeof setActive === "function") {
-            const createdSessionId = getNonEmptyStringProp(signIn, "createdSessionId");
-            if (createdSessionId !== undefined) {
-              await setActive({ session: createdSessionId });
-            }
+          if (verifyRes.error !== null && verifyRes.error !== undefined) {
+            throw verifyRes.error;
           }
+        }
 
+        const submitRes = await signIn.resetPasswordEmailCode.submitPassword({
+          password: data.newPassword,
+        });
+        if (submitRes.error !== null && submitRes.error !== undefined) {
+          throw submitRes.error;
+        }
+
+        if (signIn.status === "complete") {
+          const finRes = await signIn.finalize();
+          if (finRes.error !== null && finRes.error !== undefined) {
+            throw finRes.error;
+          }
           return;
         }
 
-        // 2. Standard Clerk Legacy flow (attemptFirstFactor)
-        if (typeof signIn.attemptFirstFactor === "function") {
-          const verificationRecord = getRecordProp(signIn, "firstFactorVerification");
-          const preparedStrategy =
-            verificationRecord !== null
-              ? getNonEmptyStringProp(verificationRecord, "strategy")
-              : undefined;
-
-          let result: unknown = null;
-
-          // If Clerk prepared "email_code", verify the code first, then submit the new password
-          if (preparedStrategy === "email_code") {
-            const verifyResult = await signIn.attemptFirstFactor({
-              strategy: "email_code",
-              code: trimmedCode,
-            });
-
-            const verifyStatus = getNonEmptyStringProp(verifyResult, "status");
-            if (
-              (verifyStatus === "needs_new_password" || signIn.status === "needs_new_password") &&
-              typeof signIn.resetPassword === "function"
-            ) {
-              result = await signIn.resetPassword({
-                password: data.newPassword,
-              });
-            } else {
-              result = verifyResult;
-            }
-          } else {
-            // Prepared strategy is reset_password_email_code (or unknown/default)
-            try {
-              result = await signIn.attemptFirstFactor({
-                strategy: "reset_password_email_code",
-                code: trimmedCode,
-                password: data.newPassword,
-              });
-            } catch (firstErr: unknown) {
-              // Fallback: if Clerk rejected with strategy_for_user_invalid, the session has email_code pending
-              if (isStrategyInvalidError(firstErr)) {
-                const verifyResult = await signIn.attemptFirstFactor({
-                  strategy: "email_code",
-                  code: trimmedCode,
-                });
-
-                const verifyStatus = getNonEmptyStringProp(verifyResult, "status");
-                if (
-                  (verifyStatus === "needs_new_password" || signIn.status === "needs_new_password") &&
-                  typeof signIn.resetPassword === "function"
-                ) {
-                  result = await signIn.resetPassword({
-                    password: data.newPassword,
-                  });
-                } else {
-                  result = verifyResult;
-                }
-              } else {
-                throw firstErr;
-              }
-            }
-          }
-
-          const resultStatus = getNonEmptyStringProp(result, "status");
-          if (resultStatus === "complete" || signIn.status === "complete") {
-            if (typeof setActive === "function") {
-              const sessionId =
-                getNonEmptyStringProp(result, "createdSessionId") ??
-                getNonEmptyStringProp(signIn, "createdSessionId");
-              if (sessionId !== undefined) {
-                await setActive({ session: sessionId });
-              }
-            }
-            return;
-          }
-
-          console.error("[useForgotPasswordForm] Incomplete reset verification status:", resultStatus, result);
-          throw new Error("Verification could not be completed. Please check your code and try again.");
-        }
-
-        // 3. Alternative legacy resetPassword
-        if (typeof signIn.resetPassword === "function") {
-          await signIn.resetPassword({
-            password: data.newPassword,
-          });
+        // Password was updated successfully, but Clerk requires a second factor / Client Trust check before signing in.
+        // Clear the half-finished sign-in attempt so the user lands cleanly on sign-in with their new password.
+        if (
+          signIn.status === "needs_second_factor" ||
+          signIn.status === "needs_client_trust"
+        ) {
+          await signIn.reset();
           return;
         }
 
-        // 4. If none of the known reset methods are available, surface an actionable error
-        throw new Error(
-          "Password reset is not supported by the current authentication session. Please refresh and try again."
-        );
+        console.error("[useForgotPasswordForm] Incomplete post-reset status:", signIn.status);
+        throw new Error("Unable to complete password reset. Please sign in with your new password.");
       } catch (err: unknown) {
         throw new Error(
-          extractSafeResetErrorMessage(
+          parseAuthError(
             err,
             "Failed to reset password. Please check your code and try again."
           )
@@ -436,4 +159,3 @@ export function useForgotPasswordForm() {
     onResetSubmit,
   };
 }
-

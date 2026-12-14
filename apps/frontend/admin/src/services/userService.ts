@@ -37,12 +37,31 @@ export interface CreateUserRequest {
   eSignature?: string;
   isSuperAdmin?: boolean;
   sendInvitation?: boolean;
+  sendWelcomeEmail?: boolean;
   redirectUrl?: string;
 }
 
 export interface CreateUserResponse extends User {
   invitationSent?: boolean;
   welcomeEmailSent?: boolean;
+  emailDeliveryMessage?: string | null;
+  temporaryPassword?: string | null;
+  resolvedRedirectUrl?: string | null;
+}
+
+export interface ResendOnboardingEmailPayload {
+  tenantId?: string;
+  resetTemporaryPassword?: boolean;
+  redirectUrl?: string;
+}
+
+export interface ResendOnboardingEmailResult {
+  userId: string;
+  email: string;
+  succeeded: boolean;
+  simulated: boolean;
+  message: string;
+  errorDetail?: string | null;
   temporaryPassword?: string | null;
   resolvedRedirectUrl?: string | null;
 }
@@ -125,6 +144,16 @@ export function useUserService() {
     return del<void>(`/api/v2/users/${id}`);
   };
 
+  const resendOnboardingEmail = async (
+    id: string,
+    payload: ResendOnboardingEmailPayload = { resetTemporaryPassword: true }
+  ): Promise<ResendOnboardingEmailResult> => {
+    return post<ResendOnboardingEmailResult, ResendOnboardingEmailPayload>(
+      `/api/v2/users/${id}/resend-onboarding`,
+      payload
+    );
+  };
+
   return {
     useUsers,
     useUser,
@@ -134,5 +163,6 @@ export function useUserService() {
     updateUser,
     updateUserSuperAdmin,
     deleteUser,
+    resendOnboardingEmail,
   };
 }

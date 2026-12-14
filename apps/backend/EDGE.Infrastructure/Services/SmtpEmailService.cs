@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using EDGE.Application.Common.Interfaces;
+using EDGE.Application.SystemConfigs;
 using EDGE.Infrastructure.Options;
 
 namespace EDGE.Infrastructure.Services;
@@ -81,9 +82,11 @@ public class SmtpEmailService : IEmailService
         // Resolve enabled switch (overrides > DB > EmailOptions)
         var effectiveEnabled = _options.Enabled;
         var dbEmailEnabled = await _systemConfigRepository.GetByKeyAsync("EMAIL_ENABLED", cancellationToken);
+        bool? parsedDbEmailEnabled = null;
         if (dbEmailEnabled != null && bool.TryParse(dbEmailEnabled.Value?.Trim(), out var isDbEmailEnabled))
         {
-            effectiveEnabled = _options.Enabled && isDbEmailEnabled;
+            parsedDbEmailEnabled = isDbEmailEnabled;
+            effectiveEnabled = isDbEmailEnabled;
         }
         if (overrides?.EmailEnabled.HasValue == true)
         {
@@ -98,11 +101,22 @@ public class SmtpEmailService : IEmailService
         var fromAddress = _options.FromAddress?.Trim() ?? string.Empty;
         var fromName = _options.FromName?.Trim() ?? string.Empty;
 
-        // Apply DB System Configuration values (non-empty DB values always override EmailOptions)
+        // Read DB System Configuration values (non-empty DB values override EmailOptions,
+        // except an untouched seeded placeholder host does not shadow a real configured env host)
         var dbHost = await _systemConfigRepository.GetByKeyAsync("SMTP_SERVER", cancellationToken);
-        if (!string.IsNullOrWhiteSpace(dbHost?.Value))
+        var dbUsername = await _systemConfigRepository.GetByKeyAsync("SMTP_USERNAME", cancellationToken);
+        var dbHostValue = dbHost?.Value?.Trim();
+        var dbUsernameValue = dbUsername?.Value?.Trim();
+        var isDbPlaceholderHost = string.Equals(dbHostValue, "smtp.ntc.gov.ph", StringComparison.OrdinalIgnoreCase);
+        var hasRealEnvHost = !string.IsNullOrWhiteSpace(smtpHost) &&
+            !string.Equals(smtpHost, "smtp.ntc.gov.ph", StringComparison.OrdinalIgnoreCase);
+
+        if (!string.IsNullOrWhiteSpace(dbHostValue))
         {
-            smtpHost = dbHost.Value.Trim();
+            if (!(isDbPlaceholderHost && string.IsNullOrWhiteSpace(dbUsernameValue) && hasRealEnvHost))
+            {
+                smtpHost = dbHostValue;
+            }
         }
 
         var dbPort = await _systemConfigRepository.GetByKeyAsync("SMTP_PORT", cancellationToken);
@@ -121,14 +135,13 @@ public class SmtpEmailService : IEmailService
             useSsl = parsedSsl;
         }
 
-        var dbUsername = await _systemConfigRepository.GetByKeyAsync("SMTP_USERNAME", cancellationToken);
-        if (!string.IsNullOrWhiteSpace(dbUsername?.Value))
+        if (!string.IsNullOrWhiteSpace(dbUsernameValue))
         {
-            smtpUsername = dbUsername.Value.Trim();
+            smtpUsername = dbUsernameValue;
         }
 
         var dbPassword = await _systemConfigRepository.GetByKeyAsync("SMTP_PASSWORD", cancellationToken);
-        if (!string.IsNullOrWhiteSpace(dbPassword?.Value))
+        if (!string.IsNullOrWhiteSpace(dbPassword?.Value) && !SystemConfigSecrets.IsMaskedPlaceholder(dbPassword.Value))
         {
             smtpPassword = dbPassword.Value;
         }
@@ -157,7 +170,10 @@ public class SmtpEmailService : IEmailService
             if (overrides.SmtpPort.HasValue && overrides.SmtpPort.Value > 0) smtpPort = overrides.SmtpPort.Value;
             if (overrides.UseSsl.HasValue) useSsl = overrides.UseSsl.Value;
             if (!string.IsNullOrWhiteSpace(overrides.SmtpUsername)) smtpUsername = overrides.SmtpUsername.Trim();
-            if (!string.IsNullOrWhiteSpace(overrides.SmtpPassword)) smtpPassword = overrides.SmtpPassword;
+            if (!string.IsNullOrWhiteSpace(overrides.SmtpPassword) && !SystemConfigSecrets.IsMaskedPlaceholder(overrides.SmtpPassword))
+            {
+                smtpPassword = overrides.SmtpPassword;
+            }
             if (!string.IsNullOrWhiteSpace(overrides.FromEmail)) fromAddress = overrides.FromEmail.Trim();
             if (!string.IsNullOrWhiteSpace(overrides.FromName)) fromName = overrides.FromName.Trim();
         }
@@ -166,9 +182,11 @@ public class SmtpEmailService : IEmailService
 
         if (!effectiveEnabled)
         {
-            var disabledReason = !_options.Enabled && overrides?.EmailEnabled != true
-                ? "Outbound email delivery is disabled in server configuration."
-                : "Outbound email delivery is disabled in System Configuration.";
+            var disabledReason = overrides?.EmailEnabled == false
+                ? "Outbound email delivery is disabled in the current test settings."
+                : parsedDbEmailEnabled == false
+                    ? "Outbound email delivery is disabled in System Configuration."
+                    : "Outbound email delivery is disabled in server configuration.";
             _logger.LogInformation("{Reason} Skipped email to '{ToEmail}' with Subject: '{Subject}'.", disabledReason, toEmail, subject);
             return new EmailDispatchResult(
                 Succeeded: false,
@@ -183,8 +201,16 @@ public class SmtpEmailService : IEmailService
                 DurationMs: stopwatch.ElapsedMilliseconds);
         }
 
+        var placeholderAuthorizedUser = !string.IsNullOrWhiteSpace(overrides?.SmtpUsername)
+            ? overrides.SmtpUsername.Trim()
+            : (!string.IsNullOrWhiteSpace(dbUsernameValue)
+                ? dbUsernameValue
+                : (string.Equals(_options.SmtpHost?.Trim(), "smtp.ntc.gov.ph", StringComparison.OrdinalIgnoreCase)
+                    ? _options.SmtpUsername?.Trim()
+                    : null));
+
         bool isUnconfiguredPlaceholderHost = string.IsNullOrWhiteSpace(smtpHost) ||
-            (string.Equals(smtpHost, "smtp.ntc.gov.ph", StringComparison.OrdinalIgnoreCase) && string.IsNullOrWhiteSpace(smtpUsername));
+            (string.Equals(smtpHost, "smtp.ntc.gov.ph", StringComparison.OrdinalIgnoreCase) && string.IsNullOrWhiteSpace(placeholderAuthorizedUser));
 
         if (isUnconfiguredPlaceholderHost)
         {
@@ -222,6 +248,7 @@ public class SmtpEmailService : IEmailService
                 DurationMs: stopwatch.ElapsedMilliseconds);
         }
 
+        MemoryStream? logoStream = null;
         try
         {
             var bodyContent = htmlBody ?? string.Empty;
@@ -254,7 +281,7 @@ public class SmtpEmailService : IEmailService
                 if (configuredLogoBytes != null && configuredLogoBytes.Length > 0)
                 {
                     var htmlView = AlternateView.CreateAlternateViewFromString(bodyContent, System.Text.Encoding.UTF8, MediaTypeNames.Text.Html);
-                    var logoStream = new MemoryStream(configuredLogoBytes);
+                    logoStream = new MemoryStream(configuredLogoBytes);
                     var logoResource = new LinkedResource(logoStream, logoContentType)
                     {
                         ContentId = NtcLogoContentId,
@@ -305,7 +332,7 @@ public class SmtpEmailService : IEmailService
             return new EmailDispatchResult(
                 Succeeded: true,
                 Simulated: false,
-                Message: $"Test email delivered via {smtpHost}:{smtpPort}.",
+                Message: $"Email delivered via {smtpHost}:{smtpPort}.",
                 ErrorDetail: null,
                 ResolvedHost: smtpHost,
                 ResolvedPort: smtpPort,
@@ -362,6 +389,10 @@ public class SmtpEmailService : IEmailService
                 FromAddress: fromAddress,
                 HasCredentials: hasCredentials,
                 DurationMs: stopwatch.ElapsedMilliseconds);
+        }
+        finally
+        {
+            logoStream?.Dispose();
         }
     }
 

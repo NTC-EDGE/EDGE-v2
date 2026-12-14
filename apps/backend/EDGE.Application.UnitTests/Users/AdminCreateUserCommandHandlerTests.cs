@@ -385,4 +385,129 @@ public class AdminCreateUserCommandHandlerTests
         _userRepositoryMock.Verify(u => u.AddAsync(It.IsAny<User>(), It.IsAny<CancellationToken>()), Times.Never);
         _tenantMemberRepositoryMock.Verify(m => m.AddAsync(It.Is<TenantMember>(tm => tm.UserId == webhookCreatedUser.Id && tm.RoleId == evalRole.Id), It.IsAny<CancellationToken>()), Times.Once);
     }
+
+    [Fact]
+    public async Task Handle_ShouldValidateFieldOfficeBeforeClerkCreation_PreventingOrphanedClerkUser()
+    {
+        var tenantId = Guid.NewGuid();
+        var foreignOfficeId = Guid.NewGuid();
+        var tenant = new Tenant { Id = tenantId, Name = "Region III", IsActive = true };
+        var role = new Role { Id = Guid.NewGuid(), Key = "evaluator", Name = "Evaluator" };
+        var fieldOfficeRepoMock = new Mock<IFieldOfficeRepository>();
+
+        _tenantRepositoryMock.Setup(t => t.GetByIdAsync(tenantId, It.IsAny<CancellationToken>())).ReturnsAsync(tenant);
+        _userAuthorizationServiceMock.Setup(u => u.HasRoleAsync("superadmin", It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        _roleRepositoryMock.Setup(r => r.GetByKeyAsync("evaluator", It.IsAny<CancellationToken>())).ReturnsAsync(role);
+        _userRepositoryMock.Setup(u => u.GetByEmailAsync("orphan.guard@ntc.gov.ph", It.IsAny<CancellationToken>())).ReturnsAsync((User?)null);
+        _clerkUserServiceMock.Setup(c => c.GetUsersByEmailAsync("orphan.guard@ntc.gov.ph")).ReturnsAsync(new List<ClerkUserResponse>());
+        fieldOfficeRepoMock.Setup(f => f.GetByTenantIdAsync(tenantId, It.IsAny<CancellationToken>())).ReturnsAsync(new List<FieldOffice>());
+        fieldOfficeRepoMock.Setup(f => f.GetByIdAsync(foreignOfficeId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new FieldOffice { Id = foreignOfficeId, TenantId = Guid.NewGuid(), Name = "Foreign Office" });
+
+        var handlerWithOffices = new AdminCreateUserCommandHandler(
+            _clerkUserServiceMock.Object,
+            _userRepositoryMock.Object,
+            _tenantMemberRepositoryMock.Object,
+            _roleRepositoryMock.Object,
+            _tenantRepositoryMock.Object,
+            _tenantContextServiceMock.Object,
+            _currentUserServiceMock.Object,
+            _userAuthorizationServiceMock.Object,
+            _unitOfWorkMock.Object,
+            _loggerMock.Object,
+            fieldOfficeRepository: fieldOfficeRepoMock.Object,
+            emailService: _emailServiceMock.Object);
+
+        var command = new AdminCreateUserCommand(
+            Email: "orphan.guard@ntc.gov.ph",
+            FirstName: "Orphan",
+            LastName: "Guard",
+            RoleKey: "evaluator",
+            TenantId: tenantId,
+            FieldOfficeId: foreignOfficeId);
+
+        Func<Task> act = async () => await handlerWithOffices.Handle(command, CancellationToken.None);
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*field office*");
+        _clerkUserServiceMock.Verify(c => c.CreateUserAsync(It.IsAny<CreateClerkUserPayload>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Handle_ShouldRollbackClerkUser_WhenDatabaseSaveFails()
+    {
+        var tenantId = Guid.NewGuid();
+        var tenant = new Tenant { Id = tenantId, Name = "Region II", IsActive = true };
+        var role = new Role { Id = Guid.NewGuid(), Key = "evaluator", Name = "Evaluator" };
+
+        _tenantRepositoryMock.Setup(t => t.GetByIdAsync(tenantId, It.IsAny<CancellationToken>())).ReturnsAsync(tenant);
+        _userAuthorizationServiceMock.Setup(u => u.HasRoleAsync("superadmin", It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        _roleRepositoryMock.Setup(r => r.GetByKeyAsync("evaluator", It.IsAny<CancellationToken>())).ReturnsAsync(role);
+        _userRepositoryMock.Setup(u => u.GetByEmailAsync("rollback.test@ntc.gov.ph", It.IsAny<CancellationToken>())).ReturnsAsync((User?)null);
+        _clerkUserServiceMock.Setup(c => c.GetUsersByEmailAsync("rollback.test@ntc.gov.ph")).ReturnsAsync(new List<ClerkUserResponse>());
+        _clerkUserServiceMock.Setup(c => c.CreateUserAsync(It.IsAny<CreateClerkUserPayload>()))
+            .ReturnsAsync(new ClerkUserResponse { Id = "user_clerk_rollback_1", FirstName = "Roll", LastName = "Back" });
+        _unitOfWorkMock.Setup(u => u.SaveChangesAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("Simulated DB failure"));
+
+        var command = new AdminCreateUserCommand(
+            Email: "rollback.test@ntc.gov.ph",
+            FirstName: "Roll",
+            LastName: "Back",
+            RoleKey: "evaluator",
+            TenantId: tenantId);
+
+        Func<Task> act = async () => await _handler.Handle(command, CancellationToken.None);
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*Simulated DB failure*");
+        _clerkUserServiceMock.Verify(c => c.DeleteUserAsync("user_clerk_rollback_1"), Times.Once);
+    }
+
+    [Fact]
+    public async Task Handle_ShouldReturnTemporaryPasswordFallback_WhenInvitationEmailDeliveryFails()
+    {
+        var tenantId = Guid.NewGuid();
+        var tenant = new Tenant { Id = tenantId, Name = "Region VI", IsActive = true };
+        var role = new Role { Id = Guid.NewGuid(), Key = "evaluator", Name = "Evaluator" };
+
+        _tenantRepositoryMock.Setup(t => t.GetByIdAsync(tenantId, It.IsAny<CancellationToken>())).ReturnsAsync(tenant);
+        _userAuthorizationServiceMock.Setup(u => u.HasRoleAsync("superadmin", It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        _roleRepositoryMock.Setup(r => r.GetByKeyAsync("evaluator", It.IsAny<CancellationToken>())).ReturnsAsync(role);
+        _userRepositoryMock.Setup(u => u.GetByEmailAsync("smtp.down@ntc.gov.ph", It.IsAny<CancellationToken>())).ReturnsAsync((User?)null);
+        _clerkUserServiceMock.Setup(c => c.GetUsersByEmailAsync("smtp.down@ntc.gov.ph")).ReturnsAsync(new List<ClerkUserResponse>());
+        _clerkUserServiceMock.Setup(c => c.CreateUserAsync(It.IsAny<CreateClerkUserPayload>()))
+            .ReturnsAsync(new ClerkUserResponse { Id = "user_clerk_smtp_fail", FirstName = "Smtp", LastName = "Fail" });
+        _emailServiceMock
+            .Setup(e => e.SendEmailWithDiagnosticsAsync(
+                "smtp.down@ntc.gov.ph",
+                It.IsAny<string?>(),
+                It.IsAny<string>(),
+                It.IsAny<string>(),
+                null,
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EmailDispatchResult(
+                Succeeded: false,
+                Simulated: true,
+                Message: "SMTP server is not configured yet.",
+                ErrorDetail: "Configure SMTP settings.",
+                ResolvedHost: "smtp.ntc.gov.ph",
+                ResolvedPort: 587,
+                UseSsl: true,
+                FromAddress: "no-reply@ntc.gov.ph",
+                HasCredentials: false,
+                DurationMs: 5));
+
+        var command = new AdminCreateUserCommand(
+            Email: "smtp.down@ntc.gov.ph",
+            FirstName: "Smtp",
+            LastName: "Fail",
+            RoleKey: "evaluator",
+            TenantId: tenantId,
+            SendInvitation: true);
+
+        var result = await _handler.Handle(command, CancellationToken.None);
+
+        result.WelcomeEmailSent.Should().BeFalse();
+        result.InvitationSent.Should().BeFalse();
+        result.EmailDeliveryMessage.Should().Contain("SMTP server is not configured yet.");
+        result.TemporaryPassword.Should().NotBeNullOrWhiteSpace();
+        result.TemporaryPassword.Should().StartWith("NtcStaff_");
+    }
 }

@@ -259,9 +259,9 @@ export function LoginScreen() {
         );
         const emailCodeFactor = secondFactors.find((f) => f.strategy === "email_code");
 
-        if (emailCodeFactor && typeof signIn.prepareSecondFactor === "function") {
+        if (typeof signIn.prepareSecondFactor === "function") {
           const emailAddressId =
-            emailCodeFactor.emailAddressId || emailCodeFactor.email_address_id || "";
+            emailCodeFactor?.emailAddressId || emailCodeFactor?.email_address_id || "";
           await signIn.prepareSecondFactor({
             strategy: "email_code",
             ...(emailAddressId.length > 0 ? { emailAddressId } : {}),
@@ -269,7 +269,7 @@ export function LoginScreen() {
           setEmailCodePhase("second");
           setEmailCode("");
           setEmailCodeInfo(
-            `A 6-digit verification code has been sent to ${emailCodeFactor.safeIdentifier || emailCodeFactor.safe_identifier || email}.`,
+            `A 6-digit verification code has been sent to ${emailCodeFactor?.safeIdentifier || emailCodeFactor?.safe_identifier || email}.`,
           );
           setPendingEmailCode(true);
         } else {

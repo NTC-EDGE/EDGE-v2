@@ -1,7 +1,11 @@
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using EDGE.Application.Common.Interfaces;
+using EDGE.Application.SystemConfigs;
 using EDGE.Application.SystemConfigs.Commands.SendTestEmail;
+using EDGE.Application.SystemConfigs.Commands.UpdateSystemConfig;
+using EDGE.Application.SystemConfigs.Queries.GetSystemConfigs;
 using EDGE.Domain.Entities;
 using EDGE.Infrastructure.Options;
 using EDGE.Infrastructure.Services;
@@ -119,5 +123,79 @@ public class SendTestEmailAndSmtpTests
         port465Res.ErrorDetail.Should().Contain("587");
         port465Res.ResolvedHost.Should().Be("smtp.gmail.com");
         port465Res.HasCredentials.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task SmtpEmailService_DbEmailEnabledTrue_ShouldOverrideOptionsDisabled_AndPlaceholderHostShouldNotShadowEnvHost()
+    {
+        var configRepo = new Mock<ISystemConfigRepository>();
+        var logger = new Mock<ILogger<SmtpEmailService>>();
+        var options = Options.Create(new EmailOptions
+        {
+            Enabled = false,
+            SmtpHost = "smtp.gmail.com",
+            SmtpPort = 465,
+            UseSsl = true,
+            SmtpUsername = "real-mailer@gmail.com",
+            SmtpPassword = "real-app-password",
+            FromAddress = "no-reply@ntc.gov.ph"
+        });
+
+        // DB enables email, has untouched seeded placeholder host and blank username
+        configRepo.Setup(r => r.GetByKeyAsync("EMAIL_ENABLED", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new SystemConfig { Key = "EMAIL_ENABLED", Value = "true" });
+        configRepo.Setup(r => r.GetByKeyAsync("SMTP_SERVER", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new SystemConfig { Key = "SMTP_SERVER", Value = "smtp.ntc.gov.ph" });
+        configRepo.Setup(r => r.GetByKeyAsync("SMTP_USERNAME", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new SystemConfig { Key = "SMTP_USERNAME", Value = "" });
+
+        var svc = new SmtpEmailService(options, configRepo.Object, logger.Object);
+        var result = await svc.SendEmailWithDiagnosticsAsync("user@ntc.gov.ph", null, "Subject", "<p>Hi</p>");
+
+        // Should NOT be simulated/disabled (DB EMAIL_ENABLED=true overrides options.Enabled=false)
+        // Should resolve to smtp.gmail.com (not shadowed by placeholder smtp.ntc.gov.ph) and stop at Port 465 check
+        result.Simulated.Should().BeFalse();
+        result.ResolvedHost.Should().Be("smtp.gmail.com");
+        result.Message.Should().Contain("465");
+    }
+
+    [Fact]
+    public async Task SystemConfigSecretMasking_AndValidation_ShouldProtectSmtpPasswordAndRejectPort465()
+    {
+        var validator = new UpdateSystemConfigCommandValidator();
+        validator.Validate(new UpdateSystemConfigCommand("SMTP_PORT", "465")).IsValid.Should().BeFalse();
+        validator.Validate(new UpdateSystemConfigCommand("SMTP_PORT", "587")).IsValid.Should().BeTrue();
+        validator.Validate(new UpdateSystemConfigCommand("SMTP_FROM_EMAIL", "bad-email")).IsValid.Should().BeFalse();
+        validator.Validate(new UpdateSystemConfigCommand("SMTP_FROM_EMAIL", "no-reply@ntc.gov.ph")).IsValid.Should().BeTrue();
+        validator.Validate(new UpdateSystemConfigCommand("INTERNAL_PORTAL_BASE_URL", "not-a-url")).IsValid.Should().BeFalse();
+        validator.Validate(new UpdateSystemConfigCommand("INTERNAL_PORTAL_BASE_URL", "https://internal.edge.ntc.gov.ph")).IsValid.Should().BeTrue();
+
+        var existingSecret = new SystemConfig
+        {
+            Key = "SMTP_PASSWORD",
+            Value = "super-secret-app-pass",
+            Category = "Email",
+            DataType = "String",
+            IsPublic = false
+        };
+        var repo = new Mock<ISystemConfigRepository>();
+        var uow = new Mock<IUnitOfWork>();
+        repo.Setup(r => r.GetAllAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<SystemConfig> { existingSecret });
+        repo.Setup(r => r.GetByKeyAsync("SMTP_PASSWORD", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(existingSecret);
+
+        var queryHandler = new GetSystemConfigsQueryHandler(repo.Object);
+        var queryResult = await queryHandler.Handle(new GetSystemConfigsQuery(1, 50), CancellationToken.None);
+        queryResult.Data.Should().ContainSingle(c => c.Key == "SMTP_PASSWORD" && c.Value == SystemConfigSecrets.MaskedPlaceholder);
+
+        // Sending masked placeholder back on update must preserve existing secret
+        var updateHandler = new UpdateSystemConfigCommandHandler(repo.Object, uow.Object);
+        var updated = await updateHandler.Handle(
+            new UpdateSystemConfigCommand("SMTP_PASSWORD", SystemConfigSecrets.MaskedPlaceholder, Category: "Email"),
+            CancellationToken.None);
+
+        existingSecret.Value.Should().Be("super-secret-app-pass");
+        updated.Value.Should().Be(SystemConfigSecrets.MaskedPlaceholder);
     }
 }

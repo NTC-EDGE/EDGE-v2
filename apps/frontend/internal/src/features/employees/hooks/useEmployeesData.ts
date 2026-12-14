@@ -4,6 +4,7 @@ import { useAuthContext } from '../../auth/context/AuthContext';
 import { Employee } from '../types/employeeTypes';
 import { mapTenantMemberToEmployee } from '../utils/employeeMappers';
 import { useEmployeeActions } from './useEmployeeActions';
+import { EmployeeOnboardingResult } from '../components/EmployeeOnboardingResultModal';
 
 const ITEMS_PER_PAGE = 10;
 
@@ -69,6 +70,7 @@ export function useEmployeesData() {
   const [reassigningEmployee, setReassigningEmployee] = useState<Employee | null>(null);
 
   const [activePopoverId, setActivePopoverId] = useState<string | null>(null);
+  const [onboardingResult, setOnboardingResult] = useState<EmployeeOnboardingResult | null>(null);
 
   // Toast notification state
   const [toastState, setToastState] = useState<{
@@ -170,6 +172,7 @@ export function useEmployeesData() {
 
   const {
     handleSaveEmployee: executeSaveEmployee,
+    handleAssignExistingSuccess,
     handleConfirmDelete,
     handleChangeEmailSuccess,
     handleReassignFieldOfficeSuccess,
@@ -179,6 +182,7 @@ export function useEmployeesData() {
     liveFieldOffices,
     refetch,
     showToast,
+    setOnboardingResult,
     subView,
     viewingEmployee,
     setViewingEmployee,
@@ -247,6 +251,8 @@ export function useEmployeesData() {
     setReassigningEmployee,
     toastState,
     setToastState,
+    onboardingResult,
+    setOnboardingResult,
     handleOpenAddModal,
     handleOpenEditModal,
     handleOpenChangeEmailModal,
@@ -256,6 +262,7 @@ export function useEmployeesData() {
     handleOpenDetailsPage,
     handleOpenDeleteModal,
     handleSaveEmployee,
+    handleAssignExistingSuccess,
     handleConfirmDelete,
   };
 }

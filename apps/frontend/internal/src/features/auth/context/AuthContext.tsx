@@ -1,5 +1,5 @@
 import { createContext, useContext, ReactNode, useState, useEffect, useCallback, useRef } from "react";
-import { Modal, Platform, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { Modal, Platform, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
 import * as SecureStore from "expo-secure-store";
 import { useAuth, useClerk, useUser, useSignIn, useSignUp } from "@clerk/expo";
 import { Icon, TYPOGRAPHY } from "@edge/ui";
@@ -155,7 +155,7 @@ function isHttpStatusError(err: unknown, targetStatus: number): boolean {
 function isSuperAdminClerkUser(cu: ReturnType<typeof useUser>["user"]): boolean {
   if (cu === null || cu === undefined) return false;
   const primaryEmail = (cu.primaryEmailAddress?.emailAddress ?? cu.emailAddresses[0]?.emailAddress ?? "").toLowerCase();
-  if (primaryEmail.includes("superadmin") || primaryEmail === "superadmin@ntcedge.com") {
+  if (primaryEmail === "superadmin@ntcedge.com") {
     return true;
   }
   const pubMeta = cu.publicMetadata;
@@ -174,6 +174,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [isRestoringSession, setIsRestoringSession] = useState<boolean>(true);
   const [mfaFactors, setMfaFactors] = useState<SupportedFactor[] | null>(null);
   const [mfaStage, setMfaStage] = useState<"first_factor" | "second_factor" | null>(null);
+  const [needsNewPassword, setNeedsNewPassword] = useState<boolean>(false);
+  const [newPasswordValue, setNewPasswordValue] = useState<string>("");
+  const [confirmNewPasswordValue, setConfirmNewPasswordValue] = useState<string>("");
+  const [newPasswordError, setNewPasswordError] = useState<string | null>(null);
+  const [isSubmittingNewPassword, setIsSubmittingNewPassword] = useState<boolean>(false);
 
   const [backendStaffClaims, setBackendStaffClaims] = useState<{
     userId?: string;
@@ -599,6 +604,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           }
 
           if (isUnauthorized) {
+            if (Platform.OS === "web") {
+              storeOneTimeSsoError(
+                "edge_internal_sso_error",
+                "Your session could not be verified. Please sign in again."
+              );
+            }
             try {
               if (signOutRef.current !== undefined) {
                 await signOutRef.current();
@@ -704,10 +715,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           ? (Array.isArray(signIn.supportedSecondFactors) ? signIn.supportedSecondFactors : [])
           : (Array.isArray(signIn.supportedFirstFactors) ? signIn.supportedFirstFactors : []);
 
+      const seenStrategies = new Set<MfaStrategy>();
       const factors: SupportedFactor[] = [];
       for (const f of rawFactors) {
         const strat = extractStrategy(f);
-        if (strat !== undefined) {
+        if (strat !== undefined && !seenStrategies.has(strat)) {
+          seenStrategies.add(strat);
           factors.push({
             strategy: strat,
             safeIdentifier: extractSafeIdentifier(f),
@@ -715,17 +728,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
       }
 
+      // Safe fallback when Clerk requests Client Trust / second-factor / first-factor verification
+      // but the SDK resource has not populated supportedSecondFactors / supportedFirstFactors yet.
       if (factors.length === 0) {
-        console.error("[AuthContext] Challenge requested with no supported verification factors.", {
-          status,
-          stage,
+        const safeEmailHint = fallbackEmail.includes("@") ? fallbackEmail.trim() : undefined;
+        factors.push({
+          strategy: "email_code",
+          safeIdentifier: safeEmailHint,
         });
-        throw new Error(
-          "Additional verification is required for this account. Please contact your system administrator."
-        );
       }
 
-      // Prefer email_code or phone_code if available so OTP is dispatched cleanly
+      const priorityOrder: Record<MfaStrategy, number> = {
+        email_code: 0,
+        phone_code: 1,
+        totp: 2,
+      };
+      factors.sort((a, b) => priorityOrder[a.strategy] - priorityOrder[b.strategy]);
+
       const initialFactor = factors[0];
       await dispatchOtpCode(stage, initialFactor.strategy);
 
@@ -734,18 +753,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return true;
     };
 
-    // Step 1: Regular Clerk Credentials Authentication
+    // Step 1: Regular Clerk Credentials Authentication (supports both Email and Username)
+    let passwordAccepted = false;
     try {
-      let res;
+      const trimmedIdentifier = email.trim();
       try {
-        res = await signIn.password({
-          emailAddress: email,
+        const res = await signIn.password({
+          identifier: trimmedIdentifier,
           password,
         });
 
         if (res.error !== null && res.error !== undefined) {
           throw res.error;
         }
+        passwordAccepted = true;
       } catch (pwErr: unknown) {
         const errMsg = pwErr instanceof Error ? pwErr.message : String(pwErr);
         const errCode = typeof pwErr === "object" && pwErr !== null ? Reflect.get(pwErr, "code") : undefined;
@@ -766,13 +787,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
         const createFn = typeof signIn === "object" && signIn !== null ? Reflect.get(signIn, "create") : undefined;
         if (isStrategyInvalid && typeof createFn === "function") {
-          const createRes: unknown = await Reflect.apply(createFn, signIn, [{ identifier: email }]);
+          const createRes: unknown = await Reflect.apply(createFn, signIn, [{ identifier: trimmedIdentifier }]);
           if (typeof createRes === "object" && createRes !== null) {
             const createErr = Reflect.get(createRes, "error");
             if (createErr !== null && createErr !== undefined) {
               throw createErr;
             }
           }
+          passwordAccepted = true;
         } else {
           throw pwErr;
         }
@@ -781,8 +803,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (signIn.status === "complete") {
         failedLoginCountRef.current = 0;
         lockoutUntilMsRef.current = 0;
-        await signIn.finalize();
-      } else if (await prepareChallengeFromCurrentSignIn(email)) {
+        const finRes = await signIn.finalize();
+        if (finRes.error !== null && finRes.error !== undefined) {
+          throw finRes.error;
+        }
+      } else if (signIn.status === "needs_new_password") {
+        failedLoginCountRef.current = 0;
+        lockoutUntilMsRef.current = 0;
+        setNewPasswordError(null);
+        setNeedsNewPassword(true);
+      } else if (await prepareChallengeFromCurrentSignIn(trimmedIdentifier)) {
         // OTP challenge dispatched cleanly and modal opened
       } else {
         console.error("[AuthContext] Incomplete sign-in status:", signIn.status);
@@ -792,16 +822,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setIsMembershipVerified(false);
       setMfaFactors(null);
       setMfaStage(null);
-      failedLoginCountRef.current += 1;
-      if (
-        publicConfig.maxFailedLogins > 0 &&
-        failedLoginCountRef.current >= publicConfig.maxFailedLogins
-      ) {
-        lockoutUntilMsRef.current = Date.now() + 5 * 60 * 1000;
-        failedLoginCountRef.current = 0;
-        throw new Error(
-          `Maximum failed sign-in attempts (${publicConfig.maxFailedLogins}) reached. Account temporarily locked for 5 minutes.`
-        );
+      if (!passwordAccepted) {
+        failedLoginCountRef.current += 1;
+        if (
+          publicConfig.maxFailedLogins > 0 &&
+          failedLoginCountRef.current >= publicConfig.maxFailedLogins
+        ) {
+          lockoutUntilMsRef.current = Date.now() + 5 * 60 * 1000;
+          failedLoginCountRef.current = 0;
+          throw new Error(
+            `Maximum failed sign-in attempts (${publicConfig.maxFailedLogins}) reached. Account temporarily locked for 5 minutes.`
+          );
+        }
       }
       const parsedMessage = parseAuthError(err, "Invalid email or password. Please try again.");
       throw new Error(parsedMessage);
@@ -842,9 +874,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       if (signIn.status === "complete") {
-        await signIn.finalize();
+        failedLoginCountRef.current = 0;
+        lockoutUntilMsRef.current = 0;
+        const finRes = await signIn.finalize();
+        if (finRes.error !== null && finRes.error !== undefined) throw finRes.error;
         setMfaFactors(null);
         setMfaStage(null);
+      } else if (signIn.status === "needs_new_password") {
+        failedLoginCountRef.current = 0;
+        lockoutUntilMsRef.current = 0;
+        setMfaFactors(null);
+        setMfaStage(null);
+        setNewPasswordError(null);
+        setNeedsNewPassword(true);
       } else if (
         signIn.status === "needs_second_factor" ||
         signIn.status === "needs_client_trust"
@@ -853,10 +895,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const secondFactorsRaw = Array.isArray(signIn.supportedSecondFactors)
           ? signIn.supportedSecondFactors
           : [];
+        const seenNext = new Set<MfaStrategy>();
         const nextFactors: SupportedFactor[] = [];
         for (const f of secondFactorsRaw) {
           const strat = extractStrategy(f);
-          if (strat !== undefined) {
+          if (strat !== undefined && !seenNext.has(strat)) {
+            seenNext.add(strat);
             nextFactors.push({
               strategy: strat,
               safeIdentifier: extractSafeIdentifier(f),
@@ -864,11 +908,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           }
         }
         if (nextFactors.length === 0) {
-          console.error("[AuthContext] Second factor requested with no available verification factors.");
-          throw new Error(
-            "Additional verification is required for this account. Please contact your system administrator."
-          );
+          nextFactors.push({
+            strategy: "email_code",
+            safeIdentifier:
+              typeof signIn.identifier === "string" && signIn.identifier.includes("@")
+                ? signIn.identifier
+                : undefined,
+          });
         }
+        const priorityOrder: Record<MfaStrategy, number> = {
+          email_code: 0,
+          phone_code: 1,
+          totp: 2,
+        };
+        nextFactors.sort((a, b) => priorityOrder[a.strategy] - priorityOrder[b.strategy]);
+
         if (nextFactors[0].strategy === "email_code") {
           const sendRes = await signIn.mfa.sendEmailCode();
           if (sendRes.error !== null && sendRes.error !== undefined) throw sendRes.error;
@@ -932,6 +986,74 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const cancelMfaVerification = () => {
     setMfaFactors(null);
     setMfaStage(null);
+    setNeedsNewPassword(false);
+    setNewPasswordError(null);
+    if (signIn !== null && signIn !== undefined) {
+      void signIn.reset();
+    }
+  };
+
+  const handleSubmitNewPassword = async () => {
+    if (signIn === null || signIn === undefined) {
+      setNewPasswordError("Authentication service is not loaded yet.");
+      return;
+    }
+    if (newPasswordValue.length < 8) {
+      setNewPasswordError("Password must be at least 8 characters long.");
+      return;
+    }
+    if (newPasswordValue !== confirmNewPasswordValue) {
+      setNewPasswordError("Passwords do not match.");
+      return;
+    }
+
+    setNewPasswordError(null);
+    setIsSubmittingNewPassword(true);
+    try {
+      const submitRes = await signIn.resetPasswordEmailCode.submitPassword({
+        password: newPasswordValue,
+      });
+      if (submitRes.error !== null && submitRes.error !== undefined) {
+        throw submitRes.error;
+      }
+
+      if (signIn.status === "complete") {
+        const finRes = await signIn.finalize();
+        if (finRes.error !== null && finRes.error !== undefined) {
+          throw finRes.error;
+        }
+        setNeedsNewPassword(false);
+        setNewPasswordValue("");
+        setConfirmNewPasswordValue("");
+      } else if (
+        signIn.status === "needs_second_factor" ||
+        signIn.status === "needs_client_trust"
+      ) {
+        setNeedsNewPassword(false);
+        setNewPasswordValue("");
+        setConfirmNewPasswordValue("");
+        const sendRes = await signIn.mfa.sendEmailCode();
+        if (sendRes.error !== null && sendRes.error !== undefined) {
+          throw sendRes.error;
+        }
+        setMfaStage("second_factor");
+        setMfaFactors([
+          {
+            strategy: "email_code",
+            safeIdentifier:
+              typeof signIn.identifier === "string" && signIn.identifier.includes("@")
+                ? signIn.identifier
+                : undefined,
+          },
+        ]);
+      } else {
+        setNewPasswordError("Password updated, but sign-in requires another step. Please sign in again.");
+      }
+    } catch (err: unknown) {
+      setNewPasswordError(parseAuthError(err, "Unable to update password. Please try again."));
+    } finally {
+      setIsSubmittingNewPassword(false);
+    }
   };
 
   const handleConfirmRegion = async (selectedRegionCode: string) => {
@@ -1208,6 +1330,89 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               onResendOtp={resendMfaOtp}
               onCancel={cancelMfaVerification}
             />
+          ) : null}
+          {needsNewPassword ? (
+            <Modal
+              visible={needsNewPassword}
+              transparent
+              animationType="fade"
+              onRequestClose={cancelMfaVerification}
+            >
+              <View style={idleWarningStyles.backdrop}>
+                <View style={idleWarningStyles.card}>
+                  <Text style={idleWarningStyles.title}>Set New Password</Text>
+                  <Text style={idleWarningStyles.description}>
+                    Choose a new password (at least 8 characters) to complete sign-in.
+                  </Text>
+                  {newPasswordError !== null ? (
+                    <Text
+                      style={{
+                        color: "#DC2626",
+                        fontSize: 12,
+                        textAlign: "center",
+                        marginBottom: 12,
+                      }}
+                    >
+                      {newPasswordError}
+                    </Text>
+                  ) : null}
+                  <TextInput
+                    value={newPasswordValue}
+                    onChangeText={setNewPasswordValue}
+                    placeholder="New password"
+                    secureTextEntry
+                    editable={!isSubmittingNewPassword}
+                    style={{
+                      width: "100%",
+                      borderWidth: 1,
+                      borderColor: "#CBD5E1",
+                      borderRadius: 10,
+                      paddingHorizontal: 12,
+                      paddingVertical: 10,
+                      marginBottom: 10,
+                      color: "#0F172A",
+                    }}
+                  />
+                  <TextInput
+                    value={confirmNewPasswordValue}
+                    onChangeText={setConfirmNewPasswordValue}
+                    placeholder="Confirm password"
+                    secureTextEntry
+                    editable={!isSubmittingNewPassword}
+                    style={{
+                      width: "100%",
+                      borderWidth: 1,
+                      borderColor: "#CBD5E1",
+                      borderRadius: 10,
+                      paddingHorizontal: 12,
+                      paddingVertical: 10,
+                      marginBottom: 16,
+                      color: "#0F172A",
+                    }}
+                  />
+                  <View style={idleWarningStyles.buttonRow}>
+                    <TouchableOpacity
+                      onPress={() => void handleSubmitNewPassword()}
+                      disabled={isSubmittingNewPassword}
+                      style={idleWarningStyles.stayBtn}
+                      activeOpacity={0.85}
+                    >
+                      <Text style={idleWarningStyles.stayBtnText}>
+                        {isSubmittingNewPassword ? "Updating..." : "Update Password"}
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={cancelMfaVerification}
+                      disabled={isSubmittingNewPassword}
+                      style={idleWarningStyles.signOutBtn}
+                      activeOpacity={0.85}
+                    >
+                      <Text style={idleWarningStyles.signOutBtnText}>Cancel</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              </View>
+            </Modal>
           ) : null}
           {showRegionModal ? (
             <RegionSelectionModal

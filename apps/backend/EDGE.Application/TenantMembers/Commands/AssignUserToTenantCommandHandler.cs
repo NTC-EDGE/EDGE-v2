@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
+using Microsoft.Extensions.Logging;
 using EDGE.Domain.Authorization;
 using EDGE.Domain.Entities;
 using EDGE.Domain.Enums;
@@ -21,6 +22,8 @@ public class AssignUserToTenantCommandHandler : IRequestHandler<AssignUserToTena
     private readonly ITenantContextService _tenantContextService;
     private readonly IUserRepository _userRepository;
     private readonly IUnitOfWork _unitOfWork;
+    private readonly IClerkUserService? _clerkUserService;
+    private readonly ILogger<AssignUserToTenantCommandHandler>? _logger;
 
     public AssignUserToTenantCommandHandler(
         ITenantRepository tenantRepository,
@@ -29,7 +32,9 @@ public class AssignUserToTenantCommandHandler : IRequestHandler<AssignUserToTena
         ITenantContextService tenantContextService,
         IUserRepository userRepository,
         IUnitOfWork unitOfWork,
-        IFieldOfficeRepository? fieldOfficeRepository = null)
+        IFieldOfficeRepository? fieldOfficeRepository = null,
+        IClerkUserService? clerkUserService = null,
+        ILogger<AssignUserToTenantCommandHandler>? logger = null)
     {
         _tenantRepository = tenantRepository;
         _memberRepository = memberRepository;
@@ -38,6 +43,8 @@ public class AssignUserToTenantCommandHandler : IRequestHandler<AssignUserToTena
         _userRepository = userRepository;
         _unitOfWork = unitOfWork;
         _fieldOfficeRepository = fieldOfficeRepository;
+        _clerkUserService = clerkUserService;
+        _logger = logger;
     }
 
     public async Task<TenantMemberDto> Handle(AssignUserToTenantCommand request, CancellationToken cancellationToken)
@@ -118,6 +125,8 @@ public class AssignUserToTenantCommandHandler : IRequestHandler<AssignUserToTena
             var user = existingAssignment.UserId.HasValue
                 ? await _userRepository.GetByIdAsync(existingAssignment.UserId.Value, cancellationToken)
                 : null;
+
+            await TrySyncClerkMetadataAsync(user, request.TenantId, role.Key);
 
             return new TenantMemberDto
             {
@@ -209,6 +218,8 @@ public class AssignUserToTenantCommandHandler : IRequestHandler<AssignUserToTena
             ? await _userRepository.GetByIdAsync(savedMember.UserId.Value, cancellationToken)
             : null;
 
+        await TrySyncClerkMetadataAsync(assignedUser, request.TenantId, role.Key);
+
         return new TenantMemberDto
         {
             Id = savedMember.Id,
@@ -232,5 +243,30 @@ public class AssignUserToTenantCommandHandler : IRequestHandler<AssignUserToTena
             LastModifiedAt = savedMember.LastModifiedAt,
             LastModifiedBy = savedMember.LastModifiedBy
         };
+    }
+
+    private async Task TrySyncClerkMetadataAsync(User? user, Guid tenantId, string roleKey)
+    {
+        if (_clerkUserService == null || user == null || string.IsNullOrWhiteSpace(user.AuthUserId) || !user.AuthUserId.StartsWith("user_", StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        try
+        {
+            await _clerkUserService.UpdateUserMetadataAsync(user.AuthUserId, new UserMetadataPayload
+            {
+                PublicMetadata = new
+                {
+                    role = roleKey,
+                    tenant_id = tenantId.ToString(),
+                    is_super_admin = user.IsSuperAdmin
+                }
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "Best-effort Clerk metadata sync failed after assigning user {UserId} to tenant {TenantId}.", user.Id, tenantId);
+        }
     }
 }

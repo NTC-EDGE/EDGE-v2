@@ -56,7 +56,7 @@ public class TenantContextService : ITenantContextService
                 .FirstOrDefaultAsync(u => u.AuthUserId == authUserId && !u.IsDeleted, cancellationToken);
         }
 
-        if (_cachedUser == null && !string.IsNullOrWhiteSpace(email))
+        if (_cachedUser == null && !string.IsNullOrWhiteSpace(email) && _currentUserService.IsEmailVerified)
         {
             var normalizedEmail = email.Trim().ToLowerInvariant();
             _cachedUser = await _dbContext.Users

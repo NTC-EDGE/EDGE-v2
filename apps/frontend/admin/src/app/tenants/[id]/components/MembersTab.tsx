@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useMemo, useEffect } from "react";
+import Link from "next/link";
 import {
   Users,
   UserPlus,
@@ -17,6 +18,11 @@ import {
   EyeOff,
   Search,
   Clock,
+  AlertTriangle,
+  CheckCircle2,
+  Copy,
+  Check,
+  Send,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ActionMenu } from "@/components/ui/action-menu";
@@ -70,7 +76,19 @@ interface NewEmployeeFormData {
   designation: string;
   provisioningMethod: "email" | "manual";
   password: string;
+  confirmPassword: string;
+  sendWelcomeEmail: boolean;
   redirectUrl: string;
+}
+
+interface ProvisioningSummaryState {
+  title: string;
+  fullName: string;
+  email: string;
+  emailSent: boolean;
+  emailMessage: string;
+  temporaryPassword: string | null;
+  portalUrl: string | null;
 }
 
 function isLocalhostUrl(rawUrl: string): boolean {
@@ -106,11 +124,12 @@ function computeDefaultInvitationRedirectUrl(configuredInternalBaseUrl: string |
           : cleanBase;
       }
     } catch {
-      // Fall through to currentOrigin
+      // Fall through and let backend resolve INTERNAL_PORTAL_BASE_URL
     }
   }
 
-  return currentOrigin.length > 0 ? `${currentOrigin.replace(/\/+$/, "")}/sign-in` : "";
+  // Never fall back to the Admin portal origin (/sign-in) for internal regional staff.
+  return "";
 }
 
 function isRecord(val: unknown): val is Record<string, unknown> {
@@ -150,7 +169,7 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
   } = useTenantMemberService();
   const { useFieldOffices } = useFieldOfficeService();
   const { useRoles } = useRoleService();
-  const { useUsers, createUser } = useUserService();
+  const { useUsers, createUser, resendOnboardingEmail } = useUserService();
   const { config: publicSystemConfig } = usePublicSystemConfig({ revalidateOnFocus: false });
 
   const defaultInvitationRedirectUrl = useMemo(
@@ -171,6 +190,9 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
   const [showPassword, setShowPassword] = useState(false);
   const [selectedMember, setSelectedMember] = useState<TenantMember | null>(null);
   const [viewingMemberId, setViewingMemberId] = useState<string | null>(null);
+  const [provisioningSummary, setProvisioningSummary] = useState<ProvisioningSummaryState | null>(null);
+  const [copiedField, setCopiedField] = useState<string | null>(null);
+  const [resendingUserId, setResendingUserId] = useState<string | null>(null);
 
   const isFormOpen = isAddEmployeeOpen || isEditMemberOpen || isVacateModalOpen || isFillModalOpen;
   const isAssignMode = (isAddEmployeeOpen && addMode === "assign") || isFillModalOpen;
@@ -210,6 +232,8 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
     designation: "",
     provisioningMethod: "email",
     password: "",
+    confirmPassword: "",
+    sendWelcomeEmail: true,
     redirectUrl: "",
   });
 
@@ -350,6 +374,8 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
       designation: "",
       provisioningMethod: "email",
       password: "",
+      confirmPassword: "",
+      sendWelcomeEmail: true,
       redirectUrl: defaultInvitationRedirectUrl,
     });
 
@@ -422,10 +448,22 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
 
       const matchedRole = rolesList.find((r) => r.id === newEmployeeData.roleId);
       const isEmailInvitation = newEmployeeData.provisioningMethod === "email";
+      const rawManualPassword = newEmployeeData.password.trim();
+      if (!isEmailInvitation && rawManualPassword.length > 0) {
+        if (rawManualPassword.length < 8) {
+          showToast.error("Password must be at least 8 characters long.");
+          return;
+        }
+        if (rawManualPassword !== newEmployeeData.confirmPassword.trim()) {
+          showToast.error("Passwords do not match.");
+          return;
+        }
+      }
+
       const manualPassword =
-        newEmployeeData.provisioningMethod === "manual" && newEmployeeData.password.trim().length > 0
-          ? newEmployeeData.password.trim()
-          : undefined;
+        !isEmailInvitation && rawManualPassword.length > 0 ? rawManualPassword : undefined;
+      const resolvedRedirect =
+        newEmployeeData.redirectUrl.trim() || defaultInvitationRedirectUrl || undefined;
 
       setIsSubmitting(true);
       try {
@@ -446,10 +484,9 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
           position: newEmployeeData.position.trim(),
           designation: newEmployeeData.designation.trim() || undefined,
           sendInvitation: isEmailInvitation,
+          sendWelcomeEmail: isEmailInvitation ? true : newEmployeeData.sendWelcomeEmail,
           password: manualPassword,
-          redirectUrl: isEmailInvitation
-            ? (newEmployeeData.redirectUrl.trim() || defaultInvitationRedirectUrl || undefined)
-            : undefined,
+          redirectUrl: resolvedRedirect,
         });
 
         await mutateMembers();
@@ -461,20 +498,29 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
           typeof created.temporaryPassword === "string" && created.temporaryPassword.length > 0
             ? created.temporaryPassword
             : null;
-        if (isEmailInvitation) {
-          showToast.success(
-            emailSent
-              ? `Account created for ${fullName}. Onboarding email sent to ${newEmployeeData.email}.`
-              : `Account created for ${fullName}. They can sign in or use Forgot Password with ${newEmployeeData.email}.`
-          );
-        } else if (tempPwd !== null) {
-          showToast.success(
-            `Account created for ${fullName} (${currentTenant.name}). Temporary password: ${tempPwd}`
-          );
+        const emailMsg =
+          typeof created.emailDeliveryMessage === "string" && created.emailDeliveryMessage.trim().length > 0
+            ? created.emailDeliveryMessage
+            : emailSent
+              ? `Onboarding email delivered to ${created.email}.`
+              : "Onboarding email could not be delivered. Check System Configuration > Email.";
+
+        setProvisioningSummary({
+          title: "Account Created",
+          fullName,
+          email: created.email,
+          emailSent,
+          emailMessage: emailMsg,
+          temporaryPassword: tempPwd,
+          portalUrl: created.resolvedRedirectUrl ?? resolvedRedirect ?? null,
+        });
+
+        if (emailSent) {
+          showToast.success(`Account created for ${fullName}. Onboarding email sent.`);
+        } else if (isEmailInvitation || newEmployeeData.sendWelcomeEmail) {
+          showToast.error(`Account created for ${fullName}, but email delivery failed. Copy the credentials from the dialog.`);
         } else {
-          showToast.success(
-            `Account created for ${fullName} and assigned to ${currentTenant.name}.`
-          );
+          showToast.success(`Account created for ${fullName} and assigned to ${currentTenant.name}.`);
         }
       } catch (err: unknown) {
         showToast.error(getErrorMessage(err, "Failed to create employee account."));
@@ -619,8 +665,66 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
     }
   };
 
+  const handleCopyValue = async (field: string, value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedField(field);
+      setTimeout(() => setCopiedField((prev) => (prev === field ? null : prev)), 2000);
+    } catch {
+      showToast.error("Unable to copy to clipboard.");
+    }
+  };
+
+  const handleResendOnboarding = async (member: TenantMember) => {
+    if (!member.userId) return;
+    setResendingUserId(member.userId);
+    try {
+      const result = await resendOnboardingEmail(member.userId, {
+        tenantId,
+        resetTemporaryPassword: true,
+        redirectUrl: defaultInvitationRedirectUrl || undefined,
+      });
+
+      const fullName = `${member.userFirstName || ""} ${member.userLastName || ""}`.trim() || result.email;
+      const delivered = result.succeeded && !result.simulated;
+      const detail =
+        result.errorDetail && result.errorDetail.trim().length > 0
+          ? `${result.message} ${result.errorDetail}`
+          : result.message;
+
+      setProvisioningSummary({
+        title: "Onboarding Email Status",
+        fullName,
+        email: result.email,
+        emailSent: delivered,
+        emailMessage: detail,
+        temporaryPassword: result.temporaryPassword ?? null,
+        portalUrl: result.resolvedRedirectUrl ?? defaultInvitationRedirectUrl ?? null,
+      });
+
+      if (delivered) {
+        showToast.success(`Onboarding email resent to ${result.email}.`);
+      } else {
+        showToast.error("Onboarding email could not be delivered. Copy the temporary password from the dialog.");
+      }
+    } catch (err: unknown) {
+      showToast.error(getErrorMessage(err, "Failed to resend onboarding email."));
+    } finally {
+      setResendingUserId(null);
+    }
+  };
+
   return (
     <div className="space-y-4 min-w-0">
+      {!currentTenant.isActive && (
+        <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-200 text-xs flex items-center gap-2.5">
+          <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+          <span>
+            This regional office is <strong>Inactive</strong>. Activate it so assigned staff can sign in to the Internal Portal.
+          </span>
+        </div>
+      )}
+
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
         <div>
           <h3 className="text-base font-bold text-slate-900 dark:text-white">Tenant Employees &amp; Positions</h3>
@@ -882,6 +986,18 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
                       },
                       ...(canManageTenantMembers
                         ? [
+                            ...(member.userId
+                              ? [
+                                  {
+                                    label:
+                                      resendingUserId === member.userId
+                                        ? "Sending Onboarding Email..."
+                                        : "Resend Onboarding Email",
+                                    icon: Send,
+                                    onClick: () => void handleResendOnboarding(member),
+                                  },
+                                ]
+                              : []),
                             {
                               label: "Edit Employee Details",
                               icon: Edit2,
@@ -1135,26 +1251,56 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
                   )}
 
                   {newEmployeeData.provisioningMethod === "manual" && (
-                    <div className="space-y-1 pt-1">
-                      <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center justify-between">
-                        <span>Initial Password <span className="text-slate-400 font-normal">(Optional)</span></span>
-                      </label>
-                      <div className="relative">
-                        <input
-                          type={showPassword ? "text" : "password"}
-                          placeholder="Leave blank for auto-generated password (NtcStaff_XXXXX!)"
-                          value={newEmployeeData.password}
-                          onChange={(e) => setNewEmployeeData({ ...newEmployeeData, password: e.target.value })}
-                          className="w-full px-3 py-2 pr-9 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowPassword(!showPassword)}
-                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                        >
-                          {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                        </button>
+                    <div className="space-y-3 pt-1">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="space-y-1">
+                          <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                            Password <span className="text-slate-400 font-normal">(Optional)</span>
+                          </label>
+                          <div className="relative">
+                            <input
+                              type={showPassword ? "text" : "password"}
+                              placeholder="Blank = auto-generated"
+                              value={newEmployeeData.password}
+                              onChange={(e) => setNewEmployeeData({ ...newEmployeeData, password: e.target.value })}
+                              className="w-full px-3 py-2 pr-9 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowPassword(!showPassword)}
+                              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                            >
+                              {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="space-y-1">
+                          <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                            Confirm Password
+                          </label>
+                          <input
+                            type={showPassword ? "text" : "password"}
+                            placeholder="Re-enter password"
+                            disabled={newEmployeeData.password.trim().length === 0}
+                            value={newEmployeeData.confirmPassword}
+                            onChange={(e) => setNewEmployeeData({ ...newEmployeeData, confirmPassword: e.target.value })}
+                            className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-50"
+                          />
+                        </div>
                       </div>
+
+                      <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={newEmployeeData.sendWelcomeEmail}
+                          onChange={(e) =>
+                            setNewEmployeeData({ ...newEmployeeData, sendWelcomeEmail: e.target.checked })
+                          }
+                          className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                        />
+                        <span>Send welcome email with sign-in instructions</span>
+                      </label>
                     </div>
                   )}
                 </div>
@@ -1744,6 +1890,117 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
         isSubmitting={isSubmitting}
         onConfirm={handleFillPositionConfirm}
       />
+
+      {/* Account Provisioning & Email Status Dialog */}
+      <Dialog
+        open={provisioningSummary !== null}
+        onOpenChange={(open) => {
+          if (!open) setProvisioningSummary(null);
+        }}
+      >
+        <DialogContent className="w-[calc(100vw-24px)] sm:max-w-[440px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white p-5">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold flex items-center gap-2">
+              {provisioningSummary?.emailSent ? (
+                <CheckCircle2 className="w-5 h-5 text-emerald-500 shrink-0" />
+              ) : (
+                <AlertTriangle className="w-5 h-5 text-amber-500 shrink-0" />
+              )}
+              <span>{provisioningSummary?.title ?? "Account Created"}</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500 dark:text-slate-400">
+              {provisioningSummary?.fullName}
+            </DialogDescription>
+          </DialogHeader>
+
+          {provisioningSummary !== null && (
+            <div className="space-y-3 pt-1">
+              <div
+                className={`p-3 rounded-xl border text-xs space-y-1.5 ${
+                  provisioningSummary.emailSent
+                    ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-800 dark:text-emerald-200"
+                    : "bg-amber-500/10 border-amber-500/30 text-amber-800 dark:text-amber-200"
+                }`}
+              >
+                <p className="font-semibold">
+                  {provisioningSummary.emailSent ? "Onboarding Email Sent" : "Email Not Delivered"}
+                </p>
+                <p className="leading-snug opacity-90">{provisioningSummary.emailMessage}</p>
+                {!provisioningSummary.emailSent && (
+                  <Link
+                    href="/system-config"
+                    className="inline-block underline font-semibold hover:opacity-80"
+                  >
+                    Open Email Configuration
+                  </Link>
+                )}
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-bold uppercase text-slate-500">Email</p>
+                    <p className="text-xs font-mono truncate">{provisioningSummary.email}</p>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void handleCopyValue("email", provisioningSummary.email)}
+                    className="h-7 px-2 text-xs shrink-0"
+                  >
+                    {copiedField === "email" ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                  </Button>
+                </div>
+
+                {provisioningSummary.temporaryPassword !== null && (
+                  <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-bold uppercase text-slate-500">Temporary Password</p>
+                      <p className="text-xs font-mono font-semibold truncate">{provisioningSummary.temporaryPassword}</p>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() =>
+                        void handleCopyValue("password", provisioningSummary.temporaryPassword ?? "")
+                      }
+                      className="h-7 px-2 text-xs shrink-0"
+                    >
+                      {copiedField === "password" ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                    </Button>
+                  </div>
+                )}
+
+                {provisioningSummary.portalUrl !== null && provisioningSummary.portalUrl.length > 0 && (
+                  <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-bold uppercase text-slate-500">Portal URL</p>
+                      <p className="text-xs font-mono truncate">{provisioningSummary.portalUrl}</p>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void handleCopyValue("url", provisioningSummary.portalUrl ?? "")}
+                      className="h-7 px-2 text-xs shrink-0"
+                    >
+                      {copiedField === "url" ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                    </Button>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          <DialogFooter className="pt-3">
+            <Button type="button" onClick={() => setProvisioningSummary(null)} className="w-full sm:w-auto">
+              Close
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

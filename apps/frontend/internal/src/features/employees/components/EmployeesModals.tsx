@@ -5,6 +5,10 @@ import { EmployeeFormModal } from './EmployeeFormModal';
 import { ChangeEmployeeEmailModal } from './ChangeEmployeeEmailModal';
 import { DeleteConfirmModal } from './DeleteConfirmModal';
 import { ReassignFieldOfficeModal } from './ReassignFieldOfficeModal';
+import {
+  EmployeeOnboardingResultModal,
+  EmployeeOnboardingResult,
+} from './EmployeeOnboardingResultModal';
 
 interface EmployeesModalsProps {
   isFormModalOpen: boolean;
@@ -13,6 +17,9 @@ interface EmployeesModalsProps {
   fieldOffices: FieldOffice[];
   onCloseFormModal: () => void;
   onSaveEmployee: (data: Partial<Employee>) => Promise<void>;
+  onAssignExistingSuccess?: () => Promise<void>;
+  onboardingResult?: EmployeeOnboardingResult | null;
+  onCloseOnboardingResult?: () => void;
   isChangeEmailModalOpen: boolean;
   changingEmailEmployee: Employee | null;
   onCloseChangeEmailModal: () => void;
@@ -34,6 +41,9 @@ export function EmployeesModals({
   fieldOffices,
   onCloseFormModal,
   onSaveEmployee,
+  onAssignExistingSuccess,
+  onboardingResult = null,
+  onCloseOnboardingResult,
   isChangeEmailModalOpen,
   changingEmailEmployee,
   onCloseChangeEmailModal,
@@ -53,8 +63,14 @@ export function EmployeesModals({
         visible={isFormModalOpen}
         onClose={onCloseFormModal}
         onSave={onSaveEmployee}
+        onAssignSuccess={onAssignExistingSuccess}
         initialEmployee={editingEmployee}
         tenantId={currentTenantId}
+      />
+
+      <EmployeeOnboardingResultModal
+        result={onboardingResult}
+        onClose={() => onCloseOnboardingResult?.()}
       />
 
       <ChangeEmployeeEmailModal

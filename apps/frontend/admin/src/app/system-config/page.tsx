@@ -160,7 +160,7 @@ const CONFIG_DESCRIPTIONS: Record<string, string> = {
   MAX_FAILED_LOGINS: "Number of consecutive failed sign-in attempts before temporary account lockout.",
   EMAIL_ENABLED: "Master switch to enable or disable outbound SMTP email delivery across the portal.",
   SMTP_SERVER: "Outbound SMTP server hostname (e.g. smtp.ntc.gov.ph or smtp.gmail.com).",
-  SMTP_PORT: "Outbound SMTP server port (typically 587 for STARTTLS or 465 for SSL).",
+  SMTP_PORT: "Outbound SMTP server port (use 587 for STARTTLS; Port 465 implicit SSL is not supported).",
   SMTP_USE_SSL: "Enable SSL/TLS encryption for SMTP connections.",
   SMTP_USERNAME: "SMTP authentication username or account email address.",
   SMTP_PASSWORD: "SMTP authentication password or App Password.",
@@ -312,7 +312,7 @@ export default function SystemConfigPage() {
   const [pendingNavigation, setPendingNavigation] = useState<PendingNavigationTarget>(null);
 
   // Fetch all system configuration records at once so dirty tracking works across all tabs
-  const { data: responseData, mutate, error } = useSystemConfigs(1, 100);
+  const { data: responseData, mutate, error } = useSystemConfigs(1, 500);
 
   const configs: SystemConfig[] = useMemo(() => {
     if (Array.isArray(responseData)) return responseData;
@@ -540,10 +540,70 @@ export default function SystemConfigPage() {
     [matchingGroupsForSearch]
   );
 
+  const validatePendingEmailConfigs = useCallback(
+    (keys: string[]): string | null => {
+      if (keys.includes("SMTP_PORT")) {
+        const rawPort = (configsState["SMTP_PORT"] ?? "").trim();
+        if (rawPort.length > 0) {
+          const parsed = Number.parseInt(rawPort, 10);
+          if (!Number.isFinite(parsed) || String(parsed) !== rawPort || parsed < 1 || parsed > 65535) {
+            return "SMTP Port must be a number between 1 and 65535.";
+          }
+          if (parsed === 465) {
+            return "Port 465 (Implicit SSL) is not supported. Use Port 587 with STARTTLS.";
+          }
+        }
+      }
+
+      if (keys.includes("SMTP_FROM_EMAIL")) {
+        const rawFrom = (configsState["SMTP_FROM_EMAIL"] ?? "").trim();
+        if (rawFrom.length > 0 && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawFrom)) {
+          return "Sender From Email Address must be a valid email address.";
+        }
+      }
+
+      for (const urlKey of ["CLIENT_PORTAL_BASE_URL", "INTERNAL_PORTAL_BASE_URL"]) {
+        if (keys.includes(urlKey)) {
+          const rawUrl = (configsState[urlKey] ?? "").trim();
+          if (rawUrl.length > 0) {
+            try {
+              const parsed = new URL(rawUrl);
+              if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+                return `${CONFIG_LABELS[urlKey] ?? urlKey} must start with http:// or https://.`;
+              }
+            } catch {
+              return `${CONFIG_LABELS[urlKey] ?? urlKey} must be a valid http:// or https:// URL.`;
+            }
+          }
+        }
+      }
+
+      return null;
+    },
+    [configsState]
+  );
+
   const executeSaveDirtyConfigs = async (afterSaveNavigation?: PendingNavigationTarget) => {
-    const keysToPersist = dirtyKeys;
+    const existingDbKeys = new Set(configs.map((c) => c.key));
+    const hasAnyEmailEdit = dirtyKeys.some((k) => KEY_TO_CATEGORY[k] === "Email");
+    const missingEmailDefaults = hasAnyEmailEdit
+      ? (CATEGORY_KEYS.Email ?? []).filter(
+          (k) => k !== "SMTP_PASSWORD" && !existingDbKeys.has(k) && !dirtyKeys.includes(k)
+        )
+      : [];
+    const keysToPersist = [...dirtyKeys, ...missingEmailDefaults].filter(
+      (k) => !(k === "SMTP_PASSWORD" && (configsState[k] ?? "").trim() === "********")
+    );
+
     if (keysToPersist.length === 0) {
       setIsConfirmSaveOpen(false);
+      return;
+    }
+
+    const validationError = validatePendingEmailConfigs(keysToPersist);
+    if (validationError !== null) {
+      setIsConfirmSaveOpen(false);
+      setToast({ message: validationError, type: "error" });
       return;
     }
 
@@ -631,6 +691,20 @@ export default function SystemConfigPage() {
     setTestEmailResult(null);
 
     const parsedPort = Number.parseInt((configsState["SMTP_PORT"] ?? "587").trim(), 10);
+    if (parsedPort === 465 && isSmtpSslEnabled) {
+      setToast({
+        message: "Port 465 (Implicit SSL) is not supported. Use Port 587 with STARTTLS.",
+        type: "error",
+      });
+      return;
+    }
+
+    const rawPasswordInput = configsState["SMTP_PASSWORD"] ?? "";
+    const passwordOverride =
+      rawPasswordInput.length > 0 && rawPasswordInput.trim() !== "********"
+        ? rawPasswordInput
+        : undefined;
+
     const [res, err] = await safeAsync(
       sendTestEmail({
         recipientEmail: trimmedRecipient,
@@ -639,7 +713,7 @@ export default function SystemConfigPage() {
         smtpPort: Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : 587,
         useSsl: isSmtpSslEnabled,
         smtpUsername: (configsState["SMTP_USERNAME"] ?? "").trim() || undefined,
-        smtpPassword: configsState["SMTP_PASSWORD"] || undefined,
+        smtpPassword: passwordOverride,
         fromEmail: (configsState["SMTP_FROM_EMAIL"] ?? "").trim() || undefined,
         fromName: (configsState["SMTP_FROM_NAME"] ?? "").trim() || undefined,
       })
@@ -1297,7 +1371,7 @@ export default function SystemConfigPage() {
                     {
                       key: "SMTP_PASSWORD",
                       label: "SMTP Password / App Password",
-                      placeholder: "Enter SMTP password or app password",
+                      placeholder: "Leave blank to keep saved password, or enter a new password",
                       type: "password",
                     },
                     {
@@ -1367,7 +1441,7 @@ export default function SystemConfigPage() {
                       {renderModifiedBadge("SMTP_USE_SSL")}
                     </div>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Encrypts outbound SMTP traffic using TLS (port 587 STARTTLS or 465 SSL).
+                      Encrypts outbound SMTP traffic using STARTTLS (recommended: Port 587; Port 465 implicit SSL is unsupported).
                     </p>
                   </div>
 

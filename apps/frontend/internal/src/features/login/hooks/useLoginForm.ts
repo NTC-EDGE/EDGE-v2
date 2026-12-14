@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { Platform } from "react-native";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useSSO, useSignIn, useClerk } from "@clerk/expo";
+import { useSSO, useSignIn, useSignUp, useClerk } from "@clerk/expo";
 import {
   buildSameTabSsoUrls,
   consumeOneTimeSsoError,
   isGoogleSsoEnabled,
+  parseAuthError,
   safeAsync,
   startWebSameTabSso,
 } from "@edge/api";
@@ -20,6 +21,7 @@ function isRecordObject(value: unknown): value is Record<string, unknown> {
 export function useLoginForm() {
   const { loginWithClerk } = useAuthContext();
   const { signIn } = useSignIn();
+  const { signUp } = useSignUp();
   const clerk = useClerk();
   const { startSSOFlow } = useSSO();
   const showGoogleSso = isGoogleSsoEnabled({
@@ -55,51 +57,105 @@ export function useLoginForm() {
       return;
     }
 
+    const clerkStatus = (params.get("__clerk_status") ?? "").trim().toLowerCase();
     hasProcessedTicketRef.current = true;
+
+    const clearTicketUrlParams = () => {
+      params.delete("__clerk_ticket");
+      params.delete("__clerk_status");
+      const remaining = params.toString();
+      const cleanedUrl =
+        remaining.length > 0
+          ? `${window.location.pathname}?${remaining}`
+          : window.location.pathname;
+      window.history.replaceState(null, "", cleanedUrl);
+    };
 
     const exchangeTicket = async () => {
       const [res, err] = await safeAsync(async () => {
         const trimmedTicket = ticket.trim();
+
+        if (clerkStatus === "sign_up" && signUp !== null && signUp !== undefined) {
+          const signUpTicketRes = await signUp.ticket({ ticket: trimmedTicket });
+          if (signUpTicketRes.error !== null && signUpTicketRes.error !== undefined) {
+            throw signUpTicketRes.error;
+          }
+
+          if (signUp.status === "complete") {
+            const finRes = await signUp.finalize();
+            if (finRes.error !== null && finRes.error !== undefined) {
+              throw finRes.error;
+            }
+            clearTicketUrlParams();
+            return "complete";
+          }
+
+          return "incomplete_signup";
+        }
+
         const ticketRes = await signIn.ticket({ ticket: trimmedTicket });
         if (ticketRes.error !== null && ticketRes.error !== undefined) {
+          if (signUp !== null && signUp !== undefined) {
+            const fallbackSignUpRes = await signUp.ticket({ ticket: trimmedTicket });
+            if (fallbackSignUpRes.error === null || fallbackSignUpRes.error === undefined) {
+              if (signUp.status === "complete") {
+                const finRes = await signUp.finalize();
+                if (finRes.error !== null && finRes.error !== undefined) {
+                  throw finRes.error;
+                }
+                clearTicketUrlParams();
+                return "complete";
+              }
+              return "incomplete_signup";
+            }
+          }
           throw ticketRes.error;
         }
 
         if (signIn.status === "complete") {
-          await signIn.finalize();
-        } else {
-          const setActiveFn = isRecordObject(clerk) ? Reflect.get(clerk, "setActive") : undefined;
-          const createdSessionId = isRecordObject(signIn) ? Reflect.get(signIn, "createdSessionId") : undefined;
-          if (
-            typeof createdSessionId === "string" &&
-            createdSessionId.length > 0 &&
-            typeof setActiveFn === "function"
-          ) {
-            await Reflect.apply(setActiveFn, clerk, [{ session: createdSessionId }]);
+          const finRes = await signIn.finalize();
+          if (finRes.error !== null && finRes.error !== undefined) {
+            throw finRes.error;
           }
+          clearTicketUrlParams();
+          return "complete";
         }
 
-        // Remove ticket parameters from address bar once processed
-        params.delete("__clerk_ticket");
-        params.delete("__clerk_status");
-        const remaining = params.toString();
-        const cleanedUrl =
-          remaining.length > 0
-            ? `${window.location.pathname}?${remaining}`
-            : window.location.pathname;
-        window.history.replaceState(null, "", cleanedUrl);
-        return true;
+        const setActiveFn = isRecordObject(clerk) ? Reflect.get(clerk, "setActive") : undefined;
+        const createdSessionId = isRecordObject(signIn) ? Reflect.get(signIn, "createdSessionId") : undefined;
+        if (
+          typeof createdSessionId === "string" &&
+          createdSessionId.length > 0 &&
+          typeof setActiveFn === "function"
+        ) {
+          await Reflect.apply(setActiveFn, clerk, [{ session: createdSessionId }]);
+          clearTicketUrlParams();
+          return "complete";
+        }
+
+        return "incomplete_signin";
       });
 
       if (err !== null || res === null) {
         setToastMessage(
-          "Your invitation link has expired or was already used. Sign in with your email and password or use Forgot Password to set a new password."
+          parseAuthError(
+            err,
+            "Your invitation link has expired or was already used. Sign in with your email and password or use Forgot Password to set a new password."
+          )
+        );
+      } else if (res === "incomplete_signup") {
+        setToastMessage(
+          "Your invitation requires setting a password. Use Forgot Password with your invited email address to set your password."
+        );
+      } else if (res === "incomplete_signin") {
+        setToastMessage(
+          "Additional verification is required. Please sign in with your email and password to continue."
         );
       }
     };
 
     void exchangeTicket();
-  }, [signIn, clerk]);
+  }, [signIn, signUp, clerk]);
 
   const form = useForm<LoginFormData>({
     resolver: zodResolver(loginSchema),

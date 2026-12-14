@@ -17,6 +17,7 @@ using EDGE.Application.Users.Commands.DeleteUser;
 using EDGE.Application.Users.Commands.UpdateCurrentProfile;
 using EDGE.Application.Users.Commands.UpdateCurrentSignature;
 using EDGE.Application.Users.Commands.AdminCreateUser;
+using EDGE.Application.Users.Commands.ResendOnboardingEmail;
 using EDGE.Application.Users.Commands.SyncClerkUsers;
 using EDGE.Application.Users.Commands.ChangeUserEmail;
 
@@ -104,6 +105,17 @@ public static class UserEndpoints
             .Produces(StatusCodes.Status400BadRequest)
             .RequireAuthorization();
 
+        group.MapPost("/{id:guid}/resend-onboarding", ResendOnboardingEmail)
+            .WithName("ResendOnboardingEmail")
+            .WithSummary("Resend staff onboarding email")
+            .WithDescription("Resends the NTC EDGE onboarding email (optionally issuing a fresh temporary password) and returns delivery diagnostics.")
+            .Produces<ResendOnboardingEmailResultDto>(StatusCodes.Status200OK)
+            .ProducesValidationProblem()
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces(StatusCodes.Status403Forbidden)
+            .Produces(StatusCodes.Status400BadRequest)
+            .RequireAuthorization();
+
         group.MapPatch("/{id:guid}/super-admin", UpdateUserSuperAdmin)
             .WithName("UpdateUserSuperAdmin")
             .WithSummary("Update user super admin status")
@@ -154,6 +166,9 @@ public static class UserEndpoints
         EDGE.Application.Common.Interfaces.ICurrentUserService currentUserService,
         EDGE.Application.Common.Interfaces.IClerkUserService clerkUserService,
         EDGE.Application.Common.Interfaces.IUserRepository userRepository,
+        EDGE.Application.Common.Interfaces.ITenantRepository tenantRepository,
+        EDGE.Application.Common.Interfaces.ITenantMemberRepository tenantMemberRepository,
+        EDGE.Application.Common.Interfaces.IRoleRepository roleRepository,
         EDGE.Application.Common.Interfaces.IUserAuthorizationService userAuthorizationService,
         EDGE.Application.Common.Interfaces.IUnitOfWork unitOfWork)
     {
@@ -163,6 +178,13 @@ public static class UserEndpoints
 
         var user = await mediator.Send(
             new EDGE.Application.Users.Queries.GetUserByAuthUserId.GetUserByAuthUserIdQuery(authUserId));
+
+        if (user is not null && user.IsDeleted)
+        {
+            return Results.Json(
+                new { message = "Your account has been deactivated. Contact your administrator for assistance." },
+                statusCode: StatusCodes.Status403Forbidden);
+        }
 
         if (user is null)
         {
@@ -178,12 +200,14 @@ public static class UserEndpoints
             }
             if (clerkUser is not null)
             {
-                var primaryEmail = clerkUser.EmailAddresses.FirstOrDefault()?.EmailAddress?.Trim().ToLowerInvariant() ?? string.Empty;
+                var primaryEmail = clerkUser.GetPrimaryEmail()?.ToLowerInvariant() ?? string.Empty;
                 var existingUser = !string.IsNullOrEmpty(primaryEmail)
                     ? await userRepository.GetByEmailAsync(primaryEmail)
                     : null;
 
                 bool isSuperAdmin = false;
+                string? metaRoleKey = null;
+                Guid? metaTenantId = null;
                 if (clerkUser.PublicMetadata.HasValue && clerkUser.PublicMetadata.Value.ValueKind == System.Text.Json.JsonValueKind.Object)
                 {
                     var elem = clerkUser.PublicMetadata.Value;
@@ -194,18 +218,33 @@ public static class UserEndpoints
                     }
                     if (elem.TryGetProperty("role", out var r) && r.ValueKind == System.Text.Json.JsonValueKind.String)
                     {
-                        if (string.Equals(r.GetString(), "superadmin", StringComparison.OrdinalIgnoreCase)) isSuperAdmin = true;
+                        metaRoleKey = r.GetString()?.Trim();
+                        if (string.Equals(metaRoleKey, "superadmin", StringComparison.OrdinalIgnoreCase)) isSuperAdmin = true;
+                    }
+                    if (elem.TryGetProperty("tenant_id", out var t) && t.ValueKind == System.Text.Json.JsonValueKind.String &&
+                        Guid.TryParse(t.GetString(), out var parsedTenantId))
+                    {
+                        metaTenantId = parsedTenantId;
                     }
                 }
 
+                EDGE.Domain.Entities.User? targetUser = null;
                 if (existingUser is not null)
                 {
                     if (existingUser.IsDeleted)
                     {
-                        existingUser.IsDeleted = false;
-                        existingUser.IsDeletedBy = string.Empty;
+                        return Results.Json(
+                            new { message = "Your account has been deactivated. Contact your administrator for assistance." },
+                            statusCode: StatusCodes.Status403Forbidden);
                     }
-                    existingUser.AuthUserId = authUserId;
+
+                    if (!existingUser.TryLinkExternalAuthUserId(authUserId))
+                    {
+                        return Results.Json(
+                            new { message = "Account identity verification failed. Contact your administrator." },
+                            statusCode: StatusCodes.Status403Forbidden);
+                    }
+
                     if (isSuperAdmin) existingUser.IsSuperAdmin = true;
 
                     var clerkFullName = string.Join(" ", new[] { clerkUser.FirstName, clerkUser.LastName }
@@ -218,6 +257,7 @@ public static class UserEndpoints
                         if (!string.IsNullOrWhiteSpace(clerkUser.LastName)) existingUser.LastName = clerkUser.LastName.Trim();
                     }
 
+                    targetUser = existingUser;
                     await unitOfWork.SaveChangesAsync();
                 }
                 else
@@ -233,6 +273,29 @@ public static class UserEndpoints
                     };
                     await userRepository.AddAsync(newUser);
                     await unitOfWork.SaveChangesAsync();
+                    targetUser = newUser;
+                }
+
+                // Honor Clerk public_metadata tenant_id + role if membership is missing
+                if (targetUser is not null && metaTenantId.HasValue && metaTenantId.Value != Guid.Empty && !string.IsNullOrWhiteSpace(metaRoleKey))
+                {
+                    var existingMembership = await tenantMemberRepository.GetByTenantAndUserAsync(metaTenantId.Value, targetUser.Id);
+                    if (existingMembership is null)
+                    {
+                        var metaTenant = await tenantRepository.GetByIdAsync(metaTenantId.Value);
+                        var metaRole = await roleRepository.GetByKeyAsync(metaRoleKey);
+                        if (metaTenant is not null && !metaTenant.IsDeleted && metaRole is not null)
+                        {
+                            await tenantMemberRepository.AddAsync(new EDGE.Domain.Entities.TenantMember
+                            {
+                                Id = Guid.NewGuid(),
+                                TenantId = metaTenant.Id,
+                                UserId = targetUser.Id,
+                                RoleId = metaRole.Id
+                            });
+                            await unitOfWork.SaveChangesAsync();
+                        }
+                    }
                 }
 
                 user = await mediator.Send(
@@ -505,6 +568,53 @@ public static class UserEndpoints
             var safeMessage = EDGE.Api.Middleware.ErrorMessageSanitizer.SanitizeForClient(
                 ex.Message,
                 "Unable to update user privileges right now.");
+            return Results.BadRequest(new { message = safeMessage });
+        }
+    }
+
+    public sealed record ResendOnboardingEmailRequest(
+        Guid? TenantId = null,
+        bool ResetTemporaryPassword = true,
+        string? RedirectUrl = null);
+
+    public static async Task<IResult> ResendOnboardingEmail(
+        Guid id,
+        ResendOnboardingEmailRequest? body,
+        HttpContext httpContext,
+        IValidator<ResendOnboardingEmailCommand> validator,
+        IMediator mediator,
+        CancellationToken cancellationToken)
+    {
+        var command = new ResendOnboardingEmailCommand(
+            UserId: id,
+            TenantId: body?.TenantId,
+            ResetTemporaryPassword: body?.ResetTemporaryPassword ?? true,
+            RedirectUrl: body?.RedirectUrl,
+            RequestOrigin: ResolveRequestOrigin(httpContext));
+
+        var validationResult = await validator.ValidateAsync(command, cancellationToken);
+        if (!validationResult.IsValid)
+        {
+            return Results.ValidationProblem(validationResult.ToDictionary());
+        }
+
+        try
+        {
+            var result = await mediator.Send(command, cancellationToken);
+            return Results.Ok(result);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            var safeMessage = EDGE.Api.Middleware.ErrorMessageSanitizer.SanitizeForClient(
+                ex.Message,
+                "You do not have permission to resend onboarding emails for this user.");
+            return Results.Json(new { message = safeMessage }, statusCode: StatusCodes.Status403Forbidden);
+        }
+        catch (InvalidOperationException ex)
+        {
+            var safeMessage = EDGE.Api.Middleware.ErrorMessageSanitizer.SanitizeForClient(
+                ex.Message,
+                "Unable to resend onboarding email right now.");
             return Results.BadRequest(new { message = safeMessage });
         }
     }

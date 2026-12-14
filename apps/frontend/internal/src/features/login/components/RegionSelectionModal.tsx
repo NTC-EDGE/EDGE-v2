@@ -41,13 +41,15 @@ export function RegionSelectionModal({
 
   const isSuperAdminUser = Boolean(
     (clerkUser?.primaryEmailAddress?.emailAddress &&
-      (clerkUser.primaryEmailAddress.emailAddress.toLowerCase().includes("superadmin") ||
-       clerkUser.primaryEmailAddress.emailAddress.toLowerCase() === "superadmin@ntcedge.com")) ||
+      clerkUser.primaryEmailAddress.emailAddress.toLowerCase() === "superadmin@ntcedge.com") ||
     (typeof clerkUser?.publicMetadata === "object" &&
       clerkUser.publicMetadata !== null &&
       (clerkUser.publicMetadata["is_super_admin"] === true ||
        clerkUser.publicMetadata["role"] === "superadmin"))
   );
+
+  const getTokenRef = useRef(clerkAuth.getToken);
+  getTokenRef.current = clerkAuth.getToken;
 
   const [token, setToken] = useState<string | null>(null);
   const [selectedRegion, setSelectedRegion] = useState<string>("");
@@ -69,16 +71,23 @@ export function RegionSelectionModal({
     }
   };
 
-  // Obtain current session token for SWR hook
+  // Obtain current session token for SWR hook (stable dependencies prevent redundant token requests)
   useEffect(() => {
-    if (visible) {
-      const getToken = async () => {
-        const tok = clerkAuth.getToken ? await clerkAuth.getToken() : null;
-        setToken(tok);
+    let active = true;
+    if (visible && clerkAuth.isSignedIn) {
+      const loadToken = async () => {
+        const provider = getTokenRef.current;
+        const tok = typeof provider === "function" ? await provider() : null;
+        if (active) {
+          setToken(tok);
+        }
       };
-      getToken();
+      void loadToken();
     }
-  }, [visible, clerkAuth]);
+    return () => {
+      active = false;
+    };
+  }, [visible, clerkAuth.isSignedIn]);
 
   // Data Layer SWR Hook for caller's tenant memberships
   const { memberships, isLoading, isError, error: swrError, refetch } = useMyTenantMemberships(token, visible);
@@ -209,20 +218,34 @@ export function RegionSelectionModal({
               </View>
             </View>
           ) : activeMemberships.length === 0 ? (
-            /* Case 2: User is NOT a member of any active region */
+            /* Case 2: Either assigned office is inactive, or user has no regional office assignment yet */
             <View style={styles.noMembershipBox}>
               <View style={[styles.alertIconCircle, { backgroundColor: colors.semantic.errorBg }]}>
                 <Lucide name="alert-triangle" size={28} color={colors.semantic.error} />
               </View>
-              <Text style={[styles.noMembershipTitle, { color: colors.semantic.errorText }]}>No Active Regional Office Access</Text>
+              <Text style={[styles.noMembershipTitle, { color: colors.semantic.errorText }]}>
+                {memberships.length > 0 ? "Regional Office Inactive" : "No Regional Office Assigned"}
+              </Text>
               <Text style={[styles.noMembershipText, { color: colors.textMuted }]}>
-                The selected account is either not yet assigned to a Regional Office or your assigned Regional Office is currently inactive. Please sign in with an authorized account or contact your system administrator.
+                {memberships.length > 0
+                  ? "Your assigned regional office is currently inactive. Ask your administrator to activate it, then refresh."
+                  : "This account is not assigned to an active regional office yet. Contact your administrator or sign in with an authorized account."}
               </Text>
 
-              <TouchableOpacity style={[styles.signOutButton, { backgroundColor: colors.semantic.error }]} onPress={() => setIsSignOutConfirmVisible(true)}>
-                <Lucide name="log-out" size={16} color={colors.neutral.white} />
-                <Text style={styles.signOutButtonText}>Sign Out & Use Authorized Account</Text>
-              </TouchableOpacity>
+              <View style={{ flexDirection: "row", gap: 12, flexWrap: "wrap", justifyContent: "center" }}>
+                <TouchableOpacity
+                  style={[styles.retryButton, { backgroundColor: isDark ? colors.brand.primary : colors.brand[800] }]}
+                  onPress={() => void refetch()}
+                >
+                  <Lucide name="refresh-cw" size={16} color={colors.neutral.white} />
+                  <Text style={styles.signOutButtonText}>Refresh Access</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity style={[styles.signOutButton, { backgroundColor: colors.semantic.error }]} onPress={() => setIsSignOutConfirmVisible(true)}>
+                  <Lucide name="log-out" size={16} color={colors.neutral.white} />
+                  <Text style={styles.signOutButtonText}>Sign Out</Text>
+                </TouchableOpacity>
+              </View>
             </View>
           ) : (
             /* Case 3: User has 1 or more assigned active region memberships */

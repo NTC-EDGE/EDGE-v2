@@ -77,8 +77,11 @@ public class AdminUpdateUserCommandHandler : IRequestHandler<AdminUpdateUserComm
         }
 
         // Update Tenant Membership if TenantId is provided
+        string? syncedRoleKey = null;
+        Guid? syncedTenantId = null;
         if (request.TenantId.HasValue && request.TenantId.Value != Guid.Empty)
         {
+            syncedTenantId = request.TenantId.Value;
             await _tenantContextService.EnsureUserActiveMemberAsync(
                 request.TenantId.Value,
                 "You are only authorized to update users in your own regional tenant.",
@@ -93,6 +96,7 @@ public class AdminUpdateUserCommandHandler : IRequestHandler<AdminUpdateUserComm
                     if (roleById != null && (roleById.TenantId == null || roleById.TenantId == request.TenantId.Value) && (!roleById.IsSystemRole || isSuperAdminCaller))
                     {
                         membership.RoleId = roleById.Id;
+                        syncedRoleKey = roleById.Key;
                     }
                 }
                 else if (!string.IsNullOrWhiteSpace(request.RoleKey))
@@ -119,6 +123,7 @@ public class AdminUpdateUserCommandHandler : IRequestHandler<AdminUpdateUserComm
                     if (role != null && (!role.IsSystemRole || isSuperAdminCaller))
                     {
                         membership.RoleId = role.Id;
+                        syncedRoleKey = role.Key;
                     }
                 }
 
@@ -160,15 +165,34 @@ public class AdminUpdateUserCommandHandler : IRequestHandler<AdminUpdateUserComm
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
-        // Sync user profile updates to Clerk if user has an external AuthUserId
+        // Sync user profile and role/tenant metadata updates to Clerk if user has an external AuthUserId
         if (!string.IsNullOrWhiteSpace(user.AuthUserId) && user.AuthUserId.StartsWith("user_"))
         {
             try
             {
+                object? publicMetadata = null;
+                if (request.IsSuperAdmin.HasValue || !string.IsNullOrWhiteSpace(syncedRoleKey))
+                {
+                    var metaDict = new System.Collections.Generic.Dictionary<string, object>
+                    {
+                        ["is_super_admin"] = user.IsSuperAdmin
+                    };
+                    if (!string.IsNullOrWhiteSpace(syncedRoleKey))
+                    {
+                        metaDict["role"] = syncedRoleKey;
+                    }
+                    if (syncedTenantId.HasValue)
+                    {
+                        metaDict["tenant_id"] = syncedTenantId.Value.ToString();
+                    }
+                    publicMetadata = metaDict;
+                }
+
                 await _clerkUserService.UpdateUserAsync(user.AuthUserId, new UpdateClerkUserPayload
                 {
                     FirstName = user.FirstName,
-                    LastName = user.LastName
+                    LastName = user.LastName,
+                    PublicMetadata = publicMetadata
                 });
             }
             catch (Exception ex)

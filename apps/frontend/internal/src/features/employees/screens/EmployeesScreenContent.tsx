@@ -169,6 +169,9 @@ export function EmployeesScreenContent({
           data.setEditingEmployee(null);
         }}
         onSaveEmployee={data.handleSaveEmployee}
+        onAssignExistingSuccess={data.handleAssignExistingSuccess}
+        onboardingResult={data.onboardingResult}
+        onCloseOnboardingResult={() => data.setOnboardingResult(null)}
         isChangeEmailModalOpen={data.isChangeEmailModalOpen}
         changingEmailEmployee={data.changingEmailEmployee}
         onCloseChangeEmailModal={() => {

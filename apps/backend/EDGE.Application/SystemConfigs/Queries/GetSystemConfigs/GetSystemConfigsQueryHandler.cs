@@ -32,7 +32,7 @@ public class GetSystemConfigsQueryHandler : IRequestHandler<GetSystemConfigsQuer
             var term = request.SearchTerm.Trim().ToLower();
             queryable = queryable.Where(c =>
                 c.Key.ToLower().Contains(term) ||
-                c.Value.ToLower().Contains(term) ||
+                (!SystemConfigSecrets.IsSensitiveKey(c.Key) && c.Value.ToLower().Contains(term)) ||
                 (c.Description != null && c.Description.ToLower().Contains(term)) ||
                 c.Category.ToLower().Contains(term)
             );
@@ -51,7 +51,7 @@ public class GetSystemConfigsQueryHandler : IRequestHandler<GetSystemConfigsQuer
                 Id = c.Id,
                 Category = c.Category,
                 Key = c.Key,
-                Value = c.Value,
+                Value = SystemConfigSecrets.MaskIfSensitive(c.Key, c.Value),
                 Description = c.Description,
                 DataType = c.DataType,
                 IsPublic = c.IsPublic,

@@ -39,13 +39,15 @@ public class UpdateSystemConfigCommandHandler : IRequestHandler<UpdateSystemConf
     public async Task<SystemConfigDto> Handle(UpdateSystemConfigCommand request, CancellationToken cancellationToken)
     {
         var isPublicKey = IsPublicSafeConfigKey(request.Key);
+        var isSensitiveKey = SystemConfigSecrets.IsSensitiveKey(request.Key);
+        var incomingIsMask = isSensitiveKey && SystemConfigSecrets.IsMaskedPlaceholder(request.Value);
         var config = await _repository.GetByKeyAsync(request.Key, cancellationToken);
         if (config == null)
         {
             config = new SystemConfig
             {
                 Key = request.Key,
-                Value = request.Value,
+                Value = incomingIsMask ? string.Empty : request.Value,
                 Description = request.Description ?? "Application configuration setting",
                 Category = request.Category ?? "General",
                 DataType = "String",
@@ -55,7 +57,10 @@ public class UpdateSystemConfigCommandHandler : IRequestHandler<UpdateSystemConf
         }
         else
         {
-            config.Value = request.Value;
+            if (!incomingIsMask)
+            {
+                config.Value = request.Value;
+            }
             if (!string.IsNullOrWhiteSpace(request.Description))
             {
                 config.Description = request.Description;
@@ -88,7 +93,7 @@ public class UpdateSystemConfigCommandHandler : IRequestHandler<UpdateSystemConf
             Id = config.Id,
             Category = config.Category,
             Key = config.Key,
-            Value = config.Value,
+            Value = SystemConfigSecrets.MaskIfSensitive(config.Key, config.Value),
             Description = config.Description,
             DataType = config.DataType,
             IsPublic = config.IsPublic,

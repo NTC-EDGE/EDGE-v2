@@ -83,7 +83,7 @@ public class SyncClerkUsersCommandHandler : IRequestHandler<SyncClerkUsersComman
 
         foreach (var clerkUser in clerkUsers)
         {
-            var primaryEmail = clerkUser.EmailAddresses.FirstOrDefault()?.EmailAddress?.Trim().ToLowerInvariant() ?? string.Empty;
+            var primaryEmail = clerkUser.GetPrimaryEmail()?.ToLowerInvariant() ?? string.Empty;
             if (string.IsNullOrWhiteSpace(primaryEmail))
             {
                 continue;
@@ -94,6 +94,13 @@ public class SyncClerkUsersCommandHandler : IRequestHandler<SyncClerkUsersComman
             // Match existing user by AuthUserId or Email
             var localUser = allLocalUsers.FirstOrDefault(u => !string.IsNullOrWhiteSpace(u.AuthUserId) && u.AuthUserId.Equals(clerkUser.Id, StringComparison.OrdinalIgnoreCase))
                             ?? allLocalUsers.FirstOrDefault(u => !string.IsNullOrWhiteSpace(u.Email) && u.Email.Trim().Equals(primaryEmail, StringComparison.OrdinalIgnoreCase));
+
+            // Never silently resurrect soft-deleted users during directory sync
+            if (localUser != null && localUser.IsDeleted)
+            {
+                _logger.LogDebug("Skipping soft-deleted local user {UserId} ({Email}) during Clerk sync.", localUser.Id, primaryEmail);
+                continue;
+            }
 
             var userAction = "synced";
 
@@ -119,16 +126,9 @@ public class SyncClerkUsersCommandHandler : IRequestHandler<SyncClerkUsersComman
             else
             {
                 var wasModified = false;
-                if (localUser.IsDeleted)
-                {
-                    localUser.IsDeleted = false;
-                    localUser.IsDeletedBy = string.Empty;
-                    wasModified = true;
-                }
 
-                if (localUser.AuthUserId != clerkUser.Id)
+                if (localUser.AuthUserId != clerkUser.Id && localUser.TryLinkExternalAuthUserId(clerkUser.Id))
                 {
-                    localUser.AuthUserId = clerkUser.Id;
                     wasModified = true;
                 }
 
@@ -206,29 +206,24 @@ public class SyncClerkUsersCommandHandler : IRequestHandler<SyncClerkUsersComman
                     await _tenantMemberRepository.AddAsync(newMember, cancellationToken);
                     membershipsCreated++;
                 }
-                else
+                else if (!existingMembership.IsDeleted)
                 {
                     var memberModified = false;
-                    if (existingMembership.IsDeleted)
-                    {
-                        existingMembership.IsDeleted = false;
-                        existingMembership.IsDeletedBy = string.Empty;
-                        memberModified = true;
-                    }
 
-                    if (existingMembership.RoleId != targetRole.Id)
+                    // Only update existing membership role when Clerk explicitly carries a role metadata key
+                    if (!string.IsNullOrWhiteSpace(metaRoleKey) && existingMembership.RoleId != targetRole.Id)
                     {
                         existingMembership.RoleId = targetRole.Id;
                         memberModified = true;
                     }
 
-                    if (string.IsNullOrWhiteSpace(existingMembership.JobTitle) || existingMembership.JobTitle != targetRole.Name)
+                    if (string.IsNullOrWhiteSpace(existingMembership.JobTitle))
                     {
                         existingMembership.JobTitle = targetRole.Name;
                         memberModified = true;
                     }
 
-                    if (string.IsNullOrWhiteSpace(existingMembership.Position) || existingMembership.Position != targetRole.Name)
+                    if (string.IsNullOrWhiteSpace(existingMembership.Position))
                     {
                         existingMembership.Position = targetRole.Name;
                         memberModified = true;

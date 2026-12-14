@@ -101,7 +101,7 @@ export default function TenantsPage() {
       code: "",
       description: "",
       regionId: regions.length > 0 ? regions[0].id : "",
-      isActive: false,
+      isActive: true,
     });
     setErrorMsg(null);
     setIsCreateOpen(true);
@@ -162,10 +162,11 @@ export default function TenantsPage() {
         code: formData.code,
         description: formData.description,
         regionId: formData.regionId,
+        isActive: formData.isActive,
       });
       await mutate();
       setToast({
-        message: `Tenant "${formData.name}" and its equivalent Main Office (${formData.code.toUpperCase()}-MAIN) were created successfully.`,
+        message: `Tenant "${formData.name}" created successfully.`,
         type: "success",
       });
       setIsCreateOpen(false);
@@ -446,13 +447,20 @@ export default function TenantsPage() {
               </div>
             )}
 
-            {/* Status Informational Note */}
-            <div className="p-3 bg-amber-500/10 border border-amber-500/20 rounded-xl text-xs text-amber-700 dark:text-amber-300 flex items-start gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <label className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 cursor-pointer">
               <div>
-                <span className="font-semibold">Default Inactive Status:</span> Newly provisioned tenant organizations are created as <strong>Inactive</strong> by default until activated by an administrator.
+                <p className="text-xs font-semibold text-slate-900 dark:text-white">Activate tenant immediately</p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Allow assigned staff to sign in right away.
+                </p>
               </div>
-            </div>
+              <input
+                type="checkbox"
+                checked={formData.isActive}
+                onChange={(e) => setFormData({ ...formData, isActive: e.target.checked })}
+                className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+              />
+            </label>
 
             <div className="space-y-1.5">
               <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Tenant Name *</label>

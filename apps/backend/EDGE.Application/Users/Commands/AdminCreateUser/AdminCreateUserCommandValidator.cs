@@ -57,25 +57,31 @@ public class AdminCreateUserCommandValidator : AbstractValidator<AdminCreateUser
         When(x => !string.IsNullOrEmpty(x.JobTitle), () =>
         {
             RuleFor(x => x.JobTitle)
-                .MaximumLength(150).WithMessage("Job title must not exceed 150 characters.");
+                .MaximumLength(100).WithMessage("Job title must not exceed 100 characters.");
+        });
+
+        When(x => !string.IsNullOrEmpty(x.Level), () =>
+        {
+            RuleFor(x => x.Level)
+                .MaximumLength(100).WithMessage("Level must not exceed 100 characters.");
         });
 
         When(x => !string.IsNullOrEmpty(x.Division), () =>
         {
             RuleFor(x => x.Division)
-                .MaximumLength(150).WithMessage("Division must not exceed 150 characters.");
+                .MaximumLength(100).WithMessage("Division must not exceed 100 characters.");
         });
 
         When(x => !string.IsNullOrEmpty(x.Position), () =>
         {
             RuleFor(x => x.Position)
-                .MaximumLength(150).WithMessage("Position must not exceed 150 characters.");
+                .MaximumLength(100).WithMessage("Position must not exceed 100 characters.");
         });
 
         When(x => !string.IsNullOrEmpty(x.Designation), () =>
         {
             RuleFor(x => x.Designation)
-                .MaximumLength(150).WithMessage("Designation must not exceed 150 characters.");
+                .MaximumLength(100).WithMessage("Designation must not exceed 100 characters.");
         });
 
         When(x => !string.IsNullOrWhiteSpace(x.RedirectUrl), () =>

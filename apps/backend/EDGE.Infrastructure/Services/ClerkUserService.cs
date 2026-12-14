@@ -32,7 +32,8 @@ public class ClerkUserService : IClerkUserService
 
     private sealed record ClerkApiErrorDetail([property: JsonPropertyName("message")] string Message,
                                                [property: JsonPropertyName("long_message")] string? LongMessage,
-                                               [property: JsonPropertyName("code")] string? Code);
+                                               [property: JsonPropertyName("code")] string? Code,
+                                               [property: JsonPropertyName("meta")] JsonElement? Meta = null);
 
     private sealed record ClerkApiErrorResponse([property: JsonPropertyName("errors")] List<ClerkApiErrorDetail>? Errors,
                                                 [property: JsonPropertyName("clerk_trace_id")] string? TraceId);
@@ -43,27 +44,47 @@ public class ClerkUserService : IClerkUserService
             ? payload.Username.Trim()
             : GenerateSafeFallbackUsername(payload.FirstName, payload.LastName, payload.EmailAddress);
 
-        var requestObject = new
+        HttpResponseMessage response = null!;
+        string responseBody = string.Empty;
+        const int maxUsernameRetries = 2;
+
+        for (var attempt = 0; attempt <= maxUsernameRetries; attempt++)
         {
-            email_address = new[] { payload.EmailAddress },
-            username = effectiveUsername,
-            password = payload.Password,
-            first_name = payload.FirstName,
-            last_name = payload.LastName,
-            public_metadata = payload.PublicMetadata,
-            private_metadata = payload.PrivateMetadata,
-            skip_password_checks = true
-        };
+            var requestObject = new
+            {
+                email_address = new[] { payload.EmailAddress },
+                username = effectiveUsername,
+                password = payload.Password,
+                first_name = payload.FirstName,
+                last_name = payload.LastName,
+                public_metadata = payload.PublicMetadata,
+                private_metadata = payload.PrivateMetadata,
+                skip_password_checks = true
+            };
 
-        string jsonPayload = JsonSerializer.Serialize(requestObject, RequestSerializerOptions);
-        var content = new StringContent(jsonPayload, Encoding.UTF8, "application/json");
+            string jsonPayload = JsonSerializer.Serialize(requestObject, RequestSerializerOptions);
+            using var content = new StringContent(jsonPayload, Encoding.UTF8, "application/json");
 
-        HttpResponseMessage response = await _httpClient.PostAsync("users", content);
-        string responseBody = await response.Content.ReadAsStringAsync();
+            response = await _httpClient.PostAsync("users", content);
+            responseBody = await response.Content.ReadAsStringAsync();
 
-        if (!response.IsSuccessStatusCode)
-        {
+            if (response.IsSuccessStatusCode)
+            {
+                break;
+            }
+
             string errorDetails = ExtractErrorDetails(responseBody, response.StatusCode);
+
+            // If Clerk rejected username due to a collision, regenerate a fresh random suffix and retry
+            if (attempt < maxUsernameRetries && IsClerkUsernameCollisionError(errorDetails, responseBody))
+            {
+                var nextUsername = GenerateSafeFallbackUsername(payload.FirstName, payload.LastName, payload.EmailAddress);
+                _logger.LogWarning(
+                    "Clerk username '{Username}' collided for {Email} (attempt {Attempt}). Retrying with '{NextUsername}'.",
+                    effectiveUsername, payload.EmailAddress, attempt + 1, nextUsername);
+                effectiveUsername = nextUsername;
+                continue;
+            }
 
             // If Clerk rejected username (e.g. username is disabled on this Clerk instance), retry without username
             if (IsClerkUnknownParameterError(errorDetails, responseBody))
@@ -80,7 +101,7 @@ public class ClerkUserService : IClerkUserService
                 };
 
                 string fallbackJson = JsonSerializer.Serialize(fallbackRequestObject, RequestSerializerOptions);
-                var fallbackContent = new StringContent(fallbackJson, Encoding.UTF8, "application/json");
+                using var fallbackContent = new StringContent(fallbackJson, Encoding.UTF8, "application/json");
                 response = await _httpClient.PostAsync("users", fallbackContent);
                 responseBody = await response.Content.ReadAsStringAsync();
 
@@ -97,19 +118,19 @@ public class ClerkUserService : IClerkUserService
                         errorDetails,
                         "Unable to create the user account right now. Please try again later.");
                 }
-            }
-            else
-            {
-                _logger.LogError("Clerk create user failed for {Email}. Status: {Status} Error: {Error} RawBody: {Body}",
-                    payload.EmailAddress, response.StatusCode, errorDetails, responseBody);
 
-                throw BuildIdentityProviderException(
-                    "create user",
-                    responseBody,
-                    response.StatusCode,
-                    errorDetails,
-                    "Unable to create the user account right now. Please try again later.");
+                break;
             }
+
+            _logger.LogError("Clerk create user failed for {Email}. Status: {Status} Error: {Error} RawBody: {Body}",
+                payload.EmailAddress, response.StatusCode, errorDetails, responseBody);
+
+            throw BuildIdentityProviderException(
+                "create user",
+                responseBody,
+                response.StatusCode,
+                errorDetails,
+                "Unable to create the user account right now. Please try again later.");
         }
 
         var userResponse = JsonSerializer.Deserialize<ClerkUserResponse>(responseBody, ResponseSerializerOptions);
@@ -126,6 +147,79 @@ public class ClerkUserService : IClerkUserService
 
         _logger.LogInformation("Clerk user creation successful for user Id: {UserId}", userResponse.Id);
         return userResponse;
+    }
+
+    public async Task<bool> DeleteUserAsync(string userId)
+    {
+        if (string.IsNullOrWhiteSpace(userId))
+        {
+            return false;
+        }
+
+        try
+        {
+            var response = await _httpClient.DeleteAsync($"users/{Uri.EscapeDataString(userId.Trim())}");
+            if (response.IsSuccessStatusCode || response.StatusCode == HttpStatusCode.NotFound)
+            {
+                _logger.LogInformation("Clerk rollback/delete succeeded for user {UserId} (Status: {Status}).", userId, response.StatusCode);
+                return true;
+            }
+
+            var body = await response.Content.ReadAsStringAsync();
+            _logger.LogWarning("Clerk delete user failed for {UserId}. Status: {Status} Body: {Body}", userId, response.StatusCode, body);
+            return false;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Exception while deleting Clerk user {UserId} during rollback.", userId);
+            return false;
+        }
+    }
+
+    private bool IsClerkUsernameCollisionError(string errorDetails, string responseBody)
+    {
+        var parsed = TryParseError(responseBody);
+        if (parsed?.Errors != null)
+        {
+            foreach (var err in parsed.Errors)
+            {
+                var paramName = ExtractMetaParamName(err.Meta);
+                var code = err.Code ?? string.Empty;
+                var msg = $"{err.Message} {err.LongMessage}";
+                var isCollision = code.Contains("form_identifier_exists", StringComparison.OrdinalIgnoreCase) ||
+                                  code.Contains("form_identifier_not_unique", StringComparison.OrdinalIgnoreCase) ||
+                                  msg.Contains("already taken", StringComparison.OrdinalIgnoreCase) ||
+                                  msg.Contains("already exists", StringComparison.OrdinalIgnoreCase);
+
+                if (isCollision &&
+                    (string.Equals(paramName, "username", StringComparison.OrdinalIgnoreCase) ||
+                     msg.Contains("username", StringComparison.OrdinalIgnoreCase)))
+                {
+                    return true;
+                }
+            }
+        }
+
+        var combined = $"{errorDetails} {responseBody}";
+        return combined.Contains("username", StringComparison.OrdinalIgnoreCase) &&
+               (combined.Contains("already taken", StringComparison.OrdinalIgnoreCase) ||
+                combined.Contains("already exists", StringComparison.OrdinalIgnoreCase) ||
+                combined.Contains("form_identifier_exists", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static string? ExtractMetaParamName(JsonElement? meta)
+    {
+        if (!meta.HasValue || meta.Value.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        if (meta.Value.TryGetProperty("param_name", out var paramProp) && paramProp.ValueKind == JsonValueKind.String)
+        {
+            return paramProp.GetString();
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -304,6 +398,15 @@ public class ClerkUserService : IClerkUserService
         var firstCode = parsed?.Errors?.FirstOrDefault()?.Code ?? string.Empty;
         var combined = $"{firstCode} {errorDetails}";
         var isTransient = (int)statusCode >= 500 || statusCode == HttpStatusCode.TooManyRequests;
+
+        if (IsClerkUsernameCollisionError(errorDetails, responseBody))
+        {
+            return new IdentityProviderException(
+                "Unable to assign a unique username right now. Please try again.",
+                $"Clerk {operation} failed: {errorDetails}",
+                "username_taken",
+                isTransient: false);
+        }
 
         if (combined.Contains("form_identifier_exists", StringComparison.OrdinalIgnoreCase) ||
             combined.Contains("form_identifier_not_unique", StringComparison.OrdinalIgnoreCase) ||
