@@ -445,21 +445,37 @@ public class SubmitApplicationCommandHandler
         }
 
         // Enforce per-tenant Regional Configuration: AllowCombinationApplications (disabled by default)
-        bool? tenantAllowsCombinations = null;
-        async Task<bool> IsCombinationAllowedForTenantAsync()
+        // and AllowAssessmentApplications (enabled by default)
+        RegionalConfigurationDto? cachedRegionalConfig = null;
+        async Task<RegionalConfigurationDto?> GetTenantRegionalConfigAsync()
         {
-            if (tenantAllowsCombinations.HasValue)
+            if (cachedRegionalConfig != null)
             {
-                return tenantAllowsCombinations.Value;
+                return cachedRegionalConfig;
             }
             if (_regionalConfigurationService == null)
             {
-                tenantAllowsCombinations = true;
-                return true;
+                return null;
             }
-            var cfg = await _regionalConfigurationService.GetConfigurationAsync(tenant?.Id ?? request.TenantId, cancellationToken);
-            tenantAllowsCombinations = cfg.AllowCombinationApplications;
-            return tenantAllowsCombinations.Value;
+            cachedRegionalConfig = await _regionalConfigurationService.GetConfigurationAsync(tenant?.Id ?? request.TenantId, cancellationToken);
+            return cachedRegionalConfig;
+        }
+
+        async Task<bool> IsCombinationAllowedForTenantAsync()
+        {
+            var cfg = await GetTenantRegionalConfigAsync();
+            return cfg == null || cfg.AllowCombinationApplications;
+        }
+
+        var isAssessmentIntent = request.Intent.Equals("AssessmentOnly", StringComparison.OrdinalIgnoreCase);
+        if (isAssessmentIntent && !request.IsDraft)
+        {
+            var cfg = await GetTenantRegionalConfigAsync();
+            if (cfg != null && !cfg.AllowAssessmentApplications)
+            {
+                return ApiResponse<Guid>.Fail(
+                    $"Validation Error: Regional Office '{tenant?.Name ?? "Selected Region"}' currently does not offer Applications for Assessment. Please submit an Official Application instead.");
+            }
         }
 
         var rootIsCombined = CombinationApplicationPolicyHelper.IsCombinedApplication(

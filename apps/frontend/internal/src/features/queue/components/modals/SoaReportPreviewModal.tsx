@@ -418,11 +418,13 @@ export function SoaReportPreviewModal({
     void handleDownloadSpecificPdf(docType, effectiveSelectedOr ?? undefined);
   };
 
-  const soaNumber =
-    activePreviewSoa?.soaNumber ||
-    app.soaNumber ||
-    app.soasList?.[0]?.soaNumber ||
-    `SOA-${app.referenceNumber ?? app.id.slice(0, 8).toUpperCase()}`;
+  const isAssessmentOnly = app.intent === 'AssessmentOnly' || app.isAssessmentOnly === true;
+  const soaNumber = isAssessmentOnly
+    ? ''
+    : (activePreviewSoa?.soaNumber ||
+        app.soaNumber ||
+        app.soasList?.[0]?.soaNumber ||
+        `SOA-${app.referenceNumber ?? app.id.slice(0, 8).toUpperCase()}`);
 
   const isOpApproved =
     app.status === 'PendingPayment' ||
@@ -1033,7 +1035,9 @@ export function SoaReportPreviewModal({
                       Statement of Account (SOA)
                     </Text>
                     <Text style={[styles.dropdownMenuItemSubtext, { color: isDark ? colors.neutral[400] : colors.neutral[500] }]}>
-                      Official Vector PDF • #{soaNumber}
+                      {isAssessmentOnly
+                        ? 'Preliminary Fee Assessment PDF • No SOA No.'
+                        : `Official Vector PDF • #${soaNumber}`}
                     </Text>
                   </View>
                   <Lucide name="download" size={13} color={isDark ? colors.neutral[500] : colors.neutral[400]} />
@@ -1420,7 +1424,10 @@ export function SoaReportPreviewModal({
               </View>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                 <Text style={{ fontSize: 11, fontWeight: '600', color: isDark ? colors.neutral[300] : '#334155' }}>
-                  SOA: <Text style={{ fontWeight: '700' }}>{soaNumber}</Text>
+                  SOA:{' '}
+                  <Text style={{ fontWeight: '700' }}>
+                    {isAssessmentOnly ? 'Assessment Only (No SOA No.)' : soaNumber}
+                  </Text>
                 </Text>
                 {docType === 'op' && (
                   <Text style={{ fontSize: 11, fontWeight: '600', color: isDark ? colors.neutral[300] : '#334155' }}>
@@ -2020,7 +2027,7 @@ export function SoaReportPreviewModal({
                   <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
                     <Text style={{ fontSize: 12, color: isDark ? colors.neutral[400] : colors.neutral[600] }}>Account / SOA No:</Text>
                     <Text style={{ fontSize: 12, fontWeight: '600', fontFamily: 'monospace', color: isDark ? colors.brand[400] : colors.brand[700] }}>
-                      {soaNumber}
+                      {isAssessmentOnly ? 'N/A (For Assessment Only)' : soaNumber}
                     </Text>
                   </View>
                   <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>

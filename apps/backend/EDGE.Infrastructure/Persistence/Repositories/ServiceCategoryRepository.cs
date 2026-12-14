@@ -21,7 +21,10 @@ public class ServiceCategoryRepository : IServiceCategoryRepository
 
     public async Task<List<ServiceCategory>> GetAllAsync(CancellationToken cancellationToken = default)
     {
-        return await _context.ServiceCategories.ToListAsync(cancellationToken);
+        return await _context.ServiceCategories
+            .AsNoTracking()
+            .OrderBy(c => c.Name)
+            .ToListAsync(cancellationToken);
     }
 
     public async Task<ServiceCategory?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)

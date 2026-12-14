@@ -497,9 +497,11 @@ public static class StatementOfAccountPrintMapper
                 : (fallbackApplicantName ?? (app?.User != null ? $"{app.User.FirstName} {app.User.LastName}".Trim() : "Applicant"));
         }
 
-        model.AccountNo = !string.IsNullOrWhiteSpace(soa?.SoaNumber)
-            ? soa.SoaNumber
-            : (app?.ReferenceNumber != null ? $"SOA-{app.ReferenceNumber}" : (activeOp?.OpNumber != null ? $"SOA-{activeOp.OpNumber}" : "SOA-TEMP"));
+        model.AccountNo = app?.Intent == ApplicationIntent.AssessmentOnly
+            ? string.Empty
+            : (!string.IsNullOrWhiteSpace(soa?.SoaNumber)
+                ? soa.SoaNumber
+                : (app?.ReferenceNumber != null ? $"SOA-{app.ReferenceNumber}" : (activeOp?.OpNumber != null ? $"SOA-{activeOp.OpNumber}" : "SOA-TEMP")));
 
         creationDate = soa != null && soa.CreatedAt != default
             ? soa.CreatedAt

@@ -4,6 +4,7 @@ import {
   filterVisibleServicesCatalog,
   filterVisibleTenantsForService,
   filterVisibleVariantsForTenant,
+  isAssessmentApplicationsAllowedForTenant,
   isCombinationApplicationsAllowedForTenant,
   parseClientServiceVisibility,
 } from './serviceVisibilityHelper';
@@ -128,5 +129,27 @@ describe('serviceVisibilityHelper', () => {
     expect(isCombinationApplicationsAllowedForTenant('TENANT-NCR', configuredVis)).toBe(true);
     expect(isCombinationApplicationsAllowedForTenant('tenant-r4a', configuredVis)).toBe(false);
     expect(isCombinationApplicationsAllowedForTenant('tenant-unknown', configuredVis)).toBe(false);
+  });
+
+  it('defaults AllowAssessmentApplications to true and respects per-tenant configuration', () => {
+    const defaultVis = parseClientServiceVisibility(sampleEnvelope);
+    expect(isAssessmentApplicationsAllowedForTenant('tenant-ncr', defaultVis)).toBe(true);
+    expect(isAssessmentApplicationsAllowedForTenant('tenant-r4a', defaultVis)).toBe(true);
+    expect(isAssessmentApplicationsAllowedForTenant(undefined, defaultVis)).toBe(true);
+
+    const configuredVis = parseClientServiceVisibility({
+      succeeded: true,
+      data: {
+        globallyHiddenServiceIds: [],
+        tenantVisibilityMap: {},
+        tenantAssessmentApplicationsMap: {
+          'tenant-ncr': false,
+          'tenant-r4a': true,
+        },
+      },
+    });
+    expect(isAssessmentApplicationsAllowedForTenant('TENANT-NCR', configuredVis)).toBe(false);
+    expect(isAssessmentApplicationsAllowedForTenant('tenant-r4a', configuredVis)).toBe(true);
+    expect(isAssessmentApplicationsAllowedForTenant('tenant-unknown', configuredVis)).toBe(true);
   });
 });

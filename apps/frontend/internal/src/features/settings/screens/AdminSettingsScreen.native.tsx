@@ -472,6 +472,33 @@ export function AdminSettingsScreen(): React.ReactElement {
                   void refetchTenantConfig();
                   return true;
                 }}
+                allowAssessmentApplications={tenantConfig.allowAssessmentApplications ?? true}
+                onToggleAllowAssessmentApplications={async (enabled) => {
+                  if (effectiveTenantId === undefined || effectiveTenantId.length === 0) {
+                    showToast('Active regional office context is required to update settings.', 'error');
+                    return false;
+                  }
+                  const targetTenantId = effectiveTenantId;
+                  const [res, err] = await safeAsync(
+                    updateTenantConfig({
+                      ...tenantConfig,
+                      tenantId: targetTenantId,
+                      allowAssessmentApplications: enabled,
+                    })
+                  );
+                  if (err || !res) {
+                    showToast(err || 'Failed to update assessment applications setting.', 'error');
+                    return false;
+                  }
+                  showToast(
+                    enabled
+                      ? 'Applications for Assessment enabled on the Client Portal for this regional office.'
+                      : 'Applications for Assessment disabled on the Client Portal for this regional office.',
+                    'success'
+                  );
+                  void refetchTenantConfig();
+                  return true;
+                }}
                 chargeDuplicateFeeOnCombinedRenewal={tenantConfig.chargeDuplicateFeeOnCombinedRenewal ?? true}
                 onToggleChargeDuplicateFeeOnCombinedRenewal={async (enabled) => {
                   if (effectiveTenantId === undefined || effectiveTenantId.length === 0) {

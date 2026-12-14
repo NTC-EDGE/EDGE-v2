@@ -160,7 +160,8 @@ export function GenerateSoaModal({
   const { notes: tenantSoaNotes } = useSoaNotes({ tenantId: app.tenantId, enabled: visible });
   const { config: tenantConfig } = useTenantConfig(app.tenantId);
   const { fees: backendFees, serviceFees: backendServiceFees } = useAdminFees();
-  const allowManualSoaNumber = tenantConfig.allowManualSoaNumber === true;
+  const isAssessmentOnly = app.intent === 'AssessmentOnly' || app.isAssessmentOnly === true;
+  const allowManualSoaNumber = !isAssessmentOnly && tenantConfig.allowManualSoaNumber === true;
 
   // Calculation state from backend calculation engine
   const [calculatedFees, setCalculatedFees] = useState<FeeCalculationResultDto | null>(null);
@@ -506,7 +507,7 @@ export function GenerateSoaModal({
 
       setRemarks(app.soaRemarks || app.remarks || '');
       setSelectedSoaNoteId(app.soaNoteId ?? null);
-      setManualSoaNumber(app.soaNumber || '');
+      setManualSoaNumber(isAssessmentOnly ? '' : (app.soaNumber || ''));
       void fetchBackendCalculatedFees(initialScope, 'ALL');
     }
   }, [visible, app.id]);
@@ -1043,7 +1044,10 @@ export function GenerateSoaModal({
           remarks: remarks.trim() || undefined,
           soaNoteId: selectedSoaNoteId || undefined,
           soaNumber:
-            allowManualSoaNumber && targetApplicants.length === 1 && manualSoaNumber.trim().length > 0
+            !isAssessmentOnly &&
+            allowManualSoaNumber &&
+            targetApplicants.length === 1 &&
+            manualSoaNumber.trim().length > 0
               ? manualSoaNumber.trim()
               : undefined,
           bandwidthKHz: validBw,
@@ -1098,7 +1102,7 @@ export function GenerateSoaModal({
       remarks: remarks.trim() || undefined,
       soaNoteId: selectedSoaNoteId || undefined,
       soaNumber:
-        allowManualSoaNumber && manualSoaNumber.trim().length > 0
+        !isAssessmentOnly && allowManualSoaNumber && manualSoaNumber.trim().length > 0
           ? manualSoaNumber.trim()
           : undefined,
       bandwidthKHz: validBw,
@@ -2314,7 +2318,7 @@ export function GenerateSoaModal({
                 if (calcColCount > 1) {
                   return (
                     <SoaMultiParticularMatrixCard
-                      soaNumber={manualSoaNumber.trim() || app.soaNumber}
+                      soaNumber={isAssessmentOnly ? undefined : (manualSoaNumber.trim() || app.soaNumber)}
                       items={calculatedFees.lineItems.map((li) => ({
                         particular: li.particular,
                         code: li.itemCode,
@@ -3054,7 +3058,7 @@ export function GenerateSoaModal({
                   {particularColumns.length > 1 && (
                     <View style={{ marginTop: 8 }}>
                       <SoaMultiParticularMatrixCard
-                        soaNumber={manualSoaNumber.trim() || app.soaNumber}
+                        soaNumber={isAssessmentOnly ? undefined : (manualSoaNumber.trim() || app.soaNumber)}
                         columns={particularColumns.map((c) => ({
                           columnIndex: c.columnIndex,
                           header: c.header,

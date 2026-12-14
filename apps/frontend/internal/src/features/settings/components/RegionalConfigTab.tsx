@@ -78,6 +78,8 @@ interface RegionalConfigTabProps {
   onUpdateEndorsementOnlyEvaluationRoles?: (roles: string[]) => Promise<boolean | void> | boolean | void;
   allowCombinationApplications?: boolean;
   onToggleAllowCombinationApplications?: (enabled: boolean) => Promise<boolean | void> | boolean | void;
+  allowAssessmentApplications?: boolean;
+  onToggleAllowAssessmentApplications?: (enabled: boolean) => Promise<boolean | void> | boolean | void;
   chargeDuplicateFeeOnCombinedRenewal?: boolean;
   onToggleChargeDuplicateFeeOnCombinedRenewal?: (enabled: boolean) => Promise<boolean | void> | boolean | void;
   reportSignatories?: ReportSignatoriesDto;
@@ -116,6 +118,8 @@ export function RegionalConfigTab({
   onUpdateEndorsementOnlyEvaluationRoles,
   allowCombinationApplications = false,
   onToggleAllowCombinationApplications,
+  allowAssessmentApplications = true,
+  onToggleAllowAssessmentApplications,
   chargeDuplicateFeeOnCombinedRenewal = true,
   onToggleChargeDuplicateFeeOnCombinedRenewal,
   reportSignatories,
@@ -159,6 +163,10 @@ export function RegionalConfigTab({
     allowCombinationApplications === true
   );
   const [isSavingCombinationPolicy, setIsSavingCombinationPolicy] = useState(false);
+  const [isAllowAssessmentApplicationsEnabled, setIsAllowAssessmentApplicationsEnabled] = useState(
+    allowAssessmentApplications !== false
+  );
+  const [isSavingAssessmentPolicy, setIsSavingAssessmentPolicy] = useState(false);
   const [isChargeDuplicateOnRenewalEnabled, setIsChargeDuplicateOnRenewalEnabled] = useState(
     chargeDuplicateFeeOnCombinedRenewal !== false
   );
@@ -195,6 +203,10 @@ export function RegionalConfigTab({
   useEffect(() => {
     setIsAllowCombinationApplicationsEnabled(allowCombinationApplications === true);
   }, [allowCombinationApplications]);
+
+  useEffect(() => {
+    setIsAllowAssessmentApplicationsEnabled(allowAssessmentApplications !== false);
+  }, [allowAssessmentApplications]);
 
   useEffect(() => {
     setIsChargeDuplicateOnRenewalEnabled(chargeDuplicateFeeOnCombinedRenewal !== false);
@@ -460,6 +472,43 @@ export function RegionalConfigTab({
       variant: nextValue ? 'primary' : 'warning',
       onConfirm: async () => {
         await handleToggleAllowCombinationApplications(nextValue);
+      },
+    });
+  };
+
+  const handleToggleAllowAssessmentApplications = async (nextValue: boolean) => {
+    if (isSavingAssessmentPolicy) return;
+    const previousValue = isAllowAssessmentApplicationsEnabled;
+    setIsSavingAssessmentPolicy(true);
+    setIsAllowAssessmentApplicationsEnabled(nextValue);
+    try {
+      if (onToggleAllowAssessmentApplications !== undefined) {
+        const result = await onToggleAllowAssessmentApplications(nextValue);
+        if (result === false) {
+          setIsAllowAssessmentApplicationsEnabled(previousValue);
+        }
+      }
+    } catch {
+      setIsAllowAssessmentApplicationsEnabled(previousValue);
+    } finally {
+      setIsSavingAssessmentPolicy(false);
+    }
+  };
+
+  const requestToggleAllowAssessmentApplications = (nextValue: boolean) => {
+    if (isSavingAssessmentPolicy) return;
+    setPendingConfigConfirm({
+      title: nextValue
+        ? 'Enable Applications for Assessment'
+        : 'Disable Applications for Assessment',
+      description: nextValue
+        ? 'Offer the "For Assessment Only" option to clients filing under this regional office?'
+        : 'Hide the "For Assessment Only" option on the Client Portal for this regional office so new filings proceed directly as Official Applications?',
+      changeSummary: `Applications for Assessment: ${isAllowAssessmentApplicationsEnabled ? 'ENABLED' : 'DISABLED'} → ${nextValue ? 'ENABLED' : 'DISABLED'}`,
+      confirmLabel: 'Confirm & Save',
+      variant: nextValue ? 'primary' : 'warning',
+      onConfirm: async () => {
+        await handleToggleAllowAssessmentApplications(nextValue);
       },
     });
   };
@@ -1006,6 +1055,106 @@ export function RegionalConfigTab({
                       name={isAllowCombinationApplicationsEnabled ? 'check' : 'x'}
                       size={11}
                       color={isAllowCombinationApplicationsEnabled ? '#059669' : colors.neutral[500]}
+                    />
+                  </View>
+                </View>
+              </Pressable>
+            </View>
+
+            {/* 1f-b. Offer Applications for Assessment on Client Portal (default enabled) */}
+            <View
+              style={[
+                styles.notificationBanner,
+                {
+                  backgroundColor: isDark ? colors.neutral[900] : colors.cardBg,
+                  borderColor: colors.border,
+                },
+                SHADOWS.card,
+              ]}
+            >
+              <View style={styles.bannerLeft}>
+                <View
+                  style={[
+                    styles.bannerIconWrapper,
+                    {
+                      backgroundColor: isAllowAssessmentApplicationsEnabled
+                        ? (isDark ? 'rgba(124, 58, 237, 0.16)' : '#F5F3FF')
+                        : (isDark ? 'rgba(100, 116, 139, 0.18)' : '#F1F5F9'),
+                    },
+                  ]}
+                >
+                  <Lucide
+                    name="search"
+                    size={20}
+                    color={isAllowAssessmentApplicationsEnabled ? '#7C3AED' : colors.textMuted}
+                  />
+                </View>
+                <View style={styles.bannerTextWrapper}>
+                  <Text style={[styles.bannerTitle, { color: colors.text }]}>
+                    Offer Applications for Assessment on Client Portal
+                  </Text>
+                  <Text style={[styles.bannerDescription, { color: colors.textMuted }]}>
+                    Allow clients to file preliminary &quot;For Assessment Only&quot; applications before formal processing.
+                  </Text>
+                </View>
+              </View>
+
+              <Pressable
+                onPress={() => {
+                  requestToggleAllowAssessmentApplications(!isAllowAssessmentApplicationsEnabled);
+                }}
+                disabled={isSavingAssessmentPolicy}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 10,
+                  paddingHorizontal: 12,
+                  paddingVertical: 7,
+                  borderRadius: 12,
+                  backgroundColor: isAllowAssessmentApplicationsEnabled
+                    ? (isDark ? 'rgba(124, 58, 237, 0.18)' : '#F5F3FF')
+                    : (isDark ? 'rgba(100, 116, 139, 0.18)' : '#F1F5F9'),
+                  borderWidth: 1,
+                  borderColor: isAllowAssessmentApplicationsEnabled ? '#8B5CF6' : colors.border,
+                  opacity: isSavingAssessmentPolicy ? 0.6 : 1,
+                }}
+              >
+                <Text
+                  style={[
+                    styles.statusText,
+                    {
+                      color: isAllowAssessmentApplicationsEnabled ? '#6D28D9' : colors.textMuted,
+                    },
+                  ]}
+                >
+                  {isAllowAssessmentApplicationsEnabled ? 'ENABLED' : 'DISABLED'}
+                </Text>
+                <View
+                  style={{
+                    width: 48,
+                    height: 26,
+                    borderRadius: 13,
+                    padding: 3,
+                    backgroundColor: isAllowAssessmentApplicationsEnabled ? '#7C3AED' : colors.neutral[400],
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: isAllowAssessmentApplicationsEnabled ? 'flex-end' : 'flex-start',
+                  }}
+                >
+                  <View
+                    style={{
+                      width: 20,
+                      height: 20,
+                      borderRadius: 10,
+                      backgroundColor: COLORS.neutral.white,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <Lucide
+                      name={isAllowAssessmentApplicationsEnabled ? 'check' : 'x'}
+                      size={11}
+                      color={isAllowAssessmentApplicationsEnabled ? '#7C3AED' : colors.neutral[500]}
                     />
                   </View>
                 </View>

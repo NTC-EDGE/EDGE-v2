@@ -22,6 +22,7 @@ interface GeneralRegionOfficeStepProps {
   errors?: Record<string, string>;
   filingIntent?: "Regular" | "AssessmentOnly";
   onFilingIntentChange?: (intent: "Regular" | "AssessmentOnly") => void;
+  allowAssessmentApplications?: boolean;
   service?: NTCService;
 }
 
@@ -40,6 +41,7 @@ export function GeneralRegionOfficeStep({
   errors = {},
   filingIntent = "Regular",
   onFilingIntentChange,
+  allowAssessmentApplications = true,
   service,
 }: GeneralRegionOfficeStepProps) {
   const isComplaintsOrRequest = Boolean(
@@ -54,11 +56,12 @@ export function GeneralRegionOfficeStep({
 
   return (
     <View style={{ gap: 18 }}>
-      {/* ── 1. Select Filing Mode & Intent (Omitted for free Complaints/Requests) ── */}
-      {!isComplaintsOrRequest && (
+      {/* ── 1. Select Filing Mode & Intent (Omitted for free Complaints/Requests or when disabled by Region) ── */}
+      {!isComplaintsOrRequest && allowAssessmentApplications && (
         <FilingIntentReviewCard
           filingIntent={filingIntent}
           onFilingIntentChange={onFilingIntentChange}
+          allowAssessmentApplications={allowAssessmentApplications}
         />
       )}
 

@@ -234,4 +234,41 @@ public class RegionalConfigurationServiceTests
         var updatedSummary = await _service.GetClientServiceVisibilitySummaryAsync();
         updatedSummary.TenantCombinationApplicationsMap[_testTenantId].Should().BeTrue();
     }
+
+    [Fact]
+    public async Task AllowAssessmentApplications_ShouldDefaultToTrue_AndPersistPerTenantAndClientSummary()
+    {
+        _context.Tenants.Add(new Tenant
+        {
+            Id = _testTenantId,
+            Code = "10",
+            Name = "Region X - Northern Mindanao",
+            IsActive = true
+        });
+        await _context.SaveChangesAsync();
+
+        var initial = await _service.GetConfigurationAsync(_testTenantId);
+        initial.AllowAssessmentApplications.Should().BeTrue();
+
+        var initialSummary = await _service.GetClientServiceVisibilitySummaryAsync();
+        initialSummary.TenantAssessmentApplicationsMap.Should().ContainKey(_testTenantId);
+        initialSummary.TenantAssessmentApplicationsMap[_testTenantId].Should().BeTrue();
+
+        await _service.UpdateConfigurationAsync(new RegionalConfigurationDto
+        {
+            TenantId = _testTenantId,
+            TenantCode = "10",
+            TenantName = "Region X - Northern Mindanao",
+            RcCodeSoa = "61",
+            RcCodeOp = "61",
+            FundCluster = "01",
+            AllowAssessmentApplications = false
+        });
+
+        var disabled = await _service.GetConfigurationAsync(_testTenantId);
+        disabled.AllowAssessmentApplications.Should().BeFalse();
+
+        var disabledSummary = await _service.GetClientServiceVisibilitySummaryAsync();
+        disabledSummary.TenantAssessmentApplicationsMap[_testTenantId].Should().BeFalse();
+    }
 }

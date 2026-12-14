@@ -331,12 +331,13 @@ public class CreateSoaCommandHandler : IRequestHandler<CreateSoaCommand, ApiResp
         }
 
         var isExistingSoa = existingSoa != null;
+        var isAssessmentOnly = app.Intent == ApplicationIntent.AssessmentOnly;
 
-        string? requestedManualSoaNumber = !string.IsNullOrWhiteSpace(request.SoaNumber)
+        string? requestedManualSoaNumber = !isAssessmentOnly && !string.IsNullOrWhiteSpace(request.SoaNumber)
             ? request.SoaNumber.Trim()
             : null;
 
-        if (requestedManualSoaNumber != null)
+        if (!isAssessmentOnly && requestedManualSoaNumber != null)
         {
             var isDifferentFromExisting = existingSoa == null ||
                 !string.Equals(existingSoa.SoaNumber, requestedManualSoaNumber, StringComparison.OrdinalIgnoreCase);
@@ -360,20 +361,29 @@ public class CreateSoaCommandHandler : IRequestHandler<CreateSoaCommand, ApiResp
             }
         }
 
+        var resolvedNewSoaNumber = isAssessmentOnly
+            ? string.Empty
+            : (requestedManualSoaNumber
+                ?? (_numberingSeriesService != null
+                    ? await _numberingSeriesService.GenerateSoaNumberAsync(app.TenantId, cancellationToken)
+                    : $"SOA-{DateTime.UtcNow:yyyy}-{Guid.NewGuid().ToString()[..6].ToUpper()}"));
+
         var soa = existingSoa ?? new StatementOfAccount
         {
             Id = Guid.NewGuid(),
             ApplicationId = request.ApplicationId,
             ApplicantId = resolvedApplicantId,
-            SoaNumber = requestedManualSoaNumber
-                ?? (_numberingSeriesService != null
-                    ? await _numberingSeriesService.GenerateSoaNumberAsync(app.TenantId, cancellationToken)
-                    : $"SOA-{DateTime.UtcNow:yyyy}-{Guid.NewGuid().ToString()[..6].ToUpper()}"),
+            SoaNumber = resolvedNewSoaNumber,
             Status = SoaStatus.Pending,
             PreparedByUserId = validUserId,
         };
 
-        if (isExistingSoa && requestedManualSoaNumber != null)
+        if (isAssessmentOnly)
+        {
+            // Applications for Assessment do not receive an official SOA number
+            soa.SoaNumber = string.Empty;
+        }
+        else if (isExistingSoa && requestedManualSoaNumber != null)
         {
             soa.SoaNumber = requestedManualSoaNumber;
         }
@@ -734,10 +744,16 @@ public class CreateSoaCommandHandler : IRequestHandler<CreateSoaCommand, ApiResp
             }
         }
 
-        var actionName = isExistingSoa ? "Statement of Account (SOA) Updated" : "Statement of Account (SOA) Generated";
-        var remarksText = isExistingSoa
-            ? $"Statement of Account ({soa.SoaNumber}) updated with total amount PHP {soa.TotalAmount:N2}. Due date: {soa.DueDate:yyyy-MM-dd}."
-            : $"Statement of Account ({soa.SoaNumber}) generated with total amount PHP {soa.TotalAmount:N2}. Due date: {soa.DueDate:yyyy-MM-dd}.";
+        var actionName = isAssessmentOnly
+            ? (isExistingSoa ? "Fee Assessment Updated" : "Fee Assessment Generated")
+            : (isExistingSoa ? "Statement of Account (SOA) Updated" : "Statement of Account (SOA) Generated");
+        var remarksText = isAssessmentOnly
+            ? (isExistingSoa
+                ? $"Fee Assessment (For Assessment Only — no SOA number assigned) updated with total amount PHP {soa.TotalAmount:N2}. Due date: {soa.DueDate:yyyy-MM-dd}."
+                : $"Fee Assessment (For Assessment Only — no SOA number assigned) generated with total amount PHP {soa.TotalAmount:N2}. Due date: {soa.DueDate:yyyy-MM-dd}.")
+            : (isExistingSoa
+                ? $"Statement of Account ({soa.SoaNumber}) updated with total amount PHP {soa.TotalAmount:N2}. Due date: {soa.DueDate:yyyy-MM-dd}."
+                : $"Statement of Account ({soa.SoaNumber}) generated with total amount PHP {soa.TotalAmount:N2}. Due date: {soa.DueDate:yyyy-MM-dd}.");
 
         var appHistory = new ApplicationHistory
         {

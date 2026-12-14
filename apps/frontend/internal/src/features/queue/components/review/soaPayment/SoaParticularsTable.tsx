@@ -70,7 +70,8 @@ export function SoaParticularsTable({
 
   const { config: tenantConfig } = useTenantConfig(app.tenantId);
   const { notes: tenantSoaNotes } = useSoaNotes({ tenantId: app.tenantId, enabled: editingRemarks });
-  const allowManualSoaNumber = tenantConfig.allowManualSoaNumber === true;
+  const isAssessmentOnly = app.intent === 'AssessmentOnly' || app.isAssessmentOnly === true;
+  const allowManualSoaNumber = !isAssessmentOnly && tenantConfig.allowManualSoaNumber === true;
   const [editingSoaNumber, setEditingSoaNumber] = useState(false);
   const [soaNumberDraft, setSoaNumberDraft] = useState("");
   const [optimisticSoaNumber, setOptimisticSoaNumber] = useState<string | null>(null);
@@ -136,7 +137,9 @@ export function SoaParticularsTable({
     }
   }, [activeSoaRecord?.remarks, activeSoaRecord?.soaNoteText, app.soaRemarks, app.soaNoteText, app.remarks, optimisticRemarks]);
 
-  const displayedSoaNumber = optimisticSoaNumber ?? activeSoaRecord?.soaNumber ?? app.soaNumber;
+  const displayedSoaNumber = isAssessmentOnly
+    ? ''
+    : (optimisticSoaNumber ?? activeSoaRecord?.soaNumber ?? app.soaNumber);
   const displayedSoaItems = activeSoaRecord?.items && activeSoaRecord.items.length > 0
     ? activeSoaRecord.items
     : app.soaItems;
@@ -305,9 +308,28 @@ export function SoaParticularsTable({
     >
       <View style={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, marginBottom: 12 }}>
         <View style={{ flex: 1, minWidth: isCompactTable ? 0 : 220 }}>
-          <Text style={[styles.billingLabel, { color: isDark ? colors.brand[500] : colors.brand[700] }]}>OFFICIAL BILLING RECORD</Text>
+          <Text style={[styles.billingLabel, { color: isDark ? colors.brand[500] : colors.brand[700] }]}>
+            {isAssessmentOnly ? 'PRELIMINARY FEE ASSESSMENT' : 'OFFICIAL BILLING RECORD'}
+          </Text>
           <Text style={[styles.billingTitle, { color: isDark ? colors.neutral[100] : colors.neutral[900] }]}>Statement of Account</Text>
-          {displayedSoaNumber !== null && displayedSoaNumber !== undefined && displayedSoaNumber.trim().length > 0 ? (
+          {isAssessmentOnly ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4, flexWrap: 'wrap' }}>
+              <View
+                style={{
+                  paddingHorizontal: 8,
+                  paddingVertical: 3,
+                  borderRadius: RADIUS.xs,
+                  backgroundColor: isDark ? 'rgba(124, 58, 237, 0.22)' : '#F5F3FF',
+                  borderWidth: 1,
+                  borderColor: isDark ? '#8B5CF6' : '#DDD6FE',
+                }}
+              >
+                <Text style={{ fontSize: 11, fontWeight: '700', color: isDark ? '#C4B5FD' : '#6D28D9' }}>
+                  For Assessment Only — No SOA Number
+                </Text>
+              </View>
+            </View>
+          ) : displayedSoaNumber !== null && displayedSoaNumber !== undefined && displayedSoaNumber.trim().length > 0 ? (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4, flexWrap: 'wrap' }}>
               {editingSoaNumber ? (
                 <View style={styles.inlineEditRow}>
@@ -685,7 +707,7 @@ export function SoaParticularsTable({
 
       {isMultiParticularSoa ? (
         <SoaMultiParticularMatrixCard
-          soaNumber={displayedSoaNumber}
+          soaNumber={isAssessmentOnly ? undefined : displayedSoaNumber}
           items={displayedSoaItems.map((item) => ({
             particular: item.particular,
             code: item.code,

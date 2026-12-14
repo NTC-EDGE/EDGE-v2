@@ -11,6 +11,7 @@ public class ServiceDto
 {
     public Guid Id { get; set; }
     public Guid ServiceCategoryId { get; set; }
+    public string ServiceCategoryName { get; set; } = string.Empty;
     public string ServiceCategoryCode { get; set; } = string.Empty;
     public string ServiceCategoryType { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;

@@ -151,6 +151,7 @@ export function GeneralServiceWizard({
     variantElements,
     variantRequirements,
     allowCombinationApplications,
+    allowAssessmentApplications,
     isConfirmModalOpen,
     setIsConfirmModalOpen,
     isAgreedToTerms,
@@ -357,6 +358,7 @@ export function GeneralServiceWizard({
           selectedScheduleId={selectedScheduleId}
           filingIntent={filingIntent}
           onFilingIntentChange={setFilingIntent}
+          allowAssessmentApplications={allowAssessmentApplications}
           triggerBulkSubmit={triggerBulkSubmit}
         />
         <GeneralWizardModals
@@ -399,6 +401,7 @@ export function GeneralServiceWizard({
           variantElements={variantElements}
           variantRequirements={variantRequirements}
           allowCombinationApplications={allowCombinationApplications}
+          allowAssessmentApplications={allowAssessmentApplications}
           selectedVariantId={activeApplicant.selectedVariantId}
           onSelectVariant={handleSelectVariant}
           selectedRegionId={selectedRegionId}

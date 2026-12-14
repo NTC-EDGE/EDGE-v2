@@ -540,10 +540,11 @@ export function generateSoaPrintableHtml(
       .join('');
 
     const sheetTotalLabel = sheet.totalPages > 1 ? `SHEET ${sheet.pageNumber} SUB-TOTAL` : 'TOTAL';
+    const grandTotalSuffix = !isForAssessmentOnly && soaNumber.length > 0 ? ` — SOA NO. ${soaNumber}` : '';
     const grandTotalRow = sheet.totalPages > 1 && sheet.pageNumber === sheet.totalPages
       ? `
         <tr style="height: 22px; background: #ffffff;">
-          <td colspan="14" class="total-label-cell" style="font-size: 9.5px;">${isOverlay ? '' : `GRAND TOTAL (ALL ${sheet.totalPages} SHEETS — SOA NO. ${soaNumber})`}</td>
+          <td colspan="14" class="total-label-cell" style="font-size: 9.5px;">${isOverlay ? '' : `GRAND TOTAL (ALL ${sheet.totalPages} SHEETS${grandTotalSuffix})`}</td>
           <td class="total-amount-cell" style="font-size: 9.5px;">₱ ${fmtNum(sheet.overallGrandTotal)}</td>
         </tr>
       `
@@ -574,13 +575,19 @@ export function generateSoaPrintableHtml(
     `;
   };
 
+  const isForAssessmentOnly = app.intent === 'AssessmentOnly' || app.isAssessmentOnly === true;
+  const isOfficialApplication = !isForAssessmentOnly;
+  const isEndorsedForPayment = isOfficialApplication;
+
   const tenantName = isOptionsObj ? optionsOrTenantName.tenantName : (typeof optionsOrTenantName === 'string' ? optionsOrTenantName : undefined);
   const officeName = safeString(app.office || app.assignedTo || tenantName, 'National Telecommunications Commission');
   const payorName = safeString(app.soaIssuedToName || app.applicant, 'Applicant');
   const payorAddress = safeString(app.soaIssuedToAddress || formatAddress(app), 'N/A');
   const refNum = safeString(app.referenceNumber, app.id ? app.id.slice(0, 8).toUpperCase() : 'NTC-SOA');
   const particularNumber = resolveParticularNumber(app);
-  const soaNumber = safeString(app.soaNumber || app.soasList?.[0]?.soaNumber, `SOA-${refNum}`);
+  const soaNumber = isForAssessmentOnly
+    ? ''
+    : safeString(app.soaNumber || app.soasList?.[0]?.soaNumber, `SOA-${refNum}`);
   const totalInWords = numberToWords(totalAmount);
 
   // Compute due date (30 days from created date)
@@ -620,10 +627,6 @@ export function generateSoaPrintableHtml(
   const isMs = /\bms\b/i.test(variantText) || variantText.includes('mobile station');
   const isNew = !isRen && !isMod && !isDup && !isCv && !isRoc && !isCo && !isMa && !isMs;
 
-  const isForAssessmentOnly = app.intent === 'AssessmentOnly' || app.isAssessmentOnly === true;
-  const isOfficialApplication = !isForAssessmentOnly;
-  const isEndorsedForPayment = isOfficialApplication;
-
   const orList = extractOrNumbers(app.payment?.orNumbers, app.orNumbers, app.payment?.orNumber, app.officialReceiptNumber);
   const orDisplay = formatOrDisplay(orList);
   const orAmount = app.payment?.amountReceived && app.payment.amountReceived > 0
@@ -650,7 +653,7 @@ export function generateSoaPrintableHtml(
 <html>
 <head>
   <meta charset="utf-8">
-  <title>Statement of Account - ${soaNumber}</title>
+  <title>${isForAssessmentOnly ? `Fee Assessment - ${refNum}` : `Statement of Account - ${soaNumber}`}</title>
   <style>
     @page {
       size: A4 portrait;
@@ -1018,7 +1021,7 @@ export function generateSoaPrintableHtml(
   ${sheets.map((sheet, sheetIdx) => `
   <div class="page-container${sheetIdx < sheets.length - 1 ? ' page-break-sheet' : ''}">
     ${sheetIdx === 0 ? `<div class="mode-indicator no-print">
-      ${isOverlay ? '⚡ Pre-Printed Accountable Form Overlay Mode (Background artwork & borders suppressed for physical stationery)' : '📄 Official Plain Paper Electronic Form (National Telecommunications Commission)'}${sheets.length > 1 ? ` • ${sheets.length} Sheets (Same SOA No.: ${soaNumber})` : ''}
+      ${isOverlay ? '⚡ Pre-Printed Accountable Form Overlay Mode (Background artwork & borders suppressed for physical stationery)' : '📄 Official Plain Paper Electronic Form (National Telecommunications Commission)'}${sheets.length > 1 ? ` • ${sheets.length} Sheets${!isForAssessmentOnly && soaNumber.length > 0 ? ` (Same SOA No.: ${soaNumber})` : ''}` : ''}
     </div>` : ''}
 
     <!-- Official Header with Color Logos -->
@@ -1205,12 +1208,14 @@ export function generateSoaPrintableHtml(
     <div class="footnote" style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px;">
       <span>NTC-EDGE Official Digital System • Generated on ${formattedDate} • RA 11032 Ease of Doing Business Act Certified</span>
       ${!isOverlay ? (() => {
-        const soaQrCode = `NTC-SOA-${safeString(app.soaNumber || app.soasList?.[0]?.soaNumber || app.referenceNumber, 'OFFICIAL')}`;
+        const soaQrCode = isForAssessmentOnly
+          ? `NTC-ASSESS-${refNum}`
+          : `NTC-SOA-${safeString(app.soaNumber || app.soasList?.[0]?.soaNumber || app.referenceNumber, 'OFFICIAL')}`;
         const portalBase = isOptionsObj ? optionsOrTenantName.verificationPortalBaseUrl : undefined;
         const soaQrPayload = buildDocumentVerificationUrl(soaQrCode, portalBase);
         return `<span style="display: inline-flex; align-items: center; gap: 5px; border: 0.5px solid #cbd5e1; padding: 2px 5px; border-radius: 3px; background: #ffffff;">
           <span style="width: 34px; height: 34px; display: inline-block;">${generateScannableQrSvg(soaQrPayload)}</span>
-          <span style="font-size: 6.5px; text-align: left; line-height: 1.2; color: #334155;"><strong>VERIFY SOA</strong><br/><span style="font-family: monospace;">${soaQrCode}</span></span>
+          <span style="font-size: 6.5px; text-align: left; line-height: 1.2; color: #334155;"><strong>${isForAssessmentOnly ? 'VERIFY ASSESSMENT' : 'VERIFY SOA'}</strong><br/><span style="font-family: monospace;">${soaQrCode}</span></span>
         </span>`;
       })() : ''}
     </div>

@@ -51,6 +51,7 @@ export interface RegionalConfigDto {
   requireFeedbackBeforeRelease?: boolean;
   allowSystemAdminDataVisibility?: boolean;
   allowCombinationApplications?: boolean;
+  allowAssessmentApplications?: boolean;
   chargeDuplicateFeeOnCombinedRenewal?: boolean;
   endorsementOnlyEvaluationRoles?: string[];
   reportSignatories?: ReportSignatoriesDto;
@@ -67,4 +68,5 @@ export interface ClientServiceVisibilitySummaryDto {
   globallyHiddenServiceIds: string[];
   tenantVisibilityMap: Record<string, ServicePrerequisiteVisibilityDto>;
   tenantCombinationApplicationsMap?: Record<string, boolean>;
+  tenantAssessmentApplicationsMap?: Record<string, boolean>;
 }

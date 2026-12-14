@@ -151,7 +151,8 @@ export function generateSoaPrintableHtml(
   });
 
   const refNum = safeString(app.referenceNumber, app.id ? app.id.slice(0, 8).toUpperCase() : 'NTC-REF');
-  const soaNumber = app.soaNumber || `SOA-${refNum}`;
+  const isForAssessmentOnly = Boolean(app.isAssessmentOnly || app.intent === 'AssessmentOnly');
+  const soaNumber = isForAssessmentOnly ? '' : (app.soaNumber || `SOA-${refNum}`);
   const totalAmount = getEffectiveTotalAmount(app);
   const totalWords = numberToWords(totalAmount);
   const officeName = safeString(app.office || tenantName, 'National Telecommunications Commission');
@@ -184,7 +185,6 @@ export function generateSoaPrintableHtml(
   const isPaid = effectiveOr.length > 0 ||
     Boolean(app.paidAt || app.op?.paidAt || app.status === 'APPROVED');
 
-  const isForAssessmentOnly = Boolean(app.isAssessmentOnly || app.intent === 'AssessmentOnly');
   const isOfficialApplication = !isForAssessmentOnly;
   const applicationTypeLabel = isForAssessmentOnly ? 'For Assessment Only' : 'Official Application';
   const isCombinedTransaction =
@@ -380,7 +380,7 @@ export function generateSoaPrintableHtml(
       </div>
     </div>
     <div style="text-align: right;">
-      <div class="doc-ref">${soaNumber}</div>
+      <div class="doc-ref">${isForAssessmentOnly ? 'PRELIMINARY ASSESSMENT' : soaNumber}</div>
       <div style="margin-top: 3px;">
         <span style="display: inline-block; font-size: 9.5px; font-weight: 800; padding: 2px 8px; border-radius: 4px; letter-spacing: 0.5px; text-transform: uppercase; ${isForAssessmentOnly ? 'background: #7c3aed; color: #ffffff;' : 'background: #0284c7; color: #ffffff;'}">
           ${isForAssessmentOnly ? 'FOR ASSESSMENT ONLY' : 'OFFICIAL APPLICATION'}
@@ -451,7 +451,7 @@ export function generateSoaPrintableHtml(
     <div style="font-weight: 700; margin-bottom: 2px;">PAYMENT ADVISORY &amp; GUIDELINES:</div>
     <div>1. Please settle the assessed amount on or before the indicated due date to avoid surcharges or application forfeiture.</div>
     <div>2. Payments may be made via Authorized Government Depository Banks (AGDB), NTC Regional Cashier, or authorized online payment gateways.</div>
-    <div>3. Always present this Statement of Account Reference Number (<strong>${soaNumber}</strong>) upon payment.</div>
+    <div>3. ${isForAssessmentOnly ? 'This is a preliminary fee assessment only; no official SOA number is assigned until you proceed with an Official Application.' : `Always present this Statement of Account Reference Number (<strong>${soaNumber}</strong>) upon payment.`}</div>
   </div>
 
   ${(() => {

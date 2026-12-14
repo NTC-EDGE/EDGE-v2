@@ -23,6 +23,7 @@ import {
   filterVisibleRequirementsForTenant,
   filterVisibleTenantsForService,
   filterVisibleVariantsForTenant,
+  isAssessmentApplicationsAllowedForTenant,
   isCombinationApplicationsAllowedForTenant,
   parseClientServiceVisibility,
 } from "../helpers/serviceVisibilityHelper";
@@ -172,6 +173,19 @@ export function useGeneralServiceWizard(
     () => isCombinationApplicationsAllowedForTenant(selectedRegionId, clientVisibility),
     [selectedRegionId, clientVisibility]
   );
+
+  const allowAssessmentApplications = React.useMemo(
+    () => isAssessmentApplicationsAllowedForTenant(selectedRegionId, clientVisibility),
+    [selectedRegionId, clientVisibility]
+  );
+
+  // If the user switches to a Regional Office that has disabled Applications for Assessment,
+  // automatically reset filingIntent back to Regular (Official Application).
+  React.useEffect(() => {
+    if (!allowAssessmentApplications && filingIntent === "AssessmentOnly") {
+      setFilingIntent("Regular");
+    }
+  }, [allowAssessmentApplications, filingIntent]);
 
   // If the user switches to a Regional Office where Combination Applications are disabled (default),
   // automatically clear any combination modifiers so each action is filed separately.
@@ -1172,7 +1186,7 @@ export function useGeneralServiceWizard(
     const payload = {
       tenantId: selectedRegionId,
       submissionMode: appMode === "BULK" || mappedApplicants.length > 1 ? "Bulk" : "Single",
-      intent: filingIntent,
+      intent: allowAssessmentApplications ? filingIntent : "Regular",
       serviceId: service.id,
       fieldOfficeId: selectedOfficeId,
       serviceVariantId: effectiveVariantId || null,
@@ -1272,6 +1286,7 @@ export function useGeneralServiceWizard(
     variantRequirements,
     loadingRequirements,
     allowCombinationApplications,
+    allowAssessmentApplications,
     isConfirmModalOpen,
     setIsConfirmModalOpen,
     isAgreedToTerms,

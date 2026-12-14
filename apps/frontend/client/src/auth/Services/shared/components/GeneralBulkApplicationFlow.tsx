@@ -75,6 +75,7 @@ interface GeneralBulkApplicationFlowProps {
   selectedScheduleId?: string | null;
   filingIntent?: "Regular" | "AssessmentOnly";
   onFilingIntentChange?: (intent: "Regular" | "AssessmentOnly") => void;
+  allowAssessmentApplications?: boolean;
   triggerBulkSubmit?: number;
 }
 
@@ -107,6 +108,7 @@ export function GeneralBulkApplicationFlow({
   selectedScheduleId = null,
   filingIntent = "Regular",
   onFilingIntentChange,
+  allowAssessmentApplications = true,
   triggerBulkSubmit = 0,
 }: GeneralBulkApplicationFlowProps) {
   const { width } = useWindowDimensions();
@@ -830,6 +832,7 @@ export function GeneralBulkApplicationFlow({
             selectedScheduleId={selectedScheduleId}
             filingIntent={filingIntent}
             onFilingIntentChange={onFilingIntentChange}
+            allowAssessmentApplications={allowAssessmentApplications}
             onSelectApplicant={setCurrentApplicantIndex}
           />
         )}

@@ -14,6 +14,7 @@ export const EMPTY_CLIENT_VISIBILITY_SUMMARY: ClientServiceVisibilitySummaryDto 
   globallyHiddenServiceIds: [],
   tenantVisibilityMap: {},
   tenantCombinationApplicationsMap: {},
+  tenantAssessmentApplicationsMap: {},
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -83,11 +84,54 @@ export function parseClientServiceVisibility(raw: unknown): ClientServiceVisibil
     }
   }
 
+  const tenantAssessmentApplicationsMap: Record<string, boolean> = {};
+  if (isRecord(source.tenantAssessmentApplicationsMap)) {
+    for (const [tenantKey, allowedRaw] of Object.entries(source.tenantAssessmentApplicationsMap)) {
+      const normalizedKey = tenantKey.trim();
+      if (normalizedKey.length > 0 && typeof allowedRaw === 'boolean') {
+        tenantAssessmentApplicationsMap[normalizedKey] = allowedRaw;
+      }
+    }
+  }
+
   return {
     globallyHiddenServiceIds,
     tenantVisibilityMap,
     tenantCombinationApplicationsMap,
+    tenantAssessmentApplicationsMap,
   };
+}
+
+/**
+ * Checks whether the selected Regional Office offers Applications for Assessment ("For Assessment Only").
+ * Enabled (`true`) by default unless explicitly disabled by the Regional Administrator.
+ */
+export function isAssessmentApplicationsAllowedForTenant(
+  tenantId: string | null | undefined,
+  summary: ClientServiceVisibilitySummaryDto | null | undefined
+): boolean {
+  if (summary === null || summary === undefined) {
+    return true;
+  }
+  const map = summary.tenantAssessmentApplicationsMap;
+  if (map === undefined || typeof tenantId !== 'string') {
+    return true;
+  }
+  const trimmed = tenantId.trim();
+  if (trimmed.length === 0) {
+    return true;
+  }
+  const direct = map[trimmed];
+  if (typeof direct === 'boolean') {
+    return direct;
+  }
+  const target = trimmed.toLowerCase();
+  for (const [key, value] of Object.entries(map)) {
+    if (key.trim().toLowerCase() === target) {
+      return value !== false;
+    }
+  }
+  return true;
 }
 
 /**

@@ -18,6 +18,7 @@ public class ClientServiceVisibilitySummaryDto
     public List<Guid> GloballyHiddenServiceIds { get; set; } = new();
     public Dictionary<Guid, ServicePrerequisiteVisibilityDto> TenantVisibilityMap { get; set; } = new();
     public Dictionary<Guid, bool> TenantCombinationApplicationsMap { get; set; } = new();
+    public Dictionary<Guid, bool> TenantAssessmentApplicationsMap { get; set; } = new();
 }
 
 public class ReportSignatoriesDto
@@ -57,6 +58,7 @@ public class RegionalConfigurationDto
     public bool RequireFeedbackBeforeRelease { get; set; } = true;
     public bool AllowSystemAdminDataVisibility { get; set; } = true;
     public bool AllowCombinationApplications { get; set; } = false;
+    public bool AllowAssessmentApplications { get; set; } = true;
     public bool ChargeDuplicateFeeOnCombinedRenewal { get; set; } = true;
     public List<string> EndorsementOnlyEvaluationRoles { get; set; } = new()
     {

@@ -5,12 +5,18 @@ import { Icon, COLORS, TYPOGRAPHY } from "@edge/ui";
 interface FilingIntentReviewCardProps {
   filingIntent?: "Regular" | "AssessmentOnly";
   onFilingIntentChange?: (intent: "Regular" | "AssessmentOnly") => void;
+  allowAssessmentApplications?: boolean;
 }
 
 export function FilingIntentReviewCard({
   filingIntent = "Regular",
   onFilingIntentChange,
+  allowAssessmentApplications = true,
 }: FilingIntentReviewCardProps) {
+  if (!allowAssessmentApplications) {
+    return null;
+  }
+
   const isAssessment = filingIntent === "AssessmentOnly";
 
   return (

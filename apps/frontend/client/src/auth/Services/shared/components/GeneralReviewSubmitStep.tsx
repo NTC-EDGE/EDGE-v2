@@ -26,6 +26,7 @@ export function GeneralReviewSubmitStep(props: GeneralReviewSubmitStepProps) {
     variantRequirements = [],
     filingIntent = 'Regular',
     onFilingIntentChange,
+    allowAssessmentApplications = true,
   } = props;
 
   const isIndividualApp = isServiceVariantIndividual(
@@ -98,10 +99,11 @@ export function GeneralReviewSubmitStep(props: GeneralReviewSubmitStepProps) {
         headerSlot={
           <>
             <HeroReviewHeader />
-            {!isComplaintsOrRequest && (
+            {!isComplaintsOrRequest && allowAssessmentApplications && (
               <FilingIntentReviewCard
                 filingIntent={filingIntent}
                 onFilingIntentChange={onFilingIntentChange}
+                allowAssessmentApplications={allowAssessmentApplications}
               />
             )}
             <JurisdictionParametersCard

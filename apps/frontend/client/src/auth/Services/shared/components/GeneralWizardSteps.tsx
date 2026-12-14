@@ -25,6 +25,7 @@ interface GeneralWizardStepsProps {
   variantElements?: ServiceVariantElementInfo[];
   variantRequirements?: Array<ServiceRequirementItem | string>;
   allowCombinationApplications?: boolean;
+  allowAssessmentApplications?: boolean;
   selectedVariantId?: string;
   onSelectVariant?: (variantId: string, variantName: string) => void;
   selectedRegionId: string;
@@ -70,6 +71,7 @@ export function GeneralWizardSteps({
   variantElements = [],
   variantRequirements = [],
   allowCombinationApplications = false,
+  allowAssessmentApplications = true,
   selectedVariantId,
   onSelectVariant,
   selectedRegionId,
@@ -123,6 +125,7 @@ export function GeneralWizardSteps({
           errors={errors}
           filingIntent={filingIntent}
           onFilingIntentChange={onFilingIntentChange}
+          allowAssessmentApplications={allowAssessmentApplications}
           service={service}
         />
       );
@@ -373,6 +376,7 @@ export function GeneralWizardSteps({
           selectedScheduleId={selectedScheduleId}
           filingIntent={filingIntent}
           onFilingIntentChange={onFilingIntentChange}
+          allowAssessmentApplications={allowAssessmentApplications}
         />
       );
     default:
