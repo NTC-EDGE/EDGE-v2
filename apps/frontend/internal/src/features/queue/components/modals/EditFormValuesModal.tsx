@@ -8,6 +8,7 @@ import {
   ScrollView,
   StyleSheet,
   ActivityIndicator,
+  useWindowDimensions,
 } from "react-native";
 import { useTheme, COLORS, SPACING, RADIUS, TYPOGRAPHY, Icon, toast, DatePickerInput } from "@edge/ui";
 import {
@@ -141,6 +142,7 @@ interface EditFormFieldItem {
   fieldType?: string;
   validationRules?: string | null;
   visibilityCondition?: string | null;
+  repeaterColumns?: unknown[];
   isRequired?: boolean;
   accessPolicy?: ParsedAccessPolicy;
   value: string;
@@ -224,6 +226,7 @@ interface EditFormValuesModalProps {
       isRequired?: boolean;
       validationRules?: string | null;
       visibilityCondition?: string | null;
+      repeaterColumns?: unknown[];
       value?: string | null;
     }>;
   }>;
@@ -263,6 +266,8 @@ export function EditFormValuesModal({
   onSuccess,
 }: EditFormValuesModalProps) {
   const { colors, isDark } = useTheme();
+  const { width: windowWidth } = useWindowDimensions();
+  const isCompactModal = windowWidth < 640;
 
   // Local state map: fieldId -> current edited value
   const [editedValues, setEditedValues] = useState<Record<string, string>>({});
@@ -393,6 +398,7 @@ export function EditFormValuesModal({
             fieldType: f.type,
             validationRules: f.validationRules,
             visibilityCondition: f.visibilityCondition,
+            repeaterColumns: f.repeaterColumns,
             isRequired: f.isRequired,
             accessPolicy: fieldPolicy,
             value: editedValues[fid] ?? f.value ?? "",
@@ -563,7 +569,7 @@ export function EditFormValuesModal({
       animationType="fade"
       onRequestClose={onClose}
     >
-      <View style={modalStyles.overlay}>
+      <View style={[modalStyles.overlay, isCompactModal && { padding: 8 }]}>
         <View
           style={[
             modalStyles.container,
@@ -688,34 +694,36 @@ export function EditFormValuesModal({
                           locationKind ? { zIndex: 100 - fIdx } : undefined,
                         ]}
                       >
-                        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 6 }}>
-                          <Text
-                            style={[
-                              modalStyles.fieldLabel,
-                              { color: isDark ? colors.neutral[300] : colors.neutral[700] },
-                            ]}
-                          >
-                            {f.fieldLabel}
-                            {f.accessPolicy?.requiredForEvaluator ? " *" : ""}
-                          </Text>
-                          <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                            {f.accessPolicy?.mode === "evaluator_only" && (
-                              <View style={{ backgroundColor: "#F3E8FF", borderColor: "#D8B4FE", borderWidth: 1, borderRadius: 4, paddingHorizontal: 6, paddingVertical: 1 }}>
-                                <Text style={{ fontSize: 9.5, fontWeight: "700", color: "#6B21A8" }}>Evaluator Only</Text>
-                              </View>
-                            )}
-                            {f.accessPolicy?.mode === "client_readonly" && (
-                              <View style={{ backgroundColor: "#EFF6FF", borderColor: "#BFDBFE", borderWidth: 1, borderRadius: 4, paddingHorizontal: 6, paddingVertical: 1 }}>
-                                <Text style={{ fontSize: 9.5, fontWeight: "700", color: "#1D4ED8" }}>Client Locked · Evaluator</Text>
-                              </View>
-                            )}
-                            {isEvalActionNeeded && (
-                              <View style={{ backgroundColor: "#FEF3C7", borderColor: "#FCD34D", borderWidth: 1, borderRadius: 4, paddingHorizontal: 6, paddingVertical: 1 }}>
-                                <Text style={{ fontSize: 9.5, fontWeight: "700", color: "#92400E" }}>Action Needed</Text>
-                              </View>
-                            )}
+                        {!isTabular && (
+                          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 6 }}>
+                            <Text
+                              style={[
+                                modalStyles.fieldLabel,
+                                { color: isDark ? colors.neutral[300] : colors.neutral[700] },
+                              ]}
+                            >
+                              {f.fieldLabel}
+                              {f.accessPolicy?.requiredForEvaluator ? " *" : ""}
+                            </Text>
+                            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                              {f.accessPolicy?.mode === "evaluator_only" && (
+                                <View style={{ backgroundColor: "#F3E8FF", borderColor: "#D8B4FE", borderWidth: 1, borderRadius: 4, paddingHorizontal: 6, paddingVertical: 1 }}>
+                                  <Text style={{ fontSize: 9.5, fontWeight: "700", color: "#6B21A8" }}>Evaluator Only</Text>
+                                </View>
+                              )}
+                              {f.accessPolicy?.mode === "client_readonly" && (
+                                <View style={{ backgroundColor: "#EFF6FF", borderColor: "#BFDBFE", borderWidth: 1, borderRadius: 4, paddingHorizontal: 6, paddingVertical: 1 }}>
+                                  <Text style={{ fontSize: 9.5, fontWeight: "700", color: "#1D4ED8" }}>Client Locked · Evaluator</Text>
+                                </View>
+                              )}
+                              {isEvalActionNeeded && (
+                                <View style={{ backgroundColor: "#FEF3C7", borderColor: "#FCD34D", borderWidth: 1, borderRadius: 4, paddingHorizontal: 6, paddingVertical: 1 }}>
+                                  <Text style={{ fontSize: 9.5, fontWeight: "700", color: "#92400E" }}>Action Needed</Text>
+                                </View>
+                              )}
+                            </View>
                           </View>
-                        </View>
+                        )}
                         {sectionInstances !== null ? (
                           <View style={{ gap: 8 }}>
                             {sectionInstances.map((instVal, instIdx) => (
@@ -790,16 +798,24 @@ export function EditFormValuesModal({
                         ) : isSpreadsheet ? (
                           <EvaluatorSpreadsheetEditor
                             fieldLabel={f.fieldLabel}
+                            isRequired={Boolean(f.isRequired || f.accessPolicy?.requiredForEvaluator)}
                             value={currentVal}
                             validationRules={f.validationRules}
+                            directColumns={f.repeaterColumns}
+                            accessPolicyMode={f.accessPolicy?.mode}
+                            isActionNeeded={isEvalActionNeeded}
                             disabled={isReadOnlyAll}
                             onChange={(nextJson) => handleFieldChange(f.fieldId, nextJson)}
                           />
                         ) : isRepeater ? (
                           <EvaluatorRepeaterEditor
                             fieldLabel={f.fieldLabel}
+                            isRequired={Boolean(f.isRequired || f.accessPolicy?.requiredForEvaluator)}
                             value={currentVal}
                             validationRules={f.validationRules}
+                            directColumns={f.repeaterColumns}
+                            accessPolicyMode={f.accessPolicy?.mode}
+                            isActionNeeded={isEvalActionNeeded}
                             disabled={isReadOnlyAll}
                             onChange={(nextJson) => handleFieldChange(f.fieldId, nextJson)}
                           />
@@ -1001,8 +1017,8 @@ const modalStyles = StyleSheet.create({
   },
   container: {
     width: "100%",
-    maxWidth: 680,
-    maxHeight: "90%",
+    maxWidth: 960,
+    maxHeight: "92%",
     borderRadius: RADIUS.dialog,
     borderWidth: 1,
     overflow: "hidden",

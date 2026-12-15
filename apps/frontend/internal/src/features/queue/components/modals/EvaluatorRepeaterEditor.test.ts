@@ -1,8 +1,13 @@
 import {
   extractFieldDefaultValueFromRules,
   extractRepeaterColumnsFromRules,
+  extractRepeaterConfigFromRules,
+  extractSpreadsheetConfigFromRules,
   hydrateRepeaterRowDefaults,
+  parseEvaluatorEquipmentEntries,
+  parseEvaluatorSerialEntries,
   parseRepeaterRowsSafe,
+  resolveRepeaterCellValue,
   serializeRepeaterRows,
 } from "./evaluatorRepeaterUtils";
 
@@ -106,5 +111,50 @@ describe("EvaluatorRepeaterEditor utilities", () => {
     expect(parsed.rows[0]?.["make"]).toBe("Motorola");
     expect(parsed.rows[0]?.["emission"]).toBe("16K0F3E");
     expect(parsed.rows[0]?.["power"]).toBe("50W");
+  });
+
+  it("extracts full Form Builder repeater/spreadsheet configs, aliases, serials, and equipment units", () => {
+    const repeaterRules = JSON.stringify({
+      addButtonLabel: "Add Station Profile",
+      minRows: 1,
+      maxRows: 15,
+      helpText: "Provide all station details.",
+      repeaterColumns: [
+        { key: "stationClass", label: "Station Class", type: "select", branchSectionTitle: "Station" },
+        { key: "equipments", label: "Equipment Units", type: "equipments" },
+      ],
+    });
+    const cfg = extractRepeaterConfigFromRules(repeaterRules);
+    expect(cfg.addButtonLabel).toBe("Add Station Profile");
+    expect(cfg.minRows).toBe(1);
+    expect(cfg.maxRows).toBe(15);
+    expect(cfg.helpText).toBe("Provide all station details.");
+    expect(cfg.columns[0]?.branchSectionTitle).toBe("Station");
+
+    // Alias resolution (stationClass <-> classOfStation)
+    expect(resolveRepeaterCellValue({ classOfStation: "FX" }, "stationClass")).toBe("FX");
+
+    // Spreadsheet config extraction
+    const sheetRules = JSON.stringify({
+      columns: [{ key: "frequency", label: "Frequency (MHz)", type: "text", required: true }],
+      maxRows: 10000,
+      allowCsvImport: true,
+      helpText: "Upload or paste frequencies.",
+    });
+    const sheetCfg = extractSpreadsheetConfigFromRules(sheetRules);
+    expect(sheetCfg.maxRows).toBe(10000);
+    expect(sheetCfg.allowCsvImport).toBe(true);
+    expect(sheetCfg.columns[0]?.required).toBe(true);
+
+    // Serials & Equipments parsing
+    const serials = parseEvaluatorSerialEntries(JSON.stringify([{ id: "s1", serialNumber: "SN-100" }]));
+    expect(serials).toEqual([{ id: "s1", serialNumber: "SN-100" }]);
+
+    const units = parseEvaluatorEquipmentEntries(
+      JSON.stringify([{ id: "u1", serialNumber: "SN-200", frequency: "145.500 MHz", callSign: "DU1XYZ" }])
+    );
+    expect(units[0]?.serialNumber).toBe("SN-200");
+    expect(units[0]?.frequency).toBe("145.500 MHz");
+    expect(units[0]?.callSign).toBe("DU1XYZ");
   });
 });
