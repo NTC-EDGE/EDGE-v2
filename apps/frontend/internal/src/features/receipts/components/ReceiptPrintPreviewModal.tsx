@@ -9,7 +9,7 @@ import {
   Platform,
   TextInput,
 } from 'react-native';
-import { Icon as Lucide, useTheme } from '@edge/ui';
+import { EdgeCircleSpinner, Icon as Lucide, useTheme } from '@edge/ui';
 import { OfficialReceiptDto, parseApiError, receiptService, usePublicSystemConfig } from '@edge/api';
 import { useAuthContext } from '../../auth/context/AuthContext';
 import {
@@ -537,9 +537,9 @@ export function ReceiptPrintPreviewModal({
             <View style={styles.pdfContainer}>
               {isLoadingPdf ? (
                 <View style={styles.pdfLoadingBox}>
-                  <Lucide name="printer" size={32} color={colors.brand.primary} />
+                  <EdgeCircleSpinner />
                   <Text style={[styles.pdfLoadingText, { color: colors.neutral[600] }]}>
-                    Loading Official Receipt #{receipt.officialReceiptNumber} PDF template...
+                    Loading Official Receipt...
                   </Text>
                 </View>
               ) : pdfError !== null ? (

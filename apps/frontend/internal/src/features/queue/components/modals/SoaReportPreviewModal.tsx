@@ -9,11 +9,11 @@ import {
   TextInput,
   Platform,
   Linking,
-  Animated,
   useWindowDimensions,
 } from 'react-native';
 import {
   COLORS,
+  EdgeCircleSpinner,
   useTheme,
   Icon as Lucide,
   SPACING,
@@ -32,64 +32,6 @@ import {
   formatAddress,
   numberToWords,
 } from '../../utils/soaReportGenerator';
-
-interface PdfLoadBarProps {
-  height?: number;
-}
-
-function PdfLoadBar({ height = 5 }: PdfLoadBarProps) {
-  const { colors, isDark } = useTheme();
-  const anim = React.useRef(new Animated.Value(0)).current;
-  const [containerWidth, setContainerWidth] = useState(300);
-
-  useEffect(() => {
-    const loop = Animated.loop(
-      Animated.timing(anim, {
-        toValue: 1,
-        duration: 1200,
-        useNativeDriver: false,
-      })
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [anim]);
-
-  const translateX = anim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [-containerWidth * 0.4, containerWidth],
-  });
-
-  return (
-    <View
-      onLayout={(e) => {
-        const w = e.nativeEvent.layout.width;
-        if (w > 0) {
-          setContainerWidth(w);
-        }
-      }}
-      style={{
-        width: '100%',
-        height,
-        backgroundColor: isDark ? colors.neutral[800] : colors.neutral[200],
-        borderRadius: height / 2,
-        overflow: 'hidden',
-        position: 'relative',
-      }}
-    >
-      <Animated.View
-        style={{
-          position: 'absolute',
-          top: 0,
-          bottom: 0,
-          width: '35%',
-          backgroundColor: isDark ? colors.brand[400] : colors.brand[600],
-          borderRadius: height / 2,
-          transform: [{ translateX }],
-        }}
-      />
-    </View>
-  );
-}
 
 export type ReportDocumentType = 'soa' | 'op' | 'or' | 'summary';
 
@@ -1741,12 +1683,6 @@ export function SoaReportPreviewModal({
             </View>
           )}
 
-          {Platform.OS === 'web' && (docType === 'soa' || docType === 'op' || docType === 'or') && isLoadingPdf && (
-            <View style={{ width: '100%', height: 3, overflow: 'hidden' }}>
-              <PdfLoadBar height={3} />
-            </View>
-          )}
-
           {Platform.OS === 'web' && viewFormat === 'pdf' && (docType === 'soa' || docType === 'op' || docType === 'or') ? (
             <View style={{ flex: 1, minHeight: 700, padding: SPACING[12] }}>
               {isLoadingPdf ? (
@@ -1766,80 +1702,23 @@ export function SoaReportPreviewModal({
                   <View
                     style={{
                       width: '100%',
-                      maxWidth: 460,
+                      maxWidth: 320,
                       alignItems: 'center',
-                      gap: SPACING[16],
+                      gap: SPACING[12],
                     }}
                   >
-                    <View
+                    <EdgeCircleSpinner />
+                    <Text
                       style={{
-                        width: 56,
-                        height: 56,
-                        borderRadius: 28,
-                        backgroundColor: isDark ? colors.brand[900] : colors.brand[50],
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        borderWidth: 1,
-                        borderColor: isDark ? colors.brand[700] : colors.brand[200],
+                        fontFamily: TYPOGRAPHY.fonts.primary,
+                        fontSize: 14,
+                        fontWeight: '600',
+                        color: isDark ? colors.neutral[100] : colors.neutral[900],
+                        textAlign: 'center',
                       }}
                     >
-                      <Lucide name={docType === 'or' ? 'check-circle' : 'file-text'} size={28} color={isDark ? colors.brand[400] : colors.brand[600]} />
-                    </View>
-
-                    <View style={{ alignItems: 'center', gap: 6 }}>
-                      <Text
-                        style={{
-                          fontFamily: TYPOGRAPHY.fonts.primary,
-                          fontSize: 16,
-                          fontWeight: '700',
-                          color: isDark ? colors.neutral[100] : colors.neutral[900],
-                          textAlign: 'center',
-                        }}
-                      >
-                        Generating Official {docType === 'soa' ? 'Statement of Account' : docType === 'op' ? 'Order of Payment' : 'Official Receipt'}...
-                      </Text>
-                      <Text
-                        style={{
-                          fontFamily: TYPOGRAPHY.fonts.primary,
-                          fontSize: 12,
-                          color: isDark ? colors.neutral[400] : colors.neutral[600],
-                          textAlign: 'center',
-                          lineHeight: 18,
-                        }}
-                      >
-                        Synthesizing official NTC vector form using backend AcroForm and QuestPDF services.
-                      </Text>
-                    </View>
-
-                    {/* Animated Load Bar */}
-                    <View style={{ width: '100%', marginTop: SPACING[8] }}>
-                      <PdfLoadBar height={6} />
-                    </View>
-
-                    <View
-                      style={{
-                        paddingHorizontal: 12,
-                        paddingVertical: 6,
-                        borderRadius: RADIUS.circle,
-                        backgroundColor: isDark ? colors.neutral[800] : colors.neutral[100],
-                        borderWidth: 1,
-                        borderColor: isDark ? colors.neutral[700] : colors.neutral[200],
-                      }}
-                    >
-                      <Text
-                        style={{
-                          fontSize: 11,
-                          fontWeight: '600',
-                          color: isDark ? colors.neutral[300] : colors.neutral[700],
-                        }}
-                      >
-                        {docType === 'soa'
-                          ? 'Referencing Order of Payment (OP) for assessment fees'
-                          : docType === 'op'
-                            ? 'Preparing 2-Up Accountable Form layout'
-                            : 'Synthesizing canonical Official Receipt (OR) form'}
-                      </Text>
-                    </View>
+                      Loading {docType === 'soa' ? 'Statement of Account' : docType === 'op' ? 'Order of Payment' : 'Official Receipt'}...
+                    </Text>
                   </View>
                 </View>
               ) : pdfError !== null ? (

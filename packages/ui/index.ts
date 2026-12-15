@@ -22,6 +22,7 @@ export * from './client/ServiceFormModal';
 
 // New Shared UI Components (Milestone 1)
 export * from './components/SkeletonLoader';
+export * from './components/EdgeCircleSpinner';
 export * from './components/GlobalLoadingModal';
 export * from './components/edgeLogoDataUri';
 export * from './components/AnimatedCard';

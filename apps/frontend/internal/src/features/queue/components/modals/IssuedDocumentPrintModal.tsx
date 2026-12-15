@@ -10,11 +10,11 @@ import {
   useWindowDimensions,
   Platform,
   ActivityIndicator,
-  Animated,
   Linking,
 } from 'react-native';
 import {
   COLORS,
+  EdgeCircleSpinner,
   useTheme,
   Icon as Lucide,
   SPACING,
@@ -56,64 +56,6 @@ import { countModifiedFields } from '../../utils/calibrationGeometry';
 import { ClientFeedbackStatusBanner } from '../../features/walkInFeedback/components/ClientFeedbackStatusBanner';
 
 const AVAILABLE_PAPER_SIZES: readonly PaperSize[] = ['letter', 'a4', 'folio', 'legal'];
-
-interface PdfLoadBarProps {
-  height?: number;
-}
-
-function PdfLoadBar({ height = 5 }: PdfLoadBarProps) {
-  const { colors, isDark } = useTheme();
-  const anim = useRef(new Animated.Value(0)).current;
-  const [containerWidth, setContainerWidth] = useState(300);
-
-  useEffect(() => {
-    const loop = Animated.loop(
-      Animated.timing(anim, {
-        toValue: 1,
-        duration: 1200,
-        useNativeDriver: false,
-      })
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [anim]);
-
-  const translateX = anim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [-containerWidth * 0.4, containerWidth],
-  });
-
-  return (
-    <View
-      onLayout={(e) => {
-        const w = e.nativeEvent.layout.width;
-        if (w > 0) {
-          setContainerWidth(w);
-        }
-      }}
-      style={{
-        width: '100%',
-        height,
-        backgroundColor: isDark ? colors.neutral[800] : colors.neutral[200],
-        borderRadius: height / 2,
-        overflow: 'hidden',
-        position: 'relative',
-      }}
-    >
-      <Animated.View
-        style={{
-          position: 'absolute',
-          top: 0,
-          bottom: 0,
-          width: '35%',
-          backgroundColor: isDark ? colors.brand[400] : colors.brand[600],
-          borderRadius: height / 2,
-          transform: [{ translateX }],
-        }}
-      />
-    </View>
-  );
-}
 
 interface IssuedDocumentPrintModalProps {
   visible: boolean;
@@ -1209,13 +1151,6 @@ export function IssuedDocumentPrintModal({
             </View>
           )}
 
-          {/* Animated Progress Bar during PDF generation from Cloud */}
-          {activeTarget === 'pdf' && isLoadingPdf && (
-            <View style={{ width: '100%', height: 3, overflow: 'hidden' }}>
-              <PdfLoadBar height={3} />
-            </View>
-          )}
-
           {/* Modal Main View */}
           <View style={styles.modalBody}>
             {/* Mode 1: Authentic Official Cloud PDF (Default) */}
@@ -1232,63 +1167,15 @@ export function IssuedDocumentPrintModal({
                     ]}
                   >
                     <View style={styles.loadingInnerContent}>
-                      <View
+                      <EdgeCircleSpinner />
+                      <Text
                         style={[
-                          styles.loadingIconCircle,
-                          {
-                            backgroundColor: isDark ? colors.brand[900] : colors.brand[50],
-                            borderColor: isDark ? colors.brand[700] : colors.brand[200],
-                          },
+                          styles.loadingTitle,
+                          { color: isDark ? colors.neutral[100] : colors.neutral[900] },
                         ]}
                       >
-                        <Lucide
-                          name="file-text"
-                          size={28}
-                          color={isDark ? colors.brand[400] : colors.brand[600]}
-                        />
-                      </View>
-
-                      <View style={{ alignItems: 'center', gap: 6 }}>
-                        <Text
-                          style={[
-                            styles.loadingTitle,
-                            { color: isDark ? colors.neutral[100] : colors.neutral[900] },
-                          ]}
-                        >
-                          Generating Authentic Statutory Document from Cloud Template...
-                        </Text>
-                        <Text
-                          style={[
-                            styles.loadingDesc,
-                            { color: isDark ? colors.neutral[400] : colors.neutral[600] },
-                          ]}
-                        >
-                          Fetching official statutory template from Cloudflare R2 / NTC repository and overlaying AcroForm vector fields.
-                        </Text>
-                      </View>
-
-                      <View style={{ width: '100%', marginTop: SPACING[8] }}>
-                        <PdfLoadBar height={6} />
-                      </View>
-
-                      <View
-                        style={[
-                          styles.templateStatusBadge,
-                          {
-                            backgroundColor: isDark ? colors.neutral[800] : colors.neutral[100],
-                            borderColor: isDark ? colors.neutral[700] : colors.neutral[200],
-                          },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.templateStatusBadgeText,
-                            { color: isDark ? colors.neutral[300] : colors.neutral[700] },
-                          ]}
-                        >
-                          Target: {activeTemplate.code} • {activeTemplate.title}
-                        </Text>
-                      </View>
+                        Loading {activeTemplate.title}...
+                      </Text>
                     </View>
                   </View>
                 ) : pdfError ? (

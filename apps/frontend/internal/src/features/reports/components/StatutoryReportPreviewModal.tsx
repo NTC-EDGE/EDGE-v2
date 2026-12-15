@@ -8,11 +8,11 @@ import {
   Pressable,
   Platform,
   Linking,
-  Animated,
   useWindowDimensions,
 } from 'react-native';
 import {
   COLORS,
+  EdgeCircleSpinner,
   useTheme,
   Button,
   Icon as Lucide,
@@ -48,64 +48,6 @@ import {
   resolveApplicationFilingType,
   filterApplicationsForStatutoryReport,
 } from '../utils/statutoryReportGenerator';
-
-interface PdfLoadBarProps {
-  height?: number;
-}
-
-function PdfLoadBar({ height = 5 }: PdfLoadBarProps) {
-  const { colors, isDark } = useTheme();
-  const anim = React.useRef(new Animated.Value(0)).current;
-  const [containerWidth, setContainerWidth] = useState(300);
-
-  useEffect(() => {
-    const loop = Animated.loop(
-      Animated.timing(anim, {
-        toValue: 1,
-        duration: 1200,
-        useNativeDriver: false,
-      })
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [anim]);
-
-  const translateX = anim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [-containerWidth * 0.4, containerWidth],
-  });
-
-  return (
-    <View
-      onLayout={(e) => {
-        const w = e.nativeEvent.layout.width;
-        if (w > 0) {
-          setContainerWidth(w);
-        }
-      }}
-      style={{
-        width: '100%',
-        height,
-        backgroundColor: isDark ? colors.neutral[800] : colors.neutral[200],
-        borderRadius: height / 2,
-        overflow: 'hidden',
-        position: 'relative',
-      }}
-    >
-      <Animated.View
-        style={{
-          position: 'absolute',
-          top: 0,
-          bottom: 0,
-          width: '35%',
-          backgroundColor: isDark ? colors.brand[400] : colors.brand[600],
-          borderRadius: height / 2,
-          transform: [{ translateX }],
-        }}
-      />
-    </View>
-  );
-}
 
 export interface StatutoryReportPreviewModalProps {
   visible: boolean;
@@ -1012,7 +954,7 @@ export function StatutoryReportPreviewModal({
                             { color: isDark ? colors.neutral[100] : colors.neutral[900] },
                           ]}
                         >
-                          Reload Official PDF Template
+                          Reload Report
                         </Text>
                         <Text
                           style={[
@@ -1020,7 +962,7 @@ export function StatutoryReportPreviewModal({
                             { color: isDark ? colors.neutral[400] : colors.neutral[500] },
                           ]}
                         >
-                          Fetch fresh QuestPDF document from backend
+                          Refresh report preview
                         </Text>
                       </View>
                     </Pressable>
@@ -1659,12 +1601,6 @@ export function StatutoryReportPreviewModal({
             </View>
           )}
 
-          {Platform.OS === 'web' && isLoadingPdf && (
-            <View style={{ width: '100%', height: 3, overflow: 'hidden' }}>
-              <PdfLoadBar height={3} />
-            </View>
-          )}
-
           {/* Document Preview Body — Exclusively Fixed-Layout Backend PDF */}
           <View
             style={[
@@ -1689,64 +1625,15 @@ export function StatutoryReportPreviewModal({
                     ]}
                   >
                     <View style={styles.stateInnerContent}>
-                      <View
+                      <EdgeCircleSpinner />
+                      <Text
                         style={[
-                          styles.stateIconCircle,
-                          {
-                            backgroundColor: isDark ? colors.brand[900] : colors.brand[50],
-                            borderColor: isDark ? colors.brand[700] : colors.brand[200],
-                          },
+                          styles.stateTitle,
+                          { color: isDark ? colors.neutral[100] : colors.neutral[900] },
                         ]}
                       >
-                        <Lucide
-                          name="file-text"
-                          size={28}
-                          color={isDark ? colors.brand[400] : colors.brand[600]}
-                        />
-                      </View>
-
-                      <View style={{ alignItems: 'center', gap: 6 }}>
-                        <Text
-                          style={[
-                            styles.stateTitle,
-                            { color: isDark ? colors.neutral[100] : colors.neutral[900] },
-                          ]}
-                        >
-                          Generating Official {report.title}...
-                        </Text>
-                        <Text
-                          style={[
-                            styles.stateDesc,
-                            { color: isDark ? colors.neutral[400] : colors.neutral[600] },
-                          ]}
-                        >
-                          Synthesizing fixed-layout official NTC vector PDF ({report.code}) from backend services.
-                        </Text>
-                      </View>
-
-                      <View style={{ width: '100%', marginTop: SPACING[8] }}>
-                        <PdfLoadBar height={6} />
-                      </View>
-
-                      <View
-                        style={[
-                          styles.contextPill,
-                          {
-                            backgroundColor: isDark ? colors.neutral[800] : colors.neutral[100],
-                            borderColor: isDark ? colors.neutral[700] : colors.neutral[200],
-                          },
-                        ]}
-                      >
-                        <Text
-                          style={{
-                            fontSize: 11,
-                            fontWeight: '600',
-                            color: isDark ? colors.neutral[300] : colors.neutral[700],
-                          }}
-                        >
-                          {tenantName} • {effectivePeriod}
-                        </Text>
-                      </View>
+                        Loading {report.title}...
+                      </Text>
                     </View>
                   </View>
                 ) : pdfError !== null ? (
