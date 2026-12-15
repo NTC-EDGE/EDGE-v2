@@ -27,6 +27,7 @@ import {
 } from "@edge/api";
 import { Button } from "@/components/ui/button";
 import { useFeesService } from "@/services/feesService";
+import { AdminSpreadsheetPreviewControl } from "@/components/form-builder/shared/AdminSpreadsheetPreviewControl";
 import {
   buildDefaultRepeaterRow,
   buildInitialSimulatorValues,
@@ -256,6 +257,25 @@ function SimulatorRepeaterControl({ field, value, onChange }: SimulatorFieldCont
 function SimulatorFieldControl({ field, value, onChange }: SimulatorFieldControlProps) {
   const meta = useMemo(() => parseClientFieldMeta(field), [field]);
   const fieldType = field.type.trim().toLowerCase();
+
+  if (fieldType === "spreadsheet" || fieldType === "bulk-table" || fieldType === "bulk_table" || fieldType === "excel") {
+    return (
+      <AdminSpreadsheetPreviewControl
+        label={field.label}
+        required={field.isRequired}
+        helpText={meta.helpText}
+        columns={meta.repeaterColumns.map((c) => ({
+          key: c.key,
+          label: c.label,
+          type: c.type,
+          required: c.required,
+        }))}
+        maxRows={meta.maxRows >= 100 ? meta.maxRows : 10000}
+        value={value}
+        onChange={onChange}
+      />
+    );
+  }
 
   if (fieldType === "repeater") {
     return <SimulatorRepeaterControl field={field} value={value} onChange={onChange} />;

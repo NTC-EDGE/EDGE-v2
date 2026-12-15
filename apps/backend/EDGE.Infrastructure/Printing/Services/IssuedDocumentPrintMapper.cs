@@ -902,6 +902,27 @@ public static class IssuedDocumentPrintMapper
             }
             else if (node.ValueKind == JsonValueKind.Object)
             {
+                // Unwrap compact Bulk Spreadsheet envelopes: {"__format":"spreadsheet","columns":[...],"rows":[[...]]}
+                if (EDGE.Application.Common.Helpers.TabularFieldPayloadHelper.TryEnumerateSpreadsheetRowsAsDictionaries(
+                    node,
+                    maxRows: 30,
+                    out var sheetRows,
+                    out var sheetTotalRows))
+                {
+                    foreach (var rowDict in sheetRows)
+                    {
+                        var rowJson = JsonSerializer.Serialize(rowDict);
+                        using var rowDoc = JsonDocument.Parse(rowJson);
+                        int sheetRowUnits = 0;
+                        ExtractRepeaterRowObject(
+                            rowDoc.RootElement,
+                            makes, models, serials, frequencies, powers, bandwidths, emissions,
+                            antennas, locations, serviceAreas, callSigns, stationClasses, model, ref sheetRowUnits, colRules);
+                    }
+                    totalUnits += sheetTotalRows;
+                    return;
+                }
+
                 // Unwrap repeatable section envelopes: {"__sectionInstances": true, "instances": [...]} or {"__sectionInstances": [...]}
                 if (TryGetSectionInstancesArray(node, out var instancesArr))
                 {
@@ -1039,55 +1060,65 @@ public static class IssuedDocumentPrintMapper
 
         if (distinctSerials.Count > 0)
         {
-            model.SerialNumber = string.Join(", ", distinctSerials);
+            model.SerialNumber = EDGE.Application.Common.Helpers.TabularFieldPayloadHelper.JoinWithOverflowSummary(
+                distinctSerials, ", ", 15, totalUnits > 15 ? totalUnits : null, "serials");
         }
 
         if (distinctFreqs.Count > 0)
         {
-            var freqSummary = string.Join(", ", distinctFreqs);
+            var freqSummary = EDGE.Application.Common.Helpers.TabularFieldPayloadHelper.JoinWithOverflowSummary(
+                distinctFreqs, ", ", 15, totalUnits > 15 ? totalUnits : null, "frequencies");
             model.FrequencyRange ??= freqSummary;
             model.FrequencyBand ??= freqSummary;
         }
 
         if (distinctPowers.Count > 0)
         {
-            model.PowerOutput ??= string.Join(", ", distinctPowers);
+            model.PowerOutput ??= EDGE.Application.Common.Helpers.TabularFieldPayloadHelper.JoinWithOverflowSummary(
+                distinctPowers, ", ", 15, null, "entries");
         }
 
         if (distinctBandwidths.Count > 0)
         {
-            model.Bandwidth ??= string.Join(", ", distinctBandwidths);
+            model.Bandwidth ??= EDGE.Application.Common.Helpers.TabularFieldPayloadHelper.JoinWithOverflowSummary(
+                distinctBandwidths, ", ", 15, null, "entries");
         }
 
         if (distinctEmissions.Count > 0)
         {
-            model.EmissionType ??= string.Join(", ", distinctEmissions);
+            model.EmissionType ??= EDGE.Application.Common.Helpers.TabularFieldPayloadHelper.JoinWithOverflowSummary(
+                distinctEmissions, ", ", 15, null, "entries");
         }
 
         if (distinctAntennas.Count > 0)
         {
-            model.ParticularsOfAntenna ??= string.Join(", ", distinctAntennas);
+            model.ParticularsOfAntenna ??= EDGE.Application.Common.Helpers.TabularFieldPayloadHelper.JoinWithOverflowSummary(
+                distinctAntennas, ", ", 15, null, "entries");
         }
 
         if (distinctLocations.Count > 0)
         {
-            model.StationLocation ??= string.Join("; ", distinctLocations);
+            model.StationLocation ??= EDGE.Application.Common.Helpers.TabularFieldPayloadHelper.JoinWithOverflowSummary(
+                distinctLocations, "; ", 10, null, "locations");
             model.LocationOrServiceArea ??= model.StationLocation;
         }
 
         if (distinctServiceAreas.Count > 0)
         {
-            model.ServiceArea ??= string.Join("; ", distinctServiceAreas);
+            model.ServiceArea ??= EDGE.Application.Common.Helpers.TabularFieldPayloadHelper.JoinWithOverflowSummary(
+                distinctServiceAreas, "; ", 10, null, "areas");
         }
 
         if (distinctCallSigns.Count > 0)
         {
-            model.CallSign ??= string.Join(", ", distinctCallSigns);
+            model.CallSign ??= EDGE.Application.Common.Helpers.TabularFieldPayloadHelper.JoinWithOverflowSummary(
+                distinctCallSigns, ", ", 15, null, "call signs");
         }
 
         if (distinctStationClasses.Count > 0)
         {
-            model.StationClass ??= string.Join(", ", distinctStationClasses);
+            model.StationClass ??= EDGE.Application.Common.Helpers.TabularFieldPayloadHelper.JoinWithOverflowSummary(
+                distinctStationClasses, ", ", 15, null, "classes");
         }
 
         if (totalUnits > 0)

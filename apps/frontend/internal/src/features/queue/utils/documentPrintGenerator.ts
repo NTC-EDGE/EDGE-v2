@@ -7,10 +7,13 @@ import {
   formatDisplayScalar,
   formatElementsDisplayValue,
   formatOrDisplay,
+  isSpreadsheetPayloadString,
   parseFormDisplayOptions,
   parseSectionInstancesSafe,
+  parseSpreadsheetPayload,
   resolveIssuanceProfile,
   resolveOptionLabel,
+  summarizeSpreadsheetPayloadString,
   unwrapJsonValue,
 } from '@edge/api';
 import {
@@ -50,6 +53,10 @@ function isPlainRecord(val: unknown): val is Record<string, unknown> {
  */
 export function sanitizeDisplayText(val: unknown, fallback = ''): string {
   if (val === null || val === undefined) return fallback;
+  if (isSpreadsheetPayloadString(val)) {
+    const summary = summarizeSpreadsheetPayloadString(val);
+    return summary.length > 0 ? summary : fallback;
+  }
   const unwrapped = unwrapJsonValue(val, 3);
   if (unwrapped === null || unwrapped === undefined) return fallback;
 
@@ -405,6 +412,57 @@ export function extractTechnicalFieldsFromFormResponses(
       if (handledStructured) continue;
     }
 
+    // Handle compact bulk spreadsheet envelopes (10,000+ rows) without object-per-row allocation
+    if (isSpreadsheetPayloadString(raw)) {
+      const sheet = parseSpreadsheetPayload(raw);
+      if (sheet !== null && sheet.rows.length > 0) {
+        const normalizedCols = sheet.columns.map((c) => normalizePropKey(c.key || c.label));
+        const normalizedLabels = sheet.columns.map((c) => normalizePropKey(c.label || c.key));
+        for (let rIdx = 0; rIdx < sheet.rows.length; rIdx++) {
+          const row = sheet.rows[rIdx];
+          if (!row) continue;
+          for (let cIdx = 0; cIdx < normalizedCols.length; cIdx++) {
+            const rawCell = row[cIdx];
+            if (!rawCell) continue;
+            const trimmedCell = rawCell.trim();
+            if (!trimmedCell) continue;
+            const nk = normalizedCols[cIdx] ?? '';
+            const nl = normalizedLabels[cIdx] ?? '';
+            const colOpts = fieldColOpts?.get(nk) ?? fieldColOpts?.get(nl);
+            const cleanV =
+              colOpts && colOpts.length > 0 ? resolveOptionLabel(trimmedCell, colOpts) : trimmedCell;
+
+            if (nk.includes('freq') || nl.includes('freq')) {
+              if (!nk.includes('unit') && !nl.includes('unit')) {
+                freqs.push(cleanV);
+              }
+            } else if (nk.includes('serial') || nl.includes('serial') || nk === 'sn') {
+              serials.push(cleanV);
+            } else if (nk.includes('callsign') || nl.includes('callsign')) {
+              callSigns.push(cleanV.toUpperCase());
+            } else if (nk.includes('power') || nl.includes('power')) {
+              powers.push(cleanV);
+            } else if (nk.includes('emission') || nl.includes('emission')) {
+              emissions.push(cleanV);
+            } else if ((nk.includes('bandwidth') || nl.includes('bandwidth')) && !nk.includes('unit')) {
+              bandwidths.push(cleanV);
+            } else if (nk === 'stationclass' || nl === 'stationclass' || nl.includes('classofstation')) {
+              stationClasses.push(cleanV);
+            } else if (nk.includes('location') || nl.includes('location') || nk.includes('siteaddress')) {
+              locations.push(cleanV);
+            } else if (nk.includes('servicearea') || nl.includes('servicearea')) {
+              serviceAreas.push(cleanV);
+            } else if (nk === 'make' || nk.includes('makemodel') || nk.includes('maketypemodel') || nk === 'brand') {
+              makes.push(cleanV);
+            } else if (nk === 'model' || nk === 'equipmentmodel') {
+              models.push(cleanV);
+            }
+          }
+        }
+      }
+      continue;
+    }
+
     const unwrapped = unwrapJsonValue(raw, 3);
     if (Array.isArray(unwrapped) && unwrapped.some((item) => isPlainRecord(item))) {
       for (const row of unwrapped) {
@@ -490,6 +548,15 @@ export function extractTechnicalFieldsFromFormResponses(
     return out;
   };
 
+  const joinWithOverflowCap = (items: string[], maxItems: number, separator: string): string => {
+    if (items.length <= maxItems) {
+      return items.join(separator);
+    }
+    return `${items.slice(0, maxItems).join(separator)} ... (${items.length.toLocaleString()} total — see attached Schedule)`;
+  };
+
+  const MAX_PRINT_ITEMS = 15;
+
   const uniqueMakesModels = dedupe([...makes, ...models]);
   const uniqueSerials = dedupe(serials);
   const uniquePowers = dedupe(powers);
@@ -501,22 +568,22 @@ export function extractTechnicalFieldsFromFormResponses(
   const uniqueLocations = dedupe(locations);
   const uniqueServiceAreas = dedupe(serviceAreas);
 
-  if (uniqueCallSigns.length > 0) result.callSign = uniqueCallSigns.join(', ');
-  if (uniqueStationClasses.length > 0) result.stationClass = uniqueStationClasses.join(', ');
-  if (uniqueFreqs.length > 0) result.frequencyBand = uniqueFreqs.join(', ');
-  if (uniqueSerials.length > 0) result.serialNumber = uniqueSerials.join(', ');
-  if (uniquePowers.length > 0) result.powerOutput = uniquePowers.join(', ');
-  if (uniqueEmissions.length > 0) result.emissionType = uniqueEmissions.join(', ');
-  if (uniqueBandwidths.length > 0) result.bandwidth = uniqueBandwidths.join(', ');
-  if (uniqueLocations.length > 0) result.stationLocation = uniqueLocations.join('; ');
-  if (uniqueServiceAreas.length > 0) result.serviceArea = uniqueServiceAreas.join('; ');
+  if (uniqueCallSigns.length > 0) result.callSign = joinWithOverflowCap(uniqueCallSigns, MAX_PRINT_ITEMS, ', ');
+  if (uniqueStationClasses.length > 0) result.stationClass = joinWithOverflowCap(uniqueStationClasses, MAX_PRINT_ITEMS, ', ');
+  if (uniqueFreqs.length > 0) result.frequencyBand = joinWithOverflowCap(uniqueFreqs, MAX_PRINT_ITEMS, ', ');
+  if (uniqueSerials.length > 0) result.serialNumber = joinWithOverflowCap(uniqueSerials, MAX_PRINT_ITEMS, ', ');
+  if (uniquePowers.length > 0) result.powerOutput = joinWithOverflowCap(uniquePowers, MAX_PRINT_ITEMS, ', ');
+  if (uniqueEmissions.length > 0) result.emissionType = joinWithOverflowCap(uniqueEmissions, MAX_PRINT_ITEMS, ', ');
+  if (uniqueBandwidths.length > 0) result.bandwidth = joinWithOverflowCap(uniqueBandwidths, MAX_PRINT_ITEMS, ', ');
+  if (uniqueLocations.length > 0) result.stationLocation = joinWithOverflowCap(uniqueLocations, MAX_PRINT_ITEMS, '; ');
+  if (uniqueServiceAreas.length > 0) result.serviceArea = joinWithOverflowCap(uniqueServiceAreas, MAX_PRINT_ITEMS, '; ');
   if (latVal || lngVal) result.coordinates = [latVal, lngVal].filter(Boolean).join(' / ');
 
   const equipParts: string[] = [];
-  if (uniqueMakesModels.length > 0) equipParts.push(uniqueMakesModels.join(' / '));
-  if (uniqueSerials.length > 0) equipParts.push(`S/N: ${uniqueSerials.join(', ')}`);
-  if (uniquePowers.length > 0) equipParts.push(`Power: ${uniquePowers.join(', ')}`);
-  if (uniqueEmissions.length > 0) equipParts.push(`Emission: ${uniqueEmissions.join(', ')}`);
+  if (uniqueMakesModels.length > 0) equipParts.push(joinWithOverflowCap(uniqueMakesModels, MAX_PRINT_ITEMS, ' / '));
+  if (uniqueSerials.length > 0) equipParts.push(`S/N: ${joinWithOverflowCap(uniqueSerials, MAX_PRINT_ITEMS, ', ')}`);
+  if (uniquePowers.length > 0) equipParts.push(`Power: ${joinWithOverflowCap(uniquePowers, MAX_PRINT_ITEMS, ', ')}`);
+  if (uniqueEmissions.length > 0) equipParts.push(`Emission: ${joinWithOverflowCap(uniqueEmissions, MAX_PRINT_ITEMS, ', ')}`);
   if (equipParts.length > 0) {
     result.equipmentDetails = equipParts.join(' | ');
   }

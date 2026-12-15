@@ -6,6 +6,8 @@ import {
   formatDisplayScalar,
   FormDisplayOption,
   isPlaceholderDisplayValue,
+  isSpreadsheetFieldType,
+  isSpreadsheetPayloadString,
   isStrictPreviewFileObject,
   resolveOptionLabel,
   unwrapJsonValue,
@@ -13,6 +15,7 @@ import {
 import { isRecord, extractSerialNumbers } from '../core/formPreviewHelpers';
 import { isSuppressedValue } from '../core/formPreviewFieldCheckers';
 import { JsonTableSummaryRow } from './JsonTableSummaryRow';
+import { SpreadsheetSummaryTable } from './SpreadsheetSummaryTable';
 import { SignatureSummaryRow } from './SignatureSummaryRow';
 import { CheckboxSummaryRow } from './CheckboxSummaryRow';
 import { DocumentSummaryRow } from './DocumentSummaryRow';
@@ -142,6 +145,22 @@ export function SummaryRow({
 
   const labelLower = label.toLowerCase();
   const normalizedFieldType = (fieldType ?? '').trim().toLowerCase();
+
+  // Fast O(1) guard for bulk spreadsheet payloads (10,000+ rows) before generic JSON unwrapping
+  if (
+    isSpreadsheetPayloadString(value) ||
+    isSpreadsheetFieldType(normalizedFieldType) ||
+    (isRecord(value) && value['__format'] === 'spreadsheet')
+  ) {
+    return (
+      <SpreadsheetSummaryTable
+        label={label}
+        rawValue={value}
+        repeaterColumns={repeaterColumns}
+      />
+    );
+  }
+
   const unwrapped = unwrapJsonValue(value, 3);
 
   if (unwrapped === null || unwrapped === undefined) {

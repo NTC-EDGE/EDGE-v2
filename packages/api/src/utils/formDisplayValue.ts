@@ -1,3 +1,9 @@
+import {
+  isSpreadsheetPayloadString,
+  parseSpreadsheetPayload,
+  summarizeSpreadsheetEnvelope,
+} from './spreadsheetPayload';
+
 export interface FormDisplayOption {
   id?: string;
   label: string;
@@ -479,6 +485,12 @@ export function formatDisplayScalar(
 ): string {
   if (value === null || value === undefined) return '';
 
+  // Fast O(1) guard for bulk spreadsheet envelopes (prevents O(n^2) iteration on 10,000+ rows)
+  if (typeof value === 'string' && isSpreadsheetPayloadString(value)) {
+    const envelope = parseSpreadsheetPayload(value);
+    return envelope !== null ? summarizeSpreadsheetEnvelope(envelope) : '';
+  }
+
   const unwrapped = unwrapJsonValue(value, 3);
 
   if (unwrapped === null || unwrapped === undefined) return '';
@@ -499,16 +511,30 @@ export function formatDisplayScalar(
 
   if (Array.isArray(unwrapped)) {
     const parts: string[] = [];
-    for (const item of unwrapped) {
-      const formatted = formatDisplayScalar(item, options);
-      if (formatted.length > 0 && !parts.includes(formatted)) {
+    const seen = new Set<string>();
+    const maxItemsToFormat = unwrapped.length > 50 ? 5 : unwrapped.length;
+    for (let i = 0; i < maxItemsToFormat; i++) {
+      const formatted = formatDisplayScalar(unwrapped[i], options);
+      if (formatted.length > 0 && !seen.has(formatted)) {
+        seen.add(formatted);
         parts.push(formatted);
       }
+    }
+    if (unwrapped.length > 50) {
+      const remaining = unwrapped.length - parts.length;
+      return parts.length > 0
+        ? `${unwrapped.length.toLocaleString()} entries (${parts.join(', ')}${remaining > 0 ? ` +${remaining.toLocaleString()} more` : ''})`
+        : `${unwrapped.length.toLocaleString()} entries`;
     }
     return parts.join(', ');
   }
 
   if (isPlainRecord(unwrapped)) {
+    if (unwrapped.__format === 'spreadsheet' && Array.isArray(unwrapped.rows)) {
+      const envelope = parseSpreadsheetPayload(unwrapped);
+      return envelope !== null ? summarizeSpreadsheetEnvelope(envelope) : '';
+    }
+
     const optionText = extractHumanReadableOptionOrObject(unwrapped);
     if (optionText !== null) {
       return optionText.length > 0 ? resolveOptionLabel(optionText, options) : '';

@@ -13,6 +13,8 @@ import { useTheme, COLORS, SPACING, RADIUS, TYPOGRAPHY, Icon, toast, DatePickerI
 import {
   applicationService,
   formatDisplayScalar,
+  isSpreadsheetFieldType,
+  isSpreadsheetPayloadString,
   parseApiError,
   parseSectionInstancesSafe,
   unwrapJsonValue,
@@ -20,6 +22,7 @@ import {
 } from "@edge/api";
 import { LocationSuggestionInput } from "./LocationSuggestionInput";
 import { EvaluatorRepeaterEditor } from "./EvaluatorRepeaterEditor";
+import { EvaluatorSpreadsheetEditor } from "./EvaluatorSpreadsheetEditor";
 import {
   extractFieldDefaultValueFromRules,
   hydrateRepeaterRowDefaults,
@@ -90,7 +93,13 @@ function extractFieldOptionsFromRules(validationRules?: string | null): Array<{ 
   return opts;
 }
 
+function isSpreadsheetFormField(field: EditFormFieldItem): boolean {
+  if (isSpreadsheetFieldType(field.fieldType)) return true;
+  return isSpreadsheetPayloadString(field.value);
+}
+
 function isRepeaterFormField(field: EditFormFieldItem): boolean {
+  if (isSpreadsheetFormField(field)) return false;
   const fType = (field.fieldType || "").toLowerCase().trim();
   if (fType === "repeater" || fType === "table" || fType === "array") return true;
   const obj = parseJsonObj(field.validationRules);
@@ -276,14 +285,18 @@ export function EditFormValuesModal({
           const fid = f.fieldId || f.id;
           if (!fid) continue;
           const existing = initialMap[fid] !== undefined ? initialMap[fid] : (f.value ?? "");
-          const isRepeater = isRepeaterFormField({
+          const fieldItem: EditFormFieldItem = {
             fieldId: fid,
             fieldLabel: f.label || "",
             fieldType: f.type,
             validationRules: f.validationRules,
             value: existing,
-          });
-          if (isRepeater) {
+          };
+          const isSpreadsheet = isSpreadsheetFormField(fieldItem);
+          const isRepeater = isRepeaterFormField(fieldItem);
+          if (isSpreadsheet) {
+            initialMap[fid] = existing;
+          } else if (isRepeater) {
             initialMap[fid] = hydrateRepeaterRowDefaults(existing, f.validationRules);
           } else if (existing.trim().length === 0) {
             const stdVal = extractFieldDefaultValueFromRules(f.validationRules);
@@ -644,23 +657,25 @@ export function EditFormValuesModal({
                   {sec.fields.map((f, fIdx) => {
                     const currentVal = editedValues[f.fieldId] ?? f.value ?? "";
                     const fTypeLower = (f.fieldType || "").toLowerCase().trim();
-                    const isRepeater = isRepeaterFormField({ ...f, value: currentVal });
-                    const sectionInstances = parseSectionInstancesEnvelope(currentVal);
+                    const isSpreadsheet = isSpreadsheetFormField({ ...f, value: currentVal });
+                    const isRepeater = !isSpreadsheet && isRepeaterFormField({ ...f, value: currentVal });
+                    const isTabular = isSpreadsheet || isRepeater;
+                    const sectionInstances = !isSpreadsheet ? parseSectionInstancesEnvelope(currentVal) : null;
                     const isReadOnlyAll = f.accessPolicy?.mode === "readonly_all";
                     const isEvalManaged =
                       f.accessPolicy?.mode === "client_readonly" ||
                       f.accessPolicy?.mode === "evaluator_only";
                     const isEvalActionNeeded =
                       Boolean(f.accessPolicy?.requiredForEvaluator) && currentVal.trim().length === 0;
-                    const choiceOptions = !isRepeater ? extractFieldOptionsFromRules(f.validationRules) : [];
+                    const choiceOptions = !isTabular ? extractFieldOptionsFromRules(f.validationRules) : [];
                     const isSingleChoice =
                       (fTypeLower === "select" || fTypeLower === "dropdown" || fTypeLower === "radio") &&
                       choiceOptions.length > 0;
                     const isMultiCheckbox = fTypeLower === "checkbox" && choiceOptions.length > 0;
-                    const locationKind = !isRepeater && !isSingleChoice && !isMultiCheckbox ? getLocationFieldKind(f) : null;
-                    const isDate = !isRepeater && !isSingleChoice && !isMultiCheckbox && !locationKind && isDateFormField({ ...f, value: currentVal });
+                    const locationKind = !isTabular && !isSingleChoice && !isMultiCheckbox ? getLocationFieldKind(f) : null;
+                    const isDate = !isTabular && !isSingleChoice && !isMultiCheckbox && !locationKind && isDateFormField({ ...f, value: currentVal });
                     const isLongText =
-                      !isRepeater &&
+                      !isTabular &&
                       !locationKind &&
                       !isDate &&
                       (fTypeLower === "textarea" || currentVal.length > 50 || currentVal.includes("\n"));
@@ -772,6 +787,14 @@ export function EditFormValuesModal({
                               </TouchableOpacity>
                             )}
                           </View>
+                        ) : isSpreadsheet ? (
+                          <EvaluatorSpreadsheetEditor
+                            fieldLabel={f.fieldLabel}
+                            value={currentVal}
+                            validationRules={f.validationRules}
+                            disabled={isReadOnlyAll}
+                            onChange={(nextJson) => handleFieldChange(f.fieldId, nextJson)}
+                          />
                         ) : isRepeater ? (
                           <EvaluatorRepeaterEditor
                             fieldLabel={f.fieldLabel}

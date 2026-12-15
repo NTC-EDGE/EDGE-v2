@@ -1,3 +1,4 @@
+import { isSpreadsheetPayloadString } from "@edge/api";
 import { NTCService } from "../../data/servicesData";
 import { GeneralApplicantData } from "../../shared/types/generalApplicantTypes";
 import { synthesizeAllApplicantFieldValues, FIELD_GUID_MAP } from "../../shared/helpers/applicantFieldSynthesizer";
@@ -11,6 +12,7 @@ function pruneHiddenRepeaterRowKeys(
   repeaterColumns: PreviewRepeaterColumnDef[]
 ): string {
   const trimmed = rawValue.trim();
+  if (isSpreadsheetPayloadString(trimmed)) return rawValue;
   if (!trimmed.startsWith("[") || !trimmed.endsWith("]")) return rawValue;
   try {
     const parsed: unknown = JSON.parse(trimmed);

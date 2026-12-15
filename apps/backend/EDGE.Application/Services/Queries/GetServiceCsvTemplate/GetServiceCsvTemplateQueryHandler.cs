@@ -6,6 +6,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
+using EDGE.Application.Common.Helpers;
 using EDGE.Application.Common.Interfaces;
 using EDGE.Application.Common.Models;
 
@@ -47,7 +48,18 @@ public class GetServiceCsvTemplateQueryHandler : IRequestHandler<GetServiceCsvTe
                          && !string.Equals(sf.Field.FieldType, "checkbox", StringComparison.OrdinalIgnoreCase)
                          && !string.Equals(sf.Field.FieldType, "file", StringComparison.OrdinalIgnoreCase)
                          && !string.Equals(sf.Field.FieldType, "system", StringComparison.OrdinalIgnoreCase))
-                .Select(sf => MapLabelToStandardHeader(sf.Field!.Label))
+                .SelectMany(sf =>
+                {
+                    if (TabularFieldPayloadHelper.IsTabularFieldType(sf.Field!.FieldType))
+                    {
+                        var cols = TabularFieldPayloadHelper.ExtractColumnDefinitionsFromValidationRules(sf.Field.ValidationRules);
+                        if (cols.Count > 0)
+                        {
+                            return cols.Select(c => c.Label);
+                        }
+                    }
+                    return new[] { MapLabelToStandardHeader(sf.Field.Label) };
+                })
                 .Distinct(StringComparer.OrdinalIgnoreCase);
 
             headers.AddRange(serviceSpecificFields);

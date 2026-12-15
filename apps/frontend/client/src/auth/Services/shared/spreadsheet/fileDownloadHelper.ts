@@ -1,6 +1,10 @@
 import { Platform, Alert } from "react-native";
 import { SpreadsheetTemplateConfig } from "./spreadsheetTemplates";
-import { generateXlsxBytes, isXlsxBinary, extractCsvFromXlsxBytes } from "./xlsxHelper";
+import {
+  generateXlsxBytes,
+  isXlsxBinary,
+  extractCsvFromXlsxBytesAsync,
+} from "./xlsxHelper";
 import { decodeCsvBytes } from "./csvRecordUtils";
 
 export function downloadTemplateFile(config: SpreadsheetTemplateConfig): void {
@@ -84,7 +88,7 @@ export async function readPickedSpreadsheetText(asset: {
     const arrayBuffer = await asset.file.arrayBuffer();
     const bytes = new Uint8Array(arrayBuffer);
     if (isXlsxBinary(bytes)) {
-      return extractCsvFromXlsxBytes(bytes);
+      return await extractCsvFromXlsxBytesAsync(bytes);
     }
     if (typeof TextDecoder !== "undefined") {
       return decodeCsvBytes(bytes);
@@ -98,7 +102,7 @@ export async function readPickedSpreadsheetText(asset: {
       const arrayBuffer = await response.arrayBuffer();
       const bytes = new Uint8Array(arrayBuffer);
       if (isXlsxBinary(bytes)) {
-        return extractCsvFromXlsxBytes(bytes);
+        return await extractCsvFromXlsxBytesAsync(bytes);
       }
       if (typeof TextDecoder !== "undefined") {
         return decodeCsvBytes(bytes);

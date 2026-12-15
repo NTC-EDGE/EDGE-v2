@@ -1,3 +1,7 @@
+import {
+  SpreadsheetColumnDef,
+  serializeSpreadsheetPayload,
+} from "@edge/api/src/utils/spreadsheetPayload";
 import { GeneralApplicantData, initialGeneralApplicant } from "../types/generalApplicantTypes";
 import { parseCsvRecords } from "./csvRecordUtils";
 import { NTCService } from "../../data/servicesData";
@@ -23,6 +27,7 @@ import {
   isStandardApplicantSyncField,
   isExcludedNonEditableField,
   isObsoleteCopyOfPermitField,
+  isFormFieldSpreadsheet,
   isFormFieldRepeater,
   resolveRepeaterSubColumnsForField,
   ExpandedRepeaterSubColumn,
@@ -544,6 +549,107 @@ export function parseSpreadsheetContent(
   const results: ParsedRowResult[] = [];
   const applicants: GeneralApplicantData[] = [];
 
+  const spreadsheetRepeaterEntries = repeaterFields.filter((r) => isFormFieldSpreadsheet(r.field));
+  const hasSpreadsheetFields = spreadsheetRepeaterEntries.length > 0;
+
+  interface SheetFieldAccumulator {
+    fieldId: string;
+    fieldLabel: string;
+    columns: SpreadsheetColumnDef[];
+    rows: string[][];
+  }
+
+  interface GroupedApplicantTracker {
+    applicant: GeneralApplicantData;
+    previewResult: ParsedRowResult;
+    baseDisplayName: string;
+    accumulators: Map<string, SheetFieldAccumulator>;
+  }
+
+  const groupedByIdentity = new Map<string, GroupedApplicantTracker>();
+  let lastGroupedTracker: GroupedApplicantTracker | null = null;
+
+  const resolveSpreadsheetFieldId = (rep: (typeof repeaterFields)[number]): string =>
+    typeof rep.field.fieldId === "string" && rep.field.fieldId.trim().length > 0
+      ? rep.field.fieldId.trim()
+      : typeof rep.field.id === "string" && rep.field.id.trim().length > 0
+      ? rep.field.id.trim()
+      : `spreadsheet-${normalizeHeaderKey(rep.field.label || "")}`;
+
+  const extractSpreadsheetRowsForField = (
+    rep: (typeof repeaterFields)[number],
+    cols: string[]
+  ): { columns: SpreadsheetColumnDef[]; rows: string[][] } => {
+    if (rep.subColumns.length > 0) {
+      const sheetCols: SpreadsheetColumnDef[] = rep.subColumns.map((sc) => ({
+        key: sc.subCol.subKey,
+        label: sc.subCol.label,
+      }));
+      const rawCells = rep.subColumns.map((sc) => (cols[sc.colIndex] || "").trim());
+      if (!rawCells.some((c) => c.length > 0)) {
+        return { columns: sheetCols, rows: [] };
+      }
+      // If single-column frequency field has semicolon/newline-separated values in 1 cell, split into multiple rows
+      if (sheetCols.length === 1 && rawCells[0] && /[;\r\n]/.test(rawCells[0])) {
+        const splitVals = rawCells[0]
+          .split(/[;\r\n]+/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        return {
+          columns: sheetCols,
+          rows: splitVals.map((v) => [v]),
+        };
+      }
+      return { columns: sheetCols, rows: [rawCells] };
+    }
+
+    if (rep.directColIndex !== -1) {
+      const rawDirect = (cols[rep.directColIndex] || "").trim();
+      const singleCol: SpreadsheetColumnDef[] = [
+        { key: "value", label: (rep.field.label || "Value").trim() },
+      ];
+      if (!rawDirect) return { columns: singleCol, rows: [] };
+      const parts = rawDirect
+        .split(/[;\r\n]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      return {
+        columns: singleCol,
+        rows: parts.map((v) => [v]),
+      };
+    }
+
+    return { columns: [], rows: [] };
+  };
+
+  const appendSpreadsheetColsToTracker = (
+    tracker: GroupedApplicantTracker,
+    cols: string[]
+  ): boolean => {
+    let appendedAny = false;
+    for (const rep of spreadsheetRepeaterEntries) {
+      const extracted = extractSpreadsheetRowsForField(rep, cols);
+      if (extracted.rows.length === 0) continue;
+      const fid = resolveSpreadsheetFieldId(rep);
+      const flbl = (rep.field.label || "Bulk Schedule").trim();
+      let acc = tracker.accumulators.get(fid);
+      if (!acc) {
+        acc = {
+          fieldId: fid,
+          fieldLabel: flbl,
+          columns: extracted.columns,
+          rows: [],
+        };
+        tracker.accumulators.set(fid, acc);
+      }
+      for (const r of extracted.rows) {
+        acc.rows.push(r);
+      }
+      appendedAny = true;
+    }
+    return appendedAny;
+  };
+
   for (let i = 1; i < records.length; i++) {
     const cols = records[i];
     if (!cols || cols.length === 0) continue;
@@ -648,6 +754,35 @@ export function parseSpreadsheetContent(
       "organizationname",
       "entityname"
     );
+
+    // Multi-row grouping for Bulk Spreadsheet fields (e.g., 1 Company with 10,000 frequency rows in Excel):
+    // 1) Continuation rows (blank company/applicant identity cells below row 1) append directly to previous company.
+    // 2) Rows with matching Company Name + Email (or matching Name + Email) merge into the same company applicant.
+    if (hasSpreadsheetFields) {
+      const hasIdentityInfo =
+        companyName.trim().length > 0 ||
+        rawFirstName.trim().length > 0 ||
+        lastName.trim().length > 0 ||
+        email.trim().length > 0;
+
+      if (!hasIdentityInfo && lastGroupedTracker !== null) {
+        if (appendSpreadsheetColsToTracker(lastGroupedTracker, cols)) {
+          continue;
+        }
+      } else if (hasIdentityInfo) {
+        const identityKey = isCorporateService
+          ? `${companyName.trim().toLowerCase()}|${email.trim().toLowerCase()}`
+          : `${rawFirstName.trim().toLowerCase()}|${lastName.trim().toLowerCase()}|${email.trim().toLowerCase()}`;
+        const existingTracker = identityKey.replace(/\|/g, "").length > 0
+          ? groupedByIdentity.get(identityKey)
+          : undefined;
+        if (existingTracker !== undefined) {
+          appendSpreadsheetColsToTracker(existingTracker, cols);
+          lastGroupedTracker = existingTracker;
+          continue;
+        }
+      }
+    }
     const dtiSecRegistration = getVal(
       "dtisecno",
       "dtisecregistration",
@@ -1067,10 +1202,33 @@ export function parseSpreadsheetContent(
       }
     }
 
-    // 2. Parse Repeater Form Builder fields from their expanded sub-columns
+    // 2. Parse Repeater & Bulk Spreadsheet Form Builder fields from their expanded sub-columns
+    const rowSheetAccumulators = new Map<string, SheetFieldAccumulator>();
     for (const rep of repeaterFields) {
       const repPolicy = resolveEffectiveFieldPolicy(rep.field, rep.section, rowContext, "client");
       if (!repPolicy.visible || repPolicy.disabled) {
+        continue;
+      }
+
+      if (isFormFieldSpreadsheet(rep.field)) {
+        const fid = resolveSpreadsheetFieldId(rep);
+        const flbl = (rep.field.label || "Bulk Schedule").trim();
+        const extracted = extractSpreadsheetRowsForField(rep, cols);
+        if (extracted.rows.length > 0) {
+          rowSheetAccumulators.set(fid, {
+            fieldId: fid,
+            fieldLabel: flbl,
+            columns: extracted.columns,
+            rows: extracted.rows,
+          });
+          dynamicFieldValues.push({
+            fieldId: fid,
+            fieldLabel: flbl,
+            value: serializeSpreadsheetPayload(extracted.columns, extracted.rows),
+          });
+        } else if (rep.field.isRequired) {
+          remarks.push(`${flbl} requires at least one row.`);
+        }
         continue;
       }
 
@@ -1359,17 +1517,65 @@ export function parseSpreadsheetContent(
 
     const isValid = remarks.length === 0;
 
-    results.push({
+    const previewEntry: ParsedRowResult = {
       rowNumber: i,
       name: displayName,
       email: email || "N/A",
       status: isValid ? "Valid" : "Invalid",
       remarks,
       applicantData: appObj,
-    });
+    };
+
+    results.push(previewEntry);
 
     if (isValid) {
       applicants.push(appObj);
+    }
+
+    if (hasSpreadsheetFields) {
+      const identityKey = isCorporateService
+        ? `${companyName.trim().toLowerCase()}|${email.trim().toLowerCase()}`
+        : `${rawFirstName.trim().toLowerCase()}|${lastName.trim().toLowerCase()}|${email.trim().toLowerCase()}`;
+      const tracker: GroupedApplicantTracker = {
+        applicant: appObj,
+        previewResult: previewEntry,
+        baseDisplayName: displayName,
+        accumulators: rowSheetAccumulators,
+      };
+      if (identityKey.replace(/\|/g, "").length > 0) {
+        groupedByIdentity.set(identityKey, tracker);
+      }
+      lastGroupedTracker = tracker;
+    }
+  }
+
+  // Finalize accumulated multi-row Bulk Spreadsheet fields back into each grouped company/applicant
+  if (hasSpreadsheetFields && groupedByIdentity.size > 0) {
+    for (const tracker of groupedByIdentity.values()) {
+      let totalMergedRows = 0;
+      const existingValues = tracker.applicant.formFieldValues ?? [];
+      for (const acc of tracker.accumulators.values()) {
+        if (acc.rows.length === 0) continue;
+        totalMergedRows += acc.rows.length;
+        const serialized = serializeSpreadsheetPayload(acc.columns, acc.rows);
+        const existingIdx = existingValues.findIndex((fv) => fv.fieldId === acc.fieldId);
+        if (existingIdx >= 0 && existingValues[existingIdx]) {
+          existingValues[existingIdx] = {
+            ...existingValues[existingIdx],
+            value: serialized,
+          };
+        } else {
+          existingValues.push({
+            fieldId: acc.fieldId,
+            fieldLabel: acc.fieldLabel,
+            value: serialized,
+          });
+        }
+      }
+      tracker.applicant.formFieldValues = existingValues;
+      if (totalMergedRows > 1) {
+        tracker.previewResult.name = `${tracker.baseDisplayName} (${totalMergedRows.toLocaleString()} schedule rows)`;
+      }
     }
   }
 

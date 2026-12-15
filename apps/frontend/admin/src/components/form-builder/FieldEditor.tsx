@@ -675,7 +675,7 @@ export function FieldEditor({
           />
         )}
 
-        {field.type === "repeater" && (
+        {(field.type === "repeater" || field.type === "spreadsheet") && (
           <RepeaterColumnsEditor field={field} onUpdateField={onUpdateField} />
         )}
 

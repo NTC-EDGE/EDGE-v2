@@ -116,6 +116,12 @@ public class FormFieldDto
                                 updatedNode["minRows"] = minR.GetInt32();
                             if (ov.TryGetProperty("maxRows", out var maxR) && maxR.ValueKind == JsonValueKind.Number)
                                 updatedNode["maxRows"] = maxR.GetInt32();
+                            if (ov.TryGetProperty("allowCsvImport", out var aciEl) && (aciEl.ValueKind == JsonValueKind.True || aciEl.ValueKind == JsonValueKind.False))
+                                updatedNode["allowCsvImport"] = aciEl.GetBoolean();
+                            if (ov.TryGetProperty("allowDuplicateRows", out var adrEl) && (adrEl.ValueKind == JsonValueKind.True || adrEl.ValueKind == JsonValueKind.False))
+                                updatedNode["allowDuplicateRows"] = adrEl.GetBoolean();
+                            if (ov.TryGetProperty("feeCountTarget", out var fctEl) && fctEl.ValueKind == JsonValueKind.String)
+                                updatedNode["feeCountTarget"] = fctEl.GetString();
                             if (ov.TryGetProperty("minLength", out var minL) && minL.ValueKind == JsonValueKind.Number)
                                 updatedNode["minLength"] = minL.GetInt32();
                             if (ov.TryGetProperty("maxLength", out var maxL) && maxL.ValueKind == JsonValueKind.Number)

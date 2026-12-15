@@ -109,7 +109,8 @@ export function ComputationRuleEditorDialog({
       const firstField = connectedFormFields[0];
       if (firstField !== undefined) {
         const firstRepeaterCol =
-          firstField.fieldType.toLowerCase() === "repeater" &&
+          (firstField.fieldType.toLowerCase() === "repeater" ||
+            firstField.fieldType.toLowerCase() === "spreadsheet") &&
           Array.isArray(firstField.repeaterColumns) &&
           firstField.repeaterColumns.length > 0
             ? firstField.repeaterColumns[0]
@@ -311,7 +312,8 @@ export function ComputationRuleEditorDialog({
                       : undefined;
                   const isRepeaterField =
                     selectedField !== undefined &&
-                    selectedField.fieldType.toLowerCase() === "repeater" &&
+                    (selectedField.fieldType.toLowerCase() === "repeater" ||
+                      selectedField.fieldType.toLowerCase() === "spreadsheet") &&
                     Array.isArray(selectedField.repeaterColumns) &&
                     selectedField.repeaterColumns.length > 0;
                   const selectedRepeaterCol = isRepeaterField
@@ -376,7 +378,8 @@ export function ComputationRuleEditorDialog({
                                     (f) => f.fieldId === e.target.value
                                   );
                                   const nextCol =
-                                    nextField?.fieldType.toLowerCase() === "repeater" &&
+                                    (nextField?.fieldType.toLowerCase() === "repeater" ||
+                                      nextField?.fieldType.toLowerCase() === "spreadsheet") &&
                                     nextField.repeaterColumns &&
                                     nextField.repeaterColumns.length > 0
                                       ? nextField.repeaterColumns[0]

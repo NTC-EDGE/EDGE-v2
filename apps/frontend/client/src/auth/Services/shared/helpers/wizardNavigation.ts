@@ -1,4 +1,5 @@
 import { Alert } from "react-native";
+import { isSpreadsheetPayloadString, parseSpreadsheetPayload } from "@edge/api";
 import { NTCService } from "../../data/servicesData";
 import {
   GeneralApplicantData,
@@ -902,6 +903,14 @@ export function handleWizardNext({
             }
           } catch {
             // Non-JSON string, treat as normal value
+          }
+        } else if (isSpreadsheetPayloadString(trimmed)) {
+          const parsedSheet = parseSpreadsheetPayload(trimmed);
+          if (parsedSheet === null || parsedSheet.rows.length === 0) {
+            const fieldLabel = resolveFriendlyFieldLabel(id, labelMap, dynamicFieldLabels);
+            fieldErrors[id] = fieldLabel
+              ? `${fieldLabel} requires at least one row.`
+              : "This spreadsheet requires at least one row.";
           }
         } else if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
           try {

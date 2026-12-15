@@ -11,6 +11,7 @@ export type FieldType =
   | 'checkbox'
   | 'file'
   | 'repeater'
+  | 'spreadsheet'
   | 'section-header'
   | 'divider';
 
@@ -119,6 +120,9 @@ export interface FieldVariantOverride {
   addButtonLabel?: string;
   minRows?: number;
   maxRows?: number;
+  allowCsvImport?: boolean;
+  allowDuplicateRows?: boolean;
+  feeCountTarget?: 'none' | 'units' | 'channels';
 }
 
 export interface SectionRepeatConfig {
@@ -153,6 +157,9 @@ export interface FormField {
   minRows?: number;
   maxRows?: number;
   addButtonLabel?: string;
+  allowCsvImport?: boolean;
+  allowDuplicateRows?: boolean;
+  feeCountTarget?: 'none' | 'units' | 'channels';
   accessPolicy?: FieldAccessPolicy;
   visibilityCondition?: string;
   condition?: FieldCondition;

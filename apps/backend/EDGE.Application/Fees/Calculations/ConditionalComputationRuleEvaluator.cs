@@ -286,10 +286,24 @@ public static class ConditionalComputationRuleEvaluator
         if (source == "field" && !string.IsNullOrWhiteSpace(columnKey))
         {
             var rawField = ResolvePredicateValue(source, key, fieldId, request);
-            if (!string.IsNullOrWhiteSpace(rawField) && rawField.TrimStart().StartsWith("[", StringComparison.Ordinal))
+            if (!string.IsNullOrWhiteSpace(rawField))
             {
-                var extracted = ExtractRepeaterColumnValues(rawField, columnKey);
-                if (extracted.Count > 0) return extracted;
+                if (EDGE.Application.Common.Helpers.TabularFieldPayloadHelper.IsSpreadsheetEnvelope(rawField) &&
+                    EDGE.Application.Common.Helpers.TabularFieldPayloadHelper.TryExtractColumnValues(
+                        rawField,
+                        columnKey,
+                        maxValues: 500,
+                        out var sheetValues) &&
+                    sheetValues.Count > 0)
+                {
+                    return sheetValues;
+                }
+
+                if (rawField.TrimStart().StartsWith("[", StringComparison.Ordinal))
+                {
+                    var extracted = ExtractRepeaterColumnValues(rawField, columnKey);
+                    if (extracted.Count > 0) return extracted;
+                }
             }
             // Fallback to rawFieldValuesByKey if column value was already projected per-particular group
             var ctx = request.TechnicalContext;

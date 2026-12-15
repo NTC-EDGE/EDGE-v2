@@ -151,7 +151,7 @@ public class GetVariantComputationRulesQueryHandler
                                 .Distinct(StringComparer.OrdinalIgnoreCase)
                                 .ToList();
 
-                            var repeaterCols = string.Equals(fieldDto.Type, "repeater", StringComparison.OrdinalIgnoreCase)
+                            var repeaterCols = EDGE.Application.Common.Helpers.TabularFieldPayloadHelper.IsTabularFieldType(fieldDto.Type)
                                 ? ComputationRuleFormSyncService.ExtractRepeaterColumns(fieldDto.ValidationRules)
                                 : new List<ConnectedRepeaterColumnDto>();
 

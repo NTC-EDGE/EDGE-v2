@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using EDGE.Application.Common.Helpers;
 using EDGE.Domain.Entities;
 using EDGE.Domain.Enums;
 
@@ -579,16 +580,31 @@ public static class ApplicationFeeInputExtractor
                 }
             }
 
-            // 2. Count rows in equipment/radio/device repeater JSON arrays
+            // 2. Count rows in equipment/radio/device repeater arrays OR bulk spreadsheet envelopes
             var maxRepeaterRows = 0;
             string? repeaterLabel = null;
             foreach (var fv in fieldValues)
             {
                 var val = (fv.Value ?? string.Empty).Trim();
-                if (!val.StartsWith("[") || !val.EndsWith("]")) continue;
-                if (!IsEquipmentRepeaterLabel(fv.Field?.Label, fv.FieldId)) continue;
+                var isSpreadsheet = TabularFieldPayloadHelper.IsSpreadsheetEnvelope(val);
+                var isJsonArray = val.StartsWith("[") && val.EndsWith("]");
+                if (!isSpreadsheet && !isJsonArray) continue;
 
-                var count = TryCountNonEmptyJsonArrayItems(val);
+                var feeTarget = TabularFieldPayloadHelper.ExtractFeeCountTarget(fv.Field?.ValidationRules);
+                if (feeTarget == TabularFieldPayloadHelper.FeeTargetNone ||
+                    feeTarget == TabularFieldPayloadHelper.FeeTargetChannels)
+                {
+                    continue;
+                }
+
+                var eligibleForUnits =
+                    feeTarget == TabularFieldPayloadHelper.FeeTargetUnits ||
+                    IsEquipmentRepeaterLabel(fv.Field?.Label, fv.FieldId);
+                if (!eligibleForUnits) continue;
+
+                var count = isSpreadsheet
+                    ? (TabularFieldPayloadHelper.TryCountNonEmptyRows(val, out var sheetCount) ? sheetCount : 0)
+                    : TryCountNonEmptyJsonArrayItems(val);
                 if (count > maxRepeaterRows)
                 {
                     maxRepeaterRows = count;
@@ -598,7 +614,7 @@ public static class ApplicationFeeInputExtractor
 
             if (maxRepeaterRows > 0)
             {
-                return (maxRepeaterRows, $"Equipment Repeater: {repeaterLabel ?? "Units"}");
+                return (maxRepeaterRows, $"Equipment / Bulk Table: {repeaterLabel ?? "Units"}");
             }
 
             // 3. Count distinct repeatable section instances on equipment-labeled fields (if present)
@@ -659,6 +675,40 @@ public static class ApplicationFeeInputExtractor
                     return (parsed.Value, $"Form: {fv.Field?.Label}");
                 }
             }
+        }
+
+        // Fallback: count rows in Bulk Spreadsheet (or repeater) fields explicitly configured as Channels/Frequencies
+        var maxChannelRows = 0;
+        string? channelFieldLabel = null;
+        foreach (var fv in fieldValues)
+        {
+            var val = (fv.Value ?? string.Empty).Trim();
+            var isSpreadsheet = TabularFieldPayloadHelper.IsSpreadsheetEnvelope(val);
+            var isJsonArray = val.StartsWith("[") && val.EndsWith("]");
+            if (!isSpreadsheet && !isJsonArray) continue;
+
+            var feeTarget = TabularFieldPayloadHelper.ExtractFeeCountTarget(fv.Field?.ValidationRules);
+            if (feeTarget == TabularFieldPayloadHelper.FeeTargetNone ||
+                feeTarget == TabularFieldPayloadHelper.FeeTargetUnits)
+            {
+                continue;
+            }
+
+            var eligibleForChannels =
+                feeTarget == TabularFieldPayloadHelper.FeeTargetChannels ||
+                (isSpreadsheet && IsFrequencyOrChannelSpreadsheetLabel(fv.Field?.Label));
+            if (!eligibleForChannels) continue;
+
+            if (TabularFieldPayloadHelper.TryCountNonEmptyRows(val, out var rowCount) && rowCount > maxChannelRows)
+            {
+                maxChannelRows = rowCount;
+                channelFieldLabel = fv.Field?.Label;
+            }
+        }
+
+        if (maxChannelRows > 0)
+        {
+            return (maxChannelRows, $"Bulk Spreadsheet: {channelFieldLabel ?? "Channels"}");
         }
 
         return (1, "Default");
@@ -877,6 +927,13 @@ public static class ApplicationFeeInputExtractor
                l.Contains("no. of channels") ||
                l.Contains("no of channels") ||
                l.Contains("number of channels");
+    }
+
+    private static bool IsFrequencyOrChannelSpreadsheetLabel(string? label)
+    {
+        if (string.IsNullOrWhiteSpace(label)) return false;
+        var l = label.Trim().ToLowerInvariant();
+        return l.Contains("frequenc") || l.Contains("channel");
     }
 
     private static bool IsExpirationDateFieldLabel(string? label)

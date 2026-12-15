@@ -2820,15 +2820,16 @@ public static class ApplicationFormPrintMapper
         {
             if (fv == null || string.IsNullOrWhiteSpace(fv.Value)) return false;
             var ft = (fv.Field?.FieldType ?? string.Empty).Trim().ToLowerInvariant();
-            if (ft is "file" or "signature" or "section-header" or "repeater") return false;
+            if (ft is "file" or "signature" or "section-header" or "repeater" or "spreadsheet" or "bulk-table" or "bulk_table" or "excel") return false;
             var trimmed = fv.Value.Trim();
             if (trimmed.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase) ||
                 trimmed.StartsWith("/api/v2/storage/files/", StringComparison.OrdinalIgnoreCase))
             {
                 return false;
             }
-            // Do not leak raw repeater object arrays ([{...}]) into scalar text fields
+            // Do not leak raw repeater object arrays ([{...}]) or bulk spreadsheet envelopes into scalar text fields
             if (trimmed.StartsWith("[{") && trimmed.EndsWith("}]")) return false;
+            if (EDGE.Application.Common.Helpers.TabularFieldPayloadHelper.IsSpreadsheetEnvelope(trimmed)) return false;
             return true;
         }
 

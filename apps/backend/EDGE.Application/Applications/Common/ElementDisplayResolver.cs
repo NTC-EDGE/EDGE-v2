@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
+using EDGE.Application.Common.Helpers;
 using EDGE.Domain.Entities;
 
 namespace EDGE.Application.Applications.Common;
@@ -84,6 +85,7 @@ public static class ElementDisplayResolver
     private static void CollectGuids(string value, HashSet<Guid> guids, int depth)
     {
         if (depth > 3 || string.IsNullOrWhiteSpace(value)) return;
+        if (TabularFieldPayloadHelper.IsSpreadsheetEnvelope(value)) return;
         if (Guid.TryParse(value, out var directGuid))
         {
             guids.Add(directGuid);
@@ -152,6 +154,7 @@ public static class ElementDisplayResolver
         int depth)
     {
         if (depth > 6 || string.IsNullOrWhiteSpace(raw)) return;
+        if (TabularFieldPayloadHelper.IsSpreadsheetEnvelope(raw)) return;
         var trimmed = raw.Trim();
         if (PlaceholderValues.Contains(trimmed)) return;
 

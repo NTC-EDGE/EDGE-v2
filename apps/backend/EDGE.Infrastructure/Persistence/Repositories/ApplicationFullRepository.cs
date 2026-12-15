@@ -168,7 +168,13 @@ public class ApplicationFullRepository : IApplicationFullRepository
                 .ThenInclude(aa => aa.Applicant)
                     .ThenInclude(app => app!.SecondaryServiceVariant)
             .Include(a => a.FormSubmissions)
-                .ThenInclude(fs => fs.FieldValues)
+                .ThenInclude(fs => fs.FieldValues.Where(fv =>
+                    fv.Field != null &&
+                    fv.Field.FieldType != "spreadsheet" &&
+                    fv.Field.FieldType != "repeater" &&
+                    (fv.Field.Label.ToLower().Contains("element") ||
+                     fv.Field.Label.ToLower().Contains("class option") ||
+                     fv.Field.Label.ToLower().Contains("type of certificate"))))
                     .ThenInclude(fv => fv.Field)
             .Where(a => a.UserId.HasValue && userIds.Contains(a.UserId.Value) && a.Status == ApplicationStatus.Draft)
             .OrderByDescending(a => a.LastModifiedAt ?? a.CreatedAt)

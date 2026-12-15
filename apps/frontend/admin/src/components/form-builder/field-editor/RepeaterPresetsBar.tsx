@@ -4,6 +4,8 @@ import React from "react";
 import { Sparkles } from "lucide-react";
 import { FormField } from "../types";
 import {
+  DEFAULT_SINGLE_FREQUENCY_COLUMNS,
+  DEFAULT_BULK_FREQUENCY_COLUMNS,
   DEFAULT_EQUIPMENT_COLUMNS,
   DEFAULT_REQUEST_DEVICE_COLUMNS,
   DEFAULT_REQUEST_SIM_COLUMNS,
@@ -22,6 +24,40 @@ export function RepeaterPresetsBar({
     <div className="space-y-1 mb-2">
       <span className="text-[10px] font-semibold text-slate-400 block">Quick Presets:</span>
       <div className="grid grid-cols-2 gap-1.5">
+        <button
+          type="button"
+          onClick={() =>
+            onUpdateField({
+              label: "Authorized Frequencies",
+              helpText: "Paste or drag & drop your frequency list from Excel (.xlsx/.csv).",
+              addButtonLabel: "Add Frequency",
+              repeaterColumns: [...DEFAULT_SINGLE_FREQUENCY_COLUMNS],
+              minRows: 1,
+              feeCountTarget: "channels",
+            })
+          }
+          className="flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg bg-green-50 dark:bg-green-950/40 border border-green-200 dark:border-green-800/60 text-[11px] text-green-700 dark:text-green-300 hover:bg-green-100 font-semibold transition-colors"
+        >
+          <Sparkles className="w-3 h-3 flex-shrink-0" />
+          <span>Frequencies (1 Col)</span>
+        </button>
+        <button
+          type="button"
+          onClick={() =>
+            onUpdateField({
+              label: "Frequency & Station Schedule",
+              helpText: "Paste or drag & drop frequency, bandwidth, location, and power rows.",
+              addButtonLabel: "Add Frequency Row",
+              repeaterColumns: [...DEFAULT_BULK_FREQUENCY_COLUMNS],
+              minRows: 1,
+              feeCountTarget: "channels",
+            })
+          }
+          className="flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg bg-lime-50 dark:bg-lime-950/40 border border-lime-200 dark:border-lime-800/60 text-[11px] text-lime-700 dark:text-lime-300 hover:bg-lime-100 font-semibold transition-colors"
+        >
+          <Sparkles className="w-3 h-3 flex-shrink-0" />
+          <span>Frequencies (4 Cols)</span>
+        </button>
         <button
           type="button"
           onClick={() =>

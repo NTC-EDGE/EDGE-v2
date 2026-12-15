@@ -742,12 +742,93 @@ export function isXlsxBinary(bytes: Uint8Array): boolean {
   );
 }
 
-export function extractCsvFromXlsxBytes(xlsxBytes: Uint8Array): string {
-  const entries = readZipEntries(xlsxBytes);
+// ── Fast Async Inflate via Native DecompressionStream (falls back to inflateRaw) ─
+async function inflateRawFastAsync(compressed: Uint8Array): Promise<Uint8Array> {
+  if (typeof DecompressionStream !== "undefined") {
+    try {
+      const ds = new DecompressionStream("deflate-raw");
+      const writer = ds.writable.getWriter();
+      const copyBuf = new ArrayBuffer(compressed.byteLength);
+      new Uint8Array(copyBuf).set(compressed);
+      void writer.write(new Uint8Array(copyBuf)).then(() => writer.close());
+      const reader = ds.readable.getReader();
+      const chunks: Uint8Array[] = [];
+      let totalLen = 0;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          chunks.push(value);
+          totalLen += value.byteLength;
+        }
+      }
+      const merged = new Uint8Array(totalLen);
+      let offset = 0;
+      for (const ch of chunks) {
+        merged.set(ch, offset);
+        offset += ch.byteLength;
+      }
+      return merged;
+    } catch {
+      // Fallback to pure-TS inflateRaw
+    }
+  }
+  return inflateRaw(compressed);
+}
+
+async function readZipEntriesAsync(zipBytes: Uint8Array): Promise<Map<string, string>> {
+  const entries = new Map<string, string>();
+  const view = new DataView(zipBytes.buffer, zipBytes.byteOffset, zipBytes.byteLength);
+
+  let eocdOffset = -1;
+  for (let i = zipBytes.length - 22; i >= Math.max(0, zipBytes.length - 65557); i--) {
+    if (view.getUint32(i, true) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset === -1) return entries;
+
+  const totalEntries = view.getUint16(eocdOffset + 10, true);
+  let cdOffset = view.getUint32(eocdOffset + 16, true);
+
+  for (let e = 0; e < totalEntries && cdOffset + 46 <= zipBytes.length; e++) {
+    if (view.getUint32(cdOffset, true) !== 0x02014b50) break;
+
+    const method = view.getUint16(cdOffset + 10, true);
+    const compSize = view.getUint32(cdOffset + 20, true);
+    const nameLen = view.getUint16(cdOffset + 28, true);
+    const extraLen = view.getUint16(cdOffset + 30, true);
+    const commentLen = view.getUint16(cdOffset + 32, true);
+    const localHeaderOffset = view.getUint32(cdOffset + 42, true);
+
+    const nameBytes = zipBytes.subarray(cdOffset + 46, cdOffset + 46 + nameLen);
+    const fileName = decodeUtf8(nameBytes);
+    cdOffset += 46 + nameLen + extraLen + commentLen;
+
+    if (fileName === "xl/sharedStrings.xml" || fileName === "xl/worksheets/sheet1.xml") {
+      if (localHeaderOffset + 30 <= zipBytes.length) {
+        const localNameLen = view.getUint16(localHeaderOffset + 26, true);
+        const localExtraLen = view.getUint16(localHeaderOffset + 28, true);
+        const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
+        const compData = zipBytes.subarray(dataStart, dataStart + compSize);
+
+        if (method === 0) {
+          entries.set(fileName, decodeUtf8(compData));
+        } else if (method === 8) {
+          const decompressed = await inflateRawFastAsync(compData);
+          entries.set(fileName, decodeUtf8(decompressed));
+        }
+      }
+    }
+  }
+  return entries;
+}
+
+function buildCsvFromZipEntries(entries: Map<string, string>): string {
   const sheetXml = entries.get("xl/worksheets/sheet1.xml");
   if (!sheetXml) return "";
 
-  // Parse sharedStrings.xml if present
   const sharedStrings: string[] = [];
   const sharedStringsXml = entries.get("xl/sharedStrings.xml");
   if (sharedStringsXml) {
@@ -764,7 +845,6 @@ export function extractCsvFromXlsxBytes(xlsxBytes: Uint8Array): string {
     }
   }
 
-  // Parse rows in sheet1.xml
   const rowMatches = sheetXml.match(/<row[\s>][\s\S]*?<\/row>/g) || [];
   const parsedGrid: string[][] = [];
   let maxCols = 0;
@@ -816,7 +896,6 @@ export function extractCsvFromXlsxBytes(xlsxBytes: Uint8Array): string {
 
   if (parsedGrid.length === 0) return "";
 
-  // Check if any date columns contain Excel numeric serial dates (e.g. 34831 -> 1995-05-12)
   const headerRow = parsedGrid[0] || [];
   const dateColIndices = new Set<number>();
   for (let c = 0; c < headerRow.length; c++) {
@@ -849,4 +928,14 @@ export function extractCsvFromXlsxBytes(xlsxBytes: Uint8Array): string {
   });
 
   return csvLines.join("\r\n");
+}
+
+export function extractCsvFromXlsxBytes(xlsxBytes: Uint8Array): string {
+  const entries = readZipEntries(xlsxBytes);
+  return buildCsvFromZipEntries(entries);
+}
+
+export async function extractCsvFromXlsxBytesAsync(xlsxBytes: Uint8Array): Promise<string> {
+  const entries = await readZipEntriesAsync(xlsxBytes);
+  return buildCsvFromZipEntries(entries);
 }

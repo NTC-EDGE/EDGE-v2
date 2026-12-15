@@ -1,5 +1,5 @@
 import { FieldType, FormField, FormSchema } from "../types";
-import { DEFAULT_EQUIPMENT_COLUMNS } from "./repeaterPresets";
+import { DEFAULT_EQUIPMENT_COLUMNS, DEFAULT_BULK_FREQUENCY_COLUMNS } from "./repeaterPresets";
 
 export function generateId(): string {
   return crypto.randomUUID();
@@ -32,6 +32,7 @@ export function getFieldIcon(type: FieldType): string {
     checkbox: "☑️",
     file: "📎",
     repeater: "📊",
+    spreadsheet: "📗",
     "section-header": "📌",
     divider: "➖",
   };
@@ -52,6 +53,7 @@ export function getFieldLabel(type: FieldType): string {
     checkbox: "Checkbox Group",
     file: "File Upload",
     repeater: "Equipment / Repeatable Table",
+    spreadsheet: "Excel / Bulk Spreadsheet",
     "section-header": "Section Header",
     divider: "Divider",
   };
@@ -99,6 +101,21 @@ export function createDefaultField(type: FieldType): FormField {
       cols: 2,
     };
   }
+  if (type === "spreadsheet") {
+    return {
+      ...base,
+      label: "Bulk Frequency / Data Schedule",
+      helpText: "Paste rows from Excel/Sheets or drag & drop an .xlsx/.csv file.",
+      addButtonLabel: "Add Row",
+      repeaterColumns: [...DEFAULT_BULK_FREQUENCY_COLUMNS],
+      minRows: 1,
+      maxRows: 10000,
+      allowCsvImport: true,
+      allowDuplicateRows: true,
+      feeCountTarget: "channels",
+      cols: 2,
+    };
+  }
   if (type === "section-header") {
     return { ...base, label: "Section Title", sectionTitle: "Section Title", cols: 2 };
   }
@@ -120,6 +137,7 @@ export function normalizeFieldType(type: string): FieldType {
   if (lower === "radio" || lower.includes("radio")) return "radio";
   if (lower === "checkbox" || lower === "checkbox_group" || lower === "checkboxgroup" || lower.includes("checkbox")) return "checkbox";
   if (lower === "file" || lower === "signature") return "file";
+  if (lower === "spreadsheet" || lower === "bulk-table" || lower === "bulk_table" || lower === "excel") return "spreadsheet";
   if (lower === "repeater" || lower === "table" || lower === "equipment-table" || lower === "repeatable") return "repeater";
   if (lower === "section-header" || lower === "section") return "section-header";
   if (lower === "divider") return "divider";

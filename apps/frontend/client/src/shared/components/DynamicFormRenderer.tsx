@@ -340,22 +340,28 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
       labelLower.includes("time of incident") ||
       labelLower.includes("time of transaction") ||
       labelLower.includes("time of airing");
+    const isSpreadsheetField =
+      rawType === "spreadsheet" ||
+      rawType === "bulk-table" ||
+      rawType === "bulk_table" ||
+      rawType === "excel";
     const isRepeaterField =
-      rawType === "repeater" ||
-      rawType === "table" ||
-      rawType === "repeatable" ||
-      fIdLower.includes("equipmentdetails") ||
-      fIdLower.includes("devicesdetails") ||
-      fIdLower.includes("device_particulars") ||
-      fIdLower.includes("sim_mobile_numbers") ||
-      fIdLower.includes("attached_proof_documents") ||
-      fIdLower === "fd000000-0000-0000-0000-000000000331" ||
-      fIdLower === "fd000000-0000-0000-0000-000000000332" ||
-      fIdLower === "fd000000-0000-0000-0000-000000000333" ||
-      labelLower.includes("attached proof") ||
-      labelLower.includes("device particulars") ||
-      labelLower.includes("sim card / mobile numbers") ||
-      Boolean(field.repeaterColumns && Array.isArray(field.repeaterColumns) && field.repeaterColumns.length > 0);
+      !isSpreadsheetField &&
+      (rawType === "repeater" ||
+        rawType === "table" ||
+        rawType === "repeatable" ||
+        fIdLower.includes("equipmentdetails") ||
+        fIdLower.includes("devicesdetails") ||
+        fIdLower.includes("device_particulars") ||
+        fIdLower.includes("sim_mobile_numbers") ||
+        fIdLower.includes("attached_proof_documents") ||
+        fIdLower === "fd000000-0000-0000-0000-000000000331" ||
+        fIdLower === "fd000000-0000-0000-0000-000000000332" ||
+        fIdLower === "fd000000-0000-0000-0000-000000000333" ||
+        labelLower.includes("attached proof") ||
+        labelLower.includes("device particulars") ||
+        labelLower.includes("sim card / mobile numbers") ||
+        Boolean(field.repeaterColumns && Array.isArray(field.repeaterColumns) && field.repeaterColumns.length > 0));
 
     const isBsdField = fIdLower.includes("bsd") || labelLower.includes("bsd no");
     const isVasRegField = fIdLower.includes("vasregistration") || fIdLower.includes("vasregno");
@@ -418,7 +424,7 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
       defaultSpan = 12;
     }
     const span: 12 | 8 | 6 | 4 | 3 =
-      isRepeaterField || isNatureOfComplaintField || isIntendedUseField || isVasServicesField || isSignature
+      isSpreadsheetField || isRepeaterField || isNatureOfComplaintField || isIntendedUseField || isVasServicesField || isSignature
         ? 12
         : validationMeta.cols === 1
         ? 6
@@ -593,6 +599,7 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
         helpText={validationMeta.helpText}
         maxLength={validationMeta.maxLength}
         isNameField={false}
+        isSpreadsheetField={isSpreadsheetField}
         isRepeaterField={isRepeaterField}
         isBsdField={isBsdField}
         isVasRegField={isVasRegField}

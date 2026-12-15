@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useRef, useEffect, useCallback } from "react";
 import { View, Text, TouchableOpacity, Modal, ScrollView, StyleSheet, ActivityIndicator, Alert, Platform } from "react-native";
 import * as DocumentPicker from "expo-document-picker";
 import { Icon } from "@edge/ui";
@@ -54,8 +54,11 @@ export function BulkSpreadsheetImportSection({
 }: BulkSpreadsheetImportSectionProps) {
   const [loading, setLoading] = useState(false);
   const [previewModalOpen, setPreviewModalOpen] = useState(false);
+  const [previewPage, setPreviewPage] = useState(1);
+  const [isDraggingBulkFile, setIsDraggingBulkFile] = useState(false);
   const [confirmModeModalOpen, setConfirmModeModalOpen] = useState(false);
   const [parseResult, setParseResult] = useState<CsvParseResult | null>(null);
+  const bulkDropRef = useRef<HTMLDivElement | null>(null);
 
   const { form } = useServiceForm(service?.id, selectedVariantId);
   const isIndividualService = isServiceVariantIndividual(
@@ -88,10 +91,88 @@ export function BulkSpreadsheetImportSection({
     toast.success("Template Downloaded", `Downloaded ${templateConfig.filename} with Excel dropdown validations.`);
   };
 
+  const processPickedAsset = useCallback(
+    async (asset: { file?: File; uri?: string; name?: string }) => {
+      try {
+        setLoading(true);
+        setUploadedFileName(asset.name || "uploaded_spreadsheet.xlsx");
+
+        const fileText = await readPickedSpreadsheetText(asset);
+
+        if (!fileText || fileText.trim().length === 0) {
+          toast.error("Empty File", "The selected file is empty. Please upload a valid Excel (.xlsx) or CSV file with applicant data.");
+          setLoading(false);
+          return;
+        }
+
+        const result = parseSpreadsheetContent(fileText, service, form, evaluationContext);
+        if (result.totalRows === 0) {
+          toast.error("No Records Found", "Could not parse applicant rows. Make sure the header columns match the official template.");
+          setLoading(false);
+          return;
+        }
+
+        setParseResult(result);
+        setPreviewPage(1);
+        setIsFileUploaded(true);
+        setPreviewModalOpen(true);
+
+        if (result.invalidCount > 0 && result.validCount === 0) {
+          toast.error("Invalid Spreadsheet Data", `All ${result.totalRows} detected entry/entries failed validation. Review the errors below.`);
+        } else if (result.invalidCount > 0) {
+          toast.warning("Partial Validation Notice", `Found ${result.validCount} valid and ${result.invalidCount} invalid entry/entries. Only valid entries will be imported.`);
+        } else {
+          toast.success("Spreadsheet Parsed", `All ${result.validCount} applicant entry/entries are valid and ready to import.`);
+        }
+      } catch (err) {
+        console.error("Failed to parse spreadsheet:", err);
+        toast.error("Import Error", "Failed to parse the uploaded file. Please verify Excel/CSV formatting.");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [service, form, evaluationContext, setUploadedFileName, setIsFileUploaded, toast]
+  );
+
+  // Native Web Drag & Drop for Bulk Applicant Excel/CSV Import
+  useEffect(() => {
+    if (Platform.OS !== "web" || appMode !== "BULK" || bulkMethod !== "EXCEL") return;
+    const el = bulkDropRef.current;
+    if (el === null) return;
+
+    const onDragOver = (e: DragEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setIsDraggingBulkFile(true);
+    };
+    const onDragLeave = (e: DragEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setIsDraggingBulkFile(false);
+    };
+    const onDrop = (e: DragEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setIsDraggingBulkFile(false);
+      const droppedFile = e.dataTransfer?.files?.[0];
+      if (droppedFile) {
+        void processPickedAsset({ file: droppedFile, name: droppedFile.name });
+      }
+    };
+
+    el.addEventListener("dragover", onDragOver);
+    el.addEventListener("dragleave", onDragLeave);
+    el.addEventListener("drop", onDrop);
+    return () => {
+      el.removeEventListener("dragover", onDragOver);
+      el.removeEventListener("dragleave", onDragLeave);
+      el.removeEventListener("drop", onDrop);
+    };
+  }, [appMode, bulkMethod, processPickedAsset]);
+
   // ── File Pick & Parse Handler ───────────────────────────────────────────────
   const handlePickSpreadsheet = async () => {
     try {
-      setLoading(true);
       const res = await DocumentPicker.getDocumentAsync({
         type: [
           "text/csv",
@@ -105,49 +186,16 @@ export function BulkSpreadsheetImportSection({
       });
 
       if (res.canceled || !res.assets || res.assets.length === 0) {
-        setLoading(false);
         return;
       }
 
       const asset = res.assets[0];
-      if (!asset) {
-        setLoading(false);
-        return;
-      }
+      if (!asset) return;
 
-      setUploadedFileName(asset?.name || "uploaded_spreadsheet.xlsx");
-
-      const fileText = await readPickedSpreadsheetText(asset);
-
-      if (!fileText || fileText.trim().length === 0) {
-        toast.error("Empty File", "The selected file is empty. Please upload a valid Excel (.xlsx) or CSV file with applicant data.");
-        setLoading(false);
-        return;
-      }
-
-      const result = parseSpreadsheetContent(fileText, service, form, evaluationContext);
-      if (result.totalRows === 0) {
-        toast.error("No Records Found", "Could not parse applicant rows. Make sure the header columns match the official template.");
-        setLoading(false);
-        return;
-      }
-
-      setParseResult(result);
-      setIsFileUploaded(true);
-      setPreviewModalOpen(true);
-
-      if (result.invalidCount > 0 && result.validCount === 0) {
-        toast.error("Invalid Spreadsheet Data", `All ${result.totalRows} detected row(s) failed validation. Review the errors below.`);
-      } else if (result.invalidCount > 0) {
-        toast.warning("Partial Validation Notice", `Found ${result.validCount} valid row(s) and ${result.invalidCount} invalid row(s). Only valid rows will be imported.`);
-      } else {
-        toast.success("Spreadsheet Parsed", `All ${result.validCount} applicant row(s) are valid and ready to import.`);
-      }
+      await processPickedAsset(asset);
     } catch (err) {
-      console.error("Failed to parse spreadsheet:", err);
-      toast.error("Import Error", "Failed to parse the uploaded file. Please verify CSV formatting and encoding.");
-    } finally {
-      setLoading(false);
+      console.error("Failed to pick spreadsheet:", err);
+      toast.error("Import Error", "Failed to open file picker.");
     }
   };
 
@@ -303,16 +351,49 @@ export function BulkSpreadsheetImportSection({
               <Text style={styles.downloadBtnText}>Download Template Spreadsheet (.xlsx)</Text>
             </TouchableOpacity>
 
-            <TouchableOpacity onPress={handlePickSpreadsheet} disabled={loading} style={styles.uploadBtn}>
-              {loading ? (
-                <ActivityIndicator size="small" color={COLORS.brand[800]} style={{ marginRight: 8 }} />
-              ) : (
-                <Icon name="upload" size={16} color={COLORS.neutral[800]} style={{ marginRight: 8 }} />
-              )}
-              <Text style={styles.uploadBtnText}>
-                {isFileUploaded ? `Re-upload (${uploadedFileName})` : "Upload Filled Excel/CSV"}
-              </Text>
-            </TouchableOpacity>
+            {Platform.OS === "web" ? (
+              <div
+                ref={bulkDropRef}
+                onClick={() => !loading && void handlePickSpreadsheet()}
+                style={{
+                  flex: 1,
+                  minWidth: 240,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 8,
+                  padding: "12px 16px",
+                  borderRadius: 8,
+                  border: isDraggingBulkFile ? "2px dashed #16A34A" : "1.5px dashed #94A3B8",
+                  backgroundColor: isDraggingBulkFile ? "#F0FDF4" : "#F1F5F9",
+                  cursor: loading ? "wait" : "pointer",
+                }}
+              >
+                {loading ? (
+                  <ActivityIndicator size="small" color={COLORS.brand[800]} />
+                ) : (
+                  <Icon name="upload-cloud" size={16} color={COLORS.neutral[800]} />
+                )}
+                <span style={{ fontSize: 13, fontWeight: 700, color: "#1E293B" }}>
+                  {isDraggingBulkFile
+                    ? "Drop Excel / CSV here"
+                    : isFileUploaded
+                      ? `Re-upload or Drop (${uploadedFileName})`
+                      : "Drag & Drop or Upload Excel/CSV"}
+                </span>
+              </div>
+            ) : (
+              <TouchableOpacity onPress={handlePickSpreadsheet} disabled={loading} style={styles.uploadBtn}>
+                {loading ? (
+                  <ActivityIndicator size="small" color={COLORS.brand[800]} style={{ marginRight: 8 }} />
+                ) : (
+                  <Icon name="upload" size={16} color={COLORS.neutral[800]} style={{ marginRight: 8 }} />
+                )}
+                <Text style={styles.uploadBtnText}>
+                  {isFileUploaded ? `Re-upload (${uploadedFileName})` : "Upload Filled Excel/CSV"}
+                </Text>
+              </TouchableOpacity>
+            )}
           </View>
 
           {/* If file uploaded, show preview button */}
@@ -429,43 +510,80 @@ export function BulkSpreadsheetImportSection({
               </View>
             </View>
 
-            {/* Rows Table */}
-            <ScrollView style={{ maxHeight: 380, marginVertical: 12 }}>
-              {parseResult?.results?.map((r) => (
-                <View key={r.rowNumber} style={styles.previewRowCard}>
-                  <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                    <Text style={styles.rowName}>
-                      #{r.rowNumber} - {r.name}
-                    </Text>
-                    <View
-                      style={[
-                        styles.statusTag,
-                        r.status === "Valid" ? styles.statusValid : styles.statusInvalid,
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.statusTagText,
-                          r.status === "Valid" ? { color: "#15803d" } : { color: "#b91c1c" },
-                        ]}
-                      >
-                        {r.status}
+            {/* Paginated Rows Table (25 per page so large imports stay instant) */}
+            {(() => {
+              const allRows = parseResult?.results ?? [];
+              const pageSize = 25;
+              const totalPages = Math.max(1, Math.ceil(allRows.length / pageSize));
+              const safePage = Math.min(previewPage, totalPages);
+              const slice = allRows.slice((safePage - 1) * pageSize, safePage * pageSize);
+              return (
+                <>
+                  {totalPages > 1 && (
+                    <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: 8 }}>
+                      <Text style={{ fontSize: 12, color: COLORS.neutral[600] }}>
+                        Showing {(safePage - 1) * pageSize + 1}–{Math.min(safePage * pageSize, allRows.length)} of {allRows.length}
                       </Text>
-                    </View>
-                  </View>
-                  <Text style={styles.rowEmail}>{r.email}</Text>
-                  {(r.remarks?.length ?? 0) > 0 && (
-                    <View style={{ marginTop: 6 }}>
-                      {r.remarks?.map((rem, remIdx) => (
-                        <Text key={remIdx} style={styles.errorRemark}>
-                          • {rem}
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                        <TouchableOpacity
+                          disabled={safePage <= 1}
+                          onPress={() => setPreviewPage((p) => Math.max(1, p - 1))}
+                          style={[styles.modalCancelBtn, { paddingVertical: 4, paddingHorizontal: 10, opacity: safePage <= 1 ? 0.45 : 1 }]}
+                        >
+                          <Text style={styles.modalCancelText}>Prev</Text>
+                        </TouchableOpacity>
+                        <Text style={{ fontSize: 12, fontWeight: "700", color: COLORS.neutral[700] }}>
+                          {safePage} / {totalPages}
                         </Text>
-                      ))}
+                        <TouchableOpacity
+                          disabled={safePage >= totalPages}
+                          onPress={() => setPreviewPage((p) => Math.min(totalPages, p + 1))}
+                          style={[styles.modalCancelBtn, { paddingVertical: 4, paddingHorizontal: 10, opacity: safePage >= totalPages ? 0.45 : 1 }]}
+                        >
+                          <Text style={styles.modalCancelText}>Next</Text>
+                        </TouchableOpacity>
+                      </View>
                     </View>
                   )}
-                </View>
-              ))}
-            </ScrollView>
+                  <ScrollView style={{ maxHeight: 340, marginVertical: 12 }}>
+                    {slice.map((r) => (
+                      <View key={r.rowNumber} style={styles.previewRowCard}>
+                        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                          <Text style={styles.rowName}>
+                            #{r.rowNumber} - {r.name}
+                          </Text>
+                          <View
+                            style={[
+                              styles.statusTag,
+                              r.status === "Valid" ? styles.statusValid : styles.statusInvalid,
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.statusTagText,
+                                r.status === "Valid" ? { color: "#15803d" } : { color: "#b91c1c" },
+                              ]}
+                            >
+                              {r.status}
+                            </Text>
+                          </View>
+                        </View>
+                        <Text style={styles.rowEmail}>{r.email}</Text>
+                        {(r.remarks?.length ?? 0) > 0 && (
+                          <View style={{ marginTop: 6 }}>
+                            {r.remarks?.map((rem, remIdx) => (
+                              <Text key={remIdx} style={styles.errorRemark}>
+                                • {rem}
+                              </Text>
+                            ))}
+                          </View>
+                        )}
+                      </View>
+                    ))}
+                  </ScrollView>
+                </>
+              );
+            })()}
 
             {/* Modal Actions */}
             <View style={styles.modalFooter}>
