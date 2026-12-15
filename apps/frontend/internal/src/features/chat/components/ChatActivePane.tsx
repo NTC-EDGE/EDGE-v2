@@ -1,10 +1,17 @@
-import React from 'react';
-import { View, Text, FlatList, StyleSheet, Pressable } from 'react-native';
-import { Conversation } from '@edge/api';
+import React, { useCallback, useState } from 'react';
+import { View, Text, FlatList, StyleSheet, Pressable, Platform, Linking } from 'react-native';
+import { ChatAttachment, Conversation, storageService } from '@edge/api';
 import { EmptyState, Button, Icon, useTheme } from '@edge/ui';
+import { DocumentPreviewFile, DocumentPreviewModal } from '../../../shared/components/DocumentPreviewModal';
 import { MessageBubble } from './MessageBubble';
 import { MessageInputBar } from '../forms/MessageInputBar';
 import { ExtendedChatMessage } from '../hooks/useChatMessages';
+import {
+  StagedChatAttachment,
+  formatAttachmentSize,
+  isImageAttachment,
+  isPdfAttachment,
+} from '../utils/chatAttachmentUtils';
 
 interface ChatActivePaneProps {
   conversation: Conversation | null;
@@ -13,7 +20,7 @@ interface ChatActivePaneProps {
   currentUserName?: string;
   showBackButton?: boolean;
   onBack?: () => void;
-  onSendMessage: (content: string) => Promise<boolean>;
+  onSendMessage: (content: string, attachments?: StagedChatAttachment[]) => Promise<boolean>;
   onRetryMessage?: (message: ExtendedChatMessage) => void;
   onEditMessage?: (messageId: string, newContent: string) => void;
   onUnsendMessage?: (messageId: string) => void;
@@ -42,6 +49,44 @@ export const ChatActivePane: React.FC<ChatActivePaneProps> = ({
   isSending,
 }) => {
   const { colors } = useTheme();
+  const [previewFile, setPreviewFile] = useState<DocumentPreviewFile | null>(null);
+
+  const handleOpenAttachment = useCallback((att: ChatAttachment) => {
+    if (isImageAttachment(att.mimeType, att.fileName) || isPdfAttachment(att.mimeType, att.fileName)) {
+      setPreviewFile({
+        name: att.fileName,
+        uri: att.storagePath,
+        type: att.mimeType,
+        size: formatAttachmentSize(att.fileSizeBytes),
+        category: 'Chat Attachment',
+      });
+      return;
+    }
+
+    if (Platform.OS === 'web' && typeof document !== 'undefined') {
+      void (async () => {
+        try {
+          const [blob, err] = await storageService.downloadFileByUrl(att.storagePath);
+          if (err !== null || blob === null) return;
+          const blobUrl = URL.createObjectURL(blob);
+          const anchor = document.createElement('a');
+          anchor.href = blobUrl;
+          anchor.download = att.fileName || 'attachment';
+          document.body.appendChild(anchor);
+          anchor.click();
+          document.body.removeChild(anchor);
+          setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+        } catch {
+          // Ignore download error
+        }
+      })();
+      return;
+    }
+
+    if (att.storagePath) {
+      void Linking.openURL(att.storagePath);
+    }
+  }, []);
 
   if (conversation === null) {
     return (
@@ -130,6 +175,7 @@ export const ChatActivePane: React.FC<ChatActivePaneProps> = ({
             onEdit={onEditMessage}
             onUnsend={onUnsendMessage}
             onReact={onReactMessage}
+            onOpenAttachment={handleOpenAttachment}
           />
         )}
         contentContainerStyle={styles.listContent}
@@ -148,6 +194,12 @@ export const ChatActivePane: React.FC<ChatActivePaneProps> = ({
         onSendMessage={onSendMessage}
         onTyping={onTyping}
         isSending={isSending}
+      />
+
+      <DocumentPreviewModal
+        visible={previewFile !== null}
+        file={previewFile}
+        onClose={() => setPreviewFile(null)}
       />
     </View>
   );

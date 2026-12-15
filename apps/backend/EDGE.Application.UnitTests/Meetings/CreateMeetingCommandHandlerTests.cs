@@ -59,16 +59,17 @@ public class CreateMeetingCommandHandlerTests
     }
 
     [Fact]
-    public async Task Handle_ShouldCreateMeetingWithParticipants_AndFallbackTenantWhenNoMemberships()
+    public async Task Handle_ShouldCreateMeetingWithActiveTenantMemberParticipants()
     {
         var currentUserId = Guid.NewGuid();
         var inviteeId = Guid.NewGuid();
         var activeTenantId = Guid.NewGuid();
 
         var currentUser = new User { Id = currentUserId, FirstName = "Host", LastName = "User", Email = "host@test.com" };
-        var inviteeUser = new User { Id = inviteeId, FirstName = "Guest", LastName = "User", Email = "guest@test.com" };
+        var inviteeUser = new User { Id = inviteeId, FirstName = "Staff", LastName = "User", Email = "staff@test.com" };
 
         var tenant = new Tenant { Id = activeTenantId, Name = "Region I", IsActive = true };
+        var staffRole = new Role { Id = Guid.NewGuid(), Key = "evaluator", Name = "Evaluator" };
 
         _userRepositoryMock
             .Setup(r => r.ResolveCurrentUserAsync(_currentUserServiceMock.Object, It.IsAny<CancellationToken>()))
@@ -83,8 +84,17 @@ public class CreateMeetingCommandHandlerTests
             .ReturnsAsync(new List<Tenant> { tenant });
 
         _tenantMemberRepositoryMock
-            .Setup(r => r.GetMembersByUserAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new List<TenantMember>());
+            .Setup(r => r.GetMembersByUserAsync(currentUserId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<TenantMember>
+            {
+                new() { Id = Guid.NewGuid(), UserId = currentUserId, TenantId = activeTenantId, Tenant = tenant, Role = staffRole }
+            });
+        _tenantMemberRepositoryMock
+            .Setup(r => r.GetMembersByUserAsync(inviteeId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<TenantMember>
+            {
+                new() { Id = Guid.NewGuid(), UserId = inviteeId, TenantId = activeTenantId, Tenant = tenant, Role = staffRole }
+            });
 
         Meeting? savedMeeting = null;
         _meetingRepositoryMock
@@ -114,5 +124,50 @@ public class CreateMeetingCommandHandlerTests
         savedMeeting.Participants.Should().Contain(p => p.UserId == currentUserId && p.Role == ParticipantRole.Owner);
         savedMeeting.Participants.Should().Contain(p => p.UserId == inviteeId && p.Role == ParticipantRole.Member);
         _unitOfWorkMock.Verify(u => u.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task Handle_ShouldRejectClientParticipant_WhenCreatingMeeting()
+    {
+        var currentUserId = Guid.NewGuid();
+        var clientId = Guid.NewGuid();
+        var activeTenantId = Guid.NewGuid();
+
+        var currentUser = new User { Id = currentUserId, FirstName = "Host", LastName = "Officer" };
+        var clientUser = new User { Id = clientId, FirstName = "Client", LastName = "User" };
+        var tenant = new Tenant { Id = activeTenantId, Name = "Region I", IsActive = true };
+
+        _userRepositoryMock
+            .Setup(r => r.ResolveCurrentUserAsync(_currentUserServiceMock.Object, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(currentUser);
+        _userRepositoryMock
+            .Setup(r => r.GetByIdAsync(clientId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(clientUser);
+        _tenantRepositoryMock
+            .Setup(r => r.GetAllAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<Tenant> { tenant });
+        _tenantMemberRepositoryMock
+            .Setup(r => r.GetMembersByUserAsync(currentUserId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<TenantMember>
+            {
+                new() { Id = Guid.NewGuid(), UserId = currentUserId, TenantId = activeTenantId, Tenant = tenant, Role = new Role { Key = "evaluator", Name = "Evaluator" } }
+            });
+        _tenantMemberRepositoryMock
+            .Setup(r => r.GetMembersByUserAsync(clientId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<TenantMember>());
+
+        var command = new CreateMeetingCommand(
+            Title: "Coordination Meeting",
+            Description: null,
+            Scope: ConversationScope.IntraRegional,
+            TenantId: activeTenantId,
+            ScheduledStartTime: DateTimeOffset.UtcNow,
+            ScheduledEndTime: DateTimeOffset.UtcNow.AddHours(1),
+            ParticipantUserIds: new List<Guid> { clientId });
+
+        var act = async () => await _handler.Handle(command, CancellationToken.None);
+
+        await act.Should().ThrowAsync<InvalidOperationException>();
+        _unitOfWorkMock.Verify(u => u.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
     }
 }

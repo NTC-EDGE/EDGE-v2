@@ -1,7 +1,15 @@
 import React, { useMemo, useState } from 'react';
 import { View, Text, StyleSheet, Pressable, ScrollView, TextInput } from 'react-native';
 import { Icon, useTheme } from '@edge/ui';
-import { useUsers, useTenants, useTenantMembers, resolveEffectiveTenantId } from '@edge/api';
+import {
+  useUsers,
+  useTenants,
+  useTenantMembers,
+  resolveEffectiveTenantId,
+  isClientOrExternalRole,
+} from '@edge/api';
+import { useAuthContext } from '../../features/auth/context/AuthContext';
+import { filterEligibleStaffUsers } from '../../features/chat/utils/chatAttachmentUtils';
 
 export interface TenantParticipantPickerProps {
   selectedUserIds: string[];
@@ -19,46 +27,77 @@ export const TenantParticipantPicker: React.FC<TenantParticipantPickerProps> = (
   listMaxHeight = 180,
 }) => {
   const { colors, isDark } = useTheme();
-  const { users } = useUsers({ pageSize: 500 });
+  const { user: currentUser } = useAuthContext();
   const { tenants } = useTenants();
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedTenantId, setSelectedTenantId] = useState<string>(() => resolveEffectiveTenantId() ?? 'all');
+  const [selectedTenantId, setSelectedTenantId] = useState<string>(
+    () => currentUser?.tenantId ?? resolveEffectiveTenantId() ?? 'all'
+  );
 
-  const { members } = useTenantMembers(selectedTenantId !== 'all' ? selectedTenantId : undefined);
+  const { users } = useUsers({
+    pageSize: 500,
+    staffOnly: true,
+    enabled: selectedTenantId === 'all',
+  });
+
+  const { members } = useTenantMembers(
+    selectedTenantId !== 'all' ? selectedTenantId : undefined,
+    { staffOnly: true, strictTenantScope: true }
+  );
 
   const candidates = useMemo(() => {
     if (selectedTenantId !== 'all') {
       return members
-        .filter((m) => !m.isDeleted)
+        .filter(
+          (m) =>
+            !m.isDeleted &&
+            !m.isVacant &&
+            m.userId !== null &&
+            m.userId !== undefined &&
+            m.userId.trim().length > 0 &&
+            !isClientOrExternalRole(m.roleKey, m.roleName)
+        )
         .map((m) => ({
-          userId: m.userId,
-          name: `${m.userFirstName} ${m.userLastName}`,
+          userId: m.userId ?? '',
+          name: `${m.userFirstName} ${m.userLastName}`.trim(),
           email: m.userEmail,
           tenant: m.tenantName || 'Regional Office',
-          office: m.fieldOfficeName || m.division || 'Main Office',
+          office: m.fieldOfficeName || m.division || m.roleName || 'Main Office',
         }));
     }
-    return users.map((u) => {
-      const m = u.tenantMemberships?.[0];
+
+    const staffUsers = filterEligibleStaffUsers(users);
+    return staffUsers.map((u) => {
+      const m = u.tenantMemberships?.find(
+        (tm) => tm.tenantId && !isClientOrExternalRole(tm.role?.key, tm.role?.name)
+      );
       const matched = tenants.find((t) => t.id === m?.tenantId);
       return {
         userId: u.id,
-        name: `${u.firstName} ${u.lastName}`,
+        name: `${u.firstName} ${u.lastName}`.trim(),
         email: u.email,
-        tenant: matched?.name || matched?.code || m?.tenantName || (u.isSuperAdmin ? 'National Headquarters' : 'Regional Office'),
-        office: m?.fieldOffice?.name || m?.division || (u.isSuperAdmin ? 'Executive Office' : 'Main Office'),
+        tenant: matched?.name || matched?.code || m?.tenantName || 'Regional Office',
+        office: m?.fieldOffice?.name || m?.division || m?.role?.name || 'Main Office',
       };
     });
   }, [selectedTenantId, members, users, tenants]);
 
   const matchingUsers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const excludeSet = excludeUserIds && excludeUserIds.length > 0 ? new Set(excludeUserIds) : null;
+    const excludeSet = new Set<string>();
+    if (excludeUserIds !== undefined) {
+      for (const id of excludeUserIds) {
+        excludeSet.add(id.toLowerCase());
+      }
+    }
+    if (currentUser?.id !== undefined && currentUser.id.trim().length > 0) {
+      excludeSet.add(currentUser.id.toLowerCase());
+    }
     return candidates.filter((c) => {
-      if (excludeSet !== null && excludeSet.has(c.userId)) return false;
+      if (excludeSet.has(c.userId.toLowerCase())) return false;
       return q.length === 0 || c.name.toLowerCase().includes(q) || c.email.toLowerCase().includes(q);
     });
-  }, [candidates, searchQuery, excludeUserIds]);
+  }, [candidates, searchQuery, excludeUserIds, currentUser?.id]);
 
   const isAllSelected = matchingUsers.length > 0 && matchingUsers.every((u) => selectedUserIds.includes(u.userId));
 

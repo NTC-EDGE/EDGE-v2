@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { chatService, ChatMessage, safeAsync, realTimeService } from '@edge/api';
+import { chatService, ChatAttachment, ChatMessage, safeAsync, realTimeService } from '@edge/api';
+import type { StagedChatAttachment } from '../utils/chatAttachmentUtils';
 
 export interface ExtendedChatMessage extends ChatMessage {
   status?: 'sending' | 'sent' | 'delivered' | 'failed';
@@ -56,12 +57,20 @@ export function useChatMessages(conversationId?: string | null, currentUserName?
           }
 
           // 2. If this incoming message matches a pending optimistic message from self, replace it
-          const tempIdx = prev.findIndex(
-            (m) =>
-              m.id.startsWith('temp-') &&
-              m.content.trim() === incomingMsg.content.trim() &&
-              (m.senderId === 'self' || m.senderId === incomingMsg.senderId)
-          );
+          const incomingAttCount = Array.isArray(incomingMsg.attachments) ? incomingMsg.attachments.length : 0;
+          const incomingFirstAtt = incomingAttCount > 0 ? incomingMsg.attachments[0]?.fileName ?? '' : '';
+          const tempIdx = prev.findIndex((m) => {
+            if (!m.id.startsWith('temp-')) return false;
+            if (m.content.trim() !== incomingMsg.content.trim()) return false;
+            if (m.senderId !== 'self' && m.senderId !== incomingMsg.senderId) return false;
+            const localAttCount = Array.isArray(m.attachments) ? m.attachments.length : 0;
+            if (localAttCount !== incomingAttCount) return false;
+            if (localAttCount > 0) {
+              const localFirstAtt = m.attachments[0]?.fileName ?? '';
+              if (localFirstAtt !== incomingFirstAtt) return false;
+            }
+            return true;
+          });
           if (tempIdx !== -1) {
             const updated = [...prev];
             updated[tempIdx] = { ...incomingMsg, status: 'delivered' };
@@ -112,10 +121,57 @@ export function useChatMessages(conversationId?: string | null, currentUserName?
   }, [conversationId, currentUserName]);
 
   const sendMessage = useCallback(
-    async (content: string, replyToMessageId?: string | null) => {
-      if (conversationId === undefined || conversationId === null) return false;
+    async (
+      content: string,
+      replyToMessageId?: string | null,
+      stagedAttachments?: StagedChatAttachment[]
+    ): Promise<{ ok: boolean; error?: string }> => {
+      if (conversationId === undefined || conversationId === null) {
+        return { ok: false, error: 'No conversation selected.' };
+      }
       setIsSending(true);
 
+      const uploadedAttachments: Omit<ChatAttachment, 'id'>[] = [];
+      const optimisticAttachments: ChatAttachment[] = [];
+      const uploadedFileIds: string[] = [];
+
+      const rollbackUploadedAttachments = async () => {
+        if (uploadedFileIds.length === 0) return;
+        await Promise.allSettled(
+          uploadedFileIds.map((fileId) =>
+            safeAsync(chatService.deleteAttachment(conversationId, fileId))
+          )
+        );
+      };
+
+      if (stagedAttachments !== undefined && stagedAttachments.length > 0) {
+        for (const staged of stagedAttachments) {
+          const [uploaded, uploadErr] = await safeAsync(
+            chatService.uploadAttachment(conversationId, staged.uploadInput)
+          );
+          if (uploadErr !== null || uploaded === null) {
+            await rollbackUploadedAttachments();
+            setIsSending(false);
+            const message = uploadErr ?? `Failed to upload "${staged.fileName}".`;
+            setError(message);
+            return { ok: false, error: message };
+          }
+          if (uploaded.id && uploaded.id.trim().length > 0) {
+            uploadedFileIds.push(uploaded.id);
+          }
+          uploadedAttachments.push({
+            fileName: uploaded.fileName,
+            fileExtension: uploaded.fileExtension,
+            mimeType: uploaded.mimeType,
+            fileSizeBytes: uploaded.fileSizeBytes,
+            storagePath: uploaded.storagePath,
+          });
+          optimisticAttachments.push(uploaded);
+        }
+      }
+
+      const hasAttachments = uploadedAttachments.length > 0;
+      const messageType: ChatMessage['type'] = hasAttachments ? 'File' : 'Text';
       const tempId = generateTempMessageId();
       const optimisticMsg: ExtendedChatMessage = {
         id: tempId,
@@ -123,10 +179,10 @@ export function useChatMessages(conversationId?: string | null, currentUserName?
         senderId: 'self',
         senderName: currentUserName || 'You',
         content,
-        type: 'Text',
+        type: messageType,
         replyToMessageId: replyToMessageId ?? undefined,
         createdAt: new Date().toISOString(),
-        attachments: [],
+        attachments: optimisticAttachments,
         status: 'sending',
       };
 
@@ -136,33 +192,40 @@ export function useChatMessages(conversationId?: string | null, currentUserName?
         chatService.sendMessage({
           conversationId,
           content,
+          type: messageType,
           replyToMessageId: replyToMessageId ?? undefined,
+          attachments: hasAttachments ? uploadedAttachments : undefined,
         })
       );
+
+      if (err !== null || sentMsg === null) {
+        if (hasAttachments) {
+          // Roll back all uploaded files from R2 + DB so no orphans remain when message submit fails,
+          // and drop the optimistic bubble while MessageInputBar keeps the user's staged files & text ready to retry.
+          await rollbackUploadedAttachments();
+          setMessages((prev) => prev.filter((m) => m.id !== tempId));
+        } else {
+          setMessages((prev) =>
+            prev.map((m) => (m.id === tempId ? { ...m, status: 'failed' } : m))
+          );
+        }
+        setIsSending(false);
+        const failureMsg = err ?? 'Failed to send message.';
+        setError(failureMsg);
+        return { ok: false, error: failureMsg };
+      }
+
       setIsSending(false);
-
-      if (err !== null) {
-        setError(err);
-        setMessages((prev) =>
-          prev.map((m) => (m.id === tempId ? { ...m, status: 'failed' } : m))
-        );
-        return false;
-      }
-
-      if (sentMsg !== null) {
-        setMessages((prev) => {
-          // If SignalR already pushed this message into state, drop the temp placeholder
-          const alreadyAddedBySignalR = prev.some((m) => m.id === sentMsg.id);
-          if (alreadyAddedBySignalR) {
-            return prev.filter((m) => m.id !== tempId);
-          }
-          // Otherwise, replace the temp placeholder with the real sent message
-          return prev.map((m) => (m.id === tempId ? { ...sentMsg, status: 'sent' } : m));
-        });
-        return true;
-      }
-
-      return false;
+      setMessages((prev) => {
+        // If SignalR already pushed this message into state, drop the temp placeholder
+        const alreadyAddedBySignalR = prev.some((m) => m.id === sentMsg.id);
+        if (alreadyAddedBySignalR) {
+          return prev.filter((m) => m.id !== tempId);
+        }
+        // Otherwise, replace the temp placeholder with the real sent message
+        return prev.map((m) => (m.id === tempId ? { ...sentMsg, status: 'sent' } : m));
+      });
+      return { ok: true };
     },
     [conversationId, currentUserName]
   );
@@ -174,11 +237,24 @@ export function useChatMessages(conversationId?: string | null, currentUserName?
         prev.map((m) => (m.id === failedMsg.id ? { ...m, status: 'sending' } : m))
       );
 
+      const retryAttachments =
+        Array.isArray(failedMsg.attachments) && failedMsg.attachments.length > 0
+          ? failedMsg.attachments.map((att) => ({
+              fileName: att.fileName,
+              fileExtension: att.fileExtension,
+              mimeType: att.mimeType,
+              fileSizeBytes: att.fileSizeBytes,
+              storagePath: att.storagePath,
+            }))
+          : undefined;
+
       const [sentMsg, err] = await safeAsync(
         chatService.sendMessage({
           conversationId,
           content: failedMsg.content,
+          type: failedMsg.type,
           replyToMessageId: failedMsg.replyToMessageId ?? undefined,
+          attachments: retryAttachments,
         })
       );
 

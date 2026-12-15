@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
+using EDGE.Application.Common.Helpers;
 using EDGE.Application.Common.Interfaces;
 using EDGE.Application.Meetings.DTOs;
 using EDGE.Domain.Entities;
@@ -49,6 +50,12 @@ public class InviteMeetingParticipantsCommandHandler : IRequestHandler<InviteMee
         var currentUser = await _userRepository.ResolveCurrentUserAsync(_currentUserService, cancellationToken)
             ?? throw new UnauthorizedAccessException("User not authenticated.");
 
+        var callerMemberships = await _tenantMemberRepository.GetMembersByUserAsync(currentUser.Id, cancellationToken);
+        if (!TenantParticipantPolicyHelper.IsEligibleInternalOfficer(currentUser, callerMemberships))
+        {
+            throw new UnauthorizedAccessException(TenantParticipantPolicyHelper.OfficerAccessRequiredMessage);
+        }
+
         var hostName = $"{currentUser.FirstName} {currentUser.LastName}".Trim();
 
         var meeting = await _meetingRepository.GetByCodeAsync(request.MeetingCode, cancellationToken)
@@ -80,18 +87,21 @@ public class InviteMeetingParticipantsCommandHandler : IRequestHandler<InviteMee
         foreach (var userId in request.UserIds.Where(id => id != Guid.Empty && !activeUserIds.Contains(id)))
         {
             var pUser = await _userRepository.GetByIdAsync(userId, cancellationToken);
-            if (pUser == null)
+            if (pUser == null || pUser.IsDeleted)
             {
-                continue;
+                throw new InvalidOperationException(TenantParticipantPolicyHelper.NonMemberParticipantRejectedMessage);
             }
 
             var pMemberships = await _tenantMemberRepository.GetMembersByUserAsync(userId, cancellationToken);
-            var pTenantId = pMemberships.FirstOrDefault()?.TenantId
-                ?? pUser.TenantMemberships?.FirstOrDefault(tm => tm.TenantId != Guid.Empty)?.TenantId
-                ?? meeting.TenantId
-                ?? fallbackTenantId;
+            var eligibleMembership = TenantParticipantPolicyHelper.SelectPrimaryEligibleMembership(pMemberships, meeting.TenantId)
+                ?? TenantParticipantPolicyHelper.SelectPrimaryEligibleMembership(pUser.TenantMemberships, meeting.TenantId);
 
-            var participantTenantId = pTenantId.HasValue && pTenantId.Value != Guid.Empty ? pTenantId : fallbackTenantId;
+            if (eligibleMembership == null)
+            {
+                throw new InvalidOperationException(TenantParticipantPolicyHelper.NonMemberParticipantRejectedMessage);
+            }
+
+            var participantTenantId = eligibleMembership.TenantId;
 
             var existingParticipant = allParticipants.FirstOrDefault(p => p.UserId == userId);
             if (existingParticipant != null)

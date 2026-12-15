@@ -1,10 +1,27 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { View, Text, StyleSheet, Pressable } from 'react-native';
 import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { FormFieldInput, ModalDialog, Icon, useTheme } from '@edge/ui';
-import { useUsers, useRegions, ApiUser, resolveEffectiveTenantId } from '@edge/api';
+import {
+  useUsers,
+  useTenants,
+  useTenantMembers,
+  resolveEffectiveTenantId,
+  isClientOrExternalRole,
+} from '@edge/api';
+import { useAuthContext } from '../../auth/context/AuthContext';
+import { filterEligibleStaffUsers } from '../../chat/utils/chatAttachmentUtils';
 import { createDirectMeetingSchema, CreateDirectMeetingFormValues } from '../schemas/meetSchemas';
+
+interface DirectMeetOfficerCandidate {
+  userId: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+  tenantName: string;
+  fieldOfficeName: string;
+}
 
 interface CreateDirectMeetingModalProps {
   visible: boolean;
@@ -20,9 +37,19 @@ export const CreateDirectMeetingModal: React.FC<CreateDirectMeetingModalProps> =
   isSubmitting,
 }) => {
   const { colors, isDark } = useTheme();
-  const activeTenantId = resolveEffectiveTenantId() ?? undefined;
-  const { users } = useUsers({ tenantId: activeTenantId });
-  const { regions } = useRegions();
+  const { user: currentUser } = useAuthContext();
+  const activeTenantId = currentUser?.tenantId ?? resolveEffectiveTenantId() ?? undefined;
+  const [searchAllRegions, setSearchAllRegions] = useState(false);
+  const { members } = useTenantMembers(activeTenantId, {
+    staffOnly: true,
+    strictTenantScope: true,
+  });
+  const { users: allRegionStaff } = useUsers({
+    pageSize: 500,
+    staffOnly: true,
+    enabled: searchAllRegions,
+  });
+  const { tenants } = useTenants();
 
   const {
     control,
@@ -40,32 +67,65 @@ export const CreateDirectMeetingModal: React.FC<CreateDirectMeetingModalProps> =
 
   const colleagueQuery = useWatch({ control, name: 'colleagueEmailOrId' });
 
+  const eligibleCandidates = useMemo<DirectMeetOfficerCandidate[]>(() => {
+    const selfId = currentUser?.id?.toLowerCase() ?? '';
+    if (!searchAllRegions) {
+      return members
+        .filter(
+          (m) =>
+            !m.isDeleted &&
+            !m.isVacant &&
+            m.userId !== null &&
+            m.userId !== undefined &&
+            m.userId.trim().length > 0 &&
+            m.userId.toLowerCase() !== selfId &&
+            !isClientOrExternalRole(m.roleKey, m.roleName)
+        )
+        .map((m) => ({
+          userId: m.userId ?? '',
+          firstName: m.userFirstName || '',
+          lastName: m.userLastName || '',
+          email: m.userEmail || '',
+          tenantName: m.tenantName || 'Regional Office',
+          fieldOfficeName: m.fieldOfficeName || m.division || m.roleName || 'Main Office',
+        }));
+    }
+
+    return filterEligibleStaffUsers(allRegionStaff, currentUser?.id ? [currentUser.id] : []).map((u) => {
+      const m = u.tenantMemberships?.find(
+        (tm) => tm.tenantId && !isClientOrExternalRole(tm.role?.key, tm.role?.name)
+      );
+      const matched = tenants.find((t) => t.id === m?.tenantId);
+      return {
+        userId: u.id,
+        firstName: u.firstName || '',
+        lastName: u.lastName || '',
+        email: u.email || '',
+        tenantName: matched?.name || matched?.code || m?.tenantName || 'Regional Office',
+        fieldOfficeName: m?.fieldOffice?.name || m?.division || m?.role?.name || 'Main Office',
+      };
+    });
+  }, [searchAllRegions, members, allRegionStaff, tenants, currentUser?.id]);
+
   const matchingUsers = useMemo(() => {
     const q = (colleagueQuery || '').trim().toLowerCase();
     if (q.length === 0) return [];
-    return users
+    return eligibleCandidates
       .filter((u) => {
-        const isInternalStaff = u.tenantMemberships !== undefined && u.tenantMemberships.length > 0;
-        if (!isInternalStaff) return false;
         const full = `${u.firstName} ${u.lastName}`.toLowerCase();
         return (
           (full.includes(q) || u.email.toLowerCase().includes(q)) &&
           u.email.toLowerCase() !== q
         );
       })
-      .slice(0, 4);
-  }, [users, colleagueQuery]);
+      .slice(0, 6);
+  }, [eligibleCandidates, colleagueQuery]);
 
-  const handleSelectUser = (user: ApiUser) => {
-    setValue('colleagueEmailOrId', user.email, { shouldValidate: true });
-  };
-
-  const getTenantInfo = (user: ApiUser) => {
-    const m = user.tenantMemberships?.[0];
-    const region = regions.find((r) => r.id === m?.tenantId);
-    const tenantName = region?.name || region?.code || 'Regional Office';
-    const fieldOfficeName = m?.fieldOffice?.name || m?.division || 'Main Office';
-    return { tenantName, fieldOfficeName };
+  const handleSelectUser = (officer: DirectMeetOfficerCandidate) => {
+    setValue('colleagueEmailOrId', officer.email, { shouldValidate: true });
+    if (searchAllRegions) {
+      setValue('scope', 'InterRegional');
+    }
   };
 
   const handleFormSubmit = async (values: CreateDirectMeetingFormValues) => {
@@ -89,21 +149,58 @@ export const CreateDirectMeetingModal: React.FC<CreateDirectMeetingModalProps> =
       maxWidth={520}
     >
       <View style={styles.inputContainer}>
+        <View style={{ flexDirection: 'row', gap: 8, marginBottom: 8 }}>
+          <Pressable
+            onPress={() => setSearchAllRegions(false)}
+            style={[
+              {
+                paddingHorizontal: 10,
+                paddingVertical: 5,
+                borderRadius: 14,
+                borderWidth: 1,
+                borderColor: !searchAllRegions ? colors.brand.primary : colors.border,
+                backgroundColor: !searchAllRegions ? colors.brand.primary : 'transparent',
+              },
+            ]}
+          >
+            <Text style={{ fontSize: 11, fontWeight: '600', color: !searchAllRegions ? '#FFFFFF' : colors.text }}>
+              My Regional Office
+            </Text>
+          </Pressable>
+          <Pressable
+            onPress={() => setSearchAllRegions(true)}
+            style={[
+              {
+                paddingHorizontal: 10,
+                paddingVertical: 5,
+                borderRadius: 14,
+                borderWidth: 1,
+                borderColor: searchAllRegions ? colors.brand.primary : colors.border,
+                backgroundColor: searchAllRegions ? colors.brand.primary : 'transparent',
+              },
+            ]}
+          >
+            <Text style={{ fontSize: 11, fontWeight: '600', color: searchAllRegions ? '#FFFFFF' : colors.text }}>
+              All Regions (Officers)
+            </Text>
+          </Pressable>
+        </View>
+
         <FormFieldInput
           control={control}
           name="colleagueEmailOrId"
-          label="Colleague / User ID or Email"
-          placeholder="Type name or email (e.g. juan.delacruz@ntc.gov.ph)..."
+          label="Colleague / Officer Email"
+          placeholder="Type officer name or email..."
         />
 
         {matchingUsers.length > 0 && (
           <View style={[styles.suggestionsBox, { backgroundColor: colors.cardBg, borderColor: colors.border }]}>
             <Text style={[styles.suggestionHeader, { color: colors.textMuted }]}>Suggested Internal Officers:</Text>
             {matchingUsers.map((u) => {
-              const { tenantName, fieldOfficeName } = getTenantInfo(u);
+              const { tenantName, fieldOfficeName } = u;
               return (
                 <Pressable
-                  key={u.id}
+                  key={u.userId}
                   style={({ pressed }) => [
                     styles.suggestionItem,
                     { borderBottomColor: colors.border },

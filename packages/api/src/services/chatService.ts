@@ -1,4 +1,4 @@
-import { apiClient } from '../apiClient';
+import { apiClient, HEAVY_API_TIMEOUT_MS } from '../apiClient';
 
 export interface ChatParticipant {
   userId: string;
@@ -78,6 +78,20 @@ export interface SendMessagePayload {
   attachments?: Omit<ChatAttachment, 'id'>[];
 }
 
+export type ChatAttachmentUploadInput =
+  | {
+      kind: 'web';
+      blob: Blob;
+      fileName: string;
+      mimeType: string;
+    }
+  | {
+      kind: 'native';
+      uri: string;
+      fileName: string;
+      mimeType: string;
+    };
+
 export const chatService = {
   async getConversations(tenantId?: string, filter?: string): Promise<Conversation[]> {
     const params: Record<string, string> = {};
@@ -136,6 +150,44 @@ export const chatService = {
       payload
     );
     return response.data;
+  },
+
+  async uploadAttachment(
+    conversationId: string,
+    input: ChatAttachmentUploadInput
+  ): Promise<ChatAttachment> {
+    const formData = new FormData();
+    if (input.kind === 'web') {
+      formData.append('file', input.blob, input.fileName);
+    } else {
+      Reflect.apply(formData.append, formData, [
+        'file',
+        {
+          uri: input.uri,
+          name: input.fileName,
+          type: input.mimeType || 'application/octet-stream',
+        },
+      ]);
+    }
+
+    const response = await apiClient.post<ChatAttachment>(
+      `/api/v2/chat/conversations/${conversationId}/attachments`,
+      formData,
+      {
+        headers: {
+          'Content-Type': 'multipart/form-data',
+        },
+        timeout: HEAVY_API_TIMEOUT_MS,
+      }
+    );
+    return response.data;
+  },
+
+  async deleteAttachment(conversationId: string, fileId: string): Promise<boolean> {
+    const response = await apiClient.delete<{ success: boolean }>(
+      `/api/v2/chat/conversations/${conversationId}/attachments/${fileId}`
+    );
+    return response.data.success;
   },
 
   async markAsRead(conversationId: string): Promise<boolean> {

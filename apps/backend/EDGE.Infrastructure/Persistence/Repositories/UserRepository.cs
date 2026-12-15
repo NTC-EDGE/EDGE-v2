@@ -96,6 +96,7 @@ public class UserRepository : IUserRepository
         Guid? tenantId = null,
         Guid? regionId = null,
         bool? isActive = null,
+        bool staffOnly = false,
         CancellationToken cancellationToken = default)
     {
         var query = _context.Users
@@ -109,7 +110,41 @@ public class UserRepository : IUserRepository
                 .ThenInclude(tm => tm.FieldOffice)
             .AsQueryable();
 
-        if (tenantId.HasValue && tenantId.Value != Guid.Empty)
+        if (staffOnly)
+        {
+            var excludedTokens = new[]
+            {
+                "client",
+                "applicant",
+                "standard_user",
+                "standarduser",
+                "customer",
+                "public",
+                "guest",
+                "external"
+            };
+
+            query = query.Where(u =>
+                !u.IsDeleted &&
+                u.TenantMemberships != null &&
+                u.TenantMemberships.Any(tm =>
+                    !tm.IsDeleted &&
+                    !tm.IsVacant &&
+                    tm.TenantId != Guid.Empty &&
+                    tm.Tenant != null &&
+                    !tm.Tenant.IsDeleted &&
+                    tm.Tenant.IsActive &&
+                    tm.Role != null &&
+                    !tm.Role.IsDeleted &&
+                    (!tenantId.HasValue || tenantId.Value == Guid.Empty || tm.TenantId == tenantId.Value) &&
+                    !excludedTokens.Contains(tm.Role.Key.ToLower()) &&
+                    !excludedTokens.Contains(tm.Role.Name.ToLower()) &&
+                    !tm.Role.Key.ToLower().Contains("client") &&
+                    !tm.Role.Key.ToLower().Contains("applicant") &&
+                    !tm.Role.Name.ToLower().Contains("client") &&
+                    !tm.Role.Name.ToLower().Contains("applicant")));
+        }
+        else if (tenantId.HasValue && tenantId.Value != Guid.Empty)
         {
             query = query.Where(u => u.TenantMemberships != null && u.TenantMemberships.Any(tm => tm.TenantId == tenantId.Value));
         }

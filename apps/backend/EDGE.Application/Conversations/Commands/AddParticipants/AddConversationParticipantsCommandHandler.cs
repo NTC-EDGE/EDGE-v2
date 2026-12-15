@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
+using EDGE.Application.Common.Helpers;
 using EDGE.Application.Common.Interfaces;
 using EDGE.Application.Conversations.DTOs;
 using EDGE.Domain.Entities;
@@ -43,6 +44,12 @@ public class AddConversationParticipantsCommandHandler : IRequestHandler<AddConv
         var currentUser = await _userRepository.ResolveCurrentUserAsync(_currentUserService, cancellationToken)
             ?? throw new UnauthorizedAccessException("User not authenticated.");
 
+        var callerMemberships = await _tenantMemberRepository.GetMembersByUserAsync(currentUser.Id, cancellationToken);
+        if (!TenantParticipantPolicyHelper.IsEligibleInternalOfficer(currentUser, callerMemberships))
+        {
+            throw new UnauthorizedAccessException(TenantParticipantPolicyHelper.OfficerAccessRequiredMessage);
+        }
+
         var conversation = await _conversationRepository.GetByIdAsync(request.ConversationId, cancellationToken)
             ?? throw new KeyNotFoundException($"Conversation with ID '{request.ConversationId}' was not found.");
 
@@ -81,18 +88,21 @@ public class AddConversationParticipantsCommandHandler : IRequestHandler<AddConv
         foreach (var userId in request.UserIds.Where(id => id != Guid.Empty && !activeUserIds.Contains(id)))
         {
             var pUser = await _userRepository.GetByIdAsync(userId, cancellationToken);
-            if (pUser == null)
+            if (pUser == null || pUser.IsDeleted)
             {
-                continue;
+                throw new InvalidOperationException(TenantParticipantPolicyHelper.NonMemberParticipantRejectedMessage);
             }
 
             var pMemberships = await _tenantMemberRepository.GetMembersByUserAsync(userId, cancellationToken);
-            var pTenantId = pMemberships.FirstOrDefault()?.TenantId 
-                ?? pUser.TenantMemberships?.FirstOrDefault(tm => tm.TenantId != Guid.Empty)?.TenantId
-                ?? conversation.TenantId
-                ?? fallbackTenantId;
+            var eligibleMembership = TenantParticipantPolicyHelper.SelectPrimaryEligibleMembership(pMemberships, conversation.TenantId)
+                ?? TenantParticipantPolicyHelper.SelectPrimaryEligibleMembership(pUser.TenantMemberships, conversation.TenantId);
 
-            var participantTenantId = pTenantId.HasValue && pTenantId.Value != Guid.Empty ? pTenantId : fallbackTenantId;
+            if (eligibleMembership == null)
+            {
+                throw new InvalidOperationException(TenantParticipantPolicyHelper.NonMemberParticipantRejectedMessage);
+            }
+
+            var participantTenantId = eligibleMembership.TenantId;
 
             var existingLeft = allParticipants.FirstOrDefault(p => p.UserId == userId);
             if (existingLeft != null)

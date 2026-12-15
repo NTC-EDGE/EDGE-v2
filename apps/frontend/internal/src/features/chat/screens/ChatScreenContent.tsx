@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { View, StyleSheet, useWindowDimensions } from 'react-native';
-import { Conversation, chatService, meetService, safeAsync, useUsers } from '@edge/api';
+import { Conversation, chatService, meetService, safeAsync, useUsers, useTenantMembers, isClientOrExternalRole } from '@edge/api';
 import { AlertToast, useTheme } from '@edge/ui';
 import { useAppNavigation } from '../../../navigation/types';
 import { useAuthContext } from '../../auth/context/AuthContext';
@@ -8,6 +8,7 @@ import { useMeetingSession } from '../../meet/context/MeetingSessionContext';
 import { getMeetingJoinLink } from '../../meet/utils/webDomHelpers';
 import { useChatConversations } from '../hooks/useChatConversations';
 import { useChatMessages } from '../hooks/useChatMessages';
+import { filterEligibleStaffUsers, StagedChatAttachment } from '../utils/chatAttachmentUtils';
 import { ChatSidebar } from '../components/ChatSidebar';
 import { ChatActivePane } from '../components/ChatActivePane';
 import { CreateGroupChatModal } from '../forms/CreateGroupChatModal';
@@ -20,7 +21,11 @@ export const ChatScreenContent: React.FC = () => {
   const isLargeScreen = width >= 768;
 
   const { user } = useAuthContext();
-  const { users } = useUsers();
+  const { members: tenantMembers } = useTenantMembers(user?.tenantId, {
+    staffOnly: true,
+    strictTenantScope: true,
+  });
+  const { users: allStaffUsers } = useUsers({ pageSize: 500, staffOnly: true });
   const navigation = useAppNavigation();
   const meetingSession = useMeetingSession();
   const [selectedConversation, setSelectedConversation] = useState<Conversation | null>(null);
@@ -121,10 +126,20 @@ export const ChatScreenContent: React.FC = () => {
 
   const handleCreateDirectChat = async (values: CreateDirectChatFormValues) => {
     setIsSubmitting(true);
-    const targetUser = users.find(
-      (u) => u.id === values.recipientUserId || u.email.toLowerCase() === values.recipientUserId.trim().toLowerCase()
+    const queryLower = values.recipientUserId.trim().toLowerCase();
+    const matchedMember = tenantMembers.find(
+      (m) =>
+        !m.isDeleted &&
+        !m.isVacant &&
+        !isClientOrExternalRole(m.roleKey, m.roleName) &&
+        ((m.userId !== null && m.userId !== undefined && m.userId.toLowerCase() === queryLower) ||
+          m.userEmail.toLowerCase() === queryLower)
     );
-    const targetUserId = targetUser ? targetUser.id : values.recipientUserId;
+    const eligibleStaff = filterEligibleStaffUsers(allStaffUsers);
+    const matchedStaffUser = eligibleStaff.find(
+      (u) => u.id.toLowerCase() === queryLower || u.email.toLowerCase() === queryLower
+    );
+    const targetUserId = matchedMember?.userId ?? matchedStaffUser?.id ?? values.recipientUserId;
 
     const [newConv, err] = await safeAsync(
       chatService.createConversation({
@@ -177,12 +192,12 @@ export const ChatScreenContent: React.FC = () => {
     }
   };
 
-  const handleSendMessage = async (content: string) => {
-    const success = await sendMessage(content);
-    if (!success) {
-      showToast('Failed to send message. Please retry.', 'error');
+  const handleSendMessage = async (content: string, attachments?: StagedChatAttachment[]) => {
+    const result = await sendMessage(content, undefined, attachments);
+    if (!result.ok) {
+      showToast(result.error ?? 'Failed to send message. Please retry.', 'error');
     }
-    return success;
+    return result.ok;
   };
 
   const handleDeleteConversation = (id: string) => {

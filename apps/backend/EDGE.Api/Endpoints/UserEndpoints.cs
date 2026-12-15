@@ -442,10 +442,11 @@ public static class UserEndpoints
         [Microsoft.AspNetCore.Mvc.FromQuery] string? searchTerm = null,
         [Microsoft.AspNetCore.Mvc.FromQuery] Guid? tenantId = null,
         [Microsoft.AspNetCore.Mvc.FromQuery] Guid? regionId = null,
-        [Microsoft.AspNetCore.Mvc.FromQuery] bool? isActive = null)
+        [Microsoft.AspNetCore.Mvc.FromQuery] bool? isActive = null,
+        [Microsoft.AspNetCore.Mvc.FromQuery] bool staffOnly = false)
     {
         var term = !string.IsNullOrWhiteSpace(searchTerm) ? searchTerm : search;
-        var result = await mediator.Send(new GetUsersQuery(pageNumber, pageSize, term, tenantId, regionId, isActive));
+        var result = await mediator.Send(new GetUsersQuery(pageNumber, pageSize, term, tenantId, regionId, isActive, staffOnly));
         return Results.Ok(result);
     }
 

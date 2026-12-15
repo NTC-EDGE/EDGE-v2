@@ -110,9 +110,25 @@ public class AddConversationParticipantsCommandHandlerTests
             .Setup(r => r.GetAllAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<Tenant> { tenant });
 
+        var staffRole = new Role { Id = Guid.NewGuid(), Key = "evaluator", Name = "Evaluator" };
         _tenantMemberRepositoryMock
-            .Setup(r => r.GetMembersByUserAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new List<TenantMember>());
+            .Setup(r => r.GetMembersByUserAsync(currentUserId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<TenantMember>
+            {
+                new() { Id = Guid.NewGuid(), UserId = currentUserId, TenantId = tenantId, Tenant = tenant, Role = staffRole }
+            });
+        _tenantMemberRepositoryMock
+            .Setup(r => r.GetMembersByUserAsync(newUserId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<TenantMember>
+            {
+                new() { Id = Guid.NewGuid(), UserId = newUserId, TenantId = tenantId, Tenant = tenant, Role = staffRole }
+            });
+        _tenantMemberRepositoryMock
+            .Setup(r => r.GetMembersByUserAsync(reactivatedUserId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<TenantMember>
+            {
+                new() { Id = Guid.NewGuid(), UserId = reactivatedUserId, TenantId = tenantId, Tenant = tenant, Role = staffRole }
+            });
 
         var command = new AddConversationParticipantsCommand(convId, new List<Guid> { newUserId, reactivatedUserId });
         var result = await _handler.Handle(command, CancellationToken.None);

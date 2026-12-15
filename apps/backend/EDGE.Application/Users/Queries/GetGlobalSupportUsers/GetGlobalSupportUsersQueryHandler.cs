@@ -29,6 +29,7 @@ public class GetGlobalSupportUsersQueryHandler : IRequestHandler<GetGlobalSuppor
             parsedTenantId,
             parsedRegionId,
             null,
+            false,
             cancellationToken);
 
         return users.Select(u =>

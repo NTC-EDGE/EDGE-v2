@@ -63,9 +63,15 @@ export function useChatConversations(
       setConversations((prev) =>
         prev.map((c) => {
           if (c.id === msg.conversationId) {
+            const previewText =
+              msg.content && msg.content.trim().length > 0
+                ? msg.content
+                : Array.isArray(msg.attachments) && msg.attachments.length > 0
+                  ? '[Attachment]'
+                  : '';
             return {
               ...c,
-              lastMessagePreview: msg.content,
+              lastMessagePreview: previewText,
               lastMessageAt: msg.createdAt,
               unreadCount: isSelfMessage ? c.unreadCount : c.unreadCount + 1,
             };

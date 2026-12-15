@@ -1,4 +1,5 @@
 using MediatR;
+using EDGE.Application.Common.Helpers;
 using EDGE.Application.Common.Interfaces;
 using EDGE.Application.Conversations.DTOs;
 using EDGE.Domain.Entities;
@@ -44,10 +45,19 @@ public class CreateConversationCommandHandler : IRequestHandler<CreateConversati
             ?? allTenants.FirstOrDefault()?.Id;
 
         var userMemberships = await _tenantMemberRepository.GetMembersByUserAsync(currentUser.Id, cancellationToken);
+        if (!TenantParticipantPolicyHelper.IsEligibleInternalOfficer(currentUser, userMemberships))
+        {
+            throw new UnauthorizedAccessException(TenantParticipantPolicyHelper.OfficerAccessRequiredMessage);
+        }
+
+        var callerEligibleMembership = TenantParticipantPolicyHelper.SelectPrimaryEligibleMembership(
+            userMemberships,
+            request.TenantId)
+            ?? TenantParticipantPolicyHelper.SelectPrimaryEligibleMembership(currentUser.TenantMemberships, request.TenantId);
+
         var defaultTenantId = (request.TenantId.HasValue && request.TenantId != Guid.Empty)
             ? request.TenantId
-            : userMemberships.FirstOrDefault()?.TenantId 
-              ?? currentUser.TenantMemberships?.FirstOrDefault(tm => tm.TenantId != Guid.Empty)?.TenantId
+            : callerEligibleMembership?.TenantId
               ?? fallbackTenantId;
 
         var allUserIds = new HashSet<Guid>(request.ParticipantUserIds.Where(id => id != Guid.Empty)) { currentUser.Id };
@@ -62,25 +72,40 @@ public class CreateConversationCommandHandler : IRequestHandler<CreateConversati
 
         foreach (var userId in allUserIds)
         {
-            var pUser = await _userRepository.GetByIdAsync(userId, cancellationToken);
-            if (pUser == null && userId != currentUser.Id)
+            if (userId == currentUser.Id)
             {
+                var ownerTenantId = callerEligibleMembership?.TenantId ?? defaultTenantId ?? fallbackTenantId;
+                conversation.Participants.Add(new ConversationParticipant
+                {
+                    UserId = currentUser.Id,
+                    TenantId = ownerTenantId,
+                    Role = ParticipantRole.Owner,
+                    IsDeleted = false,
+                    IsDeletedBy = string.Empty
+                });
                 continue;
             }
 
-            var memberships = await _tenantMemberRepository.GetMembersByUserAsync(userId, cancellationToken);
-            var memberTenantId = memberships.FirstOrDefault()?.TenantId 
-                ?? pUser?.TenantMemberships?.FirstOrDefault(tm => tm.TenantId != Guid.Empty)?.TenantId
-                ?? defaultTenantId 
-                ?? fallbackTenantId;
+            var pUser = await _userRepository.GetByIdAsync(userId, cancellationToken);
+            if (pUser == null || pUser.IsDeleted)
+            {
+                throw new InvalidOperationException(TenantParticipantPolicyHelper.NonMemberParticipantRejectedMessage);
+            }
 
-            var participantTenantId = memberTenantId.HasValue && memberTenantId.Value != Guid.Empty ? memberTenantId : fallbackTenantId;
+            var memberships = await _tenantMemberRepository.GetMembersByUserAsync(userId, cancellationToken);
+            var eligibleMembership = TenantParticipantPolicyHelper.SelectPrimaryEligibleMembership(memberships, defaultTenantId)
+                ?? TenantParticipantPolicyHelper.SelectPrimaryEligibleMembership(pUser.TenantMemberships, defaultTenantId);
+
+            if (eligibleMembership == null)
+            {
+                throw new InvalidOperationException(TenantParticipantPolicyHelper.NonMemberParticipantRejectedMessage);
+            }
 
             conversation.Participants.Add(new ConversationParticipant
             {
                 UserId = userId,
-                TenantId = participantTenantId,
-                Role = userId == currentUser.Id ? ParticipantRole.Owner : ParticipantRole.Member,
+                TenantId = eligibleMembership.TenantId,
+                Role = ParticipantRole.Member,
                 IsDeleted = false,
                 IsDeletedBy = string.Empty
             });

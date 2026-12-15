@@ -11,5 +11,6 @@ public record GetUsersQuery(
     string? SearchTerm = null,
     Guid? TenantId = null,
     Guid? RegionId = null,
-    bool? IsActive = null
+    bool? IsActive = null,
+    bool StaffOnly = false
 ) : IRequest<PaginatedApiResponse<UserDto>>;

@@ -31,6 +31,7 @@ public class GetUsersQueryHandler : IRequestHandler<GetUsersQuery, PaginatedApiR
             request.TenantId,
             request.RegionId,
             request.IsActive,
+            request.StaffOnly,
             cancellationToken);
 
         var paginatedUsers = items
