@@ -12,6 +12,9 @@ export interface ApiActivitySnapshot {
 
 type TrackedKind = 'mutation' | 'foreground_get' | 'silent';
 
+const BLOCKING_HEADER_NAME = 'X-EDGE-Blocking';
+const SILENT_HEADER_NAME = 'X-EDGE-Silent';
+
 const trackedConfigs = new WeakMap<object, TrackedKind>();
 const activeConfigSet = new WeakSet<object>();
 
@@ -46,56 +49,97 @@ function recomputeAndNotify(): void {
   });
 }
 
-const SILENT_GET_URL_FRAGMENTS: readonly string[] = [
-  '/health',
-  '/api/v2/system-config/public',
-  '/api/v2/notifications/unread-count',
-  '/api/v2/notifications?',
-  '/api/v2/announcements/feed',
-  '/api/v2/chat/conversations',
+/**
+ * Passive background mutations that should never pop up a full-screen blocking modal
+ * (e.g. marking notifications/chats read, message reactions, background session checks).
+ */
+const SILENT_MUTATION_PATTERNS: readonly RegExp[] = [
+  /\/api\/v2\/notifications\/[^/]+\/read(\?|$)/i,
+  /\/api\/v2\/notifications\/read-all(\?|$)/i,
+  /\/api\/v2\/chat\/conversations\/[^/]+\/(read|unread)(\?|$)/i,
+  /\/api\/v2\/chat\/conversations\/[^/]+\/messages\/[^/]+\/reactions(\?|$)/i,
+  /\/api\/v2\/auth\/verify-staff-session(\?|$)/i,
 ];
 
-function isSearchTypingGet(url: string, params: unknown): boolean {
-  const lowerUrl = url.toLowerCase();
-  if (
-    lowerUrl.includes('search=') ||
-    lowerUrl.includes('searchterm=') ||
-    lowerUrl.includes('query=')
-  ) {
-    return true;
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function isTruthyHeaderFlag(raw: unknown): boolean {
+  if (raw === true || raw === 1) return true;
+  if (typeof raw === 'string') {
+    const normalized = raw.trim().toLowerCase();
+    return normalized === 'true' || normalized === '1' || normalized === 'yes';
   }
-  if (typeof params === 'object' && params !== null) {
-    const entries = Object.entries(params);
-    for (const [key, val] of entries) {
-      const lowerKey = key.toLowerCase();
-      if (
-        (lowerKey === 'search' || lowerKey === 'searchterm' || lowerKey === 'q') &&
-        typeof val === 'string' &&
-        val.trim().length > 0
-      ) {
-        return true;
-      }
+  return false;
+}
+
+/**
+ * Reads an internal control header from Axios config headers (supporting both AxiosHeaders
+ * and plain record objects) and deletes it immediately so it is never sent over the wire.
+ */
+function consumeBooleanHeader(headers: unknown, headerName: string): boolean {
+  if (!isRecord(headers)) {
+    return false;
+  }
+
+  const getFn = Reflect.get(headers, 'get');
+  const deleteFn = Reflect.get(headers, 'delete');
+  if (typeof getFn === 'function' && typeof deleteFn === 'function') {
+    const val: unknown = Reflect.apply(getFn, headers, [headerName]);
+    if (val !== undefined && val !== null) {
+      Reflect.apply(deleteFn, headers, [headerName]);
+      return isTruthyHeaderFlag(val);
+    }
+    return false;
+  }
+
+  const targetLower = headerName.toLowerCase();
+  for (const key of Object.keys(headers)) {
+    if (key.toLowerCase() === targetLower) {
+      const val = headers[key];
+      delete headers[key];
+      return isTruthyHeaderFlag(val);
+    }
+  }
+
+  return false;
+}
+
+function isSilentBackgroundMutation(url: string): boolean {
+  for (const pattern of SILENT_MUTATION_PATTERNS) {
+    if (pattern.test(url)) {
+      return true;
     }
   }
   return false;
 }
 
 function classifyRequest(config: InternalAxiosRequestConfig): TrackedKind {
-  const method = (config.method ?? 'get').toLowerCase();
-  if (method === 'post' || method === 'put' || method === 'patch' || method === 'delete') {
-    return 'mutation';
-  }
-  const url = typeof config.url === 'string' ? config.url : '';
-  const lowerUrl = url.toLowerCase();
-  for (const fragment of SILENT_GET_URL_FRAGMENTS) {
-    if (lowerUrl.includes(fragment)) {
-      return 'silent';
-    }
-  }
-  if (isSearchTypingGet(url, config.params)) {
+  const isExplicitSilent = consumeBooleanHeader(config.headers, SILENT_HEADER_NAME);
+  const isExplicitBlocking = consumeBooleanHeader(config.headers, BLOCKING_HEADER_NAME);
+
+  if (isExplicitSilent) {
     return 'silent';
   }
-  return 'foreground_get';
+
+  const method = (config.method ?? 'get').toLowerCase();
+  const url = typeof config.url === 'string' ? config.url : '';
+
+  if (method === 'post' || method === 'put' || method === 'patch' || method === 'delete') {
+    if (!isExplicitBlocking && isSilentBackgroundMutation(url)) {
+      return 'silent';
+    }
+    return 'mutation';
+  }
+
+  // Read-only GET requests are non-blocking by default so background SWR refreshes,
+  // SignalR updates, and secondary panels never lock the user out of already-rendered UI.
+  if (isExplicitBlocking) {
+    return 'foreground_get';
+  }
+
+  return 'silent';
 }
 
 function markRequestStarted(config: InternalAxiosRequestConfig): void {

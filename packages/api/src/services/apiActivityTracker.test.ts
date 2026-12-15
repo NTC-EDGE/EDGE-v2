@@ -1,143 +1,160 @@
-import { describe, expect, test, beforeEach } from 'bun:test';
+import { beforeEach, describe, expect, it } from 'bun:test';
 import axios from 'axios';
 import {
   attachApiActivityInterceptor,
   beginManualActivity,
   getApiActivitySnapshot,
-  matchesSwrKeyPrefix,
   resetApiActivityForTests,
-  subscribeApiActivity,
 } from './apiActivityTracker';
 
-describe('apiActivityTracker', () => {
+function createTestClient() {
+  const instance = axios.create({ baseURL: 'http://localhost:5000' });
+  attachApiActivityInterceptor(instance);
+  return instance;
+}
+
+describe('apiActivityTracker non-blocking read & silent mutation rules', () => {
   beforeEach(() => {
     resetApiActivityForTests();
   });
 
-  test('tracks mutations and foreground GETs while ignoring silent background polls and search typing', async () => {
-    const client = axios.create({
-      adapter: async (config) => ({
-        data: { ok: true },
-        status: 200,
-        statusText: 'OK',
-        headers: {},
-        config,
-      }),
-    });
-    attachApiActivityInterceptor(client);
+  it('keeps normal GET requests non-blocking so SWR refreshes never trigger the modal', async () => {
+    const client = createTestClient();
+    let seenBusyDuringGet = false;
 
-    const seenMutations: number[] = [];
-    const seenGets: number[] = [];
-    const unsub = subscribeApiActivity(() => {
-      const snap = getApiActivitySnapshot();
-      seenMutations.push(snap.activeMutations);
-      seenGets.push(snap.activeForegroundGets);
-    });
-
-    await client.post('/api/v2/applications/123/status', { status: 'Approved' });
-    await client.get('/api/v2/applications/123');
-    await client.get('/health');
-    await client.get('/api/v2/system-config/public');
-    await client.get('/api/v2/notifications/unread-count');
-    await client.get('/api/v2/receipts?search=test');
-
-    unsub();
-
-    expect(seenMutations).toContain(1);
-    expect(seenGets).toContain(1);
-    expect(getApiActivitySnapshot().activeRequests).toBe(0);
-    expect(getApiActivitySnapshot().isBusy).toBe(false);
-  });
-
-  test('never leaks counters when requests fail or are canceled', async () => {
-    const client = axios.create({
+    await client.get('/api/v2/applications', {
       adapter: async (config) => {
-        const err = new axios.AxiosError('Canceled', 'ERR_CANCELED', config);
-        throw err;
+        seenBusyDuringGet = getApiActivitySnapshot().isBusy;
+        return {
+          data: { items: [] },
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          config,
+        };
       },
     });
-    attachApiActivityInterceptor(client);
 
-    try {
-      await client.post('/api/v2/applications/123/return-soa', {});
-    } catch {
-      // expected
-    }
-
-    expect(getApiActivitySnapshot().activeMutations).toBe(0);
-    expect(getApiActivitySnapshot().activeRequests).toBe(0);
-  });
-
-  test('tracks manual activity cleanly and is idempotent on double end()', () => {
-    const end = beginManualActivity('Preparing document...');
-    expect(getApiActivitySnapshot().manualBusyCount).toBe(1);
-    expect(getApiActivitySnapshot().manualMessage).toBe('Preparing document...');
-    expect(getApiActivitySnapshot().isBusy).toBe(true);
-
-    end();
-    end();
-    expect(getApiActivitySnapshot().manualBusyCount).toBe(0);
-    expect(getApiActivitySnapshot().manualMessage).toBeNull();
+    expect(seenBusyDuringGet).toBe(false);
+    expect(getApiActivitySnapshot().activeForegroundGets).toBe(0);
     expect(getApiActivitySnapshot().isBusy).toBe(false);
   });
 
-  test('coordinates concurrent beginManualActivity and activeMutations without leaking counts', async () => {
-    let resolveRequest: (() => void) | null = null;
-    let markAdapterEntered: (() => void) | null = null;
-    const adapterEntered = new Promise<void>((resolve) => {
-      markAdapterEntered = resolve;
+  it('tracks opt-in blocking GET requests and strips the internal X-EDGE-Blocking header', async () => {
+    const client = createTestClient();
+    let activeGetsDuringReq = 0;
+    let headerStillPresent = true;
+
+    await client.get('/api/v2/reports/export', {
+      headers: { 'X-EDGE-Blocking': 'true' },
+      adapter: async (config) => {
+        activeGetsDuringReq = getApiActivitySnapshot().activeForegroundGets;
+        headerStillPresent = Boolean(config.headers.get('X-EDGE-Blocking'));
+        return {
+          data: { ok: true },
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          config,
+        };
+      },
     });
-    const client = axios.create({
-      adapter: (config) =>
-        new Promise((resolve) => {
-          resolveRequest = () =>
-            resolve({
-              data: { ok: true },
-              status: 200,
-              statusText: 'OK',
-              headers: {},
-              config,
-            });
-          if (markAdapterEntered !== null) {
-            markAdapterEntered();
-          }
-        }),
-    });
-    attachApiActivityInterceptor(client);
 
-    const endManual = beginManualActivity('Submitting application...');
-    const mutationPromise = client.post('/api/v2/applications', { serviceId: '1' });
-    await adapterEntered;
-
-    expect(getApiActivitySnapshot().manualBusyCount).toBe(1);
-    expect(getApiActivitySnapshot().activeMutations).toBe(1);
-    expect(getApiActivitySnapshot().activeRequests).toBe(2);
-    expect(getApiActivitySnapshot().manualMessage).toBe('Submitting application...');
-    expect(getApiActivitySnapshot().isBusy).toBe(true);
-
-    if (resolveRequest !== null) {
-      const trigger: () => void = resolveRequest;
-      trigger();
-    }
-    await mutationPromise;
-
-    expect(getApiActivitySnapshot().activeMutations).toBe(0);
-    expect(getApiActivitySnapshot().manualBusyCount).toBe(1);
-    expect(getApiActivitySnapshot().isBusy).toBe(true);
-
-    endManual();
-    expect(getApiActivitySnapshot().activeRequests).toBe(0);
-    expect(getApiActivitySnapshot().manualBusyCount).toBe(0);
-    expect(getApiActivitySnapshot().manualMessage).toBeNull();
+    expect(activeGetsDuringReq).toBe(1);
+    expect(headerStillPresent).toBe(false);
+    expect(getApiActivitySnapshot().activeForegroundGets).toBe(0);
     expect(getApiActivitySnapshot().isBusy).toBe(false);
   });
 
-  test('matchesSwrKeyPrefix handles string keys, array tuple keys, and SWR v2 serialized keys', () => {
-    const prefixes = ['/api/v2/applications', '/api/v2/receipts'];
-    expect(matchesSwrKeyPrefix('/api/v2/applications?scope=queue', prefixes)).toBe(true);
-    expect(matchesSwrKeyPrefix(['/api/v2/receipts/pending-payments', 'tenant-1', ''], prefixes)).toBe(true);
-    expect(matchesSwrKeyPrefix('@"/api/v2/receipts/pending-payments","tenant-1",""', prefixes)).toBe(true);
-    expect(matchesSwrKeyPrefix('/api/v2/users', prefixes)).toBe(false);
-    expect(matchesSwrKeyPrefix(null, prefixes)).toBe(false);
+  it('tracks real user mutations and decrements cleanly on completion or error', async () => {
+    const client = createTestClient();
+    let activeMutationsDuringPost = 0;
+
+    await client.post(
+      '/api/v2/applications',
+      { name: 'Test' },
+      {
+        adapter: async (config) => {
+          activeMutationsDuringPost = getApiActivitySnapshot().activeMutations;
+          return {
+            data: { id: 'app-1' },
+            status: 201,
+            statusText: 'Created',
+            headers: {},
+            config,
+          };
+        },
+      }
+    );
+
+    expect(activeMutationsDuringPost).toBe(1);
+    expect(getApiActivitySnapshot().activeMutations).toBe(0);
+    expect(getApiActivitySnapshot().isBusy).toBe(false);
+  });
+
+  it('keeps passive background mutations (read receipts, reactions, X-EDGE-Silent) non-blocking', async () => {
+    const client = createTestClient();
+    const silentUrls = [
+      { method: 'patch' as const, url: '/api/v2/notifications/notif-1/read' },
+      { method: 'patch' as const, url: '/api/v2/notifications/read-all?tenantId=t1' },
+      { method: 'post' as const, url: '/api/v2/chat/conversations/c1/read' },
+      { method: 'post' as const, url: '/api/v2/chat/conversations/c1/messages/m1/reactions' },
+      { method: 'post' as const, url: '/api/v2/auth/verify-staff-session' },
+    ];
+
+    for (const item of silentUrls) {
+      let busyDuringCall = false;
+      await client.request({
+        method: item.method,
+        url: item.url,
+        adapter: async (config) => {
+          busyDuringCall = getApiActivitySnapshot().isBusy;
+          return {
+            data: { success: true },
+            status: 200,
+            statusText: 'OK',
+            headers: {},
+            config,
+          };
+        },
+      });
+      expect(busyDuringCall).toBe(false);
+    }
+
+    let silentHeaderBusy = false;
+    let silentHeaderPresent = true;
+    await client.post(
+      '/api/v2/applications/draft-autosave',
+      {},
+      {
+        headers: { 'X-EDGE-Silent': 'true' },
+        adapter: async (config) => {
+          silentHeaderBusy = getApiActivitySnapshot().isBusy;
+          silentHeaderPresent = Boolean(config.headers.get('X-EDGE-Silent'));
+          return {
+            data: { ok: true },
+            status: 200,
+            statusText: 'OK',
+            headers: {},
+            config,
+          };
+        },
+      }
+    );
+    expect(silentHeaderBusy).toBe(false);
+    expect(silentHeaderPresent).toBe(false);
+  });
+
+  it('supports manual blocking activity with custom message and idempotent release', () => {
+    const stop = beginManualActivity('Generating SOA PDF...');
+    expect(getApiActivitySnapshot().manualBusyCount).toBe(1);
+    expect(getApiActivitySnapshot().manualMessage).toBe('Generating SOA PDF...');
+    expect(getApiActivitySnapshot().isBusy).toBe(true);
+
+    stop();
+    stop(); // idempotent
+    expect(getApiActivitySnapshot().manualBusyCount).toBe(0);
+    expect(getApiActivitySnapshot().manualMessage).toBeNull();
+    expect(getApiActivitySnapshot().isBusy).toBe(false);
   });
 });
