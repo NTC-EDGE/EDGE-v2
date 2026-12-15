@@ -652,6 +652,8 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 13,
     padding: 0,
+    backgroundColor: 'transparent',
+    borderWidth: 0,
   },
   filters: {
     flexDirection: 'row',

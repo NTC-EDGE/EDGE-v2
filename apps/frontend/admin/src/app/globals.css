@@ -104,6 +104,16 @@ textarea::placeholder {
   font-weight: 400;
 }
 
+/* Prevent native browser focus outlines from creating inner borders inside styled inputs */
+input:focus,
+input:focus-visible,
+textarea:focus,
+textarea:focus-visible,
+select:focus,
+select:focus-visible {
+  outline: none !important;
+}
+
 /* Customized scrollbar for dashboard */
 ::-webkit-scrollbar {
   width: 6px;

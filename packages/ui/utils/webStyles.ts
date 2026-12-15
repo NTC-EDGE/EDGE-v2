@@ -18,6 +18,34 @@ const PASSWORD_REVEAL_CSS = `
     width: 0 !important;
     margin: 0 !important;
   }
+  /* Suppress native browser focus outlines so inner boxes never appear inside styled input containers */
+  input,
+  textarea,
+  select,
+  input:focus,
+  input:focus-visible,
+  textarea:focus,
+  textarea:focus-visible,
+  select:focus,
+  select:focus-visible {
+    outline: none !important;
+    outline-width: 0 !important;
+    outline-style: none !important;
+    outline-color: transparent !important;
+  }
+  input[type="search"]::-webkit-search-decoration,
+  input[type="search"]::-webkit-search-cancel-button,
+  input[type="search"]::-webkit-search-results-button,
+  input[type="search"]::-webkit-search-results-decoration {
+    -webkit-appearance: none;
+    appearance: none;
+  }
+  /* Prevent focusable Pressable wrappers inside the universal search bar from showing browser focus borders */
+  #edge-global-search-root *:focus,
+  #edge-global-search-root *:focus-visible {
+    outline: none !important;
+    outline-style: none !important;
+  }
   /* Soften all input placeholders so hints are never mistaken for actual entered values */
   input::placeholder,
   textarea::placeholder {
@@ -31,16 +59,21 @@ const PASSWORD_REVEAL_CSS = `
 `;
 
 /**
- * Injects CSS to suppress browser-native password reveal icons (e.g. Edge ::-ms-reveal)
- * on Web to prevent duplicate eye icons from appearing alongside custom application toggles.
+ * Injects Web CSS to suppress browser-native password reveal icons, inner focus outlines,
+ * and overly bold placeholders across all form and search inputs.
  */
 export function injectPasswordRevealStyles(): void {
   if (Platform.OS === 'web' && typeof document !== 'undefined') {
-    if (!document.getElementById(PASSWORD_REVEAL_STYLE_ID)) {
-      const styleEl = document.createElement('style');
-      styleEl.id = PASSWORD_REVEAL_STYLE_ID;
-      styleEl.innerHTML = PASSWORD_REVEAL_CSS;
-      document.head.appendChild(styleEl);
+    const existing = document.getElementById(PASSWORD_REVEAL_STYLE_ID);
+    if (existing !== null) {
+      if (existing.innerHTML !== PASSWORD_REVEAL_CSS) {
+        existing.innerHTML = PASSWORD_REVEAL_CSS;
+      }
+      return;
     }
+    const styleEl = document.createElement('style');
+    styleEl.id = PASSWORD_REVEAL_STYLE_ID;
+    styleEl.innerHTML = PASSWORD_REVEAL_CSS;
+    document.head.appendChild(styleEl);
   }
 }

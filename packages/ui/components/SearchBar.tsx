@@ -131,8 +131,10 @@ const styles = StyleSheet.create({
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontSize: 13,
     height: '100%',
+    backgroundColor: 'transparent',
+    borderWidth: 0,
     padding: 0,
-    ...Platform.select({ web: { outlineWidth: 0 } }),
+    ...Platform.select({ web: { outlineWidth: 0, outlineColor: 'transparent' } }),
   },
   clearBtn: {
     padding: 4,

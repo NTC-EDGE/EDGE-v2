@@ -648,6 +648,7 @@ export function GlobalSearchBar({
   return (
     <View nativeID="edge-global-search-root" style={styles.anchorContainer}>
       <Pressable
+        focusable={false}
         onPress={() => {
           setIsOpen(true);
           inputRef.current?.focus();
@@ -748,6 +749,8 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     fontWeight: TYPOGRAPHY.weights.medium,
     color: '#FFFFFF',
+    backgroundColor: 'transparent',
+    borderWidth: 0,
     paddingVertical: 0,
     ...Platform.select({
       web: {

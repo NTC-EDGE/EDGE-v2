@@ -1030,6 +1030,8 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 12,
     color: "#0F172A",
+    backgroundColor: "transparent",
+    borderWidth: 0,
     padding: 0,
   },
   paginationControls: {

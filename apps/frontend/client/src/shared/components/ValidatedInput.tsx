@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import { View, Text, TextInput, TextInputProps, StyleSheet } from "react-native";
 import { COLORS, TYPOGRAPHY } from "@edge/ui";
 
@@ -24,8 +24,11 @@ export function ValidatedInput({
   phoneOnly,
   style,
   onChangeText,
+  onFocus,
+  onBlur,
   ...props
 }: ValidatedInputProps) {
+  const [isFocused, setIsFocused] = useState(false);
   const hasError = (touched !== false) && error !== undefined && error !== "";
 
   const handleChangeText = (text: string) => {
@@ -72,11 +75,20 @@ export function ValidatedInput({
       <TextInput
         style={[
           styles.input,
+          isFocused && !hasError ? styles.inputFocused : null,
           hasError ? styles.inputError : null,
           style,
         ]}
         placeholderTextColor={COLORS.neutral[400]}
         onChangeText={handleChangeText}
+        onFocus={(e) => {
+          setIsFocused(true);
+          onFocus?.(e);
+        }}
+        onBlur={(e) => {
+          setIsFocused(false);
+          onBlur?.(e);
+        }}
         {...props}
       />
       {hasError ? <Text style={styles.errorText}>{error}</Text> : null}
@@ -109,6 +121,9 @@ const styles = StyleSheet.create({
     fontFamily: TYPOGRAPHY.fonts.primary,
     color: COLORS.neutral[800],
     backgroundColor: COLORS.neutral.white,
+  },
+  inputFocused: {
+    borderColor: COLORS.brand[700],
   },
   inputError: {
     borderColor: COLORS.semantic.error,

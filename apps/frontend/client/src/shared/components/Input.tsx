@@ -183,17 +183,17 @@ const styles = StyleSheet.create({
     flex: 1,
     height: '100%',
     backgroundColor: 'transparent',
+    borderWidth: 0,
     fontSize: TYPOGRAPHY.sizes.body,
     fontFamily: TYPOGRAPHY.fonts.primary,
     color: COLORS.neutral[900],
     padding: 0,
-    ...(Platform.OS === 'web'
-      ? ({
-          outlineWidth: 0,
-          outlineColor: 'transparent',
-          outlineStyle: 'none',
-        } as unknown as TextStyle)
-      : {}),
+    ...Platform.select({
+      web: {
+        outlineWidth: 0,
+        outlineColor: 'transparent',
+      },
+    }),
   },
   errorText: {
     fontFamily: TYPOGRAPHY.fonts.primary,
