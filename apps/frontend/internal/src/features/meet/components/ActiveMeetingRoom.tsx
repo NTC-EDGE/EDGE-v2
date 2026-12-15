@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   View,
   Text,
@@ -11,8 +11,9 @@ import {
 import { Meeting, meetService, safeAsync, realTimeService } from '@edge/api';
 import { AlertToast, Button, Icon, useTheme } from '@edge/ui';
 import { useMeetingRoom } from '../hooks/useMeetingRoom';
-import { MeetingRoomController } from '../context/MeetingSessionContext';
+import { MeetingRoomController, useMeetingSession } from '../context/MeetingSessionContext';
 import { VideoTile } from './VideoTile';
+import { RemoteAudioPool } from './RemoteAudioPool';
 import { ScreenShareStage } from './ScreenShareStage';
 import { MeetingControlsBar } from './MeetingControlsBar';
 import { FloatingReactionsOverlay } from './FloatingReactionsOverlay';
@@ -34,28 +35,86 @@ interface ActiveMeetingRoomProps {
   onEndForEveryone?: () => void;
 }
 
-export const ActiveMeetingRoom: React.FC<ActiveMeetingRoomProps> = ({
+interface ActiveMeetingRoomContentProps extends ActiveMeetingRoomProps {
+  room: MeetingRoomController;
+  hasSharedSession: boolean;
+}
+
+export const ActiveMeetingRoom: React.FC<ActiveMeetingRoomProps> = (props) => {
+  if (props.roomController !== undefined) {
+    return (
+      <ActiveMeetingRoomContent
+        {...props}
+        room={props.roomController}
+        hasSharedSession
+      />
+    );
+  }
+  return <StandaloneActiveMeetingRoom {...props} />;
+};
+
+const StandaloneActiveMeetingRoom: React.FC<ActiveMeetingRoomProps> = (props) => {
+  const standaloneRoom = useMeetingRoom(
+    props.meeting,
+    props.currentUserId,
+    props.currentUserName,
+    undefined,
+    () => props.onLeave()
+  );
+
+  return (
+    <ActiveMeetingRoomContent
+      {...props}
+      room={standaloneRoom}
+      hasSharedSession={false}
+    />
+  );
+};
+
+const ActiveMeetingRoomContent: React.FC<ActiveMeetingRoomContentProps> = ({
   meeting: initialMeeting,
   currentUserId,
   currentUserName,
-  roomController,
+  room,
+  hasSharedSession,
   onLeave,
   onEndForEveryone,
 }) => {
   const { colors, isDark } = useTheme();
   const { width } = useWindowDimensions();
   const isLargeScreen = width >= 1024;
-
-  // Use shared MeetingSessionContext controller when provided, or fallback for standalone usage
-  const standaloneRoom = useMeetingRoom(
-    roomController ? null : initialMeeting,
-    currentUserId,
-    currentUserName,
-    undefined,
-    () => onLeave()
-  );
-  const room = roomController ?? standaloneRoom;
+  const session = useMeetingSession();
   const activeMeeting = room.meeting ?? initialMeeting;
+
+  const [standaloneAudioBlocked, setStandaloneAudioBlocked] = useState<boolean>(false);
+  const standaloneAudioElementsRef = useRef<Set<HTMLAudioElement>>(new Set());
+
+  const unlockStandaloneAudio = useCallback(() => {
+    let anyStillBlocked = false;
+    const playPromises: Promise<void>[] = [];
+    standaloneAudioElementsRef.current.forEach((el) => {
+      const p = el.play().catch((err: unknown) => {
+        if (err instanceof DOMException && err.name === 'NotAllowedError') {
+          anyStillBlocked = true;
+        }
+      });
+      playPromises.push(p);
+    });
+    void Promise.all(playPromises).then(() => {
+      if (!anyStillBlocked) {
+        setStandaloneAudioBlocked(false);
+      }
+    });
+  }, []);
+
+  const isRemoteAudioBlocked =
+    hasSharedSession && session !== null
+      ? session.isRemoteAudioBlocked
+      : standaloneAudioBlocked;
+  const handleUnlockAudio =
+    hasSharedSession && session !== null
+      ? session.unlockRemoteAudio
+      : unlockStandaloneAudio;
 
   const [isCreatePollOpen, setIsCreatePollOpen] = useState<boolean>(false);
   const [isInviteOpen, setIsInviteOpen] = useState<boolean>(false);
@@ -162,7 +221,7 @@ export const ActiveMeetingRoom: React.FC<ActiveMeetingRoomProps> = ({
   };
 
   const handleLeaveCall = async () => {
-    if (!roomController) {
+    if (!hasSharedSession) {
       await room.leaveAndResetRoom();
     }
     onLeave();
@@ -224,7 +283,7 @@ export const ActiveMeetingRoom: React.FC<ActiveMeetingRoomProps> = ({
 
     return (
       <VideoTile
-        key={`${mode}_${p.userId}`}
+        key={media?.connectionId || p.userId}
         participant={p}
         isSelf={isSelf}
         stream={isSelf ? room.localStream : remoteStream}
@@ -325,6 +384,32 @@ export const ActiveMeetingRoom: React.FC<ActiveMeetingRoomProps> = ({
           )}
         </View>
       </View>
+
+      {/* Browser Autoplay Unlock Banner */}
+      {isRemoteAudioBlocked && (
+        <View style={styles.audioUnlockBanner}>
+          <View style={styles.audioUnlockLeft}>
+            <Icon name="volume-x" size={15} color="#FDE68A" />
+            <Text style={styles.audioUnlockText}>
+              Browser paused remote audio — click to hear participants.
+            </Text>
+          </View>
+          <Pressable style={styles.audioUnlockBtn} onPress={handleUnlockAudio}>
+            <Icon name="volume-2" size={13} color="#FFFFFF" />
+            <Text style={styles.audioUnlockBtnText}>Enable Meeting Audio</Text>
+          </Pressable>
+        </View>
+      )}
+
+      {/* Fallback Remote Audio Pool when ActiveMeetingRoom is rendered standalone without MeetingSessionProvider */}
+      {!hasSharedSession && (
+        <RemoteAudioPool
+          remoteStreams={room.remoteStreams}
+          speakerDeviceId={room.selectedSpeakerId}
+          audioElementsRef={standaloneAudioElementsRef}
+          onAudioBlockedChange={setStandaloneAudioBlocked}
+        />
+      )}
 
       {/* Native Mobile Notice */}
       {!isWebMediaSupported() && (
@@ -795,6 +880,45 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderBottomWidth: 1,
     borderBottomColor: 'rgba(59,130,246,0.3)',
+  },
+  audioUnlockBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 10,
+    backgroundColor: '#78350F',
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(251, 191, 36, 0.45)',
+    zIndex: 48,
+  },
+  audioUnlockLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flex: 1,
+    minWidth: 200,
+  },
+  audioUnlockText: {
+    color: '#FEF3C7',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  audioUnlockBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#2563EB',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  audioUnlockBtnText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
   },
   nativeInfoText: {
     flex: 1,

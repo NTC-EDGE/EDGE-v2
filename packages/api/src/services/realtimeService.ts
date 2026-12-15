@@ -81,6 +81,8 @@ class RealTimeManager {
   private meetHub: HubConnection | null = null;
   private meetConnectPromise: Promise<HubConnection> | null = null;
   private activeMeetingCodes = new Set<string>();
+  private meetEventListeners = new Map<string, Set<(...args: unknown[]) => void>>();
+  private meetBoundMethods = new WeakMap<HubConnection, Set<string>>();
   private notificationHub: HubConnection | null = null;
   private notificationConnectPromise: Promise<HubConnection> | null = null;
   private notificationStatus: RealTimeConnectionStatus = 'Disconnected';
@@ -268,6 +270,62 @@ class RealTimeManager {
 
   // ─── MEET HUB ─────────────────────────────────────────────────────────────
 
+  private bindMeetMethodOnConnection(connection: HubConnection, methodName: string): void {
+    let boundSet = this.meetBoundMethods.get(connection);
+    if (boundSet === undefined) {
+      boundSet = new Set<string>();
+      this.meetBoundMethods.set(connection, boundSet);
+    }
+    if (boundSet.has(methodName)) return;
+    boundSet.add(methodName);
+
+    connection.on(methodName, (...args: unknown[]) => {
+      const listeners = this.meetEventListeners.get(methodName);
+      if (listeners === undefined || listeners.size === 0) return;
+      for (const listener of Array.from(listeners)) {
+        try {
+          listener(...args);
+        } catch (err) {
+          console.warn(`[RealTimeManager] Error in Meet listener "${methodName}":`, err);
+        }
+      }
+    });
+  }
+
+  private rebindAllMeetListeners(connection: HubConnection): void {
+    for (const methodName of this.meetEventListeners.keys()) {
+      this.bindMeetMethodOnConnection(connection, methodName);
+    }
+  }
+
+  private createMeetListener<TArgs extends unknown[]>(
+    methodName: string,
+    handler: (...args: TArgs) => void
+  ): () => void {
+    let listeners = this.meetEventListeners.get(methodName);
+    if (listeners === undefined) {
+      listeners = new Set();
+      this.meetEventListeners.set(methodName, listeners);
+    }
+
+    const wrapped = (...args: unknown[]) => {
+      Reflect.apply(handler, undefined, args);
+    };
+    listeners.add(wrapped);
+
+    if (this.meetHub !== null) {
+      this.bindMeetMethodOnConnection(this.meetHub, methodName);
+    }
+    void this.getMeetConnection();
+
+    return () => {
+      const current = this.meetEventListeners.get(methodName);
+      if (current !== undefined) {
+        current.delete(wrapped);
+      }
+    };
+  }
+
   public async getMeetConnection(): Promise<HubConnection> {
     if (this.meetHub && this.meetHub.state === HubConnectionState.Connected) {
       return this.meetHub;
@@ -320,6 +378,7 @@ class RealTimeManager {
       });
 
       this.meetHub = connection;
+      this.rebindAllMeetListeners(connection);
       this.notifyMeetStatus('Connecting');
 
       try {
@@ -340,10 +399,11 @@ class RealTimeManager {
 
   public async joinMeeting(meetingCode: string): Promise<void> {
     const conn = await this.getMeetConnection();
-    if (conn.state === HubConnectionState.Connected) {
-      this.activeMeetingCodes.add(meetingCode);
-      await conn.invoke('JoinMeeting', meetingCode);
+    if (conn.state !== HubConnectionState.Connected) {
+      throw new Error('Unable to connect to the meeting server. Please check your network and try again.');
     }
+    this.activeMeetingCodes.add(meetingCode);
+    await conn.invoke('JoinMeeting', meetingCode);
   }
 
   public async requestJoinMeeting(meetingCode: string): Promise<void> {
@@ -483,135 +543,139 @@ class RealTimeManager {
   }
 
   public onRoomJoinedSnapshot(handler: (snapshot: RoomJoinedSnapshot) => void): () => void {
-    return this.createListener(() => this.getMeetConnection(), 'OnRoomJoinedSnapshot', handler);
+    return this.createMeetListener('OnRoomJoinedSnapshot', handler);
   }
 
   public onParticipantJoined(handler: (participant: ActiveRoomPeerSnapshot) => void): () => void {
-    return this.createListener(() => this.getMeetConnection(), 'OnParticipantJoined', handler);
+    return this.createMeetListener('OnParticipantJoined', handler);
   }
 
   public onParticipantMediaStateChanged(handler: (payload: ParticipantMediaStatePayload) => void): () => void {
-    return this.createListener(() => this.getMeetConnection(), 'OnParticipantMediaStateChanged', handler);
+    return this.createMeetListener('OnParticipantMediaStateChanged', handler);
   }
 
   public onRecordingStateChanged(handler: (isRecording: boolean, hostUserName: string) => void): () => void {
-    return this.createListener(() => this.getMeetConnection(), 'OnRecordingStateChanged', handler);
+    return this.createMeetListener('OnRecordingStateChanged', handler);
   }
 
   public onUserRaisedHand(handler: (userId: string, userName: string, queuePosition: number) => void): () => void {
-    return this.createListener(() => this.getMeetConnection(), 'OnUserRaisedHand', handler);
+    return this.createMeetListener('OnUserRaisedHand', handler);
   }
 
   public onUserLoweredHand(handler: (userId: string) => void): () => void {
-    return this.createListener(() => this.getMeetConnection(), 'OnUserLoweredHand', handler);
+    return this.createMeetListener('OnUserLoweredHand', handler);
   }
 
   public onParticipantMuted(handler: (targetUserId: string | null, mutedByUserId: string) => void): () => void {
-    return this.createListener(() => this.getMeetConnection(), 'OnParticipantMuted', handler);
+    return this.createMeetListener('OnParticipantMuted', handler);
   }
 
   public onSpeakerSpotlighted(handler: (targetUserId: string | null) => void): () => void {
-    return this.createListener(() => this.getMeetConnection(), 'OnSpeakerSpotlighted', handler);
+    return this.createMeetListener('OnSpeakerSpotlighted', handler);
   }
 
   public onParticipantKicked(handler: (targetUserId: string, reason: string) => void): () => void {
-    return this.createListener(() => this.getMeetConnection(), 'OnParticipantKicked', handler);
+    return this.createMeetListener('OnParticipantKicked', handler);
   }
 
   public onPollCreated(handler: (poll: MeetingPoll) => void): () => void {
-    return this.createListener(() => this.getMeetConnection(), 'OnPollCreated', handler);
+    return this.createMeetListener('OnPollCreated', handler);
   }
 
   public onPollVoteUpdated(handler: (pollId: string, poll: MeetingPoll) => void): () => void {
-    return this.createListener(() => this.getMeetConnection(), 'OnPollVoteUpdated', handler);
+    return this.createMeetListener('OnPollVoteUpdated', handler);
   }
 
   public onPollClosed(handler: (pollId: string) => void): () => void {
-    return this.createListener(() => this.getMeetConnection(), 'OnPollClosed', handler);
+    return this.createMeetListener('OnPollClosed', handler);
   }
 
   public onJoinRequested(handler: (request: WaitingRoomRequestItem) => void): () => void {
-    return this.createListener(() => this.getMeetConnection(), 'OnJoinRequested', handler);
+    return this.createMeetListener('OnJoinRequested', handler);
   }
 
   public onWaitingQueueUpdated(handler: (requests: WaitingRoomRequestItem[]) => void): () => void {
-    return this.createListener(() => this.getMeetConnection(), 'OnWaitingQueueUpdated', handler);
+    return this.createMeetListener('OnWaitingQueueUpdated', handler);
   }
 
   public onJoinRequestPending(handler: (meetingCode: string) => void): () => void {
-    return this.createListener(() => this.getMeetConnection(), 'OnJoinRequestPending', handler);
+    return this.createMeetListener('OnJoinRequestPending', handler);
   }
 
   public onJoinRequestAdmitted(handler: (meetingCode: string) => void): () => void {
-    return this.createListener(() => this.getMeetConnection(), 'OnJoinRequestAdmitted', handler);
+    return this.createMeetListener('OnJoinRequestAdmitted', handler);
   }
 
   public onJoinRequestDenied(handler: (meetingCode: string, reason: string) => void): () => void {
-    return this.createListener(() => this.getMeetConnection(), 'OnJoinRequestDenied', handler);
+    return this.createMeetListener('OnJoinRequestDenied', handler);
   }
 
   public onParticipantLeft(handler: (userId: string) => void): () => void {
-    return this.createListener(() => this.getMeetConnection(), 'OnParticipantLeft', handler);
+    return this.createMeetListener('OnParticipantLeft', handler);
+  }
+
+  public onPeerDisconnected(handler: (connectionId: string, userId: string) => void): () => void {
+    return this.createMeetListener('OnPeerDisconnected', handler);
   }
 
   public onReceiveMeetingChatMessage(
     handler: (message: { id?: string; senderName: string; content: string; timestamp: string }) => void
   ): () => void {
-    return this.createListener(() => this.getMeetConnection(), 'ReceiveMeetingChatMessage', handler);
+    return this.createMeetListener('ReceiveMeetingChatMessage', handler);
   }
 
   public onReceiveMeetingChatEdited(handler: (payload: { messageId: string; content: string }) => void): () => void {
-    return this.createListener(() => this.getMeetConnection(), 'ReceiveMeetingChatEdited', handler);
+    return this.createMeetListener('ReceiveMeetingChatEdited', handler);
   }
 
   public onReceiveMeetingChatUnsent(handler: (payload: { messageId: string }) => void): () => void {
-    return this.createListener(() => this.getMeetConnection(), 'ReceiveMeetingChatUnsent', handler);
+    return this.createMeetListener('ReceiveMeetingChatUnsent', handler);
   }
 
   public onReceiveMeetingChatReaction(
     handler: (payload: { messageId: string; emoji: string; userName: string }) => void
   ): () => void {
-    return this.createListener(() => this.getMeetConnection(), 'ReceiveMeetingChatReaction', handler);
+    return this.createMeetListener('ReceiveMeetingChatReaction', handler);
   }
 
   public onReactionReceived(handler: (userId: string, emoji: string) => void): () => void {
-    return this.createListener(() => this.getMeetConnection(), 'OnReactionReceived', handler);
+    return this.createMeetListener('OnReactionReceived', handler);
   }
 
   public onIncomingCall(handler: (meeting: unknown) => void): () => void {
-    return this.createListener(() => this.getMeetConnection(), 'OnIncomingCall', handler);
+    return this.createMeetListener('OnIncomingCall', handler);
   }
 
   public onCallDeclined(handler: (meetingCode: string, userId: string, userName: string) => void): () => void {
-    return this.createListener(() => this.getMeetConnection(), 'OnCallDeclined', handler);
+    return this.createMeetListener('OnCallDeclined', handler);
   }
 
   public onMeetingEnded(handler: (meetingCode: string) => void): () => void {
-    return this.createListener(() => this.getMeetConnection(), 'OnMeetingEnded', handler);
+    return this.createMeetListener('OnMeetingEnded', handler);
   }
 
   public onExistingSessionDetected(handler: (meetingCode: string) => void): () => void {
-    return this.createListener(() => this.getMeetConnection(), 'OnExistingSessionDetected', handler);
+    return this.createMeetListener('OnExistingSessionDetected', handler);
   }
 
   public onSessionSwitchedToAnotherDevice(handler: (meetingCode: string) => void): () => void {
-    return this.createListener(() => this.getMeetConnection(), 'OnSessionSwitchedToAnotherDevice', handler);
+    return this.createMeetListener('OnSessionSwitchedToAnotherDevice', handler);
   }
 
   public onReceiveWebRtcOffer(handler: (senderConnectionId: string, senderUserId: string, sdp: string) => void): () => void {
-    return this.createListener(() => this.getMeetConnection(), 'ReceiveWebRtcOffer', handler);
+    return this.createMeetListener('ReceiveWebRtcOffer', handler);
   }
 
   public onReceiveWebRtcAnswer(handler: (senderConnectionId: string, senderUserId: string, sdp: string) => void): () => void {
-    return this.createListener(() => this.getMeetConnection(), 'ReceiveWebRtcAnswer', handler);
+    return this.createMeetListener('ReceiveWebRtcAnswer', handler);
   }
 
   public onReceiveIceCandidate(handler: (senderConnectionId: string, senderUserId: string, candidateJson: string) => void): () => void {
-    return this.createListener(() => this.getMeetConnection(), 'ReceiveIceCandidate', handler);
+    return this.createMeetListener('ReceiveIceCandidate', handler);
   }
 
   public onHostChanged(handler: (newHostUserId: string, newHostUserName: string) => void): () => void {
-    return this.createListener(() => this.getMeetConnection(), 'OnHostChanged', handler);
+    return this.createMeetListener('OnHostChanged', handler);
   }
 
   // ─── NOTIFICATION HUB (/hubs/notifications) ───────────────────────────────

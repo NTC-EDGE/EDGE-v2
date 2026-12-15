@@ -15,5 +15,9 @@ services:
       - CloudflareR2__SecretAccessKey
       - CloudflareR2__BucketName
       - StorageEncryption__MasterEncryptionKey
+      - TurnServer__Urls
+      - TurnServer__SharedSecret
+      - TurnServer__Username
+      - TurnServer__Credential
       - ASPNETCORE_ENVIRONMENT
       - RESET_DATABASE

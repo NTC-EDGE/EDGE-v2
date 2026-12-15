@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, Platform, Pressable } from 'react-native';
 import { Avatar, Icon } from '@edge/ui';
 import { MeetingParticipant } from '@edge/api';
-import { applyAudioOutputSink } from '../utils/webDomHelpers';
 
 interface VideoTileProps {
   participant: MeetingParticipant;
@@ -47,7 +46,9 @@ export const VideoTile: React.FC<VideoTileProps> = ({
 
   const liveVideoTracks =
     stream !== null
-      ? stream.getVideoTracks().filter((t) => t.readyState !== 'ended')
+      ? stream
+          .getVideoTracks()
+          .filter((t) => t.readyState === 'live' && (isSelf ? t.enabled : !t.muted))
       : [];
   const hasVideoTrack = liveVideoTracks.length > 0 && !isVideoMuted;
   const isParticipantHandRaised = isSelf ? isHandRaised : participant.isHandRaised;
@@ -90,13 +91,10 @@ export const VideoTile: React.FC<VideoTileProps> = ({
         videoRef.current.srcObject = stream;
       }
       videoRef.current.play().catch(() => {
-        // Autoplay policy handled
+        // Video element is always muted (RemoteAudioPool owns audio playback)
       });
-      if (!isSelf && speakerDeviceId) {
-        void applyAudioOutputSink(videoRef.current, speakerDeviceId);
-      }
     }
-  }, [stream, hasVideoTrack, isSelf, speakerDeviceId]);
+  }, [stream, hasVideoTrack, speakerDeviceId]);
 
   const toggleFitMode = () => {
     setFitMode((prev) => (prev === 'cover' ? 'contain' : 'cover'));
@@ -143,7 +141,7 @@ export const VideoTile: React.FC<VideoTileProps> = ({
         },
       ]}
     >
-      {/* Live Video & Audio Stream on Web */}
+      {/* Live Video Stream on Web (always muted: persistent RemoteAudioPool owns remote voice) */}
       {Platform.OS === 'web' && stream !== null ? (
         <video
           ref={(el) => {
@@ -153,14 +151,11 @@ export const VideoTile: React.FC<VideoTileProps> = ({
               el.play().catch(() => {
                 // Autoplay policy handled
               });
-              if (!isSelf && speakerDeviceId) {
-                void applyAudioOutputSink(el, speakerDeviceId);
-              }
             }
           }}
           autoPlay
           playsInline
-          muted={isSelf}
+          muted
           style={{
             width: '100%',
             height: '100%',

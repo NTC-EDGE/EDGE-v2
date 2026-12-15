@@ -63,10 +63,12 @@ public sealed class RoomChatMessageEntry
 public class MeetingHub : AuthenticatedHub<IMeetingClient>
 {
     private const int MaxRoomChatHistory = 100;
+    private const string CachedUserIdItemKey = "MeetingHub:ResolvedUserId";
 
     private static readonly ConcurrentDictionary<string, ConcurrentDictionary<string, byte>> ConnectionMeetings = new();
     private static readonly ConcurrentDictionary<string, ConcurrentDictionary<Guid, string>> MeetingActiveUserConnections = new();
     private static readonly ConcurrentDictionary<string, ConcurrentDictionary<string, ActiveRoomPeerState>> RoomActivePeers = new();
+    private static readonly ConcurrentDictionary<string, SemaphoreSlim> RoomJoinLocks = new();
     private static readonly ConcurrentDictionary<string, ConcurrentDictionary<string, WaitingRoomEntry>> RoomWaitingQueues = new();
     private static readonly ConcurrentDictionary<string, ConcurrentDictionary<string, byte>> AdmittedConnections = new();
     private static readonly ConcurrentDictionary<string, ConcurrentDictionary<Guid, byte>> AdmittedUsers = new();
@@ -89,13 +91,23 @@ public class MeetingHub : AuthenticatedHub<IMeetingClient>
     public static void ClearRoomState(string meetingCode)
     {
         if (string.IsNullOrWhiteSpace(meetingCode)) return;
+        if (RoomActivePeers.TryRemove(meetingCode, out var removedPeers))
+        {
+            foreach (var connId in removedPeers.Keys)
+            {
+                if (ConnectionMeetings.TryGetValue(connId, out var connRooms))
+                {
+                    connRooms.TryRemove(meetingCode, out _);
+                }
+            }
+        }
         MeetingActiveUserConnections.TryRemove(meetingCode, out _);
-        RoomActivePeers.TryRemove(meetingCode, out _);
         RoomWaitingQueues.TryRemove(meetingCode, out _);
         AdmittedConnections.TryRemove(meetingCode, out _);
         AdmittedUsers.TryRemove(meetingCode, out _);
         RoomRecordings.TryRemove(meetingCode, out _);
         RoomChatHistories.TryRemove(meetingCode, out _);
+        RoomJoinLocks.TryRemove(meetingCode, out _);
     }
 
     public static List<string> EvictUserConnections(string meetingCode, Guid targetUserId)
@@ -105,6 +117,11 @@ public class MeetingHub : AuthenticatedHub<IMeetingClient>
             userConns.TryRemove(targetUserId, out var connId))
         {
             evicted.Add(connId);
+        }
+
+        if (AdmittedUsers.TryGetValue(meetingCode, out var admittedUsers))
+        {
+            admittedUsers.TryRemove(targetUserId, out _);
         }
 
         if (RoomActivePeers.TryGetValue(meetingCode, out var peers))
@@ -118,7 +135,31 @@ public class MeetingHub : AuthenticatedHub<IMeetingClient>
             }
         }
 
+        foreach (var evictedConnId in evicted)
+        {
+            if (ConnectionMeetings.TryGetValue(evictedConnId, out var connRooms))
+            {
+                connRooms.TryRemove(meetingCode, out _);
+            }
+            if (AdmittedConnections.TryGetValue(meetingCode, out var admittedConns))
+            {
+                admittedConns.TryRemove(evictedConnId, out _);
+            }
+        }
+
         return evicted;
+    }
+
+    private async Task<Guid?> ResolveCachedUserIdAsync()
+    {
+        if (Context.Items.TryGetValue(CachedUserIdItemKey, out var cached) && cached is Guid cachedGuid)
+        {
+            return cachedGuid == Guid.Empty ? null : cachedGuid;
+        }
+
+        var resolved = await ResolveUserIdAsync();
+        Context.Items[CachedUserIdItemKey] = resolved ?? Guid.Empty;
+        return resolved;
     }
 
     public static void SyncHandRaiseState(string meetingCode, Guid userId, bool isRaised, int? queuePos)
@@ -189,7 +230,7 @@ public class MeetingHub : AuthenticatedHub<IMeetingClient>
             throw new HubException("This meeting has already ended.");
         }
 
-        var resolvedUserId = await ResolveUserIdAsync();
+        var resolvedUserId = await ResolveCachedUserIdAsync();
         var userId = resolvedUserId ?? Guid.Empty;
 
         var allDbParticipants = await _meetingRepository.GetAllParticipantsAsync(meeting.Id);
@@ -308,78 +349,107 @@ public class MeetingHub : AuthenticatedHub<IMeetingClient>
             IsSpotlighted = dbParticipant?.IsSpotlighted ?? false
         };
 
-        var peers = RoomActivePeers.GetOrAdd(meetingCode, _ => new ConcurrentDictionary<string, ActiveRoomPeerState>());
-        // Remove any stale peer entries for this same user
-        if (userId != Guid.Empty)
+        var roomLock = RoomJoinLocks.GetOrAdd(meetingCode, _ => new SemaphoreSlim(1, 1));
+        await roomLock.WaitAsync();
+        try
         {
-            foreach (var stale in peers.Where(kv => kv.Value.UserId == userId && kv.Key != Context.ConnectionId).ToList())
+            var peers = RoomActivePeers.GetOrAdd(meetingCode, _ => new ConcurrentDictionary<string, ActiveRoomPeerState>());
+            var alreadyJoinedOnSameConnection = peers.ContainsKey(Context.ConnectionId);
+            var staleConnIds = new List<string>();
+
+            // Remove any stale peer entries for this same user
+            if (userId != Guid.Empty)
             {
-                peers.TryRemove(stale.Key, out _);
+                foreach (var stale in peers.Where(kv => kv.Value.UserId == userId && kv.Key != Context.ConnectionId).ToList())
+                {
+                    if (peers.TryRemove(stale.Key, out _))
+                    {
+                        staleConnIds.Add(stale.Key);
+                        if (ConnectionMeetings.TryGetValue(stale.Key, out var staleMeetings))
+                        {
+                            staleMeetings.TryRemove(meetingCode, out _);
+                        }
+                    }
+                }
+            }
+
+            peers[Context.ConnectionId] = peerState;
+
+            var groupName = $"meet_{meetingCode}";
+            foreach (var staleConnId in staleConnIds)
+            {
+                await Groups.RemoveFromGroupAsync(staleConnId, groupName);
+                await Clients.OthersInGroup(groupName).OnPeerDisconnected(staleConnId, userId);
+            }
+
+            await Groups.AddToGroupAsync(Context.ConnectionId, groupName);
+
+            var meetings = ConnectionMeetings.GetOrAdd(Context.ConnectionId, _ => new ConcurrentDictionary<string, byte>());
+            meetings.TryAdd(meetingCode, 0);
+
+            var isHostOrAdmin = meeting.HostUserId == userId ||
+                                roleName == ParticipantRole.Owner.ToString() ||
+                                roleName == ParticipantRole.Admin.ToString();
+
+            var existingPeers = peers.Values
+                .Where(p => p.ConnectionId != Context.ConnectionId)
+                .ToList();
+
+            var waitingList = isHostOrAdmin && RoomWaitingQueues.TryGetValue(meetingCode, out var wq)
+                ? wq.Values.OrderBy(w => w.RequestedAt).ToList()
+                : new List<WaitingRoomEntry>();
+
+            List<object> chatSnapshot;
+            if (RoomChatHistories.TryGetValue(meetingCode, out var history))
+            {
+                lock (history)
+                {
+                    chatSnapshot = history.Select(ToChatPayload).ToList();
+                }
+            }
+            else
+            {
+                chatSnapshot = new List<object>();
+            }
+
+            RoomRecordings.TryGetValue(meetingCode, out var recInfo);
+
+            await Clients.Caller.OnRoomJoinedSnapshot(new
+            {
+                meetingCode,
+                selfConnectionId = Context.ConnectionId,
+                activePeers = existingPeers,
+                waitingRequests = waitingList,
+                chatMessages = chatSnapshot,
+                isRecording = recInfo?.IsRecording ?? false,
+                recordingHostName = recInfo?.HostUserName ?? string.Empty
+            });
+
+            if (!alreadyJoinedOnSameConnection)
+            {
+                await Clients.OthersInGroup(groupName).OnParticipantJoined(new
+                {
+                    connectionId = peerState.ConnectionId,
+                    userId = peerState.UserId,
+                    fullName = peerState.FullName,
+                    email = peerState.Email,
+                    avatarUrl = peerState.AvatarUrl,
+                    role = peerState.Role,
+                    isMicMuted = peerState.IsMicMuted,
+                    isVideoMuted = peerState.IsVideoMuted,
+                    isScreenSharing = peerState.IsScreenSharing,
+                    screenStreamId = peerState.ScreenStreamId,
+                    isHandRaised = peerState.IsHandRaised,
+                    handRaiseQueuePosition = peerState.HandRaiseQueuePosition,
+                    isMutedByHost = peerState.IsMutedByHost,
+                    isSpotlighted = peerState.IsSpotlighted
+                });
             }
         }
-        peers[Context.ConnectionId] = peerState;
-
-        var groupName = $"meet_{meetingCode}";
-        await Groups.AddToGroupAsync(Context.ConnectionId, groupName);
-
-        var meetings = ConnectionMeetings.GetOrAdd(Context.ConnectionId, _ => new ConcurrentDictionary<string, byte>());
-        meetings.TryAdd(meetingCode, 0);
-
-        var isHostOrAdmin = meeting.HostUserId == userId ||
-                            roleName == ParticipantRole.Owner.ToString() ||
-                            roleName == ParticipantRole.Admin.ToString();
-
-        var existingPeers = peers.Values
-            .Where(p => p.ConnectionId != Context.ConnectionId)
-            .ToList();
-
-        var waitingList = isHostOrAdmin && RoomWaitingQueues.TryGetValue(meetingCode, out var wq)
-            ? wq.Values.OrderBy(w => w.RequestedAt).ToList()
-            : new List<WaitingRoomEntry>();
-
-        List<object> chatSnapshot;
-        if (RoomChatHistories.TryGetValue(meetingCode, out var history))
+        finally
         {
-            lock (history)
-            {
-                chatSnapshot = history.Select(ToChatPayload).ToList();
-            }
+            roomLock.Release();
         }
-        else
-        {
-            chatSnapshot = new List<object>();
-        }
-
-        RoomRecordings.TryGetValue(meetingCode, out var recInfo);
-
-        await Clients.Caller.OnRoomJoinedSnapshot(new
-        {
-            meetingCode,
-            selfConnectionId = Context.ConnectionId,
-            activePeers = existingPeers,
-            waitingRequests = waitingList,
-            chatMessages = chatSnapshot,
-            isRecording = recInfo?.IsRecording ?? false,
-            recordingHostName = recInfo?.HostUserName ?? string.Empty
-        });
-
-        await Clients.OthersInGroup(groupName).OnParticipantJoined(new
-        {
-            connectionId = peerState.ConnectionId,
-            userId = peerState.UserId,
-            fullName = peerState.FullName,
-            email = peerState.Email,
-            avatarUrl = peerState.AvatarUrl,
-            role = peerState.Role,
-            isMicMuted = peerState.IsMicMuted,
-            isVideoMuted = peerState.IsVideoMuted,
-            isScreenSharing = peerState.IsScreenSharing,
-            screenStreamId = peerState.ScreenStreamId,
-            isHandRaised = peerState.IsHandRaised,
-            handRaiseQueuePosition = peerState.HandRaiseQueuePosition,
-            isMutedByHost = peerState.IsMutedByHost,
-            isSpotlighted = peerState.IsSpotlighted
-        });
     }
 
     public async Task SwitchDevice(string meetingCode)
@@ -389,11 +459,40 @@ public class MeetingHub : AuthenticatedHub<IMeetingClient>
         var meeting = await _meetingRepository.GetByCodeAsync(meetingCode);
         if (meeting == null) return;
 
-        var resolvedUserId = await ResolveUserIdAsync();
+        if (meeting.Status == MeetingStatus.Ended || meeting.Status == MeetingStatus.Cancelled)
+        {
+            throw new HubException("This meeting has already ended.");
+        }
+
+        var resolvedUserId = await ResolveCachedUserIdAsync();
         var userId = resolvedUserId ?? Guid.Empty;
 
-        if (resolvedUserId.HasValue && MeetingActiveUserConnections.TryGetValue(meetingCode, out var userConns))
+        var dbParticipant = resolvedUserId.HasValue
+            ? meeting.Participants.FirstOrDefault(p => p.UserId == userId && !p.IsDeleted)
+            : null;
+
+        var isAdmittedConnection = AdmittedConnections.TryGetValue(meetingCode, out var admittedConns) &&
+                                   admittedConns.ContainsKey(Context.ConnectionId);
+        var isAdmittedUser = resolvedUserId.HasValue &&
+                             resolvedUserId.Value != Guid.Empty &&
+                             AdmittedUsers.TryGetValue(meetingCode, out var admittedUsers) &&
+                             admittedUsers.ContainsKey(resolvedUserId.Value);
+
+        var isAuthorized = meeting.Scope == ConversationScope.InterRegional ||
+                           meeting.AllowExternalGuests ||
+                           isAdmittedConnection ||
+                           isAdmittedUser ||
+                           (resolvedUserId.HasValue && (meeting.HostUserId == userId || dbParticipant != null));
+
+        if (!isAuthorized)
         {
+            throw new HubException("Access denied: You are not authorized to join this meeting room.");
+        }
+
+        var groupName = $"meet_{meetingCode}";
+        if (resolvedUserId.HasValue && resolvedUserId.Value != Guid.Empty)
+        {
+            var userConns = MeetingActiveUserConnections.GetOrAdd(meetingCode, _ => new ConcurrentDictionary<Guid, string>());
             if (userConns.TryGetValue(resolvedUserId.Value, out var oldConnId) && oldConnId != Context.ConnectionId)
             {
                 await Clients.Client(oldConnId).OnSessionSwitchedToAnotherDevice(meetingCode);
@@ -405,14 +504,11 @@ public class MeetingHub : AuthenticatedHub<IMeetingClient>
                 {
                     peers.TryRemove(oldConnId, out _);
                 }
-                await Groups.RemoveFromGroupAsync(oldConnId, $"meet_{meetingCode}");
+                await Groups.RemoveFromGroupAsync(oldConnId, groupName);
+                await Clients.Group(groupName).OnPeerDisconnected(oldConnId, resolvedUserId.Value);
             }
             userConns[resolvedUserId.Value] = Context.ConnectionId;
         }
-
-        var dbParticipant = resolvedUserId.HasValue
-            ? meeting.Participants.FirstOrDefault(p => p.UserId == userId && !p.IsDeleted)
-            : null;
 
         await CompleteRoomJoinAsync(meeting, userId, dbParticipant);
     }
@@ -430,7 +526,7 @@ public class MeetingHub : AuthenticatedHub<IMeetingClient>
             throw new HubException("Meeting not found.");
         }
 
-        var resolvedUserId = await ResolveUserIdAsync();
+        var resolvedUserId = await ResolveCachedUserIdAsync();
         var userId = resolvedUserId ?? Guid.Empty;
 
         var isAlreadyAuthorized = meeting.Scope == ConversationScope.InterRegional ||
@@ -439,16 +535,12 @@ public class MeetingHub : AuthenticatedHub<IMeetingClient>
 
         if (isAlreadyAuthorized)
         {
-            await JoinMeeting(meetingCode);
             await Clients.Caller.OnJoinRequestAdmitted(meetingCode);
             return;
         }
 
         var waitingGroupName = $"meet_waiting_{meetingCode}";
         await Groups.AddToGroupAsync(Context.ConnectionId, waitingGroupName);
-
-        var meetings = ConnectionMeetings.GetOrAdd(Context.ConnectionId, _ => new ConcurrentDictionary<string, byte>());
-        meetings.TryAdd(meetingCode, 0);
 
         var user = resolvedUserId.HasValue ? await UserRepository.GetByIdAsync(resolvedUserId.Value) : null;
         var userName = user != null ? $"{user.FirstName} {user.LastName}".Trim() : "Guest User";
@@ -589,15 +681,14 @@ public class MeetingHub : AuthenticatedHub<IMeetingClient>
         var updatedQueue = queue != null ? queue.Values.OrderBy(w => w.RequestedAt).ToList() : new List<WaitingRoomEntry>();
         await Clients.Group(roomGroupName).OnWaitingQueueUpdated(updatedQueue);
 
-        // Notify admitted client (both by connectionId and user group in case they reconnected while waiting)
-        await Clients.Client(effectiveTargetConnectionId).OnJoinRequestAdmitted(meetingCode);
-        if (effectiveTargetConnectionId != targetConnectionId)
-        {
-            await Clients.Client(targetConnectionId).OnJoinRequestAdmitted(meetingCode);
-        }
+        // Notify admitted client once per active target (avoid duplicate multi-join triggers)
         if (parsedTargetUserId != Guid.Empty)
         {
             await Clients.Group($"user_{parsedTargetUserId}").OnJoinRequestAdmitted(meetingCode);
+        }
+        else
+        {
+            await Clients.Client(effectiveTargetConnectionId).OnJoinRequestAdmitted(meetingCode);
         }
     }
 
@@ -739,9 +830,13 @@ public class MeetingHub : AuthenticatedHub<IMeetingClient>
             meetings.TryRemove(meetingCode, out _);
         }
 
-        if (RoomActivePeers.TryGetValue(meetingCode, out var peers))
+        var removedPeerUserId = Guid.Empty;
+        var wasInActivePeers = false;
+        if (RoomActivePeers.TryGetValue(meetingCode, out var peers) &&
+            peers.TryRemove(Context.ConnectionId, out var removedPeer))
         {
-            peers.TryRemove(Context.ConnectionId, out _);
+            wasInActivePeers = true;
+            removedPeerUserId = removedPeer.UserId;
         }
 
         if (RoomWaitingQueues.TryGetValue(meetingCode, out var queue) &&
@@ -756,14 +851,25 @@ public class MeetingHub : AuthenticatedHub<IMeetingClient>
             await Clients.Group(groupName).OnRecordingStateChanged(false, recInfo.HostUserName);
         }
 
-        var resolvedUserId = await ResolveUserIdAsync();
+        var resolvedUserId = await ResolveCachedUserIdAsync();
+        var effectiveUserId = resolvedUserId ?? removedPeerUserId;
+
+        if (wasInActivePeers)
+        {
+            await Clients.OthersInGroup(groupName).OnPeerDisconnected(Context.ConnectionId, effectiveUserId);
+        }
+
         if (resolvedUserId.HasValue)
         {
+            var wasActiveConnection = false;
             if (MeetingActiveUserConnections.TryGetValue(meetingCode, out var userConns))
             {
-                userConns.TryRemove(new KeyValuePair<Guid, string>(resolvedUserId.Value, Context.ConnectionId));
+                wasActiveConnection = userConns.TryRemove(new KeyValuePair<Guid, string>(resolvedUserId.Value, Context.ConnectionId));
             }
-            await Clients.OthersInGroup(groupName).OnParticipantLeft(resolvedUserId.Value);
+            if (wasActiveConnection)
+            {
+                await Clients.OthersInGroup(groupName).OnParticipantLeft(resolvedUserId.Value);
+            }
 
             var meeting = await _meetingRepository.GetByCodeAsync(meetingCode);
             if (meeting != null && meeting.HostUserId == resolvedUserId.Value &&
@@ -778,12 +884,50 @@ public class MeetingHub : AuthenticatedHub<IMeetingClient>
                 }
             }
         }
+
+        if (RoomActivePeers.TryGetValue(meetingCode, out var remainingPeers) && remainingPeers.IsEmpty)
+        {
+            ClearRoomState(meetingCode);
+        }
     }
 
     public async Task SendWebRtcSignal(string targetConnectionId, string type, string payload)
     {
-        var resolvedUserId = await ResolveUserIdAsync();
-        var senderUserId = (resolvedUserId ?? Guid.Empty).ToString();
+        if (string.IsNullOrWhiteSpace(targetConnectionId) ||
+            string.IsNullOrWhiteSpace(type) ||
+            string.IsNullOrWhiteSpace(payload) ||
+            targetConnectionId == Context.ConnectionId)
+        {
+            return;
+        }
+
+        // Pure in-memory room & sender lookup: ZERO PostgreSQL queries per ICE candidate/SDP,
+        // preventing out-of-order signaling delivery and ensuring caller & target share a room.
+        if (!ConnectionMeetings.TryGetValue(Context.ConnectionId, out var callerRooms))
+        {
+            return;
+        }
+
+        ActiveRoomPeerState? senderPeer = null;
+        var targetSharesRoom = false;
+        foreach (var roomCode in callerRooms.Keys)
+        {
+            if (RoomActivePeers.TryGetValue(roomCode, out var roomPeers) &&
+                roomPeers.TryGetValue(Context.ConnectionId, out var foundSender) &&
+                roomPeers.ContainsKey(targetConnectionId))
+            {
+                senderPeer = foundSender;
+                targetSharesRoom = true;
+                break;
+            }
+        }
+
+        if (!targetSharesRoom || senderPeer == null)
+        {
+            return;
+        }
+
+        var senderUserId = senderPeer.UserId.ToString();
 
         if (type == "offer")
         {
@@ -942,7 +1086,16 @@ public class MeetingHub : AuthenticatedHub<IMeetingClient>
 
     public override async Task OnDisconnectedAsync(Exception? exception)
     {
-        var resolvedUserId = await ResolveUserIdAsync();
+        var resolvedUserId = await ResolveCachedUserIdAsync();
+
+        foreach (var kvp in RoomWaitingQueues)
+        {
+            if (kvp.Value.TryRemove(Context.ConnectionId, out _))
+            {
+                await Clients.Group($"meet_{kvp.Key}").OnWaitingQueueUpdated(kvp.Value.Values.OrderBy(w => w.RequestedAt).ToList());
+                await Groups.RemoveFromGroupAsync(Context.ConnectionId, $"meet_waiting_{kvp.Key}");
+            }
+        }
 
         if (ConnectionMeetings.TryRemove(Context.ConnectionId, out var meetings))
         {
@@ -951,15 +1104,13 @@ public class MeetingHub : AuthenticatedHub<IMeetingClient>
                 var groupName = $"meet_{meetingCode}";
                 var waitingGroupName = $"meet_waiting_{meetingCode}";
 
-                if (RoomActivePeers.TryGetValue(meetingCode, out var peers))
+                var removedPeerUserId = Guid.Empty;
+                var wasInActivePeers = false;
+                if (RoomActivePeers.TryGetValue(meetingCode, out var peers) &&
+                    peers.TryRemove(Context.ConnectionId, out var removedPeer))
                 {
-                    peers.TryRemove(Context.ConnectionId, out _);
-                }
-
-                if (RoomWaitingQueues.TryGetValue(meetingCode, out var queue) &&
-                    queue.TryRemove(Context.ConnectionId, out _))
-                {
-                    await Clients.Group(groupName).OnWaitingQueueUpdated(queue.Values.OrderBy(w => w.RequestedAt).ToList());
+                    wasInActivePeers = true;
+                    removedPeerUserId = removedPeer.UserId;
                 }
 
                 if (RoomRecordings.TryGetValue(meetingCode, out var recInfo) && recInfo.HostConnectionId == Context.ConnectionId)
@@ -968,9 +1119,15 @@ public class MeetingHub : AuthenticatedHub<IMeetingClient>
                     await Clients.Group(groupName).OnRecordingStateChanged(false, recInfo.HostUserName);
                 }
 
+                var effectiveUserId = resolvedUserId ?? removedPeerUserId;
+                if (wasInActivePeers)
+                {
+                    await Clients.OthersInGroup(groupName).OnPeerDisconnected(Context.ConnectionId, effectiveUserId);
+                }
+
                 if (resolvedUserId.HasValue)
                 {
-                    var wasActiveConnection = true;
+                    var wasActiveConnection = false;
                     if (MeetingActiveUserConnections.TryGetValue(meetingCode, out var userConns))
                     {
                         wasActiveConnection = userConns.TryRemove(new KeyValuePair<Guid, string>(resolvedUserId.Value, Context.ConnectionId));
@@ -983,6 +1140,11 @@ public class MeetingHub : AuthenticatedHub<IMeetingClient>
 
                 await Groups.RemoveFromGroupAsync(Context.ConnectionId, groupName);
                 await Groups.RemoveFromGroupAsync(Context.ConnectionId, waitingGroupName);
+
+                if (RoomActivePeers.TryGetValue(meetingCode, out var remainingPeers) && remainingPeers.IsEmpty)
+                {
+                    ClearRoomState(meetingCode);
+                }
             }
         }
 

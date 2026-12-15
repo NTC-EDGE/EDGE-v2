@@ -1,6 +1,7 @@
-import React, { createContext, useContext, useState, useCallback, useEffect } from 'react';
+import React, { createContext, useContext, useState, useCallback, useEffect, useRef } from 'react';
 import { Meeting, meetService, safeAsync } from '@edge/api';
 import { useMeetingRoom, InitialJoinPreferences, clearMeetingSessionState } from '../hooks/useMeetingRoom';
+import { RemoteAudioPool } from '../components/RemoteAudioPool';
 import {
   ACTIVE_MEETING_STORAGE_KEY,
   isCustomEventWithCode,
@@ -13,6 +14,8 @@ export interface MeetingSessionContextValue {
   lobbyMeeting: Meeting | null;
   activeMeeting: Meeting | null;
   room: MeetingRoomController;
+  isRemoteAudioBlocked: boolean;
+  unlockRemoteAudio: () => void;
   exitReasonToast: string | null;
   clearExitReasonToast: () => void;
   openPreJoinLobby: (meeting: Meeting) => void;
@@ -63,6 +66,32 @@ export const MeetingSessionProvider: React.FC<MeetingSessionProviderProps> = ({
   const [activeMeeting, setActiveMeeting] = useState<Meeting | null>(null);
   const [joinPrefs, setJoinPrefs] = useState<InitialJoinPreferences | undefined>(undefined);
   const [exitReasonToast, setExitReasonToast] = useState<string | null>(null);
+  const [isRemoteAudioBlocked, setIsRemoteAudioBlocked] = useState<boolean>(false);
+  const audioElementsRef = useRef<Set<HTMLAudioElement>>(new Set());
+
+  const unlockRemoteAudio = useCallback(() => {
+    let anyStillBlocked = false;
+    const playPromises: Promise<void>[] = [];
+    audioElementsRef.current.forEach((el) => {
+      const p = el.play().catch((err: unknown) => {
+        if (err instanceof DOMException && err.name === 'NotAllowedError') {
+          anyStillBlocked = true;
+        }
+      });
+      playPromises.push(p);
+    });
+    void Promise.all(playPromises).then(() => {
+      if (!anyStillBlocked) {
+        setIsRemoteAudioBlocked(false);
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    if (activeMeeting === null) {
+      setIsRemoteAudioBlocked(false);
+    }
+  }, [activeMeeting]);
 
   const handleForceExit = useCallback((reason?: string) => {
     setActiveMeeting(null);
@@ -189,6 +218,8 @@ export const MeetingSessionProvider: React.FC<MeetingSessionProviderProps> = ({
         lobbyMeeting,
         activeMeeting,
         room,
+        isRemoteAudioBlocked,
+        unlockRemoteAudio,
         exitReasonToast,
         clearExitReasonToast: () => setExitReasonToast(null),
         openPreJoinLobby,
@@ -199,6 +230,14 @@ export const MeetingSessionProvider: React.FC<MeetingSessionProviderProps> = ({
       }}
     >
       {children}
+      {activeMeeting !== null && (
+        <RemoteAudioPool
+          remoteStreams={room.remoteStreams}
+          speakerDeviceId={room.selectedSpeakerId}
+          audioElementsRef={audioElementsRef}
+          onAudioBlockedChange={setIsRemoteAudioBlocked}
+        />
+      )}
     </MeetingSessionContext.Provider>
   );
 };

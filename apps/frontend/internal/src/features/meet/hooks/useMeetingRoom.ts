@@ -37,6 +37,9 @@ export interface InMeetingChatMessage {
 export interface InitialJoinPreferences {
   micMuted?: boolean;
   videoMuted?: boolean;
+  selectedMicId?: string;
+  selectedCameraId?: string;
+  selectedSpeakerId?: string;
 }
 
 export function clearMeetingSessionState(meetingCode?: string) {
@@ -127,6 +130,9 @@ export function useMeetingRoom(
   const isChatOpenRef = useRef<boolean>(isChatOpen);
   isChatOpenRef.current = isChatOpen;
 
+  const currentUserNameRef = useRef<string | undefined>(currentUserName);
+  currentUserNameRef.current = currentUserName;
+
   const onForceExitRef = useRef(onForceExitRoom);
   onForceExitRef.current = onForceExitRoom;
 
@@ -192,6 +198,28 @@ export function useMeetingRoom(
     setSelectedSpeakerId,
     refreshDevices,
   } = useMediaDevices(false, isMicMuted, isVideoMuted);
+
+  // Sync device selections made in PreJoinLobby into the active room controller
+  useEffect(() => {
+    if (!meetingCode) return;
+    if (initialPrefs?.selectedMicId) {
+      setSelectedMicId(initialPrefs.selectedMicId);
+    }
+    if (initialPrefs?.selectedCameraId) {
+      setSelectedCameraId(initialPrefs.selectedCameraId);
+    }
+    if (initialPrefs?.selectedSpeakerId) {
+      setSelectedSpeakerId(initialPrefs.selectedSpeakerId);
+    }
+  }, [
+    meetingCode,
+    initialPrefs?.selectedMicId,
+    initialPrefs?.selectedCameraId,
+    initialPrefs?.selectedSpeakerId,
+    setSelectedMicId,
+    setSelectedCameraId,
+    setSelectedSpeakerId,
+  ]);
 
   const isHost = meeting !== null && currentUserId !== undefined && meeting.hostUserId === currentUserId;
   const selfDbParticipant = meeting?.participants.find((p) => p.userId === currentUserId);
@@ -412,6 +440,9 @@ export function useMeetingRoom(
     },
   });
 
+  const isLocalRecordingRef = useRef<boolean>(isLocalRecording);
+  isLocalRecordingRef.current = isLocalRecording;
+
   // Real-time SignalR Room Subscriptions (Join, Reactions, Moderation, Polls, Chat, Waiting Queue)
   useEffect(() => {
     if (!meetingCode) return;
@@ -521,7 +552,7 @@ export function useMeetingRoom(
 
     const unsubRecState = realTimeService.onRecordingStateChanged((active, hostName) => {
       setRemoteRecordingHost(active ? hostName : null);
-      if (!isLocalRecording) {
+      if (!isLocalRecordingRef.current) {
         pushNotice(
           active
             ? `${hostName} started recording this meeting.`
@@ -574,7 +605,7 @@ export function useMeetingRoom(
           },
         ];
       });
-      if (!isChatOpenRef.current && msg.senderName !== currentUserName) {
+      if (!isChatOpenRef.current && msg.senderName !== currentUserNameRef.current) {
         setUnreadChatCount((c) => c + 1);
       }
     });
@@ -650,6 +681,12 @@ export function useMeetingRoom(
       }
     });
 
+    const unsubReconnected = realTimeService.onMeetReconnected(() => {
+      void realTimeService.joinMeeting(meetingCode).catch((err: unknown) => {
+        console.error('[useMeetingRoom] Failed to rejoin meeting after reconnect:', err);
+      });
+    });
+
     void realTimeService.joinMeeting(meetingCode).catch((err: unknown) => {
       console.error('[useMeetingRoom] Failed to join meeting:', err);
       pushNotice(parseApiError(err, 'Could not join meeting room.'), 'error');
@@ -677,12 +714,12 @@ export function useMeetingRoom(
       unsubEnded();
       unsubExistingSession();
       unsubSwitched();
+      unsubReconnected();
       void realTimeService.leaveMeeting(meetingCode);
     };
   }, [
     meetingCode,
     currentUserId,
-    currentUserName,
     pushNotice,
     stopLocalRecording,
     stopAllMediaTracks,

@@ -68,7 +68,7 @@ export const FloatingMiniCallOverlay: React.FC<FloatingMiniCallOverlayProps> = (
             }}
             autoPlay
             playsInline
-            muted={streamToDisplay === room.localStream}
+            muted
             style={{
               width: '100%',
               height: '100%',
@@ -102,6 +102,16 @@ export const FloatingMiniCallOverlay: React.FC<FloatingMiniCallOverlayProps> = (
         <Text style={styles.titleText} numberOfLines={1}>
           {activeMeeting.title}
         </Text>
+        {session?.isRemoteAudioBlocked && (
+          <Pressable
+            style={styles.unlockAudioBtn}
+            onPress={() => session.unlockRemoteAudio()}
+            accessibilityLabel="Enable meeting audio"
+          >
+            <Icon name="volume-2" size={12} color="#FFFFFF" />
+            <Text style={styles.unlockAudioText}>Enable Audio</Text>
+          </Pressable>
+        )}
         <View style={styles.controlsRow}>
           <Pressable
             style={[styles.ctrlBtn, room.isMicMuted && styles.ctrlBtnMuted]}
@@ -208,6 +218,21 @@ const styles = StyleSheet.create({
   titleText: {
     color: '#F8FAFC',
     fontSize: 12,
+    fontWeight: '700',
+  },
+  unlockAudioBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: '#D97706',
+    borderRadius: 6,
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+  },
+  unlockAudioText: {
+    color: '#FFFFFF',
+    fontSize: 11,
     fontWeight: '700',
   },
   controlsRow: {
