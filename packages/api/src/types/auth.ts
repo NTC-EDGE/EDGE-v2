@@ -13,6 +13,7 @@ export interface VerifyStaffSessionDto {
   regionName: string;
   isAuthorized: boolean;
   assignedRoles: string[];
+  assignedRoleKeys?: string[];
   effectivePermissions: string[];
   isSuperAdmin?: boolean;
   fullName?: string | null;

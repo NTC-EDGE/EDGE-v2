@@ -104,6 +104,7 @@ export interface UserProfile {
   tenantId?: string;
   tenantName?: string;
   roles?: string[];
+  roleKeys?: string[];
   permissions?: string[];
   isSuperAdmin?: boolean;
 }
@@ -185,6 +186,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     tenantId?: string;
     tenantName?: string;
     roles?: string[];
+    roleKeys?: string[];
     permissions?: string[];
     isSuperAdmin?: boolean;
     fullName?: string;
@@ -369,6 +371,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             tenantId: verifiedClaims.tenantId,
             tenantName: verifiedClaims.tenantName,
             roles: verifiedClaims.assignedRoles,
+            roleKeys: verifiedClaims.assignedRoleKeys,
             permissions: verifiedClaims.effectivePermissions,
             isSuperAdmin: verifiedClaims.isSuperAdmin === true,
             fullName: verifiedClaims.fullName ?? undefined,
@@ -575,6 +578,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             tenantId: verifiedClaims.tenantId,
             tenantName: verifiedClaims.tenantName,
             roles: verifiedClaims.assignedRoles,
+            roleKeys: verifiedClaims.assignedRoleKeys,
             permissions: verifiedClaims.effectivePermissions,
             isSuperAdmin: verifiedClaims.isSuperAdmin === true,
             fullName: verifiedClaims.fullName ?? undefined,
@@ -1077,6 +1081,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         tenantId: verifiedClaims.tenantId,
         tenantName: verifiedClaims.tenantName,
         roles: verifiedClaims.assignedRoles,
+        roleKeys: verifiedClaims.assignedRoleKeys,
         permissions: verifiedClaims.effectivePermissions,
         isSuperAdmin: verifiedClaims.isSuperAdmin === true,
         fullName: verifiedClaims.fullName ?? undefined,
@@ -1217,6 +1222,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       tenantId: backendStaffClaims.tenantId,
       tenantName: backendStaffClaims.tenantName,
       roles: backendStaffClaims.roles,
+      roleKeys: backendStaffClaims.roleKeys,
       permissions: backendStaffClaims.permissions,
       isSuperAdmin: backendStaffClaims.isSuperAdmin === true,
     };

@@ -11,7 +11,6 @@ import {
 } from 'react-native';
 import { COLORS, SPACING, RADIUS, SHADOWS, TYPOGRAPHY, Icon as Lucide, useTheme } from '@edge/ui';
 import {
-  DEFAULT_ENDORSEMENT_ONLY_EVALUATION_ROLES,
   ReportSignatoriesDto,
   useAdminRoles,
 } from '@edge/api';
@@ -20,6 +19,12 @@ import { ConfirmConfigSaveModal } from './ConfirmConfigSaveModal';
 import { ReportSignatoriesCard } from './ReportSignatoriesCard';
 import { CollapsibleConfigSection } from './CollapsibleConfigSection';
 import { normalizeRoleToken } from '../../queue/utils/evaluationTakePolicy';
+import {
+  EndorsementRoleOption,
+  buildTenantEndorsementRoleOptions,
+  resolveRealSelectedEndorsementTokens,
+  resolveTenantDefaultEndorsementTokens,
+} from '../utils/endorsementRoleOptions';
 
 type RegionalConfigGroupKey =
   | 'profile'
@@ -36,28 +41,6 @@ interface PendingConfigConfirmation {
   variant: 'primary' | 'warning';
   onConfirm: () => Promise<void>;
 }
-
-interface EndorsementRoleOption {
-  token: string;
-  label: string;
-}
-
-const EXCLUDED_ENDORSEMENT_ROLE_TOKENS = new Set<string>([
-  'admin',
-  'tenant_admin',
-  'system_admin',
-  'superadmin',
-  'super_admin',
-  'client',
-  'applicant',
-]);
-
-const FALLBACK_ENDORSEMENT_ROLE_OPTIONS: readonly EndorsementRoleOption[] = [
-  { token: 'regional_director', label: 'Regional Director' },
-  { token: 'chief_eod', label: 'Chief of EOD' },
-  { token: 'legal', label: 'Legal' },
-  { token: 'evaluator', label: 'Evaluator' },
-];
 
 interface RegionalConfigTabProps {
   configs: RegionalConfigCard[];
@@ -141,7 +124,12 @@ export function RegionalConfigTab({
   const { colors, isDark } = useTheme();
   const { width } = useWindowDimensions();
   const isMobile = width < 768;
-  const { roles: tenantRoles } = useAdminRoles(tenantId);
+  const {
+    roles: tenantRoles,
+    isLoading: isLoadingTenantRoles,
+    isError: isTenantRolesError,
+    refetch: refetchTenantRoles,
+  } = useAdminRoles(tenantId);
 
   const [isEmailNotificationActive, setIsEmailNotificationActive] = useState(
     enableInternalEmailNotifications !== false
@@ -161,10 +149,21 @@ export function RegionalConfigTab({
     allowSystemAdminDataVisibility !== false
   );
   const [isSavingSystemAdminVisibility, setIsSavingSystemAdminVisibility] = useState(false);
+  const endorsementRoleOptions = useMemo<EndorsementRoleOption[]>(
+    () => buildTenantEndorsementRoleOptions(tenantRoles, tenantId),
+    [tenantRoles, tenantId]
+  );
+
+  const defaultEndorsementRoleTokens = useMemo<string[]>(
+    () => resolveTenantDefaultEndorsementTokens(endorsementRoleOptions),
+    [endorsementRoleOptions]
+  );
+
   const [selectedEndorsementOnlyRoles, setSelectedEndorsementOnlyRoles] = useState<string[]>(
+    endorsementOnlyEvaluationRoles !== undefined ? endorsementOnlyEvaluationRoles : []
+  );
+  const [hasInitializedEndorsementDefaults, setHasInitializedEndorsementDefaults] = useState(
     endorsementOnlyEvaluationRoles !== undefined
-      ? endorsementOnlyEvaluationRoles
-      : [...DEFAULT_ENDORSEMENT_ONLY_EVALUATION_ROLES]
   );
   const [isSavingEndorsementRoles, setIsSavingEndorsementRoles] = useState(false);
   const [isAllowCombinationApplicationsEnabled, setIsAllowCombinationApplicationsEnabled] = useState(
@@ -209,12 +208,19 @@ export function RegionalConfigTab({
   }, [allowSystemAdminDataVisibility]);
 
   useEffect(() => {
-    setSelectedEndorsementOnlyRoles(
-      endorsementOnlyEvaluationRoles !== undefined
-        ? endorsementOnlyEvaluationRoles
-        : [...DEFAULT_ENDORSEMENT_ONLY_EVALUATION_ROLES]
-    );
-  }, [endorsementOnlyEvaluationRoles]);
+    if (endorsementOnlyEvaluationRoles !== undefined) {
+      setSelectedEndorsementOnlyRoles(endorsementOnlyEvaluationRoles);
+      setHasInitializedEndorsementDefaults(true);
+    } else if (!hasInitializedEndorsementDefaults && endorsementRoleOptions.length > 0) {
+      setSelectedEndorsementOnlyRoles(defaultEndorsementRoleTokens);
+      setHasInitializedEndorsementDefaults(true);
+    }
+  }, [
+    endorsementOnlyEvaluationRoles,
+    hasInitializedEndorsementDefaults,
+    endorsementRoleOptions.length,
+    defaultEndorsementRoleTokens,
+  ]);
 
   useEffect(() => {
     setIsAllowCombinationApplicationsEnabled(allowCombinationApplications === true);
@@ -236,63 +242,28 @@ export function RegionalConfigTab({
     setIsReturnToEvaluatorAfterRdEnabled(returnToEvaluatorAfterRdApproval !== false);
   }, [returnToEvaluatorAfterRdApproval]);
 
-  const normalizedSelectedEndorsementRoles = useMemo(() => {
-    const tokens = new Set<string>();
-    for (const role of selectedEndorsementOnlyRoles) {
-      const normalized = normalizeRoleToken(role);
-      if (normalized.length > 0) {
-        tokens.add(normalized);
-      }
-    }
-    return tokens;
-  }, [selectedEndorsementOnlyRoles]);
+  const resolvedSelectedEndorsementTokens = useMemo<string[]>(
+    () => resolveRealSelectedEndorsementTokens(selectedEndorsementOnlyRoles, endorsementRoleOptions),
+    [selectedEndorsementOnlyRoles, endorsementRoleOptions]
+  );
 
-  const endorsementRoleOptions = useMemo<EndorsementRoleOption[]>(() => {
-    const optionMap = new Map<string, string>();
-
-    for (const fallback of FALLBACK_ENDORSEMENT_ROLE_OPTIONS) {
-      optionMap.set(fallback.token, fallback.label);
-    }
-
-    for (const role of tenantRoles) {
-      const rawToken = role.key && role.key.trim().length > 0 ? role.key : role.name;
-      const normalized = normalizeRoleToken(rawToken);
-      if (normalized.length === 0 || EXCLUDED_ENDORSEMENT_ROLE_TOKENS.has(normalized)) {
-        continue;
-      }
-      const displayLabel = role.name && role.name.trim().length > 0 ? role.name.trim() : normalized;
-      optionMap.set(normalized, displayLabel);
-    }
-
-    for (const selected of selectedEndorsementOnlyRoles) {
-      const normalized = normalizeRoleToken(selected);
-      if (normalized.length === 0 || EXCLUDED_ENDORSEMENT_ROLE_TOKENS.has(normalized)) {
-        continue;
-      }
-      if (!optionMap.has(normalized)) {
-        optionMap.set(normalized, selected.trim() || normalized);
-      }
-    }
-
-    return Array.from(optionMap.entries()).map(([token, label]) => ({ token, label }));
-  }, [tenantRoles, selectedEndorsementOnlyRoles]);
+  const normalizedSelectedEndorsementRoles = useMemo(
+    () => new Set<string>(resolvedSelectedEndorsementTokens),
+    [resolvedSelectedEndorsementTokens]
+  );
 
   const baselineEndorsementOnlyRoles = useMemo<string[]>(() => {
-    return endorsementOnlyEvaluationRoles !== undefined
-      ? endorsementOnlyEvaluationRoles
-      : [...DEFAULT_ENDORSEMENT_ONLY_EVALUATION_ROLES];
-  }, [endorsementOnlyEvaluationRoles]);
+    const rawBaseline =
+      endorsementOnlyEvaluationRoles !== undefined
+        ? endorsementOnlyEvaluationRoles
+        : defaultEndorsementRoleTokens;
+    return resolveRealSelectedEndorsementTokens(rawBaseline, endorsementRoleOptions);
+  }, [endorsementOnlyEvaluationRoles, defaultEndorsementRoleTokens, endorsementRoleOptions]);
 
-  const normalizedBaselineEndorsementRoles = useMemo(() => {
-    const tokens = new Set<string>();
-    for (const role of baselineEndorsementOnlyRoles) {
-      const normalized = normalizeRoleToken(role);
-      if (normalized.length > 0) {
-        tokens.add(normalized);
-      }
-    }
-    return tokens;
-  }, [baselineEndorsementOnlyRoles]);
+  const normalizedBaselineEndorsementRoles = useMemo(
+    () => new Set<string>(baselineEndorsementOnlyRoles),
+    [baselineEndorsementOnlyRoles]
+  );
 
   const isEndorsementRolesDirty = useMemo(() => {
     if (normalizedSelectedEndorsementRoles.size !== normalizedBaselineEndorsementRoles.size) {
@@ -307,13 +278,13 @@ export function RegionalConfigTab({
   }, [normalizedSelectedEndorsementRoles, normalizedBaselineEndorsementRoles]);
 
   const isDefaultEndorsementSelection = useMemo(() => {
-    if (normalizedSelectedEndorsementRoles.size !== DEFAULT_ENDORSEMENT_ONLY_EVALUATION_ROLES.length) {
+    if (normalizedSelectedEndorsementRoles.size !== defaultEndorsementRoleTokens.length) {
       return false;
     }
-    return DEFAULT_ENDORSEMENT_ONLY_EVALUATION_ROLES.every((role) =>
-      normalizedSelectedEndorsementRoles.has(normalizeRoleToken(role))
+    return defaultEndorsementRoleTokens.every((token) =>
+      normalizedSelectedEndorsementRoles.has(token)
     );
-  }, [normalizedSelectedEndorsementRoles]);
+  }, [normalizedSelectedEndorsementRoles, defaultEndorsementRoleTokens]);
 
   const [pendingConfigConfirm, setPendingConfigConfirm] = useState<PendingConfigConfirmation | null>(null);
   const [isConfirmingConfig, setIsConfirmingConfig] = useState(false);
@@ -359,15 +330,15 @@ export function RegionalConfigTab({
 
     const exists = normalizedSelectedEndorsementRoles.has(normalized);
     const nextRoles = exists
-      ? selectedEndorsementOnlyRoles.filter((role) => normalizeRoleToken(role) !== normalized)
-      : [...selectedEndorsementOnlyRoles.filter((role) => normalizeRoleToken(role) !== normalized), normalized];
+      ? resolvedSelectedEndorsementTokens.filter((role) => role !== normalized)
+      : [...resolvedSelectedEndorsementTokens, normalized];
 
     setSelectedEndorsementOnlyRoles(nextRoles);
   };
 
   const requestSaveEndorsementOnlyRoles = () => {
     if (isSavingEndorsementRoles || !isEndorsementRolesDirty) return;
-    const rolesToSave = [...selectedEndorsementOnlyRoles];
+    const rolesToSave = [...resolvedSelectedEndorsementTokens];
     setPendingConfigConfirm({
       title: 'Confirm Endorsement-Only Roles',
       description:
@@ -383,7 +354,7 @@ export function RegionalConfigTab({
 
   const requestResetEndorsementOnlyRoles = () => {
     if (isSavingEndorsementRoles) return;
-    const defaultRoles = [...DEFAULT_ENDORSEMENT_ONLY_EVALUATION_ROLES];
+    const defaultRoles = [...defaultEndorsementRoleTokens];
     setPendingConfigConfirm({
       title: 'Reset Endorsement-Only Roles to Default',
       description:
@@ -1814,70 +1785,143 @@ export function RegionalConfigTab({
                 </View>
               </View>
 
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: SPACING[8] }}>
-                {endorsementRoleOptions.map((option) => {
-                  const isSelected = normalizedSelectedEndorsementRoles.has(option.token);
+              {isLoadingTenantRoles ? (
+                <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, color: colors.textMuted }}>
+                  Loading available roles...
+                </Text>
+              ) : isTenantRolesError ? (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACING[8] }}>
+                  <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, color: colors.semantic.error }}>
+                    Unable to load roles for this office.
+                  </Text>
+                  <Pressable
+                    onPress={refetchTenantRoles}
+                    style={{
+                      paddingHorizontal: 10,
+                      paddingVertical: 5,
+                      borderRadius: RADIUS.sm,
+                      borderWidth: 1,
+                      borderColor: colors.border,
+                    }}
+                  >
+                    <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 11, fontWeight: TYPOGRAPHY.weights.semibold, color: colors.text }}>
+                      Retry
+                    </Text>
+                  </Pressable>
+                </View>
+              ) : endorsementRoleOptions.length === 0 ? (
+                <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, color: colors.textMuted }}>
+                  No eligible roles found for this regional office.
+                </Text>
+              ) : (
+                (() => {
+                  const standardOptions = endorsementRoleOptions.filter((opt) => opt.scope === 'standard');
+                  const tenantOptions = endorsementRoleOptions.filter((opt) => opt.scope === 'tenant');
+                  const renderRoleChip = (option: EndorsementRoleOption) => {
+                    const isSelected = normalizedSelectedEndorsementRoles.has(option.token);
+                    return (
+                      <Pressable
+                        key={option.id || option.token}
+                        onPress={() => {
+                          handleToggleEndorsementOnlyRoleDraft(option.token);
+                        }}
+                        disabled={isSavingEndorsementRoles}
+                        style={({ pressed }) => [
+                          {
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 8,
+                            paddingHorizontal: 12,
+                            paddingVertical: 8,
+                            borderRadius: RADIUS.button,
+                            borderWidth: 1,
+                            borderColor: isSelected
+                              ? (isDark ? colors.brand[500] : colors.brand.primary)
+                              : colors.border,
+                            backgroundColor: isSelected
+                              ? (isDark ? 'rgba(79, 70, 229, 0.18)' : '#EEF2FF')
+                              : (isDark ? colors.neutral[800] : colors.neutral[50]),
+                            opacity: isSavingEndorsementRoles ? 0.6 : pressed ? 0.85 : 1,
+                          },
+                          Platform.select({ web: { cursor: 'pointer' } }),
+                        ]}
+                      >
+                        <View
+                          style={{
+                            width: 16,
+                            height: 16,
+                            borderRadius: 4,
+                            borderWidth: 1.5,
+                            borderColor: isSelected
+                              ? (isDark ? colors.brand[400] : colors.brand.primary)
+                              : colors.border,
+                            backgroundColor: isSelected
+                              ? (isDark ? colors.brand[500] : colors.brand.primary)
+                              : 'transparent',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                          }}
+                        >
+                          {isSelected && <Lucide name="check" size={10} color={COLORS.neutral.white} />}
+                        </View>
+                        <Text
+                          style={{
+                            fontFamily: TYPOGRAPHY.fonts.primary,
+                            fontSize: 12,
+                            fontWeight: isSelected ? TYPOGRAPHY.weights.semibold : TYPOGRAPHY.weights.medium,
+                            color: isSelected
+                              ? (isDark ? colors.brand[300] : colors.brand.primary)
+                              : colors.text,
+                          }}
+                        >
+                          {option.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  };
+
                   return (
-                    <Pressable
-                      key={option.token}
-                      onPress={() => {
-                        handleToggleEndorsementOnlyRoleDraft(option.token);
-                      }}
-                      disabled={isSavingEndorsementRoles}
-                      style={({ pressed }) => [
-                        {
-                          flexDirection: 'row',
-                          alignItems: 'center',
-                          gap: 8,
-                          paddingHorizontal: 12,
-                          paddingVertical: 8,
-                          borderRadius: RADIUS.button,
-                          borderWidth: 1,
-                          borderColor: isSelected
-                            ? (isDark ? colors.brand[500] : colors.brand.primary)
-                            : colors.border,
-                          backgroundColor: isSelected
-                            ? (isDark ? 'rgba(79, 70, 229, 0.18)' : '#EEF2FF')
-                            : (isDark ? colors.neutral[800] : colors.neutral[50]),
-                          opacity: isSavingEndorsementRoles ? 0.6 : pressed ? 0.85 : 1,
-                        },
-                        Platform.select({ web: { cursor: 'pointer' } }),
-                      ]}
-                    >
-                      <View
-                        style={{
-                          width: 16,
-                          height: 16,
-                          borderRadius: 4,
-                          borderWidth: 1.5,
-                          borderColor: isSelected
-                            ? (isDark ? colors.brand[400] : colors.brand.primary)
-                            : colors.border,
-                          backgroundColor: isSelected
-                            ? (isDark ? colors.brand[500] : colors.brand.primary)
-                            : 'transparent',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                        }}
-                      >
-                        {isSelected && <Lucide name="check" size={10} color={COLORS.neutral.white} />}
-                      </View>
-                      <Text
-                        style={{
-                          fontFamily: TYPOGRAPHY.fonts.primary,
-                          fontSize: 12,
-                          fontWeight: isSelected ? TYPOGRAPHY.weights.semibold : TYPOGRAPHY.weights.medium,
-                          color: isSelected
-                            ? (isDark ? colors.brand[300] : colors.brand.primary)
-                            : colors.text,
-                        }}
-                      >
-                        {option.label}
-                      </Text>
-                    </Pressable>
+                    <View style={{ gap: SPACING[10] }}>
+                      {standardOptions.length > 0 && (
+                        <View style={{ gap: 6 }}>
+                          {tenantOptions.length > 0 && (
+                            <Text
+                              style={{
+                                fontFamily: TYPOGRAPHY.fonts.primary,
+                                fontSize: 11,
+                                fontWeight: TYPOGRAPHY.weights.semibold,
+                                color: colors.textMuted,
+                              }}
+                            >
+                              Standard Roles
+                            </Text>
+                          )}
+                          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: SPACING[8] }}>
+                            {standardOptions.map(renderRoleChip)}
+                          </View>
+                        </View>
+                      )}
+                      {tenantOptions.length > 0 && (
+                        <View style={{ gap: 6 }}>
+                          <Text
+                            style={{
+                              fontFamily: TYPOGRAPHY.fonts.primary,
+                              fontSize: 11,
+                              fontWeight: TYPOGRAPHY.weights.semibold,
+                              color: colors.textMuted,
+                            }}
+                          >
+                            Tenant Roles
+                          </Text>
+                          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: SPACING[8] }}>
+                            {tenantOptions.map(renderRoleChip)}
+                          </View>
+                        </View>
+                      )}
+                    </View>
                   );
-                })}
-              </View>
+                })()
+              )}
             </View>
           </CollapsibleConfigSection>
 

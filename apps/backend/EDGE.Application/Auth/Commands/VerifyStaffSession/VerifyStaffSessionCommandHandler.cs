@@ -232,6 +232,7 @@ public class VerifyStaffSessionCommandHandler : IRequestHandler<VerifyStaffSessi
 
         // 3. Resolve user's actual assigned Role and Permissions
         var assignedRoleNames = new List<string>();
+        var assignedRoleKeys = new List<string>();
         var effectivePermissions = new List<string>();
 
         var systemRoles = await _roleRepository.GetAllAsync(cancellationToken) ?? new List<Role>();
@@ -249,6 +250,10 @@ public class VerifyStaffSessionCommandHandler : IRequestHandler<VerifyStaffSessi
         if (resolvedRole != null)
         {
             assignedRoleNames.Add(resolvedRole.Name);
+            if (!string.IsNullOrWhiteSpace(resolvedRole.Key))
+            {
+                assignedRoleKeys.Add(resolvedRole.Key.Trim());
+            }
             var rolePerms = await _rolePermissionRepository.GetPermissionKeysForRoleAsync(resolvedRole.Id, cancellationToken);
             if (rolePerms != null && rolePerms.Count > 0)
             {
@@ -326,7 +331,8 @@ public class VerifyStaffSessionCommandHandler : IRequestHandler<VerifyStaffSessi
             FirstName: string.IsNullOrWhiteSpace(user?.FirstName) ? null : user.FirstName.Trim(),
             MiddleName: string.IsNullOrWhiteSpace(user?.MiddleName) ? null : user.MiddleName.Trim(),
             LastName: string.IsNullOrWhiteSpace(user?.LastName) ? null : user.LastName.Trim(),
-            Suffix: string.IsNullOrWhiteSpace(user?.Suffix) ? null : user.Suffix.Trim()
+            Suffix: string.IsNullOrWhiteSpace(user?.Suffix) ? null : user.Suffix.Trim(),
+            AssignedRoleKeys: assignedRoleKeys
         );
 
         return ApiResponse<VerifyStaffSessionDto>.Success(dto, "Staff tenant membership verified successfully.");

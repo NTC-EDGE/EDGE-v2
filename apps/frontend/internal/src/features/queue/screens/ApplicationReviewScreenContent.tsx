@@ -109,10 +109,11 @@ export function ApplicationReviewScreenContent({
       isRoleEndorsementOnlyForEvaluation({
         currentRole,
         userRoles: user?.roles,
+        userRoleKeys: user?.roleKeys,
         configuredRoles: tenantConfig.endorsementOnlyEvaluationRoles,
         isAdmin,
       }),
-    [currentRole, user?.roles, tenantConfig.endorsementOnlyEvaluationRoles, isAdmin]
+    [currentRole, user?.roles, user?.roleKeys, tenantConfig.endorsementOnlyEvaluationRoles, isAdmin]
   );
   const rawUserName = user?.name?.trim();
   const nonGenericUserName = rawUserName && rawUserName.toLowerCase() !== 'user' ? rawUserName : '';

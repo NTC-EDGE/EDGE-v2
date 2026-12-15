@@ -26,6 +26,11 @@ export function normalizeRoleToken(raw?: string | null): string {
   return slug;
 }
 
+export function compactRoleToken(raw?: string | null): string {
+  const normalized = normalizeRoleToken(raw);
+  return normalized.length === 0 ? '' : normalized.replace(/_/g, '');
+}
+
 export function isLegalRoleToken(
   currentRole?: string | null,
   userRoles?: readonly string[] | null
@@ -67,10 +72,11 @@ export function isComplaintOrRequestApp(app: {
 export function isRoleEndorsementOnlyForEvaluation(params: {
   currentRole?: string | null;
   userRoles?: readonly string[] | null;
+  userRoleKeys?: readonly string[] | null;
   configuredRoles?: readonly string[] | null;
   isAdmin?: boolean;
 }): boolean {
-  const { currentRole, userRoles, configuredRoles, isAdmin = false } = params;
+  const { currentRole, userRoles, userRoleKeys, configuredRoles, isAdmin = false } = params;
   if (isAdmin) {
     return false;
   }
@@ -86,6 +92,7 @@ export function isRoleEndorsementOnlyForEvaluation(params: {
 
   const exactSet = new Set<string>();
   const normalizedSet = new Set<string>();
+  const compactSet = new Set<string>();
 
   for (const entry of effectiveConfigured) {
     if (typeof entry !== 'string') continue;
@@ -95,6 +102,10 @@ export function isRoleEndorsementOnlyForEvaluation(params: {
     const norm = normalizeRoleToken(trimmed);
     if (norm.length > 0) {
       normalizedSet.add(norm);
+      const compact = norm.replace(/_/g, '');
+      if (compact.length > 0) {
+        compactSet.add(compact);
+      }
     }
   }
 
@@ -113,6 +124,13 @@ export function isRoleEndorsementOnlyForEvaluation(params: {
       }
     }
   }
+  if (Array.isArray(userRoleKeys)) {
+    for (const rk of userRoleKeys) {
+      if (typeof rk === 'string' && rk.trim().length > 0) {
+        candidates.push(rk);
+      }
+    }
+  }
 
   return candidates.some((candidate) => {
     const trimmed = candidate.trim().toLowerCase();
@@ -120,7 +138,16 @@ export function isRoleEndorsementOnlyForEvaluation(params: {
       return true;
     }
     const norm = normalizeRoleToken(trimmed);
-    return norm.length > 0 && normalizedSet.has(norm);
+    if (norm.length > 0) {
+      if (normalizedSet.has(norm)) {
+        return true;
+      }
+      const compact = norm.replace(/_/g, '');
+      if (compact.length > 0 && compactSet.has(compact)) {
+        return true;
+      }
+    }
+    return false;
   });
 }
 

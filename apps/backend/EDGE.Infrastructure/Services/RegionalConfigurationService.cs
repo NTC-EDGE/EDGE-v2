@@ -6,6 +6,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
+using EDGE.Application.Applications.Helpers;
 using EDGE.Application.Common.Interfaces;
 using EDGE.Domain.Entities;
 using EDGE.Infrastructure.Persistence;
@@ -148,7 +149,9 @@ public class RegionalConfigurationService : IRegionalConfigurationService
         var returnToEvaluatorAfterRdApproval = returnToEvaluatorAfterRdApprovalConfig == null
             || !bool.TryParse(returnToEvaluatorAfterRdApprovalConfig.Value, out var parsedReturnToEvaluatorAfterRd)
             || parsedReturnToEvaluatorAfterRd;
-        var endorsementOnlyEvaluationRoles = ParseEndorsementOnlyEvaluationRoles(endorsementOnlyRolesConfig?.Value);
+        var endorsementOnlyEvaluationRoles = endorsementOnlyRolesConfig?.Value == null
+            ? await ResolveDefaultEndorsementOnlyEvaluationRolesAsync(resolvedTenantId, cancellationToken)
+            : ParseEndorsementOnlyEvaluationRoles(endorsementOnlyRolesConfig.Value);
 
         async Task<string> ReadSignatoryAsync(string fieldKey, string defaultValue)
         {
@@ -516,6 +519,53 @@ public class RegionalConfigurationService : IRegionalConfigurationService
         "chief_eod",
         "legal"
     };
+
+    private async Task<List<string>> ResolveDefaultEndorsementOnlyEvaluationRolesAsync(
+        Guid tenantId,
+        CancellationToken cancellationToken)
+    {
+        var query = _context.Roles
+            .AsNoTracking()
+            .Where(r => !r.IsSystemRole);
+
+        if (tenantId != Guid.Empty)
+        {
+            query = query.Where(r => r.TenantId == null || r.TenantId == tenantId);
+        }
+        else
+        {
+            query = query.Where(r => r.TenantId == null);
+        }
+
+        var availableRoles = await query
+            .Select(r => new { r.Key, r.Name })
+            .ToListAsync(cancellationToken);
+
+        // If no roles are seeded yet (e.g., minimal unit-test in-memory context), fall back safely
+        if (availableRoles.Count == 0)
+        {
+            return new List<string>(DefaultEndorsementOnlyRoles);
+        }
+
+        var matchedDefaults = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var role in availableRoles)
+        {
+            if (!EvaluationTakePolicyHelper.MatchesConfiguredRole(role.Key, role.Name, DefaultEndorsementOnlyRoles))
+            {
+                continue;
+            }
+
+            var rawToken = !string.IsNullOrWhiteSpace(role.Key) ? role.Key : role.Name;
+            var normalized = EvaluationTakePolicyHelper.NormalizeRoleToken(rawToken);
+            if (!string.IsNullOrEmpty(normalized) && seen.Add(normalized))
+            {
+                matchedDefaults.Add(normalized);
+            }
+        }
+
+        return matchedDefaults;
+    }
 
     private static List<string> ParseEndorsementOnlyEvaluationRoles(string? rawJson)
     {

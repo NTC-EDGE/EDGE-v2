@@ -69,6 +69,47 @@ public class EndorsementOnlyEvaluationPolicyTests
         loadedEmpty.EndorsementOnlyEvaluationRoles.Should().BeEmpty();
     }
 
+    [Fact]
+    public async Task RegionalConfigurationService_ShouldIntersectDefaultEndorsementOnlyRoles_WithTenantRealRoles()
+    {
+        var options = new DbContextOptionsBuilder<ApplicationDbContext>()
+            .UseInMemoryDatabase(databaseName: $"EndorsementRealRolesTests_{Guid.NewGuid()}")
+            .Options;
+        var context = new ApplicationDbContext(options);
+
+        // Seed only Regional Director, Legal Officer, Evaluator (standard), and Higher-Ups (tenant-custom) — NO Chief of EOD
+        context.Roles.AddRange(
+            new Role { Id = Guid.NewGuid(), Name = "Regional Director", Key = "regional_director", TenantId = null, IsSystemRole = false },
+            new Role { Id = Guid.NewGuid(), Name = "Legal Officer", Key = "legal_officer", TenantId = null, IsSystemRole = false },
+            new Role { Id = Guid.NewGuid(), Name = "Evaluator", Key = "evaluator", TenantId = null, IsSystemRole = false },
+            new Role { Id = Guid.NewGuid(), Name = "Higher-Ups", Key = "higherups", TenantId = TestTenantId, IsSystemRole = false }
+        );
+        await context.SaveChangesAsync();
+
+        var configRepoMock = new Mock<ISystemConfigRepository>();
+        configRepoMock
+            .Setup(r => r.GetByKeyAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((SystemConfig?)null);
+        var uowMock = new Mock<IUnitOfWork>();
+
+        var service = new RegionalConfigurationService(context, configRepoMock.Object, uowMock.Object);
+        var config = await service.GetConfigurationAsync(TestTenantId);
+
+        config.EndorsementOnlyEvaluationRoles.Should().BeEquivalentTo(new[] { "regional_director", "legal" });
+        config.EndorsementOnlyEvaluationRoles.Should().NotContain("chief_eod");
+    }
+
+    [Fact]
+    public void MatchesConfiguredRole_ShouldMatchHyphenatedCustomRoleNameAgainstCompactKey()
+    {
+        EvaluationTakePolicyHelper.MatchesConfiguredRole("higherups", "Higher-Ups", new[] { "higher_ups" })
+            .Should().BeTrue();
+        EvaluationTakePolicyHelper.MatchesConfiguredRole(null, "Higher-Ups", new[] { "higherups" })
+            .Should().BeTrue();
+        EvaluationTakePolicyHelper.MatchesConfiguredRole("higher_ups", "Higher-Ups", new[] { "higherups" })
+            .Should().BeTrue();
+    }
+
     // ─── EvaluationTakePolicyHelper Unit Tests ───────────────────────────────
 
     [Theory]
