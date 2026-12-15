@@ -170,4 +170,115 @@ public class CreateMeetingCommandHandlerTests
         await act.Should().ThrowAsync<InvalidOperationException>();
         _unitOfWorkMock.Verify(u => u.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
     }
+
+    [Fact]
+    public async Task Handle_ShouldRejectCrossRegionParticipant_WhenScopeIsIntraRegional()
+    {
+        var currentUserId = Guid.NewGuid();
+        var otherRegionOfficerId = Guid.NewGuid();
+        var regionOneId = Guid.NewGuid();
+        var regionTwoId = Guid.NewGuid();
+
+        var currentUser = new User { Id = currentUserId, FirstName = "Host", LastName = "Officer" };
+        var otherUser = new User { Id = otherRegionOfficerId, FirstName = "Other", LastName = "Accountant" };
+        var regionOne = new Tenant { Id = regionOneId, Name = "Region I", Code = "R1", IsActive = true };
+        var regionTwo = new Tenant { Id = regionTwoId, Name = "Region II", Code = "R2", IsActive = true };
+
+        _userRepositoryMock
+            .Setup(r => r.ResolveCurrentUserAsync(_currentUserServiceMock.Object, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(currentUser);
+        _userRepositoryMock
+            .Setup(r => r.GetByIdAsync(otherRegionOfficerId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(otherUser);
+        _tenantRepositoryMock
+            .Setup(r => r.GetAllAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<Tenant> { regionOne, regionTwo });
+        _tenantMemberRepositoryMock
+            .Setup(r => r.GetMembersByUserAsync(currentUserId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<TenantMember>
+            {
+                new() { Id = Guid.NewGuid(), UserId = currentUserId, TenantId = regionOneId, Tenant = regionOne, Role = new Role { Key = "evaluator", Name = "Evaluator" } }
+            });
+        _tenantMemberRepositoryMock
+            .Setup(r => r.GetMembersByUserAsync(otherRegionOfficerId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<TenantMember>
+            {
+                new() { Id = Guid.NewGuid(), UserId = otherRegionOfficerId, TenantId = regionTwoId, Tenant = regionTwo, Role = new Role { Key = "accountant", Name = "Accountant" } }
+            });
+
+        var command = new CreateMeetingCommand(
+            Title: "Regional Only Sync",
+            Description: null,
+            Scope: ConversationScope.IntraRegional,
+            TenantId: regionOneId,
+            ScheduledStartTime: DateTimeOffset.UtcNow,
+            ScheduledEndTime: DateTimeOffset.UtcNow.AddHours(1),
+            ParticipantUserIds: new List<Guid> { otherRegionOfficerId });
+
+        var act = async () => await _handler.Handle(command, CancellationToken.None);
+
+        await act.Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage("*same regional office*");
+        _unitOfWorkMock.Verify(u => u.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Handle_ShouldAllowCrossRegionParticipant_WhenScopeIsInterRegional()
+    {
+        var currentUserId = Guid.NewGuid();
+        var otherRegionOfficerId = Guid.NewGuid();
+        var regionOneId = Guid.NewGuid();
+        var regionTwoId = Guid.NewGuid();
+
+        var currentUser = new User { Id = currentUserId, FirstName = "Host", LastName = "Officer" };
+        var otherUser = new User { Id = otherRegionOfficerId, FirstName = "Other", LastName = "RD" };
+        var regionOne = new Tenant { Id = regionOneId, Name = "Region I", Code = "R1", IsActive = true };
+        var regionTwo = new Tenant { Id = regionTwoId, Name = "Region II", Code = "R2", IsActive = true };
+
+        _userRepositoryMock
+            .Setup(r => r.ResolveCurrentUserAsync(_currentUserServiceMock.Object, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(currentUser);
+        _userRepositoryMock
+            .Setup(r => r.GetByIdAsync(otherRegionOfficerId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(otherUser);
+        _tenantRepositoryMock
+            .Setup(r => r.GetAllAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<Tenant> { regionOne, regionTwo });
+        _tenantMemberRepositoryMock
+            .Setup(r => r.GetMembersByUserAsync(currentUserId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<TenantMember>
+            {
+                new() { Id = Guid.NewGuid(), UserId = currentUserId, TenantId = regionOneId, Tenant = regionOne, Role = new Role { Key = "cashier", Name = "Cashier" } }
+            });
+        _tenantMemberRepositoryMock
+            .Setup(r => r.GetMembersByUserAsync(otherRegionOfficerId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<TenantMember>
+            {
+                new() { Id = Guid.NewGuid(), UserId = otherRegionOfficerId, TenantId = regionTwoId, Tenant = regionTwo, Role = new Role { Key = "regional_director", Name = "Regional Director" } }
+            });
+
+        Meeting? savedMeeting = null;
+        _meetingRepositoryMock
+            .Setup(r => r.AddMeetingAsync(It.IsAny<Meeting>(), It.IsAny<CancellationToken>()))
+            .Callback<Meeting, CancellationToken>((m, _) => savedMeeting = m)
+            .ReturnsAsync((Meeting m, CancellationToken _) => m);
+        _meetingRepositoryMock
+            .Setup(r => r.GetByIdAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => savedMeeting);
+
+        var command = new CreateMeetingCommand(
+            Title: "Inter-Regional RD Briefing",
+            Description: null,
+            Scope: ConversationScope.InterRegional,
+            TenantId: regionOneId,
+            ScheduledStartTime: DateTimeOffset.UtcNow,
+            ScheduledEndTime: DateTimeOffset.UtcNow.AddHours(1),
+            ParticipantUserIds: new List<Guid> { otherRegionOfficerId });
+
+        var result = await _handler.Handle(command, CancellationToken.None);
+
+        result.Should().NotBeNull();
+        result.Scope.Should().Be(ConversationScope.InterRegional);
+        savedMeeting!.Participants.Should().Contain(p => p.UserId == otherRegionOfficerId && p.TenantId == regionTwoId);
+    }
 }

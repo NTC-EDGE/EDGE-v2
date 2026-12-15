@@ -112,6 +112,15 @@ public class CreateMeetingCommandHandler : IRequestHandler<CreateMeetingCommand,
                     throw new InvalidOperationException(TenantParticipantPolicyHelper.NonMemberParticipantRejectedMessage);
                 }
 
+                if (request.Scope == ConversationScope.IntraRegional &&
+                    hostTenantId.HasValue &&
+                    hostTenantId.Value != Guid.Empty &&
+                    eligibleMembership.TenantId != hostTenantId.Value)
+                {
+                    throw new InvalidOperationException(
+                        "Regional-only meetings can only invite officers from the same regional office. Switch Access Scope to Inter-Regional to invite other regions.");
+                }
+
                 meeting.Participants.Add(new MeetingParticipant
                 {
                     UserId = pUserId,

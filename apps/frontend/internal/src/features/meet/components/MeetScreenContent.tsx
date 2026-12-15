@@ -8,8 +8,7 @@ import {
   TextInput,
   Pressable,
 } from 'react-native';
-import { Meeting, meetService, safeAsync, useUsers, useTenantMembers, isClientOrExternalRole } from '@edge/api';
-import { filterEligibleStaffUsers } from '../../chat/utils/chatAttachmentUtils';
+import { Meeting, meetService, safeAsync } from '@edge/api';
 import { AlertToast, Button, EmptyState, Icon, SkeletonLoader, useTheme } from '@edge/ui';
 import { useAuthContext } from '../../auth/context/AuthContext';
 import { useMeetingsList, MeetingFilter } from '../hooks/useMeetingsList';
@@ -43,11 +42,6 @@ export const MeetScreenContent: React.FC = () => {
   const isMobile = width < 768;
 
   const { user } = useAuthContext();
-  const { members: tenantMembers } = useTenantMembers(user?.tenantId, {
-    staffOnly: true,
-    strictTenantScope: true,
-  });
-  const { users: allStaffUsers } = useUsers({ pageSize: 500, staffOnly: true });
   const session = useMeetingSession();
 
   const {
@@ -205,26 +199,22 @@ export const MeetScreenContent: React.FC = () => {
 
   const handleCreateDirectMeeting = async (values: CreateDirectMeetingFormValues) => {
     setIsSubmitting(true);
-    const queryLower = values.colleagueEmailOrId.trim().toLowerCase();
-    const matchedMember = tenantMembers.find(
-      (m) =>
-        !m.isDeleted &&
-        !m.isVacant &&
-        !isClientOrExternalRole(m.roleKey, m.roleName) &&
-        ((m.userId !== null && m.userId !== undefined && m.userId.toLowerCase() === queryLower) ||
-          m.userEmail.toLowerCase() === queryLower)
+    const trimmed = values.colleagueEmailOrId.trim();
+    const queryLower = trimmed.toLowerCase();
+
+    const [directory] = await safeAsync(
+      meetService.getEligibleMembers({
+        scope: values.scope,
+        search: trimmed,
+        pageSize: 15,
+      })
     );
-    const eligibleStaff = filterEligibleStaffUsers(allStaffUsers);
-    const matchedStaffUser = eligibleStaff.find(
-      (u) => u.id.toLowerCase() === queryLower || u.email.toLowerCase() === queryLower
+    const matchedOfficer = directory?.items.find(
+      (u) => u.userId.toLowerCase() === queryLower || u.email.toLowerCase() === queryLower
     );
 
-    const targetUserId = matchedMember?.userId ?? matchedStaffUser?.id ?? values.colleagueEmailOrId;
-    const targetName = matchedMember
-      ? `${matchedMember.userFirstName} ${matchedMember.userLastName}`.trim()
-      : matchedStaffUser
-        ? `${matchedStaffUser.firstName} ${matchedStaffUser.lastName}`.trim()
-        : values.colleagueEmailOrId;
+    const targetUserId = matchedOfficer?.userId ?? trimmed;
+    const targetName = matchedOfficer?.fullName || trimmed;
     const title = values.title?.trim() || `Direct Call with ${targetName}`;
 
     const [newMeet, err] = await safeAsync(

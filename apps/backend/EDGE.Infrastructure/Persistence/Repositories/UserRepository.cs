@@ -179,6 +179,186 @@ public class UserRepository : IUserRepository
         return (items, totalCount);
     }
 
+    public async Task<(List<TenantMember> Items, int TotalCount)> GetEligibleColleagueMembershipsAsync(
+        Guid? targetTenantId = null,
+        Guid? regionId = null,
+        string? roleFilter = null,
+        string? searchTerm = null,
+        Guid? excludeUserId = null,
+        Guid? preferredTenantId = null,
+        int pageNumber = 1,
+        int pageSize = 100,
+        CancellationToken cancellationToken = default)
+    {
+        var excludedTokens = new[]
+        {
+            "client",
+            "applicant",
+            "standard_user",
+            "standarduser",
+            "customer",
+            "public",
+            "guest",
+            "external"
+        };
+
+        var query = _context.TenantMembers
+            .AsNoTracking()
+            .Include(tm => tm.User)
+            .Include(tm => tm.Role)
+            .Include(tm => tm.Tenant)
+                .ThenInclude(t => t.Region)
+            .Include(tm => tm.FieldOffice)
+            .Where(tm =>
+                !tm.IsDeleted &&
+                !tm.IsVacant &&
+                tm.UserId.HasValue &&
+                tm.UserId.Value != Guid.Empty &&
+                tm.User != null &&
+                !tm.User.IsDeleted &&
+                tm.TenantId != Guid.Empty &&
+                tm.Tenant != null &&
+                !tm.Tenant.IsDeleted &&
+                tm.Tenant.IsActive &&
+                tm.Role != null &&
+                !tm.Role.IsDeleted &&
+                !excludedTokens.Contains(tm.Role.Key.ToLower()) &&
+                !excludedTokens.Contains(tm.Role.Name.ToLower()) &&
+                !tm.Role.Key.ToLower().Contains("client") &&
+                !tm.Role.Key.ToLower().Contains("applicant") &&
+                !tm.Role.Name.ToLower().Contains("client") &&
+                !tm.Role.Name.ToLower().Contains("applicant"));
+
+        if (excludeUserId.HasValue && excludeUserId.Value != Guid.Empty)
+        {
+            query = query.Where(tm => tm.UserId != excludeUserId.Value);
+        }
+
+        if (targetTenantId.HasValue && targetTenantId.Value != Guid.Empty)
+        {
+            query = query.Where(tm => tm.TenantId == targetTenantId.Value);
+        }
+
+        if (regionId.HasValue && regionId.Value != Guid.Empty)
+        {
+            query = query.Where(tm => tm.Tenant != null && tm.Tenant.RegionId == regionId.Value);
+        }
+
+        if (!string.IsNullOrWhiteSpace(roleFilter))
+        {
+            var normalizedRole = roleFilter.Trim().ToLower();
+            if (normalizedRole != "all")
+            {
+                var normalizedUnderscore = normalizedRole.Replace(" ", "_").Replace("-", "_");
+                if (normalizedRole == "rd" || normalizedUnderscore == "regional_director" || normalizedRole == "regional director")
+                {
+                    query = query.Where(tm =>
+                        tm.Role != null && (
+                            tm.Role.Key.ToLower() == "regional_director" ||
+                            tm.Role.Key.ToLower() == "rd" ||
+                            tm.Role.Name.ToLower().Contains("regional director")));
+                }
+                else if (normalizedRole == "accountant")
+                {
+                    query = query.Where(tm =>
+                        tm.Role != null && (
+                            tm.Role.Key.ToLower() == "accountant" ||
+                            tm.Role.Name.ToLower().Contains("accountant")));
+                }
+                else if (normalizedRole == "cashier")
+                {
+                    query = query.Where(tm =>
+                        tm.Role != null && (
+                            tm.Role.Key.ToLower() == "cashier" ||
+                            tm.Role.Name.ToLower().Contains("cashier")));
+                }
+                else if (normalizedRole == "legal" || normalizedRole == "legal officer" || normalizedUnderscore == "legal_officer")
+                {
+                    query = query.Where(tm =>
+                        tm.Role != null && (
+                            tm.Role.Key.ToLower() == "legal" ||
+                            tm.Role.Key.ToLower() == "legal_officer" ||
+                            tm.Role.Name.ToLower().Contains("legal")));
+                }
+                else if (normalizedUnderscore == "chief_of_eod" || normalizedRole == "chief of eod")
+                {
+                    query = query.Where(tm =>
+                        tm.Role != null && (
+                            tm.Role.Key.ToLower() == "chief_of_eod" ||
+                            tm.Role.Name.ToLower().Contains("chief of eod")));
+                }
+                else if (normalizedRole == "evaluator")
+                {
+                    query = query.Where(tm =>
+                        tm.Role != null && (
+                            tm.Role.Key.ToLower() == "evaluator" ||
+                            tm.Role.Name.ToLower().Contains("evaluator")));
+                }
+                else if (normalizedRole == "admin" || normalizedRole == "administrator")
+                {
+                    query = query.Where(tm =>
+                        tm.Role != null && (
+                            tm.Role.Key.ToLower() == "admin" ||
+                            tm.Role.Name.ToLower() == "administrator" ||
+                            tm.Role.Name.ToLower() == "admin"));
+                }
+                else
+                {
+                    query = query.Where(tm =>
+                        tm.Role != null && (
+                            tm.Role.Key.ToLower() == normalizedRole ||
+                            tm.Role.Key.ToLower() == normalizedUnderscore ||
+                            tm.Role.Name.ToLower() == normalizedRole));
+                }
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(searchTerm))
+        {
+            var term = searchTerm.Trim().ToLower();
+            query = query.Where(tm =>
+                (tm.User != null && !string.IsNullOrEmpty(tm.User.FirstName) && tm.User.FirstName.ToLower().Contains(term)) ||
+                (tm.User != null && !string.IsNullOrEmpty(tm.User.LastName) && tm.User.LastName.ToLower().Contains(term)) ||
+                (tm.User != null && ((tm.User.FirstName ?? "") + " " + (tm.User.LastName ?? "")).ToLower().Contains(term)) ||
+                (tm.User != null && !string.IsNullOrEmpty(tm.User.Email) && tm.User.Email.ToLower().Contains(term)) ||
+                (tm.Role != null && !string.IsNullOrEmpty(tm.Role.Name) && tm.Role.Name.ToLower().Contains(term)) ||
+                (tm.Role != null && !string.IsNullOrEmpty(tm.Role.Key) && tm.Role.Key.ToLower().Contains(term)) ||
+                (tm.Tenant != null && !string.IsNullOrEmpty(tm.Tenant.Name) && tm.Tenant.Name.ToLower().Contains(term)) ||
+                (tm.Tenant != null && !string.IsNullOrEmpty(tm.Tenant.Code) && tm.Tenant.Code.ToLower().Contains(term)) ||
+                (tm.FieldOffice != null && !string.IsNullOrEmpty(tm.FieldOffice.Name) && tm.FieldOffice.Name.ToLower().Contains(term)) ||
+                (!string.IsNullOrEmpty(tm.Division) && tm.Division.ToLower().Contains(term)) ||
+                (!string.IsNullOrEmpty(tm.Designation) && tm.Designation.ToLower().Contains(term)));
+        }
+
+        var matchedMemberships = await query
+            .OrderBy(tm => tm.User!.FirstName)
+            .ThenBy(tm => tm.User!.LastName)
+            .ThenBy(tm => tm.Tenant!.Code)
+            .ToListAsync(cancellationToken);
+
+        // Deduplicate by UserId, preferring the membership in targetTenantId or preferredTenantId
+        var deduped = matchedMemberships
+            .GroupBy(tm => tm.UserId!.Value)
+            .Select(g =>
+                (targetTenantId.HasValue && targetTenantId.Value != Guid.Empty
+                    ? g.FirstOrDefault(m => m.TenantId == targetTenantId.Value)
+                    : null)
+                ?? (preferredTenantId.HasValue && preferredTenantId.Value != Guid.Empty
+                    ? g.FirstOrDefault(m => m.TenantId == preferredTenantId.Value)
+                    : null)
+                ?? g.First())
+            .OrderBy(tm => tm.User?.FirstName ?? string.Empty)
+            .ThenBy(tm => tm.User?.LastName ?? string.Empty)
+            .ToList();
+
+        var totalCount = deduped.Count;
+        var page = Math.Max(1, pageNumber);
+        var size = Math.Clamp(pageSize <= 0 ? 100 : pageSize, 1, 500);
+        var pagedItems = deduped.Skip((page - 1) * size).Take(size).ToList();
+
+        return (pagedItems, totalCount);
+    }
+
     public async Task<int> CountSuperAdminsAsync(CancellationToken cancellationToken = default)
     {
         return await _context.Users

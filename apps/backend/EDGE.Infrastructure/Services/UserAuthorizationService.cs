@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using EDGE.Application.Common.Interfaces;
+using EDGE.Application.TenantMembers.Queries;
 using EDGE.Domain.Authorization;
 using EDGE.Domain.Entities;
 using EDGE.Infrastructure.Persistence;
@@ -366,7 +367,7 @@ public class UserAuthorizationService : IUserAuthorizationService
                 from tm in _dbContext.TenantMembers
                 join r in _dbContext.Roles on tm.RoleId equals r.Id
                 where tm.UserId == user.Id && !tm.IsDeleted && !tm.IsVacant && !r.IsDeleted && !inactiveTenantIds.Contains(tm.TenantId)
-                select new { tm.TenantId, tm.RoleId, r.Key };
+                select new { tm.TenantId, tm.RoleId, r.Key, r.Name };
 
             if (tenantId.HasValue)
             {
@@ -390,7 +391,7 @@ public class UserAuthorizationService : IUserAuthorizationService
                 .ToListAsync(cancellationToken);
 
             // Ensure foundational read permissions are always available to active staff members within their authorized tenant
-            var basePermissions = new[]
+            var basePermissions = new List<string>
             {
                 Permissions.ReadTenants,
                 Permissions.ReadRoles,
@@ -398,6 +399,26 @@ public class UserAuthorizationService : IUserAuthorizationService
                 Permissions.ReadRequirements,
                 Permissions.ReadUsers
             };
+
+            // Every active internal tenant member (non-client staff, including custom regional roles)
+            // is allowed to access Chat & Regional/Inter-Regional Meetings.
+            var hasInternalStaffMembership = activeMemberships.Any(m =>
+                !GetMembersByTenantQueryHandler.IsExcludedNonEmployeeRole(m.Key, m.Name));
+
+            if (hasInternalStaffMembership)
+            {
+                basePermissions.AddRange(new[]
+                {
+                    Permissions.ReadChat,
+                    Permissions.CreateChat,
+                    Permissions.SendChat,
+                    Permissions.ManageChatParticipants,
+                    Permissions.ReadMeetings,
+                    Permissions.CreateMeetings,
+                    Permissions.ManageMeetingParticipants,
+                    Permissions.ManageMeetingHostControls
+                });
+            }
 
             foreach (var basePerm in basePermissions)
             {

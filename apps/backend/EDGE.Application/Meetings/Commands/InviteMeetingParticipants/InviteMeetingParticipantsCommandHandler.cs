@@ -101,6 +101,15 @@ public class InviteMeetingParticipantsCommandHandler : IRequestHandler<InviteMee
                 throw new InvalidOperationException(TenantParticipantPolicyHelper.NonMemberParticipantRejectedMessage);
             }
 
+            if (meeting.Scope == ConversationScope.IntraRegional &&
+                meeting.TenantId.HasValue &&
+                meeting.TenantId.Value != Guid.Empty &&
+                eligibleMembership.TenantId != meeting.TenantId.Value)
+            {
+                throw new InvalidOperationException(
+                    "Regional-only meetings can only invite officers from the same regional office.");
+            }
+
             var participantTenantId = eligibleMembership.TenantId;
 
             var existingParticipant = allParticipants.FirstOrDefault(p => p.UserId == userId);
