@@ -77,6 +77,19 @@ public class FieldOfficeRepository : IFieldOfficeRepository
             .ToListAsync(cancellationToken);
     }
 
+    public async Task<FieldOffice?> GetByTenantAndCodeIncludingDeletedAsync(
+        Guid tenantId,
+        string code,
+        CancellationToken cancellationToken = default)
+    {
+        var normalized = code.Trim().ToLower();
+        return await _context.FieldOffices
+            .IgnoreQueryFilters()
+            .FirstOrDefaultAsync(
+                f => f.TenantId == tenantId && f.Code.ToLower() == normalized,
+                cancellationToken);
+    }
+
     public void Delete(FieldOffice fieldOffice)
     {
         _context.FieldOffices.Remove(fieldOffice);

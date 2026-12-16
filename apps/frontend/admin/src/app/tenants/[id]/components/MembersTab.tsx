@@ -25,7 +25,7 @@ import {
   Send,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { ActionMenu } from "@/components/ui/action-menu";
+import { ActionMenu, ActionMenuItem } from "@/components/ui/action-menu";
 import { SearchableSelect, SelectOption } from "@/components/ui/searchable-select";
 import { showToast, getErrorMessage } from "@/components/ui/toast-notification";
 import {
@@ -157,7 +157,8 @@ function extractUsers(response: unknown): User[] {
 
 export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps) {
   const tenantId = currentTenant.id;
-  const { canManageTenantMembers } = useAdminScope();
+  const { canManageTenantMembers, isSuperAdmin, isSystemAdmin, currentUser } = useAdminScope();
+  const canDeleteAccounts = isSuperAdmin || isSystemAdmin;
   const {
     useTenantMembers,
     useMemberDetails,
@@ -169,7 +170,7 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
   } = useTenantMemberService();
   const { useFieldOffices } = useFieldOfficeService();
   const { useRoles } = useRoleService();
-  const { useUsers, createUser, resendOnboardingEmail } = useUserService();
+  const { useUsers, createUser, deleteUser, resendOnboardingEmail, changeUserEmail } = useUserService();
   const { config: publicSystemConfig } = usePublicSystemConfig({ revalidateOnFocus: false });
 
   const defaultInvitationRedirectUrl = useMemo(
@@ -181,6 +182,12 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
   const [addMode, setAddMode] = useState<"create" | "assign">("create");
   const [isEditMemberOpen, setIsEditMemberOpen] = useState(false);
   const [isRemoveMemberOpen, setIsRemoveMemberOpen] = useState(false);
+  const [isDeleteAccountOpen, setIsDeleteAccountOpen] = useState(false);
+  const [isChangeEmailOpen, setIsChangeEmailOpen] = useState(false);
+  const [changeEmailValue, setChangeEmailValue] = useState("");
+  const [changeEmailConfirm, setChangeEmailConfirm] = useState("");
+  const [changeEmailTempPassword, setChangeEmailTempPassword] = useState<string | null>(null);
+  const [changeEmailUpdatedTo, setChangeEmailUpdatedTo] = useState<string | null>(null);
   const [isViewMemberOpen, setIsViewMemberOpen] = useState(false);
   const [isVacateModalOpen, setIsVacateModalOpen] = useState(false);
   const [isFillModalOpen, setIsFillModalOpen] = useState(false);
@@ -202,8 +209,13 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
   const { data: allUsers, isLoading: loadingUsers } = useUsers(isAssignMode);
   const rolesList: Role[] = fetchedRoles ?? [];
 
-  const { data: localFieldOffices, isLoading: loadingFieldOffices } = useFieldOffices(isFormOpen ? tenantId : null);
-  const activeFieldOfficesList = localFieldOffices ?? [];
+  const {
+    data: localFieldOffices,
+    mutate: mutateFieldOffices,
+    isLoading: loadingFieldOffices,
+  } = useFieldOffices(isFormOpen ? tenantId : null);
+  const activeFieldOfficesList = localFieldOffices ?? fieldOfficesList ?? [];
+  const hasFieldOffices = activeFieldOfficesList.length > 0;
 
   const { data: memberDetails, isLoading: loadingMemberDetails } = useMemberDetails(
     tenantId,
@@ -413,6 +425,91 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
     setIsRemoveMemberOpen(true);
   };
 
+  const handleOpenChangeEmail = (member: TenantMember) => {
+    setSelectedMember(member);
+    setChangeEmailValue("");
+    setChangeEmailConfirm("");
+    setChangeEmailTempPassword(null);
+    setChangeEmailUpdatedTo(null);
+    setIsChangeEmailOpen(true);
+  };
+
+  const handleChangeEmailSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (selectedMember === null || !selectedMember.userId) return;
+
+    const trimmed = changeEmailValue.trim();
+    const confirmTrimmed = changeEmailConfirm.trim();
+    if (!trimmed || !trimmed.includes("@") || !trimmed.includes(".")) {
+      showToast.error("Enter a valid email address.");
+      return;
+    }
+    if (trimmed.toLowerCase() !== confirmTrimmed.toLowerCase()) {
+      showToast.error("Email addresses do not match.");
+      return;
+    }
+    if (
+      selectedMember.userEmail &&
+      trimmed.toLowerCase() === selectedMember.userEmail.trim().toLowerCase()
+    ) {
+      showToast.error("New email must be different from the current email.");
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const result = await changeUserEmail(selectedMember.userId, trimmed);
+      await mutateMembers();
+      const resolvedEmail = result.email || trimmed;
+
+      if (result.passwordProvisioned && result.temporaryPassword) {
+        setChangeEmailUpdatedTo(resolvedEmail);
+        setChangeEmailTempPassword(result.temporaryPassword);
+        showToast.success(`Login email updated to ${resolvedEmail}. Copy the temporary password below.`);
+      } else {
+        setIsChangeEmailOpen(false);
+        showToast.success(`Login email updated to ${resolvedEmail}.`);
+      }
+    } catch (err: unknown) {
+      showToast.error(getErrorMessage(err, "Failed to change login email."));
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const canDeleteMemberAccount = (member: TenantMember): boolean => {
+    if (!canDeleteAccounts || !member.userId) return false;
+    const memberEmail = (member.userEmail ?? "").toLowerCase();
+    if (memberEmail === "superadmin@ntcedge.com") return false;
+    if (currentUser !== null) {
+      if (member.userId === currentUser.id) return false;
+      if (memberEmail.length > 0 && memberEmail === currentUser.email.toLowerCase()) return false;
+    }
+    return true;
+  };
+
+  const handleOpenDeleteAccount = (member: TenantMember) => {
+    setSelectedMember(member);
+    setIsDeleteAccountOpen(true);
+  };
+
+  const handleDeleteAccountConfirm = async () => {
+    if (selectedMember === null || !selectedMember.userId) return;
+    setIsSubmitting(true);
+    try {
+      await deleteUser(selectedMember.userId);
+      await mutateMembers();
+      await mutateFieldOffices();
+      setIsDeleteAccountOpen(false);
+      const displayName = `${selectedMember.userFirstName ?? ""} ${selectedMember.userLastName ?? ""}`.trim() || selectedMember.userEmail;
+      showToast.success(`Account deleted for ${displayName}.`);
+    } catch (err: unknown) {
+      showToast.error(getErrorMessage(err, "Failed to delete user account."));
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
   const handleOpenVacatePosition = (member: TenantMember) => {
     setSelectedMember(member);
     setIsVacateModalOpen(true);
@@ -437,7 +534,7 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
         return;
       }
       const resolvedFieldOfficeId = newEmployeeData.fieldOfficeId || defaultFieldOfficeId;
-      if (!resolvedFieldOfficeId) {
+      if (hasFieldOffices && !resolvedFieldOfficeId) {
         showToast.error("Please select a field office for the employee.");
         return;
       }
@@ -477,7 +574,7 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
           roleKey: matchedRole?.key || "evaluator",
           roleId: newEmployeeData.roleId,
           tenantId: tenantId,
-          fieldOfficeId: resolvedFieldOfficeId,
+          fieldOfficeId: resolvedFieldOfficeId || undefined,
           jobTitle: newEmployeeData.jobTitle.trim() || undefined,
           level: newEmployeeData.level.trim() || undefined,
           division: newEmployeeData.division.trim(),
@@ -490,6 +587,7 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
         });
 
         await mutateMembers();
+        await mutateFieldOffices();
         setIsAddEmployeeOpen(false);
 
         const fullName = `${newEmployeeData.firstName} ${newEmployeeData.lastName}`.trim();
@@ -534,7 +632,7 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
         return;
       }
       const resolvedFieldOfficeId = memberFormData.fieldOfficeId || defaultFieldOfficeId;
-      if (!resolvedFieldOfficeId) {
+      if (hasFieldOffices && !resolvedFieldOfficeId) {
         showToast.error("Please select a field office for the employee.");
         return;
       }
@@ -545,7 +643,7 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
           tenantId: tenantId,
           userId: memberFormData.userId,
           roleId: memberFormData.roleId,
-          fieldOfficeId: resolvedFieldOfficeId,
+          fieldOfficeId: resolvedFieldOfficeId || null,
           jobTitle: memberFormData.jobTitle || null,
           level: memberFormData.level || null,
           division: memberFormData.division,
@@ -553,6 +651,7 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
           designation: memberFormData.designation || null,
         });
         await mutateMembers();
+        await mutateFieldOffices();
         setIsAddEmployeeOpen(false);
         showToast.success("Employee assigned to tenant branch successfully!");
       } catch (err: unknown) {
@@ -568,7 +667,7 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
     if (selectedMember === null) return;
 
     const resolvedFieldOfficeId = memberFormData.fieldOfficeId || defaultFieldOfficeId;
-    if (!resolvedFieldOfficeId) {
+    if (hasFieldOffices && !resolvedFieldOfficeId) {
       showToast.error("Please select a field office for the employee.");
       return;
     }
@@ -579,7 +678,7 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
         memberId: selectedMember.id,
         tenantId: tenantId,
         roleId: memberFormData.roleId,
-        fieldOfficeId: resolvedFieldOfficeId,
+        fieldOfficeId: resolvedFieldOfficeId || null,
         jobTitle: memberFormData.jobTitle || null,
         level: memberFormData.level || null,
         division: memberFormData.division,
@@ -953,6 +1052,59 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
               );
             }
 
+            const memberActionItems: ActionMenuItem[] = [
+              {
+                label: "View Employee Details",
+                icon: Eye,
+                onClick: () => handleOpenViewMember(member),
+              },
+            ];
+            if (canManageTenantMembers) {
+              if (member.userId) {
+                memberActionItems.push(
+                  {
+                    label: "Change Login Email",
+                    icon: Mail,
+                    onClick: () => handleOpenChangeEmail(member),
+                  },
+                  {
+                    label:
+                      resendingUserId === member.userId
+                        ? "Sending Onboarding Email..."
+                        : "Resend Onboarding Email",
+                    icon: Send,
+                    onClick: () => void handleResendOnboarding(member),
+                  }
+                );
+              }
+              memberActionItems.push(
+                {
+                  label: "Edit Employee Details",
+                  icon: Edit2,
+                  onClick: () => handleOpenEditMember(member),
+                },
+                {
+                  label: "Vacate Position",
+                  icon: UserMinus,
+                  onClick: () => handleOpenVacatePosition(member),
+                },
+                {
+                  label: "Unassign Employee",
+                  icon: Trash2,
+                  onClick: () => handleOpenRemoveMember(member),
+                  variant: "destructive",
+                }
+              );
+              if (canDeleteMemberAccount(member)) {
+                memberActionItems.push({
+                  label: "Delete Account",
+                  icon: Trash2,
+                  onClick: () => handleOpenDeleteAccount(member),
+                  variant: "destructive",
+                });
+              }
+            }
+
             return (
             <div
               key={member.id}
@@ -977,47 +1129,7 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
                     <ShieldCheck className="w-3 h-3 text-sky-500 dark:text-sky-400 shrink-0" /> <span className="truncate max-w-[100px]">{roleLabel}</span>
                   </span>
 
-                  <ActionMenu
-                    items={[
-                      {
-                        label: "View Employee Details",
-                        icon: Eye,
-                        onClick: () => handleOpenViewMember(member),
-                      },
-                      ...(canManageTenantMembers
-                        ? [
-                            ...(member.userId
-                              ? [
-                                  {
-                                    label:
-                                      resendingUserId === member.userId
-                                        ? "Sending Onboarding Email..."
-                                        : "Resend Onboarding Email",
-                                    icon: Send,
-                                    onClick: () => void handleResendOnboarding(member),
-                                  },
-                                ]
-                              : []),
-                            {
-                              label: "Edit Employee Details",
-                              icon: Edit2,
-                              onClick: () => handleOpenEditMember(member),
-                            },
-                            {
-                              label: "Vacate Position",
-                              icon: UserMinus,
-                              onClick: () => handleOpenVacatePosition(member),
-                            },
-                            {
-                              label: "Unassign Employee",
-                              icon: Trash2,
-                              onClick: () => handleOpenRemoveMember(member),
-                              variant: "destructive" as const,
-                            },
-                          ]
-                        : []),
-                    ]}
-                  />
+                  <ActionMenu items={memberActionItems} />
                 </div>
               </div>
 
@@ -1323,16 +1435,22 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
 
                   <div className="space-y-1.5">
                     <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                      Field Office Assignment <span className="text-rose-500">*</span>
+                      Field Office Assignment {hasFieldOffices ? <span className="text-rose-500">*</span> : null}
                     </label>
-                    <SearchableSelect
-                      value={newEmployeeData.fieldOfficeId}
-                      onChange={(val) => setNewEmployeeData({ ...newEmployeeData, fieldOfficeId: val })}
-                      options={fieldOfficeOptions}
-                      placeholder={loadingFieldOffices ? "Loading field offices..." : "Select Field Office..."}
-                      searchPlaceholder="Filter offices..."
-                      maxHeight="max-h-48"
-                    />
+                    {!loadingFieldOffices && !hasFieldOffices ? (
+                      <div className="w-full px-3.5 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs text-slate-500 dark:text-slate-400">
+                        Main Office will be created automatically.
+                      </div>
+                    ) : (
+                      <SearchableSelect
+                        value={newEmployeeData.fieldOfficeId}
+                        onChange={(val) => setNewEmployeeData({ ...newEmployeeData, fieldOfficeId: val })}
+                        options={fieldOfficeOptions}
+                        placeholder={loadingFieldOffices ? "Loading field offices..." : "Select Field Office..."}
+                        searchPlaceholder="Filter offices..."
+                        maxHeight="max-h-48"
+                      />
+                    )}
                   </div>
                 </div>
 
@@ -1439,16 +1557,22 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
 
                   <div className="space-y-1.5">
                     <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                      Field Office Assignment <span className="text-rose-500">*</span>
+                      Field Office Assignment {hasFieldOffices ? <span className="text-rose-500">*</span> : null}
                     </label>
-                    <SearchableSelect
-                      value={memberFormData.fieldOfficeId}
-                      onChange={(val) => setMemberFormData({ ...memberFormData, fieldOfficeId: val })}
-                      options={fieldOfficeOptions}
-                      placeholder={loadingFieldOffices ? "Loading field offices..." : "Select Field Office..."}
-                      searchPlaceholder="Filter offices..."
-                      maxHeight="max-h-48"
-                    />
+                    {!loadingFieldOffices && !hasFieldOffices ? (
+                      <div className="w-full px-3.5 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs text-slate-500 dark:text-slate-400">
+                        Main Office will be created automatically.
+                      </div>
+                    ) : (
+                      <SearchableSelect
+                        value={memberFormData.fieldOfficeId}
+                        onChange={(val) => setMemberFormData({ ...memberFormData, fieldOfficeId: val })}
+                        options={fieldOfficeOptions}
+                        placeholder={loadingFieldOffices ? "Loading field offices..." : "Select Field Office..."}
+                        searchPlaceholder="Filter offices..."
+                        maxHeight="max-h-48"
+                      />
+                    )}
                   </div>
                 </div>
 
@@ -1730,6 +1854,49 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
         </DialogContent>
       </Dialog>
 
+      {/* Delete User Account Modal (System Admin) */}
+      <Dialog
+        open={isDeleteAccountOpen}
+        onOpenChange={(open) => {
+          if (!open && !isSubmitting) setIsDeleteAccountOpen(false);
+        }}
+      >
+        <DialogContent className="w-[calc(100vw-24px)] sm:w-full sm:max-w-[440px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white p-5 sm:p-6">
+          <DialogHeader>
+            <DialogTitle className="text-lg font-extrabold flex items-center gap-2 text-rose-500 dark:text-rose-400">
+              <Trash2 className="w-5 h-5" /> Delete Account
+            </DialogTitle>
+            <DialogDescription className="text-slate-600 dark:text-slate-400 text-xs">
+              Delete{" "}
+              <span className="text-slate-900 dark:text-white font-bold">
+                {selectedMember?.userFirstName} {selectedMember?.userLastName}
+              </span>{" "}
+              ({selectedMember?.userEmail}) and revoke their sign-in access.
+            </DialogDescription>
+          </DialogHeader>
+
+          <DialogFooter className="pt-4 border-t border-slate-200 dark:border-slate-800 flex-col-reverse sm:flex-row gap-2">
+            <Button type="button" variant="outline" disabled={isSubmitting} onClick={() => setIsDeleteAccountOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              disabled={isSubmitting}
+              onClick={() => void handleDeleteAccountConfirm()}
+              className="bg-rose-600 hover:bg-rose-500 text-white font-semibold"
+            >
+              {isSubmitting ? (
+                <span className="flex items-center gap-2">
+                  <Loader2 className="w-4 h-4 animate-spin" /> Deleting...
+                </span>
+              ) : (
+                "Delete Account"
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       {/* View Member Details Modal */}
       <Dialog open={isViewMemberOpen} onOpenChange={setIsViewMemberOpen}>
         <DialogContent className="w-[calc(100vw-24px)] sm:w-full sm:max-w-[550px] max-h-[92vh] overflow-y-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white p-5 sm:p-6 rounded-2xl">
@@ -1890,6 +2057,168 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
         isSubmitting={isSubmitting}
         onConfirm={handleFillPositionConfirm}
       />
+
+      {/* Change Login Email Dialog */}
+      <Dialog
+        open={isChangeEmailOpen}
+        onOpenChange={(open) => {
+          if (!isSubmitting) {
+            setIsChangeEmailOpen(open);
+            if (!open) {
+              setChangeEmailTempPassword(null);
+              setChangeEmailUpdatedTo(null);
+            }
+          }
+        }}
+      >
+        <DialogContent className="w-[calc(100vw-24px)] sm:max-w-[440px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white p-5">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold flex items-center gap-2">
+              <Mail className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+              <span>Change Login Email</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500 dark:text-slate-400">
+              {selectedMember
+                ? `Update the sign-in email for ${`${selectedMember.userFirstName || ""} ${selectedMember.userLastName || ""}`.trim() || selectedMember.userEmail || "this employee"}.`
+                : "Update this employee's sign-in email."}
+            </DialogDescription>
+          </DialogHeader>
+
+          {changeEmailTempPassword !== null ? (
+            <div className="space-y-3 pt-1">
+              <div className="p-3 rounded-xl border bg-amber-500/10 border-amber-500/30 text-amber-800 dark:text-amber-200 text-xs space-y-1">
+                <p className="font-semibold">Temporary Password Generated</p>
+                <p className="opacity-90">
+                  This account had no password configured. Share these updated sign-in credentials securely.
+                </p>
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-bold uppercase text-slate-500">New Email</p>
+                    <p className="text-xs font-mono truncate">{changeEmailUpdatedTo ?? changeEmailValue}</p>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void handleCopyValue("changed-email", changeEmailUpdatedTo ?? changeEmailValue)}
+                    className="h-7 px-2 text-xs shrink-0"
+                  >
+                    {copiedField === "changed-email" ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-500" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                  </Button>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-bold uppercase text-slate-500">Temporary Password</p>
+                    <p className="text-xs font-mono font-semibold truncate">{changeEmailTempPassword}</p>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void handleCopyValue("changed-password", changeEmailTempPassword)}
+                    className="h-7 px-2 text-xs shrink-0"
+                  >
+                    {copiedField === "changed-password" ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-500" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                  </Button>
+                </div>
+              </div>
+
+              <DialogFooter className="pt-2">
+                <Button
+                  type="button"
+                  onClick={() => {
+                    setIsChangeEmailOpen(false);
+                    setChangeEmailTempPassword(null);
+                    setChangeEmailUpdatedTo(null);
+                  }}
+                  className="w-full sm:w-auto"
+                >
+                  Done
+                </Button>
+              </DialogFooter>
+            </div>
+          ) : (
+            <form onSubmit={(e) => void handleChangeEmailSubmit(e)} className="space-y-3.5 pt-1">
+              {selectedMember?.userEmail && (
+                <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                  <p className="text-[10px] font-bold uppercase text-slate-500">Current Email</p>
+                  <p className="text-xs font-mono text-slate-700 dark:text-slate-300 truncate">
+                    {selectedMember.userEmail}
+                  </p>
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block">
+                  New Login Email
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={changeEmailValue}
+                  onChange={(e) => setChangeEmailValue(e.target.value)}
+                  placeholder="name@ntc.gov.ph"
+                  disabled={isSubmitting}
+                  className="w-full px-3 py-2 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-sm text-slate-900 dark:text-white placeholder:text-slate-400/70 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block">
+                  Confirm New Email
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={changeEmailConfirm}
+                  onChange={(e) => setChangeEmailConfirm(e.target.value)}
+                  placeholder="Re-enter new email"
+                  disabled={isSubmitting}
+                  className="w-full px-3 py-2 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-sm text-slate-900 dark:text-white placeholder:text-slate-400/70 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+
+              <DialogFooter className="pt-2 gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setIsChangeEmailOpen(false)}
+                  disabled={isSubmitting}
+                  className="w-full sm:w-auto"
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="w-full sm:w-auto bg-indigo-600 hover:bg-indigo-500 text-white"
+                >
+                  {isSubmitting ? (
+                    <span className="inline-flex items-center gap-1.5">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      Updating...
+                    </span>
+                  ) : (
+                    "Update Email"
+                  )}
+                </Button>
+              </DialogFooter>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
 
       {/* Account Provisioning & Email Status Dialog */}
       <Dialog

@@ -98,6 +98,8 @@ export interface ApiApplicationDto {
   ordersOfPayment?: ApiOpDto[];
   OrdersOfPayment?: ApiOpDto[];
   issuedDocumentDetails?: IssuedDocumentSummary[];
+  modificationVariantId?: string | null;
+  canApplyForModification?: boolean;
   IssuedDocumentDetails?: IssuedDocumentSummary[];
   renewedFromApplicationId?: string;
   RenewedFromApplicationId?: string;

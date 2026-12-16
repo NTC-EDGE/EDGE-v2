@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, Text, TouchableOpacity, TextInput } from 'react-native';
-import { Icon } from '@edge/ui';
+import { Icon, TYPOGRAPHY } from '@edge/ui';
 import {
   Application,
   ApplicationDocument,
@@ -59,6 +59,13 @@ interface BulkApplicantsSectionProps {
   canEditRequirements?: boolean;
   uploadingDocId?: string | null;
   onUploadRequirement?: (doc: ApplicationDocument, matchedReq?: RawRequirement) => void;
+  canApplyForModification?: boolean;
+  selectedModificationIds?: string[];
+  eligibleModificationIds?: string[];
+  onToggleModificationId?: (applicantId: string) => void;
+  onToggleSelectAllModification?: () => void;
+  onApplyBulkModification?: () => void;
+  isApplyingModification?: boolean;
 }
 
 const TABLE_PAGE_SIZE = 6;
@@ -93,8 +100,30 @@ export function BulkApplicantsSection({
   canEditRequirements,
   uploadingDocId,
   onUploadRequirement,
+  canApplyForModification = false,
+  selectedModificationIds = [],
+  eligibleModificationIds = [],
+  onToggleModificationId,
+  onToggleSelectAllModification,
+  onApplyBulkModification,
+  isApplyingModification = false,
 }: BulkApplicantsSectionProps) {
   const activeApplicant = selectedApplicant || (appApplicants.length > 0 ? appApplicants[0] : null);
+  const eligibleSet = new Set(eligibleModificationIds);
+  const selectedModSet = new Set(selectedModificationIds);
+  const showModificationCheckboxes =
+    canApplyForModification && eligibleModificationIds.length > 0 && Boolean(onToggleModificationId);
+  const allEligibleSelected =
+    eligibleModificationIds.length > 0 &&
+    eligibleModificationIds.every((id) => selectedModSet.has(id));
+  const issuedDocByApplicantId = new Map<string, string>();
+  if (Array.isArray(app.issuedDocumentDetails)) {
+    app.issuedDocumentDetails.forEach((doc) => {
+      if (doc.applicantId && doc.licenseNumber && !issuedDocByApplicantId.has(doc.applicantId)) {
+        issuedDocByApplicantId.set(doc.applicantId, doc.licenseNumber);
+      }
+    });
+  }
 
   return (
     <>
@@ -152,6 +181,96 @@ export function BulkApplicantsSection({
             )}
           </View>
 
+          {/* Bulk Modification Selection Bar */}
+          {showModificationCheckboxes ? (
+            <View
+              style={{
+                backgroundColor: '#EFF6FF',
+                borderWidth: 1,
+                borderColor: '#BFDBFE',
+                borderRadius: 10,
+                padding: 10,
+                gap: 8,
+                marginBottom: 8,
+              }}
+            >
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                }}
+              >
+                <TouchableOpacity
+                  onPress={() => onToggleSelectAllModification?.()}
+                  activeOpacity={0.7}
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}
+                >
+                  <View
+                    style={{
+                      width: 18,
+                      height: 18,
+                      borderRadius: 4,
+                      borderWidth: 1.5,
+                      borderColor: allEligibleSelected ? '#1D4ED8' : '#64748B',
+                      backgroundColor: allEligibleSelected ? '#1D4ED8' : '#FFFFFF',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    {allEligibleSelected ? <Icon name="check" size={12} color="#FFFFFF" /> : null}
+                  </View>
+                  <Text
+                    style={{
+                      fontFamily: TYPOGRAPHY.fonts.primary,
+                      fontSize: 12,
+                      fontWeight: TYPOGRAPHY.weights.semibold,
+                      color: '#1E3A8A',
+                    }}
+                  >
+                    Select All Completed ({selectedModificationIds.length}/{eligibleModificationIds.length})
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
+              <TouchableOpacity
+                onPress={() => onApplyBulkModification?.()}
+                disabled={selectedModificationIds.length === 0 || isApplyingModification}
+                activeOpacity={0.8}
+                style={{
+                  backgroundColor:
+                    selectedModificationIds.length === 0 || isApplyingModification
+                      ? '#94A3B8'
+                      : '#1D4ED8',
+                  paddingVertical: 8,
+                  paddingHorizontal: 12,
+                  borderRadius: 8,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
+                }}
+              >
+                <Icon name="edit-3" size={14} color="#FFFFFF" />
+                <Text
+                  style={{
+                    fontFamily: TYPOGRAPHY.fonts.primary,
+                    fontSize: 12,
+                    fontWeight: TYPOGRAPHY.weights.bold,
+                    color: '#FFFFFF',
+                  }}
+                >
+                  {isApplyingModification
+                    ? 'Preparing...'
+                    : selectedModificationIds.length > 0
+                    ? `Apply for Modification (${selectedModificationIds.length})`
+                    : 'Select Items to Modify'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
+
           {/* Selectable Applicant Cards */}
           <View style={{ gap: 8 }}>
             {pagedApplicants.length === 0 ? (
@@ -162,6 +281,9 @@ export function BulkApplicantsSection({
               pagedApplicants.map((applicant, idx) => {
                 const absoluteIndex = (tablePage - 1) * TABLE_PAGE_SIZE + idx + 1;
                 const isSelected = activeApplicant?.id === applicant.id;
+                const isModEligible = Boolean(applicant.id) && eligibleSet.has(applicant.id);
+                const isModChecked = Boolean(applicant.id) && selectedModSet.has(applicant.id);
+                const licenseNo = applicant.id ? issuedDocByApplicantId.get(applicant.id) : undefined;
 
                 return (
                   <TouchableOpacity
@@ -174,6 +296,33 @@ export function BulkApplicantsSection({
                     activeOpacity={0.7}
                   >
                     <View style={styles.applicantCardTop}>
+                      {showModificationCheckboxes && isModEligible ? (
+                        <TouchableOpacity
+                          onPress={(e) => {
+                            e.stopPropagation();
+                            if (applicant.id) {
+                              onToggleModificationId?.(applicant.id);
+                            }
+                          }}
+                          accessibilityRole="checkbox"
+                          accessibilityState={{ checked: isModChecked }}
+                          accessibilityLabel={`Select ${applicant.name} for modification`}
+                          hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                          style={{
+                            width: 20,
+                            height: 20,
+                            borderRadius: 5,
+                            borderWidth: 1.5,
+                            borderColor: isModChecked ? '#1D4ED8' : '#94A3B8',
+                            backgroundColor: isModChecked ? '#1D4ED8' : '#FFFFFF',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            marginRight: 2,
+                          }}
+                        >
+                          {isModChecked ? <Icon name="check" size={13} color="#FFFFFF" /> : null}
+                        </TouchableOpacity>
+                      ) : null}
                       <View
                         style={[
                           styles.applicantIndexBadge,
@@ -200,7 +349,9 @@ export function BulkApplicantsSection({
                           {applicant.name}
                         </Text>
                         <Text style={styles.applicantCardType} numberOfLines={1}>
-                          {applicant.combinationLabel || applicant.serviceVariantName || applicant.applicationType}
+                          {licenseNo
+                            ? `License #${licenseNo}`
+                            : applicant.combinationLabel || applicant.serviceVariantName || applicant.applicationType}
                         </Text>
                       </View>
                       <Icon

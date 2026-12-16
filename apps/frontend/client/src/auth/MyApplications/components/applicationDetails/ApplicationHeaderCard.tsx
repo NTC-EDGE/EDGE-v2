@@ -18,6 +18,8 @@ interface ApplicationHeaderCardProps {
   elements?: string | null;
   primaryName: string;
   docsCount: number;
+  onApplyModification?: () => void;
+  isApplyingModification?: boolean;
 }
 
 export function ApplicationHeaderCard({
@@ -32,6 +34,8 @@ export function ApplicationHeaderCard({
   elements,
   primaryName,
   docsCount,
+  onApplyModification,
+  isApplyingModification = false,
 }: ApplicationHeaderCardProps) {
   const [showCombinationInfo, setShowCombinationInfo] = useState(false);
   const isPaymentSubmitted = isApplicationPaymentSubmitted(app);
@@ -230,22 +234,65 @@ export function ApplicationHeaderCard({
         </View>
       )}
 
-      <Text style={[styles.appTitle, { fontSize: isDesktop ? 24 : 20 }]}>{app.serviceName}</Text>
-      {isBulk ? (
-        <View style={styles.submittedAtRow}>
-          <Icon name="calendar" size={14} color="#64748B" />
-          <Text style={[styles.appSubtitleCompany, { marginTop: 0, marginBottom: 0 }]}>
-            {primaryName} [BULK] Submitted {formatRelativeTime(app.submittedAt)}
-          </Text>
+      <View
+        style={{
+          flexDirection: isDesktop ? 'row' : 'column',
+          alignItems: isDesktop ? 'center' : 'flex-start',
+          justifyContent: 'space-between',
+          gap: 12,
+          marginTop: 4,
+        }}
+      >
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={[styles.appTitle, { fontSize: isDesktop ? 24 : 20 }]}>{app.serviceName}</Text>
+          {isBulk ? (
+            <View style={styles.submittedAtRow}>
+              <Icon name="calendar" size={14} color="#64748B" />
+              <Text style={[styles.appSubtitleCompany, { marginTop: 0, marginBottom: 0 }]}>
+                {primaryName} [BULK] Submitted {formatRelativeTime(app.submittedAt)}
+              </Text>
+            </View>
+          ) : (
+            <View style={styles.submittedAtRow}>
+              <Icon name="calendar" size={14} color="#64748B" />
+              <Text style={[styles.appSubtitleCompany, { marginTop: 0, marginBottom: 0 }]}>
+                Submitted {formatRelativeTime(app.submittedAt)}
+              </Text>
+            </View>
+          )}
         </View>
-      ) : (
-        <View style={styles.submittedAtRow}>
-          <Icon name="calendar" size={14} color="#64748B" />
-          <Text style={[styles.appSubtitleCompany, { marginTop: 0, marginBottom: 0 }]}>
-            Submitted {formatRelativeTime(app.submittedAt)}
-          </Text>
-        </View>
-      )}
+
+        {!isBulk && app.canApplyForModification && onApplyModification ? (
+          <TouchableOpacity
+            onPress={onApplyModification}
+            disabled={isApplyingModification}
+            activeOpacity={0.8}
+            style={{
+              backgroundColor: isApplyingModification ? '#93C5FD' : '#1D4ED8',
+              paddingHorizontal: 16,
+              paddingVertical: 10,
+              borderRadius: 10,
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 8,
+              alignSelf: isDesktop ? 'center' : 'flex-start',
+            }}
+          >
+            <Icon name="edit-3" size={15} color="#FFFFFF" />
+            <Text
+              style={{
+                fontFamily: TYPOGRAPHY.fonts.primary,
+                fontSize: 13,
+                fontWeight: TYPOGRAPHY.weights.bold,
+                color: '#FFFFFF',
+              }}
+            >
+              {isApplyingModification ? 'Preparing...' : 'Apply for Modification'}
+            </Text>
+          </TouchableOpacity>
+        ) : null}
+      </View>
     </View>
   );
 }

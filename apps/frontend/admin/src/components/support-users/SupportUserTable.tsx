@@ -13,32 +13,42 @@ import {
   Unlock,
   Key,
   RefreshCw,
-  FileText
+  FileText,
+  Trash2
 } from "lucide-react";
 import { GlobalSupportUser } from "@edge/api";
 import { Button } from "@/components/ui/button";
 import { DataTable, ColumnDef, DataTablePaginationProps } from "@/components/ui/data-table";
+import { ActionMenuItem } from "@/components/ui/action-menu";
 import { StatusBadge } from "./StatusBadge";
 
 interface SupportUserTableProps {
   users: GlobalSupportUser[];
   loading: boolean;
+  currentUserId?: string | null;
+  currentUserEmail?: string | null;
+  canDeleteAccounts?: boolean;
   onOpenWorkbench: (user: GlobalSupportUser, initialTab?: "health" | "access" | "audit" | "sessions" | "tickets") => void;
   onUnlockAccount: (userId: string) => void;
   onResetPassword: (userId: string) => void;
   onRevokeSessions: (userId: string) => void;
   onOpenStatusModal: (user: GlobalSupportUser) => void;
+  onOpenDeleteModal?: (user: GlobalSupportUser) => void;
   pagination?: DataTablePaginationProps;
 }
 
 export function SupportUserTable({
   users,
   loading,
+  currentUserId,
+  currentUserEmail,
+  canDeleteAccounts = false,
   onOpenWorkbench,
   onUnlockAccount,
   onResetPassword,
   onRevokeSessions,
   onOpenStatusModal,
+  onOpenDeleteModal,
   pagination,
 }: SupportUserTableProps) {
   const columns: ColumnDef<GlobalSupportUser>[] = [
@@ -161,39 +171,58 @@ export function SupportUserTable({
           <LifeBuoy className="w-3.5 h-3.5" /> Troubleshoot
         </Button>
       )}
-      rowActionMenu={(usr) => [
-        {
-          label: usr.isLockedOut ? "Unlock Account Now" : "Account Health Check",
-          icon: usr.isLockedOut ? Unlock : ShieldCheck,
-          onClick: () => {
-            if (usr.isLockedOut) {
-              onUnlockAccount(usr.id);
-            } else {
-              onOpenWorkbench(usr, "health");
-            }
+      rowActionMenu={(usr) => {
+        const items: ActionMenuItem[] = [
+          {
+            label: usr.isLockedOut ? "Unlock Account Now" : "Account Health Check",
+            icon: usr.isLockedOut ? Unlock : ShieldCheck,
+            onClick: () => {
+              if (usr.isLockedOut) {
+                onUnlockAccount(usr.id);
+              } else {
+                onOpenWorkbench(usr, "health");
+              }
+            },
           },
-        },
-        {
-          label: "Send Password Reset Email",
-          icon: Key,
-          onClick: () => onResetPassword(usr.id),
-        },
-        {
-          label: "Revoke Active Sessions",
-          icon: RefreshCw,
-          onClick: () => onRevokeSessions(usr.id),
-        },
-        {
-          label: "Toggle Account Status",
-          icon: UserX,
-          onClick: () => onOpenStatusModal(usr),
-        },
-        {
-          label: "View Audit Log History",
-          icon: FileText,
-          onClick: () => onOpenWorkbench(usr, "audit"),
-        },
-      ]}
+          {
+            label: "Send Password Reset Email",
+            icon: Key,
+            onClick: () => onResetPassword(usr.id),
+          },
+          {
+            label: "Revoke Active Sessions",
+            icon: RefreshCw,
+            onClick: () => onRevokeSessions(usr.id),
+          },
+          {
+            label: "Toggle Account Status",
+            icon: UserX,
+            onClick: () => onOpenStatusModal(usr),
+          },
+          {
+            label: "View Audit Log History",
+            icon: FileText,
+            onClick: () => onOpenWorkbench(usr, "audit"),
+          },
+        ];
+
+        if (
+          canDeleteAccounts &&
+          onOpenDeleteModal !== undefined &&
+          usr.id !== currentUserId &&
+          usr.email.toLowerCase() !== (currentUserEmail ?? "").toLowerCase() &&
+          usr.email.toLowerCase() !== "superadmin@ntcedge.com"
+        ) {
+          items.push({
+            label: "Delete Account",
+            icon: Trash2,
+            variant: "destructive",
+            onClick: () => onOpenDeleteModal(usr),
+          });
+        }
+
+        return items;
+      }}
       emptyState={{
         title: "No users found matching query",
         description: "Try adjusting your search keywords, region, or status filters.",

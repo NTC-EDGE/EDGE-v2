@@ -2,7 +2,7 @@
 
 import React, { useState, useMemo, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
-import { Loader2, Users, Ticket } from "lucide-react";
+import { Loader2, Users, Ticket, Trash2 } from "lucide-react";
 import {
   GlobalSupportUser,
   UserDiagnosticDetails,
@@ -17,6 +17,9 @@ import { toast } from "sonner";
 import { useSupportService } from "@/services/supportService";
 import { useRegionService } from "@/services/regionService";
 import { useUserService } from "@/services/userService";
+import { useAdminScope } from "@/lib/admin-scope-context";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 
 // Modular Components (< 200 lines each)
 import { MOCK_SUPPORT_USERS, generateMockDiagnostics } from "@/components/support-users/mockData";
@@ -132,8 +135,42 @@ function GlobalUserDirectoryContent() {
     ? fetchedRegions
     : fetchedRegions?.data ?? [];
 
-  const { syncClerkUsers } = useUserService();
+  const { currentUser, isSuperAdmin, isSystemAdmin } = useAdminScope();
+  const canDeleteAccounts = isSuperAdmin || isSystemAdmin;
+  const { syncClerkUsers, deleteUser } = useUserService();
   const [syncLoading, setSyncLoading] = useState(false);
+  const [deleteTargetUser, setDeleteTargetUser] = useState<GlobalSupportUser | null>(null);
+  const [isDeletingUser, setIsDeletingUser] = useState(false);
+
+  const canDeleteSpecificUser = (usr: GlobalSupportUser | null): boolean => {
+    if (!canDeleteAccounts || usr === null) return false;
+    if (currentUser !== null) {
+      if (usr.id === currentUser.id) return false;
+      if (usr.email.toLowerCase() === currentUser.email.toLowerCase()) return false;
+    }
+    return usr.email.toLowerCase() !== "superadmin@ntcedge.com";
+  };
+
+  const handleConfirmDeleteUser = async () => {
+    if (deleteTargetUser === null) return;
+    setIsDeletingUser(true);
+    try {
+      await deleteUser(deleteTargetUser.id);
+      const deletedId = deleteTargetUser.id;
+      const deletedName = `${deleteTargetUser.firstName} ${deleteTargetUser.lastName}`.trim() || deleteTargetUser.email;
+      setLocalUsers((prev) => prev.filter((u) => u.id !== deletedId));
+      if (selectedUser !== null && selectedUser.id === deletedId) {
+        setSelectedUser(null);
+      }
+      setDeleteTargetUser(null);
+      toast.success(`Account deleted for ${deletedName}.`);
+      await mutateUsers();
+    } catch (err: unknown) {
+      toast.error(parseApiError(err, "Failed to delete account."));
+    } finally {
+      setIsDeletingUser(false);
+    }
+  };
 
   const handleSyncClerk = async () => {
     setSyncLoading(true);
@@ -229,12 +266,13 @@ function GlobalUserDirectoryContent() {
     setActionFeedback(null);
   };
 
-  const handleUserUpdated = (updated: { firstName: string; lastName: string; isSuperAdmin: boolean }) => {
+  const handleUserUpdated = (updated: { firstName: string; lastName: string; isSuperAdmin: boolean; email?: string }) => {
     if (selectedUser !== null) {
       const updatedUser = {
         ...selectedUser,
         firstName: updated.firstName,
         lastName: updated.lastName,
+        email: updated.email ?? selectedUser.email,
         assignedRoles: updated.isSuperAdmin
           ? Array.from(new Set([...selectedUser.assignedRoles, "SUPER_ADMIN"]))
           : selectedUser.assignedRoles.filter((r) => r !== "SUPER_ADMIN"),
@@ -509,11 +547,15 @@ function GlobalUserDirectoryContent() {
             <SupportUserTable
               users={paginatedUsers}
               loading={loadingUsers && fetchedUsers === undefined}
+              currentUserId={currentUser?.id ?? null}
+              currentUserEmail={currentUser?.email ?? null}
+              canDeleteAccounts={canDeleteAccounts}
               onOpenWorkbench={handleOpenWorkbench}
               onUnlockAccount={handleUnlockAccount}
               onResetPassword={handleResetPassword}
               onRevokeSessions={handleRevokeSessions}
               onOpenStatusModal={handleOpenStatusModal}
+              onOpenDeleteModal={(usr) => setDeleteTargetUser(usr)}
               pagination={
                 filteredUsers.length > 0
                   ? {
@@ -552,6 +594,8 @@ function GlobalUserDirectoryContent() {
         onActionTagChange={setActionTag}
         onAddNoteSubmit={handleAddNoteSubmit}
         onUserUpdated={handleUserUpdated}
+        canDeleteUser={canDeleteSpecificUser(selectedUser)}
+        onRequestDeleteAccount={(usr) => setDeleteTargetUser(usr)}
       />
 
       <StatusOverrideModal
@@ -565,6 +609,48 @@ function GlobalUserDirectoryContent() {
         actionLoading={actionLoading}
         onSubmit={handleConfirmStatusChange}
       />
+
+      <Dialog
+        open={deleteTargetUser !== null}
+        onOpenChange={(open) => {
+          if (!open && !isDeletingUser) setDeleteTargetUser(null);
+        }}
+      >
+        <DialogContent className="max-w-md bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold flex items-center gap-2 text-rose-600 dark:text-rose-400">
+              <Trash2 className="w-4 h-4" /> Delete Account
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-600 dark:text-slate-400 pt-1">
+              Delete{" "}
+              <strong className="text-slate-900 dark:text-white">
+                {deleteTargetUser !== null
+                  ? `${deleteTargetUser.firstName} ${deleteTargetUser.lastName}`.trim() || deleteTargetUser.email
+                  : ""}
+              </strong>{" "}
+              ({deleteTargetUser?.email}) and revoke their sign-in access.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2 pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={isDeletingUser}
+              onClick={() => setDeleteTargetUser(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              disabled={isDeletingUser}
+              onClick={() => void handleConfirmDeleteUser()}
+              className="bg-rose-600 hover:bg-rose-500 text-white font-semibold"
+            >
+              {isDeletingUser ? <Loader2 className="w-4 h-4 animate-spin" /> : "Delete Account"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

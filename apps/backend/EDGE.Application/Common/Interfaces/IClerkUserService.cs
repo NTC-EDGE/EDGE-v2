@@ -6,7 +6,7 @@ public interface IClerkUserService
 {
     Task UpdateUserMetadataAsync(string userId, UserMetadataPayload payload);
     Task<ClerkUserResponse?> UpdateUserAsync(string userId, UpdateClerkUserPayload payload);
-    Task UpdateUserPrimaryEmailAsync(string userId, string newEmail);
+    Task<ClerkEmailUpdateResult> UpdateUserPrimaryEmailAsync(string userId, string newEmail);
     Task<ClerkUserResponse> CreateUserAsync(CreateClerkUserPayload payload);
     Task<bool> DeleteUserAsync(string userId);
     Task<List<ClerkUserResponse>> GetUsersByEmailAsync(string email);
@@ -68,10 +68,13 @@ public class ClerkEmailAddress
     public string EmailAddress { get; set; } = string.Empty;
 }
 
+public sealed record ClerkEmailUpdateResult(bool PasswordEnabled);
+
 public class ClerkUserResponse
 {
     [JsonPropertyName("id")] public string Id { get; set; } = string.Empty;
     [JsonPropertyName("primary_email_address_id")] public string? PrimaryEmailAddressId { get; set; }
+    [JsonPropertyName("password_enabled")] public bool PasswordEnabled { get; set; } = true;
     [JsonPropertyName("email_addresses")] public List<ClerkEmailAddress> EmailAddresses { get; set; } = new();
     [JsonPropertyName("first_name")] public string? FirstName { get; set; }
     [JsonPropertyName("last_name")] public string? LastName { get; set; }
