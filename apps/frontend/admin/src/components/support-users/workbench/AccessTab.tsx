@@ -10,8 +10,9 @@ import {
   X,
   ShieldAlert,
   Loader2,
+  Mail,
 } from "lucide-react";
-import { GlobalSupportUser, UserDiagnosticDetails } from "@edge/api";
+import { GlobalSupportUser, UserDiagnosticDetails, parseApiError } from "@edge/api";
 import { useUserService } from "@/services/userService";
 import { Button } from "@/components/ui/button";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
@@ -19,11 +20,11 @@ import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
 interface AccessTabProps {
   user: GlobalSupportUser;
   diagnosticData: UserDiagnosticDetails;
-  onUserUpdated?: (updated: { firstName: string; lastName: string; isSuperAdmin: boolean }) => void;
+  onUserUpdated?: (updated: { firstName: string; lastName: string; isSuperAdmin: boolean; email?: string }) => void;
 }
 
 export function AccessTab({ user, diagnosticData, onUserUpdated }: AccessTabProps) {
-  const { updateUser, updateUserSuperAdmin } = useUserService();
+  const { updateUser, updateUserSuperAdmin, changeUserEmail } = useUserService();
 
   // Edit profile state
   const [editing, setEditing] = useState(false);
@@ -34,6 +35,13 @@ export function AccessTab({ user, diagnosticData, onUserUpdated }: AccessTabProp
   );
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; msg: string } | null>(null);
+
+  // Change login email state
+  const [editingEmail, setEditingEmail] = useState(false);
+  const [newEmail, setNewEmail] = useState(user.email);
+  const [confirmNewEmail, setConfirmNewEmail] = useState("");
+  const [changingEmail, setChangingEmail] = useState(false);
+  const [provisionedTempPassword, setProvisionedTempPassword] = useState<string | null>(null);
 
   // SuperAdmin toggle confirmation modal state
   const [confirmSuperAdminOpen, setConfirmSuperAdminOpen] = useState(false);
@@ -69,6 +77,54 @@ export function AccessTab({ user, diagnosticData, onUserUpdated }: AccessTabProp
       setFeedback({ type: "error", msg: "Failed to update user profile. Please try again." });
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleSaveEmail = async () => {
+    const cleaned = newEmail.trim().toLowerCase();
+    const cleanedConfirm = confirmNewEmail.trim().toLowerCase();
+    if (!cleaned || !cleaned.includes("@")) {
+      setFeedback({ type: "error", msg: "Enter a valid email address." });
+      return;
+    }
+    if (cleaned !== cleanedConfirm) {
+      setFeedback({ type: "error", msg: "Email addresses do not match." });
+      return;
+    }
+    if (cleaned === user.email.trim().toLowerCase()) {
+      setFeedback({ type: "error", msg: "Enter a different email address." });
+      return;
+    }
+
+    setChangingEmail(true);
+    setFeedback(null);
+    setProvisionedTempPassword(null);
+    try {
+      const updated = await changeUserEmail(user.id, cleaned);
+      if (onUserUpdated !== undefined) {
+        onUserUpdated({
+          firstName: user.firstName,
+          lastName: user.lastName,
+          isSuperAdmin,
+          email: updated.email || cleaned,
+        });
+      }
+      if (updated.temporaryPassword) {
+        setProvisionedTempPassword(updated.temporaryPassword);
+      }
+      setFeedback({
+        type: "success",
+        msg: updated.message || `Login email updated to ${updated.email || cleaned}.`,
+      });
+      setEditingEmail(false);
+      setConfirmNewEmail("");
+    } catch (err: unknown) {
+      setFeedback({
+        type: "error",
+        msg: parseApiError(err, "Failed to update login email."),
+      });
+    } finally {
+      setChangingEmail(false);
     }
   };
 
@@ -207,10 +263,74 @@ export function AccessTab({ user, diagnosticData, onUserUpdated }: AccessTabProp
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Email Address</label>
-            <p className="text-sm text-slate-600 dark:text-slate-400 px-3 py-2 bg-white dark:bg-slate-950 rounded-lg border border-slate-200 dark:border-slate-800">
-              {user.email}
-            </p>
+            <div className="flex items-center justify-between">
+              <label className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Login Email</label>
+              {!editingEmail ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNewEmail(user.email);
+                    setConfirmNewEmail("");
+                    setProvisionedTempPassword(null);
+                    setFeedback(null);
+                    setEditingEmail(true);
+                  }}
+                  className="text-[11px] font-semibold text-sky-600 dark:text-sky-400 hover:underline flex items-center gap-1"
+                >
+                  <Mail className="w-3 h-3" /> Change Email
+                </button>
+              ) : null}
+            </div>
+            {editingEmail ? (
+              <div className="space-y-2 p-2.5 bg-white dark:bg-slate-950 rounded-lg border border-sky-300 dark:border-sky-800">
+                <input
+                  type="email"
+                  value={newEmail}
+                  onChange={(e) => setNewEmail(e.target.value)}
+                  placeholder="New login email"
+                  className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 focus:border-sky-500 rounded-md px-2.5 py-1.5 text-xs text-slate-900 dark:text-white outline-none"
+                />
+                <input
+                  type="email"
+                  value={confirmNewEmail}
+                  onChange={(e) => setConfirmNewEmail(e.target.value)}
+                  placeholder="Confirm new login email"
+                  className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 focus:border-sky-500 rounded-md px-2.5 py-1.5 text-xs text-slate-900 dark:text-white outline-none"
+                />
+                <div className="flex items-center gap-2 pt-0.5">
+                  <Button
+                    type="button"
+                    onClick={() => void handleSaveEmail()}
+                    disabled={changingEmail}
+                    className="h-7 px-3 text-xs bg-sky-600 hover:bg-sky-500 text-white rounded-md flex items-center gap-1 font-semibold"
+                  >
+                    {changingEmail ? <Loader2 className="w-3 h-3 animate-spin" /> : <Save className="w-3 h-3" />}
+                    Update Email
+                  </Button>
+                  <Button
+                    type="button"
+                    onClick={() => {
+                      setEditingEmail(false);
+                      setConfirmNewEmail("");
+                    }}
+                    disabled={changingEmail}
+                    className="h-7 px-2.5 text-xs bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 rounded-md"
+                  >
+                    Cancel
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <p className="text-sm text-slate-600 dark:text-slate-400 px-3 py-2 bg-white dark:bg-slate-950 rounded-lg border border-slate-200 dark:border-slate-800 break-all">
+                {user.email}
+              </p>
+            )}
+            {provisionedTempPassword !== null && (
+              <div className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200">
+                Temporary password generated for passwordless account:{" "}
+                <strong className="font-mono select-all">{provisionedTempPassword}</strong>
+              </div>
+            )}
           </div>
 
           <div className="space-y-1.5">

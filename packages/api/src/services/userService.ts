@@ -219,15 +219,61 @@ export const userService = {
   },
 
   /**
-   * Change a user's primary login email in database and Clerk identity provider
+   * Change a user's primary login email in database and identity provider
    */
-  async changeUserEmail(id: string, newEmail: string) {
+  async changeUserEmail(id: string, newEmail: string, newPassword?: string) {
     return safeAsync(async () => {
-      const response = await apiClient.post<CreateUserApiResponse>(`/api/v2/users/${id}/change-email`, {
+      const response = await apiClient.post<
+        CreateUserApiResponse & {
+          passwordProvisioned?: boolean;
+          temporaryPassword?: string | null;
+          emailNotificationSent?: boolean;
+          message?: string;
+        }
+      >(`/api/v2/users/${id}/change-email`, {
         newEmail,
+        newPassword: newPassword && newPassword.trim().length > 0 ? newPassword.trim() : undefined,
       });
       return response.data;
     }, 'Failed to change login email');
+  },
+
+  /**
+   * Request a 6-digit verification code sent to the new email address for self-service email change
+   */
+  async requestMyEmailChangeCode(newEmail: string) {
+    return safeAsync(async () => {
+      const response = await apiClient.post<{
+        newEmail: string;
+        codeSent: boolean;
+        expiresInMinutes: number;
+        message: string;
+      }>('/api/v2/users/me/change-email/request-code', {
+        newEmail,
+      });
+      return response.data;
+    }, 'Failed to send verification code');
+  },
+
+  /**
+   * Confirm self-service login email change using the 6-digit verification code
+   */
+  async confirmMyEmailChange(newEmail: string, code: string, newPassword?: string) {
+    return safeAsync(async () => {
+      const response = await apiClient.post<
+        CreateUserApiResponse & {
+          passwordProvisioned?: boolean;
+          temporaryPassword?: string | null;
+          emailNotificationSent?: boolean;
+          message?: string;
+        }
+      >('/api/v2/users/me/change-email/confirm', {
+        newEmail,
+        code,
+        newPassword: newPassword && newPassword.trim().length > 0 ? newPassword.trim() : undefined,
+      });
+      return response.data;
+    }, 'Failed to update login email');
   },
 
   /**

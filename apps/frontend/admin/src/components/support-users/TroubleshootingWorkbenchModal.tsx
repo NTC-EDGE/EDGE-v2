@@ -38,7 +38,7 @@ interface TroubleshootingWorkbenchModalProps {
   actionTag: string;
   onActionTagChange: (tag: string) => void;
   onAddNoteSubmit: (e: React.FormEvent) => void;
-  onUserUpdated?: (updated: { firstName: string; lastName: string; isSuperAdmin: boolean }) => void;
+  onUserUpdated?: (updated: { firstName: string; lastName: string; isSuperAdmin: boolean; email?: string }) => void;
   canDeleteUser?: boolean;
   onRequestDeleteAccount?: (user: GlobalSupportUser) => void;
 }

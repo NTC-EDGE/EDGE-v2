@@ -170,7 +170,7 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
   } = useTenantMemberService();
   const { useFieldOffices } = useFieldOfficeService();
   const { useRoles } = useRoleService();
-  const { useUsers, createUser, deleteUser, resendOnboardingEmail } = useUserService();
+  const { useUsers, createUser, deleteUser, resendOnboardingEmail, changeUserEmail } = useUserService();
   const { config: publicSystemConfig } = usePublicSystemConfig({ revalidateOnFocus: false });
 
   const defaultInvitationRedirectUrl = useMemo(
@@ -183,6 +183,11 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
   const [isEditMemberOpen, setIsEditMemberOpen] = useState(false);
   const [isRemoveMemberOpen, setIsRemoveMemberOpen] = useState(false);
   const [isDeleteAccountOpen, setIsDeleteAccountOpen] = useState(false);
+  const [isChangeEmailOpen, setIsChangeEmailOpen] = useState(false);
+  const [changeEmailValue, setChangeEmailValue] = useState("");
+  const [changeEmailConfirm, setChangeEmailConfirm] = useState("");
+  const [changeEmailTempPassword, setChangeEmailTempPassword] = useState<string | null>(null);
+  const [changeEmailUpdatedTo, setChangeEmailUpdatedTo] = useState<string | null>(null);
   const [isViewMemberOpen, setIsViewMemberOpen] = useState(false);
   const [isVacateModalOpen, setIsVacateModalOpen] = useState(false);
   const [isFillModalOpen, setIsFillModalOpen] = useState(false);
@@ -418,6 +423,58 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
   const handleOpenRemoveMember = (member: TenantMember) => {
     setSelectedMember(member);
     setIsRemoveMemberOpen(true);
+  };
+
+  const handleOpenChangeEmail = (member: TenantMember) => {
+    setSelectedMember(member);
+    setChangeEmailValue("");
+    setChangeEmailConfirm("");
+    setChangeEmailTempPassword(null);
+    setChangeEmailUpdatedTo(null);
+    setIsChangeEmailOpen(true);
+  };
+
+  const handleChangeEmailSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (selectedMember === null || !selectedMember.userId) return;
+
+    const trimmed = changeEmailValue.trim();
+    const confirmTrimmed = changeEmailConfirm.trim();
+    if (!trimmed || !trimmed.includes("@") || !trimmed.includes(".")) {
+      showToast.error("Enter a valid email address.");
+      return;
+    }
+    if (trimmed.toLowerCase() !== confirmTrimmed.toLowerCase()) {
+      showToast.error("Email addresses do not match.");
+      return;
+    }
+    if (
+      selectedMember.userEmail &&
+      trimmed.toLowerCase() === selectedMember.userEmail.trim().toLowerCase()
+    ) {
+      showToast.error("New email must be different from the current email.");
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const result = await changeUserEmail(selectedMember.userId, trimmed);
+      await mutateMembers();
+      const resolvedEmail = result.email || trimmed;
+
+      if (result.passwordProvisioned && result.temporaryPassword) {
+        setChangeEmailUpdatedTo(resolvedEmail);
+        setChangeEmailTempPassword(result.temporaryPassword);
+        showToast.success(`Login email updated to ${resolvedEmail}. Copy the temporary password below.`);
+      } else {
+        setIsChangeEmailOpen(false);
+        showToast.success(`Login email updated to ${resolvedEmail}.`);
+      }
+    } catch (err: unknown) {
+      showToast.error(getErrorMessage(err, "Failed to change login email."));
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const canDeleteMemberAccount = (member: TenantMember): boolean => {
@@ -1004,14 +1061,21 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
             ];
             if (canManageTenantMembers) {
               if (member.userId) {
-                memberActionItems.push({
-                  label:
-                    resendingUserId === member.userId
-                      ? "Sending Onboarding Email..."
-                      : "Resend Onboarding Email",
-                  icon: Send,
-                  onClick: () => void handleResendOnboarding(member),
-                });
+                memberActionItems.push(
+                  {
+                    label: "Change Login Email",
+                    icon: Mail,
+                    onClick: () => handleOpenChangeEmail(member),
+                  },
+                  {
+                    label:
+                      resendingUserId === member.userId
+                        ? "Sending Onboarding Email..."
+                        : "Resend Onboarding Email",
+                    icon: Send,
+                    onClick: () => void handleResendOnboarding(member),
+                  }
+                );
               }
               memberActionItems.push(
                 {
@@ -1993,6 +2057,168 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
         isSubmitting={isSubmitting}
         onConfirm={handleFillPositionConfirm}
       />
+
+      {/* Change Login Email Dialog */}
+      <Dialog
+        open={isChangeEmailOpen}
+        onOpenChange={(open) => {
+          if (!isSubmitting) {
+            setIsChangeEmailOpen(open);
+            if (!open) {
+              setChangeEmailTempPassword(null);
+              setChangeEmailUpdatedTo(null);
+            }
+          }
+        }}
+      >
+        <DialogContent className="w-[calc(100vw-24px)] sm:max-w-[440px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white p-5">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold flex items-center gap-2">
+              <Mail className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+              <span>Change Login Email</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500 dark:text-slate-400">
+              {selectedMember
+                ? `Update the sign-in email for ${`${selectedMember.userFirstName || ""} ${selectedMember.userLastName || ""}`.trim() || selectedMember.userEmail || "this employee"}.`
+                : "Update this employee's sign-in email."}
+            </DialogDescription>
+          </DialogHeader>
+
+          {changeEmailTempPassword !== null ? (
+            <div className="space-y-3 pt-1">
+              <div className="p-3 rounded-xl border bg-amber-500/10 border-amber-500/30 text-amber-800 dark:text-amber-200 text-xs space-y-1">
+                <p className="font-semibold">Temporary Password Generated</p>
+                <p className="opacity-90">
+                  This account had no password configured. Share these updated sign-in credentials securely.
+                </p>
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-bold uppercase text-slate-500">New Email</p>
+                    <p className="text-xs font-mono truncate">{changeEmailUpdatedTo ?? changeEmailValue}</p>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void handleCopyValue("changed-email", changeEmailUpdatedTo ?? changeEmailValue)}
+                    className="h-7 px-2 text-xs shrink-0"
+                  >
+                    {copiedField === "changed-email" ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-500" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                  </Button>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-bold uppercase text-slate-500">Temporary Password</p>
+                    <p className="text-xs font-mono font-semibold truncate">{changeEmailTempPassword}</p>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void handleCopyValue("changed-password", changeEmailTempPassword)}
+                    className="h-7 px-2 text-xs shrink-0"
+                  >
+                    {copiedField === "changed-password" ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-500" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                  </Button>
+                </div>
+              </div>
+
+              <DialogFooter className="pt-2">
+                <Button
+                  type="button"
+                  onClick={() => {
+                    setIsChangeEmailOpen(false);
+                    setChangeEmailTempPassword(null);
+                    setChangeEmailUpdatedTo(null);
+                  }}
+                  className="w-full sm:w-auto"
+                >
+                  Done
+                </Button>
+              </DialogFooter>
+            </div>
+          ) : (
+            <form onSubmit={(e) => void handleChangeEmailSubmit(e)} className="space-y-3.5 pt-1">
+              {selectedMember?.userEmail && (
+                <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                  <p className="text-[10px] font-bold uppercase text-slate-500">Current Email</p>
+                  <p className="text-xs font-mono text-slate-700 dark:text-slate-300 truncate">
+                    {selectedMember.userEmail}
+                  </p>
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block">
+                  New Login Email
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={changeEmailValue}
+                  onChange={(e) => setChangeEmailValue(e.target.value)}
+                  placeholder="name@ntc.gov.ph"
+                  disabled={isSubmitting}
+                  className="w-full px-3 py-2 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-sm text-slate-900 dark:text-white placeholder:text-slate-400/70 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block">
+                  Confirm New Email
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={changeEmailConfirm}
+                  onChange={(e) => setChangeEmailConfirm(e.target.value)}
+                  placeholder="Re-enter new email"
+                  disabled={isSubmitting}
+                  className="w-full px-3 py-2 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-sm text-slate-900 dark:text-white placeholder:text-slate-400/70 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+
+              <DialogFooter className="pt-2 gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setIsChangeEmailOpen(false)}
+                  disabled={isSubmitting}
+                  className="w-full sm:w-auto"
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="w-full sm:w-auto bg-indigo-600 hover:bg-indigo-500 text-white"
+                >
+                  {isSubmitting ? (
+                    <span className="inline-flex items-center gap-1.5">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      Updating...
+                    </span>
+                  ) : (
+                    "Update Email"
+                  )}
+                </Button>
+              </DialogFooter>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
 
       {/* Account Provisioning & Email Status Dialog */}
       <Dialog

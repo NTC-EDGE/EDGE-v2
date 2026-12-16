@@ -266,12 +266,13 @@ function GlobalUserDirectoryContent() {
     setActionFeedback(null);
   };
 
-  const handleUserUpdated = (updated: { firstName: string; lastName: string; isSuperAdmin: boolean }) => {
+  const handleUserUpdated = (updated: { firstName: string; lastName: string; isSuperAdmin: boolean; email?: string }) => {
     if (selectedUser !== null) {
       const updatedUser = {
         ...selectedUser,
         firstName: updated.firstName,
         lastName: updated.lastName,
+        email: updated.email ?? selectedUser.email,
         assignedRoles: updated.isSuperAdmin
           ? Array.from(new Set([...selectedUser.assignedRoles, "SUPER_ADMIN"]))
           : selectedUser.assignedRoles.filter((r) => r !== "SUPER_ADMIN"),

@@ -20,6 +20,7 @@ using EDGE.Application.Users.Commands.AdminCreateUser;
 using EDGE.Application.Users.Commands.ResendOnboardingEmail;
 using EDGE.Application.Users.Commands.SyncClerkUsers;
 using EDGE.Application.Users.Commands.ChangeUserEmail;
+using EDGE.Application.Users.Commands.SelfChangeEmail;
 
 namespace EDGE.Api.Endpoints;
 
@@ -98,11 +99,32 @@ public static class UserEndpoints
         group.MapPost("/{id:guid}/change-email", ChangeUserEmail)
             .WithName("ChangeUserEmail")
             .WithSummary("Change user primary login email")
-            .WithDescription("Updates the user's primary login email across the database and Clerk identity provider.")
-            .Produces<EDGE.Domain.Entities.User>(StatusCodes.Status200OK)
+            .WithDescription("Updates the user's primary login email across the database and identity provider while preserving sign-in access.")
+            .Produces<ChangeUserEmailResultDto>(StatusCodes.Status200OK)
             .ProducesValidationProblem()
+            .Produces(StatusCodes.Status403Forbidden)
             .Produces(StatusCodes.Status404NotFound)
             .Produces(StatusCodes.Status400BadRequest)
+            .RequireAuthorization();
+
+        group.MapPost("/me/change-email/request-code", RequestMyEmailChangeCode)
+            .WithName("RequestMyEmailChangeCode")
+            .WithSummary("Request verification code to change own login email")
+            .WithDescription("Sends a 6-digit verification code to the requested new email address.")
+            .Produces<RequestEmailChangeCodeResultDto>(StatusCodes.Status200OK)
+            .ProducesValidationProblem()
+            .Produces(StatusCodes.Status400BadRequest)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .RequireAuthorization();
+
+        group.MapPost("/me/change-email/confirm", ConfirmMyEmailChange)
+            .WithName("ConfirmMyEmailChange")
+            .WithSummary("Confirm own login email change with verification code")
+            .WithDescription("Verifies the 6-digit code and updates the signed-in user's primary login email across identity provider and database.")
+            .Produces<ChangeUserEmailResultDto>(StatusCodes.Status200OK)
+            .ProducesValidationProblem()
+            .Produces(StatusCodes.Status400BadRequest)
+            .Produces(StatusCodes.Status401Unauthorized)
             .RequireAuthorization();
 
         group.MapPost("/{id:guid}/resend-onboarding", ResendOnboardingEmail)
@@ -493,7 +515,7 @@ public static class UserEndpoints
         return result is not null ? Results.Ok(result) : Results.NotFound();
     }
 
-    public record ChangeUserEmailRequest(string NewEmail);
+    public record ChangeUserEmailRequest(string NewEmail, string? NewPassword = null);
 
     public static async Task<IResult> ChangeUserEmail(
         Guid id,
@@ -511,7 +533,7 @@ public static class UserEndpoints
                 statusCode: StatusCodes.Status403Forbidden);
         }
 
-        var command = new AdminChangeUserEmailCommand(id, request.NewEmail);
+        var command = new AdminChangeUserEmailCommand(id, request.NewEmail, request.NewPassword);
         var validationResult = await validator.ValidateAsync(command);
         if (!validationResult.IsValid)
         {
@@ -522,6 +544,97 @@ public static class UserEndpoints
         {
             var result = await mediator.Send(command);
             return result is not null ? Results.Ok(result) : Results.NotFound(new { message = $"User with ID '{id}' was not found." });
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            var safeMessage = EDGE.Api.Middleware.ErrorMessageSanitizer.SanitizeForClient(
+                ex.Message,
+                "You do not have permission to change this account's login email.");
+            return Results.Json(new { message = safeMessage }, statusCode: StatusCodes.Status403Forbidden);
+        }
+        catch (EDGE.Application.Common.Exceptions.IdentityProviderException ex)
+        {
+            var safeMessage = EDGE.Api.Middleware.ErrorMessageSanitizer.SanitizeForClient(
+                ex.UserMessage,
+                "Unable to update login email right now. Please try again later.");
+            return Results.BadRequest(new { message = safeMessage });
+        }
+        catch (InvalidOperationException ex)
+        {
+            var safeMessage = EDGE.Api.Middleware.ErrorMessageSanitizer.SanitizeForClient(
+                ex.Message,
+                "Unable to update login email right now. Please try again later.");
+            return Results.BadRequest(new { message = safeMessage });
+        }
+    }
+
+    public sealed record RequestMyEmailChangeCodeRequest(string NewEmail);
+
+    public static async Task<IResult> RequestMyEmailChangeCode(
+        RequestMyEmailChangeCodeRequest request,
+        IValidator<RequestMyEmailChangeCodeCommand> validator,
+        IMediator mediator)
+    {
+        var command = new RequestMyEmailChangeCodeCommand(request.NewEmail);
+        var validationResult = await validator.ValidateAsync(command);
+        if (!validationResult.IsValid)
+        {
+            return Results.ValidationProblem(validationResult.ToDictionary());
+        }
+
+        try
+        {
+            var result = await mediator.Send(command);
+            return Results.Ok(result);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            var safeMessage = EDGE.Api.Middleware.ErrorMessageSanitizer.SanitizeForClient(
+                ex.Message,
+                "Please sign in again to change your email.");
+            return Results.Json(new { message = safeMessage }, statusCode: StatusCodes.Status401Unauthorized);
+        }
+        catch (EDGE.Application.Common.Exceptions.IdentityProviderException ex)
+        {
+            var safeMessage = EDGE.Api.Middleware.ErrorMessageSanitizer.SanitizeForClient(
+                ex.UserMessage,
+                "Unable to send verification code right now. Please try again later.");
+            return Results.BadRequest(new { message = safeMessage });
+        }
+        catch (InvalidOperationException ex)
+        {
+            var safeMessage = EDGE.Api.Middleware.ErrorMessageSanitizer.SanitizeForClient(
+                ex.Message,
+                "Unable to send verification code right now. Please try again later.");
+            return Results.BadRequest(new { message = safeMessage });
+        }
+    }
+
+    public sealed record ConfirmMyEmailChangeRequest(string NewEmail, string Code, string? NewPassword = null);
+
+    public static async Task<IResult> ConfirmMyEmailChange(
+        ConfirmMyEmailChangeRequest request,
+        IValidator<ConfirmMyEmailChangeCommand> validator,
+        IMediator mediator)
+    {
+        var command = new ConfirmMyEmailChangeCommand(request.NewEmail, request.Code, request.NewPassword);
+        var validationResult = await validator.ValidateAsync(command);
+        if (!validationResult.IsValid)
+        {
+            return Results.ValidationProblem(validationResult.ToDictionary());
+        }
+
+        try
+        {
+            var result = await mediator.Send(command);
+            return Results.Ok(result);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            var safeMessage = EDGE.Api.Middleware.ErrorMessageSanitizer.SanitizeForClient(
+                ex.Message,
+                "Please sign in again to change your email.");
+            return Results.Json(new { message = safeMessage }, statusCode: StatusCodes.Status401Unauthorized);
         }
         catch (EDGE.Application.Common.Exceptions.IdentityProviderException ex)
         {

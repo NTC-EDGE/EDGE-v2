@@ -8,6 +8,50 @@ import { Button } from "../../../shared/components/Button";
 import { ConfirmationDialog } from "../../../shared/components/ConfirmationDialog";
 import { useToast } from "../../../shared/components/Toast";
 
+interface RequestEmailChangeCodeResponse {
+  newEmail: string;
+  codeSent: boolean;
+  expiresInMinutes: number;
+  message: string;
+}
+
+interface ConfirmEmailChangeResponse {
+  email?: string;
+  passwordProvisioned?: boolean;
+  temporaryPassword?: string | null;
+  emailNotificationSent?: boolean;
+  message?: string;
+}
+
+function extractApiErrorMessage(err: unknown, fallback: string): string {
+  if (typeof err === "object" && err !== null && "response" in err) {
+    const resp = err.response;
+    if (typeof resp === "object" && resp !== null && "data" in resp) {
+      const data = resp.data;
+      if (typeof data === "object" && data !== null) {
+        if ("error" in data && typeof data.error === "string" && data.error.trim().length > 0) {
+          return data.error;
+        }
+        if ("detail" in data && typeof data.detail === "string" && data.detail.trim().length > 0) {
+          return data.detail;
+        }
+        if ("errors" in data && typeof data.errors === "object" && data.errors !== null) {
+          const firstField = Object.values(data.errors).find(
+            (v): v is string[] => Array.isArray(v) && v.length > 0 && typeof v[0] === "string"
+          );
+          if (firstField && firstField.length > 0) {
+            return firstField[0];
+          }
+        }
+        if ("title" in data && typeof data.title === "string" && data.title.trim().length > 0) {
+          return data.title;
+        }
+      }
+    }
+  }
+  return parseAuthError(err, fallback);
+}
+
 interface SecuritySettingsTabProps {
   clerkUser: {
     id?: string;
@@ -15,6 +59,7 @@ interface SecuritySettingsTabProps {
     lastSignInAt?: string | Date | null;
     primaryEmailAddress?: { emailAddress?: string } | null;
     passwordEnabled?: boolean;
+    reload?: () => Promise<unknown>;
     createPassword?: (params: {
       newPassword: string;
       signOutOfOtherSessions?: boolean;
@@ -56,6 +101,17 @@ export function SecuritySettingsTab({
   // Reset Password state
   const [isSendingResetEmail, setIsSendingResetEmail] = useState(false);
 
+  // Change Login Email state (2-step verified flow)
+  const [emailChangeStep, setEmailChangeStep] = useState<"idle" | "enter-email" | "verify-code">("idle");
+  const [nextLoginEmail, setNextLoginEmail] = useState("");
+  const [verificationCode, setVerificationCode] = useState("");
+  const [emailChangePassword, setEmailChangePassword] = useState("");
+  const [showEmailChangePassword, setShowEmailChangePassword] = useState(false);
+  const [isSendingEmailCode, setIsSendingEmailCode] = useState(false);
+  const [isConfirmingEmailChange, setIsConfirmingEmailChange] = useState(false);
+  const [updatedLoginEmail, setUpdatedLoginEmail] = useState<string | null>(null);
+  const [provisionedTempPassword, setProvisionedTempPassword] = useState<string | null>(null);
+
   const createdAtDate = clerkUser?.createdAt
     ? new Date(clerkUser.createdAt).toLocaleDateString("en-US", {
         month: "long",
@@ -74,7 +130,94 @@ export function SecuritySettingsTab({
       })
     : "Active Now";
 
-  const userEmail = clerkUser?.primaryEmailAddress?.emailAddress || "";
+  const userEmail = updatedLoginEmail ?? (clerkUser?.primaryEmailAddress?.emailAddress || "");
+
+  const handleRequestEmailCode = async () => {
+    const trimmed = nextLoginEmail.trim();
+    if (!trimmed || !trimmed.includes("@") || !trimmed.includes(".")) {
+      toast.error("Validation Error", "Enter a valid email address.");
+      return;
+    }
+    if (userEmail && trimmed.toLowerCase() === userEmail.trim().toLowerCase()) {
+      toast.error("Validation Error", "Enter a different email address.");
+      return;
+    }
+
+    setIsSendingEmailCode(true);
+    try {
+      const response = await api.post<RequestEmailChangeCodeResponse>(
+        "/api/v2/users/me/change-email/request-code",
+        { newEmail: trimmed }
+      );
+      setNextLoginEmail(response.newEmail || trimmed);
+      setVerificationCode("");
+      setEmailChangeStep("verify-code");
+      toast.success("Code Sent", `Verification code sent to ${response.newEmail || trimmed}.`);
+    } catch (err: unknown) {
+      toast.error(
+        "Request Failed",
+        extractApiErrorMessage(err, "Unable to send verification code. Please try again.")
+      );
+    } finally {
+      setIsSendingEmailCode(false);
+    }
+  };
+
+  const handleConfirmEmailChange = async () => {
+    const trimmedEmail = nextLoginEmail.trim();
+    const trimmedCode = verificationCode.trim();
+    if (trimmedCode.length !== 6) {
+      toast.error("Validation Error", "Enter the 6-digit verification code.");
+      return;
+    }
+    if (!hasPassword && emailChangePassword.trim().length > 0 && emailChangePassword.trim().length < 8) {
+      toast.error("Validation Error", "Password must be at least 8 characters.");
+      return;
+    }
+
+    setIsConfirmingEmailChange(true);
+    try {
+      const response = await api.post<ConfirmEmailChangeResponse>(
+        "/api/v2/users/me/change-email/confirm",
+        {
+          newEmail: trimmedEmail,
+          code: trimmedCode,
+          newPassword:
+            !hasPassword && emailChangePassword.trim().length > 0
+              ? emailChangePassword.trim()
+              : undefined,
+        }
+      );
+
+      const resolvedEmail = response.email || trimmedEmail;
+      setUpdatedLoginEmail(resolvedEmail);
+      setEmailChangeStep("idle");
+      setNextLoginEmail("");
+      setVerificationCode("");
+      setEmailChangePassword("");
+
+      if (response.passwordProvisioned && response.temporaryPassword) {
+        setProvisionedTempPassword(response.temporaryPassword);
+      }
+
+      if (clerkUser?.reload) {
+        try {
+          await clerkUser.reload();
+        } catch {
+          // Best-effort refresh of client auth state
+        }
+      }
+
+      toast.success("Email Updated", `Your login email is now ${resolvedEmail}.`);
+    } catch (err: unknown) {
+      toast.error(
+        "Update Failed",
+        extractApiErrorMessage(err, "Unable to update your login email.")
+      );
+    } finally {
+      setIsConfirmingEmailChange(false);
+    }
+  };
 
   // Handle Save / Change Password
   const handleChangePassword = async () => {
@@ -203,6 +346,183 @@ export function SecuritySettingsTab({
             </Text>
           </View>
         </View>
+      </View>
+
+      {/* ── 1b. Change Login Email ──────────────────────────────── */}
+      <View style={styles.card}>
+        <View style={styles.cardHeader}>
+          <View style={styles.cardHeaderIcon}>
+            <Icon name="mail" size={20} color="#0F2C59" />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.cardTitle}>Login Email</Text>
+            <Text style={styles.cardSubtitle}>
+              Update the email address you use to sign in.
+            </Text>
+          </View>
+          {emailChangeStep === "idle" && (
+            <Button
+              variant="secondary"
+              onPress={() => {
+                setProvisionedTempPassword(null);
+                setNextLoginEmail("");
+                setVerificationCode("");
+                setEmailChangePassword("");
+                setEmailChangeStep("enter-email");
+              }}
+            >
+              Change Email
+            </Button>
+          )}
+        </View>
+
+        {provisionedTempPassword !== null && (
+          <View style={styles.tempPasswordBox}>
+            <View style={{ flex: 1, gap: 4 }}>
+              <Text style={styles.tempPasswordTitle}>Temporary Password</Text>
+              <Text style={styles.tempPasswordValue}>{provisionedTempPassword}</Text>
+              <Text style={styles.tempPasswordHint}>
+                Save this password to sign in with your new email, then change it below.
+              </Text>
+            </View>
+            <TouchableOpacity
+              onPress={() => setProvisionedTempPassword(null)}
+              style={styles.dismissBtn}
+              activeOpacity={0.7}
+            >
+              <Text style={styles.dismissBtnText}>Dismiss</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
+        {emailChangeStep === "idle" && (
+          <View style={styles.emailSummaryRow}>
+            <Text style={styles.securityItemLabel}>Current Email</Text>
+            <Text style={styles.securityItemValue}>{userEmail || "N/A"}</Text>
+          </View>
+        )}
+
+        {emailChangeStep === "enter-email" && (
+          <View style={styles.emailFormContainer}>
+            <View style={styles.fieldContainer}>
+              <Text style={styles.fieldLabel}>New Login Email</Text>
+              <View style={styles.passwordInputWrapper}>
+                <TextInput
+                  style={styles.passwordTextInput}
+                  value={nextLoginEmail}
+                  onChangeText={setNextLoginEmail}
+                  placeholder="name@example.com"
+                  placeholderTextColor="#94A3B8"
+                  keyboardType="email-address"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                />
+              </View>
+            </View>
+
+            <View style={styles.inlineButtonRow}>
+              <Button
+                variant="primary"
+                onPress={handleRequestEmailCode}
+                loading={isSendingEmailCode}
+                disabled={isSendingEmailCode}
+              >
+                Send Code
+              </Button>
+              <Button
+                variant="secondary"
+                onPress={() => {
+                  setEmailChangeStep("idle");
+                  setNextLoginEmail("");
+                }}
+                disabled={isSendingEmailCode}
+              >
+                Cancel
+              </Button>
+            </View>
+          </View>
+        )}
+
+        {emailChangeStep === "verify-code" && (
+          <View style={styles.emailFormContainer}>
+            <Text style={styles.actionSubtitle}>
+              Enter the 6-digit code sent to{" "}
+              <Text style={{ fontWeight: "700", color: "#0F2C59" }}>{nextLoginEmail}</Text>.
+            </Text>
+
+            <View style={styles.fieldContainer}>
+              <Text style={styles.fieldLabel}>Verification Code</Text>
+              <View style={styles.passwordInputWrapper}>
+                <TextInput
+                  style={styles.passwordTextInput}
+                  value={verificationCode}
+                  onChangeText={(text) => setVerificationCode(text.replace(/[^0-9]/g, "").slice(0, 6))}
+                  placeholder="6-digit code"
+                  placeholderTextColor="#94A3B8"
+                  keyboardType="number-pad"
+                  maxLength={6}
+                />
+              </View>
+            </View>
+
+            {!hasPassword && (
+              <View style={styles.fieldContainer}>
+                <Text style={styles.fieldLabel}>New Password (Optional)</Text>
+                <View style={styles.passwordInputWrapper}>
+                  <TextInput
+                    style={styles.passwordTextInput}
+                    value={emailChangePassword}
+                    onChangeText={setEmailChangePassword}
+                    placeholder="Min. 8 characters (or leave blank)"
+                    placeholderTextColor="#94A3B8"
+                    secureTextEntry={!showEmailChangePassword}
+                    autoCapitalize="none"
+                  />
+                  <TouchableOpacity
+                    onPress={() => setShowEmailChangePassword((prev) => !prev)}
+                    style={styles.eyeToggleBtn}
+                    activeOpacity={0.7}
+                  >
+                    <Icon
+                      name={showEmailChangePassword ? "eye-off" : "eye"}
+                      size={18}
+                      color="#64748B"
+                    />
+                  </TouchableOpacity>
+                </View>
+              </View>
+            )}
+
+            <View style={styles.inlineButtonRow}>
+              <Button
+                variant="primary"
+                onPress={handleConfirmEmailChange}
+                loading={isConfirmingEmailChange}
+                disabled={isConfirmingEmailChange}
+              >
+                Confirm Change
+              </Button>
+              <Button
+                variant="secondary"
+                onPress={handleRequestEmailCode}
+                loading={isSendingEmailCode}
+                disabled={isSendingEmailCode || isConfirmingEmailChange}
+              >
+                Resend Code
+              </Button>
+              <Button
+                variant="secondary"
+                onPress={() => {
+                  setEmailChangeStep("enter-email");
+                  setVerificationCode("");
+                }}
+                disabled={isConfirmingEmailChange}
+              >
+                Back
+              </Button>
+            </View>
+          </View>
+        )}
       </View>
 
       {/* ── 2. Change / Set Password ────────────────────────────── */}
@@ -636,5 +956,62 @@ const styles = StyleSheet.create({
   divider: {
     height: 1,
     backgroundColor: "#F1F5F9",
+  },
+  emailSummaryRow: {
+    gap: 4,
+  },
+  emailFormContainer: {
+    gap: 14,
+    maxWidth: 440,
+    width: "100%",
+  },
+  inlineButtonRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: 10,
+    marginTop: 4,
+  },
+  tempPasswordBox: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 12,
+    backgroundColor: "#FFFBEB",
+    borderWidth: 1,
+    borderColor: "#FDE68A",
+    borderRadius: 10,
+    padding: 12,
+    marginBottom: 14,
+  },
+  tempPasswordTitle: {
+    fontFamily: TYPOGRAPHY.fonts.primary,
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#92400E",
+    textTransform: "uppercase",
+    letterSpacing: 0.4,
+  },
+  tempPasswordValue: {
+    fontFamily: TYPOGRAPHY.fonts.primary,
+    fontSize: 15,
+    fontWeight: "700",
+    color: "#0F172A",
+  },
+  tempPasswordHint: {
+    fontFamily: TYPOGRAPHY.fonts.primary,
+    fontSize: 12,
+    color: "#78350F",
+  },
+  dismissBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 6,
+    backgroundColor: "#FEF3C7",
+  },
+  dismissBtnText: {
+    fontFamily: TYPOGRAPHY.fonts.primary,
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#92400E",
   },
 });

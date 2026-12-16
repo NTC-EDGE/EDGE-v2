@@ -145,6 +145,7 @@ public static class DependencyInjection
 
         // Register Printing & PDF Rendering Services
         services.AddMemoryCache();
+        services.AddSingleton<IEmailChangeCodeStore, MemoryEmailChangeCodeStore>();
         services.AddSingleton<IReportLogoProvider, ReportLogoProvider>();
         services.AddSingleton<IVerificationUrlResolver, VerificationUrlResolver>();
         services.AddSingleton<IPdfTemplateProvider, CloudflareR2PdfTemplateProvider>();

@@ -680,11 +680,11 @@ public class ClerkUserService : IClerkUserService
         return userResponse;
     }
 
-    public async Task UpdateUserPrimaryEmailAsync(string userId, string newEmail)
+    public async Task<ClerkEmailUpdateResult> UpdateUserPrimaryEmailAsync(string userId, string newEmail)
     {
         var normalizedEmail = newEmail.Trim().ToLowerInvariant();
 
-        // 1. Fetch the user's current Clerk details to get existing email addresses
+        // 1. Fetch the user's current Clerk details to get existing email addresses & password state
         var existingUser = await GetUserByIdAsync(userId);
         if (existingUser == null)
         {
@@ -708,10 +708,48 @@ public class ClerkUserService : IClerkUserService
         if (existingTargetEmail != null)
         {
             targetEmailId = existingTargetEmail.Id;
+
+            // Ensure an already-attached email address is verified and primary so login is never blocked
+            var verifyEmailPayload = new
+            {
+                verified = true,
+                primary = true
+            };
+            string verifyJson = JsonSerializer.Serialize(verifyEmailPayload, RequestSerializerOptions);
+            using var verifyContent = new StringContent(verifyJson, Encoding.UTF8, "application/json");
+            HttpResponseMessage verifyResponse;
+            string verifyBody;
+            try
+            {
+                verifyResponse = await _httpClient.PatchAsync($"email_addresses/{targetEmailId}", verifyContent);
+                verifyBody = await verifyResponse.Content.ReadAsStringAsync();
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+            {
+                _logger.LogError(ex, "Transport error verifying existing email address {EmailId} for user {UserId}.", targetEmailId, userId);
+                throw new IdentityProviderException(
+                    "Unable to reach the authentication service right now. Please try again in a moment.",
+                    $"Clerk verify email address transport error: {ex.Message}",
+                    "provider_unreachable",
+                    isTransient: true);
+            }
+
+            if (!verifyResponse.IsSuccessStatusCode)
+            {
+                string verifyError = ExtractErrorDetails(verifyBody, verifyResponse.StatusCode);
+                _logger.LogError("Clerk verify existing email address failed for {Email}. Status: {Status} Error: {Error} Body: {Body}",
+                    normalizedEmail, verifyResponse.StatusCode, verifyError, verifyBody);
+                throw BuildIdentityProviderException(
+                    "verify email",
+                    verifyBody,
+                    verifyResponse.StatusCode,
+                    verifyError,
+                    "Unable to verify the new login email right now. Please try again later.");
+            }
         }
         else
         {
-            // 2. Create the new email address for the user in Clerk
+            // 2. Create the new email address as verified & primary for the user in Clerk
             var createEmailPayload = new
             {
                 user_id = userId,
@@ -721,10 +759,24 @@ public class ClerkUserService : IClerkUserService
             };
 
             string jsonPayload = JsonSerializer.Serialize(createEmailPayload, RequestSerializerOptions);
-            var content = new StringContent(jsonPayload, Encoding.UTF8, "application/json");
+            using var content = new StringContent(jsonPayload, Encoding.UTF8, "application/json");
 
-            HttpResponseMessage response = await _httpClient.PostAsync("email_addresses", content);
-            string responseBody = await response.Content.ReadAsStringAsync();
+            HttpResponseMessage response;
+            string responseBody;
+            try
+            {
+                response = await _httpClient.PostAsync("email_addresses", content);
+                responseBody = await response.Content.ReadAsStringAsync();
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+            {
+                _logger.LogError(ex, "Transport error creating email address {Email} for user {UserId}.", normalizedEmail, userId);
+                throw new IdentityProviderException(
+                    "Unable to reach the authentication service right now. Please try again in a moment.",
+                    $"Clerk create email address transport error: {ex.Message}",
+                    "provider_unreachable",
+                    isTransient: true);
+            }
 
             if (!response.IsSuccessStatusCode)
             {
@@ -754,21 +806,45 @@ public class ClerkUserService : IClerkUserService
             targetEmailId = createdEmail.Id;
         }
 
-        // 3. Set the new email address as primary
+        // 3. Explicitly set the new verified email address as primary; abort BEFORE deleting old emails if this fails
         var patchUserPayload = new
         {
             primary_email_address_id = targetEmailId
         };
         string patchJson = JsonSerializer.Serialize(patchUserPayload, RequestSerializerOptions);
-        var patchContent = new StringContent(patchJson, Encoding.UTF8, "application/json");
-        var patchResponse = await _httpClient.PatchAsync($"users/{userId}", patchContent);
-        if (!patchResponse.IsSuccessStatusCode)
+        using var patchContent = new StringContent(patchJson, Encoding.UTF8, "application/json");
+
+        HttpResponseMessage patchResponse;
+        string patchBody;
+        try
         {
-            string patchError = ExtractErrorDetails(await patchResponse.Content.ReadAsStringAsync(), patchResponse.StatusCode);
-            _logger.LogWarning("Failed to set primary_email_address_id on Clerk user {UserId}: {Error}", userId, patchError);
+            patchResponse = await _httpClient.PatchAsync($"users/{userId}", patchContent);
+            patchBody = await patchResponse.Content.ReadAsStringAsync();
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            _logger.LogError(ex, "Transport error setting primary_email_address_id on Clerk user {UserId}.", userId);
+            throw new IdentityProviderException(
+                "Unable to reach the authentication service right now. Please try again in a moment.",
+                $"Clerk patch primary email transport error: {ex.Message}",
+                "provider_unreachable",
+                isTransient: true);
         }
 
-        // 4. Delete old email addresses so only the new email remains active
+        if (!patchResponse.IsSuccessStatusCode)
+        {
+            string patchError = ExtractErrorDetails(patchBody, patchResponse.StatusCode);
+            _logger.LogError("Failed to set primary_email_address_id on Clerk user {UserId}. Status: {Status} Error: {Error} Body: {Body}",
+                userId, patchResponse.StatusCode, patchError, patchBody);
+            throw BuildIdentityProviderException(
+                "set primary email",
+                patchBody,
+                patchResponse.StatusCode,
+                patchError,
+                "Unable to activate the new login email right now. Please try again later.");
+        }
+
+        // 4. Only after the new verified primary email is confirmed, delete old email addresses so only the new email remains active
         foreach (var oldId in oldEmailIds)
         {
             try
@@ -785,7 +861,10 @@ public class ClerkUserService : IClerkUserService
             }
         }
 
-        _logger.LogInformation("Clerk primary email successfully updated to {Email} for user {UserId}", normalizedEmail, userId);
+        _logger.LogInformation("Clerk primary email successfully updated to {Email} for user {UserId} (PasswordEnabled: {PasswordEnabled})",
+            normalizedEmail, userId, existingUser.PasswordEnabled);
+
+        return new ClerkEmailUpdateResult(existingUser.PasswordEnabled);
     }
 
     public async Task<ClerkInvitationResponse> CreateInvitationAsync(CreateClerkInvitationPayload payload)

@@ -66,6 +66,19 @@ export interface ResendOnboardingEmailResult {
   resolvedRedirectUrl?: string | null;
 }
 
+export interface ChangeUserEmailResult {
+  id: string;
+  authUserId: string;
+  email: string;
+  firstName: string;
+  lastName: string;
+  isSuperAdmin: boolean;
+  passwordProvisioned?: boolean;
+  temporaryPassword?: string | null;
+  emailNotificationSent?: boolean;
+  message?: string;
+}
+
 export interface SyncedUserSummary {
   id: string;
   authUserId: string;
@@ -144,6 +157,20 @@ export function useUserService() {
     return del<void>(`/api/v2/users/${id}`);
   };
 
+  const changeUserEmail = async (
+    id: string,
+    newEmail: string,
+    newPassword?: string
+  ): Promise<ChangeUserEmailResult> => {
+    return post<ChangeUserEmailResult, { newEmail: string; newPassword?: string }>(
+      `/api/v2/users/${id}/change-email`,
+      {
+        newEmail,
+        newPassword: newPassword && newPassword.trim().length > 0 ? newPassword.trim() : undefined,
+      }
+    );
+  };
+
   const resendOnboardingEmail = async (
     id: string,
     payload: ResendOnboardingEmailPayload = { resetTemporaryPassword: true }
@@ -163,6 +190,7 @@ export function useUserService() {
     updateUser,
     updateUserSuperAdmin,
     deleteUser,
+    changeUserEmail,
     resendOnboardingEmail,
   };
 }
