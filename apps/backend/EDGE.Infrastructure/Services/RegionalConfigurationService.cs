@@ -398,20 +398,24 @@ public class RegionalConfigurationService : IRegionalConfigurationService
     public async Task<ClientServiceVisibilitySummaryDto> GetClientServiceVisibilitySummaryAsync(
         CancellationToken cancellationToken = default)
     {
-        var activeTenantIds = await _context.Tenants
+        var activeTenants = await _context.Tenants
             .AsNoTracking()
             .Where(t => !t.IsDeleted && t.IsActive)
-            .Select(t => t.Id)
+            .Select(t => new { t.Id, t.Code })
             .ToListAsync(cancellationToken);
 
         var summary = new ClientServiceVisibilitySummaryDto();
-        if (activeTenantIds.Count == 0)
+        if (activeTenants.Count == 0)
         {
             return summary;
         }
 
-        foreach (var activeTenantId in activeTenantIds)
+        foreach (var activeTenant in activeTenants)
         {
+            var activeTenantId = activeTenant.Id;
+            var cleanCode = ExtractCodeDigits(activeTenant.Code ?? string.Empty);
+            if (string.IsNullOrWhiteSpace(cleanCode)) cleanCode = "00";
+
             var cfg = await _systemConfigRepository.GetByKeyAsync(
                 BuildVisibilityConfigKey(activeTenantId),
                 cancellationToken);
@@ -419,7 +423,10 @@ public class RegionalConfigurationService : IRegionalConfigurationService
 
             var comboCfg = await _systemConfigRepository.GetByKeyAsync(
                 $"TenantConfig:{activeTenantId}:AllowCombinationApplications",
-                cancellationToken);
+                cancellationToken)
+                ?? await _systemConfigRepository.GetByKeyAsync(
+                    $"RegionalConfig:{cleanCode}:AllowCombinationApplications",
+                    cancellationToken);
             summary.TenantCombinationApplicationsMap[activeTenantId] =
                 comboCfg != null
                 && bool.TryParse(comboCfg.Value, out var allowCombo)
@@ -427,7 +434,10 @@ public class RegionalConfigurationService : IRegionalConfigurationService
 
             var assessmentCfg = await _systemConfigRepository.GetByKeyAsync(
                 $"TenantConfig:{activeTenantId}:AllowAssessmentApplications",
-                cancellationToken);
+                cancellationToken)
+                ?? await _systemConfigRepository.GetByKeyAsync(
+                    $"RegionalConfig:{cleanCode}:AllowAssessmentApplications",
+                    cancellationToken);
             summary.TenantAssessmentApplicationsMap[activeTenantId] =
                 assessmentCfg == null
                 || !bool.TryParse(assessmentCfg.Value, out var allowAssessment)
@@ -436,8 +446,9 @@ public class RegionalConfigurationService : IRegionalConfigurationService
 
         // A service is globally hidden from the main client catalog when EVERY active regional office hides it
         HashSet<Guid>? intersection = null;
-        foreach (var activeTenantId in activeTenantIds)
+        foreach (var activeTenant in activeTenants)
         {
+            var activeTenantId = activeTenant.Id;
             var hiddenForTenant = summary.TenantVisibilityMap.TryGetValue(activeTenantId, out var vis)
                 ? vis.HiddenServiceIds.ToHashSet()
                 : new HashSet<Guid>();

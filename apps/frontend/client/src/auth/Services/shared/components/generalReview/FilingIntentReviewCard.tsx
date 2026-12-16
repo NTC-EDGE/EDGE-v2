@@ -11,7 +11,7 @@ interface FilingIntentReviewCardProps {
 export function FilingIntentReviewCard({
   filingIntent = "Regular",
   onFilingIntentChange,
-  allowAssessmentApplications = true,
+  allowAssessmentApplications = false,
 }: FilingIntentReviewCardProps) {
   if (!allowAssessmentApplications) {
     return null;

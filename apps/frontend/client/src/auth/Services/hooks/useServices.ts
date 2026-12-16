@@ -106,7 +106,14 @@ export function useServices() {
   const backendCategories = categoriesApiResponse?.succeeded ? categoriesApiResponse.data : null;
 
   // Client Service & Prerequisite Visibility Rules
-  const { data: clientVisibilityRaw } = api.useQuery<unknown>("/api/v2/services/client-visibility");
+  const { data: clientVisibilityRaw } = api.useQuery<unknown>(
+    "/api/v2/services/client-visibility",
+    {
+      revalidateOnFocus: true,
+      revalidateOnReconnect: true,
+      dedupingInterval: 1000,
+    }
+  );
   const clientVisibility = useMemo(
     () => parseClientServiceVisibility(clientVisibilityRaw),
     [clientVisibilityRaw]

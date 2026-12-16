@@ -71,7 +71,7 @@ export function GeneralWizardSteps({
   variantElements = [],
   variantRequirements = [],
   allowCombinationApplications = false,
-  allowAssessmentApplications = true,
+  allowAssessmentApplications = false,
   selectedVariantId,
   onSelectVariant,
   selectedRegionId,

@@ -27,7 +27,7 @@ export function GeneralReviewSubmitStep(props: GeneralReviewSubmitStepProps) {
     variantRequirements = [],
     filingIntent = 'Regular',
     onFilingIntentChange,
-    allowAssessmentApplications = true,
+    allowAssessmentApplications = false,
     onUpdateUpload,
   } = props;
 

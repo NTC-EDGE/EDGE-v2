@@ -468,13 +468,20 @@ public class SubmitApplicationCommandHandler
         }
 
         var isAssessmentIntent = request.Intent.Equals("AssessmentOnly", StringComparison.OrdinalIgnoreCase);
-        if (isAssessmentIntent && !request.IsDraft)
+        var effectiveAssessmentIntent = isAssessmentIntent;
+        if (isAssessmentIntent)
         {
             var cfg = await GetTenantRegionalConfigAsync();
             if (cfg != null && !cfg.AllowAssessmentApplications)
             {
-                return ApiResponse<Guid>.Fail(
-                    $"Validation Error: Regional Office '{tenant?.Name ?? "Selected Region"}' currently does not offer Applications for Assessment. Please submit an Official Application instead.");
+                if (!request.IsDraft)
+                {
+                    return ApiResponse<Guid>.Fail(
+                        $"Validation Error: Regional Office '{tenant?.Name ?? "Selected Region"}' currently does not offer Applications for Assessment. Please submit an Official Application instead.");
+                }
+
+                // When creating/updating a draft for a region that disabled assessment, silently default to Official Application (Regular).
+                effectiveAssessmentIntent = false;
             }
         }
 
@@ -527,7 +534,7 @@ public class SubmitApplicationCommandHandler
         try
         {
             var submissionMode = isBulk ? SubmissionMode.Bulk : SubmissionMode.Single;
-            var intent = request.Intent.Equals("AssessmentOnly", StringComparison.OrdinalIgnoreCase)
+            var intent = effectiveAssessmentIntent
                 ? ApplicationIntent.AssessmentOnly
                 : ApplicationIntent.Regular;
             var status = request.IsDraft
