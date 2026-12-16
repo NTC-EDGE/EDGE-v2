@@ -82,7 +82,7 @@ public class PermitFeeCalculationStrategy : IFeeCalculationStrategy
         // 5. Amateur Service Permits
         else if (activity.SafeContains("AMATEUR") || appType.SafeContains("Amateur"))
         {
-            formulaApplied = CalculateAmateurPermits(appType, element, units, years, lineItems);
+            formulaApplied = CalculateAmateurPermits(appType, element, units, years, request.ExpirationDate, asOfDate, lineItems);
         }
         // 6. Power-Rated Station Permits (Aeronautical, Maritime, Fixed & Land Mobile, VSAT, Private, Government, Civic, PTEs)
         else
@@ -368,6 +368,8 @@ public class PermitFeeCalculationStrategy : IFeeCalculationStrategy
         string element,
         int units,
         int years,
+        DateTime? expirationDate,
+        DateTime asOfDate,
         List<CalculatedFeeLineItemDto> lineItems)
     {
         // Foreign Visitor Temporary Permit (NTC CCT 3rd Ed. p. 25: YR strictly capped at 1 year)
@@ -385,6 +387,10 @@ public class PermitFeeCalculationStrategy : IFeeCalculationStrategy
         if (appType.SafeContains("Vanity Call Sign") || appType.SafeContains("Vanity"))
         {
             lineItems.Add(new CalculatedFeeLineItemDto("Special Permit Fee", FeeConstants.Codes.SpecialPermit, "Vanity Call Sign Special Permit Fee", years, 1, FeeConstants.Amounts.AmateurVanityCallSignRate, FeeConstants.Amounts.AmateurVanityCallSignRate * years));
+            if (appType.SafeContains("RENEWAL") && expirationDate.HasValue)
+            {
+                ApplySurcharge(FeeConstants.Amounts.AmateurVanityCallSignRate, expirationDate.Value, asOfDate, lineItems);
+            }
             return FeeConstants.Formulas.PermitAmateurVanity;
         }
 
@@ -552,19 +558,21 @@ public class PermitFeeCalculationStrategy : IFeeCalculationStrategy
         DateTime asOfDate,
         List<CalculatedFeeLineItemDto> lineItems)
     {
-        var (multiplier, description) = SurchargeCalculator.CalculateSurchargeTier(expirationDate, asOfDate);
-        if (multiplier > 0)
+        var tier = SurchargeCalculator.CalculateSurchargeTierDetailed(expirationDate, asOfDate);
+        if (tier.RateMultiplier > 0m)
         {
-            var surchargeAmount = basePermitFee * multiplier;
+            var surchargeAmount = SurchargeCalculator.RoundCurrency(basePermitFee * tier.RateMultiplier);
             lineItems.Add(new CalculatedFeeLineItemDto(
                 Particular: "Surcharge (Late Renewal Penalty)",
                 ItemCode: FeeConstants.Codes.Surcharge,
-                Description: description,
-                ValidityYears: 1,
+                Description: tier.Description,
+                ValidityYears: 0,
                 NoOfUnits: 1,
                 FeeRate: surchargeAmount,
                 Amount: surchargeAmount,
-                IsSurcharge: true
+                IsSurcharge: true,
+                CalculationNote: $"Annual Permit Fee ₱{basePermitFee:N2} × {tier.RateMultiplier:0.##} ({tier.Percentage:0.##}%) = ₱{surchargeAmount:N2}",
+                Percentage: tier.Percentage
             ));
         }
     }

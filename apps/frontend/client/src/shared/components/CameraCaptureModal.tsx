@@ -26,6 +26,7 @@ export interface CameraCaptureModalProps {
   onFallbackToFilePick?: () => void;
   title?: string;
   instructionText?: string;
+  isIdPhoto?: boolean;
 }
 
 export function CameraCaptureModal({
@@ -35,6 +36,7 @@ export function CameraCaptureModal({
   onFallbackToFilePick,
   title = 'Take Document Photo',
   instructionText = 'Position your document or ID clearly inside the camera frame',
+  isIdPhoto = false,
 }: CameraCaptureModalProps) {
   const { width } = useWindowDimensions();
   const isMobile = width < 640;
@@ -42,7 +44,7 @@ export function CameraCaptureModal({
   const [isStreaming, setIsStreaming] = useState(false);
   const [isLoadingCamera, setIsLoadingCamera] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
+  const [facingMode, setFacingMode] = useState<'environment' | 'user'>(isIdPhoto ? 'user' : 'environment');
   const [hasMultipleCameras, setHasMultipleCameras] = useState(false);
 
   const [capturedPreviewUrl, setCapturedPreviewUrl] = useState<string | null>(null);
@@ -165,12 +167,15 @@ export function CameraCaptureModal({
 
   useEffect(() => {
     if (visible) {
+      const initialFacing: 'environment' | 'user' = isIdPhoto ? 'user' : 'environment';
+      setFacingMode(initialFacing);
       setCapturedPreviewUrl(null);
       setCapturedBlob(null);
       setCapturedFileName(null);
       setErrorMessage(null);
+      setIsCropModalOpen(false);
       void checkMultipleCameras();
-      void startCamera(facingMode);
+      void startCamera(initialFacing);
     } else {
       stopCamera();
     }
@@ -178,7 +183,7 @@ export function CameraCaptureModal({
     return () => {
       stopCamera();
     };
-  }, [visible]);
+  }, [visible, isIdPhoto]);
 
   const handleSnapPhoto = () => {
     const video = videoRef.current;
@@ -221,6 +226,10 @@ export function CameraCaptureModal({
           if (videoRef.current !== null) {
             videoRef.current.pause();
           }
+
+          if (isIdPhoto) {
+            setIsCropModalOpen(true);
+          }
         }
       },
       'image/jpeg',
@@ -239,10 +248,25 @@ export function CameraCaptureModal({
   };
 
   const handleApplyCroppedPhoto = (result: EditedImageResult) => {
+    setIsCropModalOpen(false);
+    if (isIdPhoto) {
+      const fileData = result.file ?? result.blob;
+      setCapturedPreviewUrl(null);
+      setCapturedBlob(null);
+      setCapturedFileName(null);
+      onCapture({
+        name: result.name,
+        uri: result.uri,
+        type: result.type || 'image/jpeg',
+        file: fileData,
+      });
+      stopCamera();
+      onClose();
+      return;
+    }
     setCapturedPreviewUrl(result.uri);
     setCapturedBlob(result.blob ?? null);
     setCapturedFileName(result.name);
-    setIsCropModalOpen(false);
   };
 
   const handleConfirmPhoto = () => {
@@ -418,17 +442,33 @@ export function CameraCaptureModal({
                     },
                   })}
 
-                {/* Framing Overlay Guidelines for Document Capture */}
+                {/* Framing Overlay Guidelines for Document or 1x1 ID Photo Capture */}
                 {isStreaming && (
-                  <View pointerEvents="none" style={styles.framingOverlay}>
-                    <View style={styles.frameCornerTL} />
-                    <View style={styles.frameCornerTR} />
-                    <View style={styles.frameCornerBL} />
-                    <View style={styles.frameCornerBR} />
-                    <View style={styles.frameGuideBox}>
-                      <Text style={styles.frameGuideText}>Align Document Here</Text>
+                  isIdPhoto ? (
+                    <View pointerEvents="none" style={styles.idPhotoFrameWrapper}>
+                      <View style={styles.idPhotoSquareGuide}>
+                        <View style={styles.frameCornerTL} />
+                        <View style={styles.frameCornerTR} />
+                        <View style={styles.frameCornerBL} />
+                        <View style={styles.frameCornerBR} />
+                        <View style={styles.idPhotoHeadOval} />
+                        <View style={styles.idPhotoShoulders} />
+                        <View style={styles.frameGuideBox}>
+                          <Text style={styles.frameGuideText}>1×1 Frame · Fit Face & Shoulders</Text>
+                        </View>
+                      </View>
                     </View>
-                  </View>
+                  ) : (
+                    <View pointerEvents="none" style={styles.framingOverlay}>
+                      <View style={styles.frameCornerTL} />
+                      <View style={styles.frameCornerTR} />
+                      <View style={styles.frameCornerBL} />
+                      <View style={styles.frameCornerBR} />
+                      <View style={styles.frameGuideBox}>
+                        <Text style={styles.frameGuideText}>Align Document Here</Text>
+                      </View>
+                    </View>
+                  )
                 )}
               </View>
             )}
@@ -517,8 +557,9 @@ export function CameraCaptureModal({
       <ImageCropRotateModal
         visible={isCropModalOpen}
         imageUri={capturedPreviewUrl}
-        fileName={capturedFileName ?? 'captured_document.jpg'}
-        title="Crop & Rotate Captured Photo"
+        fileName={capturedFileName ?? (isIdPhoto ? 'id_photo_1x1.jpg' : 'captured_document.jpg')}
+        title={isIdPhoto ? 'Crop 1×1 ID Photo' : 'Crop & Rotate Captured Photo'}
+        mode={isIdPhoto ? 'id-photo-1x1' : 'default'}
         onClose={() => setIsCropModalOpen(false)}
         onApply={handleApplyCroppedPhoto}
         allowDownload={false}
@@ -719,6 +760,47 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#E2E8F0',
     letterSpacing: 0.5,
+  },
+  idPhotoFrameWrapper: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  idPhotoSquareGuide: {
+    width: 250,
+    height: 250,
+    borderWidth: 1.5,
+    borderColor: 'rgba(56, 189, 248, 0.75)',
+    borderRadius: 10,
+    justifyContent: 'flex-end',
+    alignItems: 'center',
+    paddingBottom: 10,
+    overflow: 'hidden',
+  },
+  idPhotoHeadOval: {
+    position: 'absolute',
+    top: '14%',
+    width: '38%',
+    height: '44%',
+    borderRadius: 999,
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    borderColor: 'rgba(255, 255, 255, 0.8)',
+  },
+  idPhotoShoulders: {
+    position: 'absolute',
+    bottom: '-14%',
+    width: '82%',
+    height: '44%',
+    borderTopLeftRadius: 999,
+    borderTopRightRadius: 999,
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    borderColor: 'rgba(255, 255, 255, 0.72)',
   },
   errorBox: {
     padding: 24,

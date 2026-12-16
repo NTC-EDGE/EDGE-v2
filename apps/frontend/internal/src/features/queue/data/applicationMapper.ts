@@ -1343,6 +1343,14 @@ export function mapApplicationDtoToUI(
       'issuedDocumentDetails' in dto && Array.isArray(dto.issuedDocumentDetails)
         ? dto.issuedDocumentDetails
         : undefined,
+    renewedFromApplicationId:
+      'renewedFromApplicationId' in dto && typeof dto.renewedFromApplicationId === 'string'
+        ? dto.renewedFromApplicationId
+        : undefined,
+    priorLicenseSummary:
+      'priorLicenseSummary' in dto && dto.priorLicenseSummary !== undefined && dto.priorLicenseSummary !== null
+        ? dto.priorLicenseSummary
+        : undefined,
     correctionAuditTrail: dto.correctionAuditTrails?.map((c) => ({
       id: c.id,
       action: `${c.fieldName}: ${c.oldValue} → ${c.newValue}`,

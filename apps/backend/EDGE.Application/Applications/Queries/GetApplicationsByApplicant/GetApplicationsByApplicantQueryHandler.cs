@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
+using EDGE.Domain.Authorization;
 using EDGE.Application.Common.Interfaces;
 using EDGE.Application.Common.Models;
 
@@ -13,13 +14,19 @@ public class GetApplicationsByApplicantQueryHandler : IRequestHandler<GetApplica
 {
     private readonly IApplicationFullRepository _applicationRepository;
     private readonly IApplicantRepository _applicantRepository;
+    private readonly ITenantContextService? _tenantContextService;
+    private readonly ICurrentUserService? _currentUserService;
 
     public GetApplicationsByApplicantQueryHandler(
         IApplicationFullRepository applicationRepository,
-        IApplicantRepository applicantRepository)
+        IApplicantRepository applicantRepository,
+        ITenantContextService? tenantContextService = null,
+        ICurrentUserService? currentUserService = null)
     {
         _applicationRepository = applicationRepository;
         _applicantRepository = applicantRepository;
+        _tenantContextService = tenantContextService;
+        _currentUserService = currentUserService;
     }
 
     public async Task<ApiResponse<List<ApplicantApplicationDto>>> Handle(GetApplicationsByApplicantQuery request, CancellationToken cancellationToken)
@@ -31,6 +38,35 @@ public class GetApplicationsByApplicantQueryHandler : IRequestHandler<GetApplica
         }
 
         var applications = await _applicationRepository.GetByApplicantIdAsync(request.ApplicantId, cancellationToken);
+
+        // Enforce strict tenant isolation so a regional office cannot list an applicant's unrelated filings in other regions.
+        if (_tenantContextService != null && !await _tenantContextService.IsCurrentUserSuperAdminAsync(cancellationToken))
+        {
+            var activeTenantIds = await _tenantContextService.GetUserActiveTenantIdsAsync(cancellationToken);
+            if (activeTenantIds.Count > 0)
+            {
+                var allowedSet = activeTenantIds.ToHashSet();
+                applications = applications.Where(a => allowedSet.Contains(a.TenantId)).ToList();
+            }
+            else if (_currentUserService != null &&
+                (!string.IsNullOrWhiteSpace(_currentUserService.UserId) || !string.IsNullOrWhiteSpace(_currentUserService.Email)))
+            {
+                var authUserId = _currentUserService.UserId;
+                var userEmail = _currentUserService.Email;
+                applications = applications.Where(a =>
+                    (!string.IsNullOrWhiteSpace(authUserId) &&
+                        (string.Equals(a.User?.AuthUserId, authUserId, StringComparison.OrdinalIgnoreCase) ||
+                         (a.ApplicationApplicants ?? Enumerable.Empty<Domain.Entities.ApplicationApplicant>())
+                             .Any(aa => string.Equals(aa.Applicant?.User?.AuthUserId, authUserId, StringComparison.OrdinalIgnoreCase)))) ||
+                    (!string.IsNullOrWhiteSpace(userEmail) &&
+                        (string.Equals(a.User?.Email, userEmail, StringComparison.OrdinalIgnoreCase) ||
+                         (a.ApplicationApplicants ?? Enumerable.Empty<Domain.Entities.ApplicationApplicant>())
+                             .Any(aa =>
+                                 string.Equals(aa.Applicant?.User?.Email, userEmail, StringComparison.OrdinalIgnoreCase) ||
+                                 string.Equals(aa.Applicant?.ApplicantDetail?.EmailAddress, userEmail, StringComparison.OrdinalIgnoreCase)))))
+                    .ToList();
+            }
+        }
 
         var dtos = new List<ApplicantApplicationDto>();
 

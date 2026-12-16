@@ -22,17 +22,20 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
     private readonly ITenantDataVisibilityService? _tenantDataVisibilityService;
     private readonly ITenantContextService? _tenantContextService;
     private readonly IUserAuthorizationService? _userAuthService;
+    private readonly ICurrentUserService? _currentUserService;
 
     public GetApplicationByIdQueryHandler(
         IApplicationFullRepository repository,
         ITenantDataVisibilityService? tenantDataVisibilityService = null,
         ITenantContextService? tenantContextService = null,
-        IUserAuthorizationService? userAuthService = null)
+        IUserAuthorizationService? userAuthService = null,
+        ICurrentUserService? currentUserService = null)
     {
         _repository = repository;
         _tenantDataVisibilityService = tenantDataVisibilityService;
         _tenantContextService = tenantContextService;
         _userAuthService = userAuthService;
+        _currentUserService = currentUserService;
     }
 
     private static string? FormatServiceVariantType(ServiceVariantType? type)
@@ -63,6 +66,49 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
             !await _tenantDataVisibilityService.CanCurrentUserViewTenantOperationalDataAsync(app.TenantId, cancellationToken))
         {
             return ApiResponse<ApplicationDto>.Fail("403 Forbidden: This regional office has restricted System Admin access to its operational and transaction data.");
+        }
+
+        // Cross-region privacy isolation: regional staff can only read full application records belonging to their assigned region(s);
+        // non-staff authenticated users can only read their own applications.
+        if (app.TenantId != Guid.Empty && _tenantContextService != null)
+        {
+            var isSuperAdmin = await _tenantContextService.IsCurrentUserSuperAdminAsync(cancellationToken);
+            if (!isSuperAdmin)
+            {
+                var isTenantMember = await _tenantContextService.IsUserActiveMemberAsync(app.TenantId, cancellationToken);
+                if (!isTenantMember)
+                {
+                    var activeTenantIds = await _tenantContextService.GetUserActiveTenantIdsAsync(cancellationToken);
+                    var authUserId = _currentUserService?.UserId;
+                    var userEmail = _currentUserService?.Email;
+                    bool isOwner = false;
+
+                    if (!string.IsNullOrWhiteSpace(authUserId))
+                    {
+                        isOwner =
+                            string.Equals(app.User?.AuthUserId, authUserId, StringComparison.OrdinalIgnoreCase) ||
+                            (app.ApplicationApplicants ?? Enumerable.Empty<Domain.Entities.ApplicationApplicant>())
+                                .Any(aa => string.Equals(aa.Applicant?.User?.AuthUserId, authUserId, StringComparison.OrdinalIgnoreCase));
+                    }
+
+                    if (!isOwner && !string.IsNullOrWhiteSpace(userEmail))
+                    {
+                        isOwner =
+                            string.Equals(app.User?.Email, userEmail, StringComparison.OrdinalIgnoreCase) ||
+                            (app.ApplicationApplicants ?? Enumerable.Empty<Domain.Entities.ApplicationApplicant>())
+                                .Any(aa =>
+                                    string.Equals(aa.Applicant?.User?.Email, userEmail, StringComparison.OrdinalIgnoreCase) ||
+                                    string.Equals(aa.Applicant?.ApplicantDetail?.EmailAddress, userEmail, StringComparison.OrdinalIgnoreCase));
+                    }
+
+                    var isAuthenticatedCaller = _currentUserService != null &&
+                        (!string.IsNullOrWhiteSpace(authUserId) || !string.IsNullOrWhiteSpace(userEmail));
+                    if (activeTenantIds.Count > 0 || (isAuthenticatedCaller && !isOwner))
+                    {
+                        return ApiResponse<ApplicationDto>.Fail("403 Forbidden: You do not have permission to view applications belonging to another regional office.");
+                    }
+                }
+            }
         }
 
         var primaryApplicant = (app.ApplicationApplicants ?? Enumerable.Empty<Domain.Entities.ApplicationApplicant>())
@@ -260,6 +306,42 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
 
         var resolvedIssuingOfficer = primaryVisibleDoc?.IssuedByStaffName ?? issuingHistory?.StaffName;
         var resolvedIssuingOfficerId = primaryVisibleDoc?.IssuedByUserId ?? issuingHistory?.PerformedByUserId;
+
+        // Scoped cross-region renewal lineage: expose ONLY minimal prior license reference metadata
+        // for the specific license being renewed (never remarks, SOAs, OPs, ORs, attachments, or unrelated apps).
+        PriorLicenseSummaryDto? priorLicenseSummary = null;
+        if (app.RenewedFromApplicationId.HasValue && app.RenewedFromApplicationId.Value != Guid.Empty)
+        {
+            var priorApp = await _repository.GetByIdWithDetailsAsync(
+                app.RenewedFromApplicationId.Value,
+                asNoTracking: true,
+                cancellationToken);
+            if (priorApp != null)
+            {
+                var priorIssued = (priorApp.IssuedDocumentDetails ?? Enumerable.Empty<Domain.Entities.IssuedDocumentDetail>())
+                    .Where(d => !d.IsDeleted)
+                    .OrderByDescending(d => d.LastModifiedAt ?? d.IssueDate)
+                    .FirstOrDefault();
+                var priorService = (priorApp.ApplicationApplicants ?? Enumerable.Empty<Domain.Entities.ApplicationApplicant>())
+                    .OrderBy(aa => aa.SequenceOrder)
+                    .Select(aa => aa.Applicant?.Service?.Name)
+                    .FirstOrDefault(n => !string.IsNullOrWhiteSpace(n));
+
+                priorLicenseSummary = new PriorLicenseSummaryDto
+                {
+                    ApplicationId = priorApp.Id,
+                    ReferenceNumber = priorApp.ReferenceNumber ?? priorApp.ApplicationNumber,
+                    IssuingRegionName = priorApp.Tenant?.Name ?? priorApp.Office,
+                    LicenseNumber = priorIssued?.LicenseNumber ?? priorIssued?.FormNumber,
+                    DocumentType = priorIssued?.DocumentType,
+                    ServiceName = priorService,
+                    CallSign = priorIssued?.CallSign,
+                    IssueDate = priorIssued?.IssueDate,
+                    ExpiryDate = priorIssued?.ExpiryDate,
+                    Status = priorApp.Status.ToString()
+                };
+            }
+        }
 
         var dto = new ApplicationDto
         {
@@ -675,6 +757,7 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
                 Timestamp = h.Timestamp
             }).ToList(),
             RenewedFromApplicationId = app.RenewedFromApplicationId,
+            PriorLicenseSummary = priorLicenseSummary,
             HasActiveRenewal = (app.Renewals ?? Enumerable.Empty<Domain.Entities.Application>()).Any(r => r.Status != ApplicationStatus.Draft && r.Status != ApplicationStatus.Returned),
             ActiveRenewalApplicationId = (app.Renewals ?? Enumerable.Empty<Domain.Entities.Application>()).Where(r => r.Status != ApplicationStatus.Draft && r.Status != ApplicationStatus.Returned).Select(r => (Guid?)r.Id).FirstOrDefault(),
             ActiveRenewalReferenceNumber = (app.Renewals ?? Enumerable.Empty<Domain.Entities.Application>()).Where(r => r.Status != ApplicationStatus.Draft && r.Status != ApplicationStatus.Returned).Select(r => r.ReferenceNumber).FirstOrDefault(),

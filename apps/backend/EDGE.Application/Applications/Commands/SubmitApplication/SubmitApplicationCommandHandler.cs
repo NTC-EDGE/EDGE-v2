@@ -629,7 +629,8 @@ public class SubmitApplicationCommandHandler
                     SubmissionMode = submissionMode,
                     DataEntryMethod = DataEntryMethod.Manual, // CSV deferred
                     UserId = submitterUserId,
-                    IsGuest = isGuest
+                    IsGuest = isGuest,
+                    RenewedFromApplicationId = request.RenewedFromApplicationId.HasValue && request.RenewedFromApplicationId.Value != Guid.Empty ? request.RenewedFromApplicationId : null
                 };
                 await _applicationRepository.AddAsync(application, cancellationToken);
             }

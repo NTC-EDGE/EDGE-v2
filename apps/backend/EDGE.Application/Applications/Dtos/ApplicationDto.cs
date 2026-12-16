@@ -78,6 +78,7 @@ public class ApplicationDto
     public List<ApplicationHistoryDto> Histories { get; set; } = new();
     public List<CorrectionAuditTrailDto> CorrectionAuditTrails { get; set; } = new();
     public Guid? RenewedFromApplicationId { get; set; }
+    public PriorLicenseSummaryDto? PriorLicenseSummary { get; set; }
     public bool HasActiveRenewal { get; set; }
     public Guid? ActiveRenewalApplicationId { get; set; }
     public string? ActiveRenewalReferenceNumber { get; set; }
@@ -101,6 +102,20 @@ public class FilingUserDto
     public string Email { get; set; } = string.Empty;
     public string AccountType { get; set; } = "Individual";
     public CompanyDetailDto? Company { get; set; }
+}
+
+public class PriorLicenseSummaryDto
+{
+    public Guid ApplicationId { get; set; }
+    public string? ReferenceNumber { get; set; }
+    public string? IssuingRegionName { get; set; }
+    public string? LicenseNumber { get; set; }
+    public string? DocumentType { get; set; }
+    public string? ServiceName { get; set; }
+    public string? CallSign { get; set; }
+    public DateTime? IssueDate { get; set; }
+    public DateTime? ExpiryDate { get; set; }
+    public string? Status { get; set; }
 }
 
 public class ApplicationServiceDto

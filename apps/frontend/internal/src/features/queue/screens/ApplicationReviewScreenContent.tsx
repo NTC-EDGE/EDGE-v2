@@ -27,6 +27,7 @@ import { usePermissions } from "../../shell/context/PermissionContext";
 import { useAuthContext } from "../../auth/context/AuthContext";
 import {
   applicationService,
+  storageService,
   useAdminApplicationDetails,
   useTenantConfig,
   mutateApplications,
@@ -427,7 +428,62 @@ export function ApplicationReviewScreenContent({
     };
   }, [previewCustomDoc?.uri]);
 
-  const handleSaveEditedPreviewDoc = useCallback((result: EditedImageResult) => {
+  const handleSaveEditedPreviewDoc = useCallback(async (result: EditedImageResult) => {
+    const currentDoc = previewCustomDoc;
+    const blobToUpload = result.file ?? result.blob;
+    const appId = selectedApplication?.id;
+    const tenantId = selectedApplication?.tenantId || user?.tenantId;
+
+    if (
+      currentDoc !== null &&
+      typeof appId === 'string' &&
+      appId.trim() !== '' &&
+      typeof tenantId === 'string' &&
+      tenantId.trim() !== '' &&
+      typeof currentDoc.applicantId === 'string' &&
+      currentDoc.applicantId.trim() !== '' &&
+      (typeof currentDoc.requirementId === 'string' || typeof currentDoc.serviceVariantRequirementId === 'string') &&
+      blobToUpload instanceof Blob
+    ) {
+      const [uploadRes, uploadErr] = await storageService.uploadFile(
+        blobToUpload,
+        result.name || currentDoc.name || 'edited_document.jpg',
+        'requirements',
+        tenantId
+      );
+      if (uploadErr !== null || !uploadRes?.data?.id) {
+        toast.error('Failed to upload cropped image to storage.');
+        return;
+      }
+
+      const [linkRes, linkErr] = await applicationService.uploadApplicantRequirement(
+        appId,
+        currentDoc.applicantId,
+        {
+          requirementId: currentDoc.requirementId,
+          serviceVariantRequirementId: currentDoc.serviceVariantRequirementId ?? undefined,
+          storedFileId: uploadRes.data.id,
+        }
+      );
+
+      if (linkErr !== null || !linkRes?.succeeded) {
+        toast.error('Failed to save cropped attachment to application.');
+        return;
+      }
+
+      setPreviewCustomDoc((prev) => {
+        if (prev === null) return null;
+        return {
+          ...prev,
+          uri: result.uri,
+          name: result.name,
+        };
+      });
+      void mutateApplications(appId);
+      toast.success('Attachment saved with cropped image.');
+      return;
+    }
+
     setPreviewCustomDoc((prev) => {
       if (prev === null) return null;
       return {
@@ -436,8 +492,8 @@ export function ApplicationReviewScreenContent({
         name: result.name,
       };
     });
-    toast.success('Document updated with cropped and rotated image.');
-  }, []);
+    toast.success('Document preview updated.');
+  }, [previewCustomDoc, selectedApplication?.id, selectedApplication?.tenantId, user?.tenantId]);
 
   const handlePrintSoa = useCallback(() => {
     if (selectedApplication !== null) {

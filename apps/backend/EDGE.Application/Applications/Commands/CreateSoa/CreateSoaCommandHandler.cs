@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
+using EDGE.Domain.Authorization;
 using EDGE.Domain.Entities;
 using EDGE.Domain.Enums;
 using EDGE.Application.Common.Models;
@@ -27,6 +28,7 @@ public class CreateSoaCommandHandler : IRequestHandler<CreateSoaCommand, ApiResp
     private readonly IFormRepository? _formRepository;
     private readonly IRegionalConfigurationService? _regionalConfigService;
     private readonly IApplicationFeeComputationService _computationService;
+    private readonly ITenantContextService? _tenantContextService;
 
     public CreateSoaCommandHandler(
         IApplicationFullRepository repository,
@@ -42,7 +44,8 @@ public class CreateSoaCommandHandler : IRequestHandler<CreateSoaCommand, ApiResp
         ISoaNoteRepository? soaNoteRepository = null,
         IFormRepository? formRepository = null,
         IRegionalConfigurationService? regionalConfigService = null,
-        IApplicationFeeComputationService? computationService = null)
+        IApplicationFeeComputationService? computationService = null,
+        ITenantContextService? tenantContextService = null)
     {
         _repository = repository;
         _unitOfWork = unitOfWork;
@@ -57,13 +60,16 @@ public class CreateSoaCommandHandler : IRequestHandler<CreateSoaCommand, ApiResp
         _soaNoteRepository = soaNoteRepository;
         _formRepository = formRepository;
         _regionalConfigService = regionalConfigService;
+        _tenantContextService = tenantContextService;
         _computationService = computationService ?? new ApplicationFeeComputationService(
             calculationEngine,
             serviceFeeRepository,
             variantFeeRepository,
             elementFeeRepository,
             formulaRepository,
-            formRepository);
+            formRepository,
+            regionalConfigService,
+            applicationRepository: repository);
     }
 
     public async Task<ApiResponse<Guid>> Handle(CreateSoaCommand request, CancellationToken cancellationToken)
@@ -446,9 +452,16 @@ public class CreateSoaCommandHandler : IRequestHandler<CreateSoaCommand, ApiResp
             category: primaryService?.ServiceCategory?.Type,
             activeServiceForm: activeServiceForm);
 
+        // Enforce System Admin authoritative fee rates for all non-SuperAdmin evaluators/staff.
+        // Evaluators may adjust units, validity years, catalog particulars, and expiration date,
+        // but NEVER arbitrary FeeRate, Amount, or OverrideAnnualSufRate.
+        var enforceSystemAdminFeeRates = _tenantContextService != null
+            && !await _tenantContextService.IsCurrentUserSuperAdminAsync(cancellationToken);
+
         var isManualLineItemMode = request.LineItems != null && request.LineItems.Count > 0;
         if (isManualLineItemMode)
         {
+            var nowUtc = DateTime.UtcNow;
             // Resolve formula expression so manual line item validation uses the exact same statutory rules
             string? resolvedFormula = null;
             if (_formulaRepository != null && primaryVariant != null)
@@ -460,6 +473,130 @@ public class CreateSoaCommandHandler : IRequestHandler<CreateSoaCommand, ApiResp
             {
                 var sf = await _formulaRepository.GetServiceFormulaAsync(primaryService.Id, cancellationToken);
                 resolvedFormula = sf?.FormulaExpression;
+            }
+
+            ApplicationFeeComputationOutcome? authoritativeOutcome = null;
+            Dictionary<string, decimal>? authoritativeRateByColAndCode = null;
+            Dictionary<string, decimal>? authoritativeRateByCode = null;
+            Dictionary<string, decimal>? authoritativeRateByName = null;
+            List<CalculatedFeeLineItemDto>? authoritativeSurcharges = null;
+
+            if (enforceSystemAdminFeeRates)
+            {
+                var authOverrides = new ApplicationFeeExtractOverrides(
+                    ValidityYears: request.ValidityYears,
+                    NoOfUnits: request.NoOfUnits,
+                    ExpirationDate: EnsureUtc(request.ExpirationDate),
+                    AdditionalServicesCount: request.AdditionalServicesCount,
+                    NoOfCopies: request.NoOfCopies,
+                    NoOfChannels: request.NoOfChannels,
+                    BandwidthKHz: request.BandwidthKHz,
+                    SpectrumAreaTier: request.SpectrumAreaTier,
+                    FrequencyBand: request.FrequencyBand,
+                    OverrideAnnualSufRate: null, // Locked for non-SuperAdmin evaluators
+                    IncludeAmateurRocCoCollection: request.IncludeAmateurRocCoCollection,
+                    PaymentStage: request.PaymentStage
+                );
+
+                authoritativeOutcome = await _computationService.ComputeForApplicationAsync(
+                    app: app,
+                    targetApplicantId: isPerApplicantMode ? request.ApplicantId : null,
+                    overrides: authOverrides,
+                    asOfDate: nowUtc,
+                    cancellationToken: cancellationToken);
+
+                authoritativeRateByColAndCode = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+                authoritativeRateByCode = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+                authoritativeRateByName = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+                authoritativeSurcharges = authoritativeOutcome.Result.LineItems.Where(li => li.IsSurcharge).ToList();
+
+                // 1. Seed lookup from authoritative computed fee schedule for this application
+                foreach (var calcItem in authoritativeOutcome.Result.LineItems.Where(li => !li.IsSurcharge))
+                {
+                    var normCode = EDGE.Domain.Constants.FeeConstants.Codes.NormalizeCanonicalCode(calcItem.ItemCode, calcItem.Particular);
+                    var cIdx = calcItem.ParticularColumnIndex > 0 ? calcItem.ParticularColumnIndex : 1;
+                    authoritativeRateByColAndCode[$"{cIdx}::{normCode}"] = calcItem.FeeRate;
+                    authoritativeRateByCode[normCode] = calcItem.FeeRate;
+                    if (!string.IsNullOrWhiteSpace(calcItem.ItemCode))
+                    {
+                        authoritativeRateByCode[calcItem.ItemCode.Trim()] = calcItem.FeeRate;
+                    }
+                    if (!string.IsNullOrWhiteSpace(calcItem.Particular))
+                    {
+                        authoritativeRateByName[calcItem.Particular.Trim()] = calcItem.FeeRate;
+                    }
+                }
+
+                // 2. Supplement lookup with System Admin configured catalog fees for this service/variant/element
+                if (_elementFeeRepository != null && primaryVariant != null)
+                {
+                    var elemFees = await _elementFeeRepository.GetByServiceVariantIdAsync(primaryVariant.Id, cancellationToken);
+                    if (elemFees != null)
+                    {
+                        foreach (var ef in elemFees)
+                        {
+                            var efName = ef.Fee?.Name?.Trim();
+                            var efCode = ef.Fee?.Code?.Trim();
+                            if (!string.IsNullOrWhiteSpace(efCode))
+                            {
+                                authoritativeRateByCode.TryAdd(efCode, ef.Amount);
+                                authoritativeRateByCode.TryAdd(EDGE.Domain.Constants.FeeConstants.Codes.NormalizeCanonicalCode(efCode, efName), ef.Amount);
+                            }
+                            if (!string.IsNullOrWhiteSpace(efName))
+                            {
+                                authoritativeRateByName.TryAdd(efName, ef.Amount);
+                            }
+                        }
+                    }
+                }
+
+                if (_variantFeeRepository != null && primaryVariant != null)
+                {
+                    var varFees = await _variantFeeRepository.GetByServiceVariantIdAsync(primaryVariant.Id, cancellationToken);
+                    if (varFees != null)
+                    {
+                        foreach (var vf in varFees)
+                        {
+                            var vfName = vf.Fee?.Name?.Trim();
+                            var vfCode = vf.Fee?.Code?.Trim();
+                            if (!string.IsNullOrWhiteSpace(vfCode))
+                            {
+                                authoritativeRateByCode.TryAdd(vfCode, vf.Amount);
+                                authoritativeRateByCode.TryAdd(EDGE.Domain.Constants.FeeConstants.Codes.NormalizeCanonicalCode(vfCode, vfName), vf.Amount);
+                            }
+                            if (!string.IsNullOrWhiteSpace(vfName))
+                            {
+                                authoritativeRateByName.TryAdd(vfName, vf.Amount);
+                            }
+                        }
+                    }
+                }
+
+                if (_serviceFeeRepository != null && primaryService != null)
+                {
+                    var svcFees = await _serviceFeeRepository.GetAllAsync(serviceId: primaryService.Id, activeOnly: true, cancellationToken: cancellationToken);
+                    if (svcFees != null)
+                    {
+                        foreach (var sf in svcFees)
+                        {
+                            var sfName = sf.Fee?.Name?.Trim();
+                            var sfCode = sf.Fee?.Code?.Trim();
+                            if (!string.IsNullOrWhiteSpace(sfCode))
+                            {
+                                authoritativeRateByCode.TryAdd(sfCode, sf.Amount);
+                                authoritativeRateByCode.TryAdd(EDGE.Domain.Constants.FeeConstants.Codes.NormalizeCanonicalCode(sfCode, sfName), sf.Amount);
+                            }
+                            if (!string.IsNullOrWhiteSpace(sfName))
+                            {
+                                authoritativeRateByName.TryAdd(sfName, sf.Amount);
+                            }
+                        }
+                    }
+                }
+
+                // 3. Statutory fixed rates
+                authoritativeRateByCode.TryAdd(EDGE.Domain.Constants.FeeConstants.Codes.Dst, EDGE.Domain.Constants.FeeConstants.Amounts.DocumentaryStampTax);
+                authoritativeRateByCode.TryAdd(EDGE.Domain.Constants.FeeConstants.Codes.Duplicate, EDGE.Domain.Constants.FeeConstants.Amounts.DuplicateCopyRate);
             }
 
             var seenParticularKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -492,10 +629,86 @@ public class CreateSoaCommandHandler : IRequestHandler<CreateSoaCommand, ApiResp
                 var valYears = itemUsesYears ? item.ValidityYears : 0;
                 var yearMultiplier = valYears > 0 ? valYears : 1;
                 var units = item.NoOfUnits > 0 ? item.NoOfUnits : 1;
-                var rate = SurchargeCalculator.RoundCurrency(item.FeeRate >= 0 ? item.FeeRate : 0m);
-                var calculatedAmount = isDst
-                    ? SurchargeCalculator.RoundCurrency(rate * units)
-                    : SurchargeCalculator.RoundCurrency(yearMultiplier * units * rate);
+
+                decimal rate;
+                decimal calculatedAmount;
+                decimal? linePercentage = item.Percentage;
+                string? lineDescription = item.Description;
+
+                if (enforceSystemAdminFeeRates)
+                {
+                    if (isDst)
+                    {
+                        rate = EDGE.Domain.Constants.FeeConstants.Amounts.DocumentaryStampTax;
+                        calculatedAmount = SurchargeCalculator.RoundCurrency(rate * units);
+                    }
+                    else if (isSurcharge)
+                    {
+                        var matchedAuthSur = authoritativeSurcharges?.FirstOrDefault(s =>
+                            EDGE.Domain.Constants.FeeConstants.Codes.NormalizeCanonicalCode(s.ItemCode, s.Particular)
+                                .Equals(canonicalCode, StringComparison.OrdinalIgnoreCase) &&
+                            (s.ParticularColumnIndex <= 0 ? 1 : s.ParticularColumnIndex) == colIdx)
+                            ?? authoritativeSurcharges?.FirstOrDefault(s =>
+                                EDGE.Domain.Constants.FeeConstants.Codes.NormalizeCanonicalCode(s.ItemCode, s.Particular)
+                                    .Equals(canonicalCode, StringComparison.OrdinalIgnoreCase));
+
+                        if (matchedAuthSur != null)
+                        {
+                            rate = SurchargeCalculator.RoundCurrency(matchedAuthSur.FeeRate);
+                            calculatedAmount = SurchargeCalculator.RoundCurrency(matchedAuthSur.Amount);
+                            linePercentage = matchedAuthSur.Percentage ?? linePercentage;
+                            lineDescription = !string.IsNullOrWhiteSpace(matchedAuthSur.Description)
+                                ? matchedAuthSur.Description
+                                : lineDescription;
+                        }
+                        else
+                        {
+                            var effectiveExpiry = EnsureUtc(request.ExpirationDate) ?? authoritativeOutcome?.Inputs.ExpirationDate;
+                            if (!effectiveExpiry.HasValue)
+                            {
+                                return ApiResponse<Guid>.Fail("Late renewal surcharge requires a valid expiration date and cannot be manually entered by an Evaluator.");
+                            }
+
+                            var tier = SurchargeCalculator.CalculateSurchargeTierDetailed(effectiveExpiry.Value, nowUtc);
+                            var annualBase = desiredLineItems
+                                .Where(d => d.ParticularColumnIndex == colIdx &&
+                                    !EDGE.Domain.Constants.FeeConstants.Codes.NormalizeCanonicalCode(d.ItemCode, d.Particular)
+                                        .Equals(EDGE.Domain.Constants.FeeConstants.Codes.FilingFee, StringComparison.OrdinalIgnoreCase) &&
+                                    !EDGE.Domain.Constants.FeeConstants.Codes.NormalizeCanonicalCode(d.ItemCode, d.Particular)
+                                        .Equals(EDGE.Domain.Constants.FeeConstants.Codes.Dst, StringComparison.OrdinalIgnoreCase))
+                                .Sum(d => d.FeeRate * Math.Max(1, d.NoOfUnits));
+
+                            rate = SurchargeCalculator.RoundCurrency(annualBase * tier.RateMultiplier);
+                            calculatedAmount = rate;
+                            linePercentage = tier.Percentage;
+                            lineDescription = tier.Description;
+                        }
+                    }
+                    else
+                    {
+                        decimal authoritativeRate = 0m;
+                        var foundRate =
+                            (authoritativeRateByColAndCode != null && authoritativeRateByColAndCode.TryGetValue($"{colIdx}::{canonicalCode}", out authoritativeRate)) ||
+                            (authoritativeRateByCode != null && authoritativeRateByCode.TryGetValue(rawCode, out authoritativeRate)) ||
+                            (authoritativeRateByCode != null && authoritativeRateByCode.TryGetValue(canonicalCode, out authoritativeRate)) ||
+                            (authoritativeRateByName != null && authoritativeRateByName.TryGetValue(resolvedParticular, out authoritativeRate));
+
+                        if (!foundRate)
+                        {
+                            return ApiResponse<Guid>.Fail($"Fee rate for '{resolvedParticular}' is not configured by the System Administrator. Evaluators cannot set custom fee rates or amounts.");
+                        }
+
+                        rate = SurchargeCalculator.RoundCurrency(authoritativeRate);
+                        calculatedAmount = SurchargeCalculator.RoundCurrency(yearMultiplier * units * rate);
+                    }
+                }
+                else
+                {
+                    rate = SurchargeCalculator.RoundCurrency(item.FeeRate >= 0 ? item.FeeRate : 0m);
+                    calculatedAmount = isDst
+                        ? SurchargeCalculator.RoundCurrency(rate * units)
+                        : SurchargeCalculator.RoundCurrency(yearMultiplier * units * rate);
+                }
 
                 desiredLineItems.Add(new SoaLineItem
                 {
@@ -503,7 +716,7 @@ public class CreateSoaCommandHandler : IRequestHandler<CreateSoaCommand, ApiResp
                     StatementOfAccountId = soa.Id,
                     Particular = resolvedParticular,
                     ItemCode = canonicalCode != "FEE" && !rawCode.Contains('-') ? canonicalCode : rawCode,
-                    Description = item.Description,
+                    Description = lineDescription,
                     PeriodOfCoverageStart = EnsureUtc(item.PeriodOfCoverageStart),
                     PeriodOfCoverageEnd = EnsureUtc(item.PeriodOfCoverageEnd),
                     ValidityYears = valYears,
@@ -512,7 +725,7 @@ public class CreateSoaCommandHandler : IRequestHandler<CreateSoaCommand, ApiResp
                     Amount = calculatedAmount,
                     ParticularColumnIndex = colIdx,
                     ParticularGroupHeader = groupHeader,
-                    Percentage = item.Percentage
+                    Percentage = linePercentage
                 });
             }
         }
@@ -529,7 +742,7 @@ public class CreateSoaCommandHandler : IRequestHandler<CreateSoaCommand, ApiResp
                 BandwidthKHz: request.BandwidthKHz,
                 SpectrumAreaTier: request.SpectrumAreaTier,
                 FrequencyBand: request.FrequencyBand,
-                OverrideAnnualSufRate: request.OverrideAnnualSufRate,
+                OverrideAnnualSufRate: enforceSystemAdminFeeRates ? null : request.OverrideAnnualSufRate,
                 IncludeAmateurRocCoCollection: request.IncludeAmateurRocCoCollection,
                 PaymentStage: request.PaymentStage
             );

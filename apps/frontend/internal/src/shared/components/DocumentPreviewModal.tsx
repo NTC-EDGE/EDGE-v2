@@ -11,7 +11,7 @@ import {
   ScrollView,
   ActivityIndicator,
 } from "react-native";
-import { Icon, TYPOGRAPHY, ImageCropRotateModal, EditedImageResult } from "@edge/ui";
+import { Icon, TYPOGRAPHY, ImageCropRotateModal, EditedImageResult, isIdPhotoRequirement } from "@edge/ui";
 import { storageService } from "@edge/api";
 
 export interface DocumentPreviewFile {
@@ -24,6 +24,10 @@ export interface DocumentPreviewFile {
   serviceName?: string;
   applicantName?: string;
   uploadedAt?: string;
+  applicantId?: string;
+  requirementId?: string;
+  serviceVariantRequirementId?: string | null;
+  isIdPhoto?: boolean;
 }
 
 export interface DocumentPreviewModalProps {
@@ -406,17 +410,26 @@ export function DocumentPreviewModal({
       </View>
     </Modal>
 
-    {allowEditImage && isImage && Boolean(activeImageUri || fileUri) && (
-      <ImageCropRotateModal
-        visible={isCropModalOpen}
-        imageUri={activeImageUri || fileUri}
-        fileName={fileName}
-        title="Evaluator Document Correction: Crop & Rotate"
-        onClose={() => setIsCropModalOpen(false)}
-        onApply={handleApplyCropRotate}
-        allowDownload={true}
-      />
-    )}
+    {allowEditImage && isImage && Boolean(activeImageUri || fileUri) && (() => {
+      const resolvedIdPhoto =
+        (isObj && file.isIdPhoto === true) ||
+        isIdPhotoRequirement(
+          isObj ? file.requirementId : undefined,
+          label ?? fileCategory ?? fileName
+        );
+      return (
+        <ImageCropRotateModal
+          visible={isCropModalOpen}
+          imageUri={activeImageUri || fileUri}
+          fileName={fileName}
+          title={resolvedIdPhoto ? "Crop 1×1 ID Photo" : "Evaluator Document Correction: Crop & Rotate"}
+          mode={resolvedIdPhoto ? "id-photo-1x1" : "default"}
+          onClose={() => setIsCropModalOpen(false)}
+          onApply={handleApplyCropRotate}
+          allowDownload={!resolvedIdPhoto}
+        />
+      );
+    })()}
     </>
   );
 }

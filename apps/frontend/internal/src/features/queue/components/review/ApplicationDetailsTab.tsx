@@ -559,6 +559,61 @@ export function ApplicationDetailsTab({
             </Text>
           </View>
         )}
+        {app.priorLicenseSummary !== undefined && (
+          <View
+            style={{
+              marginTop: SPACING[10],
+              padding: SPACING[12],
+              borderRadius: 10,
+              borderWidth: 1,
+              borderColor: isDark ? "#1E3A8A" : "#BFDBFE",
+              backgroundColor: isDark ? "rgba(37, 99, 235, 0.12)" : "#EFF6FF",
+              gap: 6,
+            }}
+          >
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 6 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                <Lucide name="refresh-cw" size={14} color={isDark ? "#60A5FA" : "#1D4ED8"} />
+                <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, fontWeight: "700", color: isDark ? "#93C5FD" : "#1E3A8A" }}>
+                  Renewed License Reference
+                </Text>
+              </View>
+              {app.priorLicenseSummary.issuingRegionName ? (
+                <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 11, fontWeight: "600", color: isDark ? "#BFDBFE" : "#1D4ED8" }}>
+                  Issued by {app.priorLicenseSummary.issuingRegionName}
+                </Text>
+              ) : null}
+            </View>
+
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 14 }}>
+              {app.priorLicenseSummary.licenseNumber ? (
+                <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, color: isDark ? "#E2E8F0" : "#1E293B" }}>
+                  License / Permit No.: <Text style={{ fontWeight: "700" }}>{app.priorLicenseSummary.licenseNumber}</Text>
+                </Text>
+              ) : null}
+              {app.priorLicenseSummary.documentType ? (
+                <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, color: isDark ? "#E2E8F0" : "#1E293B" }}>
+                  Type: <Text style={{ fontWeight: "700" }}>{app.priorLicenseSummary.documentType}</Text>
+                </Text>
+              ) : null}
+              {app.priorLicenseSummary.callSign ? (
+                <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, color: isDark ? "#E2E8F0" : "#1E293B" }}>
+                  Call Sign: <Text style={{ fontWeight: "700" }}>{app.priorLicenseSummary.callSign}</Text>
+                </Text>
+              ) : null}
+              {app.priorLicenseSummary.issueDate ? (
+                <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, color: isDark ? "#E2E8F0" : "#1E293B" }}>
+                  Issued: <Text style={{ fontWeight: "700" }}>{new Date(app.priorLicenseSummary.issueDate).toLocaleDateString()}</Text>
+                </Text>
+              ) : null}
+              {app.priorLicenseSummary.expiryDate ? (
+                <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, color: isDark ? "#FCA5A5" : "#B91C1C" }}>
+                  Expired: <Text style={{ fontWeight: "700" }}>{new Date(app.priorLicenseSummary.expiryDate).toLocaleDateString()}</Text>
+                </Text>
+              ) : null}
+            </View>
+          </View>
+        )}
       </View>
 
       <View style={styles.infoBlock}>

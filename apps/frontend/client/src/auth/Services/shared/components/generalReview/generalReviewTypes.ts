@@ -20,6 +20,10 @@ export interface GeneralReviewSubmitStepProps {
   onFilingIntentChange?: (intent: 'Regular' | 'AssessmentOnly') => void;
   allowAssessmentApplications?: boolean;
   onSelectApplicant?: (idx: number) => void;
+  onUpdateUpload?: (
+    key: string,
+    file: { name: string; uri: string; type?: string; file?: File | Blob }
+  ) => void;
 }
 
 export interface PreviewFileObject {

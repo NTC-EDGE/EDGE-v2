@@ -35,6 +35,9 @@ export * from './components/ActionPopoverMenu';
 export * from './components/ModalDialog';
 export * from './components/ImageCropRotateModal';
 export * from './components/imageCropUtils';
+export * from './components/photoRequirementUtils';
+export * from './components/RichSoaNoteText';
+export * from './components/RichSoaNoteEditor';
 
 // Navigation & Integrations
 export { Feather as Icon } from '@expo/vector-icons';

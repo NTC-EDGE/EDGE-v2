@@ -377,6 +377,7 @@ export function GeneralWizardSteps({
           filingIntent={filingIntent}
           onFilingIntentChange={onFilingIntentChange}
           allowAssessmentApplications={allowAssessmentApplications}
+          onUpdateUpload={onUploadPress}
         />
       );
     default:

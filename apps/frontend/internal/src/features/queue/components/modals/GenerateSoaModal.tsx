@@ -21,6 +21,7 @@ import {
   TYPOGRAPHY,
   toast,
   DatePickerInput,
+  RichSoaNoteEditor,
 } from '@edge/ui';
 import {
   applicationService,
@@ -34,6 +35,7 @@ import {
   useAdminFees,
 } from '@edge/api';
 import { ApplicationData, ApplicantItem, SoaItem, SoaRecordSummary } from '../../../../types/application';
+import { useAuthContext } from '../../../auth/context/AuthContext';
 import {
   EditableLineItem,
   ParticularColumnMeta,
@@ -157,6 +159,8 @@ export function GenerateSoaModal({
   const [selectedSoaNoteId, setSelectedSoaNoteId] = useState<string | null>(null);
   const [manualSoaNumber, setManualSoaNumber] = useState('');
 
+  const { user: authUser } = useAuthContext();
+  const canEditFeeRates = authUser?.isSuperAdmin === true;
   const { notes: tenantSoaNotes } = useSoaNotes({ tenantId: app.tenantId, enabled: visible });
   const { config: tenantConfig } = useTenantConfig(app.tenantId);
   const { fees: backendFees, serviceFees: backendServiceFees } = useAdminFees();
@@ -170,12 +174,24 @@ export function GenerateSoaModal({
 
   // NTC Engineer / SUF & Payment Stage overrides (CCT 3rd Edition)
   const [showEngineerOptions, setShowEngineerOptions] = useState(false);
+  const [expirationDateInput, setExpirationDateInput] = useState(() =>
+    normalizeYmd(app.priorLicenseSummary?.expiryDate) || ''
+  );
   const [bandwidthKHzInput, setBandwidthKHzInput] = useState('');
   const [spectrumAreaTier, setSpectrumAreaTier] = useState<string>('');
   const [overrideAnnualSufInput, setOverrideAnnualSufInput] = useState('');
   const [paymentStage, setPaymentStage] = useState<'Full' | 'Stage1FilingOnly' | 'Stage2Balance'>('Full');
   const [includeAmateurRocCoCollection, setIncludeAmateurRocCoCollection] = useState(false);
   const [chargeDstPerDocument, setChargeDstPerDocument] = useState(false);
+
+  useEffect(() => {
+    if (visible) {
+      const priorExpiry = normalizeYmd(app.priorLicenseSummary?.expiryDate) || '';
+      if (priorExpiry !== '') {
+        setExpirationDateInput(priorExpiry);
+      }
+    }
+  }, [visible, app.id, app.priorLicenseSummary?.expiryDate]);
 
   const isStaleSoa = useMemo(() => {
     const marker = '[RECOMPUTATION REQUIRED]';
@@ -276,11 +292,13 @@ export function GenerateSoaModal({
           : undefined;
 
       const parsedBw = bandwidthKHzInput.trim().length > 0 ? Number(bandwidthKHzInput.trim()) : undefined;
-      const parsedSufOverride = overrideAnnualSufInput.trim().length > 0 ? Number(overrideAnnualSufInput.trim()) : undefined;
+      const parsedSufOverride = canEditFeeRates && overrideAnnualSufInput.trim().length > 0 ? Number(overrideAnnualSufInput.trim()) : undefined;
+      const validExpiry = expirationDateInput.trim().length > 0 ? expirationDateInput.trim() : undefined;
 
       const [res, err] = await applicationService.calculateApplicationFees(app.id, {
         applicantId: targetApplicantId,
         noOfUnits: targetUnits,
+        expirationDate: validExpiry,
         bandwidthKHz: parsedBw !== undefined && !isNaN(parsedBw) && parsedBw > 0 ? parsedBw : undefined,
         spectrumAreaTier: spectrumAreaTier.trim().length > 0 ? spectrumAreaTier.trim() : undefined,
         overrideAnnualSufRate: parsedSufOverride !== undefined && !isNaN(parsedSufOverride) && parsedSufOverride > 0 ? parsedSufOverride : undefined,
@@ -351,6 +369,8 @@ export function GenerateSoaModal({
       bandwidthKHzInput,
       spectrumAreaTier,
       overrideAnnualSufInput,
+      expirationDateInput,
+      canEditFeeRates,
       includeAmateurRocCoCollection,
       paymentStage,
     ]
@@ -778,6 +798,9 @@ export function GenerateSoaModal({
     field: keyof EditableLineItem,
     value: string | number
   ) => {
+    if (field === 'feeRate' && !canEditFeeRates) {
+      return;
+    }
     setCustomLineItems((prev) =>
       prev.map((item) => {
         if (item.id !== id) return item;
@@ -1001,8 +1024,9 @@ export function GenerateSoaModal({
 
     const parsedBw = bandwidthKHzInput.trim().length > 0 ? Number(bandwidthKHzInput.trim()) : undefined;
     const validBw = parsedBw !== undefined && !isNaN(parsedBw) && parsedBw > 0 ? parsedBw : undefined;
-    const parsedSufOverride = overrideAnnualSufInput.trim().length > 0 ? Number(overrideAnnualSufInput.trim()) : undefined;
+    const parsedSufOverride = canEditFeeRates && overrideAnnualSufInput.trim().length > 0 ? Number(overrideAnnualSufInput.trim()) : undefined;
     const validSufOverride = parsedSufOverride !== undefined && !isNaN(parsedSufOverride) && parsedSufOverride > 0 ? parsedSufOverride : undefined;
+    const validExpiry = expirationDateInput.trim().length > 0 ? expirationDateInput.trim() : undefined;
     const validAreaTier = spectrumAreaTier.trim().length > 0 ? spectrumAreaTier.trim() : undefined;
     const validPaymentStage = paymentStage !== 'Full' ? paymentStage : undefined;
 
@@ -1050,6 +1074,7 @@ export function GenerateSoaModal({
             manualSoaNumber.trim().length > 0
               ? manualSoaNumber.trim()
               : undefined,
+          expirationDate: validExpiry,
           bandwidthKHz: validBw,
           spectrumAreaTier: validAreaTier,
           overrideAnnualSufRate: validSufOverride,
@@ -1105,6 +1130,7 @@ export function GenerateSoaModal({
         !isAssessmentOnly && allowManualSoaNumber && manualSoaNumber.trim().length > 0
           ? manualSoaNumber.trim()
           : undefined,
+      expirationDate: validExpiry,
       bandwidthKHz: validBw,
       spectrumAreaTier: validAreaTier,
       overrideAnnualSufRate: validSufOverride,
@@ -1585,6 +1611,15 @@ export function GenerateSoaModal({
                     }}
                   >
                     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+                      <View style={{ minWidth: 165, flex: 1 }}>
+                        <DatePickerInput
+                          label="License / Permit Expiry Date"
+                          value={expirationDateInput}
+                          onChangeText={setExpirationDateInput}
+                          placeholder="YYYY-MM-DD (for late renewal)"
+                        />
+                      </View>
+
                       <View style={{ minWidth: 140, flex: 1 }}>
                         <Text style={{ fontSize: 11, fontWeight: TYPOGRAPHY.weights.semibold, color: isDark ? colors.neutral[300] : colors.neutral[700], marginBottom: 4 }}>
                           SUF Bandwidth (kHz)
@@ -1607,27 +1642,29 @@ export function GenerateSoaModal({
                         />
                       </View>
 
-                      <View style={{ minWidth: 150, flex: 1 }}>
-                        <Text style={{ fontSize: 11, fontWeight: TYPOGRAPHY.weights.semibold, color: isDark ? colors.neutral[300] : colors.neutral[700], marginBottom: 4 }}>
-                          Annual SUF Override (PHP)
-                        </Text>
-                        <TextInput
-                          value={overrideAnnualSufInput}
-                          onChangeText={setOverrideAnnualSufInput}
-                          placeholder="Optional per ch/unit"
-                          placeholderTextColor={isDark ? colors.neutral[500] : colors.neutral[400]}
-                          keyboardType="decimal-pad"
-                          style={{
-                            borderWidth: 1,
-                            borderColor: isDark ? colors.neutral[700] : colors.neutral[300],
-                            borderRadius: RADIUS.xs,
-                            paddingHorizontal: 8,
-                            paddingVertical: 6,
-                            fontSize: 12,
-                            color: isDark ? colors.neutral[100] : colors.neutral[900],
-                          }}
-                        />
-                      </View>
+                      {canEditFeeRates && (
+                        <View style={{ minWidth: 150, flex: 1 }}>
+                          <Text style={{ fontSize: 11, fontWeight: TYPOGRAPHY.weights.semibold, color: isDark ? colors.neutral[300] : colors.neutral[700], marginBottom: 4 }}>
+                            Annual SUF Override (PHP)
+                          </Text>
+                          <TextInput
+                            value={overrideAnnualSufInput}
+                            onChangeText={setOverrideAnnualSufInput}
+                            placeholder="Optional per ch/unit"
+                            placeholderTextColor={isDark ? colors.neutral[500] : colors.neutral[400]}
+                            keyboardType="decimal-pad"
+                            style={{
+                              borderWidth: 1,
+                              borderColor: isDark ? colors.neutral[700] : colors.neutral[300],
+                              borderRadius: RADIUS.xs,
+                              paddingHorizontal: 8,
+                              paddingVertical: 6,
+                              fontSize: 12,
+                              color: isDark ? colors.neutral[100] : colors.neutral[900],
+                            }}
+                          />
+                        </View>
+                      )}
                     </View>
 
                     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
@@ -2870,30 +2907,61 @@ export function GenerateSoaModal({
                           </View>
 
                           <View style={{ flex: 1, minWidth: 105 }}>
-                            <Text
-                              style={[
-                                styles.miniLabel,
-                                { color: isDark ? colors.neutral[400] : colors.neutral[500] },
-                              ]}
-                            >
-                              Rate (PHP)
-                            </Text>
-                            <TextInput
-                              style={[
-                                styles.inputSm,
-                                {
-                                  backgroundColor: isDark ? colors.neutral[900] : colors.neutral[50],
-                                  color: isDark ? colors.neutral[100] : colors.neutral[900],
-                                  borderColor: isDark ? colors.neutral[700] : colors.neutral[200],
-                                  textAlign: 'right',
-                                },
-                              ]}
-                              keyboardType="numeric"
-                              value={String(item.feeRate)}
-                              onChangeText={(v) =>
-                                handleUpdateItem(item.id, 'feeRate', Number(v) || 0)
-                              }
-                            />
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                              <Text
+                                style={[
+                                  styles.miniLabel,
+                                  { color: isDark ? colors.neutral[400] : colors.neutral[500] },
+                                ]}
+                              >
+                                Rate (PHP)
+                              </Text>
+                              {!canEditFeeRates && (
+                                <Lucide
+                                  name="lock"
+                                  size={10}
+                                  color={isDark ? colors.neutral[500] : colors.neutral[400]}
+                                />
+                              )}
+                            </View>
+                            {canEditFeeRates ? (
+                              <TextInput
+                                style={[
+                                  styles.inputSm,
+                                  {
+                                    backgroundColor: isDark ? colors.neutral[900] : colors.neutral[50],
+                                    color: isDark ? colors.neutral[100] : colors.neutral[900],
+                                    borderColor: isDark ? colors.neutral[700] : colors.neutral[200],
+                                    textAlign: 'right',
+                                  },
+                                ]}
+                                keyboardType="numeric"
+                                value={String(item.feeRate)}
+                                onChangeText={(v) =>
+                                  handleUpdateItem(item.id, 'feeRate', Number(v) || 0)
+                                }
+                              />
+                            ) : (
+                              <View
+                                style={[
+                                  styles.amountBox,
+                                  {
+                                    backgroundColor: isDark ? colors.neutral[900] : colors.neutral[100],
+                                    borderWidth: 1,
+                                    borderColor: isDark ? colors.neutral[800] : colors.neutral[200],
+                                  },
+                                ]}
+                              >
+                                <Text
+                                  style={[
+                                    styles.amountText,
+                                    { color: isDark ? colors.neutral[300] : colors.neutral[700] },
+                                  ]}
+                                >
+                                  {item.feeRate.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                                </Text>
+                              </View>
+                            )}
                           </View>
 
                           <View style={{ flex: 1.1, minWidth: 110 }}>
@@ -3177,21 +3245,11 @@ export function GenerateSoaModal({
                 </View>
               )}
 
-              <TextInput
-                style={[
-                  styles.input,
-                  {
-                    minHeight: 64,
-                    textAlignVertical: 'top',
-                    backgroundColor: isDark ? colors.neutral[900] : COLORS.neutral.white,
-                    color: isDark ? colors.neutral[100] : colors.neutral[900],
-                    borderColor: isDark ? colors.neutral[700] : colors.neutral[200],
-                  },
-                ]}
-                multiline
-                numberOfLines={3}
+              <RichSoaNoteEditor
                 value={remarks}
                 onChangeText={setRemarks}
+                numberOfLines={3}
+                minHeight={72}
                 placeholder="Enter remarks or payment instructions for this Statement of Account..."
               />
             </View>

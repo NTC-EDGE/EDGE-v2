@@ -73,7 +73,8 @@ public static class ApplicationFeeInputExtractor
         ServiceVariant? primaryVariant,
         Form? activeServiceForm,
         ApplicationFeeExtractOverrides? overrides = null,
-        DateTime? asOfDate = null)
+        DateTime? asOfDate = null,
+        DateTime? priorIssuedExpiryDate = null)
     {
         var opts = overrides ?? new ApplicationFeeExtractOverrides();
         var evalDate = asOfDate ?? DateTime.UtcNow;
@@ -157,8 +158,13 @@ public static class ApplicationFeeInputExtractor
             parameters["AdditionalServicesCount"] = $"{additionalServices}";
         }
 
-        // 7. Resolve Expiration Date
+        // 7. Resolve Expiration Date (Explicit override -> Form submission -> Prior renewed license ExpiryDate)
         var (expirationDate, expSource) = ResolveExpirationDate(fieldValues, opts.ExpirationDate);
+        if (!expirationDate.HasValue && priorIssuedExpiryDate.HasValue)
+        {
+            expirationDate = priorIssuedExpiryDate.Value;
+            expSource = "prior issued license";
+        }
         if (expirationDate.HasValue)
         {
             parameters["ExpirationDate"] = $"{expirationDate.Value:yyyy-MM-dd} ({expSource})";

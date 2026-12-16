@@ -76,21 +76,22 @@ public static class LicenseCalculationHelper
         if (!expirationDate.HasValue || annualBaseAmount <= 0m)
             return;
 
-        var (multiplier, description) = SurchargeCalculator.CalculateSurchargeTier(expirationDate.Value, asOfDate);
-        if (multiplier > 0m)
+        var tier = SurchargeCalculator.CalculateSurchargeTierDetailed(expirationDate.Value, asOfDate);
+        if (tier.RateMultiplier > 0m)
         {
-            var surcharge = SurchargeCalculator.RoundCurrency(annualBaseAmount * multiplier);
+            var surcharge = SurchargeCalculator.RoundCurrency(annualBaseAmount * tier.RateMultiplier);
             lineItems.Add(new CalculatedFeeLineItemDto(
                 Particular: "Surcharge (Late Renewal Penalty)",
                 ItemCode: FeeConstants.Codes.Surcharge,
-                Description: description,
+                Description: tier.Description,
                 ValidityYears: 0,
                 NoOfUnits: 1,
                 FeeRate: surcharge,
                 Amount: surcharge,
                 IsSurcharge: true,
                 IsTax: false,
-                CalculationNote: $"Annual Base ₱{annualBaseAmount:N2} × {multiplier:P0} = ₱{surcharge:N2}"
+                CalculationNote: $"Annual Base ₱{annualBaseAmount:N2} × {tier.RateMultiplier:0.##} ({tier.Percentage:0.##}%) = ₱{surcharge:N2}",
+                Percentage: tier.Percentage
             ));
         }
     }
@@ -108,6 +109,7 @@ public static class LicenseCalculationHelper
         if (multiplier > 0m)
         {
             var surcharge = SurchargeCalculator.RoundCurrency(annualSufBaseAmount * multiplier);
+            var percentage = Math.Round(multiplier * 100m, 2, MidpointRounding.AwayFromZero);
             lineItems.Add(new CalculatedFeeLineItemDto(
                 Particular: "SUF Surcharge (Late Renewal Penalty)",
                 ItemCode: FeeConstants.Codes.SurchargeSuf,
@@ -118,7 +120,8 @@ public static class LicenseCalculationHelper
                 Amount: surcharge,
                 IsSurcharge: true,
                 IsTax: false,
-                CalculationNote: $"Annual SUF Base ₱{annualSufBaseAmount:N2} × {multiplier:P0} = ₱{surcharge:N2}"
+                CalculationNote: $"Annual SUF Base ₱{annualSufBaseAmount:N2} × {multiplier:P0} = ₱{surcharge:N2}",
+                Percentage: percentage
             ));
         }
     }

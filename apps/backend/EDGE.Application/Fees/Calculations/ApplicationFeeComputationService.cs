@@ -22,6 +22,7 @@ public class ApplicationFeeComputationService : IApplicationFeeComputationServic
     private readonly IRegionalConfigurationService? _regionalConfigurationService;
     private readonly IServiceRepository? _serviceRepository;
     private readonly IServiceVariantComputationRuleRepository? _computationRuleRepository;
+    private readonly IApplicationFullRepository? _applicationRepository;
 
     public ApplicationFeeComputationService(
         IFeeCalculationEngine calculationEngine,
@@ -32,7 +33,8 @@ public class ApplicationFeeComputationService : IApplicationFeeComputationServic
         IFormRepository? formRepository = null,
         IRegionalConfigurationService? regionalConfigurationService = null,
         IServiceRepository? serviceRepository = null,
-        IServiceVariantComputationRuleRepository? computationRuleRepository = null)
+        IServiceVariantComputationRuleRepository? computationRuleRepository = null,
+        IApplicationFullRepository? applicationRepository = null)
     {
         _calculationEngine = calculationEngine;
         _serviceFeeRepository = serviceFeeRepository;
@@ -43,6 +45,7 @@ public class ApplicationFeeComputationService : IApplicationFeeComputationServic
         _regionalConfigurationService = regionalConfigurationService;
         _serviceRepository = serviceRepository;
         _computationRuleRepository = computationRuleRepository;
+        _applicationRepository = applicationRepository;
     }
 
     public async Task<ApplicationFeeComputationOutcome> ComputeForApplicationAsync(
@@ -68,6 +71,32 @@ public class ApplicationFeeComputationService : IApplicationFeeComputationServic
                 : null) ?? await _formRepository.GetFormByServiceIdAsync(primaryService.Id, cancellationToken))
             : null;
 
+        // Resolve fallback expiry date from the linked prior issued license/permit on renewals
+        DateTime? priorIssuedExpiryDate = null;
+        if (overrides?.ExpirationDate == null &&
+            app.RenewedFromApplicationId.HasValue &&
+            app.RenewedFromApplicationId.Value != Guid.Empty)
+        {
+            var navPriorDoc = app.RenewedFromApplication?.IssuedDocumentDetails?
+                .Where(d => !d.IsDeleted && d.ExpiryDate.HasValue)
+                .OrderByDescending(d => d.LastModifiedAt ?? d.IssueDate)
+                .FirstOrDefault();
+            if (navPriorDoc?.ExpiryDate != null)
+            {
+                priorIssuedExpiryDate = navPriorDoc.ExpiryDate;
+            }
+            else if (_applicationRepository != null)
+            {
+                var priorDoc = await _applicationRepository.GetIssuedDocumentByApplicationIdAsync(
+                    app.RenewedFromApplicationId.Value,
+                    cancellationToken);
+                if (priorDoc?.ExpiryDate != null)
+                {
+                    priorIssuedExpiryDate = priorDoc.ExpiryDate;
+                }
+            }
+        }
+
         var inputs = ApplicationFeeInputExtractor.Extract(
             app: app,
             targetApplicantId: targetApplicantId,
@@ -75,7 +104,8 @@ public class ApplicationFeeComputationService : IApplicationFeeComputationServic
             primaryVariant: primaryVariant,
             activeServiceForm: activeServiceForm,
             overrides: overrides,
-            asOfDate: evalDate);
+            asOfDate: evalDate,
+            priorIssuedExpiryDate: priorIssuedExpiryDate);
 
         var serviceFees = _serviceFeeRepository != null && primaryService != null
             ? await _serviceFeeRepository.GetAllAsync(serviceId: primaryService.Id, activeOnly: true, cancellationToken: cancellationToken)

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { View, Text, Pressable, Platform } from "react-native";
-import { useTheme, COLORS, Icon as Lucide, toast } from "@edge/ui";
+import { useTheme, COLORS, Icon as Lucide, toast, ImageCropRotateModal, EditedImageResult, isIdPhotoRequirement } from "@edge/ui";
 import {
   applicationService,
   storageService,
@@ -33,6 +33,20 @@ export function ApplicantRequirementsSection({
   const [uploadingReqId, setUploadingReqId] = useState<string | null>(null);
   const [previewLoadingReqId, setPreviewLoadingReqId] = useState<string | null>(null);
   const [activeReqMenuId, setActiveReqMenuId] = useState<string | null>(null);
+  const [pendingIdCrop, setPendingIdCrop] = useState<{
+    reqItem: ApplicantRequirementItemDto;
+    uri: string;
+    fileName: string;
+  } | null>(null);
+
+  const closePendingIdCrop = useCallback(() => {
+    setPendingIdCrop((prev) => {
+      if (prev !== null && prev.uri.startsWith('blob:') && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+        URL.revokeObjectURL(prev.uri);
+      }
+      return null;
+    });
+  }, []);
 
   const fetchRequirements = useCallback(async (silent = false) => {
     if (!app?.id || !activeApplicant?.id) return;
@@ -181,11 +195,19 @@ export function ApplicantRequirementsSection({
   const handleUploadOrReplace = async (reqItem: ApplicantRequirementItemDto) => {
     if (!app?.id || !activeApplicant?.id) return;
 
+    const isIdPhoto = isIdPhotoRequirement(
+      reqItem.requirementId,
+      reqItem.requirementName,
+      reqItem.description
+    );
+
     if (Platform.OS === 'web') {
       const input = document.createElement('input');
       input.type = 'file';
       input.style.display = 'none';
-      input.accept = 'image/jpeg,image/jpg,image/png,image/webp,image/gif,image/bmp,application/pdf';
+      input.accept = isIdPhoto
+        ? 'image/jpeg,image/jpg,image/png,image/webp'
+        : 'image/jpeg,image/jpg,image/png,image/webp,image/gif,image/bmp,application/pdf';
 
       input.onchange = async (e: Event) => {
         try {
@@ -195,6 +217,29 @@ export function ApplicantRequirementsSection({
           if (!files || files.length === 0) return;
           const selectedFile = files[0];
           if (!selectedFile) return;
+
+          if (isIdPhoto) {
+            const ext = (selectedFile.name || '').toLowerCase().split('.').pop() || '';
+            const isImg =
+              (typeof selectedFile.type === 'string' && selectedFile.type.startsWith('image/')) ||
+              ['jpg', 'jpeg', 'png', 'webp'].includes(ext);
+            if (!isImg) {
+              toast.error('Please select an image file (JPEG, PNG, or WEBP) for a 1×1 ID photo.');
+              return;
+            }
+            const blobUrl =
+              typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
+                ? URL.createObjectURL(selectedFile)
+                : '';
+            if (blobUrl !== '') {
+              setPendingIdCrop({
+                reqItem,
+                uri: blobUrl,
+                fileName: selectedFile.name || 'id_photo.jpg',
+              });
+              return;
+            }
+          }
 
           if (!isAllowedRequirementFileType(selectedFile?.name, selectedFile?.type)) {
             toast.error('Only image files and PDF documents are allowed.');
@@ -212,6 +257,19 @@ export function ApplicantRequirementsSection({
         document.body.appendChild(input);
       }
       input.click();
+    }
+  };
+
+  const handleApplyPendingIdCrop = async (result: EditedImageResult) => {
+    if (pendingIdCrop === null) return;
+    const { reqItem, uri } = pendingIdCrop;
+    setPendingIdCrop(null);
+    if (uri.startsWith('blob:') && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+      URL.revokeObjectURL(uri);
+    }
+    const blobToUpload = result.file ?? result.blob;
+    if (blobToUpload instanceof Blob) {
+      await uploadAndAttach(blobToUpload, result.name || 'id_photo_1x1.jpg', reqItem);
     }
   };
 
@@ -237,6 +295,10 @@ export function ApplicantRequirementsSection({
       serviceName: app.serviceName || app.permitTitle || 'Licensing Service',
       applicantName: activeApplicant?.name || app.applicant,
       uploadedAt: reqItem.uploadedAt ?? undefined,
+      applicantId: activeApplicant?.id,
+      requirementId: reqItem.requirementId,
+      serviceVariantRequirementId: reqItem.serviceVariantRequirementId ?? null,
+      isIdPhoto: isIdPhotoRequirement(reqItem.requirementId, reqItem.requirementName, reqItem.description),
     };
 
     if (fileUrl !== '') {
@@ -317,6 +379,21 @@ export function ApplicantRequirementsSection({
           })
         )}
       </View>
+
+      {pendingIdCrop !== null && (
+        <ImageCropRotateModal
+          visible={true}
+          imageUri={pendingIdCrop.uri}
+          fileName={pendingIdCrop.fileName}
+          title={`Crop 1×1 Photo · ${pendingIdCrop.reqItem.requirementName}`}
+          mode="id-photo-1x1"
+          onClose={closePendingIdCrop}
+          onApply={(res) => {
+            void handleApplyPendingIdCrop(res);
+          }}
+          allowDownload={false}
+        />
+      )}
     </>
   );
 }

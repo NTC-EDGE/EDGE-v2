@@ -16,12 +16,36 @@ export interface ActionPopoverAnchorRect {
   height: number;
 }
 
+function readDomRect(node: unknown): ActionPopoverAnchorRect | null {
+  if (typeof node !== 'object' || node === null) return null;
+  if ('getBoundingClientRect' in node && typeof node.getBoundingClientRect === 'function') {
+    const rect: unknown = node.getBoundingClientRect();
+    if (typeof rect === 'object' && rect !== null) {
+      const left = 'left' in rect && typeof rect.left === 'number' && Number.isFinite(rect.left) ? rect.left : 0;
+      const top = 'top' in rect && typeof rect.top === 'number' && Number.isFinite(rect.top) ? rect.top : 0;
+      const width = 'width' in rect && typeof rect.width === 'number' && Number.isFinite(rect.width) ? rect.width : 0;
+      const height = 'height' in rect && typeof rect.height === 'number' && Number.isFinite(rect.height) ? rect.height : 0;
+      if (width > 0 || height > 0 || left > 0 || top > 0) {
+        return { x: left, y: top, width, height };
+      }
+    }
+  }
+  return null;
+}
+
 export function measureViewAnchor(
   ref: React.RefObject<View | null>,
   onMeasured: (rect: ActionPopoverAnchorRect) => void
 ): void {
   const node = ref.current;
   if (node === null) return;
+
+  // Prefer synchronous DOM rect on web so state updates stay inside the click gesture
+  const domRect = readDomRect(node);
+  if (domRect !== null) {
+    onMeasured(domRect);
+    return;
+  }
 
   if (typeof node.measureInWindow === 'function') {
     node.measureInWindow((x, y, width, height) => {
@@ -99,6 +123,7 @@ export function ActionPopoverMenu({
     >
       <View style={styles.modalRoot} pointerEvents="box-none">
         <Pressable
+          accessible={false}
           style={styles.backdrop}
           onPress={(e) => {
             if ('stopPropagation' in e && typeof e.stopPropagation === 'function') {
