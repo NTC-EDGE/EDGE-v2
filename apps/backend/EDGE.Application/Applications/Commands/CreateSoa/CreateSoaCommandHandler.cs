@@ -597,6 +597,26 @@ public class CreateSoaCommandHandler : IRequestHandler<CreateSoaCommand, ApiResp
                 // 3. Statutory fixed rates
                 authoritativeRateByCode.TryAdd(EDGE.Domain.Constants.FeeConstants.Codes.Dst, EDGE.Domain.Constants.FeeConstants.Amounts.DocumentaryStampTax);
                 authoritativeRateByCode.TryAdd(EDGE.Domain.Constants.FeeConstants.Codes.Duplicate, EDGE.Domain.Constants.FeeConstants.Amounts.DuplicateCopyRate);
+
+                // 4. Preserve already-persisted DB rates on existing SOAs (never client-supplied) so inline remarks/due-date saves never fail on legacy items
+                if (isExistingSoa)
+                {
+                    foreach (var exItem in existingLineItems)
+                    {
+                        var exNormCode = EDGE.Domain.Constants.FeeConstants.Codes.NormalizeCanonicalCode(exItem.ItemCode, exItem.Particular);
+                        var exCol = exItem.ParticularColumnIndex > 0 ? exItem.ParticularColumnIndex : 1;
+                        authoritativeRateByColAndCode.TryAdd($"{exCol}::{exNormCode}", exItem.FeeRate);
+                        if (!string.IsNullOrWhiteSpace(exItem.ItemCode))
+                        {
+                            authoritativeRateByCode.TryAdd(exItem.ItemCode.Trim(), exItem.FeeRate);
+                        }
+                        authoritativeRateByCode.TryAdd(exNormCode, exItem.FeeRate);
+                        if (!string.IsNullOrWhiteSpace(exItem.Particular))
+                        {
+                            authoritativeRateByName.TryAdd(exItem.Particular.Trim(), exItem.FeeRate);
+                        }
+                    }
+                }
             }
 
             var seenParticularKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
