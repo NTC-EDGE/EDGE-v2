@@ -25,7 +25,7 @@ import {
   Send,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { ActionMenu } from "@/components/ui/action-menu";
+import { ActionMenu, ActionMenuItem } from "@/components/ui/action-menu";
 import { SearchableSelect, SelectOption } from "@/components/ui/searchable-select";
 import { showToast, getErrorMessage } from "@/components/ui/toast-notification";
 import {
@@ -157,7 +157,8 @@ function extractUsers(response: unknown): User[] {
 
 export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps) {
   const tenantId = currentTenant.id;
-  const { canManageTenantMembers } = useAdminScope();
+  const { canManageTenantMembers, isSuperAdmin, isSystemAdmin, currentUser } = useAdminScope();
+  const canDeleteAccounts = isSuperAdmin || isSystemAdmin;
   const {
     useTenantMembers,
     useMemberDetails,
@@ -169,7 +170,7 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
   } = useTenantMemberService();
   const { useFieldOffices } = useFieldOfficeService();
   const { useRoles } = useRoleService();
-  const { useUsers, createUser, resendOnboardingEmail } = useUserService();
+  const { useUsers, createUser, deleteUser, resendOnboardingEmail } = useUserService();
   const { config: publicSystemConfig } = usePublicSystemConfig({ revalidateOnFocus: false });
 
   const defaultInvitationRedirectUrl = useMemo(
@@ -181,6 +182,7 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
   const [addMode, setAddMode] = useState<"create" | "assign">("create");
   const [isEditMemberOpen, setIsEditMemberOpen] = useState(false);
   const [isRemoveMemberOpen, setIsRemoveMemberOpen] = useState(false);
+  const [isDeleteAccountOpen, setIsDeleteAccountOpen] = useState(false);
   const [isViewMemberOpen, setIsViewMemberOpen] = useState(false);
   const [isVacateModalOpen, setIsVacateModalOpen] = useState(false);
   const [isFillModalOpen, setIsFillModalOpen] = useState(false);
@@ -416,6 +418,39 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
   const handleOpenRemoveMember = (member: TenantMember) => {
     setSelectedMember(member);
     setIsRemoveMemberOpen(true);
+  };
+
+  const canDeleteMemberAccount = (member: TenantMember): boolean => {
+    if (!canDeleteAccounts || !member.userId) return false;
+    const memberEmail = (member.userEmail ?? "").toLowerCase();
+    if (memberEmail === "superadmin@ntcedge.com") return false;
+    if (currentUser !== null) {
+      if (member.userId === currentUser.id) return false;
+      if (memberEmail.length > 0 && memberEmail === currentUser.email.toLowerCase()) return false;
+    }
+    return true;
+  };
+
+  const handleOpenDeleteAccount = (member: TenantMember) => {
+    setSelectedMember(member);
+    setIsDeleteAccountOpen(true);
+  };
+
+  const handleDeleteAccountConfirm = async () => {
+    if (selectedMember === null || !selectedMember.userId) return;
+    setIsSubmitting(true);
+    try {
+      await deleteUser(selectedMember.userId);
+      await mutateMembers();
+      await mutateFieldOffices();
+      setIsDeleteAccountOpen(false);
+      const displayName = `${selectedMember.userFirstName ?? ""} ${selectedMember.userLastName ?? ""}`.trim() || selectedMember.userEmail;
+      showToast.success(`Account deleted for ${displayName}.`);
+    } catch (err: unknown) {
+      showToast.error(getErrorMessage(err, "Failed to delete user account."));
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const handleOpenVacatePosition = (member: TenantMember) => {
@@ -960,6 +995,52 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
               );
             }
 
+            const memberActionItems: ActionMenuItem[] = [
+              {
+                label: "View Employee Details",
+                icon: Eye,
+                onClick: () => handleOpenViewMember(member),
+              },
+            ];
+            if (canManageTenantMembers) {
+              if (member.userId) {
+                memberActionItems.push({
+                  label:
+                    resendingUserId === member.userId
+                      ? "Sending Onboarding Email..."
+                      : "Resend Onboarding Email",
+                  icon: Send,
+                  onClick: () => void handleResendOnboarding(member),
+                });
+              }
+              memberActionItems.push(
+                {
+                  label: "Edit Employee Details",
+                  icon: Edit2,
+                  onClick: () => handleOpenEditMember(member),
+                },
+                {
+                  label: "Vacate Position",
+                  icon: UserMinus,
+                  onClick: () => handleOpenVacatePosition(member),
+                },
+                {
+                  label: "Unassign Employee",
+                  icon: Trash2,
+                  onClick: () => handleOpenRemoveMember(member),
+                  variant: "destructive",
+                }
+              );
+              if (canDeleteMemberAccount(member)) {
+                memberActionItems.push({
+                  label: "Delete Account",
+                  icon: Trash2,
+                  onClick: () => handleOpenDeleteAccount(member),
+                  variant: "destructive",
+                });
+              }
+            }
+
             return (
             <div
               key={member.id}
@@ -984,47 +1065,7 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
                     <ShieldCheck className="w-3 h-3 text-sky-500 dark:text-sky-400 shrink-0" /> <span className="truncate max-w-[100px]">{roleLabel}</span>
                   </span>
 
-                  <ActionMenu
-                    items={[
-                      {
-                        label: "View Employee Details",
-                        icon: Eye,
-                        onClick: () => handleOpenViewMember(member),
-                      },
-                      ...(canManageTenantMembers
-                        ? [
-                            ...(member.userId
-                              ? [
-                                  {
-                                    label:
-                                      resendingUserId === member.userId
-                                        ? "Sending Onboarding Email..."
-                                        : "Resend Onboarding Email",
-                                    icon: Send,
-                                    onClick: () => void handleResendOnboarding(member),
-                                  },
-                                ]
-                              : []),
-                            {
-                              label: "Edit Employee Details",
-                              icon: Edit2,
-                              onClick: () => handleOpenEditMember(member),
-                            },
-                            {
-                              label: "Vacate Position",
-                              icon: UserMinus,
-                              onClick: () => handleOpenVacatePosition(member),
-                            },
-                            {
-                              label: "Unassign Employee",
-                              icon: Trash2,
-                              onClick: () => handleOpenRemoveMember(member),
-                              variant: "destructive" as const,
-                            },
-                          ]
-                        : []),
-                    ]}
-                  />
+                  <ActionMenu items={memberActionItems} />
                 </div>
               </div>
 
@@ -1743,6 +1784,49 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
                 "Remove Vacant Position"
               ) : (
                 "Unassign Employee"
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete User Account Modal (System Admin) */}
+      <Dialog
+        open={isDeleteAccountOpen}
+        onOpenChange={(open) => {
+          if (!open && !isSubmitting) setIsDeleteAccountOpen(false);
+        }}
+      >
+        <DialogContent className="w-[calc(100vw-24px)] sm:w-full sm:max-w-[440px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white p-5 sm:p-6">
+          <DialogHeader>
+            <DialogTitle className="text-lg font-extrabold flex items-center gap-2 text-rose-500 dark:text-rose-400">
+              <Trash2 className="w-5 h-5" /> Delete Account
+            </DialogTitle>
+            <DialogDescription className="text-slate-600 dark:text-slate-400 text-xs">
+              Delete{" "}
+              <span className="text-slate-900 dark:text-white font-bold">
+                {selectedMember?.userFirstName} {selectedMember?.userLastName}
+              </span>{" "}
+              ({selectedMember?.userEmail}) and revoke their sign-in access.
+            </DialogDescription>
+          </DialogHeader>
+
+          <DialogFooter className="pt-4 border-t border-slate-200 dark:border-slate-800 flex-col-reverse sm:flex-row gap-2">
+            <Button type="button" variant="outline" disabled={isSubmitting} onClick={() => setIsDeleteAccountOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              disabled={isSubmitting}
+              onClick={() => void handleDeleteAccountConfirm()}
+              className="bg-rose-600 hover:bg-rose-500 text-white font-semibold"
+            >
+              {isSubmitting ? (
+                <span className="flex items-center gap-2">
+                  <Loader2 className="w-4 h-4 animate-spin" /> Deleting...
+                </span>
+              ) : (
+                "Delete Account"
               )}
             </Button>
           </DialogFooter>

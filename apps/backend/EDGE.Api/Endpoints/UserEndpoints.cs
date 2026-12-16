@@ -127,7 +127,12 @@ public static class UserEndpoints
         group.MapDelete("/{id:guid}", DeleteUser)
             .WithName("DeleteUser")
             .WithSummary("Delete user account")
-            .WithDescription("Deletes user account.");
+            .WithDescription("Allows System Administrators to delete a user account, clean up tenant memberships, and revoke identity provider access.")
+            .Produces(StatusCodes.Status204NoContent)
+            .Produces(StatusCodes.Status400BadRequest)
+            .Produces(StatusCodes.Status403Forbidden)
+            .Produces(StatusCodes.Status404NotFound)
+            .RequireAuthorization();
 
 
         // Tech Support Global User Directory & Troubleshooting Endpoints
@@ -750,8 +755,30 @@ public static class UserEndpoints
     [HasPermission(Permissions.DeleteUsers)]
     public static async Task<IResult> DeleteUser(Guid id, IMediator mediator)
     {
-        var success = await mediator.Send(new DeleteUserCommand(id));
-        return success ? Results.NoContent() : Results.NotFound();
+        if (id == Guid.Empty)
+        {
+            return Results.BadRequest(new { message = "A valid user ID is required." });
+        }
+
+        try
+        {
+            var success = await mediator.Send(new DeleteUserCommand(id));
+            return success ? Results.NoContent() : Results.NotFound(new { message = "User account was not found." });
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            var safeMessage = EDGE.Api.Middleware.ErrorMessageSanitizer.SanitizeForClient(
+                ex.Message,
+                "You do not have permission to delete this account.");
+            return Results.Json(new { message = safeMessage }, statusCode: StatusCodes.Status403Forbidden);
+        }
+        catch (InvalidOperationException ex)
+        {
+            var safeMessage = EDGE.Api.Middleware.ErrorMessageSanitizer.SanitizeForClient(
+                ex.Message,
+                "Unable to delete this account right now.");
+            return Results.BadRequest(new { message = safeMessage });
+        }
     }
 
     [HasPermission(Permissions.SupportDiagnostics)]

@@ -7,7 +7,8 @@ import {
   Globe,
   FileText,
   Laptop,
-  Ticket
+  Ticket,
+  Trash2
 } from "lucide-react";
 import { GlobalSupportUser, UserDiagnosticDetails } from "@edge/api";
 import { Button } from "@/components/ui/button";
@@ -38,6 +39,8 @@ interface TroubleshootingWorkbenchModalProps {
   onActionTagChange: (tag: string) => void;
   onAddNoteSubmit: (e: React.FormEvent) => void;
   onUserUpdated?: (updated: { firstName: string; lastName: string; isSuperAdmin: boolean }) => void;
+  canDeleteUser?: boolean;
+  onRequestDeleteAccount?: (user: GlobalSupportUser) => void;
 }
 
 export function TroubleshootingWorkbenchModal({
@@ -59,6 +62,8 @@ export function TroubleshootingWorkbenchModal({
   onActionTagChange,
   onAddNoteSubmit,
   onUserUpdated,
+  canDeleteUser = false,
+  onRequestDeleteAccount,
 }: TroubleshootingWorkbenchModalProps) {
   return (
     <Dialog open={selectedUser !== null} onOpenChange={(open) => { if (!open) onClose(); }}>
@@ -93,6 +98,17 @@ export function TroubleshootingWorkbenchModal({
                       className="bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs px-3.5 py-2 rounded-xl flex items-center gap-1.5 shadow-lg shadow-emerald-600/20"
                     >
                       <Unlock className="w-4 h-4" /> Unlock Account
+                    </Button>
+                  )}
+                  {canDeleteUser && onRequestDeleteAccount !== undefined && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => onRequestDeleteAccount(selectedUser)}
+                      disabled={actionLoading}
+                      className="border-rose-300 dark:border-rose-800 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 font-semibold text-xs px-3 py-2 rounded-xl flex items-center gap-1.5"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" /> Delete Account
                     </Button>
                   )}
                 </div>
