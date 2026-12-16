@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   StyleSheet,
   View,
@@ -21,6 +21,9 @@ import {
   useTheme,
   toast,
   StatusBadge,
+  ActionPopoverMenu,
+  ActionPopoverAnchorRect,
+  measureViewAnchor,
 } from '@edge/ui';
 import { User, CATEGORIES_LIST, STATUS_LIST } from '../types';
 import { mapTenantClientToUser } from '../mappers/userMapper';
@@ -52,9 +55,24 @@ function TableActionCell({
   onDelete: (u: User) => void;
 }) {
   const isPopoverOpen = activePopoverId === user.id;
+  const [menuAnchor, setMenuAnchor] = useState<ActionPopoverAnchorRect | null>(null);
+  const triggerRef = useRef<View | null>(null);
+
+  const handleToggle = () => {
+    if (isPopoverOpen) {
+      setActivePopoverId(null);
+      setMenuAnchor(null);
+      return;
+    }
+    measureViewAnchor(triggerRef, (rect) => {
+      setMenuAnchor(rect);
+      setActivePopoverId(user.id);
+    });
+  };
 
   const handleAction = (action: 'view' | 'edit' | 'delete') => {
     setActivePopoverId(null);
+    setMenuAnchor(null);
     if (action === 'view') {
       onView(user);
     } else if (action === 'edit') {
@@ -65,38 +83,42 @@ function TableActionCell({
   };
 
   return (
-    <View style={[styles.tableActionWrapper, isPopoverOpen && { zIndex: 99999 }]}>
-      {isPopoverOpen && (
-        <Pressable style={styles.popoverBackdrop} onPress={() => setActivePopoverId(null)} />
-      )}
+    <View ref={triggerRef} collapsable={false} style={styles.tableActionWrapper}>
       <Pressable
         style={[styles.tableThreeDotsBtn, isPopoverOpen && styles.tableThreeDotsBtnActive]}
-        onPress={() => setActivePopoverId(isPopoverOpen ? null : user.id)}
+        onPress={handleToggle}
         accessibilityLabel="Actions Menu"
       >
         <Lucide name="more-vertical" size={16} color={COLORS.neutral[700]} />
       </Pressable>
 
-      {isPopoverOpen && (
-        <View style={[styles.tablePopoverMenu, SHADOWS.modal]}>
-          <Pressable style={styles.popoverItem} onPress={() => handleAction('view')}>
-            <Lucide name="eye" size={14} color={COLORS.brand[700]} style={styles.popoverIcon} />
-            <Text style={styles.popoverItemText}>View Dossier</Text>
-          </Pressable>
+      <ActionPopoverMenu
+        visible={isPopoverOpen}
+        anchor={menuAnchor}
+        onClose={() => {
+          setActivePopoverId(null);
+          setMenuAnchor(null);
+        }}
+        menuWidth={185}
+        estimatedMenuHeight={150}
+      >
+        <Pressable style={styles.popoverItem} onPress={() => handleAction('view')}>
+          <Lucide name="eye" size={14} color={COLORS.brand[700]} style={styles.popoverIcon} />
+          <Text style={styles.popoverItemText}>View Dossier</Text>
+        </Pressable>
 
-          <Pressable style={styles.popoverItem} onPress={() => handleAction('edit')}>
-            <Lucide name="edit-2" size={14} color={COLORS.brand[700]} style={styles.popoverIcon} />
-            <Text style={styles.popoverItemText}>Edit Permittee</Text>
-          </Pressable>
+        <Pressable style={styles.popoverItem} onPress={() => handleAction('edit')}>
+          <Lucide name="edit-2" size={14} color={COLORS.brand[700]} style={styles.popoverIcon} />
+          <Text style={styles.popoverItemText}>Edit Permittee</Text>
+        </Pressable>
 
-          <View style={styles.popoverDivider} />
+        <View style={styles.popoverDivider} />
 
-          <Pressable style={styles.popoverItemDanger} onPress={() => handleAction('delete')}>
-            <Lucide name="trash-2" size={14} color={COLORS.semantic.error} style={styles.popoverIcon} />
-            <Text style={styles.popoverItemTextDanger}>Archive Record</Text>
-          </Pressable>
-        </View>
-      )}
+        <Pressable style={styles.popoverItemDanger} onPress={() => handleAction('delete')}>
+          <Lucide name="trash-2" size={14} color={COLORS.semantic.error} style={styles.popoverIcon} />
+          <Text style={styles.popoverItemTextDanger}>Archive Record</Text>
+        </Pressable>
+      </ActionPopoverMenu>
     </View>
   );
 }

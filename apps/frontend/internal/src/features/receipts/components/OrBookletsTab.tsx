@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   StyleSheet,
   View,
@@ -8,7 +8,13 @@ import {
   ActivityIndicator,
   Platform,
 } from 'react-native';
-import { Icon as Lucide, useTheme } from '@edge/ui';
+import {
+  Icon as Lucide,
+  useTheme,
+  ActionPopoverMenu,
+  ActionPopoverAnchorRect,
+  measureViewAnchor,
+} from '@edge/ui';
 import { usePermissions } from '../../shell/context/PermissionContext';
 import { useRole } from '../../shell/context/RoleContext';
 import { OrBookletDto } from '@edge/api';
@@ -46,6 +52,29 @@ export function OrBookletsTab({
 }: OrBookletsTabProps) {
   const { colors } = useTheme();
   const [activeMenuId, setActiveMenuId] = useState<string | null>(null);
+  const [menuAnchor, setMenuAnchor] = useState<ActionPopoverAnchorRect | null>(null);
+  const menuTriggerRefs = useRef<Record<string, View | null>>({});
+
+  const activeBooklet = activeMenuId !== null
+    ? booklets.find((b) => b.id === activeMenuId) ?? null
+    : null;
+
+  const closeMenu = () => {
+    setActiveMenuId(null);
+    setMenuAnchor(null);
+  };
+
+  const openMenuForBooklet = (bookletId: string) => {
+    if (activeMenuId === bookletId) {
+      closeMenu();
+      return;
+    }
+    const triggerNode = menuTriggerRefs.current[bookletId] ?? null;
+    measureViewAnchor({ current: triggerNode }, (rect) => {
+      setMenuAnchor(rect);
+      setActiveMenuId(bookletId);
+    });
+  };
   const { currentRole } = useRole();
   const { hasPermission, isSuperAdmin, isAdmin, canVerifyCashier } = usePermissions();
 
@@ -156,76 +185,28 @@ export function OrBookletsTab({
                     </View>
 
                     {/* 3-dots Kebab Action Button */}
-                    <TouchableOpacity
-                      activeOpacity={0.7}
-                      onPress={() => setActiveMenuId((prev) => (prev === b.id ? null : b.id))}
-                      style={[
-                        styles.kebabBtn,
-                        { backgroundColor: isMenuOpen ? colors.brand.indigoLight : colors.neutral[100] },
-                      ]}
-                    >
-                      <Lucide
-                        name="more-vertical"
-                        size={16}
-                        color={isMenuOpen ? colors.brand.primary : colors.neutral[700]}
-                      />
-                    </TouchableOpacity>
-                  </View>
-
-                  {/* 3-dots Popover Menu */}
-                  {isMenuOpen && (canEditSeries || canTransferCustody) && (
                     <View
-                      style={[
-                        styles.popoverMenu,
-                        {
-                          backgroundColor: '#FFFFFF',
-                          borderColor: colors.neutral[300],
-                        },
-                      ]}
+                      ref={(node) => {
+                        menuTriggerRefs.current[b.id] = node;
+                      }}
+                      collapsable={false}
                     >
-                      {canEditSeries && (
-                        isEditable ? (
-                          <TouchableOpacity
-                            activeOpacity={0.7}
-                            onPress={() => {
-                              setActiveMenuId(null);
-                              onEditBooklet?.(b);
-                            }}
-                            style={styles.popoverItem}
-                          >
-                            <Lucide name="edit-3" size={15} color={colors.neutral[700]} />
-                            <Text style={[styles.popoverText, { color: colors.neutral[900] }]}>Edit Series</Text>
-                          </TouchableOpacity>
-                        ) : (
-                          <View style={[styles.popoverItem, { opacity: 0.55 }]}>
-                            <Lucide name="lock" size={15} color={colors.neutral[400]} />
-                            <View>
-                              <Text style={[styles.popoverText, { color: colors.neutral[500] }]}>Edit Series</Text>
-                              <Text style={{ fontSize: 9, color: colors.neutral[400], fontWeight: '500' }}>
-                                Locked ({b.issuedCount} issued)
-                              </Text>
-                            </View>
-                          </View>
-                        )
-                      )}
-
-                      {canTransferCustody && (
-                        <TouchableOpacity
-                          activeOpacity={0.7}
-                          onPress={() => {
-                            setActiveMenuId(null);
-                            onTransferBooklet?.(b);
-                          }}
-                          style={[styles.popoverItem, canEditSeries && { borderTopWidth: 1, borderTopColor: colors.neutral[200] }]}
-                        >
-                          <Lucide name="repeat" size={15} color={colors.brand.primary} />
-                          <Text style={[styles.popoverText, { color: colors.brand.primary, fontWeight: '700' }]}>
-                            Add / Transfer Custody
-                          </Text>
-                        </TouchableOpacity>
-                      )}
+                      <TouchableOpacity
+                        activeOpacity={0.7}
+                        onPress={() => openMenuForBooklet(b.id)}
+                        style={[
+                          styles.kebabBtn,
+                          { backgroundColor: isMenuOpen ? colors.brand.indigoLight : colors.neutral[100] },
+                        ]}
+                      >
+                        <Lucide
+                          name="more-vertical"
+                          size={16}
+                          color={isMenuOpen ? colors.brand.primary : colors.neutral[700]}
+                        />
+                      </TouchableOpacity>
                     </View>
-                  )}
+                  </View>
                 </View>
 
                 {/* Progress Bar */}
@@ -274,6 +255,62 @@ export function OrBookletsTab({
           })}
         </ScrollView>
       )}
+
+      <ActionPopoverMenu
+        visible={activeBooklet !== null && (canEditSeries || canTransferCustody)}
+        anchor={menuAnchor}
+        onClose={closeMenu}
+        menuWidth={206}
+        estimatedMenuHeight={110}
+      >
+        {activeBooklet !== null && (
+          <>
+            {canEditSeries && (
+              activeBooklet.issuedCount === 0 ? (
+                <TouchableOpacity
+                  activeOpacity={0.7}
+                  onPress={() => {
+                    const target = activeBooklet;
+                    closeMenu();
+                    onEditBooklet?.(target);
+                  }}
+                  style={styles.popoverItem}
+                >
+                  <Lucide name="edit-3" size={15} color={colors.text} />
+                  <Text style={[styles.popoverText, { color: colors.text }]}>Edit Series</Text>
+                </TouchableOpacity>
+              ) : (
+                <View style={[styles.popoverItem, { opacity: 0.55 }]}>
+                  <Lucide name="lock" size={15} color={colors.neutral[400]} />
+                  <View>
+                    <Text style={[styles.popoverText, { color: colors.textMuted }]}>Edit Series</Text>
+                    <Text style={{ fontSize: 9, color: colors.neutral[400], fontWeight: '500' }}>
+                      Locked ({activeBooklet.issuedCount} issued)
+                    </Text>
+                  </View>
+                </View>
+              )
+            )}
+
+            {canTransferCustody && (
+              <TouchableOpacity
+                activeOpacity={0.7}
+                onPress={() => {
+                  const target = activeBooklet;
+                  closeMenu();
+                  onTransferBooklet?.(target);
+                }}
+                style={[styles.popoverItem, canEditSeries && { borderTopWidth: 1, borderTopColor: colors.border }]}
+              >
+                <Lucide name="repeat" size={15} color={colors.brand.primary} />
+                <Text style={[styles.popoverText, { color: colors.brand.primary, fontWeight: '700' }]}>
+                  Add / Transfer Custody
+                </Text>
+              </TouchableOpacity>
+            )}
+          </>
+        )}
+      </ActionPopoverMenu>
     </View>
   );
 }

@@ -1,6 +1,17 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { StyleSheet, View, Text, Pressable, Platform } from 'react-native';
-import { COLORS, SPACING, RADIUS, SHADOWS, TYPOGRAPHY, Icon as Lucide, StatusBadge } from '@edge/ui';
+import {
+  COLORS,
+  SPACING,
+  RADIUS,
+  SHADOWS,
+  TYPOGRAPHY,
+  Icon as Lucide,
+  StatusBadge,
+  ActionPopoverMenu,
+  ActionPopoverAnchorRect,
+  measureViewAnchor,
+} from '@edge/ui';
 import { User } from '../types';
 
 interface UserCardProps {
@@ -13,6 +24,20 @@ interface UserCardProps {
 export function UserCard({ user, onView, onEdit, onDelete }: UserCardProps) {
   const [isHovered, setIsHovered] = useState(false);
   const [showPopover, setShowPopover] = useState(false);
+  const [menuAnchor, setMenuAnchor] = useState<ActionPopoverAnchorRect | null>(null);
+  const menuBtnRef = useRef<View | null>(null);
+
+  const handleTogglePopover = () => {
+    if (showPopover) {
+      setShowPopover(false);
+      setMenuAnchor(null);
+      return;
+    }
+    measureViewAnchor(menuBtnRef, (rect) => {
+      setMenuAnchor(rect);
+      setShowPopover(true);
+    });
+  };
 
   const handleAction = (action: 'view' | 'edit' | 'delete') => {
     setShowPopover(false);
@@ -45,14 +70,6 @@ export function UserCard({ user, onView, onEdit, onDelete }: UserCardProps) {
           }
         : {})}
     >
-      {/* Click Outside Overlay for Popover */}
-      {showPopover && (
-        <Pressable
-          style={styles.popoverBackdrop}
-          onPress={() => setShowPopover(false)}
-        />
-      )}
-
       {/* Header Row: Avatar, Identity & Status */}
       <View style={styles.cardHeader}>
         <View style={styles.avatarWrapper}>
@@ -106,38 +123,44 @@ export function UserCard({ user, onView, onEdit, onDelete }: UserCardProps) {
         </View>
 
         {/* Action Button */}
-        <View style={styles.actionSection}>
+        <View ref={menuBtnRef} collapsable={false} style={styles.actionSection}>
           <Pressable
             style={[styles.threeDotsBtn, showPopover && styles.threeDotsBtnActive]}
-            onPress={() => setShowPopover((prev) => !prev)}
+            onPress={handleTogglePopover}
             accessibilityLabel="Client Options"
           >
             <Lucide name="more-vertical" size={18} color={COLORS.neutral[600]} />
           </Pressable>
-
-          {/* Action Popover Menu */}
-          {showPopover && (
-            <View style={[styles.popoverMenu, SHADOWS.modal]}>
-              <Pressable style={styles.popoverItem} onPress={() => handleAction('view')}>
-                <Lucide name="eye" size={14} color={COLORS.brand[700]} style={styles.popoverIcon} />
-                <Text style={styles.popoverItemText}>View Dossier</Text>
-              </Pressable>
-
-              <Pressable style={styles.popoverItem} onPress={() => handleAction('edit')}>
-                <Lucide name="edit-2" size={14} color={COLORS.brand[700]} style={styles.popoverIcon} />
-                <Text style={styles.popoverItemText}>Edit Permittee</Text>
-              </Pressable>
-
-              <View style={styles.popoverDivider} />
-
-              <Pressable style={styles.popoverItemDanger} onPress={() => handleAction('delete')}>
-                <Lucide name="trash-2" size={14} color={COLORS.semantic.error} style={styles.popoverIcon} />
-                <Text style={styles.popoverItemTextDanger}>Archive Record</Text>
-              </Pressable>
-            </View>
-          )}
         </View>
       </View>
+
+      <ActionPopoverMenu
+        visible={showPopover}
+        anchor={menuAnchor}
+        onClose={() => {
+          setShowPopover(false);
+          setMenuAnchor(null);
+        }}
+        menuWidth={185}
+        estimatedMenuHeight={150}
+      >
+        <Pressable style={styles.popoverItem} onPress={() => handleAction('view')}>
+          <Lucide name="eye" size={14} color={COLORS.brand[700]} style={styles.popoverIcon} />
+          <Text style={styles.popoverItemText}>View Dossier</Text>
+        </Pressable>
+
+        <Pressable style={styles.popoverItem} onPress={() => handleAction('edit')}>
+          <Lucide name="edit-2" size={14} color={COLORS.brand[700]} style={styles.popoverIcon} />
+          <Text style={styles.popoverItemText}>Edit Permittee</Text>
+        </Pressable>
+
+        <View style={styles.popoverDivider} />
+
+        <Pressable style={styles.popoverItemDanger} onPress={() => handleAction('delete')}>
+          <Lucide name="trash-2" size={14} color={COLORS.semantic.error} style={styles.popoverIcon} />
+          <Text style={styles.popoverItemTextDanger}>Archive Record</Text>
+        </Pressable>
+      </ActionPopoverMenu>
 
       {/* Middle Section: Service Category & Status */}
       <View style={styles.categoryAndStatusRow}>

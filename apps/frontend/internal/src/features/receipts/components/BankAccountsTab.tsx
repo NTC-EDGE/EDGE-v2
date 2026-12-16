@@ -1,14 +1,21 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   StyleSheet,
   View,
   Text,
   TouchableOpacity,
-  Pressable,
   ScrollView,
   ActivityIndicator,
 } from 'react-native';
-import { Icon as Lucide, useTheme, ConfirmationModal, toast } from '@edge/ui';
+import {
+  Icon as Lucide,
+  useTheme,
+  ConfirmationModal,
+  ActionPopoverMenu,
+  ActionPopoverAnchorRect,
+  measureViewAnchor,
+  toast,
+} from '@edge/ui';
 import {
   AgencyBankAccountDto,
   receiptService,
@@ -37,9 +44,32 @@ export function BankAccountsTab({
   const { isSuperAdmin, isAdmin, hasPermission } = usePermissions();
 
   const [activeMenuId, setActiveMenuId] = useState<string | null>(null);
+  const [menuAnchor, setMenuAnchor] = useState<ActionPopoverAnchorRect | null>(null);
+  const menuTriggerRefs = useRef<Record<string, View | null>>({});
   const [busyAccountId, setBusyAccountId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<AgencyBankAccountDto | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+
+  const activeAccount = activeMenuId !== null
+    ? bankAccounts.find((a) => a.id === activeMenuId) ?? null
+    : null;
+
+  const closeMenu = () => {
+    setActiveMenuId(null);
+    setMenuAnchor(null);
+  };
+
+  const openMenuForAccount = (accountId: string) => {
+    if (activeMenuId === accountId) {
+      closeMenu();
+      return;
+    }
+    const triggerNode = menuTriggerRefs.current[accountId] ?? null;
+    measureViewAnchor({ current: triggerNode }, (rect) => {
+      setMenuAnchor(rect);
+      setActiveMenuId(accountId);
+    });
+  };
 
   const canManageAccounts =
     isSuperAdmin ||
@@ -49,7 +79,7 @@ export function BankAccountsTab({
     hasPermission('bank_accounts.manage');
 
   const handleToggleStatus = async (acc: AgencyBankAccountDto) => {
-    setActiveMenuId(null);
+    closeMenu();
     setBusyAccountId(acc.id);
     const nextActive = !acc.isActive;
     const [, err] = await receiptService.setAgencyBankAccountStatus(acc.id, nextActive);
@@ -83,14 +113,6 @@ export function BankAccountsTab({
 
   return (
     <View style={styles.container}>
-      {/* Click-away backdrop when a 3-dots menu is open */}
-      {activeMenuId !== null && (
-        <Pressable
-          style={styles.menuBackdrop}
-          onPress={() => setActiveMenuId(null)}
-        />
-      )}
-
       {/* Top Banner & Quick Action */}
       <View style={[styles.bannerRow, { backgroundColor: colors.cardBg, borderColor: colors.border }]}>
         <View style={styles.infoBox}>
@@ -150,7 +172,6 @@ export function BankAccountsTab({
                   {
                     backgroundColor: colors.cardBg,
                     borderColor: colors.border,
-                    zIndex: isMenuOpen ? 100 : 1,
                   },
                 ]}
               >
@@ -189,10 +210,15 @@ export function BankAccountsTab({
                   </View>
 
                   {canManageAccounts && (
-                    <View style={styles.menuAnchor}>
+                    <View
+                      ref={(node) => {
+                        menuTriggerRefs.current[acc.id] = node;
+                      }}
+                      collapsable={false}
+                    >
                       <TouchableOpacity
                         disabled={isBusy}
-                        onPress={() => setActiveMenuId(isMenuOpen ? null : acc.id)}
+                        onPress={() => openMenuForAccount(acc.id)}
                         style={[
                           styles.moreBtn,
                           {
@@ -207,80 +233,6 @@ export function BankAccountsTab({
                           <Lucide name="more-vertical" size={18} color={colors.neutral[700]} />
                         )}
                       </TouchableOpacity>
-
-                      {isMenuOpen && (
-                        <View
-                          style={[
-                            styles.actionMenu,
-                            {
-                              backgroundColor: isDark ? '#1E293B' : '#FFFFFF',
-                              borderColor: colors.border,
-                            },
-                          ]}
-                        >
-                          <TouchableOpacity
-                            onPress={() => {
-                              setActiveMenuId(null);
-                              onEditAccount(acc);
-                            }}
-                            style={styles.menuItem}
-                          >
-                            <Lucide name="edit-2" size={14} color={colors.text} />
-                            <Text style={[styles.menuItemText, { color: colors.text }]}>Edit</Text>
-                          </TouchableOpacity>
-
-                          <TouchableOpacity
-                            onPress={() => void handleToggleStatus(acc)}
-                            style={styles.menuItem}
-                          >
-                            <Lucide
-                              name={acc.isActive ? 'pause-circle' : 'check-circle'}
-                              size={14}
-                              color={acc.isActive ? '#D97706' : '#059669'}
-                            />
-                            <Text
-                              style={[
-                                styles.menuItemText,
-                                { color: acc.isActive ? '#D97706' : '#059669' },
-                              ]}
-                            >
-                              {acc.isActive ? 'Set Inactive' : 'Set Active'}
-                            </Text>
-                          </TouchableOpacity>
-
-                          <View style={[styles.menuDivider, { backgroundColor: colors.border }]} />
-
-                          <TouchableOpacity
-                            disabled={hasTransactions}
-                            onPress={() => {
-                              setActiveMenuId(null);
-                              setDeleteTarget(acc);
-                            }}
-                            style={[styles.menuItem, hasTransactions && styles.menuItemDisabled]}
-                          >
-                            <Lucide
-                              name="trash-2"
-                              size={14}
-                              color={hasTransactions ? colors.neutral[400] : '#DC2626'}
-                            />
-                            <View style={{ flex: 1 }}>
-                              <Text
-                                style={[
-                                  styles.menuItemText,
-                                  { color: hasTransactions ? colors.neutral[400] : '#DC2626' },
-                                ]}
-                              >
-                                Delete
-                              </Text>
-                              {hasTransactions && (
-                                <Text style={[styles.menuItemHint, { color: colors.textMuted }]}>
-                                  Has transactions
-                                </Text>
-                              )}
-                            </View>
-                          </TouchableOpacity>
-                        </View>
-                      )}
                     </View>
                   )}
                 </View>
@@ -337,6 +289,86 @@ export function BankAccountsTab({
           })}
         </ScrollView>
       )}
+
+      <ActionPopoverMenu
+        visible={activeAccount !== null}
+        anchor={menuAnchor}
+        onClose={closeMenu}
+        menuWidth={184}
+        estimatedMenuHeight={148}
+      >
+        {activeAccount !== null && (() => {
+          const activeHasTx =
+            activeAccount.hasTransactions === true || (activeAccount.depositsCount ?? 0) > 0;
+          return (
+            <>
+              <TouchableOpacity
+                onPress={() => {
+                  const target = activeAccount;
+                  closeMenu();
+                  onEditAccount(target);
+                }}
+                style={styles.menuItem}
+              >
+                <Lucide name="edit-2" size={14} color={colors.text} />
+                <Text style={[styles.menuItemText, { color: colors.text }]}>Edit</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() => void handleToggleStatus(activeAccount)}
+                style={styles.menuItem}
+              >
+                <Lucide
+                  name={activeAccount.isActive ? 'pause-circle' : 'check-circle'}
+                  size={14}
+                  color={activeAccount.isActive ? '#D97706' : '#059669'}
+                />
+                <Text
+                  style={[
+                    styles.menuItemText,
+                    { color: activeAccount.isActive ? '#D97706' : '#059669' },
+                  ]}
+                >
+                  {activeAccount.isActive ? 'Set Inactive' : 'Set Active'}
+                </Text>
+              </TouchableOpacity>
+
+              <View style={[styles.menuDivider, { backgroundColor: colors.border }]} />
+
+              <TouchableOpacity
+                disabled={activeHasTx}
+                onPress={() => {
+                  const target = activeAccount;
+                  closeMenu();
+                  setDeleteTarget(target);
+                }}
+                style={[styles.menuItem, activeHasTx && styles.menuItemDisabled]}
+              >
+                <Lucide
+                  name="trash-2"
+                  size={14}
+                  color={activeHasTx ? colors.neutral[400] : '#DC2626'}
+                />
+                <View style={{ flex: 1 }}>
+                  <Text
+                    style={[
+                      styles.menuItemText,
+                      { color: activeHasTx ? colors.neutral[400] : '#DC2626' },
+                    ]}
+                  >
+                    Delete
+                  </Text>
+                  {activeHasTx && (
+                    <Text style={[styles.menuItemHint, { color: colors.textMuted }]}>
+                      Has transactions
+                    </Text>
+                  )}
+                </View>
+              </TouchableOpacity>
+            </>
+          );
+        })()}
+      </ActionPopoverMenu>
 
       <ConfirmationModal
         visible={deleteTarget !== null}

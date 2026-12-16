@@ -31,6 +31,7 @@ export * from './components/PageHeader';
 export * from './components/EmptyState';
 export * from './components/SearchBar';
 export * from './components/ConfirmationModal';
+export * from './components/ActionPopoverMenu';
 export * from './components/ModalDialog';
 export * from './components/ImageCropRotateModal';
 export * from './components/imageCropUtils';

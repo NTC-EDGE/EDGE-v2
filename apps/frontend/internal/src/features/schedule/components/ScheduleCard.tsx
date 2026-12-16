@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { StyleSheet, View, Text, Pressable, Platform } from 'react-native';
 import {
   COLORS,
@@ -9,6 +9,9 @@ import {
   SHADOWS,
   AnimatedCard,
   Icon as Lucide,
+  ActionPopoverMenu,
+  ActionPopoverAnchorRect,
+  measureViewAnchor,
 } from '@edge/ui';
 import { ScheduleItemDto } from '@edge/api';
 
@@ -33,6 +36,20 @@ export function ScheduleCard({
 }: ScheduleCardProps) {
   const { colors, isDark } = useTheme();
   const [showMenu, setShowMenu] = useState(false);
+  const [menuAnchor, setMenuAnchor] = useState<ActionPopoverAnchorRect | null>(null);
+  const menuBtnRef = useRef<View | null>(null);
+
+  const handleToggleMenu = () => {
+    if (showMenu) {
+      setShowMenu(false);
+      setMenuAnchor(null);
+      return;
+    }
+    measureViewAnchor(menuBtnRef, (rect) => {
+      setMenuAnchor(rect);
+      setShowMenu(true);
+    });
+  };
 
   const formatDate = (isoString?: string | null): string => {
     if (typeof isoString !== 'string' || isoString.length === 0) {
@@ -185,7 +202,7 @@ export function ScheduleCard({
         </View>
 
         {/* 3-Dots Kebab Action Menu */}
-        <View style={[styles.menuWrapper, { zIndex: showMenu ? 99999 : 10 }]}>
+        <View ref={menuBtnRef} collapsable={false} style={styles.menuWrapper}>
           <Pressable
             style={[
               styles.threeDotsBtn,
@@ -201,155 +218,152 @@ export function ScheduleCard({
               },
               Platform.select({ web: { cursor: 'pointer' } }),
             ]}
-            onPress={() => setShowMenu((prev) => !prev)}
+            onPress={handleToggleMenu}
             accessibilityLabel="Schedule Actions"
           >
             <Lucide name="more-vertical" size={16} color={colors.text} />
           </Pressable>
+        </View>
 
-          {/* Action Popover Dropdown Menu (100% Solid Opaque Surface Floating Above All Text) */}
-          {showMenu && (
-            <View
-              style={[
-                styles.popoverMenu,
-                {
-                  backgroundColor: solidMenuBg,
-                  borderColor: solidMenuBorder,
+        <ActionPopoverMenu
+          visible={showMenu}
+          anchor={menuAnchor}
+          onClose={() => {
+            setShowMenu(false);
+            setMenuAnchor(null);
+          }}
+          menuWidth={205}
+          estimatedMenuHeight={220}
+        >
+          <Pressable
+            style={({ pressed }) => [
+              styles.popoverItem,
+              pressed && {
+                backgroundColor: isDark ? colors.neutral[800] : colors.neutral[100],
+              },
+              Platform.select({ web: { cursor: 'pointer' } }),
+            ]}
+            onPress={() => handleAction('view')}
+          >
+            <Lucide
+              name="eye"
+              size={14}
+              color={isDark ? colors.brand[500] : colors.brand.primary}
+              style={styles.popoverIcon}
+            />
+            <Text style={[styles.popoverItemText, { color: colors.text }]}>
+              View Details
+            </Text>
+          </Pressable>
+
+          {onScanQr !== undefined && (
+            <Pressable
+              style={({ pressed }) => [
+                styles.popoverItem,
+                pressed && {
+                  backgroundColor: isDark ? colors.neutral[800] : colors.neutral[100],
                 },
-                SHADOWS.modal,
+                Platform.select({ web: { cursor: 'pointer' } }),
+              ]}
+              onPress={() => handleAction('scanQr')}
+            >
+              <Lucide
+                name="maximize"
+                size={14}
+                color={COLORS.semantic.success}
+                style={styles.popoverIcon}
+              />
+              <Text style={[styles.popoverItemText, { color: colors.text }]}>
+                Scan Admission QR
+              </Text>
+            </Pressable>
+          )}
+
+          {!schedule.isPublished && (
+            <Pressable
+              style={({ pressed }) => [
+                styles.popoverItem,
+                pressed && {
+                  backgroundColor: isDark ? colors.neutral[800] : colors.neutral[100],
+                },
+                Platform.select({ web: { cursor: 'pointer' } }),
+              ]}
+              onPress={() => handleAction('edit')}
+            >
+              <Lucide
+                name="edit-2"
+                size={14}
+                color={isDark ? colors.brand[500] : colors.brand.primary}
+                style={styles.popoverIcon}
+              />
+              <Text style={[styles.popoverItemText, { color: colors.text }]}>
+                Edit Schedule
+              </Text>
+            </Pressable>
+          )}
+
+          <Pressable
+            style={({ pressed }) => [
+              styles.popoverItem,
+              pressed && {
+                backgroundColor: isDark ? colors.neutral[800] : colors.neutral[100],
+              },
+              Platform.select({ web: { cursor: 'pointer' } }),
+            ]}
+            onPress={() => handleAction('togglePublish')}
+          >
+            <Lucide
+              name={schedule.isPublished ? 'eye-off' : 'globe'}
+              size={14}
+              color={schedule.isPublished ? COLORS.semantic.warning : COLORS.semantic.success}
+              style={styles.popoverIcon}
+            />
+            <Text
+              style={[
+                styles.popoverItemText,
+                {
+                  color: schedule.isPublished
+                    ? COLORS.semantic.warning
+                    : COLORS.semantic.success,
+                },
               ]}
             >
-              <Pressable
-                style={({ pressed }) => [
-                  styles.popoverItem,
-                  pressed && {
-                    backgroundColor: isDark ? colors.neutral[800] : colors.neutral[100],
-                  },
-                  Platform.select({ web: { cursor: 'pointer' } }),
+              {schedule.isPublished ? 'Unpublish (Draft)' : 'Publish to Portal'}
+            </Text>
+          </Pressable>
+
+          {!schedule.isPublished && (
+            <>
+              <View
+                style={[
+                  styles.popoverDivider,
+                  { backgroundColor: isDark ? colors.neutral[700] : colors.neutral[200] },
                 ]}
-                onPress={() => handleAction('view')}
-              >
-                <Lucide
-                  name="eye"
-                  size={14}
-                  color={isDark ? colors.brand[500] : colors.brand.primary}
-                  style={styles.popoverIcon}
-                />
-                <Text style={[styles.popoverItemText, { color: colors.text }]}>
-                  View Details
-                </Text>
-              </Pressable>
-
-              {onScanQr !== undefined && (
-                <Pressable
-                  style={({ pressed }) => [
-                    styles.popoverItem,
-                    pressed && {
-                      backgroundColor: isDark ? colors.neutral[800] : colors.neutral[100],
-                    },
-                    Platform.select({ web: { cursor: 'pointer' } }),
-                  ]}
-                  onPress={() => handleAction('scanQr')}
-                >
-                  <Lucide
-                    name="maximize"
-                    size={14}
-                    color={COLORS.semantic.success}
-                    style={styles.popoverIcon}
-                  />
-                  <Text style={[styles.popoverItemText, { color: colors.text }]}>
-                    Scan Admission QR
-                  </Text>
-                </Pressable>
-              )}
-
-              {!schedule.isPublished && (
-                <Pressable
-                  style={({ pressed }) => [
-                    styles.popoverItem,
-                    pressed && {
-                      backgroundColor: isDark ? colors.neutral[800] : colors.neutral[100],
-                    },
-                    Platform.select({ web: { cursor: 'pointer' } }),
-                  ]}
-                  onPress={() => handleAction('edit')}
-                >
-                  <Lucide
-                    name="edit-2"
-                    size={14}
-                    color={isDark ? colors.brand[500] : colors.brand.primary}
-                    style={styles.popoverIcon}
-                  />
-                  <Text style={[styles.popoverItemText, { color: colors.text }]}>
-                    Edit Schedule
-                  </Text>
-                </Pressable>
-              )}
+              />
 
               <Pressable
                 style={({ pressed }) => [
                   styles.popoverItem,
                   pressed && {
-                    backgroundColor: isDark ? colors.neutral[800] : colors.neutral[100],
+                    backgroundColor: isDark ? 'rgba(239, 68, 68, 0.15)' : COLORS.semantic.errorBg,
                   },
                   Platform.select({ web: { cursor: 'pointer' } }),
                 ]}
-                onPress={() => handleAction('togglePublish')}
+                onPress={() => handleAction('delete')}
               >
                 <Lucide
-                  name={schedule.isPublished ? 'eye-off' : 'globe'}
+                  name="trash-2"
                   size={14}
-                  color={schedule.isPublished ? COLORS.semantic.warning : COLORS.semantic.success}
+                  color={COLORS.semantic.error}
                   style={styles.popoverIcon}
                 />
-                <Text
-                  style={[
-                    styles.popoverItemText,
-                    {
-                      color: schedule.isPublished
-                        ? COLORS.semantic.warning
-                        : COLORS.semantic.success,
-                    },
-                  ]}
-                >
-                  {schedule.isPublished ? 'Unpublish (Draft)' : 'Publish to Portal'}
+                <Text style={[styles.popoverItemText, { color: COLORS.semantic.error, fontWeight: TYPOGRAPHY.weights.semibold }]}>
+                  Delete Schedule
                 </Text>
               </Pressable>
-
-              {!schedule.isPublished && (
-                <>
-                  <View
-                    style={[
-                      styles.popoverDivider,
-                      { backgroundColor: isDark ? colors.neutral[700] : colors.neutral[200] },
-                    ]}
-                  />
-
-                  <Pressable
-                    style={({ pressed }) => [
-                      styles.popoverItem,
-                      pressed && {
-                        backgroundColor: isDark ? 'rgba(239, 68, 68, 0.15)' : COLORS.semantic.errorBg,
-                      },
-                      Platform.select({ web: { cursor: 'pointer' } }),
-                    ]}
-                    onPress={() => handleAction('delete')}
-                  >
-                    <Lucide
-                      name="trash-2"
-                      size={14}
-                      color={COLORS.semantic.error}
-                      style={styles.popoverIcon}
-                    />
-                    <Text style={[styles.popoverItemText, { color: COLORS.semantic.error, fontWeight: TYPOGRAPHY.weights.semibold }]}>
-                      Delete Schedule
-                    </Text>
-                  </Pressable>
-                </>
-              )}
-            </View>
+            </>
           )}
-        </View>
+        </ActionPopoverMenu>
       </View>
 
       {/* Body: Venue Location & Date Periods */}

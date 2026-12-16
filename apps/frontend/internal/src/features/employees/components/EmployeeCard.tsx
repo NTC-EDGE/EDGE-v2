@@ -1,6 +1,13 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { View, Text, Pressable, Platform } from 'react-native';
-import { COLORS, SHADOWS, Icon as Lucide } from '@edge/ui';
+import {
+  COLORS,
+  SHADOWS,
+  Icon as Lucide,
+  ActionPopoverMenu,
+  ActionPopoverAnchorRect,
+  measureViewAnchor,
+} from '@edge/ui';
 import { usePermissions } from '../../shell/context/PermissionContext';
 import { Employee } from '../types/employeeTypes';
 import { employeeCardStyles as styles } from '../styles/employeeCardStyles';
@@ -24,7 +31,21 @@ export function EmployeeCard({
 }: EmployeeCardProps) {
   const [isHovered, setIsHovered] = useState(false);
   const [showPopover, setShowPopover] = useState(false);
+  const [menuAnchor, setMenuAnchor] = useState<ActionPopoverAnchorRect | null>(null);
+  const menuBtnRef = useRef<View | null>(null);
   const { hasPermission, isSuperAdmin, isAdmin } = usePermissions();
+
+  const handleTogglePopover = () => {
+    if (showPopover) {
+      setShowPopover(false);
+      setMenuAnchor(null);
+      return;
+    }
+    measureViewAnchor(menuBtnRef, (rect) => {
+      setMenuAnchor(rect);
+      setShowPopover(true);
+    });
+  };
 
   const canEdit = isSuperAdmin || isAdmin || hasPermission('tenants.members_manage') || hasPermission('users.update');
   const canDelete = isSuperAdmin || isAdmin || hasPermission('tenants.members_manage') || hasPermission('users.delete');
@@ -117,55 +138,61 @@ export function EmployeeCard({
         </View>
 
         {/* Right Section: 3-Dotted Vertical Action Button & Popover Menu */}
-        <View style={[styles.actionMenuWrapper, showPopover && { zIndex: 99999 }]}>
+        <View ref={menuBtnRef} collapsable={false} style={styles.actionMenuWrapper}>
           <Pressable
             style={[styles.threeDotsBtn, showPopover && styles.threeDotsBtnActive]}
-            onPress={() => setShowPopover((prev) => !prev)}
+            onPress={handleTogglePopover}
             accessibilityLabel="More Options"
           >
             <Lucide name="more-vertical" size={18} color={COLORS.neutral[600]} />
           </Pressable>
-
-          {/* Popover Dropdown */}
-          {showPopover && (
-            <View style={[styles.popoverMenu, SHADOWS.modal]}>
-              <Pressable style={styles.popoverItem} onPress={() => handleAction('view')}>
-                <Lucide name="eye" size={15} color={COLORS.brand[700]} style={styles.popoverIcon} />
-                <Text style={styles.popoverItemText}>View Details</Text>
-              </Pressable>
-
-              {canEdit && (
-                <>
-                  <Pressable style={styles.popoverItem} onPress={() => handleAction('edit')}>
-                    <Lucide name="edit-2" size={15} color={COLORS.brand[700]} style={styles.popoverIcon} />
-                    <Text style={styles.popoverItemText}>Edit Employee</Text>
-                  </Pressable>
-
-                  <Pressable style={styles.popoverItem} onPress={() => handleAction('reassign-office')}>
-                    <Lucide name="repeat" size={15} color={COLORS.brand[700]} style={styles.popoverIcon} />
-                    <Text style={styles.popoverItemText}>Reassign Office</Text>
-                  </Pressable>
-
-                  <Pressable style={styles.popoverItem} onPress={() => handleAction('change-email')}>
-                    <Lucide name="mail" size={15} color={COLORS.brand[700]} style={styles.popoverIcon} />
-                    <Text style={styles.popoverItemText}>Change Email</Text>
-                  </Pressable>
-                </>
-              )}
-
-              {canDelete && (
-                <>
-                  <View style={styles.popoverDivider} />
-                  <Pressable style={styles.popoverItemDanger} onPress={() => handleAction('delete')}>
-                    <Lucide name="trash-2" size={15} color={COLORS.semantic.error} style={styles.popoverIcon} />
-                    <Text style={styles.popoverItemTextDanger}>Delete Employee</Text>
-                  </Pressable>
-                </>
-              )}
-            </View>
-          )}
         </View>
       </View>
+
+      <ActionPopoverMenu
+        visible={showPopover}
+        anchor={menuAnchor}
+        onClose={() => {
+          setShowPopover(false);
+          setMenuAnchor(null);
+        }}
+        menuWidth={195}
+        estimatedMenuHeight={220}
+      >
+        <Pressable style={styles.popoverItem} onPress={() => handleAction('view')}>
+          <Lucide name="eye" size={15} color={COLORS.brand[700]} style={styles.popoverIcon} />
+          <Text style={styles.popoverItemText}>View Details</Text>
+        </Pressable>
+
+        {canEdit && (
+          <>
+            <Pressable style={styles.popoverItem} onPress={() => handleAction('edit')}>
+              <Lucide name="edit-2" size={15} color={COLORS.brand[700]} style={styles.popoverIcon} />
+              <Text style={styles.popoverItemText}>Edit Employee</Text>
+            </Pressable>
+
+            <Pressable style={styles.popoverItem} onPress={() => handleAction('reassign-office')}>
+              <Lucide name="repeat" size={15} color={COLORS.brand[700]} style={styles.popoverIcon} />
+              <Text style={styles.popoverItemText}>Reassign Office</Text>
+            </Pressable>
+
+            <Pressable style={styles.popoverItem} onPress={() => handleAction('change-email')}>
+              <Lucide name="mail" size={15} color={COLORS.brand[700]} style={styles.popoverIcon} />
+              <Text style={styles.popoverItemText}>Change Email</Text>
+            </Pressable>
+          </>
+        )}
+
+        {canDelete && (
+          <>
+            <View style={styles.popoverDivider} />
+            <Pressable style={styles.popoverItemDanger} onPress={() => handleAction('delete')}>
+              <Lucide name="trash-2" size={15} color={COLORS.semantic.error} style={styles.popoverIcon} />
+              <Text style={styles.popoverItemTextDanger}>Delete Employee</Text>
+            </Pressable>
+          </>
+        )}
+      </ActionPopoverMenu>
     </View>
   );
 }
