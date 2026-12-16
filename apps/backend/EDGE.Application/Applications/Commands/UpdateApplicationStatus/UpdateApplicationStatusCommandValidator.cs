@@ -20,6 +20,8 @@ public class UpdateApplicationStatusCommandValidator : AbstractValidator<UpdateA
         RuleFor(x => x.Remarks)
             .NotEmpty()
             .When(x => string.Equals(x.Status, nameof(ApplicationStatus.Returned), StringComparison.OrdinalIgnoreCase) ||
+                       string.Equals(x.Status, nameof(ApplicationStatus.ReturnedForEvaluation), StringComparison.OrdinalIgnoreCase) ||
+                       string.Equals(x.Status, nameof(ApplicationStatus.ReturnedForOp), StringComparison.OrdinalIgnoreCase) ||
                        (!string.IsNullOrWhiteSpace(x.Action) && x.Action.StartsWith("Returned", StringComparison.OrdinalIgnoreCase)))
             .WithMessage("A return reason or remarks must be provided when returning an application.");
 

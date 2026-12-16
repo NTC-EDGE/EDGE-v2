@@ -1,4 +1,5 @@
 import { Application, SoaLineItem } from '../data/applicationsData';
+import { renderSoaRichTextHtml } from '@edge/ui';
 import {
   buildReportLogoConfig,
   extractOrNumbers,
@@ -460,7 +461,7 @@ export function generateSoaPrintableHtml(
     return `
   <div style="margin-top: 14px; margin-bottom: 14px; border: 1px solid #cbd5e1; border-radius: 6px; padding: 10px 14px; background-color: #f8fafc;">
     <div style="font-size: 10px; font-weight: 700; color: #475569; text-transform: uppercase; margin-bottom: 4px; letter-spacing: 0.5px;">NOTES / REMARKS:</div>
-    <div style="font-size: 11px; color: #1e293b; white-space: pre-line; line-height: 1.4;">${safeString(remarksText, '')}</div>
+    <div style="font-size: 11px; color: #1e293b; line-height: 1.4;">${renderSoaRichTextHtml(remarksText)}</div>
   </div>
   `;
   })()}

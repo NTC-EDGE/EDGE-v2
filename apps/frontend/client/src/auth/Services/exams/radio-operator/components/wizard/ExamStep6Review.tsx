@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { View, Text, TouchableOpacity, Image } from "react-native";
-import { Icon, COLORS, TYPOGRAPHY } from "@edge/ui";
+import { Icon, COLORS, TYPOGRAPHY, EditedImageResult } from "@edge/ui";
 import { isUuidString } from "@edge/api";
 import { ExamApplicantData } from "../../types/examTypes";
 import { getUploadItemFileName } from "../../helpers/examMapping";
@@ -17,6 +17,7 @@ interface ExamStep6ReviewProps {
   setIsAgreedToTerms: React.Dispatch<React.SetStateAction<boolean>>;
   schedules?: ExamScheduleCardData[];
   selectedScheduleId?: string | null;
+  onUpdateUpload?: (key: string, file: { name: string; uri: string; type?: string; file?: File | Blob }) => void;
 }
 
 export function ExamStep6Review({
@@ -28,9 +29,11 @@ export function ExamStep6Review({
   setIsAgreedToTerms,
   schedules,
   selectedScheduleId,
+  onUpdateUpload,
 }: ExamStep6ReviewProps) {
   const [previewFile, setPreviewFile] = useState<{ name: string; uri?: string } | string | null>(null);
   const [previewLabel, setPreviewLabel] = useState<string>("");
+  const [previewKey, setPreviewKey] = useState<string | null>(null);
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
 
   const selectedSchedule = Array.isArray(schedules) && selectedScheduleId
@@ -157,6 +160,7 @@ export function ExamStep6Review({
                   onPress={() => {
                     setPreviewFile(uploadItem);
                     setPreviewLabel(key);
+                    setPreviewKey(key);
                     setIsPreviewOpen(true);
                   }}
                   style={{
@@ -212,7 +216,18 @@ export function ExamStep6Review({
         onClose={() => setIsPreviewOpen(false)}
         file={previewFile}
         label={previewLabel}
-        allowEditImage={true}
+        allowEditImage={previewKey !== null && onUpdateUpload !== undefined}
+        onSaveEditedImage={(result: EditedImageResult) => {
+          if (previewKey !== null && onUpdateUpload !== undefined) {
+            onUpdateUpload(previewKey, {
+              name: result.name,
+              uri: result.uri,
+              type: result.type,
+              file: result.file ?? result.blob,
+            });
+            setPreviewFile({ name: result.name, uri: result.uri });
+          }
+        }}
       />
 
       {/* Terms and Conditions */}

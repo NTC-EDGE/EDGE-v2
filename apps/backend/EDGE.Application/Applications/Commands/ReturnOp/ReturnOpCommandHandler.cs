@@ -116,9 +116,9 @@ public class ReturnOpCommandHandler : IRequestHandler<ReturnOpCommand, ApiRespon
         {
             var targetAppStatus = request.ReturnTo switch
             {
-                ReturnTarget.Accountant => ApplicationStatus.ForAccountant,
+                ReturnTarget.Accountant => ApplicationStatus.ReturnedForOp,
                 ReturnTarget.Supervisor => ApplicationStatus.Evaluating,
-                _ => ApplicationStatus.Returned
+                _ => ApplicationStatus.ReturnedForEvaluation
             };
 
             var actionName = request.ReturnTo switch

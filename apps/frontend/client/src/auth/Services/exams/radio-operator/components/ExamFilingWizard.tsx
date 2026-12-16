@@ -342,7 +342,20 @@ export function ExamFilingWizard(props: ExamFilingWizardProps) {
         {props.step === 3 && <ExamStep3TypeSelection {...props} {...wizard} />}
         {props.step === 4 && <ExamStep4Form {...props} {...wizard} handleScrollToSection={handleScrollToSection} sectionOffsets={sectionOffsets} />}
         {props.step === 5 && <ExamStep5Upload {...props} {...wizard} requirementsList={requirementsList} handleDocumentPick={handleDocumentPick} isWeb={false} />}
-        {props.step === 6 && <ExamStep6Review {...props} {...wizard} />}
+        {props.step === 6 && (
+          <ExamStep6Review
+            {...props}
+            {...wizard}
+            onUpdateUpload={(key, file) => {
+              wizard.updateActiveApplicant({
+                uploads: {
+                  ...(wizard.activeApplicant.uploads || {}),
+                  [key]: file,
+                },
+              });
+            }}
+          />
+        )}
         {props.step === 7 && <ExamStep7Confirmed applicantsCount={props.applicants.length} handleAddAnotherApplicant={handleAddAnotherApplicant} />}
       </ScrollView>
 

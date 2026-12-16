@@ -27,6 +27,7 @@ import { usePermissions } from "../../shell/context/PermissionContext";
 import { useAuthContext } from "../../auth/context/AuthContext";
 import {
   applicationService,
+  storageService,
   useAdminApplicationDetails,
   useTenantConfig,
   mutateApplications,
@@ -34,6 +35,7 @@ import {
   PendingPaymentDto,
   BulkPaymentOpItemDto,
   OfficialReceiptDto,
+  ReturnTargetDto,
   parsePaymentBreakdown,
 } from "@edge/api";
 import { mapApplicationDtoToUI, isEvaluatorOrSupervisorRole } from "../data/applicationMapper";
@@ -46,7 +48,7 @@ import {
 } from "../utils/issuanceApprovalHelpers";
 import { hasClientSubmittedPayment } from "../data/paymentSubmissionHelpers";
 import { ApproveModal } from "../components/modals/ApproveModal";
-import { DeclineModal } from "../components/modals/DeclineModal";
+import { DeclineModal, DeclineReturnTargetOption } from "../components/modals/DeclineModal";
 import { EndorseModal, EndorsementSubmission } from "../components/modals/EndorseModal";
 import { ReleaseApplicationModal } from "../components/modals/ReleaseApplicationModal";
 import { IssueReceiptModal } from "../../receipts/components/IssueReceiptModal";
@@ -427,7 +429,62 @@ export function ApplicationReviewScreenContent({
     };
   }, [previewCustomDoc?.uri]);
 
-  const handleSaveEditedPreviewDoc = useCallback((result: EditedImageResult) => {
+  const handleSaveEditedPreviewDoc = useCallback(async (result: EditedImageResult) => {
+    const currentDoc = previewCustomDoc;
+    const blobToUpload = result.file ?? result.blob;
+    const appId = selectedApplication?.id;
+    const tenantId = selectedApplication?.tenantId || user?.tenantId;
+
+    if (
+      currentDoc !== null &&
+      typeof appId === 'string' &&
+      appId.trim() !== '' &&
+      typeof tenantId === 'string' &&
+      tenantId.trim() !== '' &&
+      typeof currentDoc.applicantId === 'string' &&
+      currentDoc.applicantId.trim() !== '' &&
+      (typeof currentDoc.requirementId === 'string' || typeof currentDoc.serviceVariantRequirementId === 'string') &&
+      blobToUpload instanceof Blob
+    ) {
+      const [uploadRes, uploadErr] = await storageService.uploadFile(
+        blobToUpload,
+        result.name || currentDoc.name || 'edited_document.jpg',
+        'requirements',
+        tenantId
+      );
+      if (uploadErr !== null || !uploadRes?.data?.id) {
+        toast.error('Failed to upload cropped image to storage.');
+        return;
+      }
+
+      const [linkRes, linkErr] = await applicationService.uploadApplicantRequirement(
+        appId,
+        currentDoc.applicantId,
+        {
+          requirementId: currentDoc.requirementId,
+          serviceVariantRequirementId: currentDoc.serviceVariantRequirementId ?? undefined,
+          storedFileId: uploadRes.data.id,
+        }
+      );
+
+      if (linkErr !== null || !linkRes?.succeeded) {
+        toast.error('Failed to save cropped attachment to application.');
+        return;
+      }
+
+      setPreviewCustomDoc((prev) => {
+        if (prev === null) return null;
+        return {
+          ...prev,
+          uri: result.uri,
+          name: result.name,
+        };
+      });
+      void mutateApplications(appId);
+      toast.success('Attachment saved with cropped image.');
+      return;
+    }
+
     setPreviewCustomDoc((prev) => {
       if (prev === null) return null;
       return {
@@ -436,8 +493,8 @@ export function ApplicationReviewScreenContent({
         name: result.name,
       };
     });
-    toast.success('Document updated with cropped and rotated image.');
-  }, []);
+    toast.success('Document preview updated.');
+  }, [previewCustomDoc, selectedApplication?.id, selectedApplication?.tenantId, user?.tenantId]);
 
   const handlePrintSoa = useCallback(() => {
     if (selectedApplication !== null) {
@@ -545,34 +602,13 @@ export function ApplicationReviewScreenContent({
   const app = selectedApplication;
 
   const isSubmitted = app.status === "Submitted";
-  const isReturned = app.status === "Returned";
-  const isForAccountant = app.status === "ForAccountant";
+  const isReturnedToClient = app.status === "Returned";
+  const isReturnedForEvaluation = app.status === "ReturnedForEvaluation";
+  const isReturnedForOp = app.status === "ReturnedForOp";
+  const isReturned = isReturnedToClient || isReturnedForEvaluation;
+  const isForAccountant = app.status === "ForAccountant" || isReturnedForOp;
   const isPendingPayment = app.status === "PendingPayment";
   const isForIssuance = app.status === "ForIssuance";
-
-  const isReturnedToClient = isReturned && (() => {
-    const noteLower = (app.note || "").toLowerCase();
-    if (
-      noteLower.includes("returned by accountant") ||
-      noteLower.includes("soa returned") ||
-      noteLower.includes("returned by cashier")
-    ) {
-      return false;
-    }
-    if (app.history && app.history.length > 0) {
-      const latestReturn = [...app.history]
-        .reverse()
-        .find((h) => h.status?.toLowerCase() === "returned" || h.action.toLowerCase().includes("return"));
-      if (latestReturn) {
-        const act = latestReturn.action.toLowerCase();
-        const rem = (latestReturn.remarks || "").toLowerCase();
-        if (act.includes("accountant") || act.includes("soa") || rem.includes("returned by accountant")) {
-          return false;
-        }
-      }
-    }
-    return true;
-  })();
 
   const isResubmittedToEvaluator = app.status === "Evaluating" && Boolean(
     app.history && app.history.some((h) => h.action.toLowerCase().includes("resubmitted by applicant"))
@@ -610,11 +646,11 @@ export function ApplicationReviewScreenContent({
   });
   const canEvaluateApplication = canEvaluate || isEvaluatorOrSupervisorRole(currentRole) || (isComplaintOrRequest && canActAsLegal) || isAdmin;
 
-  // An evaluator is only actively evaluating (and allowed to edit details/requirements/crop attachments)
-  // AFTER they have explicitly taken/claimed the application in the Evaluating stage.
+  // An evaluator is actively evaluating (and allowed to edit details/SOA/requirements/crop attachments)
+  // when they have claimed the application in Evaluating or when Accountant/Cashier returned it for Evaluation.
   const isActivelyEvaluating =
     canEvaluateApplication &&
-    isEvaluating &&
+    (isEvaluating || isReturnedForEvaluation) &&
     !isStageUnclaimed &&
     !isStageClaimedByOther &&
     !isEvaluatedByOther &&
@@ -735,7 +771,7 @@ export function ApplicationReviewScreenContent({
         actionTitle = 'Financial Review Released';
         roleLabel = 'Accountant';
         remarks = `Financial review released by ${officerName}. Returned to accountant queue for reassignment.`;
-        targetStatus = 'ForAccountant';
+        targetStatus = isReturnedForOp ? 'ReturnedForOp' : 'ForAccountant';
       } else if (isPendingPayment) {
         actionTitle = 'Payment Verification Released';
         roleLabel = 'Cashier';
@@ -750,7 +786,7 @@ export function ApplicationReviewScreenContent({
         actionTitle = 'Evaluation Released';
         roleLabel = 'Evaluator';
         remarks = `Evaluation released by ${officerName}. Returned to queue for reassignment.`;
-        targetStatus = isReturned ? 'Returned' : 'Submitted';
+        targetStatus = isReturnedForEvaluation ? 'ReturnedForEvaluation' : (isReturnedToClient ? 'Returned' : 'Submitted');
       }
 
       const [, err] = await applicationService.updateStatus(app.id, {
@@ -948,7 +984,7 @@ export function ApplicationReviewScreenContent({
   };
 
   /** Return / decline — multi-tier return in background based on workflow stage or endorsement */
-  const handleDecline = async (notice: string) => {
+  const handleDecline = async (notice: string, selectedReturnTarget?: ReturnTargetDto) => {
     const trimmedNotice = notice.trim();
     if (!trimmedNotice || trimmedNotice.length < 5) {
       toast.error('A return reason must be provided (minimum 5 characters).');
@@ -964,9 +1000,9 @@ export function ApplicationReviewScreenContent({
     setIsWorkflowBusy(true);
     try {
       let targetStatus: ApplicationStatus = 'Returned';
-      let successMessage = 'Application returned to applicant with notice.';
+      let successMessage = 'Application returned to client with notice.';
       let auditRemarks = `Notice of Discrepancy: ${trimmedNotice}`;
-      let actionTitle = 'Returned with Notice';
+      let actionTitle = 'Returned to Client';
 
       if (app.status === 'ForIssuance' && tenantConfig.requireIssuanceApprovalChain === true) {
         const [res, err] = await applicationService.transitionIssuanceApproval(app.id, {
@@ -993,42 +1029,78 @@ export function ApplicationReviewScreenContent({
           : isPendingPayment
             ? 'PendingPayment'
             : isForAccountant
-              ? 'ForAccountant'
+              ? (isReturnedForOp ? 'ReturnedForOp' : 'ForAccountant')
               : 'Evaluating';
         successMessage = `Application returned to ${app.endorsedBy}.`;
         auditRemarks = `Returned by ${officerName} to ${app.endorsedBy}: ${trimmedNotice}`;
         actionTitle = `Returned to ${app.endorsedBy}`;
       } else if (app.status === 'ForIssuance') {
-        targetStatus = 'Evaluating';
-        successMessage = 'Application returned to Evaluator for document adjustments.';
+        targetStatus = 'ReturnedForEvaluation';
+        successMessage = 'Application returned for evaluation.';
         auditRemarks = `Returned by Issuance Officer to Evaluator: ${trimmedNotice}`;
-        actionTitle = 'Returned to Evaluator';
+        actionTitle = 'Returned for Evaluation';
       } else if (app.status === 'PendingPayment') {
-        targetStatus = 'ForAccountant';
-        successMessage = 'Application returned to Accountant for SOA review.';
-        auditRemarks = `Returned by Cashier to Accountant: ${trimmedNotice}`;
-        actionTitle = 'Returned to Accountant';
-      } else if (app.status === 'ForAccountant') {
+        const chosenTarget: ReturnTargetDto = selectedReturnTarget ?? 'Accountant';
+        const activeOpId =
+          app.opsList?.find((o) => o.status === 'Billed' || o.status === 'Processing')?.id ||
+          app.payment?.orderOfPaymentId ||
+          app.opsList?.[0]?.id;
+
+        if (activeOpId) {
+          const [, opErr] = await applicationService.returnOp(activeOpId, {
+            remarks: trimmedNotice,
+            returnTo: chosenTarget,
+          });
+          if (opErr !== null) {
+            const errMsg = typeof opErr === 'object' && opErr !== null && Reflect.has(opErr, 'message')
+              ? String(Reflect.get(opErr, 'message'))
+              : 'Please try again.';
+            toast.error(`Failed to return Order of Payment: ${errMsg}`);
+            return;
+          }
+          await mutateApplications(app.id);
+          setShowDecline(false);
+          toast.success(
+            chosenTarget === 'Evaluator'
+              ? 'Application returned for evaluation.'
+              : 'Application returned for OP.'
+          );
+          onClose();
+          return;
+        }
+
+        if (chosenTarget === 'Evaluator') {
+          targetStatus = 'ReturnedForEvaluation';
+          successMessage = 'Application returned for evaluation.';
+          auditRemarks = `Order of Payment returned by Cashier to Evaluator: ${trimmedNotice}`;
+          actionTitle = 'OP Returned to Evaluator';
+        } else {
+          targetStatus = 'ReturnedForOp';
+          successMessage = 'Application returned for OP.';
+          auditRemarks = `Order of Payment returned by Cashier to Accountant: ${trimmedNotice}`;
+          actionTitle = 'OP Returned to Accountant';
+        }
+      } else if (isForAccountant) {
         const prevEvaluator = getApprovingEvaluator(app);
-        targetStatus = 'Returned';
+        targetStatus = 'ReturnedForEvaluation';
         successMessage = prevEvaluator
-          ? `Application returned to ${prevEvaluator} for review.`
-          : 'Application returned to Evaluator for review.';
+          ? `Application returned for evaluation (${prevEvaluator}).`
+          : 'Application returned for evaluation.';
         auditRemarks = prevEvaluator
           ? `Returned by Accountant to ${prevEvaluator}: ${trimmedNotice}`
           : `Returned by Accountant to Evaluator: ${trimmedNotice}`;
         actionTitle = prevEvaluator
-          ? `Application Returned to ${prevEvaluator}`
-          : 'Application Returned to Evaluator';
+          ? `SOA Returned to ${prevEvaluator}`
+          : 'SOA Returned to Evaluator';
       } else {
         targetStatus = 'Returned';
-        successMessage = 'Application returned to applicant with notice.';
+        successMessage = 'Application returned to client with notice.';
         auditRemarks = `Notice of Discrepancy: ${trimmedNotice}`;
-        actionTitle = 'Returned with Notice';
+        actionTitle = 'Returned to Client';
       }
 
       const targetSoaId = app.soaId || app.statementOfAccountId;
-      if (app.status === 'ForAccountant' && targetSoaId) {
+      if (isForAccountant && targetSoaId) {
         const [, soaErr] = await applicationService.returnSoa(targetSoaId, trimmedNotice);
         if (soaErr !== null) {
           const errMsg = typeof soaErr === 'object' && soaErr !== null && Reflect.has(soaErr, 'message')
@@ -1186,9 +1258,9 @@ export function ApplicationReviewScreenContent({
     ? canActAsIssuanceParticipant
     : (isForIssuance && !isEndorsedAwayFromMe && canActAsReleasing);
   /** Show Legal/Evaluator complete button for Requests and Complaints (non-revenue statutory cases) */
-  const showLegalResolveBtn = (isEvaluating || (isReturned && !isReturnedToClient)) && isStageClaimedByMe && !isEndorsedAwayFromMe && isComplaintOrRequest && (canActAsLegal || isEvaluatorOrSupervisorRole(currentRole) || isAdmin);
-  /** Show Evaluator forward-to-accountant button (Only if actively evaluating or returned by Accountant, not while waiting on client resubmission) */
-  const showForwardBtn = (isEvaluating || (isReturned && !isReturnedToClient)) && isStageClaimedByMe && !isEndorsedAwayFromMe && !isComplaintOrRequest;
+  const showLegalResolveBtn = (isEvaluating || isReturnedForEvaluation) && isStageClaimedByMe && !isEndorsedAwayFromMe && isComplaintOrRequest && (canActAsLegal || isEvaluatorOrSupervisorRole(currentRole) || isAdmin);
+  /** Show Evaluator forward-to-accountant button (Only if actively evaluating or returned for evaluation, not while waiting on client resubmission) */
+  const showForwardBtn = (isEvaluating || isReturnedForEvaluation) && isStageClaimedByMe && !isEndorsedAwayFromMe && !isComplaintOrRequest;
   const isAssessmentOnly = Boolean(app.isAssessmentOnly || app.intent === 'AssessmentOnly');
 
   const hasSoa = (app.soaItems && app.soaItems.length > 0) || (app.totalAmountDue !== undefined && app.totalAmountDue > 0);
@@ -1248,10 +1320,10 @@ export function ApplicationReviewScreenContent({
 
   const canDeclineAction = isIssuanceChainActive
     ? canReturnIssuanceInChain
-    : (!isEndorsedAwayFromMe && (
+    : (!isEndorsedAwayFromMe && !isReturnedToClient && (
         (isForIssuance && canActAsReleasing) ||
         (!isStageClaimedByOther && !showClaimBtn && (
-          ((isEvaluating || isReturned) && isStageClaimedByMe) ||
+          ((isEvaluating || isReturnedForEvaluation) && isStageClaimedByMe) ||
           (isForAccountant && canActAsAccountant && isStageClaimedByMe) ||
           (isPendingPayment && canActAsCashier && isStageClaimedByMe)
         ))
@@ -1566,14 +1638,27 @@ export function ApplicationReviewScreenContent({
       )}
 
       {/* Returned application notice banner */}
-      {app.status === 'Returned' && (
+      {isReturnedToClient && (
         <View style={[sc.lockedBanner, { backgroundColor: isDark ? '#3F1A1A' : '#FEF2F2', borderBottomColor: isDark ? '#991B1B' : '#F87171' }]}>
           <Lucide name="rotate-ccw" size={14} color={isDark ? '#F87171' : '#DC2626'} />
           <Text style={[sc.lockedText, { color: isDark ? '#FECACA' : '#991B1B' }]}>
-            {isReturnedToClient
-              ? 'Returned to Client (Awaiting Applicant Update & Resubmission): '
-              : 'Returned Application Notice: '}
-            <Text style={{ fontWeight: '700' }}>{app.note || 'Returned to applicant with notice of discrepancy.'}</Text>
+            Returned to Client: <Text style={{ fontWeight: '700' }}>{app.note || 'Awaiting applicant update and resubmission.'}</Text>
+          </Text>
+        </View>
+      )}
+      {isReturnedForEvaluation && (
+        <View style={[sc.lockedBanner, { backgroundColor: isDark ? '#451A03' : '#FFFBEB', borderBottomColor: isDark ? '#B45309' : '#F59E0B' }]}>
+          <Lucide name="rotate-ccw" size={14} color={isDark ? '#FBBF24' : '#D97706'} />
+          <Text style={[sc.lockedText, { color: isDark ? '#FDE68A' : '#92400E' }]}>
+            Returned for Evaluation: <Text style={{ fontWeight: '700' }}>{app.note || 'Returned for re-evaluation and SOA revision.'}</Text>
+          </Text>
+        </View>
+      )}
+      {isReturnedForOp && (
+        <View style={[sc.lockedBanner, { backgroundColor: isDark ? '#2E1065' : '#F5F3FF', borderBottomColor: isDark ? '#7C3AED' : '#C4B5FD' }]}>
+          <Lucide name="rotate-ccw" size={14} color={isDark ? '#C4B5FD' : '#7C3AED'} />
+          <Text style={[sc.lockedText, { color: isDark ? '#EDE9FE' : '#5B21B6' }]}>
+            Returned for OP: <Text style={{ fontWeight: '700' }}>{app.note || 'Returned by Cashier for Order of Payment revision.'}</Text>
           </Text>
         </View>
       )}
@@ -1710,30 +1795,39 @@ export function ApplicationReviewScreenContent({
           isEndorsedToMe && app.endorsedBy
             ? `Return to ${app.endorsedBy}`
             : app.status === 'PendingPayment'
-              ? 'Return to Accountant'
-              : app.status === 'ForAccountant'
-                ? 'Return to Evaluator'
-                : 'Return Application'
+              ? 'Return Order of Payment'
+              : isForAccountant
+                ? 'Return for Evaluation'
+                : 'Return to Client'
         }
         confirmText="Confirm Return"
         reasonLabel={
           isEndorsedToMe && app.endorsedBy
-            ? `Return Reason for ${app.endorsedBy}`
+            ? `Reason`
             : app.status === 'PendingPayment'
-              ? 'Return Reason for Accountant'
-              : app.status === 'ForAccountant'
-                ? 'Return Reason for Evaluator'
-                : 'Reason / Notice of Discrepancy'
+              ? 'Reason'
+              : isForAccountant
+                ? 'Reason'
+                : 'Notice of Discrepancy'
         }
         placeholder={
           isEndorsedToMe && app.endorsedBy
-            ? `Describe findings, reasons, or remarks for returning to ${app.endorsedBy}...`
+            ? `Describe findings or remarks for ${app.endorsedBy}...`
             : app.status === 'PendingPayment'
-              ? 'Describe fee adjustments or discrepancy for the Accountant...'
-              : app.status === 'ForAccountant'
-                ? 'Describe findings or missing details for the Evaluator...'
-                : 'Describe the discrepancy or reason for returning this application...'
+              ? 'Describe the OP or fee discrepancy...'
+              : isForAccountant
+                ? 'Describe findings or SOA corrections needed...'
+                : 'Describe the discrepancy for the applicant...'
         }
+        returnTargetOptions={
+          !isEndorsedToMe && app.status === 'PendingPayment'
+            ? ([
+                { value: 'Accountant', label: 'Accountant', statusLabel: 'Returned for OP' },
+                { value: 'Evaluator', label: 'Evaluator', statusLabel: 'Returned for Evaluation' },
+              ] satisfies DeclineReturnTargetOption[])
+            : undefined
+        }
+        defaultReturnTarget="Accountant"
         onConfirm={handleDecline}
         onCancel={() => setShowDecline(false)}
       />

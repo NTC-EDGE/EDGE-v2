@@ -204,6 +204,34 @@ export const STATUTORY_REPORTS_LIST: StatutoryReportMetadata[] = [
     ],
   },
   {
+    code: 'NTC-STAFF-PROC',
+    title: 'Staff Application Processing Summary Report',
+    subTitle: 'Per-Officer Totals Across Evaluation, Accounting, Cashiering & Issuance',
+    agency: 'National Telecommunications Commission (NTC)',
+    frequency: 'Monthly',
+    legalBasis: 'Civil Service Commission SPMS & NTC Internal Processing Accountability',
+    description:
+      'Aggregated totals of applications processed per staff member across all internal roles (Evaluators, Accountants, Cashiers, Chiefs of EOD, Regional Directors, and Issuers), filterable by role, specific user, field office, and date range.',
+    category: 'Operations',
+    badgeColor: '#0F766E',
+    requiresDateRange: true,
+    filterType: 'officer',
+    formatOptions: [
+      {
+        id: 'standard',
+        label: 'Summary Matrix (Per Officer)',
+        shortLabel: 'Summary Matrix',
+        description: 'Per-officer counts across Evaluated, Endorsed, SOA Approved, Payments Verified, Issuance Approved, Issued, Returned, and Unique Applications.',
+      },
+      {
+        id: 'ntc-sheet',
+        label: 'Detailed Action Ledger (Per Application)',
+        shortLabel: 'Detailed Ledger',
+        description: 'Application-by-application ledger of processing actions for the selected role or officer.',
+      },
+    ],
+  },
+  {
     code: 'NTC-APP-SUM-SVC',
     title: 'Application Summary Report by Service',
     subTitle: 'Service-Specific Application Volume & Issuance Ledger',

@@ -34,6 +34,7 @@ public sealed class StatutoryReportDocumentData
     public ReportSignatoriesDto Signatories { get; init; } = new();
     public string? SecondaryFilter { get; init; }
     public string? ServiceTypeFilter { get; init; }
+    public string? RoleFilter { get; init; }
     public string? FieldOfficeFilter { get; init; }
     public IReadOnlyList<ApplicationSummaryDto> Applications { get; init; } = Array.Empty<ApplicationSummaryDto>();
     public IReadOnlyList<TenantTransactionDto> Transactions { get; init; } = Array.Empty<TenantTransactionDto>();
@@ -48,6 +49,7 @@ public sealed class StatutoryReportDocumentData
     public double AverageCsat { get; init; } = 5.0;
     public ArtaCsmReportData? ArtaCsmData { get; init; }
     public UacsCatalogSnapshot? UacsCatalog { get; init; }
+    public StaffProcessingReportDto? StaffProcessingReport { get; init; }
 }
 
 public sealed record StatutoryReportPdfResult(

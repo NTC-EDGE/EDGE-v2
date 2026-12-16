@@ -1397,6 +1397,8 @@ export type ApplicationStatusDto =
   | 'Submitted'
   | 'Evaluating'
   | 'Returned'
+  | 'ReturnedForEvaluation'
+  | 'ReturnedForOp'
   | 'Approved'
   | 'Completed'
   | 'ForAccountant'
@@ -1742,6 +1744,7 @@ export interface ApplicationDto {
   assignedOfficerName?: string;
   assignedOfficerRole?: string;
   renewedFromApplicationId?: string;
+  priorLicenseSummary?: PriorLicenseSummaryDto;
   hasActiveRenewal?: boolean;
   activeRenewalApplicationId?: string;
   activeRenewalReferenceNumber?: string;
@@ -1761,6 +1764,19 @@ export type IssuanceTransitionAction =
   | 'EndorseToRd'
   | 'ApproveForRelease'
   | 'ReturnForRevision';
+
+export interface PriorLicenseSummaryDto {
+  applicationId: string;
+  referenceNumber?: string;
+  issuingRegionName?: string;
+  licenseNumber?: string;
+  documentType?: string;
+  serviceName?: string;
+  callSign?: string;
+  issueDate?: string;
+  expiryDate?: string;
+  status?: string;
+}
 
 export interface IssuedDocumentDetailDto {
   id: string;
@@ -1943,6 +1959,7 @@ export interface ApplicationSummaryDto {
   assignedOfficerName?: string;
   assignedOfficerRole?: string;
   renewedFromApplicationId?: string;
+  priorLicenseSummary?: PriorLicenseSummaryDto;
   hasActiveRenewal?: boolean;
   activeRenewalApplicationId?: string;
   activeRenewalReferenceNumber?: string;

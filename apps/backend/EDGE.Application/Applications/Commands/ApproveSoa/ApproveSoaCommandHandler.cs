@@ -125,11 +125,11 @@ public class ApproveSoaCommandHandler : IRequestHandler<ApproveSoaCommand, ApiRe
             }
         }
 
-        // 4. Status validation: Application must be in reviewable state (ForAccountant, Evaluating, Submitted, or Returned)
+        // 4. Status validation: Application must be in Accountant-reviewable state (never Returned to Client)
         if (app.Status != ApplicationStatus.ForAccountant &&
+            app.Status != ApplicationStatus.ReturnedForOp &&
             app.Status != ApplicationStatus.Evaluating &&
             app.Status != ApplicationStatus.Submitted &&
-            app.Status != ApplicationStatus.Returned &&
             app.Status != ApplicationStatus.PendingPayment)
         {
             return ApiResponse<Guid>.Fail($"Statement of Account cannot be approved because the application is in '{app.Status}' status.");

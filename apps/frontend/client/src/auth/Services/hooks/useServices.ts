@@ -25,6 +25,12 @@ import {
   consumePendingDraftId,
   subscribeToPendingDraft,
 } from "../../../shared/helpers/pendingDraftNavigationHelper";
+import {
+  saveLocalAutoSavedDraft,
+  loadLocalAutoSavedDraft,
+  clearLocalAutoSavedDraft,
+  AutoSaveWizardKind,
+} from "../shared/helpers/localDraftAutoSave";
 import { beginManualActivity, CurrentUserProfile } from "@edge/api";
 import { synthesizeAllApplicantFieldValues } from "../shared/helpers/applicantFieldSynthesizer";
 import {
@@ -106,7 +112,14 @@ export function useServices() {
   const backendCategories = categoriesApiResponse?.succeeded ? categoriesApiResponse.data : null;
 
   // Client Service & Prerequisite Visibility Rules
-  const { data: clientVisibilityRaw } = api.useQuery<unknown>("/api/v2/services/client-visibility");
+  const { data: clientVisibilityRaw } = api.useQuery<unknown>(
+    "/api/v2/services/client-visibility",
+    {
+      revalidateOnFocus: true,
+      revalidateOnReconnect: true,
+      dedupingInterval: 1000,
+    }
+  );
   const clientVisibility = useMemo(
     () => parseClientServiceVisibility(clientVisibilityRaw),
     [clientVisibilityRaw]
@@ -170,6 +183,20 @@ export function useServices() {
 
   const [activeDraftId, setActiveDraftId] = useState<string | null>(null);
   const [viewingDraftsCategory, setViewingDraftsCategory] = useState<string | null>(null);
+  const [autoSaveStatus, setAutoSaveStatus] = useState<
+    "idle" | "saving" | "saved-local" | "saved-synced" | "offline-saved"
+  >("idle");
+  const [lastAutoSavedAt, setLastAutoSavedAt] = useState<string | null>(null);
+  const [restoredFromAutoSave, setRestoredFromAutoSave] = useState(false);
+  const [isOnline, setIsOnline] = useState<boolean>(() => {
+    if (Platform.OS === "web" && typeof navigator !== "undefined" && typeof navigator.onLine === "boolean") {
+      return navigator.onLine;
+    }
+    return true;
+  });
+  const pendingServerSyncRef = useRef(false);
+  const isSilentSyncRunningRef = useRef(false);
+  const skipAutoRestoreRef = useRef(false);
 
   // Backend Drafts Query
   const { data: draftsApiResponse, mutate: refetchDrafts, isLoading: isLoadingDrafts } = api.useQuery<{ succeeded: boolean; data: any[] }>(
@@ -195,8 +222,12 @@ export function useServices() {
     setCurrentExamApplicantIndex(0);
     setCurrentGeneralApplicantIndex(0);
     setIsBulkSubmitOpen(false);
-    setIsBulkSubmitOpen(false);
     setServiceId(null);
+    setAutoSaveStatus("idle");
+    setLastAutoSavedAt(null);
+    setRestoredFromAutoSave(false);
+    pendingServerSyncRef.current = false;
+    void clearLocalAutoSavedDraft(clerkUser?.id);
 
     if (Platform.OS === "web" && typeof window !== "undefined") {
       if (window.sessionStorage) {
@@ -211,50 +242,66 @@ export function useServices() {
     }
   };
 
-  // Restore wizard & form entries from URL / sessionStorage on page reload / refresh
+  // Restore unfinished application automatically from durable localStorage + IndexedDB (survives power outage / browser close)
   const isHydrated = useRef(false);
 
   useEffect(() => {
-    if (isHydrated.current) return;
+    if (isHydrated.current || skipAutoRestoreRef.current) return;
     if (Platform.OS !== "web" || typeof window === "undefined") return;
+    const currentUserId = clerkUser?.id;
+    if (!currentUserId) return;
 
+    let cancelled = false;
     const params = new URLSearchParams(window.location.search);
     const urlServiceId = params.get("serviceId");
     const urlWizard = params.get("wizard");
     const urlStep = params.get("step");
 
-    if (urlServiceId || urlWizard || urlStep) {
+    const restoreAsync = async () => {
       try {
-        const savedRaw = window.sessionStorage.getItem("edge_active_wizard_session");
-        if (savedRaw) {
-          const saved = JSON.parse(savedRaw);
-          if (saved.service && (saved.service.id === urlServiceId || !urlServiceId)) {
-            setSelectedService(saved.service);
-            if (saved.activeWizardService) setActiveWizardService(saved.activeWizardService);
-            if (saved.wizardStep) setWizardStep(saved.wizardStep);
-            if (saved.examWizardStep) setExamWizardStep(saved.examWizardStep);
-            if (saved.selectedRegionId) setSelectedRegionId(saved.selectedRegionId);
-            if (saved.selectedOfficeId) setSelectedOfficeId(saved.selectedOfficeId);
-            if (saved.appMode) setAppMode(saved.appMode);
-            if (saved.bulkMethod) setBulkMethod(saved.bulkMethod);
-            if (Array.isArray(saved.generalApplicants) && saved.generalApplicants.length > 0) {
-              setGeneralApplicants(saved.generalApplicants);
-            }
-            if (Array.isArray(saved.examApplicants) && saved.examApplicants.length > 0) {
-              setExamApplicants(saved.examApplicants);
-            }
-            if (Array.isArray(saved.applicants) && saved.applicants.length > 0) {
-              setApplicants(saved.applicants);
-            }
-            isHydrated.current = true;
-            return;
+        const saved = await loadLocalAutoSavedDraft(currentUserId);
+        if (cancelled || skipAutoRestoreRef.current) return;
+
+        if (saved !== null && (!urlServiceId || saved.service.id === urlServiceId)) {
+          setSelectedService(saved.service);
+          setServiceId(saved.service.id ?? null);
+          if (saved.selectedCategoryId) setSelectedCategoryId(saved.selectedCategoryId);
+          setActiveWizardService(saved.activeWizardService);
+          setActiveDraftId(saved.activeDraftId);
+          setWizardStep(saved.wizardStep);
+          setExamWizardStep(saved.examWizardStep);
+          setSelectedRegionId(saved.selectedRegionId);
+          setSelectedOfficeId(saved.selectedOfficeId);
+          setSelectedScheduleId(saved.selectedScheduleId);
+          setAppMode(saved.appMode || "SINGLE");
+          setBulkMethod(saved.bulkMethod);
+          setCurrentApplicantIndex(saved.currentApplicantIndex);
+          setCurrentExamApplicantIndex(saved.currentExamApplicantIndex);
+          setCurrentGeneralApplicantIndex(saved.currentGeneralApplicantIndex);
+          if (saved.generalApplicants.length > 0) {
+            setGeneralApplicants(saved.generalApplicants);
           }
+          if (saved.examApplicants.length > 0) {
+            setExamApplicants(saved.examApplicants);
+          }
+          if (saved.applicants.length > 0) {
+            setApplicants(saved.applicants);
+          }
+          pendingServerSyncRef.current = saved.pendingServerSync;
+          setLastAutoSavedAt(saved.savedAt);
+          setRestoredFromAutoSave(true);
+          const onlineNow = typeof navigator !== "undefined" && typeof navigator.onLine === "boolean" ? navigator.onLine : true;
+          setAutoSaveStatus(onlineNow ? (saved.pendingServerSync ? "saved-local" : "saved-synced") : "offline-saved");
+          isHydrated.current = true;
+          return;
         }
       } catch {
-        // Fallback to service list matching below
+        // Fallback to URL matching below
       }
 
-      if (allBackendServices && urlServiceId) {
+      if (cancelled || skipAutoRestoreRef.current) return;
+
+      if ((urlServiceId || urlWizard || urlStep) && allBackendServices && urlServiceId) {
         const matched = allBackendServices.find((s: any) => s.id === urlServiceId);
         if (matched) {
           setSelectedService({
@@ -265,7 +312,7 @@ export function useServices() {
             serviceCategoryId: matched.serviceCategoryId,
             requirements: matched.requirements?.map((r: any) => r.name) || [],
             fee: matched.feeDescription || undefined,
-            time: matched.estimatedDuration || undefined
+            time: matched.estimatedDuration || undefined,
           });
           const wizType = urlWizard || "general-service";
           setActiveWizardService(wizType);
@@ -276,47 +323,112 @@ export function useServices() {
           }
           isHydrated.current = true;
         }
+      } else if (allBackendServices) {
+        isHydrated.current = true;
       }
-    }
-  }, [allBackendServices]);
+    };
 
-  // Persist current wizard form entries to sessionStorage on change
+    void restoreAsync();
+    return () => {
+      cancelled = true;
+    };
+  }, [clerkUser?.id, allBackendServices]);
+
+  const flushLocalAutoSaveRef = useRef<() => void>(() => {});
+  flushLocalAutoSaveRef.current = () => {
+    const currentUserId = clerkUser?.id;
+    if (!currentUserId || !activeWizardService || !selectedService) return;
+    if (
+      activeWizardService !== "general-service" &&
+      activeWizardService !== "radio-operator-exam" &&
+      activeWizardService !== "cpe-accreditation"
+    ) {
+      return;
+    }
+    const kind: AutoSaveWizardKind = activeWizardService;
+    const savedAt = saveLocalAutoSavedDraft(currentUserId, {
+      pendingServerSync: pendingServerSyncRef.current,
+      activeDraftId,
+      selectedCategoryId,
+      service: selectedService,
+      activeWizardService: kind,
+      wizardStep,
+      examWizardStep,
+      selectedRegionId,
+      selectedOfficeId,
+      selectedScheduleId,
+      appMode,
+      bulkMethod,
+      currentApplicantIndex,
+      currentExamApplicantIndex,
+      currentGeneralApplicantIndex,
+      generalApplicants,
+      examApplicants,
+      applicants,
+    });
+    if (savedAt !== null) {
+      setLastAutoSavedAt(savedAt);
+    }
+  };
+
+  // Debounced durable localStorage + IndexedDB auto-save on every edit
   useEffect(() => {
-    if (Platform.OS !== "web" || typeof window === "undefined" || !window.sessionStorage) return;
+    if (Platform.OS !== "web" || typeof window === "undefined") return;
+    if (!clerkUser?.id || !activeWizardService || !selectedService) return;
 
-    if (activeWizardService && selectedService) {
-      const sessionData = {
-        service: selectedService,
-        activeWizardService,
-        wizardStep,
-        examWizardStep,
-        selectedRegionId,
-        selectedOfficeId,
-        appMode,
-        bulkMethod,
-        generalApplicants,
-        examApplicants,
-        applicants,
-      };
-      try {
-        window.sessionStorage.setItem("edge_active_wizard_session", JSON.stringify(sessionData));
-      } catch {
-        // ignore storage quota / circular errors
-      }
-    }
+    pendingServerSyncRef.current = true;
+    const timer = setTimeout(() => {
+      flushLocalAutoSaveRef.current();
+      setAutoSaveStatus(isOnline ? "saved-local" : "offline-saved");
+    }, 600);
+
+    return () => clearTimeout(timer);
   }, [
+    clerkUser?.id,
     activeWizardService,
     selectedService,
+    selectedCategoryId,
+    activeDraftId,
     wizardStep,
     examWizardStep,
     selectedRegionId,
     selectedOfficeId,
+    selectedScheduleId,
     appMode,
     bulkMethod,
+    currentApplicantIndex,
+    currentExamApplicantIndex,
+    currentGeneralApplicantIndex,
     generalApplicants,
     examApplicants,
     applicants,
+    isOnline,
   ]);
+
+  // Immediate flush before browser close, tab hide, or sudden OS sleep/shutdown
+  useEffect(() => {
+    if (Platform.OS !== "web" || typeof window === "undefined") return;
+    const handleFlush = () => {
+      flushLocalAutoSaveRef.current();
+    };
+    const handleVisibility = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        flushLocalAutoSaveRef.current();
+      }
+    };
+    window.addEventListener("pagehide", handleFlush);
+    window.addEventListener("beforeunload", handleFlush);
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", handleVisibility);
+    }
+    return () => {
+      window.removeEventListener("pagehide", handleFlush);
+      window.removeEventListener("beforeunload", handleFlush);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", handleVisibility);
+      }
+    };
+  }, []);
 
   // Compute active step across all wizard types
   const currentActiveStep = useMemo(() => {
@@ -502,11 +614,27 @@ export function useServices() {
   };
 
   const removeActiveDraftOnSubmit = async () => {
+    pendingServerSyncRef.current = false;
+    setAutoSaveStatus("idle");
+    setLastAutoSavedAt(null);
+    setRestoredFromAutoSave(false);
+    await clearLocalAutoSavedDraft(clerkUser?.id);
     if (activeDraftId) {
       setActiveDraftId(null);
       await refetchDrafts();
       await refetchCategories();
     }
+  };
+
+  const dismissRestoredNotice = () => {
+    setRestoredFromAutoSave(false);
+  };
+
+  const discardAutoSavedDraft = () => {
+    resetWizardState();
+    setActiveWizardService(null);
+    setSelectedService(null);
+    toast.success("Draft Cleared", "Your previous unfinished draft has been discarded.");
   };
 
   const saveActiveAsDraft = async (): Promise<boolean> => {
@@ -1026,15 +1154,196 @@ export function useServices() {
     }, Platform.OS === "web" ? 0 : 300);
   };
 
+  const syncDraftToServerSilently = async () => {
+    if (isSilentSyncRunningRef.current || isSavingDraft || isSubmissionRestricted) return;
+    if (!activeWizardService || !selectedService) return;
+    if (currentActiveStep < 2) return;
+    if (Platform.OS === "web" && typeof navigator !== "undefined" && navigator.onLine === false) {
+      setAutoSaveStatus("offline-saved");
+      return;
+    }
+
+    const effectiveTenantId = resolveEffectiveTenantId(selectedRegionId);
+    if (!effectiveTenantId) return;
+
+    isSilentSyncRunningRef.current = true;
+    setAutoSaveStatus("saving");
+    try {
+      const months: Record<string, string> = {
+        January: "01", February: "02", March: "03", April: "04", May: "05", June: "06",
+        July: "07", August: "08", September: "09", October: "10", November: "11", December: "12",
+      };
+
+      let svId: string | null = null;
+      let sveIds: string[] = [];
+      let mappedApplicants: Array<Record<string, unknown>> = [];
+
+      if (activeWizardService === "general-service") {
+        const activeApp = generalApplicants[currentGeneralApplicantIndex];
+        if (activeApp) {
+          svId = activeApp.selectedVariantId || null;
+          sveIds = activeApp.selectedElementId ? [activeApp.selectedElementId] : [];
+        }
+        mappedApplicants = generalApplicants.map((app) => {
+          const hasBirth = Boolean(app.birthYear && app.birthMonth && app.birthDay);
+          const monthNum = months[app.birthMonth] || "01";
+          const day = (app.birthDay || "1").padStart(2, "0");
+          return {
+            serviceId: selectedService.id && isGuid(selectedService.id) ? selectedService.id : null,
+            serviceVariantId: app.selectedVariantId && isGuid(app.selectedVariantId) ? app.selectedVariantId : (svId && isGuid(svId) ? svId : null),
+            firstName: app.firstName?.trim() || "",
+            lastName: app.lastName?.trim() || "",
+            email: app.email?.trim() || "",
+            contactNumber: app.contactNo?.trim() || "",
+            address: app.address?.trim() || "",
+            birthDate: hasBirth ? `${app.birthYear}-${monthNum}-${day}` : undefined,
+            sex: app.sex || undefined,
+            civilStatus: app.civilStatus || undefined,
+            nationality: app.nationality || undefined,
+            zipCode: app.zipCode || undefined,
+            schoolAttended: app.schoolName || app.schoolAttended || undefined,
+            courseTaken: app.courseDegree || app.courseTaken || undefined,
+            yearGraduated: app.yearGraduated || undefined,
+            eSignature: app.signatureUrl || undefined,
+            formFieldValues: Array.from(
+              synthesizeAllApplicantFieldValues(app)
+                .reduce((map, fv) => {
+                  if (isGuid(fv.fieldId)) {
+                    map.set(fv.fieldId, fv.value || "");
+                  }
+                  return map;
+                }, new Map<string, string>())
+                .entries()
+            ).map(([fieldId, value]) => ({ fieldId, value })),
+          };
+        });
+      } else if (activeWizardService === "radio-operator-exam") {
+        const activeApp = examApplicants[currentExamApplicantIndex];
+        if (activeApp) {
+          svId = activeApp.selectedVariantId || null;
+          sveIds = activeApp.selectedElementId ? [activeApp.selectedElementId] : [];
+        }
+        mappedApplicants = examApplicants.map((app) => ({
+          serviceId: selectedService.id && isGuid(selectedService.id) ? selectedService.id : null,
+          serviceVariantId: app.selectedVariantId && isGuid(app.selectedVariantId) ? app.selectedVariantId : (svId && isGuid(svId) ? svId : null),
+          firstName: app.firstName?.trim() || "",
+          lastName: app.lastName?.trim() || "",
+          email: app.email?.trim() || "",
+          contactNumber: app.contactNo?.trim() || "",
+          address: [app.street, app.barangay, app.city, app.province].filter(Boolean).join(", "),
+          formFieldValues: [],
+        }));
+      } else if (activeWizardService === "cpe-accreditation") {
+        mappedApplicants = applicants.map((app) => ({
+          serviceId: selectedService.id && isGuid(selectedService.id) ? selectedService.id : null,
+          firstName: app.businessName?.trim() || "",
+          lastName: app.entityType?.trim() || "",
+          email: app.email?.trim() || "",
+          contactNumber: app.contactNo?.trim() || "",
+          address: [app.unitBldgNo, app.street, app.barangay, app.city, app.province].filter(Boolean).join(", "),
+          formFieldValues: [],
+        }));
+      }
+
+      if (mappedApplicants.length === 0) return;
+
+      const payload = {
+        tenantId: effectiveTenantId,
+        submissionMode: appMode === "BULK" ? "Bulk" : "Single",
+        serviceId: selectedService.id && isGuid(selectedService.id) ? selectedService.id : null,
+        scheduleId: selectedScheduleId && isGuid(selectedScheduleId) ? selectedScheduleId : null,
+        fieldOfficeId: selectedOfficeId && isGuid(selectedOfficeId) ? selectedOfficeId : null,
+        serviceVariantId: svId && isGuid(svId) ? svId : null,
+        serviceVariantElementIds: sveIds.filter(isGuid),
+        isDraft: true,
+        existingDraftId: activeDraftId && isGuid(activeDraftId) ? activeDraftId : null,
+        applicants: mappedApplicants,
+      };
+
+      const res = await api.post<{ succeeded: boolean; data: string }>("/api/v2/applications", payload, { silent: true });
+      if (res?.data && typeof res.data === "string" && isGuid(res.data)) {
+        if (res.data !== activeDraftId) {
+          setActiveDraftId(res.data);
+        }
+      }
+      pendingServerSyncRef.current = false;
+      setAutoSaveStatus("saved-synced");
+      flushLocalAutoSaveRef.current();
+    } catch {
+      pendingServerSyncRef.current = true;
+      const onlineNow = Platform.OS === "web" && typeof navigator !== "undefined" && typeof navigator.onLine === "boolean"
+        ? navigator.onLine
+        : true;
+      setAutoSaveStatus(onlineNow ? "saved-local" : "offline-saved");
+    } finally {
+      isSilentSyncRunningRef.current = false;
+    }
+  };
+
+  const syncDraftRef = useRef(syncDraftToServerSilently);
+  syncDraftRef.current = syncDraftToServerSilently;
+
+  // Debounced background server draft sync while online (8 seconds after last change)
+  useEffect(() => {
+    if (!isOnline || !activeWizardService || !selectedService || currentActiveStep < 2) return;
+    if (!resolveEffectiveTenantId(selectedRegionId)) return;
+
+    const timer = setTimeout(() => {
+      if (pendingServerSyncRef.current) {
+        void syncDraftRef.current();
+      }
+    }, 8000);
+
+    return () => clearTimeout(timer);
+  }, [
+    isOnline,
+    activeWizardService,
+    selectedService,
+    currentActiveStep,
+    selectedRegionId,
+    selectedOfficeId,
+    selectedScheduleId,
+    appMode,
+    generalApplicants,
+    examApplicants,
+    applicants,
+  ]);
+
+  // Listen to browser online/offline transitions and automatically sync pending drafts on reconnect
+  useEffect(() => {
+    if (Platform.OS !== "web" || typeof window === "undefined") return;
+    const handleOnline = () => {
+      setIsOnline(true);
+      if (pendingServerSyncRef.current) {
+        void syncDraftRef.current();
+      }
+    };
+    const handleOffline = () => {
+      setIsOnline(false);
+      if (activeWizardService !== null) {
+        flushLocalAutoSaveRef.current();
+        setAutoSaveStatus("offline-saved");
+      }
+    };
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+    };
+  }, [activeWizardService]);
+
   const loadDraftRef = useRef(loadDraft);
   loadDraftRef.current = loadDraft;
 
   useEffect(() => {
     const pendingId = consumePendingDraftId();
     if (pendingId) {
+      skipAutoRestoreRef.current = true;
       void loadDraftRef.current({ id: pendingId });
     }
     const unsubscribe = subscribeToPendingDraft((draftId) => {
+      skipAutoRestoreRef.current = true;
       void loadDraftRef.current({ id: draftId });
     });
     return unsubscribe;
@@ -1489,6 +1798,12 @@ export function useServices() {
     deleteDrafts,
     isSavingDraft,
     setIsSavingDraft,
+    autoSaveStatus,
+    lastAutoSavedAt,
+    restoredFromAutoSave,
+    isOnline,
+    dismissRestoredNotice,
+    discardAutoSavedDraft,
     draftErrorMessage,
     setDraftErrorMessage,
     loadDraft,

@@ -37,6 +37,7 @@ import {
   UacsAccountDto,
   reportService,
   PrintStatutoryReportParams,
+  StaffProcessingReportDto,
 } from '@edge/api';
 import {
   generateStatutoryCsv,
@@ -119,10 +120,14 @@ export function StatutoryReportPreviewModal({
     end: endDate,
   });
 
-  // Report-specific secondary filter (Evaluator / Service / Entity / Exam Class)
+  // Report-specific secondary filter (Evaluator / Officer / Service / Entity / Exam Class)
   const [selectedSecondaryFilter, setSelectedSecondaryFilter] = useState<string>('all');
   // Optional Service Type filter (Row 14: Application Summary Report by Service)
   const [selectedServiceTypeFilter, setSelectedServiceTypeFilter] = useState<string>('all');
+  // Optional Role filter (NTC-STAFF-PROC: Staff Application Processing Summary Report)
+  const [selectedRoleFilter, setSelectedRoleFilter] = useState<string>('all');
+  // Live staff processing summary for filter options & 1:1 CSV export
+  const [staffProcessingData, setStaffProcessingData] = useState<StaffProcessingReportDto | null>(null);
   // Report Format selector (Existing Standard Statutory vs. NTC Sheet Format)
   const [selectedFormat, setSelectedFormat] = useState<StatutoryReportFormatId>('standard');
 
@@ -136,6 +141,8 @@ export function StatutoryReportPreviewModal({
     if (visible) {
       setSelectedSecondaryFilter('all');
       setSelectedServiceTypeFilter('all');
+      setSelectedRoleFilter('all');
+      setStaffProcessingData(null);
       setSelectedFormat('standard');
       setShowActionMenu(false);
       setShowMobileFilters(false);
@@ -143,6 +150,42 @@ export function StatutoryReportPreviewModal({
       setPdfError(null);
     }
   }, [report?.code, visible]);
+
+  useEffect(() => {
+    if (!visible || report === null || report.code !== 'NTC-STAFF-PROC') {
+      return;
+    }
+    let cancelled = false;
+    const loadStaffData = async () => {
+      const [res] = await reportService.getStaffProcessingReport({
+        tenantId: tenantId ?? undefined,
+        startDate: activeDateRange.start,
+        endDate: activeDateRange.end,
+        fieldOffices: fieldOfficesParam,
+        roleFilter: selectedRoleFilter !== 'all' ? selectedRoleFilter : undefined,
+        officerName: selectedSecondaryFilter !== 'all' ? selectedSecondaryFilter : undefined,
+        includeDetails: selectedFormat === 'ntc-sheet',
+      });
+      if (!cancelled && res && res.succeeded && res.data) {
+        setStaffProcessingData(res.data);
+      }
+    };
+    void loadStaffData();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    visible,
+    report,
+    tenantId,
+    activeDateRange.start,
+    activeDateRange.end,
+    fieldOfficesParam,
+    selectedRoleFilter,
+    selectedSecondaryFilter,
+    selectedFormat,
+    reloadKey,
+  ]);
 
   useEffect(() => {
     if (!showActionMenu) return;
@@ -183,6 +226,10 @@ export function StatutoryReportPreviewModal({
         report.code === 'NTC-APP-SUM-SVC' && selectedServiceTypeFilter !== 'all'
           ? selectedServiceTypeFilter
           : undefined,
+      roleFilter:
+        report.code === 'NTC-STAFF-PROC' && selectedRoleFilter !== 'all'
+          ? selectedRoleFilter
+          : undefined,
     };
   }, [
     report,
@@ -192,6 +239,7 @@ export function StatutoryReportPreviewModal({
     activeDateRange.end,
     selectedSecondaryFilter,
     selectedServiceTypeFilter,
+    selectedRoleFilter,
     selectedFormat,
     fieldOfficesParam,
   ]);
@@ -523,10 +571,79 @@ export function StatutoryReportPreviewModal({
   if (report === null || report === undefined) return null;
 
   const isCsmReport = report.code === 'ARTA-CSM-EXT' || report.code === 'NTC-CSMR-8888';
-  const totalApps = isCsmReport ? dateFilteredFeedback.length : filteredApps.length;
+  const isStaffProcessingReport = report.code === 'NTC-STAFF-PROC';
+  const totalApps = isStaffProcessingReport
+    ? (staffProcessingData?.totalDistinctApplications ?? filteredApps.length)
+    : isCsmReport
+      ? dateFilteredFeedback.length
+      : filteredApps.length;
   const totalRevenue = paidTx.reduce((sum, tx) => sum + (tx.amount ?? 0), 0);
 
   const handleCsvDownload = () => {
+    if (isStaffProcessingReport && staffProcessingData !== null) {
+      const escapeCsv = (val: string | number): string => {
+        const s = String(val);
+        return s.includes(',') || s.includes('"') || s.includes('\n')
+          ? `"${s.replace(/"/g, '""')}"`
+          : s;
+      };
+      const lines: string[] = [];
+      if (selectedFormat === 'ntc-sheet') {
+        lines.push('Date,Application / Ref #,Service,Applicant,Field Office,Officer,Role,Stage,Action,Status,Amount');
+        for (const d of staffProcessingData.details) {
+          lines.push(
+            [
+              d.timestamp,
+              d.applicationNumber || d.referenceNumber,
+              d.serviceName,
+              d.applicantName,
+              d.fieldOfficeName,
+              d.officerName,
+              d.roleName,
+              d.stage,
+              d.action,
+              d.currentStatus,
+              d.amount.toFixed(2),
+            ]
+              .map(escapeCsv)
+              .join(',')
+          );
+        }
+      } else {
+        lines.push(
+          'Officer Name,Role,Position,Field Office,Evaluated,Endorsed,SOA Approved,Payments Verified,Issuance Approved,Issued / Released,Returned,Unique Applications,Total Actions,Collections (PHP)'
+        );
+        for (const o of staffProcessingData.officers) {
+          lines.push(
+            [
+              o.officerName,
+              o.roleName,
+              o.position,
+              o.fieldOfficeName || 'Regional Office',
+              o.evaluatedCount,
+              o.endorsedCount,
+              o.soaApprovedCount,
+              o.paymentsVerifiedCount,
+              o.issuanceApprovedCount,
+              o.issuedReleasedCount,
+              o.returnedCount,
+              o.uniqueApplicationsCount,
+              o.totalActionsCount,
+              o.totalAmountCollected.toFixed(2),
+            ]
+              .map(escapeCsv)
+              .join(',')
+          );
+        }
+      }
+      const suffix = selectedFormat === 'ntc-sheet' ? '_ledger' : '_summary';
+      downloadCsvFile(
+        lines.join('\n'),
+        `NTC-STAFF-PROC${suffix}_${activeDateRange.start}_to_${activeDateRange.end}.csv`
+      );
+      return;
+    }
+
     const { content, filename } = generateStatutoryCsv(
       report.code,
       tenantName,
@@ -543,6 +660,7 @@ export function StatutoryReportPreviewModal({
     (selectedFieldOffices.length > 0 ? 1 : 0) +
     (selectedSecondaryFilter !== 'all' ? 1 : 0) +
     (selectedServiceTypeFilter !== 'all' ? 1 : 0) +
+    (selectedRoleFilter !== 'all' ? 1 : 0) +
     (selectedFormat !== 'standard' ? 1 : 0);
 
   const availableFormats = report.formatOptions ?? [];
@@ -1379,6 +1497,220 @@ export function StatutoryReportPreviewModal({
                     );
                   })}
                 </ScrollView>
+              )}
+
+              {/* Staff Processing Role & Officer Filters (NTC-STAFF-PROC) */}
+              {isStaffProcessingReport && staffProcessingData !== null && (
+                <>
+                  {staffProcessingData.availableRoles.length > 0 && (
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      contentContainerStyle={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 6,
+                        paddingTop: 2,
+                      }}
+                    >
+                      <Text style={[styles.dateLabel, { color: colors.textMuted, marginRight: 4 }]}>
+                        ROLE:
+                      </Text>
+                      <Pressable
+                        style={[
+                          {
+                            paddingHorizontal: 10,
+                            paddingVertical: 4,
+                            borderRadius: 6,
+                            borderWidth: 1,
+                            borderColor:
+                              selectedRoleFilter === 'all'
+                                ? isDark
+                                  ? colors.brand[500]
+                                  : colors.brand.primary
+                                : colors.border,
+                            backgroundColor:
+                              selectedRoleFilter === 'all'
+                                ? isDark
+                                  ? colors.neutral[800]
+                                  : colors.brand.light
+                                : 'transparent',
+                          },
+                          Platform.select({ web: { cursor: 'pointer' } }),
+                        ]}
+                        onPress={() => {
+                          setSelectedRoleFilter('all');
+                          setSelectedSecondaryFilter('all');
+                        }}
+                      >
+                        <Text
+                          style={{
+                            fontSize: 11,
+                            fontWeight: selectedRoleFilter === 'all' ? '700' : '500',
+                            color:
+                              selectedRoleFilter === 'all'
+                                ? isDark
+                                  ? colors.brand[400]
+                                  : colors.brand.primary
+                                : colors.textMuted,
+                          }}
+                        >
+                          All Roles
+                        </Text>
+                      </Pressable>
+                      {staffProcessingData.availableRoles.map((roleOpt) => {
+                        const isActive = selectedRoleFilter === roleOpt;
+                        return (
+                          <Pressable
+                            key={roleOpt}
+                            style={[
+                              {
+                                paddingHorizontal: 10,
+                                paddingVertical: 4,
+                                borderRadius: 6,
+                                borderWidth: 1,
+                                borderColor: isActive
+                                  ? isDark
+                                    ? colors.brand[500]
+                                    : colors.brand.primary
+                                  : colors.border,
+                                backgroundColor: isActive
+                                  ? isDark
+                                    ? colors.neutral[800]
+                                    : colors.brand.light
+                                  : 'transparent',
+                              },
+                              Platform.select({ web: { cursor: 'pointer' } }),
+                            ]}
+                            onPress={() => {
+                              setSelectedRoleFilter(roleOpt);
+                              setSelectedSecondaryFilter('all');
+                            }}
+                          >
+                            <Text
+                              style={{
+                                fontSize: 11,
+                                fontWeight: isActive ? '700' : '500',
+                                color: isActive
+                                  ? isDark
+                                    ? colors.brand[400]
+                                    : colors.brand.primary
+                                  : colors.textMuted,
+                              }}
+                            >
+                              {roleOpt}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </ScrollView>
+                  )}
+
+                  {staffProcessingData.availableOfficers.length > 0 && (
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      contentContainerStyle={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 6,
+                        paddingTop: 2,
+                      }}
+                    >
+                      <Text style={[styles.dateLabel, { color: colors.textMuted, marginRight: 4 }]}>
+                        OFFICER:
+                      </Text>
+                      <Pressable
+                        style={[
+                          {
+                            paddingHorizontal: 10,
+                            paddingVertical: 4,
+                            borderRadius: 6,
+                            borderWidth: 1,
+                            borderColor:
+                              selectedSecondaryFilter === 'all'
+                                ? isDark
+                                  ? colors.brand[500]
+                                  : colors.brand.primary
+                                : colors.border,
+                            backgroundColor:
+                              selectedSecondaryFilter === 'all'
+                                ? isDark
+                                  ? colors.neutral[800]
+                                  : colors.brand.light
+                                : 'transparent',
+                          },
+                          Platform.select({ web: { cursor: 'pointer' } }),
+                        ]}
+                        onPress={() => setSelectedSecondaryFilter('all')}
+                      >
+                        <Text
+                          style={{
+                            fontSize: 11,
+                            fontWeight: selectedSecondaryFilter === 'all' ? '700' : '500',
+                            color:
+                              selectedSecondaryFilter === 'all'
+                                ? isDark
+                                  ? colors.brand[400]
+                                  : colors.brand.primary
+                                : colors.textMuted,
+                          }}
+                        >
+                          All Officers ({staffProcessingData.officers.length})
+                        </Text>
+                      </Pressable>
+                      {staffProcessingData.availableOfficers
+                        .filter(
+                          (o) =>
+                            selectedRoleFilter === 'all' ||
+                            o.roleName.toLowerCase() === selectedRoleFilter.toLowerCase()
+                        )
+                        .map((officer) => {
+                          const optVal = officer.userId ?? officer.fullName;
+                          const isActive = selectedSecondaryFilter === optVal;
+                          return (
+                            <Pressable
+                              key={optVal}
+                              style={[
+                                {
+                                  paddingHorizontal: 10,
+                                  paddingVertical: 4,
+                                  borderRadius: 6,
+                                  borderWidth: 1,
+                                  borderColor: isActive
+                                    ? isDark
+                                      ? colors.brand[500]
+                                      : colors.brand.primary
+                                    : colors.border,
+                                  backgroundColor: isActive
+                                    ? isDark
+                                      ? colors.neutral[800]
+                                      : colors.brand.light
+                                    : 'transparent',
+                                },
+                                Platform.select({ web: { cursor: 'pointer' } }),
+                              ]}
+                              onPress={() => setSelectedSecondaryFilter(optVal)}
+                            >
+                              <Text
+                                style={{
+                                  fontSize: 11,
+                                  fontWeight: isActive ? '700' : '500',
+                                  color: isActive
+                                    ? isDark
+                                      ? colors.brand[400]
+                                      : colors.brand.primary
+                                    : colors.textMuted,
+                                }}
+                              >
+                                {officer.fullName}
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                    </ScrollView>
+                  )}
+                </>
               )}
 
               {/* Secondary Report-Specific Filter (Evaluator / Service / Entity / Exam Class) */}

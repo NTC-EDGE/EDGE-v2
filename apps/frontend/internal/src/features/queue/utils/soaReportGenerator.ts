@@ -1,4 +1,5 @@
 import { ApplicationData } from '../../../types/application';
+import { renderSoaRichTextHtml } from '@edge/ui';
 import {
   buildDocumentVerificationUrl,
   buildReportLogoConfig,
@@ -1147,11 +1148,11 @@ export function generateSoaPrintableHtml(
 
     <!-- Official SOA Remarks Box -->
     ${(() => {
-      const remarksText = (app.soaRemarks || app.soaNoteText || app.remarks || '').trim();
+      const remarksText = (app.soaRemarks || app.soaNoteText || '').trim();
       if (!remarksText) return '';
       return `
     <div style="border: ${isOverlay ? '1px solid transparent' : '1px solid #000000'}; border-top: none; padding: 3px 8px; font-size: 8.5px; font-family: Arial, sans-serif; background: ${isOverlay ? 'transparent' : '#ffffff'};">
-      <span style="font-weight: bold;">REMARKS: </span><span style="white-space: pre-line;">${safeString(remarksText, '')}</span>
+      <span style="font-weight: bold;">REMARKS: </span><span>${renderSoaRichTextHtml(remarksText)}</span>
     </div>
     `;
     })()}

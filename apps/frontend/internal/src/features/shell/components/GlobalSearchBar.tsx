@@ -45,11 +45,13 @@ type CombinedResult =
 function formatApplicationStatusChip(rawStatus: string): { label: string; bg: string; text: string } {
   const s = rawStatus.trim().toLowerCase();
   if (s === 'foraccountant') return { label: 'For OP', bg: '#EEF2FF', text: '#4338CA' };
+  if (s === 'returnedforop') return { label: 'Returned for OP', bg: '#F5F3FF', text: '#6D28D9' };
+  if (s === 'returnedforevaluation') return { label: 'Returned for Evaluation', bg: '#FEF3C7', text: '#B45309' };
   if (s === 'pendingpayment') return { label: 'For Payment', bg: '#ECFDF5', text: '#047857' };
   if (s === 'forissuance') return { label: 'For Issuance', bg: '#ECFEFF', text: '#0E7490' };
   if (s === 'completed' || s === 'approved') return { label: 'Complete', bg: '#DCFCE7', text: '#166534' };
   if (s === 'evaluating') return { label: 'Evaluating', bg: '#FEF3C7', text: '#B45309' };
-  if (s === 'returned') return { label: 'Returned', bg: '#FEE2E2', text: '#B91C1C' };
+  if (s === 'returned') return { label: 'Returned to Client', bg: '#FEE2E2', text: '#B91C1C' };
   if (s === 'submitted') return { label: 'Submitted', bg: '#EFF6FF', text: '#1D4ED8' };
   return { label: rawStatus || 'Pending', bg: '#F1F5F9', text: '#475569' };
 }

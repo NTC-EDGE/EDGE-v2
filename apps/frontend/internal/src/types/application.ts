@@ -1,10 +1,12 @@
-import type { IssuanceApprovalStage, IssuedDocumentDetailDto } from '@edge/api';
+import type { IssuanceApprovalStage, IssuedDocumentDetailDto, PriorLicenseSummaryDto } from '@edge/api';
 
 export type ApplicationStatus =
   | 'Draft'
   | 'Submitted'
   | 'Evaluating'
   | 'Returned'
+  | 'ReturnedForEvaluation'
+  | 'ReturnedForOp'
   | 'Approved'
   | 'Completed'
   | 'ForAccountant'
@@ -380,6 +382,8 @@ export interface ApplicationData {
   issuanceRdApprovedAt?: string;
   issuanceReturnRemarks?: string;
   issuedDocumentDetails?: IssuedDocumentDetailDto[];
+  renewedFromApplicationId?: string;
+  priorLicenseSummary?: PriorLicenseSummaryDto;
   note: string;
   remarks?: string;
   soaRemarks?: string;

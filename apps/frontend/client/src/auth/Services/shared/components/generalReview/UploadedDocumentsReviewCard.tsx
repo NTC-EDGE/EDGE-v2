@@ -10,7 +10,7 @@ interface UploadedDocumentsReviewCardProps {
   activeApplicant: GeneralApplicantData;
   variantRequirements?: Array<ServiceRequirementItem | string>;
   service: NTCService;
-  onPreviewFile: (file: PreviewFileTarget, label: string) => void;
+  onPreviewFile: (file: PreviewFileTarget, label: string, uploadKey?: string) => void;
 }
 
 function checkFileAvailable(file: unknown): boolean {
@@ -180,7 +180,7 @@ export function UploadedDocumentsReviewCard({
                   <>
                     <Icon name="check-circle" size={16} color="#16A34A" />
                     <TouchableOpacity
-                      onPress={() => onPreviewFile(previewTarget, requirementLabel)}
+                      onPress={() => onPreviewFile(previewTarget, requirementLabel, key)}
                       style={{
                         flexDirection: 'row',
                         alignItems: 'center',

@@ -3,10 +3,13 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using EDGE.Application.Common.Interfaces;
+using EDGE.Infrastructure.Printing.Helpers;
 using EDGE.Infrastructure.Printing.Models;
 using iText.Forms;
+using iText.IO.Font.Constants;
 using iText.IO.Image;
 using iText.Kernel.Colors;
+using iText.Kernel.Font;
 using iText.Kernel.Geom;
 using iText.Kernel.Pdf;
 using iText.Kernel.Pdf.Canvas;
@@ -184,9 +187,21 @@ public static class StatementOfAccountAcroFormFiller
                 SetField(form, "ApprovedBy", model.ApprovedByName ?? "CHIEF, EOD");
                 SetField(form, "ApprovedByPosition", model.ApprovedByTitle ?? "Chief, Enforcement & Operations Division");
 
+                iText.Kernel.Geom.Rectangle? richRemarksRect = null;
                 if (!string.IsNullOrWhiteSpace(model.Remarks))
                 {
-                    SetField(form, "Remarks", model.Remarks);
+                    if (SoaRichTextParser.HasRichMarkup(model.Remarks))
+                    {
+                        richRemarksRect = SignatoryImageHelper.ExtractRectAndRemovePlaceholder(form, "Remarks");
+                        if (richRemarksRect == null)
+                        {
+                            SetField(form, "Remarks", SoaRichTextParser.StripFormatting(model.Remarks));
+                        }
+                    }
+                    else
+                    {
+                        SetField(form, "Remarks", model.Remarks);
+                    }
                 }
 
                 // 7. Line Items in Fee Matrix (Particular 1 via AcroForm + Particular 2 & 3 geometry captured for canvas)
@@ -245,6 +260,12 @@ public static class StatementOfAccountAcroFormFiller
                                 .SetBold(),
                             544.6f, 755.5f,
                             TextAlignment.RIGHT);
+                    }
+
+                    // Rich-text styled SOA Notes / Remarks (bold, italic, underline, custom color)
+                    if (richRemarksRect != null && !string.IsNullOrWhiteSpace(model.Remarks))
+                    {
+                        DrawRichRemarks(pageCanvas, richRemarksRect, model.Remarks);
                     }
                 }
 
@@ -585,6 +606,88 @@ public static class StatementOfAccountAcroFormFiller
         };
         float baselineY = y + Math.Max(1.0f, (height - fittedSize) / 2f) + 0.5f;
         layoutCanvas.ShowTextAligned(paragraph, anchorX, baselineY, alignment);
+    }
+
+    private static void DrawRichRemarks(PdfCanvas pageCanvas, Rectangle rect, string rawRemarks)
+    {
+        var runs = SoaRichTextParser.Parse(rawRemarks.Trim());
+        if (runs.Count == 0) return;
+
+        var fontRegular = PdfFontFactory.CreateFont(StandardFonts.HELVETICA);
+        var fontBold = PdfFontFactory.CreateFont(StandardFonts.HELVETICA_BOLD);
+        var fontItalic = PdfFontFactory.CreateFont(StandardFonts.HELVETICA_OBLIQUE);
+        var fontBoldItalic = PdfFontFactory.CreateFont(StandardFonts.HELVETICA_BOLDOBLIQUE);
+
+        var paddedRect = new Rectangle(
+            rect.GetX() + 2f,
+            rect.GetY() + 1.5f,
+            Math.Max(10f, rect.GetWidth() - 4f),
+            Math.Max(8f, rect.GetHeight() - 3f));
+
+        // Estimate an appropriate font size so multi-line rich text fits cleanly inside the Remarks box
+        var plainText = SoaRichTextParser.StripFormatting(rawRemarks.Trim());
+        float chosenSize = 7.5f;
+        for (float candidate = 7.5f; candidate >= 4.5f; candidate -= 0.5f)
+        {
+            float lineHeight = candidate * 1.25f;
+            int estimatedLines = 0;
+            foreach (var rawLine in plainText.Split('\n'))
+            {
+                float lineWidth = fontRegular.GetWidth(rawLine, candidate);
+                int wrapped = Math.Max(1, (int)Math.Ceiling((lineWidth + 2f) / paddedRect.GetWidth()));
+                estimatedLines += wrapped;
+            }
+            if (estimatedLines * lineHeight <= paddedRect.GetHeight() + 1.5f)
+            {
+                chosenSize = candidate;
+                break;
+            }
+            chosenSize = candidate;
+        }
+
+        var paragraph = new Paragraph()
+            .SetMargin(0)
+            .SetPadding(0)
+            .SetMultipliedLeading(1.18f)
+            .SetFontSize(chosenSize);
+
+        foreach (var run in runs)
+        {
+            var normalized = AcroFormTextFitHelper.NormalizeForPdfText(run.Text);
+            if (string.IsNullOrEmpty(normalized)) continue;
+
+            var chosenFont = (run.Bold, run.Italic) switch
+            {
+                (true, true) => fontBoldItalic,
+                (true, false) => fontBold,
+                (false, true) => fontItalic,
+                _ => fontRegular
+            };
+
+            var textEl = new iText.Layout.Element.Text(normalized)
+                .SetFont(chosenFont)
+                .SetFontSize(chosenSize);
+
+            if (run.Underline)
+            {
+                textEl.SetUnderline(0.6f, -1.2f);
+            }
+
+            var rgb = SoaRichTextParser.TryParseHexColor(run.ColorHex);
+            if (rgb.HasValue)
+            {
+                textEl.SetFontColor(new iText.Kernel.Colors.DeviceRgb(rgb.Value.R, rgb.Value.G, rgb.Value.B));
+            }
+            else
+            {
+                textEl.SetFontColor(iText.Kernel.Colors.ColorConstants.BLACK);
+            }
+
+            paragraph.Add(textEl);
+        }
+
+        using var remarksCanvas = new Canvas(pageCanvas, paddedRect);
+        remarksCanvas.Add(paragraph);
     }
 
     private static void SetField(PdfAcroForm form, string fieldName, string? value)

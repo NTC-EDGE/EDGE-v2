@@ -470,22 +470,23 @@ public class FeeCalculationEngine : IFeeCalculationEngine
         {
             if (totalAnnualSurchargeableBase > 0m)
             {
-                var (surchargeMultiplier, surchargeDesc) = SurchargeCalculator.CalculateSurchargeTier(request.ExpirationDate.Value, asOfDate);
-                if (surchargeMultiplier > 0m)
+                var tier = SurchargeCalculator.CalculateSurchargeTierDetailed(request.ExpirationDate.Value, asOfDate);
+                if (tier.RateMultiplier > 0m)
                 {
-                    var surAmount = SurchargeCalculator.RoundCurrency(totalAnnualSurchargeableBase * surchargeMultiplier);
+                    var surAmount = SurchargeCalculator.RoundCurrency(totalAnnualSurchargeableBase * tier.RateMultiplier);
                     surchargeAmount += surAmount;
                     lineItems.Add(new CalculatedFeeLineItemDto(
                         Particular: "Surcharge (Late Renewal Penalty)",
                         ItemCode: FeeConstants.Codes.Surcharge,
-                        Description: surchargeDesc,
+                        Description: tier.Description,
                         ValidityYears: 0,
                         NoOfUnits: 1,
                         FeeRate: surAmount,
                         Amount: surAmount,
                         IsSurcharge: true,
                         IsTax: false,
-                        CalculationNote: $"Annual Base ₱{totalAnnualSurchargeableBase:N2} × {surchargeMultiplier:P0} = ₱{surAmount:N2}"
+                        CalculationNote: $"Annual Base ₱{totalAnnualSurchargeableBase:N2} × {tier.RateMultiplier:0.##} ({tier.Percentage:0.##}%) = ₱{surAmount:N2}",
+                        Percentage: tier.Percentage
                     ));
                 }
             }
@@ -496,6 +497,7 @@ public class FeeCalculationEngine : IFeeCalculationEngine
                 if (sufMult > 0m)
                 {
                     var surSufAmount = SurchargeCalculator.RoundCurrency(totalAnnualSufBase * sufMult);
+                    var sufPct = Math.Round(sufMult * 100m, 2, MidpointRounding.AwayFromZero);
                     surchargeAmount += surSufAmount;
                     lineItems.Add(new CalculatedFeeLineItemDto(
                         Particular: "SUF Surcharge (Late Renewal Penalty)",
@@ -507,7 +509,8 @@ public class FeeCalculationEngine : IFeeCalculationEngine
                         Amount: surSufAmount,
                         IsSurcharge: true,
                         IsTax: false,
-                        CalculationNote: $"Annual SUF Base ₱{totalAnnualSufBase:N2} × {sufMult:P0} = ₱{surSufAmount:N2}"
+                        CalculationNote: $"Annual SUF Base ₱{totalAnnualSufBase:N2} × {sufMult:P0} = ₱{surSufAmount:N2}",
+                        Percentage: sufPct
                     ));
                 }
             }

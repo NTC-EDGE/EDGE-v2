@@ -15,6 +15,8 @@ import {
   Icon as Lucide,
   useTheme,
   toast,
+  RichSoaNoteEditor,
+  RichSoaNoteText,
 } from '@edge/ui';
 import { parseApiError, SoaNote, soaNoteService, useSoaNotes } from '@edge/api';
 
@@ -307,9 +309,10 @@ export function SoaNotesTab({ tenantId, tenantName }: SoaNotesTabProps) {
                   <Text style={[styles.notesContentHeader, { color: isDark ? colors.neutral[400] : colors.neutral[500] }]}>
                     SOA ASSESSMENT REMARKS &amp; PAYMENT INSTRUCTIONS:
                   </Text>
-                  <Text style={[styles.notesContentText, { color: isDark ? colors.neutral[200] : colors.neutral[800] }]}>
-                    {note.notes}
-                  </Text>
+                  <RichSoaNoteText
+                    value={note.notes}
+                    style={[styles.notesContentText, { color: isDark ? colors.neutral[200] : colors.neutral[800] }]}
+                  />
                 </View>
               </View>
             );
@@ -371,20 +374,14 @@ export function SoaNotesTab({ tenantId, tenantName }: SoaNotesTabProps) {
                 <Text style={[styles.fieldLabel, { color: isDark ? colors.neutral[300] : colors.neutral[700] }]}>
                   SOA NOTES &amp; PAYMENT INSTRUCTIONS CONTENT *
                 </Text>
-                <TextInput
-                  style={[
-                    styles.modalInput,
-                    styles.modalTextArea,
-                    { backgroundColor: isDark ? colors.neutral[800] : colors.neutral.white, borderColor: isDark ? colors.neutral[700] : colors.neutral[300], color: isDark ? colors.neutral[100] : colors.neutral[900] },
-                  ]}
-                  placeholder="Enter detailed payment instructions, authorized bank branches, manager's check payee names..."
-                  placeholderTextColor={isDark ? colors.neutral[500] : colors.neutral[400]}
+                <RichSoaNoteEditor
                   value={formNotes}
                   onChangeText={setFormNotes}
-                  multiline={true}
+                  placeholder="Enter detailed payment instructions, authorized bank branches, manager's check payee names..."
                   numberOfLines={6}
-                  editable={!isSaving}
-                  textAlignVertical="top"
+                  minHeight={120}
+                  showPreview={false}
+                  disabled={isSaving}
                 />
               </View>
 
@@ -397,9 +394,16 @@ export function SoaNotesTab({ tenantId, tenantName }: SoaNotesTabProps) {
                   <Text style={[styles.previewBoxHeader, { color: isDark ? colors.neutral[400] : '#475569' }]}>
                     NOTES / REMARKS:
                   </Text>
-                  <Text style={[styles.previewBoxText, { color: isDark ? colors.neutral[200] : '#1E293B' }]}>
-                    {formNotes.trim() || 'No remarks text provided yet.'}
-                  </Text>
+                  {formNotes.trim().length > 0 ? (
+                    <RichSoaNoteText
+                      value={formNotes}
+                      style={[styles.previewBoxText, { color: isDark ? colors.neutral[200] : '#1E293B' }]}
+                    />
+                  ) : (
+                    <Text style={[styles.previewBoxText, { color: isDark ? colors.neutral[200] : '#1E293B' }]}>
+                      No remarks text provided yet.
+                    </Text>
+                  )}
                 </View>
               </View>
             </ScrollView>

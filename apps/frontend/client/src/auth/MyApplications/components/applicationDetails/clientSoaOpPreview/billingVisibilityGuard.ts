@@ -8,6 +8,10 @@ const PRE_ACCOUNTANT_STATUSES = new Set([
   'EVALUATING',
   'FOR_EVALUATION',
   'RETURNED',
+  'RETURNEDFOREVALUATION',
+  'RETURNED_FOR_EVALUATION',
+  'RETURNEDFOROP',
+  'RETURNED_FOR_OP',
   'DECLINED',
   'FORACCOUNTANT',
   'FOR_ACCOUNTANT',
@@ -41,8 +45,12 @@ export function isApplicationUnderAccountantReview(app: Application): boolean {
   if (
     rawStatusUpper === 'FORACCOUNTANT' ||
     rawStatusUpper === 'FOR_ACCOUNTANT' ||
+    rawStatusUpper === 'RETURNEDFOROP' ||
+    rawStatusUpper === 'RETURNED_FOR_OP' ||
     statusUpper === 'FORACCOUNTANT' ||
-    statusUpper === 'FOR_ACCOUNTANT'
+    statusUpper === 'FOR_ACCOUNTANT' ||
+    statusUpper === 'RETURNEDFOROP' ||
+    statusUpper === 'RETURNED_FOR_OP'
   ) {
     return true;
   }

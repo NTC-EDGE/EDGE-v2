@@ -26,6 +26,7 @@ public class FinalizeApplicationSubmissionCommandHandler : IRequestHandler<Final
     private readonly ITenantRepository? _tenantRepository;
     private readonly IApplicationEmailNotificationService? _emailNotificationService;
     private readonly ISystemConfigRepository? _systemConfigRepository;
+    private readonly IRegionalConfigurationService? _regionalConfigurationService;
 
     public FinalizeApplicationSubmissionCommandHandler(
         IApplicationFullRepository applicationRepository,
@@ -38,7 +39,8 @@ public class FinalizeApplicationSubmissionCommandHandler : IRequestHandler<Final
         ILogger<FinalizeApplicationSubmissionCommandHandler> logger,
         ITenantRepository? tenantRepository = null,
         IApplicationEmailNotificationService? emailNotificationService = null,
-        ISystemConfigRepository? systemConfigRepository = null)
+        ISystemConfigRepository? systemConfigRepository = null,
+        IRegionalConfigurationService? regionalConfigurationService = null)
     {
         _applicationRepository = applicationRepository;
         _requirementRepository = requirementRepository;
@@ -51,6 +53,7 @@ public class FinalizeApplicationSubmissionCommandHandler : IRequestHandler<Final
         _tenantRepository = tenantRepository;
         _emailNotificationService = emailNotificationService;
         _systemConfigRepository = systemConfigRepository;
+        _regionalConfigurationService = regionalConfigurationService;
     }
 
     public async Task<ApiResponse<Guid>> Handle(FinalizeApplicationSubmissionCommand request, CancellationToken cancellationToken)
@@ -91,6 +94,21 @@ public class FinalizeApplicationSubmissionCommandHandler : IRequestHandler<Final
             {
                 return ApiResponse<Guid>.Fail(
                     $"Validation Error: The selected Regional Office '{targetTenant.Name}' is currently inactive and cannot accept application submissions.");
+            }
+        }
+
+        if (app.Intent == ApplicationIntent.AssessmentOnly &&
+            _regionalConfigurationService != null &&
+            app.TenantId != Guid.Empty)
+        {
+            var regionalConfig = await _regionalConfigurationService.GetConfigurationAsync(app.TenantId, cancellationToken);
+            if (regionalConfig != null && !regionalConfig.AllowAssessmentApplications)
+            {
+                var officeLabel = string.IsNullOrWhiteSpace(regionalConfig.TenantName)
+                    ? "Selected Region"
+                    : regionalConfig.TenantName;
+                return ApiResponse<Guid>.Fail(
+                    $"Validation Error: Regional Office '{officeLabel}' currently does not offer Applications for Assessment. Please submit an Official Application instead.");
             }
         }
 

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { View, Text, TouchableOpacity, Image, StyleSheet, Alert, Platform, useWindowDimensions } from "react-native";
-import { Icon, EditedImageResult } from "@edge/ui";
+import { Icon, EditedImageResult, ImageCropRotateModal, isIdPhotoRequirement } from "@edge/ui";
 import { COLORS, TYPOGRAPHY } from "../theme/tokens";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
@@ -80,8 +80,73 @@ export function SharedDocumentUpload({
 
   const [previewFile, setPreviewFile] = useState<{ name: string; uri?: string; type?: string } | string | null>(null);
   const [previewLabel, setPreviewLabel] = useState<string>("");
+  const [previewIsIdPhoto, setPreviewIsIdPhoto] = useState<boolean>(false);
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const [imageLoadErrors, setImageLoadErrors] = useState<Record<string, boolean>>({});
+  const [pendingIdCrop, setPendingIdCrop] = useState<{
+    slotKey: string;
+    uri: string;
+    fileName: string;
+    label: string;
+    shouldRevokeUri: boolean;
+  } | null>(null);
+
+  const findRequirementByKey = useCallback(
+    (slotKey?: string | null): DocumentRequirement | undefined => {
+      if (!slotKey) return undefined;
+      return requirements.find((r) => r.key === slotKey);
+    },
+    [requirements]
+  );
+
+  const isSlotIdPhoto = useCallback(
+    (req?: DocumentRequirement): boolean => {
+      if (!req) return false;
+      const rawId = req.key.startsWith("req-") ? req.key.slice(4) : req.key;
+      return isIdPhotoRequirement(rawId, req.label, req.description || req.hint);
+    },
+    []
+  );
+
+  const openPendingIdCrop = useCallback(
+    (slotKey: string, uri: string, fileName: string, label: string, shouldRevokeUri: boolean) => {
+      setPendingIdCrop((prev) => {
+        if (prev !== null && prev.shouldRevokeUri && prev.uri.startsWith("blob:") && typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+          URL.revokeObjectURL(prev.uri);
+        }
+        return { slotKey, uri, fileName, label, shouldRevokeUri };
+      });
+    },
+    []
+  );
+
+  const closePendingIdCrop = useCallback(() => {
+    setPendingIdCrop((prev) => {
+      if (prev !== null && prev.shouldRevokeUri && prev.uri.startsWith("blob:") && typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+        URL.revokeObjectURL(prev.uri);
+      }
+      return null;
+    });
+  }, []);
+
+  const handleApplyPendingIdCrop = useCallback(
+    (result: EditedImageResult) => {
+      if (pendingIdCrop === null) return;
+      const targetKey = pendingIdCrop.slotKey;
+      if (pendingIdCrop.shouldRevokeUri && pendingIdCrop.uri.startsWith("blob:") && typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+        URL.revokeObjectURL(pendingIdCrop.uri);
+      }
+      setPendingIdCrop(null);
+      setImageLoadErrors((prev) => ({ ...prev, [targetKey]: false }));
+      onUpload(targetKey, {
+        name: result.name || "id_photo_1x1.jpg",
+        uri: result.uri,
+        type: result.type || "image/jpeg",
+        file: result.file ?? result.blob,
+      });
+    },
+    [pendingIdCrop, onUpload]
+  );
 
   // Safely clamp selected index in case requirements list changes dynamically
   const activeIndex = Math.max(0, Math.min(selectedReqIndex, requirements.length - 1));
@@ -164,11 +229,23 @@ export function SharedDocumentUpload({
 
       const fileName = file?.name || "uploaded_document";
       const ext = fileName.toLowerCase().split(".").pop() || "";
-      const validExts = ["pdf", "png", "jpg", "jpeg", "webp"];
+      const imageExts = ["png", "jpg", "jpeg", "webp"];
+      const validExts = ["pdf", ...imageExts];
       const rawType = typeof file?.type === "string" ? file.type : "";
+      const targetReq = findRequirementByKey(slotKey) ?? activeReq;
+      const requiresIdPhoto = isSlotIdPhoto(targetReq);
+      const isImageFile = (rawType !== "" && rawType.startsWith("image/")) || imageExts.includes(ext);
       const isImageOrPdf =
         (rawType !== "" && (rawType.startsWith("image/") || rawType === "application/pdf")) ||
         validExts.includes(ext);
+
+      if (requiresIdPhoto && !isImageFile) {
+        Alert.alert(
+          "Image Required",
+          "Please upload an image file (JPEG, PNG, or WEBP) for a 1×1 ID photo."
+        );
+        return;
+      }
 
       if (!isImageOrPdf) {
         Alert.alert(
@@ -182,6 +259,17 @@ export function SharedDocumentUpload({
         typeof URL !== "undefined" && typeof URL.createObjectURL === "function"
           ? URL.createObjectURL(file)
           : "";
+
+      if (requiresIdPhoto) {
+        openPendingIdCrop(
+          slotKey,
+          fileUri,
+          fileName,
+          targetReq?.label || "1×1 ID Photo",
+          fileUri.startsWith("blob:")
+        );
+        return;
+      }
 
       if (slotKey) {
         setImageLoadErrors((prev) => ({ ...prev, [slotKey]: false }));
@@ -215,7 +303,7 @@ export function SharedDocumentUpload({
         });
       }
     },
-    [activeReq?.key, onUpload]
+    [activeReq, findRequirementByKey, isSlotIdPhoto, openPendingIdCrop, onUpload]
   );
 
   // Attach native drag and drop listeners to dropzone DOM element on Web
@@ -279,9 +367,11 @@ export function SharedDocumentUpload({
   const handleDocumentPick = async () => {
     if (!activeSlotKey) return;
     setIsSheetOpen(false);
+    const targetReq = findRequirementByKey(activeSlotKey) ?? activeReq;
+    const requiresIdPhoto = isSlotIdPhoto(targetReq);
     try {
       const result = await DocumentPicker.getDocumentAsync({
-        type: ["application/pdf", "image/*"],
+        type: requiresIdPhoto ? ["image/*"] : ["application/pdf", "image/*"],
         copyToCacheDirectory: true,
       });
       if (!result.canceled && result.assets && result.assets.length > 0) {
@@ -290,6 +380,31 @@ export function SharedDocumentUpload({
         const rawWebFile = "file" in asset && asset.file instanceof Blob ? asset.file : undefined;
         const resolvedName = asset?.name || (rawWebFile && 'name' in rawWebFile && typeof rawWebFile.name === 'string' ? rawWebFile.name : 'document');
         const resolvedType = (typeof asset?.mimeType === 'string' && asset.mimeType) || (rawWebFile?.type ? rawWebFile.type : undefined);
+
+        if (requiresIdPhoto) {
+          const ext = resolvedName.toLowerCase().split(".").pop() || "";
+          const isImg =
+            (typeof resolvedType === "string" && resolvedType.startsWith("image/")) ||
+            ["png", "jpg", "jpeg", "webp"].includes(ext) ||
+            (typeof asset.uri === "string" && asset.uri.startsWith("data:image"));
+          if (!isImg) {
+            Alert.alert("Image Required", "Please select an image file (JPEG, PNG, or WEBP) for a 1×1 ID photo.");
+            return;
+          }
+          const previewUri =
+            rawWebFile !== undefined && typeof URL !== "undefined" && typeof URL.createObjectURL === "function"
+              ? URL.createObjectURL(rawWebFile)
+              : asset.uri || "";
+          openPendingIdCrop(
+            activeSlotKey,
+            previewUri,
+            resolvedName,
+            targetReq?.label || "1×1 ID Photo",
+            rawWebFile !== undefined && previewUri.startsWith("blob:")
+          );
+          return;
+        }
+
         setImageLoadErrors((prev) => ({ ...prev, [activeSlotKey]: false }));
         if (rawWebFile && typeof FileReader !== "undefined") {
           const reader = new FileReader();
@@ -384,6 +499,11 @@ export function SharedDocumentUpload({
         const fileName = asset?.fileName || `scanned_doc_${Date.now()}.jpg`;
         const rawWebFile = "file" in asset && asset.file instanceof Blob ? asset.file : undefined;
         const resolvedType = (typeof asset?.mimeType === 'string' && asset.mimeType) || (rawWebFile?.type ? rawWebFile.type : "image/jpeg");
+        const targetReq = findRequirementByKey(activeSlotKey) ?? activeReq;
+        if (isSlotIdPhoto(targetReq) && typeof asset.uri === "string" && asset.uri.trim() !== "") {
+          openPendingIdCrop(activeSlotKey, asset.uri, fileName, targetReq?.label || "1×1 ID Photo", false);
+          return;
+        }
         onUpload(activeSlotKey, {
           name: fileName,
           uri: asset?.uri || "",
@@ -491,6 +611,7 @@ export function SharedDocumentUpload({
                     "This document is required."
                   : "";
 
+              const isActiveIdPhoto = isSlotIdPhoto(activeReq);
               return (
                 <View style={styles.dropzoneContainer}>
                   {uploadData ? (
@@ -498,7 +619,7 @@ export function SharedDocumentUpload({
                       {isImage && !imageLoadErrors[activeReq.key] ? (
                         <Image
                           source={{ uri: fileUri }}
-                          style={styles.imagePreview}
+                          style={isActiveIdPhoto ? styles.idPhotoSquarePreview : styles.imagePreview}
                           onError={() => {
                             handleImageLoadFailure(activeReq.key, activeReq.label);
                           }}
@@ -520,6 +641,7 @@ export function SharedDocumentUpload({
                             setActiveSlotKey(activeReq.key);
                             setPreviewFile(uploadData);
                             setPreviewLabel(activeReq.label);
+                            setPreviewIsIdPhoto(isActiveIdPhoto);
                             setIsPreviewOpen(true);
                           }}
                           style={{
@@ -539,6 +661,28 @@ export function SharedDocumentUpload({
                             View Document
                           </Text>
                         </TouchableOpacity>
+
+                        {isActiveIdPhoto && isImage && typeof fileUri === "string" && fileUri.trim() !== "" && (
+                          <TouchableOpacity
+                            onPress={() => openPendingIdCrop(activeReq.key, fileUri, fileName || "id_photo.jpg", activeReq.label, false)}
+                            style={{
+                              flexDirection: "row",
+                              alignItems: "center",
+                              backgroundColor: "#F0F9FF",
+                              borderWidth: 1,
+                              borderColor: "#7DD3FC",
+                              paddingVertical: 8,
+                              paddingHorizontal: 14,
+                              borderRadius: 20,
+                            }}
+                            activeOpacity={0.7}
+                          >
+                            <Icon name="crop" size={15} color="#0369A1" style={{ marginRight: 6 }} />
+                            <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 13, fontWeight: "700", color: "#0369A1" }}>
+                              Crop 1×1
+                            </Text>
+                          </TouchableOpacity>
+                        )}
 
                         <TouchableOpacity
                           onPress={() => triggerUpload(activeReq.key)}
@@ -628,7 +772,9 @@ export function SharedDocumentUpload({
                             hasActiveReqError && { color: COLORS.semantic.error },
                           ]}
                         >
-                          Supports scanned PDFs, JPEGs, PNGs, or WEBP
+                          {isActiveIdPhoto
+                            ? "Upload an image (JPEG, PNG, WEBP) · 1×1 crop frame opens before saving"
+                            : "Supports scanned PDFs, JPEGs, PNGs, or WEBP"}
                         </Text>
                       </TouchableOpacity>
                       {hasActiveReqError && activeErrorMessage !== "" && (
@@ -693,6 +839,7 @@ export function SharedDocumentUpload({
                   "This document is required."
                 : "";
 
+            const isReqPhoto = isSlotIdPhoto(req);
             return (
               <View
                 key={req.key}
@@ -750,6 +897,7 @@ export function SharedDocumentUpload({
                           setActiveSlotKey(req.key);
                           setPreviewFile(uploadData);
                           setPreviewLabel(req.label);
+                          setPreviewIsIdPhoto(isReqPhoto);
                           setIsPreviewOpen(true);
                         }}
                         style={styles.mobileViewBtn}
@@ -760,6 +908,17 @@ export function SharedDocumentUpload({
                           View Document
                         </Text>
                       </TouchableOpacity>
+
+                      {isReqPhoto && isImage && typeof fileUri === "string" && fileUri.trim() !== "" && (
+                        <TouchableOpacity
+                          onPress={() => openPendingIdCrop(req.key, fileUri, fileName || "id_photo.jpg", req.label, false)}
+                          style={styles.mobileReplaceBtn}
+                          activeOpacity={0.7}
+                        >
+                          <Icon name="crop" size={13} color="#0369A1" style={{ marginRight: 4 }} />
+                          <Text style={[styles.mobileReplaceBtnText, { color: "#0369A1" }]}>Crop 1×1</Text>
+                        </TouchableOpacity>
+                      )}
 
                       <TouchableOpacity
                         onPress={() => triggerUpload(req.key)}
@@ -836,7 +995,22 @@ export function SharedDocumentUpload({
         label={previewLabel}
         onSaveEditedImage={handleSaveEditedDocument}
         allowEditImage={true}
+        isIdPhoto={previewIsIdPhoto}
       />
+
+      {/* Mandatory 1x1 ID Photo Crop & Approval Modal */}
+      {pendingIdCrop !== null && (
+        <ImageCropRotateModal
+          visible={true}
+          imageUri={pendingIdCrop.uri}
+          fileName={pendingIdCrop.fileName}
+          title={`Crop 1×1 Photo · ${pendingIdCrop.label}`}
+          mode="id-photo-1x1"
+          onClose={closePendingIdCrop}
+          onApply={handleApplyPendingIdCrop}
+          allowDownload={false}
+        />
+      )}
 
       {/* Live Camera Viewfinder Modal */}
       <CameraCaptureModal
@@ -844,7 +1018,13 @@ export function SharedDocumentUpload({
         onClose={() => setIsCameraModalOpen(false)}
         onCapture={handleCameraCapture}
         onFallbackToFilePick={handleDocumentPick}
-        title="Scan / Take Photo"
+        title={isSlotIdPhoto(findRequirementByKey(activeSlotKey) ?? activeReq) ? "Take 1×1 ID Photo" : "Scan / Take Photo"}
+        instructionText={
+          isSlotIdPhoto(findRequirementByKey(activeSlotKey) ?? activeReq)
+            ? "Position face and shoulders inside the 1×1 frame"
+            : "Position your document or ID clearly inside the camera frame"
+        }
+        isIdPhoto={isSlotIdPhoto(findRequirementByKey(activeSlotKey) ?? activeReq)}
       />
     </View>
   );
@@ -939,6 +1119,16 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.neutral[50],
     borderWidth: 1,
     borderColor: COLORS.neutral[200],
+    marginBottom: 16,
+  },
+  idPhotoSquarePreview: {
+    width: 156,
+    height: 156,
+    borderRadius: 10,
+    resizeMode: "cover",
+    backgroundColor: COLORS.neutral[50],
+    borderWidth: 2,
+    borderColor: COLORS.brand[500],
     marginBottom: 16,
   },
   pdfPreviewPlaceholder: {

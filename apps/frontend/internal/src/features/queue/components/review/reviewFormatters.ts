@@ -9,6 +9,8 @@ export function getStatusStyle(status: string): { bg: string; text: string } {
   if (s === "for verification")
     return { bg: COLORS.semantic.info, text: COLORS.neutral.white };
   if (s === "returned") return { bg: COLORS.semantic.error, text: COLORS.neutral.white };
+  if (s === "returnedforevaluation") return { bg: "#D97706", text: COLORS.neutral.white };
+  if (s === "returnedforop") return { bg: "#7C3AED", text: COLORS.neutral.white };
   if (s === "declined") return { bg: COLORS.semantic.error, text: COLORS.neutral.white };
   if (s === "in process") return { bg: COLORS.brand.purple, text: COLORS.neutral.white };
   return { bg: COLORS.neutral[200], text: COLORS.neutral[700] };

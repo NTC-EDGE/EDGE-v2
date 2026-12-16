@@ -158,7 +158,15 @@ export function useGeneralServiceWizard(
   const [offices, setOffices] = useState<OfficeInfo[]>([]);
   const [loadingOffices, setLoadingOffices] = useState(false);
 
-  const { data: clientVisibilityRaw } = api.useQuery<unknown>("/api/v2/services/client-visibility");
+  const { data: clientVisibilityRaw, mutate: mutateClientVisibility } = api.useQuery<unknown>(
+    "/api/v2/services/client-visibility",
+    {
+      revalidateOnFocus: true,
+      revalidateOnReconnect: true,
+      revalidateOnMount: true,
+      dedupingInterval: 1000,
+    }
+  );
   const clientVisibility = React.useMemo(
     () => parseClientServiceVisibility(clientVisibilityRaw),
     [clientVisibilityRaw]
@@ -174,10 +182,20 @@ export function useGeneralServiceWizard(
     [selectedRegionId, clientVisibility]
   );
 
-  const allowAssessmentApplications = React.useMemo(
-    () => isAssessmentApplicationsAllowedForTenant(selectedRegionId, clientVisibility),
-    [selectedRegionId, clientVisibility]
-  );
+  const isClientVisibilityLoaded = clientVisibilityRaw !== undefined;
+  const allowAssessmentApplications = React.useMemo(() => {
+    if (!isClientVisibilityLoaded || selectedRegionId.trim().length === 0) {
+      return false;
+    }
+    return isAssessmentApplicationsAllowedForTenant(selectedRegionId, clientVisibility);
+  }, [isClientVisibilityLoaded, selectedRegionId, clientVisibility]);
+
+  // Revalidate regional client-visibility rules whenever the user changes Regional Office
+  React.useEffect(() => {
+    if (selectedRegionId.trim().length > 0) {
+      void mutateClientVisibility();
+    }
+  }, [selectedRegionId, mutateClientVisibility]);
 
   // If the user switches to a Regional Office that has disabled Applications for Assessment,
   // automatically reset filingIntent back to Regular (Official Application).

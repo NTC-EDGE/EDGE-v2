@@ -6,6 +6,8 @@ import {
 import {
   calculateNewCrop,
   computeCropForPreset,
+  computeInitialIdPhotoCrop,
+  centerCropAtPoint,
   nudgeCropInset,
   nudgeCropExpand,
   clamp,
@@ -13,6 +15,7 @@ import {
   FULL_CROP,
   CropPercent,
 } from './imageCropUtils';
+import { isIdPhotoRequirement } from './photoRequirementUtils';
 
 describe('ImageCropRotateModal & Image Editing Logic', () => {
   it('correctly calculates rotated dimensions for 90/270 and 0/180 degrees', () => {
@@ -156,5 +159,62 @@ describe('ImageCropRotateModal & Image Editing Logic', () => {
     expect(result.cropped).toBe(true);
     expect(result.width).toBeGreaterThan(0);
     expect(result.height).toBeGreaterThan(0);
+  });
+
+  it('maintains strict 1:1 pixel square ratio when locked across corners, edges, and nudges on portrait photos', () => {
+    const imgW = 1080;
+    const imgH = 1920; // Full-body portrait photo
+    const lockOpts = { lockedAspectRatio: 1, imageWidth: imgW, imageHeight: imgH };
+
+    const initial = computeInitialIdPhotoCrop(imgW, imgH);
+    const initPxW = ((initial.right - initial.left) / 100) * imgW;
+    const initPxH = ((initial.bottom - initial.top) / 100) * imgH;
+    expect(Math.abs(initPxW - initPxH)).toBeLessThan(6);
+    // Upper-biased for full-body portrait
+    expect(initial.top).toBeLessThan(20);
+
+    // Drag bottom-right corner
+    const afterBr = calculateNewCrop('br', initial, -10, -25, 6, lockOpts);
+    const brPxW = ((afterBr.right - afterBr.left) / 100) * imgW;
+    const brPxH = ((afterBr.bottom - afterBr.top) / 100) * imgH;
+    expect(Math.abs(brPxW - brPxH)).toBeLessThan(6);
+
+    // Drag top edge
+    const afterTop = calculateNewCrop('t', afterBr, 0, -8, 6, lockOpts);
+    const topPxW = ((afterTop.right - afterTop.left) / 100) * imgW;
+    const topPxH = ((afterTop.bottom - afterTop.top) / 100) * imgH;
+    expect(Math.abs(topPxW - topPxH)).toBeLessThan(6);
+
+    // Inset and expand
+    const inset = nudgeCropInset(afterTop, 4, 10, lockOpts);
+    const insetPxW = ((inset.right - inset.left) / 100) * imgW;
+    const insetPxH = ((inset.bottom - inset.top) / 100) * imgH;
+    expect(Math.abs(insetPxW - insetPxH)).toBeLessThan(6);
+
+    const expanded = nudgeCropExpand(inset, 4, 6, lockOpts);
+    const expPxW = ((expanded.right - expanded.left) / 100) * imgW;
+    const expPxH = ((expanded.bottom - expanded.top) / 100) * imgH;
+    expect(Math.abs(expPxW - expPxH)).toBeLessThan(6);
+
+    // Re-center keeps exact dimensions
+    const centered = centerCropAtPoint(expanded, 50, 30);
+    expect(Math.abs((centered.right - centered.left) - (expanded.right - expanded.left))).toBeLessThan(0.2);
+    expect(Math.abs((centered.bottom - centered.top) - (expanded.bottom - expanded.top))).toBeLessThan(0.2);
+  });
+
+  it('detects 1x1 ID photo requirements accurately without false positives on photocopies or IDs', () => {
+    expect(isIdPhotoRequirement('70000000-0000-0000-0000-000000000003', 'Photo')).toBe(true);
+    expect(isIdPhotoRequirement('70000000-0000-0000-0000-000000000033', 'Picture')).toBe(true);
+    expect(isIdPhotoRequirement('70000000-0000-0000-0000-000000000503', 'Examinee Photo')).toBe(true);
+    expect(isIdPhotoRequirement(undefined, '1x1 ID Picture')).toBe(true);
+    expect(isIdPhotoRequirement(undefined, 'Recent 1 x 1 Colored Photo')).toBe(true);
+    expect(isIdPhotoRequirement(undefined, '1 by 1 ID Photo')).toBe(true);
+
+    // Exclusions: must NOT trigger 1x1 photo cropper
+    expect(isIdPhotoRequirement(undefined, 'Photocopy of Valid ID')).toBe(false);
+    expect(isIdPhotoRequirement(undefined, 'Government-Issued ID Card')).toBe(false);
+    expect(isIdPhotoRequirement(undefined, 'Scanned Copy of Radio Station License')).toBe(false);
+    expect(isIdPhotoRequirement(undefined, 'Official Receipt')).toBe(false);
+    expect(isIdPhotoRequirement(undefined, 'Certificate of Training')).toBe(false);
   });
 });

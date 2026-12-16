@@ -37,6 +37,7 @@ public sealed class StatutoryReportPdfGenerator : IStatutoryReportPdfGenerator
             Signatories = data.Signatories,
             SecondaryFilter = data.SecondaryFilter,
             ServiceTypeFilter = data.ServiceTypeFilter,
+            RoleFilter = data.RoleFilter,
             FieldOfficeFilter = data.FieldOfficeFilter,
             Applications = data.Applications,
             Transactions = data.Transactions,
@@ -50,7 +51,8 @@ public sealed class StatutoryReportPdfGenerator : IStatutoryReportPdfGenerator
             FeedbackCount = data.FeedbackCount,
             AverageCsat = data.AverageCsat,
             ArtaCsmData = data.ArtaCsmData,
-            UacsCatalog = data.UacsCatalog
+            UacsCatalog = data.UacsCatalog,
+            StaffProcessingReport = data.StaffProcessingReport
         };
 
         return _printingService.PrintStatutoryReport(model);

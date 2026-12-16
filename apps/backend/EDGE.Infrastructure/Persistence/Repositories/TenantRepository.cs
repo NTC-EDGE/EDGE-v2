@@ -498,7 +498,9 @@ public class TenantRepository : ITenantRepository
             Domain.Enums.ApplicationStatus.Submitted,
             Domain.Enums.ApplicationStatus.Evaluating,
             Domain.Enums.ApplicationStatus.Returned,
+            Domain.Enums.ApplicationStatus.ReturnedForEvaluation,
             Domain.Enums.ApplicationStatus.ForAccountant,
+            Domain.Enums.ApplicationStatus.ReturnedForOp,
             Domain.Enums.ApplicationStatus.PendingPayment,
             Domain.Enums.ApplicationStatus.ForIssuance
         };

@@ -71,7 +71,7 @@ export function GeneralWizardSteps({
   variantElements = [],
   variantRequirements = [],
   allowCombinationApplications = false,
-  allowAssessmentApplications = true,
+  allowAssessmentApplications = false,
   selectedVariantId,
   onSelectVariant,
   selectedRegionId,
@@ -377,6 +377,7 @@ export function GeneralWizardSteps({
           filingIntent={filingIntent}
           onFilingIntentChange={onFilingIntentChange}
           allowAssessmentApplications={allowAssessmentApplications}
+          onUpdateUpload={onUploadPress}
         />
       );
     default:

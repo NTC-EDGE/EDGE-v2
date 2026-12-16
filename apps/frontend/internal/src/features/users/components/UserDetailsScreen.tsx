@@ -57,34 +57,31 @@ export function UserDetailsScreen({
   const userName = user.name || 'Permittee';
 
   const transactions: UserTransaction[] =
-    liveDetails?.transactions && liveDetails.transactions.length > 0
-      ? liveDetails.transactions.map((tx) => ({
-          id: tx.id || `tx-${Math.random().toString().slice(2, 6)}`,
+    liveDetails !== null && liveDetails !== undefined
+      ? (liveDetails.transactions || []).map((tx, idx) => ({
+          id: tx.id || `tx-${idx}`,
           refNo: tx.refNo || 'REF-NTC',
-          type: tx.type || 'Radio Station Authorization Filing',
+          type: tx.type || 'Application Filing',
           serviceType: user.licenseCategory || 'Telecommunications Service',
           applicationNumber: tx.refNo || 'APP-NTC',
           amount: typeof tx.amount === 'number' ? tx.amount : 0,
-          status: tx.status || 'Paid',
+          status: tx.status || 'Pending',
           date: tx.date ? new Date(tx.date).toLocaleDateString() : 'Recent',
         }))
       : user.transactions && user.transactions.length > 0
       ? user.transactions
-      : [
-          {
-            id: `tx-${userId}-1`,
-            refNo: `REF-2024-${userId.slice(0, 5).toUpperCase()}`,
-            type: 'Application Filing',
-            serviceType: user.licenseCategory || 'Radio Station Authorization',
-            applicationNumber: `APP-${userId.slice(0, 4)}`,
-            amount: user.totalPaidAmount || 4500,
-            status: 'Paid',
-            date: user.createdDate || '2026-01-15',
-          },
-        ];
+      : [];
 
-  const totalFilings = liveDetails?.totalApplications ?? user.applicationsCount ?? 1;
-  const totalAmount = user.totalPaidAmount ?? (transactions.reduce((acc, t) => acc + t.amount, 0) || 4500);
+  const issuedAuthorizations = transactions.filter((tx) => {
+    const s = (tx.status || '').toLowerCase();
+    return s.includes('approv') || s.includes('issu') || s.includes('complet') || s.includes('paid');
+  });
+
+  const totalFilings = liveDetails?.totalApplications ?? user.applicationsCount ?? transactions.length;
+  const totalAmount =
+    liveDetails !== null && liveDetails !== undefined
+      ? transactions.reduce((acc, t) => acc + t.amount, 0)
+      : (user.totalPaidAmount ?? transactions.reduce((acc, t) => acc + t.amount, 0));
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.contentContainer}>
@@ -475,40 +472,37 @@ export function UserDetailsScreen({
         {/* Tab 3: Authorizations & Licenses */}
         {activeTab === 'permits' && (
           <View style={[styles.tabContentCard, SHADOWS.card]}>
-            <Text style={styles.cardHeaderTitle}>Active Licenses & Operating Authorizations</Text>
+            <Text style={styles.cardHeaderTitle}>Regional Authorizations & Licenses</Text>
             <Text style={styles.cardHeaderSubtitle}>
-              Regulatory permits, station licenses, and compliance certificates held with this regional office.
+              Authorizations and issued filings recorded in this regional office only.
             </Text>
 
-            <View style={styles.permitItemRow}>
-              <View style={styles.permitIconCircle}>
-                <Lucide name="radio" size={18} color={COLORS.brand[700]} />
-              </View>
-              <View style={styles.permitInfo}>
-                <Text style={styles.permitTitle}>
-                  {user.licenseCategory || 'Commercial Radio Station Authorization'}
-                </Text>
-                <Text style={styles.permitMeta}>
-                  Permit No: NTC-RX-2024-LIC-{userId.slice(0, 4)} • Valid until Dec 31, 2026
+            {issuedAuthorizations.length === 0 ? (
+              <View style={{ paddingVertical: 20, alignItems: 'center', gap: 6 }}>
+                <Lucide name="shield" size={24} color={COLORS.neutral[300]} />
+                <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 13, color: COLORS.neutral[500] }}>
+                  No issued authorizations recorded in this regional office.
                 </Text>
               </View>
-              <StatusBadge status="Approved" />
-            </View>
-
-            <View style={styles.infoDivider} />
-
-            <View style={styles.permitItemRow}>
-              <View style={[styles.permitIconCircle, { backgroundColor: COLORS.semantic.successBg }]}>
-                <Lucide name="check-circle" size={18} color={COLORS.semantic.success} />
-              </View>
-              <View style={styles.permitInfo}>
-                <Text style={styles.permitTitle}>Frequency Assignment & Spectrum Authorization</Text>
-                <Text style={styles.permitMeta}>
-                  Frequency Band: VHF/UHF Land Mobile Band • Transmit Power: 25W ERP
-                </Text>
-              </View>
-              <StatusBadge status="Approved" />
-            </View>
+            ) : (
+              issuedAuthorizations.map((authItem, idx) => (
+                <React.Fragment key={authItem.id || idx}>
+                  {idx > 0 && <View style={styles.infoDivider} />}
+                  <View style={styles.permitItemRow}>
+                    <View style={styles.permitIconCircle}>
+                      <Lucide name="radio" size={18} color={COLORS.brand[700]} />
+                    </View>
+                    <View style={styles.permitInfo}>
+                      <Text style={styles.permitTitle}>{authItem.type}</Text>
+                      <Text style={styles.permitMeta}>
+                        Reference: {authItem.refNo} · {authItem.date}
+                      </Text>
+                    </View>
+                    <StatusBadge status={authItem.status} />
+                  </View>
+                </React.Fragment>
+              ))
+            )}
           </View>
         )}
 

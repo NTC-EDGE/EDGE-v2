@@ -12,7 +12,7 @@ import {
   useWindowDimensions,
   Linking,
 } from "react-native";
-import { Icon, TYPOGRAPHY, ImageCropRotateModal, EditedImageResult } from "@edge/ui";
+import { Icon, TYPOGRAPHY, ImageCropRotateModal, EditedImageResult, isIdPhotoRequirement } from "@edge/ui";
 import { parseApiError, storageService } from "@edge/api";
 
 export interface DocumentPreviewFile {
@@ -25,6 +25,10 @@ export interface DocumentPreviewFile {
   serviceName?: string;
   applicantName?: string;
   uploadedAt?: string;
+  requirementId?: string;
+  serviceVariantRequirementId?: string;
+  applicantId?: string;
+  isIdPhoto?: boolean;
 }
 
 export interface DocumentPreviewModalProps {
@@ -35,6 +39,7 @@ export interface DocumentPreviewModalProps {
   onDownload?: (file: DocumentPreviewFile | string) => void;
   onSaveEditedImage?: (result: EditedImageResult) => void;
   allowEditImage?: boolean;
+  isIdPhoto?: boolean;
 }
 
 function isDocumentPreviewFile(file: unknown): file is DocumentPreviewFile {
@@ -65,6 +70,7 @@ export function DocumentPreviewModal({
   onDownload,
   onSaveEditedImage,
   allowEditImage = false,
+  isIdPhoto,
 }: DocumentPreviewModalProps) {
   const { width } = useWindowDimensions();
   const isMobileScreen = width < 768;
@@ -515,17 +521,27 @@ export function DocumentPreviewModal({
       </View>
     </Modal>
 
-    {allowEditImage && isImage && Boolean(effectiveUri) && (
-      <ImageCropRotateModal
-        visible={isCropModalOpen}
-        imageUri={effectiveUri}
-        fileName={fileName}
-        title="Crop & Rotate Document"
-        onClose={() => setIsCropModalOpen(false)}
-        onApply={handleApplyCropRotate}
-        allowDownload={true}
-      />
-    )}
+    {allowEditImage && isImage && Boolean(effectiveUri) && (() => {
+      const resolvedIdPhoto =
+        isIdPhoto === true ||
+        (isObj && file.isIdPhoto === true) ||
+        isIdPhotoRequirement(
+          isObj ? file.requirementId : undefined,
+          label ?? (isObj ? file.category : undefined) ?? fileName
+        );
+      return (
+        <ImageCropRotateModal
+          visible={isCropModalOpen}
+          imageUri={effectiveUri}
+          fileName={fileName}
+          title={resolvedIdPhoto ? "Crop 1×1 ID Photo" : "Crop & Rotate Document"}
+          mode={resolvedIdPhoto ? "id-photo-1x1" : "default"}
+          onClose={() => setIsCropModalOpen(false)}
+          onApply={handleApplyCropRotate}
+          allowDownload={!resolvedIdPhoto}
+        />
+      );
+    })()}
     </>
   );
 }

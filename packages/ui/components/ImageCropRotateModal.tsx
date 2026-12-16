@@ -19,11 +19,14 @@ import {
   CropPercent,
   AspectRatioPreset,
   DragHandleType,
+  CropLockOptions,
   DEFAULT_CROP,
   FULL_CROP,
   clamp,
   calculateNewCrop,
   computeCropForPreset,
+  computeInitialIdPhotoCrop,
+  centerCropAtPoint,
   nudgeCropInset,
   nudgeCropExpand,
 } from './imageCropUtils';
@@ -32,14 +35,19 @@ export {
   CropPercent,
   AspectRatioPreset,
   DragHandleType,
+  CropLockOptions,
   DEFAULT_CROP,
   FULL_CROP,
   clamp,
   calculateNewCrop,
   computeCropForPreset,
+  computeInitialIdPhotoCrop,
+  centerCropAtPoint,
   nudgeCropInset,
   nudgeCropExpand,
 };
+
+export type ImageCropMode = 'default' | 'id-photo-1x1';
 
 export interface EditedImageResult {
   uri: string;
@@ -58,6 +66,8 @@ export interface ImageCropRotateModalProps {
   imageUri: string | null;
   fileName?: string;
   title?: string;
+  mode?: ImageCropMode;
+  outputSize?: number;
   onClose: () => void;
   onApply: (result: EditedImageResult) => void;
   onDownload?: (result: EditedImageResult) => void;
@@ -115,12 +125,16 @@ export function ImageCropRotateModal({
   visible,
   imageUri,
   fileName = 'document.jpg',
-  title = 'Crop & Rotate Document',
+  title,
+  mode = 'default',
+  outputSize = 600,
   onClose,
   onApply,
   onDownload,
   allowDownload = true,
 }: ImageCropRotateModalProps) {
+  const isIdPhotoMode = mode === 'id-photo-1x1';
+  const resolvedTitle = title ?? (isIdPhotoMode ? 'Crop 1×1 ID Photo' : 'Crop & Rotate Document');
   const { isDark } = useTheme();
   const { width: screenWidth } = useWindowDimensions();
   const isMobile = screenWidth < 680;
@@ -128,7 +142,8 @@ export function ImageCropRotateModal({
   const [rotation, setRotation] = useState<number>(0);
   const [flipHorizontal, setFlipHorizontal] = useState<boolean>(false);
   const [crop, setCrop] = useState<CropPercent>(DEFAULT_CROP);
-  const [aspectRatio, setAspectRatio] = useState<AspectRatioPreset>('free');
+  const [aspectRatio, setAspectRatio] = useState<AspectRatioPreset>(isIdPhotoMode ? '1:1' : 'free');
+  const [previewResult, setPreviewResult] = useState<EditedImageResult | null>(null);
 
   const [naturalSize, setNaturalSize] = useState<{ width: number; height: number } | null>(null);
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
@@ -138,6 +153,19 @@ export function ImageCropRotateModal({
   });
 
   const viewportRef = useRef<View>(null);
+  const unapprovedPreviewUriRef = useRef<string | null>(null);
+
+  const revokePreviewIfUnapproved = useCallback(() => {
+    if (
+      unapprovedPreviewUriRef.current !== null &&
+      unapprovedPreviewUriRef.current.startsWith('blob:') &&
+      typeof URL !== 'undefined' &&
+      typeof URL.revokeObjectURL === 'function'
+    ) {
+      URL.revokeObjectURL(unapprovedPreviewUriRef.current);
+    }
+    unapprovedPreviewUriRef.current = null;
+  }, []);
 
   // Track active drag state for crop box and handles
   const dragRef = useRef<{
@@ -148,6 +176,7 @@ export function ImageCropRotateModal({
     startCrop: CropPercent;
     imgDispW: number;
     imgDispH: number;
+    lockOptions?: CropLockOptions;
   }>({
     active: false,
     handle: null,
@@ -180,30 +209,42 @@ export function ImageCropRotateModal({
 
   // Reset state when modal opens with a new image
   useEffect(() => {
+    revokePreviewIfUnapproved();
+    setPreviewResult(null);
+
     if (visible && imageUri !== null && imageUri.trim() !== '') {
       setRotation(0);
       setFlipHorizontal(false);
-      setCrop(DEFAULT_CROP);
-      setAspectRatio('free');
+      setCrop(isIdPhotoMode ? computeInitialIdPhotoCrop(800, 600) : DEFAULT_CROP);
+      setAspectRatio(isIdPhotoMode ? '1:1' : 'free');
       setIsProcessing(false);
 
       if (typeof window !== 'undefined' && typeof window.Image !== 'undefined') {
         const testImg = new window.Image();
         testImg.onload = () => {
-          setNaturalSize({
-            width: testImg.naturalWidth || 800,
-            height: testImg.naturalHeight || 600,
-          });
+          const w = testImg.naturalWidth || 800;
+          const h = testImg.naturalHeight || 600;
+          setNaturalSize({ width: w, height: h });
+          if (isIdPhotoMode) {
+            setCrop(computeInitialIdPhotoCrop(w, h));
+          }
         };
         testImg.onerror = () => {
           setNaturalSize({ width: 800, height: 600 });
+          if (isIdPhotoMode) {
+            setCrop(computeInitialIdPhotoCrop(800, 600));
+          }
         };
         testImg.src = imageUri;
       }
     } else {
       setNaturalSize(null);
     }
-  }, [visible, imageUri]);
+
+    return () => {
+      revokePreviewIfUnapproved();
+    };
+  }, [visible, imageUri, isIdPhotoMode, revokePreviewIfUnapproved]);
 
   // Rotated natural dimensions
   const isQuarterTurn = rotation === 90 || rotation === 270;
@@ -214,12 +255,18 @@ export function ImageCropRotateModal({
     ? (isQuarterTurn ? naturalSize.width : naturalSize.height)
     : 600;
 
+  const lockOptions: CropLockOptions | undefined = isIdPhotoMode
+    ? { lockedAspectRatio: 1.0, imageWidth: rotNaturalW, imageHeight: rotNaturalH }
+    : undefined;
+
   // Viewport display calculations
   const vpW = Math.max(100, viewportSize.width);
   const vpH = Math.max(100, viewportSize.height);
   const scale = Math.min((vpW - 32) / rotNaturalW, (vpH - 32) / rotNaturalH, 1);
   const imgDispW = Math.max(80, Math.round(rotNaturalW * scale));
   const imgDispH = Math.max(80, Math.round(rotNaturalH * scale));
+  const origDispW = isQuarterTurn ? imgDispH : imgDispW;
+  const origDispH = isQuarterTurn ? imgDispW : imgDispH;
   const offsetX = Math.max(0, Math.round((vpW - imgDispW) / 2));
   const offsetY = Math.max(0, Math.round((vpH - imgDispH) / 2));
 
@@ -230,12 +277,26 @@ export function ImageCropRotateModal({
   const cropPxHeight = Math.max(20, ((crop.bottom - crop.top) / 100) * imgDispH);
 
   // Rotation controls
+  const applyRotation = (nextRotation: number) => {
+    setRotation(nextRotation);
+    if (isIdPhotoMode) {
+      const nextQuarter = nextRotation === 90 || nextRotation === 270;
+      const nextW = naturalSize !== null
+        ? (nextQuarter ? naturalSize.height : naturalSize.width)
+        : 800;
+      const nextH = naturalSize !== null
+        ? (nextQuarter ? naturalSize.width : naturalSize.height)
+        : 600;
+      setCrop(computeInitialIdPhotoCrop(nextW, nextH));
+    }
+  };
+
   const handleRotateCW = () => {
-    setRotation((r) => (r + 90) % 360);
+    applyRotation((rotation + 90) % 360);
   };
 
   const handleRotateCCW = () => {
-    setRotation((r) => (r + 270) % 360);
+    applyRotation((rotation + 270) % 360);
   };
 
   const handleToggleFlip = () => {
@@ -245,26 +306,46 @@ export function ImageCropRotateModal({
   const handleReset = () => {
     setRotation(0);
     setFlipHorizontal(false);
-    setCrop(DEFAULT_CROP);
-    setAspectRatio('free');
+    if (isIdPhotoMode) {
+      const baseW = naturalSize !== null ? naturalSize.width : 800;
+      const baseH = naturalSize !== null ? naturalSize.height : 600;
+      setCrop(computeInitialIdPhotoCrop(baseW, baseH));
+      setAspectRatio('1:1');
+    } else {
+      setCrop(DEFAULT_CROP);
+      setAspectRatio('free');
+    }
   };
 
   const handleFitFull = () => {
+    if (isIdPhotoMode) {
+      setCrop(computeCropForPreset(rotNaturalW, rotNaturalH, '1:1'));
+      return;
+    }
     setCrop(FULL_CROP);
     setAspectRatio('free');
   };
 
   const handleNudgeInset = () => {
-    setAspectRatio('free');
-    setCrop((c) => nudgeCropInset(c));
+    if (!isIdPhotoMode) {
+      setAspectRatio('free');
+    }
+    setCrop((c) => nudgeCropInset(c, 4, 10, lockOptions));
   };
 
   const handleNudgeExpand = () => {
-    setAspectRatio('free');
-    setCrop((c) => nudgeCropExpand(c));
+    if (!isIdPhotoMode) {
+      setAspectRatio('free');
+    }
+    setCrop((c) => nudgeCropExpand(c, 4, 6, lockOptions));
   };
 
   const handleApplyPreset = (preset: AspectRatioPreset) => {
+    if (isIdPhotoMode) {
+      setAspectRatio('1:1');
+      setCrop(computeCropForPreset(rotNaturalW, rotNaturalH, '1:1'));
+      return;
+    }
     setAspectRatio(preset);
     if (preset === 'free') return;
     const newCrop = computeCropForPreset(rotNaturalW, rotNaturalH, preset);
@@ -273,7 +354,9 @@ export function ImageCropRotateModal({
 
   // Pointer drag start handler
   const handlePointerDown = (handle: DragHandleType, clientX: number, clientY: number) => {
-    setAspectRatio('free');
+    if (!isIdPhotoMode) {
+      setAspectRatio('free');
+    }
     dragRef.current = {
       active: true,
       handle,
@@ -282,19 +365,28 @@ export function ImageCropRotateModal({
       startCrop: { ...crop },
       imgDispW,
       imgDispH,
+      lockOptions,
     };
   };
 
   // Pointer drag move handler
   const handlePointerMove = (clientX: number, clientY: number) => {
     if (!dragRef.current.active || dragRef.current.handle === null) return;
-    const { handle, startX, startY, startCrop, imgDispW: w, imgDispH: h } = dragRef.current;
+    const {
+      handle,
+      startX,
+      startY,
+      startCrop,
+      imgDispW: w,
+      imgDispH: h,
+      lockOptions: activeLock,
+    } = dragRef.current;
     if (w <= 0 || h <= 0) return;
 
     const deltaXPercent = ((clientX - startX) / w) * 100;
     const deltaYPercent = ((clientY - startY) / h) * 100;
 
-    const newCrop = calculateNewCrop(handle, startCrop, deltaXPercent, deltaYPercent, 6);
+    const newCrop = calculateNewCrop(handle, startCrop, deltaXPercent, deltaYPercent, 6, activeLock);
     setCrop(newCrop);
   };
 
@@ -304,7 +396,7 @@ export function ImageCropRotateModal({
     dragRef.current.handle = null;
   };
 
-  // Viewport background click/drag handler: snaps closest edge or corner and initiates drag
+  // Viewport background click/drag handler: snaps closest edge or corner (or re-centers 1x1 frame)
   const handleViewportPointerDown = (e: unknown) => {
     const coords = getEventCoords(e);
     let relX = 0;
@@ -332,6 +424,22 @@ export function ImageCropRotateModal({
     const imgY = relY - offsetY;
     const clickPctX = clamp((imgX / imgDispW) * 100, 0, 100);
     const clickPctY = clamp((imgY / imgDispH) * 100, 0, 100);
+
+    if (isIdPhotoMode) {
+      const centered = centerCropAtPoint(crop, clickPctX, clickPctY);
+      setCrop(centered);
+      dragRef.current = {
+        active: true,
+        handle: 'box',
+        startX: coords.x,
+        startY: coords.y,
+        startCrop: centered,
+        imgDispW,
+        imgDispH,
+        lockOptions,
+      };
+      return;
+    }
 
     setAspectRatio('free');
 
@@ -380,6 +488,7 @@ export function ImageCropRotateModal({
       startCrop: newCrop,
       imgDispW,
       imgDispH,
+      lockOptions,
     };
   };
 
@@ -466,16 +575,26 @@ export function ImageCropRotateModal({
     // 2. Crop from rotated canvas
     const srcX = Math.round((crop.left / 100) * rotW);
     const srcY = Math.round((crop.top / 100) * rotH);
-    const srcW = Math.max(1, Math.round(((crop.right - crop.left) / 100) * rotW));
-    const srcH = Math.max(1, Math.round(((crop.bottom - crop.top) / 100) * rotH));
+    const rawSrcW = Math.max(1, Math.round(((crop.right - crop.left) / 100) * rotW));
+    const rawSrcH = Math.max(1, Math.round(((crop.bottom - crop.top) / 100) * rotH));
+    const squareSide = Math.max(1, Math.min(rawSrcW, rawSrcH));
+    const srcW = isIdPhotoMode ? squareSide : rawSrcW;
+    const srcH = isIdPhotoMode ? squareSide : rawSrcH;
+
+    const targetW = isIdPhotoMode ? Math.max(200, outputSize) : srcW;
+    const targetH = isIdPhotoMode ? Math.max(200, outputSize) : srcH;
 
     const finalCanvas = document.createElement('canvas');
-    finalCanvas.width = srcW;
-    finalCanvas.height = srcH;
+    finalCanvas.width = targetW;
+    finalCanvas.height = targetH;
     const finalCtx = finalCanvas.getContext('2d');
     if (finalCtx === null) return null;
 
-    finalCtx.drawImage(rotCanvas, srcX, srcY, srcW, srcH, 0, 0, srcW, srcH);
+    if (isIdPhotoMode) {
+      finalCtx.fillStyle = '#FFFFFF';
+      finalCtx.fillRect(0, 0, targetW, targetH);
+    }
+    finalCtx.drawImage(rotCanvas, srcX, srcY, srcW, srcH, 0, 0, targetW, targetH);
 
     const blob = await new Promise<Blob | null>((resolve) => {
       finalCanvas.toBlob((b) => resolve(b), 'image/jpeg', 0.92);
@@ -485,7 +604,7 @@ export function ImageCropRotateModal({
 
     const previewUrl = URL.createObjectURL(blob);
     const baseName = fileName.replace(/\.[^/.]+$/, '');
-    const cleanOutputName = `${baseName}_cropped.jpg`;
+    const cleanOutputName = isIdPhotoMode ? `${baseName}_1x1.jpg` : `${baseName}_cropped.jpg`;
     const photoFile = typeof File !== 'undefined'
       ? new File([blob], cleanOutputName, { type: 'image/jpeg' })
       : blob;
@@ -498,26 +617,53 @@ export function ImageCropRotateModal({
       type: 'image/jpeg',
       file: photoFile,
       blob: blob,
-      width: srcW,
-      height: srcH,
+      width: targetW,
+      height: targetH,
       rotation,
-      cropped: isCropped || rotation !== 0 || flipHorizontal,
+      cropped: isIdPhotoMode || isCropped || rotation !== 0 || flipHorizontal,
     };
-  }, [imageUri, isQuarterTurn, rotation, flipHorizontal, crop, fileName]);
+  }, [imageUri, isQuarterTurn, rotation, flipHorizontal, crop, fileName, isIdPhotoMode, outputSize]);
+
+  const handleCloseModal = () => {
+    revokePreviewIfUnapproved();
+    setPreviewResult(null);
+    onClose();
+  };
 
   const handleConfirm = async () => {
     setIsProcessing(true);
     try {
       const result = await processCanvasExport();
       if (result !== null) {
-        onApply(result);
-        onClose();
+        if (isIdPhotoMode) {
+          revokePreviewIfUnapproved();
+          unapprovedPreviewUriRef.current = result.uri;
+          setPreviewResult(result);
+        } else {
+          onApply(result);
+          onClose();
+        }
       }
     } catch (err) {
       console.warn('Crop processing error:', err);
     } finally {
       setIsProcessing(false);
     }
+  };
+
+  const handleApprovePreview = () => {
+    if (previewResult === null) return;
+    // Caller now owns the approved preview blob URL
+    unapprovedPreviewUriRef.current = null;
+    const approved = previewResult;
+    setPreviewResult(null);
+    onApply(approved);
+    onClose();
+  };
+
+  const handleAdjustCrop = () => {
+    revokePreviewIfUnapproved();
+    setPreviewResult(null);
   };
 
   const handleDownloadCropped = async () => {
@@ -552,7 +698,7 @@ export function ImageCropRotateModal({
       visible={visible}
       transparent
       animationType="fade"
-      onRequestClose={onClose}
+      onRequestClose={handleCloseModal}
     >
       <View
         style={styles.backdrop}
@@ -574,18 +720,24 @@ export function ImageCropRotateModal({
           <View style={styles.header}>
             <View style={styles.headerLeft}>
               <View style={styles.headerIconCircle}>
-                <Lucide name="crop" size={18} color="#FFFFFF" />
+                <Lucide name={previewResult !== null ? 'check-circle' : 'crop'} size={18} color="#FFFFFF" />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.headerTitle}>{title}</Text>
+                <Text style={styles.headerTitle}>
+                  {previewResult !== null ? 'Preview 1×1 ID Photo' : resolvedTitle}
+                </Text>
                 <Text style={styles.headerSubtitle} numberOfLines={1}>
-                  {fileName} · Drag handles freely, rotate, or align borders
+                  {previewResult !== null
+                    ? 'Confirm your cropped photo before uploading'
+                    : isIdPhotoMode
+                      ? 'Fit face and shoulders inside the 1×1 frame'
+                      : `${fileName} · Drag handles freely, rotate, or align borders`}
                 </Text>
               </View>
             </View>
 
             <TouchableOpacity
-              onPress={onClose}
+              onPress={handleCloseModal}
               style={styles.closeBtn}
               accessibilityLabel="Cancel editing"
             >
@@ -593,169 +745,227 @@ export function ImageCropRotateModal({
             </TouchableOpacity>
           </View>
 
-          {/* Quick Toolbar: Presets, Rotation & Nudge Controls */}
-          <View style={styles.toolbar}>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.toolbarScroll}
-            >
-              {/* Rotation & Flip Buttons */}
-              <TouchableOpacity
-                onPress={handleRotateCCW}
-                style={styles.toolBtn}
-                activeOpacity={0.7}
-                accessibilityLabel="Rotate 90 degrees counter-clockwise"
+          {previewResult !== null ? (
+            <>
+              {/* Step 2: Post-Crop 1x1 ID Photo Preview & Approval */}
+              <View style={styles.idPreviewBody}>
+                <View style={styles.idPreviewCard}>
+                  <View style={styles.idPreviewFrame}>
+                    <Image
+                      source={{ uri: previewResult.uri }}
+                      style={styles.idPreviewImage}
+                      resizeMode="cover"
+                    />
+                  </View>
+                  <Text style={styles.idPreviewLabel}>1×1 ID Photo Preview</Text>
+                  <Text style={styles.idPreviewMeta}>
+                    {previewResult.width} × {previewResult.height} px · 1:1 Square
+                  </Text>
+                </View>
+              </View>
+
+              <View style={styles.footer}>
+                <View style={styles.footerInfo}>
+                  <Text style={styles.footerInfoText}>
+                    {previewResult.name}
+                  </Text>
+                </View>
+
+                <View style={styles.footerActions}>
+                  <TouchableOpacity
+                    onPress={handleAdjustCrop}
+                    style={styles.cancelBtn}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={styles.cancelBtnText}>Adjust Crop</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    onPress={handleApprovePreview}
+                    style={styles.applyBtn}
+                    activeOpacity={0.8}
+                  >
+                    <Lucide name="check" size={16} color="#FFFFFF" />
+                    <Text style={styles.applyBtnText}>Approve & Use Photo</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            </>
+          ) : (
+            <>
+              {/* Quick Toolbar: Presets, Rotation & Nudge Controls */}
+              <View style={styles.toolbar}>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.toolbarScroll}
+                >
+                  {/* Rotation & Flip Buttons */}
+                  <TouchableOpacity
+                    onPress={handleRotateCCW}
+                    style={styles.toolBtn}
+                    activeOpacity={0.7}
+                    accessibilityLabel="Rotate 90 degrees counter-clockwise"
+                  >
+                    <Lucide name="rotate-ccw" size={14} color="#E2E8F0" />
+                    <Text style={styles.toolBtnText}>90° Left</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    onPress={handleRotateCW}
+                    style={styles.toolBtn}
+                    activeOpacity={0.7}
+                    accessibilityLabel="Rotate 90 degrees clockwise"
+                  >
+                    <Lucide name="rotate-cw" size={14} color="#E2E8F0" />
+                    <Text style={styles.toolBtnText}>90° Right</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    onPress={handleToggleFlip}
+                    style={[styles.toolBtn, flipHorizontal && styles.toolBtnActive]}
+                    activeOpacity={0.7}
+                    accessibilityLabel="Flip horizontally"
+                  >
+                    <Lucide name="repeat" size={14} color={flipHorizontal ? '#38BDF8' : '#E2E8F0'} />
+                    <Text style={[styles.toolBtnText, flipHorizontal && { color: '#38BDF8' }]}>Flip</Text>
+                  </TouchableOpacity>
+
+                  <View style={styles.toolDivider} />
+
+                  {isIdPhotoMode ? (
+                    <View style={[styles.toolBtn, styles.toolBtnActive]}>
+                      <Lucide name="lock" size={12} color="#38BDF8" />
+                      <Text style={[styles.toolBtnText, { color: '#38BDF8' }]}>1×1 Locked</Text>
+                    </View>
+                  ) : (
+                    <>
+                      {/* Aspect Ratio Presets */}
+                      <TouchableOpacity
+                        onPress={() => handleApplyPreset('free')}
+                        style={[styles.toolBtn, aspectRatio === 'free' && styles.toolBtnActive]}
+                        activeOpacity={0.7}
+                      >
+                        <Text style={[styles.toolBtnText, aspectRatio === 'free' && { color: '#38BDF8' }]}>Free Crop</Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        onPress={() => handleApplyPreset('doc')}
+                        style={[styles.toolBtn, aspectRatio === 'doc' && styles.toolBtnActive]}
+                        activeOpacity={0.7}
+                      >
+                        <Lucide name="file-text" size={13} color={aspectRatio === 'doc' ? '#38BDF8' : '#94A3B8'} />
+                        <Text style={[styles.toolBtnText, aspectRatio === 'doc' && { color: '#38BDF8' }]}>Document A4</Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        onPress={() => handleApplyPreset('card')}
+                        style={[styles.toolBtn, aspectRatio === 'card' && styles.toolBtnActive]}
+                        activeOpacity={0.7}
+                      >
+                        <Lucide name="credit-card" size={13} color={aspectRatio === 'card' ? '#38BDF8' : '#94A3B8'} />
+                        <Text style={[styles.toolBtnText, aspectRatio === 'card' && { color: '#38BDF8' }]}>ID Card</Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        onPress={() => handleApplyPreset('1:1')}
+                        style={[styles.toolBtn, aspectRatio === '1:1' && styles.toolBtnActive]}
+                        activeOpacity={0.7}
+                      >
+                        <Text style={[styles.toolBtnText, aspectRatio === '1:1' && { color: '#38BDF8' }]}>1:1</Text>
+                      </TouchableOpacity>
+                    </>
+                  )}
+
+                  <View style={styles.toolDivider} />
+
+                  {/* Nudge Inset & Expand */}
+                  <TouchableOpacity
+                    onPress={handleNudgeInset}
+                    style={styles.toolBtn}
+                    activeOpacity={0.7}
+                    accessibilityLabel="Inset crop box slightly"
+                  >
+                    <Lucide name="minimize-2" size={13} color="#94A3B8" />
+                    <Text style={styles.toolBtnText}>+ Inset</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    onPress={handleNudgeExpand}
+                    style={styles.toolBtn}
+                    activeOpacity={0.7}
+                    accessibilityLabel="Expand crop box slightly"
+                  >
+                    <Lucide name="maximize-2" size={13} color="#94A3B8" />
+                    <Text style={styles.toolBtnText}>- Expand</Text>
+                  </TouchableOpacity>
+
+                  {!isIdPhotoMode && (
+                    <TouchableOpacity
+                      onPress={handleFitFull}
+                      style={styles.toolBtn}
+                      activeOpacity={0.7}
+                    >
+                      <Text style={styles.toolBtnText}>Full Frame</Text>
+                    </TouchableOpacity>
+                  )}
+
+                  <TouchableOpacity
+                    onPress={handleReset}
+                    style={styles.toolBtn}
+                    activeOpacity={0.7}
+                  >
+                    <Lucide name="refresh-cw" size={13} color="#94A3B8" />
+                    <Text style={styles.toolBtnText}>Reset</Text>
+                  </TouchableOpacity>
+                </ScrollView>
+              </View>
+
+              {/* Viewport Surface */}
+              <View
+                ref={viewportRef}
+                testID="crop-viewport"
+                style={styles.viewport}
+                onLayout={(e) => {
+                  const { width, height } = e.nativeEvent.layout;
+                  if (width > 0 && height > 0) {
+                    setViewportSize({ width, height });
+                  }
+                }}
+                onStartShouldSetResponder={() => true}
+                onResponderGrant={handleViewportPointerDown}
+                onResponderMove={(e) => {
+                  const coords = getEventCoords(e);
+                  handlePointerMove(coords.x, coords.y);
+                }}
+                onResponderRelease={handlePointerUp}
               >
-                <Lucide name="rotate-ccw" size={14} color="#E2E8F0" />
-                <Text style={styles.toolBtnText}>90° Left</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                onPress={handleRotateCW}
-                style={styles.toolBtn}
-                activeOpacity={0.7}
-                accessibilityLabel="Rotate 90 degrees clockwise"
-              >
-                <Lucide name="rotate-cw" size={14} color="#E2E8F0" />
-                <Text style={styles.toolBtnText}>90° Right</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                onPress={handleToggleFlip}
-                style={[styles.toolBtn, flipHorizontal && styles.toolBtnActive]}
-                activeOpacity={0.7}
-                accessibilityLabel="Flip horizontally"
-              >
-                <Lucide name="repeat" size={14} color={flipHorizontal ? '#38BDF8' : '#E2E8F0'} />
-                <Text style={[styles.toolBtnText, flipHorizontal && { color: '#38BDF8' }]}>Flip</Text>
-              </TouchableOpacity>
-
-              <View style={styles.toolDivider} />
-
-              {/* Aspect Ratio Presets */}
-              <TouchableOpacity
-                onPress={() => handleApplyPreset('free')}
-                style={[styles.toolBtn, aspectRatio === 'free' && styles.toolBtnActive]}
-                activeOpacity={0.7}
-              >
-                <Text style={[styles.toolBtnText, aspectRatio === 'free' && { color: '#38BDF8' }]}>Free Crop</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                onPress={() => handleApplyPreset('doc')}
-                style={[styles.toolBtn, aspectRatio === 'doc' && styles.toolBtnActive]}
-                activeOpacity={0.7}
-              >
-                <Lucide name="file-text" size={13} color={aspectRatio === 'doc' ? '#38BDF8' : '#94A3B8'} />
-                <Text style={[styles.toolBtnText, aspectRatio === 'doc' && { color: '#38BDF8' }]}>Document A4</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                onPress={() => handleApplyPreset('card')}
-                style={[styles.toolBtn, aspectRatio === 'card' && styles.toolBtnActive]}
-                activeOpacity={0.7}
-              >
-                <Lucide name="credit-card" size={13} color={aspectRatio === 'card' ? '#38BDF8' : '#94A3B8'} />
-                <Text style={[styles.toolBtnText, aspectRatio === 'card' && { color: '#38BDF8' }]}>ID Card</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                onPress={() => handleApplyPreset('1:1')}
-                style={[styles.toolBtn, aspectRatio === '1:1' && styles.toolBtnActive]}
-                activeOpacity={0.7}
-              >
-                <Text style={[styles.toolBtnText, aspectRatio === '1:1' && { color: '#38BDF8' }]}>1:1</Text>
-              </TouchableOpacity>
-
-              <View style={styles.toolDivider} />
-
-              {/* Nudge Inset & Expand */}
-              <TouchableOpacity
-                onPress={handleNudgeInset}
-                style={styles.toolBtn}
-                activeOpacity={0.7}
-                accessibilityLabel="Inset crop box slightly"
-              >
-                <Lucide name="minimize-2" size={13} color="#94A3B8" />
-                <Text style={styles.toolBtnText}>+ Inset</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                onPress={handleNudgeExpand}
-                style={styles.toolBtn}
-                activeOpacity={0.7}
-                accessibilityLabel="Expand crop box slightly"
-              >
-                <Lucide name="maximize-2" size={13} color="#94A3B8" />
-                <Text style={styles.toolBtnText}>- Expand</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                onPress={handleFitFull}
-                style={styles.toolBtn}
-                activeOpacity={0.7}
-              >
-                <Text style={styles.toolBtnText}>Full Frame</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                onPress={handleReset}
-                style={styles.toolBtn}
-                activeOpacity={0.7}
-              >
-                <Lucide name="refresh-cw" size={13} color="#94A3B8" />
-                <Text style={styles.toolBtnText}>Reset</Text>
-              </TouchableOpacity>
-            </ScrollView>
-          </View>
-
-          {/* Viewport Surface */}
-          <View
-            ref={viewportRef}
-            testID="crop-viewport"
-            style={styles.viewport}
-            onLayout={(e) => {
-              const { width, height } = e.nativeEvent.layout;
-              if (width > 0 && height > 0) {
-                setViewportSize({ width, height });
-              }
-            }}
-            onStartShouldSetResponder={() => true}
-            onResponderGrant={handleViewportPointerDown}
-            onResponderMove={(e) => {
-              const coords = getEventCoords(e);
-              handlePointerMove(coords.x, coords.y);
-            }}
-            onResponderRelease={handlePointerUp}
-          >
-            {/* The Rotated Display Image (pointerEvents none so it won't interfere with mouse drag) */}
-            <View
-              pointerEvents="none"
-              style={[
-                styles.imageContainer,
-                {
-                  width: imgDispW,
-                  height: imgDispH,
-                  left: offsetX,
-                  top: offsetY,
-                },
-              ]}
-            >
-              <Image
-                source={{ uri: imageUri }}
-                style={[
-                  styles.displayImage,
-                  {
-                    transform: [
-                      { rotate: `${rotation}deg` },
-                      { scaleX: flipHorizontal ? -1 : 1 },
-                    ],
-                  },
-                ]}
-                resizeMode="contain"
-              />
-            </View>
+                {/* The Rotated Display Image (pointerEvents none so it won't interfere with mouse drag) */}
+                <View
+                  pointerEvents="none"
+                  style={[
+                    styles.imageContainer,
+                    {
+                      width: imgDispW,
+                      height: imgDispH,
+                      left: offsetX,
+                      top: offsetY,
+                    },
+                  ]}
+                >
+                  <Image
+                    source={{ uri: imageUri }}
+                    style={{
+                      width: origDispW,
+                      height: origDispH,
+                      transform: [
+                        { rotate: `${rotation}deg` },
+                        { scaleX: flipHorizontal ? -1 : 1 },
+                      ],
+                    }}
+                    resizeMode="contain"
+                  />
+                </View>
 
             {/* Dimmed Overlays around Crop Box */}
             {/* Top Dim */}
@@ -986,11 +1196,23 @@ export function ImageCropRotateModal({
                 <View style={styles.cornerVisual} />
               </View>
 
-              {/* Center Drag Hint Badge */}
-              <View pointerEvents="none" style={styles.centerHintBadge}>
-                <Lucide name="move" size={11} color="rgba(255, 255, 255, 0.9)" />
-                <Text style={styles.centerHintText}>Drag freely</Text>
-              </View>
+              {/* 1x1 Sample ID Guide Overlay vs Standard Center Drag Hint */}
+              {isIdPhotoMode ? (
+                <View pointerEvents="none" style={styles.idGuideOverlay}>
+                  <View style={styles.idGuideSafeBorder} />
+                  <View style={styles.idGuideEyeLine} />
+                  <View style={styles.idGuideHeadOval} />
+                  <View style={styles.idGuideShoulders} />
+                  <View style={styles.idGuideHintPill}>
+                    <Text style={styles.idGuideHintText}>1×1 Frame · Fit face & shoulders</Text>
+                  </View>
+                </View>
+              ) : (
+                <View pointerEvents="none" style={styles.centerHintBadge}>
+                  <Lucide name="move" size={11} color="rgba(255, 255, 255, 0.9)" />
+                  <Text style={styles.centerHintText}>Drag freely</Text>
+                </View>
+              )}
             </View>
           </View>
 
@@ -1000,12 +1222,14 @@ export function ImageCropRotateModal({
               <Text style={styles.footerInfoText}>
                 {rotation !== 0 ? `Rotated ${rotation}°` : '0°'}
                 {flipHorizontal ? ' · Flipped' : ''}
-                {` · Crop ${Math.round(((crop.right - crop.left) / 100) * rotNaturalW)} × ${Math.round(((crop.bottom - crop.top) / 100) * rotNaturalH)} px`}
+                {isIdPhotoMode
+                  ? ` · 1×1 Output ${outputSize} × ${outputSize} px`
+                  : ` · Crop ${Math.round(((crop.right - crop.left) / 100) * rotNaturalW)} × ${Math.round(((crop.bottom - crop.top) / 100) * rotNaturalH)} px`}
               </Text>
             </View>
 
             <View style={styles.footerActions}>
-              {allowDownload && (
+              {allowDownload && !isIdPhotoMode && (
                 <TouchableOpacity
                   onPress={handleDownloadCropped}
                   disabled={isProcessing}
@@ -1018,7 +1242,7 @@ export function ImageCropRotateModal({
               )}
 
               <TouchableOpacity
-                onPress={onClose}
+                onPress={handleCloseModal}
                 disabled={isProcessing}
                 style={styles.cancelBtn}
                 activeOpacity={0.8}
@@ -1036,13 +1260,17 @@ export function ImageCropRotateModal({
                   <ActivityIndicator size="small" color="#FFFFFF" />
                 ) : (
                   <>
-                    <Lucide name="check" size={16} color="#FFFFFF" />
-                    <Text style={styles.applyBtnText}>Apply & Save</Text>
+                    <Lucide name={isIdPhotoMode ? 'eye' : 'check'} size={16} color="#FFFFFF" />
+                    <Text style={styles.applyBtnText}>
+                      {isIdPhotoMode ? 'Preview 1×1 Photo' : 'Apply & Save'}
+                    </Text>
                   </>
                 )}
               </TouchableOpacity>
             </View>
           </View>
+            </>
+          )}
         </View>
       </View>
     </Modal>
@@ -1338,6 +1566,114 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '600',
     color: '#E2E8F0',
+  },
+  idGuideOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    overflow: 'hidden',
+    alignItems: 'center',
+  },
+  idGuideSafeBorder: {
+    position: 'absolute',
+    top: '5%',
+    left: '5%',
+    right: '5%',
+    bottom: '5%',
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: 'rgba(255, 255, 255, 0.45)',
+    borderRadius: 4,
+  },
+  idGuideEyeLine: {
+    position: 'absolute',
+    top: '36%',
+    left: '14%',
+    right: '14%',
+    height: 1,
+    borderTopWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: 'rgba(56, 189, 248, 0.5)',
+  },
+  idGuideHeadOval: {
+    position: 'absolute',
+    top: '14%',
+    width: '38%',
+    height: '44%',
+    borderRadius: 999,
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    borderColor: 'rgba(255, 255, 255, 0.78)',
+  },
+  idGuideShoulders: {
+    position: 'absolute',
+    bottom: '-14%',
+    width: '82%',
+    height: '44%',
+    borderTopLeftRadius: 999,
+    borderTopRightRadius: 999,
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    borderColor: 'rgba(255, 255, 255, 0.72)',
+  },
+  idGuideHintPill: {
+    position: 'absolute',
+    bottom: 8,
+    backgroundColor: 'rgba(15, 23, 42, 0.82)',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(56, 189, 248, 0.45)',
+  },
+  idGuideHintText: {
+    fontFamily: TYPOGRAPHY.fonts.primary,
+    fontSize: 10,
+    fontWeight: '600',
+    color: '#F8FAFC',
+  },
+  idPreviewBody: {
+    paddingVertical: 28,
+    paddingHorizontal: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#050811',
+    minHeight: 340,
+  },
+  idPreviewCard: {
+    alignItems: 'center',
+    gap: 10,
+  },
+  idPreviewFrame: {
+    width: 224,
+    height: 224,
+    borderRadius: 10,
+    borderWidth: 4,
+    borderColor: '#FFFFFF',
+    backgroundColor: '#FFFFFF',
+    overflow: 'hidden',
+    shadowColor: '#000',
+    shadowOpacity: 0.4,
+    shadowRadius: 16,
+    elevation: 10,
+  },
+  idPreviewImage: {
+    width: '100%',
+    height: '100%',
+  },
+  idPreviewLabel: {
+    fontFamily: TYPOGRAPHY.fonts.primary,
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#F8FAFC',
+    marginTop: 4,
+  },
+  idPreviewMeta: {
+    fontFamily: TYPOGRAPHY.fonts.primary,
+    fontSize: 12,
+    color: '#94A3B8',
   },
   footer: {
     flexDirection: 'row',

@@ -6,44 +6,75 @@ import {
 
 const DST_AMOUNT = 30;
 
+function addCalendarMonths(base: Date, months: number): Date {
+  const target = new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth() + months, 1));
+  const lastDayOfTargetMonth = new Date(
+    Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)
+  ).getUTCDate();
+  target.setUTCDate(Math.min(base.getUTCDate(), lastDayOfTargetMonth));
+  return target;
+}
+
+function formatExpiredDuration(exp: Date, asOf: Date): string {
+  let cursor = new Date(Date.UTC(exp.getUTCFullYear(), exp.getUTCMonth(), exp.getUTCDate()));
+  const end = new Date(Date.UTC(asOf.getUTCFullYear(), asOf.getUTCMonth(), asOf.getUTCDate()));
+  let years = 0;
+  while (addCalendarMonths(cursor, 12).getTime() <= end.getTime()) {
+    cursor = addCalendarMonths(cursor, 12);
+    years += 1;
+  }
+  let months = 0;
+  while (addCalendarMonths(cursor, 1).getTime() <= end.getTime()) {
+    cursor = addCalendarMonths(cursor, 1);
+    months += 1;
+  }
+  const days = Math.max(0, Math.floor((end.getTime() - cursor.getTime()) / (1000 * 60 * 60 * 24)));
+  const parts: string[] = [];
+  if (years > 0) parts.push(years === 1 ? "1 yr" : `${years} yrs`);
+  if (months > 0) parts.push(months === 1 ? "1 mo" : `${months} mos`);
+  if (days > 0 && years === 0) parts.push(days === 1 ? "1 day" : `${days} days`);
+  if (parts.length === 0 && days > 0) parts.push(days === 1 ? "1 day" : `${days} days`);
+  return parts.join(", ");
+}
+
 function calculateSurcharge(
   basePermitFee: number,
   expirationDate?: string | Date | null,
   asOfDate?: string | Date | null
 ): { surchargeAmount: number; description: string } {
-  if (!expirationDate) return { surchargeAmount: 0, description: "" };
+  if (!expirationDate || basePermitFee <= 0) return { surchargeAmount: 0, description: "" };
 
-  const exp = typeof expirationDate === "string" ? new Date(expirationDate) : expirationDate;
-  const asOf = asOfDate ? (typeof asOfDate === "string" ? new Date(asOfDate) : asOfDate) : new Date();
+  const rawExp = typeof expirationDate === "string" ? new Date(expirationDate) : expirationDate;
+  const rawAsOf = asOfDate ? (typeof asOfDate === "string" ? new Date(asOfDate) : asOfDate) : new Date();
 
-  if (isNaN(exp.getTime()) || isNaN(asOf.getTime())) {
+  if (isNaN(rawExp.getTime()) || isNaN(rawAsOf.getTime())) {
     return { surchargeAmount: 0, description: "" };
   }
 
-  const diffMs = asOf.getTime() - exp.getTime();
-  const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
+  const exp = new Date(Date.UTC(rawExp.getUTCFullYear(), rawExp.getUTCMonth(), rawExp.getUTCDate()));
+  const asOf = new Date(Date.UTC(rawAsOf.getUTCFullYear(), rawAsOf.getUTCMonth(), rawAsOf.getUTCDate()));
 
-  if (diffDays <= 0) return { surchargeAmount: 0, description: "" };
+  if (asOf.getTime() <= exp.getTime()) return { surchargeAmount: 0, description: "" };
 
   let multiplier = 0;
-  let tierDesc = "";
-
-  if (diffDays <= 180) {
+  if (asOf.getTime() <= addCalendarMonths(exp, 6).getTime()) {
     multiplier = 0.5;
-    tierDesc = "Late Renewal Surcharge (1-180 days: 50%)";
-  } else if (diffDays <= 365) {
+  } else if (asOf.getTime() <= addCalendarMonths(exp, 12).getTime()) {
     multiplier = 1.0;
-    tierDesc = "Late Renewal Surcharge (181-365 days: 100%)";
-  } else if (diffDays <= 545) {
-    multiplier = 1.5;
-    tierDesc = "Late Renewal Surcharge (366-545 days: 150%)";
   } else {
-    multiplier = 2.0;
-    tierDesc = "Late Renewal Surcharge (>545 days: 200%)";
+    let extraHalfYears = 1;
+    while (asOf.getTime() > addCalendarMonths(exp, 12 + extraHalfYears * 6).getTime()) {
+      extraHalfYears += 1;
+    }
+    multiplier = 1.0 + extraHalfYears * 0.5;
   }
 
+  const percentage = Math.round(multiplier * 100);
+  const duration = formatExpiredDuration(exp, asOf);
+  const tierDesc = `Expired ${duration} (${multiplier}x / ${percentage}% surcharge)`;
+
   return {
-    surchargeAmount: basePermitFee * multiplier,
+    surchargeAmount: Math.round(basePermitFee * multiplier * 100) / 100,
     description: tierDesc,
   };
 }

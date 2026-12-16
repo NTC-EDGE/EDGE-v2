@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { View, TouchableOpacity, ScrollView, Text, useWindowDimensions } from 'react-native';
-import { Icon, SPACING, TYPOGRAPHY } from '@edge/ui';
+import { Icon, SPACING, TYPOGRAPHY, ImageCropRotateModal, EditedImageResult, isIdPhotoRequirement } from '@edge/ui';
 import * as DocumentPicker from 'expo-document-picker';
 import { useAuth } from '@clerk/expo';
 import { apiClient, parseApiError } from '@edge/api';
@@ -366,50 +366,50 @@ export function ApplicationDetailsPage({
     }
   };
 
+  const rawStatusCompact = (typeof app.rawStatus === 'string' ? app.rawStatus : '')
+    .toUpperCase()
+    .replace(/[\s_-]+/g, '');
+  const isInternalReturn =
+    rawStatusCompact === 'RETURNEDFOREVALUATION' ||
+    rawStatusCompact === 'RETURNEDFOROP';
   const isReturnedForCorrection =
-    app.status === 'DECLINED' ||
-    (typeof app.rawStatus === 'string' && app.rawStatus.toLowerCase().includes('return'));
+    !isInternalReturn &&
+    (app.status === 'DECLINED' ||
+      rawStatusCompact === 'RETURNED' ||
+      rawStatusCompact === 'RETURNEDTOCLIENT');
 
-  const handleUploadRequirement = async (doc: ApplicationDocument, matchedReq?: RawRequirement) => {
-    if (!app.id || uploadingDocId !== null) return;
+  const [pendingIdPhotoCrop, setPendingIdPhotoCrop] = useState<{
+    doc: ApplicationDocument;
+    matchedReq?: RawRequirement;
+    uri: string;
+    fileName: string;
+    shouldRevokeUri: boolean;
+  } | null>(null);
 
+  const closePendingIdPhotoCrop = () => {
+    setPendingIdPhotoCrop((prev) => {
+      if (prev !== null && prev.shouldRevokeUri && prev.uri.startsWith('blob:') && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+        URL.revokeObjectURL(prev.uri);
+      }
+      return null;
+    });
+  };
+
+  const uploadResolvedRequirementFile = async (
+    doc: ApplicationDocument,
+    matchedReq: RawRequirement | undefined,
+    resolvedFile: Blob,
+    fileName: string
+  ) => {
+    if (!app.id) return;
     const tenantId = resolveApplicationTenantId(app);
     if (!tenantId) {
       toast.error('Upload Failed', 'Unable to determine regional office context for this application.');
       return;
     }
 
+    setUploadingDocId(doc.id);
     try {
-      const pickerRes = await DocumentPicker.getDocumentAsync({
-        type: ['application/pdf', 'image/*'],
-        copyToCacheDirectory: true,
-      });
-      if (pickerRes.canceled || !pickerRes.assets || pickerRes.assets.length === 0) {
-        return;
-      }
-
-      const asset = pickerRes.assets[0];
-      if (!asset) return;
-
-      setUploadingDocId(doc.id);
-
-      const rawWebFile = 'file' in asset && asset.file instanceof Blob ? asset.file : undefined;
-      const fileName = asset.name || (doc.name && doc.name.trim() !== '' ? doc.name : `requirement_${Date.now()}.pdf`);
-      const mimeType = (typeof asset.mimeType === 'string' && asset.mimeType) || rawWebFile?.type || undefined;
-
-      const resolvedFile =
-        rawWebFile ??
-        (await resolveFileFromUpload({
-          name: fileName,
-          uri: asset.uri,
-          type: mimeType,
-        }));
-
-      if (!resolvedFile) {
-        toast.error('Upload Failed', `Could not read selected file "${fileName}".`);
-        return;
-      }
-
       let authHeaders: Record<string, string> = {};
       try {
         const token = await getToken();
@@ -519,6 +519,92 @@ export function ApplicationDetailsPage({
       toast.error('Upload Failed', extractApiErrorMessage(err) || 'Could not upload the selected document.');
     } finally {
       setUploadingDocId(null);
+    }
+  };
+
+  const handleUploadRequirement = async (doc: ApplicationDocument, matchedReq?: RawRequirement) => {
+    if (!app.id || uploadingDocId !== null) return;
+
+    const tenantId = resolveApplicationTenantId(app);
+    if (!tenantId) {
+      toast.error('Upload Failed', 'Unable to determine regional office context for this application.');
+      return;
+    }
+
+    const isIdPhoto = isIdPhotoRequirement(
+      doc.requirementId || matchedReq?.requirementId,
+      doc.requirementName || doc.name
+    );
+
+    try {
+      const pickerRes = await DocumentPicker.getDocumentAsync({
+        type: isIdPhoto ? ['image/*'] : ['application/pdf', 'image/*'],
+        copyToCacheDirectory: true,
+      });
+      if (pickerRes.canceled || !pickerRes.assets || pickerRes.assets.length === 0) {
+        return;
+      }
+
+      const asset = pickerRes.assets[0];
+      if (!asset) return;
+
+      const rawWebFile = 'file' in asset && asset.file instanceof Blob ? asset.file : undefined;
+      const fileName = asset.name || (doc.name && doc.name.trim() !== '' ? doc.name : `requirement_${Date.now()}.pdf`);
+      const mimeType = (typeof asset.mimeType === 'string' && asset.mimeType) || rawWebFile?.type || undefined;
+
+      if (isIdPhoto) {
+        const ext = fileName.toLowerCase().split('.').pop() || '';
+        const isImg =
+          (typeof mimeType === 'string' && mimeType.startsWith('image/')) ||
+          ['png', 'jpg', 'jpeg', 'webp'].includes(ext) ||
+          (typeof asset.uri === 'string' && asset.uri.startsWith('data:image'));
+        if (!isImg) {
+          toast.error('Image Required', 'Please choose an image file (JPEG, PNG, or WEBP) for a 1×1 ID photo.');
+          return;
+        }
+        const previewUri =
+          rawWebFile !== undefined && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
+            ? URL.createObjectURL(rawWebFile)
+            : asset.uri;
+        setPendingIdPhotoCrop({
+          doc,
+          matchedReq,
+          uri: previewUri,
+          fileName,
+          shouldRevokeUri: rawWebFile !== undefined && previewUri.startsWith('blob:'),
+        });
+        return;
+      }
+
+      const resolvedFile =
+        rawWebFile ??
+        (await resolveFileFromUpload({
+          name: fileName,
+          uri: asset.uri,
+          type: mimeType,
+        }));
+
+      if (!resolvedFile) {
+        toast.error('Upload Failed', `Could not read selected file "${fileName}".`);
+        return;
+      }
+
+      await uploadResolvedRequirementFile(doc, matchedReq, resolvedFile, fileName);
+    } catch (err: unknown) {
+      toast.error('Upload Failed', extractApiErrorMessage(err) || 'Could not upload the selected document.');
+    }
+  };
+
+  const handleApplyPendingIdPhotoCrop = async (result: EditedImageResult) => {
+    if (pendingIdPhotoCrop === null) return;
+    const { doc, matchedReq, uri, shouldRevokeUri } = pendingIdPhotoCrop;
+    setPendingIdPhotoCrop(null);
+    if (shouldRevokeUri && uri.startsWith('blob:') && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+      URL.revokeObjectURL(uri);
+    }
+    const blobToUpload = result.file ?? result.blob;
+    if (blobToUpload instanceof Blob) {
+      await uploadResolvedRequirementFile(doc, matchedReq, blobToUpload, result.name || 'id_photo_1x1.jpg');
     }
   };
 
@@ -762,12 +848,8 @@ export function ApplicationDetailsPage({
           );
         })()}
 
-        {/* Returned for Correction Alert Banner */}
-        {(isReturnedForCorrection ||
-          (app.status === 'PENDING' &&
-            typeof app.remarks === 'string' &&
-            (app.remarks.toLowerCase().includes('notice of discrepancy') ||
-              app.remarks.toLowerCase().includes('returned')))) && (
+        {/* Returned for Correction Alert Banner — strictly for Evaluator -> Client returns */}
+        {isReturnedForCorrection && (
           <View
             style={{
               backgroundColor: '#FEF2F2',
@@ -948,6 +1030,34 @@ export function ApplicationDetailsPage({
       <CustomDocPreviewModal
         previewCustomDoc={previewCustomDoc}
         onClose={() => handleSetPreviewCustomDoc(null)}
+        allowEditImage={isReturnedForCorrection}
+        onSaveEditedImage={
+          isReturnedForCorrection
+            ? (result: EditedImageResult) => {
+                const blobToUpload = result.file ?? result.blob;
+                if (previewCustomDoc === null || !(blobToUpload instanceof Blob)) return;
+                const syntheticDoc: ApplicationDocument = {
+                  id: previewCustomDoc.requirementId || previewCustomDoc.referenceNumber || 'preview-doc',
+                  name: result.name || previewCustomDoc.name,
+                  requirementName: previewCustomDoc.category || previewCustomDoc.name,
+                  requirementId: previewCustomDoc.requirementId,
+                  serviceVariantRequirementId: previewCustomDoc.serviceVariantRequirementId,
+                  applicantId: previewCustomDoc.applicantId,
+                  category: 'ATTACHMENT',
+                  type: 'IMAGE',
+                  size: `${Math.max(1, Math.round(blobToUpload.size / 1024))} KB`,
+                  uploadedAt: new Date().toISOString(),
+                  url: result.uri,
+                };
+                void uploadResolvedRequirementFile(syntheticDoc, undefined, blobToUpload, result.name || 'document_cropped.jpg');
+                handleSetPreviewCustomDoc({
+                  ...previewCustomDoc,
+                  uri: result.uri,
+                  name: result.name,
+                });
+              }
+            : undefined
+        }
         onDownload={(file) => {
           if (typeof file === 'object' && file !== null && 'name' in file) {
             const rawCategory = typeof file?.category === 'string' ? file.category : 'ATTACHMENT';
@@ -1099,6 +1209,20 @@ export function ApplicationDetailsPage({
           refetch();
         }}
       />
+      {pendingIdPhotoCrop !== null && (
+        <ImageCropRotateModal
+          visible={true}
+          imageUri={pendingIdPhotoCrop.uri}
+          fileName={pendingIdPhotoCrop.fileName}
+          title={`Crop 1×1 Photo · ${pendingIdPhotoCrop.doc.requirementName || pendingIdPhotoCrop.doc.name}`}
+          mode="id-photo-1x1"
+          onClose={closePendingIdPhotoCrop}
+          onApply={(res) => {
+            void handleApplyPendingIdPhotoCrop(res);
+          }}
+          allowDownload={false}
+        />
+      )}
       <ConfirmationDialog
         visible={isModificationConfirmOpen}
         title="Apply for Modification"

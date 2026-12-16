@@ -1,6 +1,16 @@
 import React, { useState, useEffect } from "react";
 import { View, Text, TextInput, Pressable, Platform, useWindowDimensions } from "react-native";
-import { useTheme, COLORS, RADIUS, TYPOGRAPHY, Icon as Lucide, DatePickerInput, toast } from "@edge/ui";
+import {
+  useTheme,
+  COLORS,
+  RADIUS,
+  TYPOGRAPHY,
+  Icon as Lucide,
+  DatePickerInput,
+  RichSoaNoteEditor,
+  RichSoaNoteText,
+  toast,
+} from "@edge/ui";
 import {
   extractOrNumbers,
   useTenantConfig,
@@ -130,12 +140,12 @@ export function SoaParticularsTable({
 
   useEffect(() => {
     if (optimisticRemarks !== null) {
-      const serverRemarks = (activeSoaRecord?.remarks || activeSoaRecord?.soaNoteText || app.soaRemarks || app.soaNoteText || app.remarks || "").trim();
+      const serverRemarks = (activeSoaRecord?.remarks || activeSoaRecord?.soaNoteText || app.soaRemarks || app.soaNoteText || "").trim();
       if (serverRemarks === optimisticRemarks) {
         setOptimisticRemarks(null);
       }
     }
-  }, [activeSoaRecord?.remarks, activeSoaRecord?.soaNoteText, app.soaRemarks, app.soaNoteText, app.remarks, optimisticRemarks]);
+  }, [activeSoaRecord?.remarks, activeSoaRecord?.soaNoteText, app.soaRemarks, app.soaNoteText, optimisticRemarks]);
 
   const displayedSoaNumber = isAssessmentOnly
     ? ''
@@ -155,7 +165,6 @@ export function SoaParticularsTable({
     activeSoaRecord?.soaNoteText ||
     app.soaRemarks ||
     app.soaNoteText ||
-    app.remarks ||
     "";
   const displayedRemarks = optimisticRemarks !== null ? optimisticRemarks : rawServerRemarks;
 
@@ -549,7 +558,7 @@ export function SoaParticularsTable({
 
         {/* Consolidated Action buttons toolbar */}
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          {isEditable && !hasPayment && !isForAccountant && (app.status === 'Evaluating' || app.status === 'Returned' || isSoaReturned) ? (
+          {isEditable && !hasPayment && !isForAccountant && (app.status === 'Evaluating' || app.status === 'ReturnedForEvaluation' || isSoaReturned) ? (
             <Pressable
               style={[
                 styles.soaActionBtn,
@@ -1060,24 +1069,13 @@ export function SoaParticularsTable({
                   </View>
                 )}
 
-                <TextInput
-                  style={[
-                    styles.remarksInputCompact,
-                    {
-                      minHeight: 68,
-                      textAlignVertical: 'top',
-                      backgroundColor: isDark ? colors.neutral[900] : COLORS.neutral.white,
-                      color: isDark ? colors.neutral[100] : colors.neutral[900],
-                      borderColor: isDark ? colors.neutral[600] : colors.neutral[300],
-                    },
-                  ]}
-                  multiline
-                  numberOfLines={3}
+                <RichSoaNoteEditor
                   value={remarksDraft}
                   onChangeText={setRemarksDraft}
+                  numberOfLines={3}
+                  minHeight={80}
                   placeholder="Enter SOA remarks or payment instructions..."
-                  placeholderTextColor={isDark ? colors.neutral[500] : colors.neutral[400]}
-                  autoFocus
+                  disabled={isSavingRemarks}
                 />
 
                 <View style={styles.inlineEditActions}>
@@ -1137,16 +1135,15 @@ export function SoaParticularsTable({
             ) : (
               <View style={{ marginTop: 6, paddingHorizontal: 2 }}>
                 {displayedRemarks ? (
-                  <Text
+                  <RichSoaNoteText
+                    value={displayedRemarks}
                     style={{
                       fontSize: 12,
                       lineHeight: 18,
                       color: isDark ? colors.neutral[200] : colors.neutral[800],
                       fontFamily: TYPOGRAPHY.fonts.primary,
                     }}
-                  >
-                    {displayedRemarks}
-                  </Text>
+                  />
                 ) : (
                   <Text
                     style={{

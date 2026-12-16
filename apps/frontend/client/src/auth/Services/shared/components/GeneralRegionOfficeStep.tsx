@@ -41,7 +41,7 @@ export function GeneralRegionOfficeStep({
   errors = {},
   filingIntent = "Regular",
   onFilingIntentChange,
-  allowAssessmentApplications = true,
+  allowAssessmentApplications = false,
   service,
 }: GeneralRegionOfficeStepProps) {
   const isComplaintsOrRequest = Boolean(
@@ -56,16 +56,7 @@ export function GeneralRegionOfficeStep({
 
   return (
     <View style={{ gap: 18 }}>
-      {/* ── 1. Select Filing Mode & Intent (Omitted for free Complaints/Requests or when disabled by Region) ── */}
-      {!isComplaintsOrRequest && allowAssessmentApplications && (
-        <FilingIntentReviewCard
-          filingIntent={filingIntent}
-          onFilingIntentChange={onFilingIntentChange}
-          allowAssessmentApplications={allowAssessmentApplications}
-        />
-      )}
-
-      {/* ── 2. Regional Office & Schedule Selection ── */}
+      {/* ── 1. Regional Office & Schedule Selection ── */}
       <View
         style={{
           backgroundColor: "#FFFFFF",
@@ -326,6 +317,15 @@ export function GeneralRegionOfficeStep({
         </View>
       )}
     </View>
+
+      {/* ── 2. Select Filing Mode & Intent (Shown only when selected Region enables Assessment Applications) ── */}
+      {!isComplaintsOrRequest && allowAssessmentApplications && selectedRegionId.trim().length > 0 && (
+        <FilingIntentReviewCard
+          filingIntent={filingIntent}
+          onFilingIntentChange={onFilingIntentChange}
+          allowAssessmentApplications={allowAssessmentApplications}
+        />
+      )}
   </View>
 );
 }

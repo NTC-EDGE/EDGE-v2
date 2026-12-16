@@ -1,6 +1,13 @@
-import React, { useState } from 'react';
-import { StyleSheet, View, Text, TextInput } from 'react-native';
+import React, { useState, useEffect } from 'react';
+import { StyleSheet, View, Text, TextInput, TouchableOpacity } from 'react-native';
 import { COLORS, SPACING, RADIUS, TYPOGRAPHY, ConfirmationModal, useTheme } from '@edge/ui';
+import type { ReturnTargetDto } from '@edge/api';
+
+export interface DeclineReturnTargetOption {
+  value: ReturnTargetDto;
+  label: string;
+  statusLabel: string;
+}
 
 interface DeclineModalProps {
   visible: boolean;
@@ -10,7 +17,9 @@ interface DeclineModalProps {
   reasonLabel?: string;
   placeholder?: string;
   isLoading?: boolean;
-  onConfirm: (noticeText: string) => void | Promise<void>;
+  returnTargetOptions?: DeclineReturnTargetOption[];
+  defaultReturnTarget?: ReturnTargetDto;
+  onConfirm: (noticeText: string, selectedTarget?: ReturnTargetDto) => void | Promise<void>;
   onCancel: () => void;
 }
 
@@ -19,16 +28,27 @@ export function DeclineModal({
   applicantName,
   title = 'Return Application',
   confirmText = 'Confirm Return',
-  reasonLabel = 'Reason / Notice of Discrepancy',
+  reasonLabel = 'Reason',
   placeholder = 'Describe the reason for returning this application...',
   isLoading = false,
+  returnTargetOptions,
+  defaultReturnTarget,
   onConfirm,
   onCancel,
 }: DeclineModalProps) {
   const { colors, isDark } = useTheme();
   const [noticeText, setNoticeText] = useState('');
+  const [selectedTarget, setSelectedTarget] = useState<ReturnTargetDto | undefined>(
+    defaultReturnTarget ?? returnTargetOptions?.[0]?.value
+  );
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSubmittingInternal, setIsSubmittingInternal] = useState(false);
+
+  useEffect(() => {
+    if (visible) {
+      setSelectedTarget(defaultReturnTarget ?? returnTargetOptions?.[0]?.value);
+    }
+  }, [visible, defaultReturnTarget, returnTargetOptions]);
 
   const trimmed = noticeText.trim();
   const canSubmit = trimmed.length >= 5;
@@ -36,7 +56,7 @@ export function DeclineModal({
 
   const handleConfirm = async () => {
     if (!trimmed) {
-      setErrorMessage('A return reason or notice of discrepancy is required.');
+      setErrorMessage('A return reason is required.');
       return;
     }
     if (trimmed.length < 5) {
@@ -46,7 +66,7 @@ export function DeclineModal({
     setErrorMessage(null);
     setIsSubmittingInternal(true);
     try {
-      await onConfirm(trimmed);
+      await onConfirm(trimmed, selectedTarget);
       setNoticeText('');
     } finally {
       setIsSubmittingInternal(false);
@@ -75,7 +95,7 @@ export function DeclineModal({
             color: isDark ? colors.neutral[400] : COLORS.neutral[500],
             textAlign: 'center',
             lineHeight: 22,
-            marginBottom: 20,
+            marginBottom: 16,
           }}
         >
           Return application for{' '}
@@ -93,6 +113,69 @@ export function DeclineModal({
       onCancel={handleCancel}
     >
       <View style={styles.textAreaWrapper}>
+        {returnTargetOptions !== undefined && returnTargetOptions.length > 0 ? (
+          <View style={styles.targetSection}>
+            <Text style={[styles.label, { color: isDark ? colors.neutral[300] : COLORS.neutral[700] }]}>
+              Return To <Text style={styles.required}>*</Text>
+            </Text>
+            <View style={styles.targetRow}>
+              {returnTargetOptions.map((opt) => {
+                const isSelected = selectedTarget === opt.value;
+                return (
+                  <TouchableOpacity
+                    key={opt.value}
+                    activeOpacity={0.8}
+                    disabled={isBusy}
+                    onPress={() => setSelectedTarget(opt.value)}
+                    style={[
+                      styles.targetOption,
+                      {
+                        borderColor: isSelected
+                          ? COLORS.brand[600]
+                          : isDark
+                          ? colors.neutral[700]
+                          : COLORS.neutral[300],
+                        backgroundColor: isSelected
+                          ? isDark
+                            ? 'rgba(37, 99, 235, 0.16)'
+                            : '#EFF6FF'
+                          : isDark
+                          ? colors.neutral[900]
+                          : COLORS.neutral[50],
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.targetLabel,
+                        {
+                          color: isSelected
+                            ? isDark
+                              ? '#93C5FD'
+                              : COLORS.brand[700]
+                            : isDark
+                            ? colors.neutral[200]
+                            : COLORS.neutral[800],
+                        },
+                      ]}
+                    >
+                      {opt.label}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.targetStatus,
+                        { color: isDark ? colors.neutral[400] : COLORS.neutral[500] },
+                      ]}
+                    >
+                      {opt.statusLabel}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
+        ) : null}
+
         <Text style={[styles.label, { color: isDark ? colors.neutral[300] : COLORS.neutral[700] }]}>
           {reasonLabel} <Text style={styles.required}>*</Text>
         </Text>
@@ -140,6 +223,32 @@ export function DeclineModal({
 const styles = StyleSheet.create({
   textAreaWrapper: {
     width: '100%',
+  },
+  targetSection: {
+    marginBottom: SPACING[12],
+  },
+  targetRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: SPACING[8],
+  },
+  targetOption: {
+    flex: 1,
+    minWidth: 140,
+    borderWidth: 1.5,
+    borderRadius: RADIUS.input,
+    paddingHorizontal: SPACING[12],
+    paddingVertical: SPACING[10],
+  },
+  targetLabel: {
+    fontFamily: TYPOGRAPHY.fonts.primary,
+    fontSize: 13,
+    fontWeight: TYPOGRAPHY.weights.semibold,
+  },
+  targetStatus: {
+    fontFamily: TYPOGRAPHY.fonts.primary,
+    fontSize: 11,
+    marginTop: 2,
   },
   label: {
     fontFamily: TYPOGRAPHY.fonts.primary,

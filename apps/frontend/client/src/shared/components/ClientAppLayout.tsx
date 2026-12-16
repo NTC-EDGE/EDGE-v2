@@ -371,11 +371,16 @@ export function ClientAppLayout({
         }
       } else if (!serverCoveredAppIds.has(app.id)) {
         // Fallback only for historical applications created before UserNotification persistence existed
+        const isInternalBounce =
+          app.status === "ReturnedForEvaluation" ||
+          app.status === "ReturnedForOp";
         const isPendingPayment =
-          app.status === "PendingPayment" ||
-          (app.status !== "ForIssuance" &&
-            Array.isArray(app.statementsOfAccount) &&
-            app.statementsOfAccount.some((s: StatementOfAccountDto) => s.status === "Approved"));
+          !isInternalBounce &&
+          (app.status === "PendingPayment" ||
+            (app.status !== "ForIssuance" &&
+              app.status !== "Returned" &&
+              Array.isArray(app.statementsOfAccount) &&
+              app.statementsOfAccount.some((s: StatementOfAccountDto) => s.status === "Approved")));
 
         if (app.status === "Returned") {
           list.push({

@@ -27,7 +27,10 @@ export function UserCard({ user, onView, onEdit, onDelete }: UserCardProps) {
   const [menuAnchor, setMenuAnchor] = useState<ActionPopoverAnchorRect | null>(null);
   const menuBtnRef = useRef<View | null>(null);
 
-  const handleTogglePopover = () => {
+  const handleTogglePopover = (e: { stopPropagation?: () => void }) => {
+    if (typeof e.stopPropagation === 'function') {
+      e.stopPropagation();
+    }
     if (showPopover) {
       setShowPopover(false);
       setMenuAnchor(null);
@@ -41,12 +44,22 @@ export function UserCard({ user, onView, onEdit, onDelete }: UserCardProps) {
 
   const handleAction = (action: 'view' | 'edit' | 'delete') => {
     setShowPopover(false);
+    setMenuAnchor(null);
+    const runAction = () => {
+      if (action === 'view') {
+        onView(user);
+      } else if (action === 'edit') {
+        onEdit(user);
+      } else if (action === 'delete') {
+        onDelete(user);
+      }
+    };
     if (action === 'view') {
-      onView(user);
-    } else if (action === 'edit') {
-      onEdit(user);
-    } else if (action === 'delete') {
-      onDelete(user);
+      runAction();
+    } else if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => runAction());
+    } else {
+      setTimeout(runAction, 0);
     }
   };
 

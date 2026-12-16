@@ -598,22 +598,23 @@ public static class ConditionalComputationRuleEvaluator
         {
             if (totalAnnualSurchargeableBase > 0m)
             {
-                var (mult, desc) = SurchargeCalculator.CalculateSurchargeTier(request.ExpirationDate.Value, asOfDate);
-                if (mult > 0m)
+                var tier = SurchargeCalculator.CalculateSurchargeTierDetailed(request.ExpirationDate.Value, asOfDate);
+                if (tier.RateMultiplier > 0m)
                 {
-                    var surAmt = SurchargeCalculator.RoundCurrency(totalAnnualSurchargeableBase * mult);
+                    var surAmt = SurchargeCalculator.RoundCurrency(totalAnnualSurchargeableBase * tier.RateMultiplier);
                     surchargeAmount += surAmt;
                     lineItems.Add(new CalculatedFeeLineItemDto(
                         Particular: "Surcharge (Late Renewal Penalty)",
                         ItemCode: FeeConstants.Codes.Surcharge,
-                        Description: desc,
+                        Description: tier.Description,
                         ValidityYears: 0,
                         NoOfUnits: 1,
                         FeeRate: surAmt,
                         Amount: surAmt,
                         IsSurcharge: true,
                         IsTax: false,
-                        CalculationNote: $"Annual Base ₱{totalAnnualSurchargeableBase:N2} × {mult:P0} = ₱{surAmt:N2}"
+                        CalculationNote: $"Annual Base ₱{totalAnnualSurchargeableBase:N2} × {tier.RateMultiplier:0.##} ({tier.Percentage:0.##}%) = ₱{surAmt:N2}",
+                        Percentage: tier.Percentage
                     ));
                 }
             }
@@ -624,6 +625,7 @@ public static class ConditionalComputationRuleEvaluator
                 if (sufMult > 0m)
                 {
                     var surSufAmt = SurchargeCalculator.RoundCurrency(totalAnnualSufBase * sufMult);
+                    var sufPct = Math.Round(sufMult * 100m, 2, MidpointRounding.AwayFromZero);
                     surchargeAmount += surSufAmt;
                     lineItems.Add(new CalculatedFeeLineItemDto(
                         Particular: "SUF Surcharge (Late Renewal Penalty)",
@@ -635,7 +637,8 @@ public static class ConditionalComputationRuleEvaluator
                         Amount: surSufAmt,
                         IsSurcharge: true,
                         IsTax: false,
-                        CalculationNote: $"Annual SUF Base ₱{totalAnnualSufBase:N2} × {sufMult:P0} = ₱{surSufAmt:N2}"
+                        CalculationNote: $"Annual SUF Base ₱{totalAnnualSufBase:N2} × {sufMult:P0} = ₱{surSufAmt:N2}",
+                        Percentage: sufPct
                     ));
                 }
             }

@@ -108,7 +108,7 @@ export function GeneralBulkApplicationFlow({
   selectedScheduleId = null,
   filingIntent = "Regular",
   onFilingIntentChange,
-  allowAssessmentApplications = true,
+  allowAssessmentApplications = false,
   triggerBulkSubmit = 0,
 }: GeneralBulkApplicationFlowProps) {
   const { width } = useWindowDimensions();

@@ -36,6 +36,7 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
     private readonly ITenantDataVisibilityService? _tenantDataVisibilityService;
     private readonly IUacsAccountRepository? _uacsAccountRepository;
     private readonly IOrBookletRepository? _orBookletRepository;
+    private readonly IOfficerProcessingReportRepository? _officerProcessingReportRepository;
 
     public GenerateStatutoryReportPdfQueryHandler(
         IApplicationFullRepository applicationRepository,
@@ -53,7 +54,8 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
         IClerkUserService? clerkUserService = null,
         ITenantDataVisibilityService? tenantDataVisibilityService = null,
         IUacsAccountRepository? uacsAccountRepository = null,
-        IOrBookletRepository? orBookletRepository = null)
+        IOrBookletRepository? orBookletRepository = null,
+        IOfficerProcessingReportRepository? officerProcessingReportRepository = null)
     {
         _applicationRepository = applicationRepository;
         _tenantRepository = tenantRepository;
@@ -71,6 +73,7 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
         _tenantDataVisibilityService = tenantDataVisibilityService;
         _uacsAccountRepository = uacsAccountRepository;
         _orBookletRepository = orBookletRepository;
+        _officerProcessingReportRepository = officerProcessingReportRepository;
     }
 
     public async Task<ApiResponse<StatutoryReportPdfResult>> Handle(
@@ -724,6 +727,7 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
             ReportConstants.BirDst01,
             ReportConstants.BtrInc01,
             ReportConstants.AppSumEval,
+            ReportConstants.StaffProcessing,
             ReportConstants.AppSumSvc,
             ReportConstants.AppSumEnt,
             ReportConstants.AppVol01,
@@ -889,6 +893,45 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
             }
         }
 
+        StaffProcessingReportDto? staffProcessingReport = null;
+        if (normalizedCode == ReportConstants.StaffProcessing.Code &&
+            _officerProcessingReportRepository != null &&
+            targetTenantId.HasValue && targetTenantId.Value != Guid.Empty &&
+            !skipAllGlobalOperationalData)
+        {
+            List<string>? parsedStaffOffices = null;
+            if (!string.IsNullOrWhiteSpace(request.FieldOffices))
+            {
+                parsedStaffOffices = request.FieldOffices
+                    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Where(o => !o.Equals("ALL", StringComparison.OrdinalIgnoreCase))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                if (parsedStaffOffices.Count == 0) parsedStaffOffices = null;
+            }
+
+            Guid? parsedOfficerUid = Guid.TryParse(trimmedSecondary, out var uid) ? uid : null;
+            var officerNameArg = parsedOfficerUid.HasValue ||
+                                 string.IsNullOrWhiteSpace(trimmedSecondary) ||
+                                 trimmedSecondary.Equals("all", StringComparison.OrdinalIgnoreCase)
+                ? null
+                : trimmedSecondary;
+
+            var startUtc = DateTime.SpecifyKind(filterStart.Date, DateTimeKind.Utc);
+            var endUtc = DateTime.SpecifyKind(filterEnd.Date.AddDays(1).AddTicks(-1), DateTimeKind.Utc);
+
+            staffProcessingReport = await _officerProcessingReportRepository.GetStaffProcessingReportAsync(
+                targetTenantId.Value,
+                startUtc,
+                endUtc,
+                parsedStaffOffices,
+                request.RoleFilter,
+                parsedOfficerUid,
+                officerNameArg,
+                includeDetails: string.Equals(effectiveFormat, ReportConstants.FormatNtcSheet, StringComparison.OrdinalIgnoreCase),
+                cancellationToken);
+        }
+
         var documentData = new StatutoryReportDocumentData
         {
             Code = matchedTemplate.Code,
@@ -911,6 +954,7 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
             Signatories = reportSignatories,
             SecondaryFilter = trimmedSecondary,
             ServiceTypeFilter = trimmedServiceType,
+            RoleFilter = string.IsNullOrWhiteSpace(request.RoleFilter) ? null : request.RoleFilter.Trim(),
             FieldOfficeFilter = fieldOfficeFilterLabel,
             Applications = filteredApps,
             Transactions = filteredTx,
@@ -924,7 +968,8 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
             FeedbackCount = artaCsmData?.TotalRespondents ?? filteredFeedback.Count,
             AverageCsat = avgCsat,
             ArtaCsmData = artaCsmData,
-            UacsCatalog = uacsCatalog
+            UacsCatalog = uacsCatalog,
+            StaffProcessingReport = staffProcessingReport
         };
 
         byte[] pdfBytes = _pdfGenerator.GeneratePdf(documentData);

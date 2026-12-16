@@ -76,15 +76,19 @@ public class ReturnSoaCommandHandlerTests
     }
 
     [Fact]
-    public async Task Handle_ShouldSetSoaAndApplicationToReturned_WhenReturnedByAccountant()
+    public async Task Handle_ShouldSetApplicationToReturnedForEvaluation_AndPreserveSavedSoaNotes_WhenReturnedByAccountant()
     {
         // Arrange
         var appId = Guid.NewGuid();
+        var savedNoteId = Guid.NewGuid();
+        const string savedSoaNote = "<b>Payment valid for 30 days.</b>";
         var soa = new StatementOfAccount
         {
             Id = Guid.NewGuid(),
             ApplicationId = appId,
             Status = SoaStatus.Pending,
+            SoaNoteId = savedNoteId,
+            Remarks = savedSoaNote,
         };
 
         var app = new Domain.Entities.Application
@@ -109,15 +113,16 @@ public class ReturnSoaCommandHandlerTests
         // Assert
         result.Succeeded.Should().BeTrue();
         soa.Status.Should().Be(SoaStatus.Returned);
-        soa.Remarks.Should().Be("Fee computation needs adjustment");
+        soa.Remarks.Should().Be(savedSoaNote);
+        soa.SoaNoteId.Should().Be(savedNoteId);
 
-        app.Status.Should().Be(ApplicationStatus.Returned);
+        app.Status.Should().Be(ApplicationStatus.ReturnedForEvaluation);
         app.Remarks.Should().Contain("Fee computation needs adjustment");
 
-        _repositoryMock.Verify(r => r.AddSoaHistoryAsync(It.Is<SoaHistory>(h => h.ToStatus == SoaStatus.Returned && h.StaffRole == "Accountant"), It.IsAny<CancellationToken>()), Times.Once);
+        _repositoryMock.Verify(r => r.AddSoaHistoryAsync(It.Is<SoaHistory>(h => h.ToStatus == SoaStatus.Returned && h.StaffRole == "Accountant" && h.Remarks == "Fee computation needs adjustment"), It.IsAny<CancellationToken>()), Times.Once);
         _repositoryMock.Verify(r => r.UpdateAsync(app, It.IsAny<CancellationToken>()), Times.Once);
-        _repositoryMock.Verify(r => r.AddApplicationStatusHistoryAsync(It.Is<ApplicationStatusHistory>(h => h.Status == ApplicationStatus.Returned), It.IsAny<CancellationToken>()), Times.Once);
-        _repositoryMock.Verify(r => r.AddApplicationHistoryAsync(It.Is<ApplicationHistory>(h => h.ToStatus == ApplicationStatus.Returned && h.StaffRole == "Accountant"), It.IsAny<CancellationToken>()), Times.Once);
+        _repositoryMock.Verify(r => r.AddApplicationStatusHistoryAsync(It.Is<ApplicationStatusHistory>(h => h.Status == ApplicationStatus.ReturnedForEvaluation), It.IsAny<CancellationToken>()), Times.Once);
+        _repositoryMock.Verify(r => r.AddApplicationHistoryAsync(It.Is<ApplicationHistory>(h => h.ToStatus == ApplicationStatus.ReturnedForEvaluation && h.StaffRole == "Accountant"), It.IsAny<CancellationToken>()), Times.Once);
         _unitOfWorkMock.Verify(u => u.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
 }

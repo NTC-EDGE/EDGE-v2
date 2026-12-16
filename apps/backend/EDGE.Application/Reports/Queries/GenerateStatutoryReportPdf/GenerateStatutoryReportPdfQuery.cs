@@ -14,5 +14,6 @@ public sealed record GenerateStatutoryReportPdfQuery(
     string? SecondaryFilter = null,
     string? FieldOffices = null,
     string? Format = null,
-    string? ServiceType = null
+    string? ServiceType = null,
+    string? RoleFilter = null
 ) : IRequest<ApiResponse<StatutoryReportPdfResult>>;

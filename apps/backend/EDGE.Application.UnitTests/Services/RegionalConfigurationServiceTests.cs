@@ -273,6 +273,31 @@ public class RegionalConfigurationServiceTests
     }
 
     [Fact]
+    public async Task GetClientServiceVisibilitySummary_ShouldRespectLegacyRegionalCodeFallbackForAssessmentPolicy()
+    {
+        _context.Tenants.Add(new Tenant
+        {
+            Id = _testTenantId,
+            Code = "R10",
+            Name = "Region X - Northern Mindanao",
+            IsActive = true
+        });
+        await _context.SaveChangesAsync();
+
+        _configs["RegionalConfig:10:AllowAssessmentApplications"] = new SystemConfig
+        {
+            Key = "RegionalConfig:10:AllowAssessmentApplications",
+            Value = "false",
+            Category = "TenantRegionalConfig",
+            DataType = "Boolean"
+        };
+
+        var summary = await _service.GetClientServiceVisibilitySummaryAsync();
+        summary.TenantAssessmentApplicationsMap.Should().ContainKey(_testTenantId);
+        summary.TenantAssessmentApplicationsMap[_testTenantId].Should().BeFalse();
+    }
+
+    [Fact]
     public async Task IssuanceApprovalWorkflowSettings_ShouldDefaultSafely_AndRoundTripPerTenant()
     {
         _context.Tenants.Add(new Tenant

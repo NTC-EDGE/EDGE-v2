@@ -544,7 +544,16 @@ public static class ApplicationEndpoints
     public static async Task<IResult> GetApplicationById(Guid id, IMediator mediator)
     {
         var result = await mediator.Send(new GetApplicationByIdQuery(id));
-        return result.Succeeded ? Results.Ok(result) : Results.NotFound(result);
+        if (result.Succeeded)
+        {
+            return Results.Ok(result);
+        }
+        if (!string.IsNullOrWhiteSpace(result.Message) &&
+            result.Message.Contains("403 Forbidden", StringComparison.OrdinalIgnoreCase))
+        {
+            return Results.Json(result, statusCode: StatusCodes.Status403Forbidden);
+        }
+        return Results.NotFound(result);
     }
 
     [HasPermission(Permissions.ReadApplication)]

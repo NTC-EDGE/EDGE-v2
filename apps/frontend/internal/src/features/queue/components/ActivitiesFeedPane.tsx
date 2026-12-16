@@ -52,7 +52,7 @@ type SortOrder = "newest" | "oldest";
 type FilterStatus =
   | Extract<
       ApplicationStatus,
-      "Approved" | "Returned" | "Completed" | "ForIssuance" | "PendingPayment"
+      "Approved" | "Returned" | "ReturnedForEvaluation" | "ReturnedForOp" | "Completed" | "ForIssuance" | "PendingPayment"
     >
   | "ForAssessment";
 
@@ -72,14 +72,16 @@ const FILTER_MODES: {
 const FILTER_STATUSES: {
   label: string;
   value: FilterStatus;
-  icon: "check-circle" | "x-circle" | "calendar" | "award" | "credit-card" | "file-text";
+  icon: "check-circle" | "x-circle" | "calendar" | "award" | "credit-card" | "file-text" | "rotate-ccw";
 }[] = [
-  { label: "For Assessment",      value: "ForAssessment",  icon: "file-text" },
-  { label: "For Payment", value: "PendingPayment", icon: "credit-card" },
-  { label: "Approved",            value: "Approved",       icon: "check-circle" },
-  { label: "Returned",            value: "Returned",       icon: "x-circle" },
-  { label: "Completed",           value: "Completed",      icon: "calendar" },
-  { label: "For Issuance",        value: "ForIssuance",    icon: "award" },
+  { label: "For Assessment",          value: "ForAssessment",         icon: "file-text" },
+  { label: "For Payment",             value: "PendingPayment",        icon: "credit-card" },
+  { label: "Approved",                value: "Approved",              icon: "check-circle" },
+  { label: "Returned to Client",      value: "Returned",              icon: "x-circle" },
+  { label: "Returned for Evaluation", value: "ReturnedForEvaluation", icon: "rotate-ccw" },
+  { label: "Returned for OP",         value: "ReturnedForOp",         icon: "rotate-ccw" },
+  { label: "Completed",               value: "Completed",             icon: "calendar" },
+  { label: "For Issuance",            value: "ForIssuance",           icon: "award" },
 ];
 
 const FILTER_CATEGORIES: {

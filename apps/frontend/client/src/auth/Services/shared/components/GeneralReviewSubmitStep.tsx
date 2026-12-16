@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { EditedImageResult } from '@edge/ui';
 import { DocumentPreviewModal } from '../../../../shared/components/DocumentPreviewModal';
 import { GeneralReviewSubmitStepProps, PreviewFileTarget } from './generalReview/generalReviewTypes';
 import { useGeneralReviewData } from './generalReview/useGeneralReviewData';
@@ -26,7 +27,8 @@ export function GeneralReviewSubmitStep(props: GeneralReviewSubmitStepProps) {
     variantRequirements = [],
     filingIntent = 'Regular',
     onFilingIntentChange,
-    allowAssessmentApplications = true,
+    allowAssessmentApplications = false,
+    onUpdateUpload,
   } = props;
 
   const isIndividualApp = isServiceVariantIndividual(
@@ -38,6 +40,7 @@ export function GeneralReviewSubmitStep(props: GeneralReviewSubmitStepProps) {
 
   const [previewFile, setPreviewFile] = useState<PreviewFileTarget>(null);
   const [previewLabel, setPreviewLabel] = useState<string>('');
+  const [previewUploadKey, setPreviewUploadKey] = useState<string | null>(null);
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
 
   const isComplaintsOrRequest = Boolean(
@@ -60,10 +63,23 @@ export function GeneralReviewSubmitStep(props: GeneralReviewSubmitStepProps) {
     formFieldValues: reviewData.formFieldValues,
   });
 
-  const handlePreviewFile = (file: PreviewFileTarget, label: string) => {
+  const handlePreviewFile = (file: PreviewFileTarget, label: string, uploadKey?: string) => {
     setPreviewFile(file);
     setPreviewLabel(label);
+    setPreviewUploadKey(uploadKey ?? null);
     setIsPreviewOpen(true);
+  };
+
+  const handleSaveEditedReviewImage = (result: EditedImageResult) => {
+    if (previewUploadKey !== null && onUpdateUpload !== undefined) {
+      onUpdateUpload(previewUploadKey, {
+        name: result.name,
+        uri: result.uri,
+        type: result.type,
+        file: result.file ?? result.blob,
+      });
+      setPreviewFile({ name: result.name, uri: result.uri });
+    }
   };
 
   return (
@@ -143,7 +159,8 @@ export function GeneralReviewSubmitStep(props: GeneralReviewSubmitStepProps) {
         onClose={() => setIsPreviewOpen(false)}
         file={previewFile}
         label={previewLabel}
-        allowEditImage={true}
+        allowEditImage={previewUploadKey !== null && onUpdateUpload !== undefined}
+        onSaveEditedImage={handleSaveEditedReviewImage}
       />
     </>
   );

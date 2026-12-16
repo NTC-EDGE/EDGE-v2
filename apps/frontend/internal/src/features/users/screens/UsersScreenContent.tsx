@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useRef } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import {
   StyleSheet,
   View,
@@ -39,86 +39,43 @@ type SubViewMode = 'list' | 'details';
 
 const ITEMS_PER_PAGE = 10;
 
+function deferNextFrame(fn: () => void): void {
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => fn());
+  } else {
+    setTimeout(fn, 0);
+  }
+}
+
 function TableActionCell({
   user,
-  activePopoverId,
-  setActivePopoverId,
-  onView,
-  onEdit,
-  onDelete,
+  isActive,
+  onOpenMenu,
 }: {
   user: User;
-  activePopoverId: string | null;
-  setActivePopoverId: (id: string | null) => void;
-  onView: (u: User) => void;
-  onEdit: (u: User) => void;
-  onDelete: (u: User) => void;
+  isActive: boolean;
+  onOpenMenu: (u: User, rect: ActionPopoverAnchorRect) => void;
 }) {
-  const isPopoverOpen = activePopoverId === user.id;
-  const [menuAnchor, setMenuAnchor] = useState<ActionPopoverAnchorRect | null>(null);
   const triggerRef = useRef<View | null>(null);
 
-  const handleToggle = () => {
-    if (isPopoverOpen) {
-      setActivePopoverId(null);
-      setMenuAnchor(null);
-      return;
-    }
-    measureViewAnchor(triggerRef, (rect) => {
-      setMenuAnchor(rect);
-      setActivePopoverId(user.id);
-    });
-  };
-
-  const handleAction = (action: 'view' | 'edit' | 'delete') => {
-    setActivePopoverId(null);
-    setMenuAnchor(null);
-    if (action === 'view') {
-      onView(user);
-    } else if (action === 'edit') {
-      onEdit(user);
-    } else if (action === 'delete') {
-      onDelete(user);
-    }
-  };
-
   return (
-    <View ref={triggerRef} collapsable={false} style={styles.tableActionWrapper}>
-      <Pressable
-        style={[styles.tableThreeDotsBtn, isPopoverOpen && styles.tableThreeDotsBtnActive]}
-        onPress={handleToggle}
-        accessibilityLabel="Actions Menu"
-      >
-        <Lucide name="more-vertical" size={16} color={COLORS.neutral[700]} />
-      </Pressable>
-
-      <ActionPopoverMenu
-        visible={isPopoverOpen}
-        anchor={menuAnchor}
-        onClose={() => {
-          setActivePopoverId(null);
-          setMenuAnchor(null);
-        }}
-        menuWidth={185}
-        estimatedMenuHeight={150}
-      >
-        <Pressable style={styles.popoverItem} onPress={() => handleAction('view')}>
-          <Lucide name="eye" size={14} color={COLORS.brand[700]} style={styles.popoverIcon} />
-          <Text style={styles.popoverItemText}>View Dossier</Text>
+    <View style={styles.tableActionWrapper}>
+      <View ref={triggerRef} collapsable={false}>
+        <Pressable
+          style={[styles.tableThreeDotsBtn, isActive && styles.tableThreeDotsBtnActive]}
+          onPress={(e) => {
+            if ('stopPropagation' in e && typeof e.stopPropagation === 'function') {
+              e.stopPropagation();
+            }
+            measureViewAnchor(triggerRef, (rect) => {
+              onOpenMenu(user, rect);
+            });
+          }}
+          accessibilityLabel="Actions Menu"
+        >
+          <Lucide name="more-vertical" size={16} color={COLORS.neutral[700]} />
         </Pressable>
-
-        <Pressable style={styles.popoverItem} onPress={() => handleAction('edit')}>
-          <Lucide name="edit-2" size={14} color={COLORS.brand[700]} style={styles.popoverIcon} />
-          <Text style={styles.popoverItemText}>Edit Permittee</Text>
-        </Pressable>
-
-        <View style={styles.popoverDivider} />
-
-        <Pressable style={styles.popoverItemDanger} onPress={() => handleAction('delete')}>
-          <Lucide name="trash-2" size={14} color={COLORS.semantic.error} style={styles.popoverIcon} />
-          <Text style={styles.popoverItemTextDanger}>Archive Record</Text>
-        </Pressable>
-      </ActionPopoverMenu>
+      </View>
     </View>
   );
 }
@@ -186,7 +143,19 @@ export function UsersScreenContent({
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [deletingUser, setDeletingUser] = useState<User | null>(null);
 
-  const [activePopoverId, setActivePopoverId] = useState<string | null>(null);
+  const [activeTableMenu, setActiveTableMenu] = useState<{
+    user: User;
+    anchor: ActionPopoverAnchorRect;
+  } | null>(null);
+
+  const handleOpenTableMenu = useCallback((user: User, anchor: ActionPopoverAnchorRect) => {
+    setActiveTableMenu((prev) => {
+      if (prev !== null && prev.user.id === user.id) {
+        return null;
+      }
+      return { user, anchor };
+    });
+  }, []);
 
   const showToast = (msg: string, variant: 'success' | 'error' | 'info' = 'success') => {
     if (variant === 'error') {
@@ -254,20 +223,36 @@ export function UsersScreenContent({
     setIsFormModalOpen(true);
   };
 
-  const handleOpenEditModal = (user: User) => {
+  const handleOpenEditModal = useCallback((user: User) => {
     setEditingUser(user);
     setIsFormModalOpen(true);
-  };
+  }, []);
 
-  const handleOpenDetailsPage = (user: User) => {
+  const handleOpenDetailsPage = useCallback((user: User) => {
     setViewingUser(user);
     setSubView('details');
-  };
+  }, []);
 
-  const handleOpenDeleteModal = (user: User) => {
+  const handleOpenDeleteModal = useCallback((user: User) => {
     setDeletingUser(user);
     setIsDeleteModalOpen(true);
-  };
+  }, []);
+
+  const handleTableMenuAction = useCallback(
+    (action: 'view' | 'edit' | 'delete') => {
+      if (activeTableMenu === null) return;
+      const targetUser = activeTableMenu.user;
+      setActiveTableMenu(null);
+      if (action === 'view') {
+        handleOpenDetailsPage(targetUser);
+      } else if (action === 'edit') {
+        deferNextFrame(() => handleOpenEditModal(targetUser));
+      } else if (action === 'delete') {
+        deferNextFrame(() => handleOpenDeleteModal(targetUser));
+      }
+    },
+    [activeTableMenu, handleOpenDetailsPage, handleOpenEditModal, handleOpenDeleteModal]
+  );
 
   const handleSaveUser = (data: Omit<User, 'id'> & { id?: string }) => {
     if (editingUser) {
@@ -402,32 +387,27 @@ export function UsersScreenContent({
         cell: (info) => (
           <TableActionCell
             user={info.row.original}
-            activePopoverId={activePopoverId}
-            setActivePopoverId={setActivePopoverId}
-            onView={handleOpenDetailsPage}
-            onEdit={handleOpenEditModal}
-            onDelete={handleOpenDeleteModal}
+            isActive={false}
+            onOpenMenu={handleOpenTableMenu}
           />
         ),
         meta: { flex: 0.7 },
       },
     ],
-    [activePopoverId]
+    [handleOpenTableMenu]
   );
 
-  if (subView === 'details' && viewingUser) {
-    return (
-      <UserDetailsScreen
-        user={viewingUser}
-        onBack={() => { setSubView('list'); setViewingUser(null); }}
-        onEdit={handleOpenEditModal}
-        onDelete={handleOpenDeleteModal}
-      />
-    );
-  }
-
   return (
-    <View style={styles.screenContainer}>
+    <>
+      {subView === 'details' && viewingUser ? (
+        <UserDetailsScreen
+          user={viewingUser}
+          onBack={() => { setSubView('list'); setViewingUser(null); }}
+          onEdit={handleOpenEditModal}
+          onDelete={handleOpenDeleteModal}
+        />
+      ) : (
+        <View style={styles.screenContainer}>
       <View style={[styles.headerSection, isMobile && styles.headerSectionMobile]}>
         <View style={styles.headerTitleGroup}>
           <View style={styles.tenantTagRow}>
@@ -550,9 +530,37 @@ export function UsersScreenContent({
         <View style={styles.cardsGrid}>{paginatedUsers.map((u) => <UserCard key={u.id} user={u} onView={handleOpenDetailsPage} onEdit={handleOpenEditModal} onDelete={handleOpenDeleteModal} />)}</View>
       )}
 
+        </View>
+      )}
+
+      <ActionPopoverMenu
+        visible={activeTableMenu !== null}
+        anchor={activeTableMenu?.anchor ?? null}
+        onClose={() => setActiveTableMenu(null)}
+        menuWidth={185}
+        estimatedMenuHeight={150}
+      >
+        <Pressable style={styles.popoverItem} onPress={() => handleTableMenuAction('view')}>
+          <Lucide name="eye" size={14} color={COLORS.brand[700]} style={styles.popoverIcon} />
+          <Text style={styles.popoverItemText}>View Dossier</Text>
+        </Pressable>
+
+        <Pressable style={styles.popoverItem} onPress={() => handleTableMenuAction('edit')}>
+          <Lucide name="edit-2" size={14} color={COLORS.brand[700]} style={styles.popoverIcon} />
+          <Text style={styles.popoverItemText}>Edit Permittee</Text>
+        </Pressable>
+
+        <View style={styles.popoverDivider} />
+
+        <Pressable style={styles.popoverItemDanger} onPress={() => handleTableMenuAction('delete')}>
+          <Lucide name="trash-2" size={14} color={COLORS.semantic.error} style={styles.popoverIcon} />
+          <Text style={styles.popoverItemTextDanger}>Archive Record</Text>
+        </Pressable>
+      </ActionPopoverMenu>
+
       <UserFormModal isOpen={isFormModalOpen} onClose={() => setIsFormModalOpen(false)} onSubmit={handleSaveUser} userToEdit={editingUser} />
       <DeleteUserConfirmModal isOpen={isDeleteModalOpen} onClose={() => setIsDeleteModalOpen(false)} onConfirm={handleConfirmDelete} user={deletingUser} />
-    </View>
+    </>
   );
 }
 
