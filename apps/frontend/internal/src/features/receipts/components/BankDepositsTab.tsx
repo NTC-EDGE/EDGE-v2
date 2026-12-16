@@ -9,7 +9,11 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { Icon as Lucide, useTheme } from '@edge/ui';
-import { BankDepositDto, OfficialReceiptDto } from '@edge/api';
+import {
+  BankDepositDto,
+  OfficialReceiptDto,
+  computeReceiptsDepositSeparation,
+} from '@edge/api';
 import { usePermissions } from '../../shell/context/PermissionContext';
 import { useRole } from '../../shell/context/RoleContext';
 
@@ -57,7 +61,8 @@ export function BankDepositsTab({
     currentRole === 'Cashier' ||
     hasPermission('receipts.deposit');
 
-  const undepositedTotal = undepositedReceipts.reduce((sum, r) => sum + r.amount, 0);
+  const undepositedSummary = computeReceiptsDepositSeparation(undepositedReceipts);
+  const undepositedTotal = undepositedSummary.otherTotal + undepositedSummary.dstTotal;
   const totalDeposited = deposits.reduce((sum, d) => sum + d.totalAmount, 0);
 
   return (
@@ -69,7 +74,11 @@ export function BankDepositsTab({
           <Text style={[styles.statNumber, { color: '#D97706' }]}>
             ₱{undepositedTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
           </Text>
-          <Text style={[styles.statSub, { color: colors.neutral[600] }]}>{undepositedReceipts.length} receipts awaiting deposit</Text>
+          <Text style={[styles.statSub, { color: colors.neutral[600] }]}>
+            {undepositedSummary.hasOtherCollections && undepositedSummary.hasDst
+              ? `Other: ₱${undepositedSummary.otherTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} • DST: ₱${undepositedSummary.dstTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+              : `${undepositedReceipts.length} receipts awaiting deposit`}
+          </Text>
         </View>
 
         <View style={[styles.statCard, { backgroundColor: colors.cardBg, borderColor: colors.border }]}>

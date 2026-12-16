@@ -24,7 +24,8 @@ public record CreateBankDepositCommand(
     decimal CheckAmount,
     List<Guid> OfficialReceiptIds,
     Guid? DepositSlipAttachmentId = null,
-    string? Remarks = null
+    string? Remarks = null,
+    string? DepositCategory = null
 ) : IRequest<ApiResponse<BankDepositDto>>;
 
 public class CreateBankDepositCommandValidator : AbstractValidator<CreateBankDepositCommand>
@@ -89,7 +90,7 @@ public class CreateBankDepositCommandHandler : IRequestHandler<CreateBankDeposit
             return ApiResponse<BankDepositDto>.Fail($"Deposit slip number '{request.DepositSlipNumber}' already exists for this tenant.");
         }
 
-        var linkedReceipts = new List<OfficialReceipt>();
+        var candidateReceipts = new List<OfficialReceipt>();
         if (request.OfficialReceiptIds != null && request.OfficialReceiptIds.Count > 0)
         {
             foreach (var receiptId in request.OfficialReceiptIds.Distinct())
@@ -98,10 +99,9 @@ public class CreateBankDepositCommandHandler : IRequestHandler<CreateBankDeposit
                 if (receipt != null
                     && receipt.TenantId == request.TenantId
                     && receipt.Status == ReceiptStatus.Issued
-                    && receipt.DepositId == null
-                    && receipt.DstDepositId == null)
+                    && (receipt.DepositId == null || receipt.DstDepositId == null))
                 {
-                    linkedReceipts.Add(receipt);
+                    candidateReceipts.Add(receipt);
                 }
             }
         }
@@ -116,22 +116,37 @@ public class CreateBankDepositCommandHandler : IRequestHandler<CreateBankDeposit
             }
         }
 
-        var separation = NgcdsFeeBucketClassifier.ComputeReceiptSeparation(linkedReceipts, uacsCatalog);
+        var remaining = NgcdsFeeBucketClassifier.ComputeReceiptSeparation(candidateReceipts, uacsCatalog, remainingOnly: true);
         var isDstAccount = NgcdsFeeBucketClassifier.IsDstBankAccount(bankAccount);
-        var depositCategory = isDstAccount
-            ? NgcdsFeeBucketClassifier.DepositCategoryDst
-            : NgcdsFeeBucketClassifier.DepositCategoryOtherCollections;
 
-        if (linkedReceipts.Count > 0)
+        var requestedCategoryRaw = request.DepositCategory?.Trim();
+        string? explicitCategory = string.Equals(requestedCategoryRaw, NgcdsFeeBucketClassifier.DepositCategoryDst, StringComparison.OrdinalIgnoreCase)
+            ? NgcdsFeeBucketClassifier.DepositCategoryDst
+            : string.Equals(requestedCategoryRaw, NgcdsFeeBucketClassifier.DepositCategoryOtherCollections, StringComparison.OrdinalIgnoreCase)
+                ? NgcdsFeeBucketClassifier.DepositCategoryOtherCollections
+                : null;
+
+        var depositCategory = explicitCategory
+            ?? (isDstAccount
+                ? NgcdsFeeBucketClassifier.DepositCategoryDst
+                : NgcdsFeeBucketClassifier.DepositCategoryOtherCollections);
+
+        var linkedReceipts = new List<OfficialReceipt>();
+        decimal legCash = request.CashAmount;
+        decimal legCheck = request.CheckAmount;
+        decimal legTotal = request.CashAmount + request.CheckAmount;
+
+        if (candidateReceipts.Count > 0)
         {
-            if (separation.RequiresSeparation)
+            // Legacy/unscoped single-deposit request with both legs remaining must explicitly choose a single leg or separated deposit
+            if (explicitCategory == null && remaining.RequiresSeparation)
             {
                 return ApiResponse<BankDepositDto>.Fail(
-                    $"Per NTC MO No. 007-07-2026 (BTr TC No. 03-2025), Documentary Stamp Tax (DST: PHP {separation.DstTotal:N2}) must be deposited separately from Other Collections (PHP {separation.OtherTotal:N2}). Use separate deposit slips and depository bank accounts.",
+                    $"Per NTC MO No. 007-07-2026 (BTr TC No. 03-2025), Documentary Stamp Tax (DST: PHP {remaining.DstTotal:N2}) must be deposited separately from Other Collections (PHP {remaining.OtherTotal:N2}). Select either Other Fees, DST, or Both.",
                     ApiErrorCode.Validation);
             }
 
-            if (separation.HasDst && !separation.HasOtherCollections)
+            if (depositCategory == NgcdsFeeBucketClassifier.DepositCategoryDst)
             {
                 if (!isDstAccount)
                 {
@@ -139,9 +154,28 @@ public class CreateBankDepositCommandHandler : IRequestHandler<CreateBankDeposit
                         "Per NTC MO No. 007-07-2026 (BTr TC No. 03-2025), Documentary Stamp Tax (DST) collections must be deposited to a designated DST depository bank account (e.g. BTr-BIR-Doc Stamp / 3402-2829-15).",
                         ApiErrorCode.Validation);
                 }
-                depositCategory = NgcdsFeeBucketClassifier.DepositCategoryDst;
+                if (!remaining.HasDst)
+                {
+                    return ApiResponse<BankDepositDto>.Fail(
+                        "Selected official receipts have no remaining undeposited Documentary Stamp Tax (DST).",
+                        ApiErrorCode.Validation);
+                }
+
+                foreach (var r in candidateReceipts)
+                {
+                    if (r.DstDepositId != null) continue;
+                    var perOrRemaining = NgcdsFeeBucketClassifier.ComputeReceiptSeparation(new[] { r }, uacsCatalog, remainingOnly: true);
+                    if (perOrRemaining.HasDst)
+                    {
+                        linkedReceipts.Add(r);
+                    }
+                }
+
+                legCash = remaining.DstCash;
+                legCheck = remaining.DstCheck;
+                legTotal = remaining.DstTotal;
             }
-            else if (separation.HasOtherCollections && !separation.HasDst)
+            else
             {
                 if (isDstAccount)
                 {
@@ -149,7 +183,26 @@ public class CreateBankDepositCommandHandler : IRequestHandler<CreateBankDeposit
                         "Per NTC MO No. 007-07-2026 (BTr TC No. 03-2025), non-DST collections cannot be deposited into a DST-only depository bank account (BTr-BIR-Doc Stamp). Select a Regular Agency / Other Collections depository account.",
                         ApiErrorCode.Validation);
                 }
-                depositCategory = NgcdsFeeBucketClassifier.DepositCategoryOtherCollections;
+                if (!remaining.HasOtherCollections)
+                {
+                    return ApiResponse<BankDepositDto>.Fail(
+                        "Selected official receipts have no remaining undeposited Other Collections.",
+                        ApiErrorCode.Validation);
+                }
+
+                foreach (var r in candidateReceipts)
+                {
+                    if (r.DepositId != null) continue;
+                    var perOrRemaining = NgcdsFeeBucketClassifier.ComputeReceiptSeparation(new[] { r }, uacsCatalog, remainingOnly: true);
+                    if (perOrRemaining.HasOtherCollections)
+                    {
+                        linkedReceipts.Add(r);
+                    }
+                }
+
+                legCash = remaining.OtherCash;
+                legCheck = remaining.OtherCheck;
+                legTotal = remaining.OtherTotal;
             }
         }
 
@@ -159,9 +212,9 @@ public class CreateBankDepositCommandHandler : IRequestHandler<CreateBankDeposit
             DepositSlipNumber = request.DepositSlipNumber.Trim(),
             BankAccountId = request.BankAccountId,
             DepositDate = request.DepositDate,
-            CashAmount = request.CashAmount,
-            CheckAmount = request.CheckAmount,
-            TotalAmount = request.CashAmount + request.CheckAmount,
+            CashAmount = legCash,
+            CheckAmount = legCheck,
+            TotalAmount = legTotal,
             Status = DepositStatus.Deposited,
             DepositCategory = depositCategory,
             DepositedByUserId = cashierContext.UserId,
@@ -171,7 +224,7 @@ public class CreateBankDepositCommandHandler : IRequestHandler<CreateBankDeposit
 
         foreach (var receipt in linkedReceipts)
         {
-            receipt.Status = ReceiptStatus.Deposited;
+            var fullBreakdown = NgcdsFeeBucketClassifier.ComputeReceiptSeparation(new[] { receipt }, uacsCatalog, remainingOnly: false);
             if (depositCategory == NgcdsFeeBucketClassifier.DepositCategoryDst)
             {
                 receipt.DstDepositId = deposit.Id;
@@ -182,20 +235,13 @@ public class CreateBankDepositCommandHandler : IRequestHandler<CreateBankDeposit
                 receipt.DepositId = deposit.Id;
                 deposit.Receipts.Add(receipt);
             }
-        }
 
-        // If total amount was not explicitly provided but ORs are linked, recalculate amounts from ORs if zero
-        if (deposit.TotalAmount == 0 && linkedReceipts.Count > 0)
-        {
-            deposit.CashAmount = depositCategory == NgcdsFeeBucketClassifier.DepositCategoryDst
-                ? separation.DstCash
-                : separation.OtherCash;
-            deposit.CheckAmount = depositCategory == NgcdsFeeBucketClassifier.DepositCategoryDst
-                ? separation.DstCheck
-                : separation.OtherCheck;
-            deposit.TotalAmount = depositCategory == NgcdsFeeBucketClassifier.DepositCategoryDst
-                ? separation.DstTotal
-                : separation.OtherTotal;
+            bool otherDone = !fullBreakdown.HasOtherCollections || receipt.DepositId != null;
+            bool dstDone = !fullBreakdown.HasDst || receipt.DstDepositId != null;
+            if (otherDone && dstDone)
+            {
+                receipt.Status = ReceiptStatus.Deposited;
+            }
         }
 
         await _depositRepository.AddAsync(deposit, cancellationToken);

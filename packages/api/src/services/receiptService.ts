@@ -351,6 +351,7 @@ export interface CreateBankDepositPayload {
   officialReceiptIds: string[];
   depositSlipAttachmentId?: string | null;
   remarks?: string | null;
+  depositCategory?: 'OtherCollections' | 'Dst';
 }
 
 export interface CreateSeparatedBankDepositPayload {
@@ -437,10 +438,20 @@ export const receiptService = {
     });
   },
 
-  getUndepositedReceipts: async (tenantId: string) => {
+  getUndepositedReceipts: async (
+    tenantId: string,
+    options?: { fromDate?: string; toDate?: string }
+  ) => {
     return safeAsync(async () => {
+      const params: Record<string, string> = { tenantId };
+      if (options?.fromDate !== undefined && options.fromDate.length > 0) {
+        params.fromDate = options.fromDate;
+      }
+      if (options?.toDate !== undefined && options.toDate.length > 0) {
+        params.toDate = options.toDate;
+      }
       const res = await apiClient.get<{ data: OfficialReceiptDto[] }>('/api/v2/receipts/undeposited', {
-        params: { tenantId },
+        params,
       });
       return res.data.data;
     });

@@ -123,13 +123,49 @@ public class OfficialReceiptRepository : IOfficialReceiptRepository
             .ToListAsync(cancellationToken);
     }
 
-    public async Task<List<OfficialReceipt>> GetUndepositedReceiptsAsync(Guid tenantId, CancellationToken cancellationToken = default)
+    public async Task<List<OfficialReceipt>> GetUndepositedReceiptsAsync(
+        Guid tenantId,
+        DateTime? fromDate = null,
+        DateTime? toDate = null,
+        CancellationToken cancellationToken = default)
     {
-        return await _context.OfficialReceipts
+        var query = _context.OfficialReceipts
             .AsNoTracking()
             .Include(r => r.LineItems)
             .Include(r => r.IssuedByUser)
-            .Where(r => (tenantId == Guid.Empty || r.TenantId == tenantId) && r.Status == ReceiptStatus.Issued && r.DepositId == null && r.DstDepositId == null)
+            .Include(r => r.Deposit)
+            .Include(r => r.DstDeposit)
+            .Where(r => (tenantId == Guid.Empty || r.TenantId == tenantId)
+                && r.Status == ReceiptStatus.Issued
+                && (r.DepositId == null || r.DstDepositId == null));
+
+        if (fromDate.HasValue)
+        {
+            var fromUtc = fromDate.Value.Kind == DateTimeKind.Utc
+                ? fromDate.Value
+                : fromDate.Value.Kind == DateTimeKind.Local
+                    ? fromDate.Value.ToUniversalTime()
+                    : DateTime.SpecifyKind(fromDate.Value, DateTimeKind.Utc);
+            query = query.Where(r => r.IssuedAt >= fromUtc);
+        }
+
+        if (toDate.HasValue)
+        {
+            var rawTo = toDate.Value;
+            var toUtc = rawTo.Kind == DateTimeKind.Utc
+                ? rawTo
+                : rawTo.Kind == DateTimeKind.Local
+                    ? rawTo.ToUniversalTime()
+                    : DateTime.SpecifyKind(rawTo, DateTimeKind.Utc);
+            // If caller passed a date-only midnight value, include the entire day inclusively
+            if (rawTo.TimeOfDay == TimeSpan.Zero && rawTo.Kind == DateTimeKind.Unspecified)
+            {
+                toUtc = toUtc.Date.AddDays(1).AddTicks(-1);
+            }
+            query = query.Where(r => r.IssuedAt <= toUtc);
+        }
+
+        return await query
             .OrderBy(r => r.IssuedAt)
             .ToListAsync(cancellationToken);
     }

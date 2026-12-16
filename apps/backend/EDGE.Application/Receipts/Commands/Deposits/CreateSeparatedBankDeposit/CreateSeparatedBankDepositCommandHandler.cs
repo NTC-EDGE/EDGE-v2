@@ -143,8 +143,7 @@ public class CreateSeparatedBankDepositCommandHandler
             if (receipt != null
                 && receipt.TenantId == request.TenantId
                 && receipt.Status == ReceiptStatus.Issued
-                && receipt.DepositId == null
-                && receipt.DstDepositId == null)
+                && (receipt.DepositId == null || receipt.DstDepositId == null))
             {
                 linkedReceipts.Add(receipt);
             }
@@ -165,7 +164,7 @@ public class CreateSeparatedBankDepositCommandHandler
             }
         }
 
-        var separation = NgcdsFeeBucketClassifier.ComputeReceiptSeparation(linkedReceipts, uacsCatalog);
+        var separation = NgcdsFeeBucketClassifier.ComputeReceiptSeparation(linkedReceipts, uacsCatalog, remainingOnly: true);
         if (!separation.RequiresSeparation)
         {
             return ApiResponse<List<BankDepositDto>>.Fail(
@@ -211,17 +210,25 @@ public class CreateSeparatedBankDepositCommandHandler
 
         foreach (var receipt in linkedReceipts)
         {
-            var perOr = NgcdsFeeBucketClassifier.ComputeReceiptSeparation(new[] { receipt }, uacsCatalog);
-            receipt.Status = ReceiptStatus.Deposited;
-            if (perOr.HasOtherCollections)
+            var perOrRemaining = NgcdsFeeBucketClassifier.ComputeReceiptSeparation(new[] { receipt }, uacsCatalog, remainingOnly: true);
+            var perOrFull = NgcdsFeeBucketClassifier.ComputeReceiptSeparation(new[] { receipt }, uacsCatalog, remainingOnly: false);
+
+            if (perOrRemaining.HasOtherCollections && receipt.DepositId == null)
             {
                 receipt.DepositId = otherDeposit.Id;
                 otherDeposit.Receipts.Add(receipt);
             }
-            if (perOr.HasDst)
+            if (perOrRemaining.HasDst && receipt.DstDepositId == null)
             {
                 receipt.DstDepositId = dstDeposit.Id;
                 dstDeposit.DstReceipts.Add(receipt);
+            }
+
+            bool otherDone = !perOrFull.HasOtherCollections || receipt.DepositId != null;
+            bool dstDone = !perOrFull.HasDst || receipt.DstDepositId != null;
+            if (otherDone && dstDone)
+            {
+                receipt.Status = ReceiptStatus.Deposited;
             }
         }
 

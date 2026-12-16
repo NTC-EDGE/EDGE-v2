@@ -110,12 +110,26 @@ public partial class StatutoryReportDocument
                 else if (r.PaymentMethod == PaymentMethod.Online) onlineCollected += tx.Amount;
                 else cashCollected += tx.Amount;
 
-                if (r.Status == ReceiptStatus.Issued && r.DepositId == null && r.DstDepositId == null)
+                if (r.Status == ReceiptStatus.Issued)
                 {
-                    undepositedAmount += tx.Amount;
-                    undepositedOrCount++;
                     var b = ClassifyTransactionUacs(tx, r);
-                    undepositedDst += b.Dst;
+                    if (r.DepositId == null && r.DstDepositId == null)
+                    {
+                        undepositedAmount += tx.Amount;
+                        undepositedOrCount++;
+                        undepositedDst += b.Dst;
+                    }
+                    else if (r.DepositId != null && r.DstDepositId == null && b.Dst > 0m)
+                    {
+                        undepositedAmount += b.Dst;
+                        undepositedOrCount++;
+                        undepositedDst += b.Dst;
+                    }
+                    else if (r.DstDepositId != null && r.DepositId == null && tx.Amount > b.Dst)
+                    {
+                        undepositedAmount += Math.Max(0m, tx.Amount - b.Dst);
+                        undepositedOrCount++;
+                    }
                 }
             }
             else

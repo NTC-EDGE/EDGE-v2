@@ -82,6 +82,8 @@ export interface ReceiptDepositLike {
   amount: number;
   paymentMethod?: string | null;
   remarks?: string | null;
+  depositId?: string | null;
+  dstDepositId?: string | null;
   lineItems?: readonly NgcdsFeeLineLike[] | null;
 }
 
@@ -99,6 +101,7 @@ export interface ReceiptDepositSeparationSummary {
   hasOtherCollections: boolean;
   requiresSeparation: boolean;
   receiptDstAmounts: Record<string, number>;
+  receiptOtherAmounts: Record<string, number>;
 }
 
 const round2 = (value: number): number => Math.round(value * 100) / 100;
@@ -185,6 +188,7 @@ export function computeReceiptsDepositSeparation(
   let sufTotal = 0;
   let uplrfTotal = 0;
   const receiptDstAmounts: Record<string, number> = {};
+  const receiptOtherAmounts: Record<string, number> = {};
 
   if (!Array.isArray(receipts) || receipts.length === 0) {
     return {
@@ -201,6 +205,7 @@ export function computeReceiptsDepositSeparation(
       hasOtherCollections: false,
       requiresSeparation: false,
       receiptDstAmounts,
+      receiptOtherAmounts,
     };
   }
 
@@ -247,7 +252,28 @@ export function computeReceiptsDepositSeparation(
       }
     }
 
+    const skipOtherLeg =
+      typeof receipt.depositId === 'string' && receipt.depositId.trim().length > 0;
+    const skipDstLeg =
+      typeof receipt.dstDepositId === 'string' && receipt.dstDepositId.trim().length > 0;
+
+    if (skipOtherLeg) {
+      rOther = 0;
+      rOtherFees = 0;
+      rSuf = 0;
+      rUplrf = 0;
+    }
+    if (skipDstLeg) {
+      rDst = 0;
+    }
+
     receiptDstAmounts[receipt.id] = rDst;
+    receiptOtherAmounts[receipt.id] = rOther;
+
+    if (rDst <= 0 && rOther <= 0) {
+      continue;
+    }
+
     dstTotal = round2(dstTotal + rDst);
     otherTotal = round2(otherTotal + rOther);
     otherFeesTotal = round2(otherFeesTotal + rOtherFees);
@@ -277,12 +303,16 @@ export function computeReceiptsDepositSeparation(
 
         if (isDstItem) {
           matchedAny = true;
-          if (isCheck) bdDstCheck = round2(bdDstCheck + item.amount);
-          else bdDstCash = round2(bdDstCash + item.amount);
+          if (!skipDstLeg) {
+            if (isCheck) bdDstCheck = round2(bdDstCheck + item.amount);
+            else bdDstCash = round2(bdDstCash + item.amount);
+          }
         } else if (item.ngcdsBucket !== undefined && item.ngcdsBucket.length > 0) {
           matchedAny = true;
-          if (isCheck) bdOtherCheck = round2(bdOtherCheck + item.amount);
-          else bdOtherCash = round2(bdOtherCash + item.amount);
+          if (!skipOtherLeg) {
+            if (isCheck) bdOtherCheck = round2(bdOtherCheck + item.amount);
+            else bdOtherCash = round2(bdOtherCash + item.amount);
+          }
         }
       }
 
@@ -323,6 +353,7 @@ export function computeReceiptsDepositSeparation(
     hasOtherCollections: otherTotal > 0,
     requiresSeparation: dstTotal > 0 && otherTotal > 0,
     receiptDstAmounts,
+    receiptOtherAmounts,
   };
 }
 

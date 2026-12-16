@@ -297,11 +297,13 @@ public static class ReceiptEndpoints
     [HasPermission(Permissions.ReceiptsRead)]
     public static async Task<IResult> GetUndepositedReceipts(
         [FromQuery] string? tenantId,
+        [FromQuery] DateTime? fromDate,
+        [FromQuery] DateTime? toDate,
         IMediator mediator,
         ITenantContextService? tenantContextService = null)
     {
         var resolvedTenantId = ParseTenantId(tenantId, tenantContextService);
-        var result = await mediator.Send(new GetUndepositedReceiptsQuery(resolvedTenantId));
+        var result = await mediator.Send(new GetUndepositedReceiptsQuery(resolvedTenantId, fromDate, toDate));
         return Results.Ok(result);
     }
 

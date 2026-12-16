@@ -291,10 +291,12 @@ public static class NgcdsFeeBucketClassifier
     /// <summary>
     /// Splits a batch of Official Receipts into Documentary Stamp Tax (DST) vs. Other Collections
     /// (All Other Fees, SUF, UPLRF) with exact Cash and Check allocations pursuant to NTC MO No. 007-07-2026.
+    /// When <paramref name="remainingOnly"/> is true, legs already linked via DepositId / DstDepositId are excluded.
     /// </summary>
     public static ReceiptDepositSeparationResult ComputeReceiptSeparation(
         IEnumerable<OfficialReceipt>? receipts,
-        UacsCatalogSnapshot? catalog = null)
+        UacsCatalogSnapshot? catalog = null,
+        bool remainingOnly = false)
     {
         decimal dstTotal = 0m;
         decimal dstCash = 0m;
@@ -374,6 +376,26 @@ public static class NgcdsFeeBucketClassifier
                 }
             }
 
+            bool skipOtherLeg = remainingOnly && receipt.DepositId.HasValue;
+            bool skipDstLeg = remainingOnly && receipt.DstDepositId.HasValue;
+
+            if (skipOtherLeg)
+            {
+                rOther = 0m;
+                rOtherFees = 0m;
+                rSuf = 0m;
+                rUplrf = 0m;
+            }
+            if (skipDstLeg)
+            {
+                rDst = 0m;
+            }
+
+            if (rDst <= 0m && rOther <= 0m)
+            {
+                continue;
+            }
+
             dstTotal = Math.Round(dstTotal + rDst, 2, MidpointRounding.AwayFromZero);
             otherTotal = Math.Round(otherTotal + rOther, 2, MidpointRounding.AwayFromZero);
             otherFeesTotal = Math.Round(otherFeesTotal + rOtherFees, 2, MidpointRounding.AwayFromZero);
@@ -414,14 +436,20 @@ public static class NgcdsFeeBucketClassifier
                     if (isDstEntry)
                     {
                         matchedAnyBucket = true;
-                        if (isCheck) bdDstCheck = Math.Round(bdDstCheck + amt, 2, MidpointRounding.AwayFromZero);
-                        else bdDstCash = Math.Round(bdDstCash + amt, 2, MidpointRounding.AwayFromZero);
+                        if (!skipDstLeg)
+                        {
+                            if (isCheck) bdDstCheck = Math.Round(bdDstCheck + amt, 2, MidpointRounding.AwayFromZero);
+                            else bdDstCash = Math.Round(bdDstCash + amt, 2, MidpointRounding.AwayFromZero);
+                        }
                     }
                     else if (!string.IsNullOrWhiteSpace(bucketKey))
                     {
                         matchedAnyBucket = true;
-                        if (isCheck) bdOtherCheck = Math.Round(bdOtherCheck + amt, 2, MidpointRounding.AwayFromZero);
-                        else bdOtherCash = Math.Round(bdOtherCash + amt, 2, MidpointRounding.AwayFromZero);
+                        if (!skipOtherLeg)
+                        {
+                            if (isCheck) bdOtherCheck = Math.Round(bdOtherCheck + amt, 2, MidpointRounding.AwayFromZero);
+                            else bdOtherCash = Math.Round(bdOtherCash + amt, 2, MidpointRounding.AwayFromZero);
+                        }
                     }
                 }
 

@@ -321,4 +321,106 @@ public class AgencyBankAccountAndDepositTests
         mixedReceipt.DstDepositId.Should().Be(dstDep.Id);
         uow.Verify(u => u.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
+
+    [Fact]
+    public async Task CreateBankDeposit_IndependentOtherThenDst_ShouldAllowPartialThenCompleteReceipt()
+    {
+        var otherBankId = Guid.NewGuid();
+        var dstBankId = Guid.NewGuid();
+        var receiptId = Guid.NewGuid();
+
+        var otherAccount = new AgencyBankAccount
+        {
+            Id = otherBankId,
+            TenantId = _tenantId,
+            BankName = "Land Bank of the Philippines",
+            AccountName = "BTr-NGAs Fees and Charges",
+            AccountNumber = "3402-2870-11",
+            FundCluster = "01 - Regular Agency Fund",
+            IsActive = true
+        };
+
+        var dstAccount = new AgencyBankAccount
+        {
+            Id = dstBankId,
+            TenantId = _tenantId,
+            BankName = "Land Bank of the Philippines",
+            AccountName = "BTr-BIR-Doc Stamp",
+            AccountNumber = "3402-2829-15",
+            FundCluster = "DST - Documentary Stamp Tax",
+            IsActive = true
+        };
+
+        var mixedReceipt = new OfficialReceipt
+        {
+            Id = receiptId,
+            TenantId = _tenantId,
+            OfficialReceiptNumber = "OR-000301",
+            Amount = 1530m,
+            PaymentMethod = PaymentMethod.Cash,
+            Status = ReceiptStatus.Issued,
+            LineItems = new List<OfficialReceiptLineItem>
+            {
+                new() { Id = Guid.NewGuid(), FeeCode = "LF", Description = "License Fee", Amount = 1500m },
+                new() { Id = Guid.NewGuid(), FeeCode = "DST", Description = "Documentary Stamp Tax", Amount = 30m }
+            }
+        };
+
+        var depositRepo = new Mock<IBankDepositRepository>();
+        var bankRepo = new Mock<IAgencyBankAccountRepository>();
+        var receiptRepo = new Mock<IOfficialReceiptRepository>();
+        var userRepo = new Mock<IUserRepository>();
+        var currentUser = new Mock<ICurrentUserService>();
+        var uow = new Mock<IUnitOfWork>();
+
+        userRepo.Setup(r => r.GetStaffUserContextAsync(It.IsAny<string?>(), "Cashier", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new StaffUserContext(Guid.NewGuid(), "Cashier One", "Cashier"));
+        bankRepo.Setup(r => r.GetByIdAsync(otherBankId, It.IsAny<CancellationToken>())).ReturnsAsync(otherAccount);
+        bankRepo.Setup(r => r.GetByIdAsync(dstBankId, It.IsAny<CancellationToken>())).ReturnsAsync(dstAccount);
+        depositRepo.Setup(r => r.ExistsDepositSlipNumberAsync(_tenantId, It.IsAny<string>(), null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(false);
+        receiptRepo.Setup(r => r.GetByIdWithDetailsAsync(receiptId, It.IsAny<CancellationToken>())).ReturnsAsync(mixedReceipt);
+
+        var handler = new CreateBankDepositCommandHandler(
+            depositRepo.Object, bankRepo.Object, receiptRepo.Object, userRepo.Object, currentUser.Object, uow.Object);
+
+        // Step 1: Deposit ONLY Other Collections today
+        var resOther = await handler.Handle(
+            new CreateBankDepositCommand(
+                _tenantId,
+                "SLIP-OTHER-ONLY",
+                otherBankId,
+                DateTime.UtcNow,
+                1500m,
+                0m,
+                new List<Guid> { receiptId },
+                DepositCategory: NgcdsFeeBucketClassifier.DepositCategoryOtherCollections),
+            CancellationToken.None);
+
+        resOther.Succeeded.Should().BeTrue();
+        resOther.Data!.TotalAmount.Should().Be(1500m);
+        resOther.Data.DepositCategory.Should().Be(NgcdsFeeBucketClassifier.DepositCategoryOtherCollections);
+        mixedReceipt.DepositId.Should().NotBeNull();
+        mixedReceipt.DstDepositId.Should().BeNull();
+        mixedReceipt.Status.Should().Be(ReceiptStatus.Issued);
+
+        // Step 2: Deposit remaining DST on another slip
+        var resDst = await handler.Handle(
+            new CreateBankDepositCommand(
+                _tenantId,
+                "SLIP-DST-ONLY",
+                dstBankId,
+                DateTime.UtcNow,
+                30m,
+                0m,
+                new List<Guid> { receiptId },
+                DepositCategory: NgcdsFeeBucketClassifier.DepositCategoryDst),
+            CancellationToken.None);
+
+        resDst.Succeeded.Should().BeTrue();
+        resDst.Data!.TotalAmount.Should().Be(30m);
+        resDst.Data.DepositCategory.Should().Be(NgcdsFeeBucketClassifier.DepositCategoryDst);
+        mixedReceipt.DstDepositId.Should().NotBeNull();
+        mixedReceipt.Status.Should().Be(ReceiptStatus.Deposited);
+    }
 }

@@ -66,7 +66,7 @@ public class CancelOfficialReceiptCommandHandler : IRequestHandler<CancelOfficia
             return ApiResponse<OfficialReceiptDto>.Fail("Official Receipt is already cancelled.");
         }
 
-        if (receipt.Status == ReceiptStatus.Deposited)
+        if (receipt.Status == ReceiptStatus.Deposited || receipt.DepositId != null || receipt.DstDepositId != null)
         {
             return ApiResponse<OfficialReceiptDto>.Fail("Cannot cancel an Official Receipt that has already been deposited to the bank.");
         }

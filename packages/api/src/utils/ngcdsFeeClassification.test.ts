@@ -127,5 +127,26 @@ describe('NTC MO No. 007-07-2026 NGCDS Fee Classification & Check Separation', (
     expect(summary.otherTotal).toBe(1500);
     expect(summary.otherCash).toBe(1500);
     expect(summary.receiptDstAmounts['or-1']).toBe(30);
+    expect(summary.receiptOtherAmounts['or-1']).toBe(1500);
+
+    // Partial leg: Other Collections already deposited -> only DST remains
+    const partialSummary = computeReceiptsDepositSeparation([
+      {
+        id: 'or-1',
+        amount: 1530,
+        paymentMethod: 'Cash',
+        depositId: 'dep-other-1',
+        dstDepositId: null,
+        lineItems: [
+          { feeCode: 'LF', description: 'License Fee', amount: 1500 },
+          { feeCode: 'DST', description: 'Documentary Stamp Tax', amount: 30 },
+        ],
+      },
+    ]);
+    expect(partialSummary.requiresSeparation).toBe(false);
+    expect(partialSummary.otherTotal).toBe(0);
+    expect(partialSummary.dstTotal).toBe(30);
+    expect(partialSummary.receiptOtherAmounts['or-1']).toBe(0);
+    expect(partialSummary.receiptDstAmounts['or-1']).toBe(30);
   });
 });
