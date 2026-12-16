@@ -36,13 +36,21 @@ public static class AdministrativeIdentityPolicy
         "superadmin",
         "super_admin",
         "super-admin",
+        "systemadmin",
+        "system_admin",
+        "system-admin",
         "org:superadmin",
         "org:super_admin",
         "org:super-admin",
+        "org:systemadmin",
+        "org:system_admin",
+        "org:system-admin",
         "org:superadministrator",
         "org:super administrator",
         "super administrator",
-        "superadministrator"
+        "superadministrator",
+        "system administrator",
+        "systemadministrator"
     };
 
     private static readonly HashSet<string> SeedAdministrativeEmails = new(StringComparer.OrdinalIgnoreCase)

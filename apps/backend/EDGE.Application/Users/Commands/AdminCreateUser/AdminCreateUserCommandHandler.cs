@@ -126,6 +126,9 @@ public class AdminCreateUserCommandHandler : IRequestHandler<AdminCreateUserComm
         {
             var tenantAndStandardRoles = (await _roleRepository.GetAllByTenantAsync(targetTenantId, cancellationToken))?.ToList() ?? [];
             var normalizedUnderscore = normalizedRoleKey.Replace('-', '_').Replace(' ', '_');
+            var aliasKey = normalizedUnderscore is "regional_admin" or "regionaladmin" or "tenant_admin" or "tenantadmin" or "regional_administrator"
+                ? SystemRoles.Admin
+                : null;
 
             bool MatchesRole(Role r) =>
                 r.Key.Equals(normalizedRoleKey, StringComparison.OrdinalIgnoreCase) ||
@@ -137,9 +140,16 @@ public class AdminCreateUserCommandHandler : IRequestHandler<AdminCreateUserComm
             role = tenantAndStandardRoles.FirstOrDefault(r => r.TenantId == targetTenantId && MatchesRole(r))
                    ?? tenantAndStandardRoles.FirstOrDefault(r => r.TenantId == null && MatchesRole(r));
 
+            if (role == null && aliasKey != null)
+            {
+                role = tenantAndStandardRoles.FirstOrDefault(r => r.TenantId == targetTenantId && r.Key.Equals(aliasKey, StringComparison.OrdinalIgnoreCase))
+                       ?? tenantAndStandardRoles.FirstOrDefault(r => r.TenantId == null && r.Key.Equals(aliasKey, StringComparison.OrdinalIgnoreCase));
+            }
+
             if (role == null)
             {
-                var globalByKey = await _roleRepository.GetByKeyAsync(normalizedRoleKey, cancellationToken);
+                var globalByKey = await _roleRepository.GetByKeyAsync(normalizedRoleKey, cancellationToken)
+                                  ?? (aliasKey != null ? await _roleRepository.GetByKeyAsync(aliasKey, cancellationToken) : null);
                 if (globalByKey != null && (!globalByKey.TenantId.HasValue || globalByKey.TenantId.Value == targetTenantId))
                 {
                     role = globalByKey;
@@ -173,10 +183,24 @@ public class AdminCreateUserCommandHandler : IRequestHandler<AdminCreateUserComm
         }
 
         var existingClerkUsers = await _clerkUserService.GetUsersByEmailAsync(normalizedEmail);
+        ClerkUserResponse? existingClerkUserForReactivation = null;
         if (existingClerkUsers.Any())
         {
-            _logger.LogWarning("Admin user creation rejected: Email '{Email}' is already registered in Clerk.", normalizedEmail);
-            throw new InvalidOperationException($"An account with the email address '{normalizedEmail}' already exists. One email address must be associated with only one account across all regions.");
+            if (softDeletedUserToReactivate != null)
+            {
+                existingClerkUserForReactivation = existingClerkUsers.FirstOrDefault(u =>
+                    string.Equals(u.Id, softDeletedUserToReactivate.AuthUserId, StringComparison.Ordinal))
+                    ?? existingClerkUsers.First();
+                _logger.LogInformation(
+                    "Reconciling existing identity provider user {ClerkId} for reactivated soft-deleted user {UserId} ({Email}).",
+                    existingClerkUserForReactivation.Id, softDeletedUserToReactivate.Id, normalizedEmail);
+            }
+            else
+            {
+                _logger.LogWarning("Admin user creation rejected: Email '{Email}' is already registered in Clerk without a soft-deleted local record.", normalizedEmail);
+                throw new InvalidOperationException(
+                    $"An account with the email address '{normalizedEmail}' already exists. Use 'Assign Existing Platform User' or choose a different email address.");
+            }
         }
 
         // 4b. Pre-validate FieldOffice BEFORE creating the user in Clerk to prevent orphaned Clerk accounts
@@ -225,44 +249,65 @@ public class AdminCreateUserCommandHandler : IRequestHandler<AdminCreateUserComm
             ? request.Password!.Trim()
             : GenerateSecureTemporaryPassword();
 
-        var clerkPayload = new CreateClerkUserPayload
+        var clerkPublicMetadata = new
         {
-            EmailAddress = normalizedEmail,
-            Username = GenerateSafeClerkUsername(request.FirstName, request.LastName, normalizedEmail),
-            FirstName = request.FirstName.Trim(),
-            LastName = request.LastName.Trim(),
-            Password = rawPassword,
-            PublicMetadata = new
-            {
-                role = role.Key,
-                tenant_id = targetTenantId.ToString(),
-                is_super_admin = request.IsSuperAdmin
-            }
+            role = role.Key,
+            tenant_id = targetTenantId.ToString(),
+            is_super_admin = request.IsSuperAdmin
         };
 
         ClerkUserResponse clerkUser;
-        try
+        bool createdNewClerkUser = false;
+        if (existingClerkUserForReactivation != null)
         {
-            clerkUser = await _clerkUserService.CreateUserAsync(clerkPayload);
-            _logger.LogInformation("Successfully created Clerk user with Id: {ClerkId} for email: {Email}", clerkUser.Id, normalizedEmail);
+            var updated = await _clerkUserService.UpdateUserAsync(existingClerkUserForReactivation.Id, new UpdateClerkUserPayload
+            {
+                FirstName = request.FirstName.Trim(),
+                LastName = request.LastName.Trim(),
+                Password = rawPassword,
+                SkipPasswordChecks = true,
+                PublicMetadata = clerkPublicMetadata
+            });
+            clerkUser = updated ?? existingClerkUserForReactivation;
+            _logger.LogInformation("Successfully reconciled existing Clerk user {ClerkId} for reactivated email: {Email}", clerkUser.Id, normalizedEmail);
         }
-        catch (EDGE.Application.Common.Exceptions.IdentityProviderException ex)
-            when (string.Equals(ex.ErrorCode, "duplicate_email", StringComparison.OrdinalIgnoreCase))
+        else
         {
-            _logger.LogWarning("User creation rejected by identity provider: Email '{Email}' is already taken.", normalizedEmail);
-            throw new InvalidOperationException($"An account with the email address '{normalizedEmail}' already exists. One email address must be associated with only one account across all regions.");
-        }
-        catch (InvalidOperationException ex) when (ex.Message.Contains("form_identifier_exists", StringComparison.OrdinalIgnoreCase) ||
-                                                   ex.Message.Contains("form_identifier_not_unique", StringComparison.OrdinalIgnoreCase) ||
-                                                   ex.Message.Contains("already exists", StringComparison.OrdinalIgnoreCase) ||
-                                                   ex.Message.Contains("already taken", StringComparison.OrdinalIgnoreCase))
-        {
-            _logger.LogWarning("User creation rejected by identity provider: Email '{Email}' is already taken.", normalizedEmail);
-            throw new InvalidOperationException($"An account with the email address '{normalizedEmail}' already exists. One email address must be associated with only one account across all regions.");
+            var clerkPayload = new CreateClerkUserPayload
+            {
+                EmailAddress = normalizedEmail,
+                Username = GenerateSafeClerkUsername(request.FirstName, request.LastName, normalizedEmail),
+                FirstName = request.FirstName.Trim(),
+                LastName = request.LastName.Trim(),
+                Password = rawPassword,
+                PublicMetadata = clerkPublicMetadata
+            };
+
+            try
+            {
+                clerkUser = await _clerkUserService.CreateUserAsync(clerkPayload);
+                createdNewClerkUser = true;
+                _logger.LogInformation("Successfully created Clerk user with Id: {ClerkId} for email: {Email}", clerkUser.Id, normalizedEmail);
+            }
+            catch (EDGE.Application.Common.Exceptions.IdentityProviderException ex)
+                when (string.Equals(ex.ErrorCode, "duplicate_email", StringComparison.OrdinalIgnoreCase))
+            {
+                _logger.LogWarning("User creation rejected by identity provider: Email '{Email}' is already taken.", normalizedEmail);
+                throw new InvalidOperationException($"An account with the email address '{normalizedEmail}' already exists. One email address must be associated with only one account across all regions.");
+            }
+            catch (InvalidOperationException ex) when (ex.Message.Contains("form_identifier_exists", StringComparison.OrdinalIgnoreCase) ||
+                                                       ex.Message.Contains("form_identifier_not_unique", StringComparison.OrdinalIgnoreCase) ||
+                                                       ex.Message.Contains("already exists", StringComparison.OrdinalIgnoreCase) ||
+                                                       ex.Message.Contains("already taken", StringComparison.OrdinalIgnoreCase))
+            {
+                _logger.LogWarning("User creation rejected by identity provider: Email '{Email}' is already taken.", normalizedEmail);
+                throw new InvalidOperationException($"An account with the email address '{normalizedEmail}' already exists. One email address must be associated with only one account across all regions.");
+            }
         }
 
-        // 7. Create or Reconcile Local Database User & Membership atomically (rollback Clerk user on DB failure)
+        // 7. Create or Reconcile Local Database User, Membership & Main Office atomically (rollback DB + newly created Clerk user on failure)
         User user;
+        await _unitOfWork.BeginTransactionAsync(cancellationToken);
         try
         {
             var existingByAuthId = await _userRepository.GetByAuthUserIdAsync(clerkUser.Id, cancellationToken);
@@ -355,37 +400,56 @@ public class AdminCreateUserCommandHandler : IRequestHandler<AdminCreateUserComm
 
             await _unitOfWork.SaveChangesAsync(cancellationToken);
 
-            // If the tenant had no Main Office yet, auto-create it now using the newly created member as OIC
+            // If the tenant had no active Main Office yet, reactivate a soft-deleted one or auto-create it using the newly created member as OIC
             if (_fieldOfficeRepository != null && mainFieldOffice == null)
             {
                 var cleanTenantName = targetTenant.Name.Trim();
                 var mainOfficeName = cleanTenantName.EndsWith("Main Office", StringComparison.OrdinalIgnoreCase)
                     ? cleanTenantName
                     : $"{cleanTenantName} - Main Office";
-                var mainOfficeCode = $"{(string.IsNullOrWhiteSpace(targetTenant.Code) ? "NTC" : targetTenant.Code.Trim().ToUpperInvariant())}-MAIN";
+                var mainOfficeCode = BuildSafeMainOfficeCode(targetTenant.Code);
 
-                mainFieldOffice = new FieldOffice
+                var deletedMainOffice = await _fieldOfficeRepository.GetByTenantAndCodeIncludingDeletedAsync(
+                    targetTenantId,
+                    mainOfficeCode,
+                    cancellationToken);
+
+                if (deletedMainOffice != null)
                 {
-                    Id = Guid.NewGuid(),
-                    TenantId = targetTenantId,
-                    Name = mainOfficeName,
-                    Code = mainOfficeCode,
-                    Category = FieldOfficeCategory.Main,
-                    Description = !string.IsNullOrWhiteSpace(targetTenant.Description)
-                        ? targetTenant.Description
-                        : $"Regional Main Office for {cleanTenantName}",
-                    RegionId = targetTenant.RegionId,
-                    Address = cleanTenantName,
-                    ContactPhone = string.Empty,
-                    ContactEmail = string.Empty,
-                    OfficerInChargeId = targetMember.Id,
-                    IsActive = true,
-                    AllowSpectrumInspection = true,
-                    AllowPermitIssuance = true,
-                    AllowComplaintReception = true
-                };
+                    deletedMainOffice.IsDeleted = false;
+                    deletedMainOffice.IsDeletedBy = string.Empty;
+                    deletedMainOffice.Name = mainOfficeName;
+                    deletedMainOffice.Category = FieldOfficeCategory.Main;
+                    deletedMainOffice.RegionId = targetTenant.RegionId;
+                    deletedMainOffice.OfficerInChargeId = targetMember.Id;
+                    deletedMainOffice.IsActive = true;
+                    mainFieldOffice = deletedMainOffice;
+                }
+                else
+                {
+                    mainFieldOffice = new FieldOffice
+                    {
+                        Id = Guid.NewGuid(),
+                        TenantId = targetTenantId,
+                        Name = mainOfficeName,
+                        Code = mainOfficeCode,
+                        Category = FieldOfficeCategory.Main,
+                        Description = !string.IsNullOrWhiteSpace(targetTenant.Description)
+                            ? targetTenant.Description
+                            : $"Regional Main Office for {cleanTenantName}",
+                        RegionId = targetTenant.RegionId,
+                        Address = cleanTenantName,
+                        ContactPhone = string.Empty,
+                        ContactEmail = string.Empty,
+                        OfficerInChargeId = targetMember.Id,
+                        IsActive = true,
+                        AllowSpectrumInspection = true,
+                        AllowPermitIssuance = true,
+                        AllowComplaintReception = true
+                    };
+                    await _fieldOfficeRepository.AddAsync(mainFieldOffice, cancellationToken);
+                }
 
-                await _fieldOfficeRepository.AddAsync(mainFieldOffice, cancellationToken);
                 if (!targetMember.FieldOfficeId.HasValue || targetMember.FieldOfficeId.Value == Guid.Empty)
                 {
                     targetMember.FieldOfficeId = mainFieldOffice.Id;
@@ -393,11 +457,25 @@ public class AdminCreateUserCommandHandler : IRequestHandler<AdminCreateUserComm
                 }
                 await _unitOfWork.SaveChangesAsync(cancellationToken);
             }
+
+            await _unitOfWork.CommitTransactionAsync(cancellationToken);
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Database persistence failed after creating Clerk user {ClerkId} for {Email}. Rolling back Clerk user.", clerkUser.Id, normalizedEmail);
-            await _clerkUserService.DeleteUserAsync(clerkUser.Id);
+            _logger.LogError(ex, "Database persistence failed after provisioning Clerk user {ClerkId} for {Email}. Rolling back transaction.", clerkUser.Id, normalizedEmail);
+            try
+            {
+                await _unitOfWork.RollbackTransactionAsync(cancellationToken);
+            }
+            catch (Exception rollbackEx)
+            {
+                _logger.LogWarning(rollbackEx, "Database transaction rollback failed while handling error for {Email}.", normalizedEmail);
+            }
+
+            if (createdNewClerkUser)
+            {
+                await _clerkUserService.DeleteUserAsync(clerkUser.Id);
+            }
             throw;
         }
 
@@ -571,15 +649,24 @@ public class AdminCreateUserCommandHandler : IRequestHandler<AdminCreateUserComm
         {
             baseName = "user";
         }
-
-        var randomSuffix = Guid.NewGuid().ToString("N")[..6];
-        var username = $"{baseName}_{randomSuffix}";
-
-        if (username.Length > 64)
+        else if (baseName.Length > 57)
         {
-            username = username[..64];
+            baseName = baseName[..57];
         }
 
-        return username;
+        var randomSuffix = Guid.NewGuid().ToString("N")[..6];
+        return $"{baseName}_{randomSuffix}";
+    }
+
+    internal static string BuildSafeMainOfficeCode(string? tenantCode)
+    {
+        var prefix = string.IsNullOrWhiteSpace(tenantCode)
+            ? "NTC"
+            : tenantCode.Trim().ToUpperInvariant();
+        if (prefix.Length > 45)
+        {
+            prefix = prefix[..45];
+        }
+        return $"{prefix}-MAIN";
     }
 }

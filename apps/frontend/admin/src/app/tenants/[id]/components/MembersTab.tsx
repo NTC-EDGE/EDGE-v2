@@ -202,8 +202,13 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
   const { data: allUsers, isLoading: loadingUsers } = useUsers(isAssignMode);
   const rolesList: Role[] = fetchedRoles ?? [];
 
-  const { data: localFieldOffices, isLoading: loadingFieldOffices } = useFieldOffices(isFormOpen ? tenantId : null);
-  const activeFieldOfficesList = localFieldOffices ?? [];
+  const {
+    data: localFieldOffices,
+    mutate: mutateFieldOffices,
+    isLoading: loadingFieldOffices,
+  } = useFieldOffices(isFormOpen ? tenantId : null);
+  const activeFieldOfficesList = localFieldOffices ?? fieldOfficesList ?? [];
+  const hasFieldOffices = activeFieldOfficesList.length > 0;
 
   const { data: memberDetails, isLoading: loadingMemberDetails } = useMemberDetails(
     tenantId,
@@ -437,7 +442,7 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
         return;
       }
       const resolvedFieldOfficeId = newEmployeeData.fieldOfficeId || defaultFieldOfficeId;
-      if (!resolvedFieldOfficeId) {
+      if (hasFieldOffices && !resolvedFieldOfficeId) {
         showToast.error("Please select a field office for the employee.");
         return;
       }
@@ -477,7 +482,7 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
           roleKey: matchedRole?.key || "evaluator",
           roleId: newEmployeeData.roleId,
           tenantId: tenantId,
-          fieldOfficeId: resolvedFieldOfficeId,
+          fieldOfficeId: resolvedFieldOfficeId || undefined,
           jobTitle: newEmployeeData.jobTitle.trim() || undefined,
           level: newEmployeeData.level.trim() || undefined,
           division: newEmployeeData.division.trim(),
@@ -490,6 +495,7 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
         });
 
         await mutateMembers();
+        await mutateFieldOffices();
         setIsAddEmployeeOpen(false);
 
         const fullName = `${newEmployeeData.firstName} ${newEmployeeData.lastName}`.trim();
@@ -534,7 +540,7 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
         return;
       }
       const resolvedFieldOfficeId = memberFormData.fieldOfficeId || defaultFieldOfficeId;
-      if (!resolvedFieldOfficeId) {
+      if (hasFieldOffices && !resolvedFieldOfficeId) {
         showToast.error("Please select a field office for the employee.");
         return;
       }
@@ -545,7 +551,7 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
           tenantId: tenantId,
           userId: memberFormData.userId,
           roleId: memberFormData.roleId,
-          fieldOfficeId: resolvedFieldOfficeId,
+          fieldOfficeId: resolvedFieldOfficeId || null,
           jobTitle: memberFormData.jobTitle || null,
           level: memberFormData.level || null,
           division: memberFormData.division,
@@ -553,6 +559,7 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
           designation: memberFormData.designation || null,
         });
         await mutateMembers();
+        await mutateFieldOffices();
         setIsAddEmployeeOpen(false);
         showToast.success("Employee assigned to tenant branch successfully!");
       } catch (err: unknown) {
@@ -568,7 +575,7 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
     if (selectedMember === null) return;
 
     const resolvedFieldOfficeId = memberFormData.fieldOfficeId || defaultFieldOfficeId;
-    if (!resolvedFieldOfficeId) {
+    if (hasFieldOffices && !resolvedFieldOfficeId) {
       showToast.error("Please select a field office for the employee.");
       return;
     }
@@ -579,7 +586,7 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
         memberId: selectedMember.id,
         tenantId: tenantId,
         roleId: memberFormData.roleId,
-        fieldOfficeId: resolvedFieldOfficeId,
+        fieldOfficeId: resolvedFieldOfficeId || null,
         jobTitle: memberFormData.jobTitle || null,
         level: memberFormData.level || null,
         division: memberFormData.division,
@@ -1323,16 +1330,22 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
 
                   <div className="space-y-1.5">
                     <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                      Field Office Assignment <span className="text-rose-500">*</span>
+                      Field Office Assignment {hasFieldOffices ? <span className="text-rose-500">*</span> : null}
                     </label>
-                    <SearchableSelect
-                      value={newEmployeeData.fieldOfficeId}
-                      onChange={(val) => setNewEmployeeData({ ...newEmployeeData, fieldOfficeId: val })}
-                      options={fieldOfficeOptions}
-                      placeholder={loadingFieldOffices ? "Loading field offices..." : "Select Field Office..."}
-                      searchPlaceholder="Filter offices..."
-                      maxHeight="max-h-48"
-                    />
+                    {!loadingFieldOffices && !hasFieldOffices ? (
+                      <div className="w-full px-3.5 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs text-slate-500 dark:text-slate-400">
+                        Main Office will be created automatically.
+                      </div>
+                    ) : (
+                      <SearchableSelect
+                        value={newEmployeeData.fieldOfficeId}
+                        onChange={(val) => setNewEmployeeData({ ...newEmployeeData, fieldOfficeId: val })}
+                        options={fieldOfficeOptions}
+                        placeholder={loadingFieldOffices ? "Loading field offices..." : "Select Field Office..."}
+                        searchPlaceholder="Filter offices..."
+                        maxHeight="max-h-48"
+                      />
+                    )}
                   </div>
                 </div>
 
@@ -1439,16 +1452,22 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
 
                   <div className="space-y-1.5">
                     <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                      Field Office Assignment <span className="text-rose-500">*</span>
+                      Field Office Assignment {hasFieldOffices ? <span className="text-rose-500">*</span> : null}
                     </label>
-                    <SearchableSelect
-                      value={memberFormData.fieldOfficeId}
-                      onChange={(val) => setMemberFormData({ ...memberFormData, fieldOfficeId: val })}
-                      options={fieldOfficeOptions}
-                      placeholder={loadingFieldOffices ? "Loading field offices..." : "Select Field Office..."}
-                      searchPlaceholder="Filter offices..."
-                      maxHeight="max-h-48"
-                    />
+                    {!loadingFieldOffices && !hasFieldOffices ? (
+                      <div className="w-full px-3.5 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs text-slate-500 dark:text-slate-400">
+                        Main Office will be created automatically.
+                      </div>
+                    ) : (
+                      <SearchableSelect
+                        value={memberFormData.fieldOfficeId}
+                        onChange={(val) => setMemberFormData({ ...memberFormData, fieldOfficeId: val })}
+                        options={fieldOfficeOptions}
+                        placeholder={loadingFieldOffices ? "Loading field offices..." : "Select Field Office..."}
+                        searchPlaceholder="Filter offices..."
+                        maxHeight="max-h-48"
+                      />
+                    )}
                   </div>
                 </div>
 
