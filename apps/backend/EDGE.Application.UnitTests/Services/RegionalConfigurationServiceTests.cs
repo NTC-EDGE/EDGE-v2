@@ -284,7 +284,7 @@ public class RegionalConfigurationServiceTests
         });
         await _context.SaveChangesAsync();
 
-        _configStore["RegionalConfig:10:AllowAssessmentApplications"] = new SystemConfig
+        _configs["RegionalConfig:10:AllowAssessmentApplications"] = new SystemConfig
         {
             Key = "RegionalConfig:10:AllowAssessmentApplications",
             Value = "false",
