@@ -402,7 +402,7 @@ export function SoaPaymentSummary({
               : 'Evaluator approved the assessment. Review the Order of Payment details and verify charges before approving and issuing the OP for payment.'}
           </Text>
         </View>
-      ) : (app.status === 'Evaluating' || app.status === 'Returned') ? (
+      ) : (app.status === 'Evaluating' || app.status === 'ReturnedForEvaluation' || app.status === 'Returned') ? (
         <View
           style={{
             padding: SPACING[16],

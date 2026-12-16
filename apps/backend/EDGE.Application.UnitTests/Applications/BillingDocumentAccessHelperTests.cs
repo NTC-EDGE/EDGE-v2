@@ -14,6 +14,8 @@ public class BillingDocumentAccessHelperTests
     [InlineData(ApplicationStatus.Submitted)]
     [InlineData(ApplicationStatus.Evaluating)]
     [InlineData(ApplicationStatus.Returned)]
+    [InlineData(ApplicationStatus.ReturnedForEvaluation)]
+    [InlineData(ApplicationStatus.ReturnedForOp)]
     [InlineData(ApplicationStatus.ForAccountant)]
     public void CanClientAccessBillingDocument_ShouldDenyRegularApplication_BeforeAccountantApproval_EvenWithDraftSoaAndOp(
         ApplicationStatus status)

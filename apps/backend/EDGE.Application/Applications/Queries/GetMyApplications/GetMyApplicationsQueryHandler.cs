@@ -73,6 +73,15 @@ public class GetMyApplicationsQueryHandler : IRequestHandler<GetMyApplicationsQu
         {
             foreach (var item in pagedResult.Items)
             {
+                var isInternalReturnStatus = string.Equals(item.Status, "ReturnedForEvaluation", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(item.Status, "ReturnedForOp", StringComparison.OrdinalIgnoreCase);
+
+                if (isInternalReturnStatus)
+                {
+                    // Never expose internal Accountant/Cashier bounce remarks to clients
+                    item.Remarks = null;
+                }
+
                 var isReleasedStatus = string.Equals(item.Status, "Completed", StringComparison.OrdinalIgnoreCase)
                     || string.Equals(item.Status, "Approved", StringComparison.OrdinalIgnoreCase);
 

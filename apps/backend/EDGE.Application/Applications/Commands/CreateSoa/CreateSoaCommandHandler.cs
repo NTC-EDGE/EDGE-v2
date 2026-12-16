@@ -77,12 +77,14 @@ public class CreateSoaCommandHandler : IRequestHandler<CreateSoaCommand, ApiResp
         var app = await _repository.GetByIdWithDetailsAsync(request.ApplicationId, cancellationToken);
         if (app == null) return ApiResponse<Guid>.Fail("Application not found.");
 
-        if (app.Status != ApplicationStatus.Evaluating && app.Status != ApplicationStatus.Returned)
+        if (app.Status != ApplicationStatus.Evaluating &&
+            app.Status != ApplicationStatus.ReturnedForEvaluation &&
+            app.Status != ApplicationStatus.Returned)
         {
-            return ApiResponse<Guid>.Fail("Statement of Account (SOA) can only be generated when the application is under active evaluation (Status: Evaluating or Returned). Please start or resume evaluation first.");
+            return ApiResponse<Guid>.Fail("Statement of Account (SOA) can only be generated when the application is under active evaluation (Status: Evaluating or Returned for Evaluation). Please start or resume evaluation first.");
         }
 
-        if (app.Status == ApplicationStatus.Returned)
+        if (app.Status == ApplicationStatus.ReturnedForEvaluation || app.Status == ApplicationStatus.Returned)
         {
             app.Status = ApplicationStatus.Evaluating;
             app.Remarks = "Evaluation resumed. Statement of Account updated.";

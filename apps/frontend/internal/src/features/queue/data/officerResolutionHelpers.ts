@@ -40,6 +40,8 @@ export function mapBEStatusToFE(status: string): ApplicationStatus {
     Submitted: 'Submitted',
     Evaluating: 'Evaluating',
     Returned: 'Returned',
+    ReturnedForEvaluation: 'ReturnedForEvaluation',
+    ReturnedForOp: 'ReturnedForOp',
     Approved: 'Approved',
     Completed: 'Completed',
     ForAccountant: 'ForAccountant',
@@ -154,14 +156,14 @@ export function deriveQueueTab(
     }
 
     if (stageCount >= 2 || (stageCount === 1 && (
-      (caps.canEvaluate === true && (status === 'Submitted' || status === 'Evaluating' || status === 'Returned')) ||
-      (caps.canAccountant === true && status === 'ForAccountant') ||
+      (caps.canEvaluate === true && (status === 'Submitted' || status === 'Evaluating' || status === 'ReturnedForEvaluation' || status === 'Returned')) ||
+      (caps.canAccountant === true && (status === 'ForAccountant' || status === 'ReturnedForOp')) ||
       (caps.canCashier === true && status === 'PendingPayment')
     ))) {
-      if (caps.canEvaluate === true && (status === 'Submitted' || status === 'Evaluating' || status === 'Returned')) {
+      if (caps.canEvaluate === true && (status === 'Submitted' || status === 'Evaluating' || status === 'ReturnedForEvaluation' || status === 'Returned')) {
         return 'pending';
       }
-      if (caps.canAccountant === true && status === 'ForAccountant') {
+      if (caps.canAccountant === true && (status === 'ForAccountant' || status === 'ReturnedForOp')) {
         return 'pending';
       }
       if (caps.canCashier === true && status === 'PendingPayment') {
@@ -171,9 +173,9 @@ export function deriveQueueTab(
         status === 'Approved' ||
         status === 'Completed' ||
         status === 'ForIssuance' ||
-        (caps.canEvaluate === true && (status === 'ForAccountant' || status === 'PendingPayment')) ||
-        (caps.canAccountant === true && (context?.hasSoa === true || context?.hasAccountantHistory === true || status === 'PendingPayment' || status === 'Returned')) ||
-        (caps.canCashier === true && (context?.hasOp === true || context?.hasCashierHistory === true || status === 'Returned'))
+        (caps.canEvaluate === true && (status === 'ForAccountant' || status === 'ReturnedForOp' || status === 'PendingPayment')) ||
+        (caps.canAccountant === true && (context?.hasSoa === true || context?.hasAccountantHistory === true || status === 'PendingPayment' || status === 'ReturnedForEvaluation')) ||
+        (caps.canCashier === true && (context?.hasOp === true || context?.hasCashierHistory === true))
       ) {
         return 'history';
       }
@@ -183,7 +185,7 @@ export function deriveQueueTab(
 
   if (role?.toLowerCase().includes('legal')) {
     if (context?.category === 'Complaints and Request') {
-      if (status === 'Submitted' || status === 'Evaluating' || status === 'Returned') return 'pending';
+      if (status === 'Submitted' || status === 'Evaluating' || status === 'ReturnedForEvaluation' || status === 'Returned') return 'pending';
       if (status === 'Completed' || status === 'Approved') return 'history';
       return 'activity';
     }
@@ -192,7 +194,7 @@ export function deriveQueueTab(
   }
 
   if (isAccountantRole(role)) {
-    if (status === 'ForAccountant') return 'pending';
+    if (status === 'ForAccountant' || status === 'ReturnedForOp') return 'pending';
     const hasAccountantTouch =
       context?.hasSoa === true ||
       context?.hasAccountantHistory === true ||
@@ -201,7 +203,7 @@ export function deriveQueueTab(
       status === 'ForIssuance' ||
       status === 'Approved' ||
       status === 'Completed' ||
-      status === 'Returned';
+      status === 'ReturnedForEvaluation';
     if (hasAccountantTouch) return 'history';
     return 'activity';
   }
@@ -214,8 +216,7 @@ export function deriveQueueTab(
       (typeof context?.remarks === 'string' && context.remarks.toLowerCase().includes('cashier')) ||
       status === 'ForIssuance' ||
       status === 'Completed' ||
-      status === 'Approved' ||
-      status === 'Returned';
+      status === 'Approved';
     if (hasCashierTouch) return 'history';
     return 'activity';
   }
@@ -225,12 +226,20 @@ export function deriveQueueTab(
   }
 
   if (isEvaluatorOrSupervisorRole(role)) {
-    if (status === 'Submitted' || status === 'Evaluating' || status === 'Returned') return 'pending';
-    if (status === 'ForAccountant' || status === 'PendingPayment' || status === 'Approved' || status === 'Completed') return 'history';
+    if (status === 'Submitted' || status === 'Evaluating' || status === 'ReturnedForEvaluation' || status === 'Returned') return 'pending';
+    if (status === 'ForAccountant' || status === 'ReturnedForOp' || status === 'PendingPayment' || status === 'Approved' || status === 'Completed') return 'history';
     return 'activity';
   }
 
-  if (status === 'Submitted' || status === 'Evaluating' || status === 'Returned' || status === 'ForAccountant' || status === 'PendingPayment') {
+  if (
+    status === 'Submitted' ||
+    status === 'Evaluating' ||
+    status === 'ReturnedForEvaluation' ||
+    status === 'Returned' ||
+    status === 'ForAccountant' ||
+    status === 'ReturnedForOp' ||
+    status === 'PendingPayment'
+  ) {
     return 'pending';
   }
   if (status === 'Approved' || status === 'Completed') {
@@ -261,6 +270,8 @@ export function parseEndorsementState(dto: ApplicationDto | ApplicationSummaryDt
           (h.action && (h.action.toLowerCase().includes('returned') || h.action.toLowerCase().includes('approved') || h.action.toLowerCase().includes('forwarded'))) ||
           (h.remarks && h.remarks.toLowerCase().includes('returned')) ||
           h.toStatus === 'Returned' ||
+          h.toStatus === 'ReturnedForEvaluation' ||
+          h.toStatus === 'ReturnedForOp' ||
           h.toStatus === 'ForAccountant' ||
           h.toStatus === 'PendingPayment' ||
           h.toStatus === 'Completed' ||
@@ -808,13 +819,13 @@ export function resolveAssignedTo(
   if (endorsementState.isActivelyEndorsed && endorsementState.endorsedTo) {
     return endorsementState.endorsedTo;
   }
-  if (feStatus === 'Evaluating' || feStatus === 'Returned') {
+  if (feStatus === 'Evaluating' || feStatus === 'ReturnedForEvaluation' || feStatus === 'Returned') {
     if (evaluatingOfficer && !isGenericOfficer(evaluatingOfficer, office)) {
       return evaluatingOfficer;
     }
     return office ?? '';
   }
-  if (feStatus === 'ForAccountant') {
+  if (feStatus === 'ForAccountant' || feStatus === 'ReturnedForOp') {
     if (
       accountingOfficer &&
       !isGenericOfficer(accountingOfficer, office) &&

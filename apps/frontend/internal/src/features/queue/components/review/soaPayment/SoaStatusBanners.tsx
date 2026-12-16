@@ -5,6 +5,7 @@ import { useTheme, RADIUS, TYPOGRAPHY, Icon as Lucide } from "@edge/ui";
 interface SoaStatusBannersProps {
   isEvaluating?: boolean;
   isForAccountant: boolean;
+  isReturnedForOp?: boolean;
   isPendingPayment: boolean;
   isPaymentSubmitted: boolean;
   isSoaReturned: boolean;
@@ -15,6 +16,7 @@ interface SoaStatusBannersProps {
 export function SoaStatusBanners({
   isEvaluating = false,
   isForAccountant,
+  isReturnedForOp = false,
   isPendingPayment,
   isPaymentSubmitted,
   isSoaReturned,
@@ -69,7 +71,7 @@ export function SoaStatusBanners({
       )}
 
       {/* Accountant Verification Banner */}
-      {isForAccountant && (
+      {isForAccountant && !isReturnedForOp && (
         <View
           style={{
             padding: 12,
@@ -86,6 +88,28 @@ export function SoaStatusBanners({
           <Lucide name="file-text" size={18} color={isDark ? '#a5b4fc' : '#4f46e5'} />
           <Text style={{ flex: 1, fontSize: 12, color: isDark ? '#e0e7ff' : '#3730a3', fontFamily: TYPOGRAPHY.fonts.primary, lineHeight: 18 }}>
             <Text style={{ fontWeight: '700' }}>SOA Status: FOR Order of Payment.</Text> Evaluator approved the assessment. Order of Payment is ready for review. Click <Text style={{ fontWeight: '700' }}>Approve &amp; Issue OP</Text> to issue Order of Payment, or <Text style={{ fontWeight: '700' }}>Return</Text> if corrections are needed.
+          </Text>
+        </View>
+      )}
+
+      {/* Returned for OP Banner (Cashier -> Accountant) */}
+      {isReturnedForOp && (
+        <View
+          style={{
+            padding: 12,
+            borderRadius: RADIUS.sm,
+            backgroundColor: isDark ? '#2e1065' : '#f5f3ff',
+            borderColor: isDark ? '#7c3aed' : '#c4b5fd',
+            borderWidth: 1,
+            marginBottom: 12,
+            flexDirection: 'row',
+            gap: 10,
+            alignItems: 'center',
+          }}
+        >
+          <Lucide name="rotate-ccw" size={18} color={isDark ? '#c4b5fd' : '#7c3aed'} />
+          <Text style={{ flex: 1, fontSize: 12, color: isDark ? '#ede9fe' : '#5b21b6', fontFamily: TYPOGRAPHY.fonts.primary, lineHeight: 18 }}>
+            <Text style={{ fontWeight: '700' }}>Returned for OP:</Text> {note || 'Cashier returned this Order of Payment for revision.'} Review and re-issue the OP, or return to Evaluator if SOA changes are needed.
           </Text>
         </View>
       )}
@@ -150,7 +174,7 @@ export function SoaStatusBanners({
         >
           <Lucide name="alert-triangle" size={18} color={isDark ? '#fbbf24' : '#d97706'} />
           <Text style={{ flex: 1, fontSize: 12, color: isDark ? '#fde68a' : '#92400e', fontFamily: TYPOGRAPHY.fonts.primary, lineHeight: 18 }}>
-            <Text style={{ fontWeight: '700' }}>SOA Returned:</Text> {note || 'Review findings and adjust calculations.'} Click <Text style={{ fontWeight: '700' }}>Edit SOA</Text> to revise and resubmit.
+            <Text style={{ fontWeight: '700' }}>Returned for Evaluation:</Text> {note || 'Review findings and adjust calculations.'} Click <Text style={{ fontWeight: '700' }}>Edit SOA</Text> to revise and re-forward.
           </Text>
         </View>
       )}

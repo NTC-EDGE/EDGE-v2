@@ -87,7 +87,10 @@ export function normalizeApplicationStatus(rawStatus: string | undefined | null)
   if (s.includes('FORISSUANCE') || s.includes('ISSUANCE') || s.includes('FORAPPROVAL') || s.includes('APPROVAL')) {
     return 'FOR_APPROVAL';
   }
+  // Internal staff bounces (Accountant -> Evaluator, Cashier -> Accountant/Evaluator) are NEVER client returns.
   if (
+    s === 'RETURNEDFOREVALUATION' ||
+    s === 'RETURNEDFOROP' ||
     s.includes('FORORDEROFPAYMENT') ||
     s.includes('FORACCOUNTANT') ||
     s.includes('EVALUAT') ||
@@ -95,7 +98,7 @@ export function normalizeApplicationStatus(rawStatus: string | undefined | null)
   ) {
     return 'FOR_EVALUATION';
   }
-  if (s.includes('DECLIN') || s.includes('REJECT') || s.includes('RETURN')) return 'DECLINED';
+  if (s === 'RETURNED' || s === 'RETURNEDTOCLIENT' || s.includes('DECLIN') || s.includes('REJECT')) return 'DECLINED';
   if (
     s.includes('PAYMENTSUBMITTED') ||
     s.includes('VERIFICATIONINPROGRESS') ||

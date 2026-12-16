@@ -78,7 +78,7 @@ public class ReturnSoaCommandHandler : IRequestHandler<ReturnSoaCommand, ApiResp
 
         var prevSoaStatus = soa.Status;
         soa.Status = SoaStatus.Returned;
-        soa.Remarks = request.Remarks;
+        // Preserve saved SOA Notes (soa.Remarks & soa.SoaNoteId) untouched; return reason is recorded in history and application remarks.
 
         await _repository.AddSoaHistoryAsync(new SoaHistory
         {
@@ -116,7 +116,7 @@ public class ReturnSoaCommandHandler : IRequestHandler<ReturnSoaCommand, ApiResp
             }
 
             var prevAppStatus = app.Status;
-            app.Status = ApplicationStatus.Returned;
+            app.Status = ApplicationStatus.ReturnedForEvaluation;
             app.Remarks = $"SOA returned by Accountant: {request.Remarks}";
             await _repository.UpdateAsync(app, cancellationToken);
 
@@ -124,7 +124,7 @@ public class ReturnSoaCommandHandler : IRequestHandler<ReturnSoaCommand, ApiResp
             {
                 Id = Guid.NewGuid(),
                 ApplicationId = app.Id,
-                Status = ApplicationStatus.Returned,
+                Status = ApplicationStatus.ReturnedForEvaluation,
                 Remarks = $"SOA returned by Accountant: {request.Remarks}",
                 Timestamp = DateTime.UtcNow,
                 UserId = validUserId
@@ -136,7 +136,7 @@ public class ReturnSoaCommandHandler : IRequestHandler<ReturnSoaCommand, ApiResp
                 ApplicationId = app.Id,
                 Action = "SOA Returned to Evaluator",
                 FromStatus = prevAppStatus,
-                ToStatus = ApplicationStatus.Returned,
+                ToStatus = ApplicationStatus.ReturnedForEvaluation,
                 PerformedByUserId = validUserId,
                 StaffName = staffName,
                 StaffRole = staffRole,

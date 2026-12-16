@@ -525,7 +525,7 @@ export function GenerateSoaModal({
         setIsManualMode(false);
       }
 
-      setRemarks(app.soaRemarks || app.remarks || '');
+      setRemarks(app.soaRemarks || app.soaNoteText || '');
       setSelectedSoaNoteId(app.soaNoteId ?? null);
       setManualSoaNumber(isAssessmentOnly ? '' : (app.soaNumber || ''));
       void fetchBackendCalculatedFees(initialScope, 'ALL');
@@ -945,12 +945,11 @@ export function GenerateSoaModal({
       : singleUnitTotal;
 
   const handleGenerate = async () => {
-    const isReturned =
-      app.status === 'Returned' ||
-      app.soaStatus === 'Returned' ||
-      (app.note !== undefined && (app.note.includes('SOA returned') || app.note.includes('Returned by Accountant')));
+    const isReturnedForEval =
+      app.status === 'ReturnedForEvaluation' ||
+      app.soaStatus === 'Returned';
 
-    if (app.status !== 'Evaluating' && !isReturned) {
+    if (app.status !== 'Evaluating' && !isReturnedForEval) {
       toast.warning('You must start evaluation on this application first before generating the Statement of Account.');
       return;
     }

@@ -51,6 +51,8 @@ public static class BillingDocumentAccessHelper
             or ApplicationStatus.Submitted
             or ApplicationStatus.Evaluating
             or ApplicationStatus.Returned
+            or ApplicationStatus.ReturnedForEvaluation
+            or ApplicationStatus.ReturnedForOp
             or ApplicationStatus.ForAccountant)
         {
             return false;

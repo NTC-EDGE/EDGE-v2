@@ -159,21 +159,27 @@ function getApplicationNotificationDetails(
           description: `Ref #${ref}: ${name} awaiting technical evaluation`,
         };
       }
-      if (status === 'returned') {
+      if (status === 'returnedforevaluation') {
         return {
-          title: 'Application Resubmitted',
-          description: `Ref #${ref}: ${name} returned for re-evaluation`,
+          title: 'Returned for Evaluation',
+          description: `Ref #${ref}: ${name} returned for re-evaluation / SOA revision`,
         };
       }
       return null;
     }
 
     case 'Accountant': {
-      // 2. Application Approved by Evaluator: Notify the Accountant for the next step in processing.
+      // 2. Application Approved by Evaluator or Returned by Cashier: Notify the Accountant.
       if (status === 'foraccountant') {
         return {
           title: 'Application Approved by Evaluator',
           description: `Ref #${ref}: ${name} awaiting accounting review & Order of Payment (OP)`,
+        };
+      }
+      if (status === 'returnedforop') {
+        return {
+          title: 'Returned for OP',
+          description: `Ref #${ref}: ${name} returned by Cashier for Order of Payment revision`,
         };
       }
       return null;
@@ -242,8 +248,20 @@ function getApplicationNotificationDetails(
       }
       if (status === 'returned') {
         return {
-          title: 'Application Returned',
-          description: `Ref #${ref}: ${name} returned for re-evaluation`,
+          title: 'Returned to Client',
+          description: `Ref #${ref}: ${name} returned to applicant for compliance`,
+        };
+      }
+      if (status === 'returnedforevaluation') {
+        return {
+          title: 'Returned for Evaluation',
+          description: `Ref #${ref}: ${name} returned to Evaluator for revision`,
+        };
+      }
+      if (status === 'returnedforop') {
+        return {
+          title: 'Returned for OP',
+          description: `Ref #${ref}: ${name} returned to Accountant for OP revision`,
         };
       }
       return null;

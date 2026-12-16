@@ -70,13 +70,22 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
 
         // Cross-region privacy isolation: regional staff can only read full application records belonging to their assigned region(s);
         // non-staff authenticated users can only read their own applications.
+        bool isStaffCaller = false;
         if (app.TenantId != Guid.Empty && _tenantContextService != null)
         {
             var isSuperAdmin = await _tenantContextService.IsCurrentUserSuperAdminAsync(cancellationToken);
-            if (!isSuperAdmin)
+            if (isSuperAdmin)
+            {
+                isStaffCaller = true;
+            }
+            else
             {
                 var isTenantMember = await _tenantContextService.IsUserActiveMemberAsync(app.TenantId, cancellationToken);
-                if (!isTenantMember)
+                if (isTenantMember)
+                {
+                    isStaffCaller = true;
+                }
+                else
                 {
                     var activeTenantIds = await _tenantContextService.GetUserActiveTenantIdsAsync(cancellationToken);
                     var authUserId = _currentUserService?.UserId;
@@ -343,6 +352,12 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
             }
         }
 
+        var isInternalReturnStatus = effectiveStatus == Domain.Enums.ApplicationStatus.ReturnedForEvaluation
+            || effectiveStatus == Domain.Enums.ApplicationStatus.ReturnedForOp;
+        var visibleRemarks = (!isStaffCaller && _tenantContextService != null && isInternalReturnStatus)
+            ? null
+            : app.Remarks;
+
         var dto = new ApplicationDto
         {
             Id = app.Id,
@@ -370,7 +385,7 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
             CashierOfficerId = resolvedCashierOfficerId,
             IssuingOfficer = resolvedIssuingOfficer,
             IssuingOfficerId = resolvedIssuingOfficerId,
-            Remarks = app.Remarks,
+            Remarks = visibleRemarks,
             UserId = app.UserId,
             IsGuest = app.IsGuest,
             AssessedAt = app.AssessedAt,

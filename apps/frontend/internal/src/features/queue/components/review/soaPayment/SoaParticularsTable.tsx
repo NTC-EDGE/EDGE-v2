@@ -140,12 +140,12 @@ export function SoaParticularsTable({
 
   useEffect(() => {
     if (optimisticRemarks !== null) {
-      const serverRemarks = (activeSoaRecord?.remarks || activeSoaRecord?.soaNoteText || app.soaRemarks || app.soaNoteText || app.remarks || "").trim();
+      const serverRemarks = (activeSoaRecord?.remarks || activeSoaRecord?.soaNoteText || app.soaRemarks || app.soaNoteText || "").trim();
       if (serverRemarks === optimisticRemarks) {
         setOptimisticRemarks(null);
       }
     }
-  }, [activeSoaRecord?.remarks, activeSoaRecord?.soaNoteText, app.soaRemarks, app.soaNoteText, app.remarks, optimisticRemarks]);
+  }, [activeSoaRecord?.remarks, activeSoaRecord?.soaNoteText, app.soaRemarks, app.soaNoteText, optimisticRemarks]);
 
   const displayedSoaNumber = isAssessmentOnly
     ? ''
@@ -165,7 +165,6 @@ export function SoaParticularsTable({
     activeSoaRecord?.soaNoteText ||
     app.soaRemarks ||
     app.soaNoteText ||
-    app.remarks ||
     "";
   const displayedRemarks = optimisticRemarks !== null ? optimisticRemarks : rawServerRemarks;
 
@@ -559,7 +558,7 @@ export function SoaParticularsTable({
 
         {/* Consolidated Action buttons toolbar */}
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          {isEditable && !hasPayment && !isForAccountant && (app.status === 'Evaluating' || app.status === 'Returned' || isSoaReturned) ? (
+          {isEditable && !hasPayment && !isForAccountant && (app.status === 'Evaluating' || app.status === 'ReturnedForEvaluation' || isSoaReturned) ? (
             <Pressable
               style={[
                 styles.soaActionBtn,

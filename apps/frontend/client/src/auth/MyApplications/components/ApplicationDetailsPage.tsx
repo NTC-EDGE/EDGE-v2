@@ -355,9 +355,17 @@ export function ApplicationDetailsPage({
     }
   };
 
+  const rawStatusCompact = (typeof app.rawStatus === 'string' ? app.rawStatus : '')
+    .toUpperCase()
+    .replace(/[\s_-]+/g, '');
+  const isInternalReturn =
+    rawStatusCompact === 'RETURNEDFOREVALUATION' ||
+    rawStatusCompact === 'RETURNEDFOROP';
   const isReturnedForCorrection =
-    app.status === 'DECLINED' ||
-    (typeof app.rawStatus === 'string' && app.rawStatus.toLowerCase().includes('return'));
+    !isInternalReturn &&
+    (app.status === 'DECLINED' ||
+      rawStatusCompact === 'RETURNED' ||
+      rawStatusCompact === 'RETURNEDTOCLIENT');
 
   const [pendingIdPhotoCrop, setPendingIdPhotoCrop] = useState<{
     doc: ApplicationDocument;
@@ -763,12 +771,8 @@ export function ApplicationDetailsPage({
           );
         })()}
 
-        {/* Returned for Correction Alert Banner */}
-        {(isReturnedForCorrection ||
-          (app.status === 'PENDING' &&
-            typeof app.remarks === 'string' &&
-            (app.remarks.toLowerCase().includes('notice of discrepancy') ||
-              app.remarks.toLowerCase().includes('returned')))) && (
+        {/* Returned for Correction Alert Banner — strictly for Evaluator -> Client returns */}
+        {isReturnedForCorrection && (
           <View
             style={{
               backgroundColor: '#FEF2F2',

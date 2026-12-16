@@ -1397,6 +1397,8 @@ export type ApplicationStatusDto =
   | 'Submitted'
   | 'Evaluating'
   | 'Returned'
+  | 'ReturnedForEvaluation'
+  | 'ReturnedForOp'
   | 'Approved'
   | 'Completed'
   | 'ForAccountant'
