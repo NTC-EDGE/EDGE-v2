@@ -28,6 +28,12 @@ public class GetBankDepositByIdQueryHandler : IRequestHandler<GetBankDepositById
             return ApiResponse<BankDepositDto>.Fail("Bank deposit not found.");
         }
 
+        var linkedReceipts = d.Receipts
+            .Concat(d.DstReceipts)
+            .GroupBy(r => r.Id)
+            .Select(g => g.First())
+            .ToList();
+
         var dto = new BankDepositDto(
             d.Id,
             d.TenantId,
@@ -41,7 +47,7 @@ public class GetBankDepositByIdQueryHandler : IRequestHandler<GetBankDepositById
             d.TotalAmount,
             d.CashAmount,
             d.CheckAmount,
-            d.Receipts.Count,
+            linkedReceipts.Count,
             d.Status,
             d.DepositedByUserId,
             d.DepositedByUser != null ? $"{d.DepositedByUser.FirstName} {d.DepositedByUser.LastName}".Trim() : null,
@@ -49,7 +55,7 @@ public class GetBankDepositByIdQueryHandler : IRequestHandler<GetBankDepositById
             d.VerifiedByUser != null ? $"{d.VerifiedByUser.FirstName} {d.VerifiedByUser.LastName}".Trim() : null,
             d.DepositSlipAttachmentId,
             d.Remarks,
-            d.Receipts.Select(r => new OfficialReceiptDto(
+            linkedReceipts.Select(r => new OfficialReceiptDto(
                 r.Id,
                 r.TenantId,
                 r.OfficialReceiptNumber,
@@ -77,8 +83,10 @@ public class GetBankDepositByIdQueryHandler : IRequestHandler<GetBankDepositById
                 null,
                 r.CancellationReason,
                 r.Remarks,
-                r.LineItems.Select(l => new OfficialReceiptLineItemDto(l.Id, l.FeeCode, l.Description, l.Amount)).ToList()
-            )).ToList()
+                r.LineItems.Select(l => new OfficialReceiptLineItemDto(l.Id, l.FeeCode, l.Description, l.Amount)).ToList(),
+                r.DstDepositId
+            )).ToList(),
+            d.DepositCategory
         );
 
         return ApiResponse<BankDepositDto>.Success(dto);

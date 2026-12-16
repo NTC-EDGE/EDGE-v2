@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text.Json.Nodes;
 using EDGE.Application.Reports.Helpers;
 using EDGE.Domain.Entities;
+using EDGE.Domain.Enums;
 
 namespace EDGE.Application.Receipts.Helpers;
 
@@ -24,6 +25,22 @@ public sealed record NgcdsBucketInfo(
     string BtrClearingAccount,
     string LbpAccountNumber);
 
+public sealed record ReceiptDepositSeparationResult(
+    decimal DstTotal,
+    decimal DstCash,
+    decimal DstCheck,
+    decimal OtherTotal,
+    decimal OtherCash,
+    decimal OtherCheck,
+    decimal OtherFeesTotal,
+    decimal SufTotal,
+    decimal UplrfTotal)
+{
+    public bool HasDst => DstTotal > 0m;
+    public bool HasOtherCollections => OtherTotal > 0m;
+    public bool RequiresSeparation => HasDst && HasOtherCollections;
+}
+
 /// <summary>
 /// Official 4-bucket fee classification and BTr clearing account metadata pursuant to
 /// NTC Memorandum Order No. 007-07-2026 (01 July 2026), implementing BTr TC No. 03-2025 (NGCDS).
@@ -31,6 +48,9 @@ public sealed record NgcdsBucketInfo(
 public static class NgcdsFeeBucketClassifier
 {
     public const string OfficialCheckPayeeName = "National Telecommunications Commission";
+    public const string DepositCategoryOtherCollections = "OtherCollections";
+    public const string DepositCategoryDst = "Dst";
+    public const string DepositCategoryGeneral = "General";
 
     public static readonly IReadOnlyDictionary<NgcdsFeeBucket, NgcdsBucketInfo> Metadata =
         new Dictionary<NgcdsFeeBucket, NgcdsBucketInfo>
@@ -244,6 +264,203 @@ public static class NgcdsFeeBucketClassifier
         }
 
         return parts.Count > 1 ? string.Join("; ", parts) : null;
+    }
+
+    /// <summary>
+    /// Detects whether an AgencyBankAccount is designated for Documentary Stamp Tax (DST) remittance
+    /// pursuant to NTC MO No. 007-07-2026 / BTr TC No. 03-2025 (BTr-BIR-Doc Stamp, LBP 3402-2829-15).
+    /// </summary>
+    public static bool IsDstBankAccount(AgencyBankAccount? account)
+    {
+        if (account == null) return false;
+
+        var acctDigits = new string((account.AccountNumber ?? string.Empty).Where(char.IsDigit).ToArray());
+        if (acctDigits == "3402282915")
+        {
+            return true;
+        }
+
+        var combined = $"{account.FundCluster} {account.AccountName} {account.Remarks}".ToLowerInvariant();
+        return combined.Contains("documentary stamp", StringComparison.Ordinal)
+            || combined.Contains("doc stamp", StringComparison.Ordinal)
+            || combined.Contains("docstamp", StringComparison.Ordinal)
+            || combined.Contains("btr-bir", StringComparison.Ordinal)
+            || ContainsWholeWord(combined, "dst");
+    }
+
+    /// <summary>
+    /// Splits a batch of Official Receipts into Documentary Stamp Tax (DST) vs. Other Collections
+    /// (All Other Fees, SUF, UPLRF) with exact Cash and Check allocations pursuant to NTC MO No. 007-07-2026.
+    /// </summary>
+    public static ReceiptDepositSeparationResult ComputeReceiptSeparation(
+        IEnumerable<OfficialReceipt>? receipts,
+        UacsCatalogSnapshot? catalog = null)
+    {
+        decimal dstTotal = 0m;
+        decimal dstCash = 0m;
+        decimal dstCheck = 0m;
+        decimal otherTotal = 0m;
+        decimal otherCash = 0m;
+        decimal otherCheck = 0m;
+        decimal otherFeesTotal = 0m;
+        decimal sufTotal = 0m;
+        decimal uplrfTotal = 0m;
+
+        if (receipts == null)
+        {
+            return new ReceiptDepositSeparationResult(0m, 0m, 0m, 0m, 0m, 0m, 0m, 0m, 0m);
+        }
+
+        foreach (var receipt in receipts)
+        {
+            if (receipt == null) continue;
+
+            decimal rDst = 0m;
+            decimal rOtherFees = 0m;
+            decimal rSuf = 0m;
+            decimal rUplrf = 0m;
+
+            if (receipt.LineItems != null && receipt.LineItems.Count > 0)
+            {
+                foreach (var li in receipt.LineItems)
+                {
+                    if (li == null || li.Amount <= 0m) continue;
+                    var bucket = Classify(li.FeeCode, li.Description, catalog);
+                    switch (bucket)
+                    {
+                        case NgcdsFeeBucket.Dst:
+                            rDst = Math.Round(rDst + li.Amount, 2, MidpointRounding.AwayFromZero);
+                            break;
+                        case NgcdsFeeBucket.Suf:
+                            rSuf = Math.Round(rSuf + li.Amount, 2, MidpointRounding.AwayFromZero);
+                            break;
+                        case NgcdsFeeBucket.Uplrf:
+                            rUplrf = Math.Round(rUplrf + li.Amount, 2, MidpointRounding.AwayFromZero);
+                            break;
+                        default:
+                            rOtherFees = Math.Round(rOtherFees + li.Amount, 2, MidpointRounding.AwayFromZero);
+                            break;
+                    }
+                }
+            }
+            else if (receipt.Amount > 0m)
+            {
+                var fallbackBucket = Classify(null, receipt.Remarks, catalog);
+                if (fallbackBucket == NgcdsFeeBucket.Dst)
+                {
+                    rDst = Math.Round(receipt.Amount, 2, MidpointRounding.AwayFromZero);
+                }
+                else
+                {
+                    rOtherFees = Math.Round(receipt.Amount, 2, MidpointRounding.AwayFromZero);
+                }
+            }
+
+            decimal rOther = Math.Round(rOtherFees + rSuf + rUplrf, 2, MidpointRounding.AwayFromZero);
+            decimal rLineSum = Math.Round(rDst + rOther, 2, MidpointRounding.AwayFromZero);
+
+            // Reconcile minor rounding drift against receipt.Amount when line items exist
+            if (receipt.Amount > 0m && rLineSum > 0m && Math.Abs(receipt.Amount - rLineSum) > 0.01m)
+            {
+                var diff = Math.Round(receipt.Amount - rLineSum, 2, MidpointRounding.AwayFromZero);
+                if (rOther > 0m)
+                {
+                    rOther = Math.Max(0m, Math.Round(rOther + diff, 2, MidpointRounding.AwayFromZero));
+                    rOtherFees = Math.Max(0m, Math.Round(rOtherFees + diff, 2, MidpointRounding.AwayFromZero));
+                }
+                else
+                {
+                    rDst = Math.Max(0m, Math.Round(rDst + diff, 2, MidpointRounding.AwayFromZero));
+                }
+            }
+
+            dstTotal = Math.Round(dstTotal + rDst, 2, MidpointRounding.AwayFromZero);
+            otherTotal = Math.Round(otherTotal + rOther, 2, MidpointRounding.AwayFromZero);
+            otherFeesTotal = Math.Round(otherFeesTotal + rOtherFees, 2, MidpointRounding.AwayFromZero);
+            sufTotal = Math.Round(sufTotal + rSuf, 2, MidpointRounding.AwayFromZero);
+            uplrfTotal = Math.Round(uplrfTotal + rUplrf, 2, MidpointRounding.AwayFromZero);
+
+            // Resolve Cash vs Check split per leg using [PAYMENT_BREAKDOWN:...] when present
+            var breakdownItems = ExtractPaymentBreakdownItems(receipt.Remarks)
+                ?? ExtractPaymentBreakdownItems(receipt.OrderOfPayment?.Remarks);
+
+            if (breakdownItems != null && breakdownItems.Count > 0)
+            {
+                decimal bdDstCash = 0m;
+                decimal bdDstCheck = 0m;
+                decimal bdOtherCash = 0m;
+                decimal bdOtherCheck = 0m;
+                bool matchedAnyBucket = false;
+
+                foreach (var entry in breakdownItems)
+                {
+                    if (entry is not JsonObject obj) continue;
+                    var mode = obj["mode"]?.GetValue<string>()?.Trim() ?? string.Empty;
+                    var amt = obj["amount"]?.GetValue<decimal>() ?? 0m;
+                    if (amt <= 0m) continue;
+
+                    var bucketKey = obj["ngcdsBucket"]?.GetValue<string>()?.Trim();
+                    var bucketLabel = obj["bucketLabel"]?.GetValue<string>()?.Trim();
+                    bool isDstEntry = string.Equals(bucketKey, "DST", StringComparison.OrdinalIgnoreCase)
+                        || (!string.IsNullOrWhiteSpace(bucketLabel)
+                            && !bucketLabel.Contains('+')
+                            && (bucketLabel.Contains("documentary stamp", StringComparison.OrdinalIgnoreCase)
+                                || ContainsWholeWord(bucketLabel.ToLowerInvariant(), "dst")));
+
+                    bool isCheck = string.Equals(mode, "Check", StringComparison.OrdinalIgnoreCase);
+                    bool isCash = string.Equals(mode, "Cash", StringComparison.OrdinalIgnoreCase);
+                    if (!isCheck && !isCash) continue;
+
+                    if (isDstEntry)
+                    {
+                        matchedAnyBucket = true;
+                        if (isCheck) bdDstCheck = Math.Round(bdDstCheck + amt, 2, MidpointRounding.AwayFromZero);
+                        else bdDstCash = Math.Round(bdDstCash + amt, 2, MidpointRounding.AwayFromZero);
+                    }
+                    else if (!string.IsNullOrWhiteSpace(bucketKey))
+                    {
+                        matchedAnyBucket = true;
+                        if (isCheck) bdOtherCheck = Math.Round(bdOtherCheck + amt, 2, MidpointRounding.AwayFromZero);
+                        else bdOtherCash = Math.Round(bdOtherCash + amt, 2, MidpointRounding.AwayFromZero);
+                    }
+                }
+
+                bool bdCoversTotals = matchedAnyBucket
+                    && Math.Abs((bdDstCash + bdDstCheck) - rDst) <= 0.05m
+                    && Math.Abs((bdOtherCash + bdOtherCheck) - rOther) <= 0.05m;
+
+                if (bdCoversTotals)
+                {
+                    dstCash = Math.Round(dstCash + bdDstCash, 2, MidpointRounding.AwayFromZero);
+                    dstCheck = Math.Round(dstCheck + bdDstCheck, 2, MidpointRounding.AwayFromZero);
+                    otherCash = Math.Round(otherCash + bdOtherCash, 2, MidpointRounding.AwayFromZero);
+                    otherCheck = Math.Round(otherCheck + bdOtherCheck, 2, MidpointRounding.AwayFromZero);
+                    continue;
+                }
+            }
+
+            if (receipt.PaymentMethod == PaymentMethod.Check)
+            {
+                dstCheck = Math.Round(dstCheck + rDst, 2, MidpointRounding.AwayFromZero);
+                otherCheck = Math.Round(otherCheck + rOther, 2, MidpointRounding.AwayFromZero);
+            }
+            else if (receipt.PaymentMethod == PaymentMethod.Cash)
+            {
+                dstCash = Math.Round(dstCash + rDst, 2, MidpointRounding.AwayFromZero);
+                otherCash = Math.Round(otherCash + rOther, 2, MidpointRounding.AwayFromZero);
+            }
+        }
+
+        return new ReceiptDepositSeparationResult(
+            dstTotal,
+            dstCash,
+            dstCheck,
+            otherTotal,
+            otherCash,
+            otherCheck,
+            otherFeesTotal,
+            sufTotal,
+            uplrfTotal);
     }
 
     public static JsonArray? ExtractPaymentBreakdownItems(string? remarks)

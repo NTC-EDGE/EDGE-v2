@@ -36,6 +36,8 @@ public class StatutoryReportModel
     public IReadOnlyList<TenantTransactionDto> Transactions { get; set; } = Array.Empty<TenantTransactionDto>();
     public IReadOnlyList<TenantTransactionDto> PaidTransactions { get; set; } = Array.Empty<TenantTransactionDto>();
     public IReadOnlyList<OfficialReceipt> OfficialReceipts { get; set; } = Array.Empty<OfficialReceipt>();
+    public IReadOnlyList<OfficialReceipt> CancelledOfficialReceipts { get; set; } = Array.Empty<OfficialReceipt>();
+    public IReadOnlyList<OrBooklet> OrBooklets { get; set; } = Array.Empty<OrBooklet>();
     public IReadOnlyList<TenantTransactionDto> YtdPaidTransactions { get; set; } = Array.Empty<TenantTransactionDto>();
     public IReadOnlyList<OfficialReceipt> YtdOfficialReceipts { get; set; } = Array.Empty<OfficialReceipt>();
     public IReadOnlyList<BankDeposit> BankDeposits { get; set; } = Array.Empty<BankDeposit>();

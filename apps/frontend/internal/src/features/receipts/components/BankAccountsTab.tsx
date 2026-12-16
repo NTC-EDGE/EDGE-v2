@@ -1,14 +1,19 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   StyleSheet,
   View,
   Text,
   TouchableOpacity,
+  Pressable,
   ScrollView,
   ActivityIndicator,
 } from 'react-native';
-import { Icon as Lucide, useTheme } from '@edge/ui';
-import { AgencyBankAccountDto } from '@edge/api';
+import { Icon as Lucide, useTheme, ConfirmationModal, toast } from '@edge/ui';
+import {
+  AgencyBankAccountDto,
+  receiptService,
+  isDstDepositoryAccount,
+} from '@edge/api';
 import { usePermissions } from '../../shell/context/PermissionContext';
 import { useRole } from '../../shell/context/RoleContext';
 
@@ -17,6 +22,7 @@ interface BankAccountsTabProps {
   isLoading: boolean;
   onOpenAccountModal: () => void;
   onEditAccount: (acc: AgencyBankAccountDto) => void;
+  onRefresh: () => Promise<void> | void;
 }
 
 export function BankAccountsTab({
@@ -24,10 +30,16 @@ export function BankAccountsTab({
   isLoading,
   onOpenAccountModal,
   onEditAccount,
+  onRefresh,
 }: BankAccountsTabProps) {
-  const { colors } = useTheme();
+  const { colors, isDark } = useTheme();
   const { currentRole } = useRole();
   const { isSuperAdmin, isAdmin, hasPermission } = usePermissions();
+
+  const [activeMenuId, setActiveMenuId] = useState<string | null>(null);
+  const [busyAccountId, setBusyAccountId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<AgencyBankAccountDto | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   const canManageAccounts =
     isSuperAdmin ||
@@ -36,14 +48,55 @@ export function BankAccountsTab({
     currentRole === 'Cashier' ||
     hasPermission('bank_accounts.manage');
 
+  const handleToggleStatus = async (acc: AgencyBankAccountDto) => {
+    setActiveMenuId(null);
+    setBusyAccountId(acc.id);
+    const nextActive = !acc.isActive;
+    const [, err] = await receiptService.setAgencyBankAccountStatus(acc.id, nextActive);
+    setBusyAccountId(null);
+
+    if (err !== null) {
+      toast.error(err);
+      return;
+    }
+
+    toast.success(nextActive ? `${acc.bankName} set to Active.` : `${acc.bankName} set to Inactive.`);
+    await onRefresh();
+  };
+
+  const handleConfirmDelete = async () => {
+    if (deleteTarget === null) return;
+    setIsDeleting(true);
+    const [, err] = await receiptService.deleteAgencyBankAccount(deleteTarget.id);
+    setIsDeleting(false);
+
+    if (err !== null) {
+      toast.error(err);
+      setDeleteTarget(null);
+      return;
+    }
+
+    toast.success('Depository bank account deleted.');
+    setDeleteTarget(null);
+    await onRefresh();
+  };
+
   return (
     <View style={styles.container}>
+      {/* Click-away backdrop when a 3-dots menu is open */}
+      {activeMenuId !== null && (
+        <Pressable
+          style={styles.menuBackdrop}
+          onPress={() => setActiveMenuId(null)}
+        />
+      )}
+
       {/* Top Banner & Quick Action */}
       <View style={[styles.bannerRow, { backgroundColor: colors.cardBg, borderColor: colors.border }]}>
         <View style={styles.infoBox}>
           <Text style={[styles.infoTitle, { color: colors.text }]}>Authorized Government Depositary Banks (AGDB)</Text>
           <Text style={[styles.infoSubtitle, { color: colors.textMuted }]}>
-            Treasury depository accounts configured for direct revenue remissions and bank deposit slips.
+            Depository accounts for Other Collections and Documentary Stamp Tax (DST) remittances.
           </Text>
         </View>
 
@@ -68,7 +121,9 @@ export function BankAccountsTab({
         <View style={[styles.emptyBox, { backgroundColor: colors.cardBg, borderColor: colors.border }]}>
           <Lucide name="credit-card" size={40} color={colors.neutral[400]} />
           <Text style={[styles.emptyTitle, { color: colors.text }]}>No Bank Accounts Registered</Text>
-          <Text style={[styles.emptySub, { color: colors.textMuted }]}>Register Land Bank, DBP, or other AGDB depository accounts.</Text>
+          <Text style={[styles.emptySub, { color: colors.textMuted }]}>
+            Register Land Bank, DBP, or other AGDB depository accounts.
+          </Text>
           {canManageAccounts && (
             <TouchableOpacity
               onPress={onOpenAccountModal}
@@ -80,58 +135,225 @@ export function BankAccountsTab({
         </View>
       ) : (
         <ScrollView contentContainerStyle={styles.accountGrid} showsVerticalScrollIndicator={false}>
-          {bankAccounts.map((acc) => (
-            <View key={acc.id} style={[styles.accountCard, { backgroundColor: colors.cardBg, borderColor: colors.border }]}>
-              <View style={[styles.cardHeader, { borderBottomColor: colors.neutral[100] }]}>
-                <View style={[styles.bankIconCircle, { backgroundColor: colors.brand.indigoLight }]}>
-                  <Lucide name="credit-card" size={20} color={colors.brand.primary} />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.bankName, { color: colors.text }]}>{acc.bankName}</Text>
-                  <Text style={[styles.branchName, { color: colors.textMuted }]}>{acc.branch ?? 'Main Branch'}</Text>
-                </View>
-                {canManageAccounts && (
-                  <TouchableOpacity onPress={() => onEditAccount(acc)} style={styles.editBtn}>
-                    <Lucide name="edit-2" size={16} color={colors.neutral[700]} />
-                  </TouchableOpacity>
-                )}
-              </View>
+          {bankAccounts.map((acc) => {
+            const isMenuOpen = activeMenuId === acc.id;
+            const isBusy = busyAccountId === acc.id;
+            const depositsCount = acc.depositsCount ?? 0;
+            const hasTransactions = acc.hasTransactions === true || depositsCount > 0;
+            const isDstAccount = isDstDepositoryAccount(acc);
 
-              <View style={styles.cardBody}>
-                <View style={styles.fieldRow}>
-                  <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>Account Name:</Text>
-                  <Text style={[styles.fieldValue, { color: colors.neutral[800] }]}>{acc.accountName}</Text>
-                </View>
-                <View style={styles.fieldRow}>
-                  <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>Account Number:</Text>
-                  <Text style={[styles.fieldValue, { fontWeight: '700', fontFamily: 'monospace', color: colors.neutral[800] }]}>
-                    {acc.accountNumber}
-                  </Text>
-                </View>
-                <View style={styles.fieldRow}>
-                  <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>Fund Cluster:</Text>
-                  <Text style={[styles.fieldValue, { color: colors.neutral[800] }]}>
-                    {acc.fundCluster} (Regular Agency Fund)
-                  </Text>
-                </View>
-              </View>
+            return (
+              <View
+                key={acc.id}
+                style={[
+                  styles.accountCard,
+                  {
+                    backgroundColor: colors.cardBg,
+                    borderColor: colors.border,
+                    zIndex: isMenuOpen ? 100 : 1,
+                  },
+                ]}
+              >
+                <View style={[styles.cardHeader, { borderBottomColor: colors.neutral[100] }]}>
+                  <View style={[styles.bankIconCircle, { backgroundColor: colors.brand.indigoLight }]}>
+                    <Lucide name="credit-card" size={20} color={colors.brand.primary} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <View style={styles.bankNameRow}>
+                      <Text style={[styles.bankName, { color: colors.text }]} numberOfLines={1}>
+                        {acc.bankName}
+                      </Text>
+                      <View
+                        style={[
+                          styles.categoryBadge,
+                          isDstAccount
+                            ? { backgroundColor: isDark ? 'rgba(139,92,246,0.2)' : '#EDE9FE' }
+                            : { backgroundColor: isDark ? 'rgba(59,130,246,0.2)' : '#DBEAFE' },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.categoryBadgeText,
+                            { color: isDstAccount ? '#7C3AED' : '#1D4ED8' },
+                          ]}
+                        >
+                          {isDstAccount ? 'DST' : 'OTHER'}
+                        </Text>
+                      </View>
+                    </View>
+                    <Text style={[styles.branchName, { color: colors.textMuted }]}>
+                      {acc.branch !== null && acc.branch !== undefined && acc.branch.trim().length > 0
+                        ? acc.branch
+                        : 'Main Branch'}
+                    </Text>
+                  </View>
 
-              <View style={[styles.cardFooter, { borderTopColor: colors.neutral[100] }]}>
-                <View style={[styles.statusBadge, acc.isActive ? styles.statusActive : styles.statusInactive]}>
-                  <Text style={[styles.statusText, acc.isActive ? styles.statusTextActive : styles.statusTextInactive]}>
-                    {acc.isActive ? 'ACTIVE FOR REMITTANCE' : 'INACTIVE'}
-                  </Text>
+                  {canManageAccounts && (
+                    <View style={styles.menuAnchor}>
+                      <TouchableOpacity
+                        disabled={isBusy}
+                        onPress={() => setActiveMenuId(isMenuOpen ? null : acc.id)}
+                        style={[
+                          styles.moreBtn,
+                          {
+                            backgroundColor: isMenuOpen ? colors.neutral[100] : 'transparent',
+                          },
+                        ]}
+                        accessibilityLabel="Account actions"
+                      >
+                        {isBusy ? (
+                          <ActivityIndicator size="small" color={colors.brand.primary} />
+                        ) : (
+                          <Lucide name="more-vertical" size={18} color={colors.neutral[700]} />
+                        )}
+                      </TouchableOpacity>
+
+                      {isMenuOpen && (
+                        <View
+                          style={[
+                            styles.actionMenu,
+                            {
+                              backgroundColor: isDark ? '#1E293B' : '#FFFFFF',
+                              borderColor: colors.border,
+                            },
+                          ]}
+                        >
+                          <TouchableOpacity
+                            onPress={() => {
+                              setActiveMenuId(null);
+                              onEditAccount(acc);
+                            }}
+                            style={styles.menuItem}
+                          >
+                            <Lucide name="edit-2" size={14} color={colors.text} />
+                            <Text style={[styles.menuItemText, { color: colors.text }]}>Edit</Text>
+                          </TouchableOpacity>
+
+                          <TouchableOpacity
+                            onPress={() => void handleToggleStatus(acc)}
+                            style={styles.menuItem}
+                          >
+                            <Lucide
+                              name={acc.isActive ? 'pause-circle' : 'check-circle'}
+                              size={14}
+                              color={acc.isActive ? '#D97706' : '#059669'}
+                            />
+                            <Text
+                              style={[
+                                styles.menuItemText,
+                                { color: acc.isActive ? '#D97706' : '#059669' },
+                              ]}
+                            >
+                              {acc.isActive ? 'Set Inactive' : 'Set Active'}
+                            </Text>
+                          </TouchableOpacity>
+
+                          <View style={[styles.menuDivider, { backgroundColor: colors.border }]} />
+
+                          <TouchableOpacity
+                            disabled={hasTransactions}
+                            onPress={() => {
+                              setActiveMenuId(null);
+                              setDeleteTarget(acc);
+                            }}
+                            style={[styles.menuItem, hasTransactions && styles.menuItemDisabled]}
+                          >
+                            <Lucide
+                              name="trash-2"
+                              size={14}
+                              color={hasTransactions ? colors.neutral[400] : '#DC2626'}
+                            />
+                            <View style={{ flex: 1 }}>
+                              <Text
+                                style={[
+                                  styles.menuItemText,
+                                  { color: hasTransactions ? colors.neutral[400] : '#DC2626' },
+                                ]}
+                              >
+                                Delete
+                              </Text>
+                              {hasTransactions && (
+                                <Text style={[styles.menuItemHint, { color: colors.textMuted }]}>
+                                  Has transactions
+                                </Text>
+                              )}
+                            </View>
+                          </TouchableOpacity>
+                        </View>
+                      )}
+                    </View>
+                  )}
                 </View>
-                {acc.remarks && (
-                  <Text style={[styles.remarksText, { color: colors.neutral[400] }]} numberOfLines={1}>
-                    {acc.remarks}
-                  </Text>
-                )}
+
+                <View style={styles.cardBody}>
+                  <View style={styles.fieldRow}>
+                    <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>Account Name:</Text>
+                    <Text style={[styles.fieldValue, { color: colors.text }]} numberOfLines={1}>
+                      {acc.accountName}
+                    </Text>
+                  </View>
+                  <View style={styles.fieldRow}>
+                    <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>Account Number:</Text>
+                    <Text
+                      style={[
+                        styles.fieldValue,
+                        { fontWeight: '700', fontFamily: 'monospace', color: colors.text },
+                      ]}
+                    >
+                      {acc.accountNumber}
+                    </Text>
+                  </View>
+                  <View style={styles.fieldRow}>
+                    <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>Fund Cluster:</Text>
+                    <Text style={[styles.fieldValue, { color: colors.text }]} numberOfLines={1}>
+                      {acc.fundCluster}
+                    </Text>
+                  </View>
+                </View>
+
+                <View style={[styles.cardFooter, { borderTopColor: colors.neutral[100] }]}>
+                  <View style={styles.footerBadges}>
+                    <View style={[styles.statusBadge, acc.isActive ? styles.statusActive : styles.statusInactive]}>
+                      <Text style={[styles.statusText, acc.isActive ? styles.statusTextActive : styles.statusTextInactive]}>
+                        {acc.isActive ? 'ACTIVE' : 'INACTIVE'}
+                      </Text>
+                    </View>
+                    {depositsCount > 0 && (
+                      <View style={[styles.txChip, { backgroundColor: colors.neutral[100] }]}>
+                        <Text style={[styles.txChipText, { color: colors.textMuted }]}>
+                          {depositsCount} {depositsCount === 1 ? 'deposit' : 'deposits'}
+                        </Text>
+                      </View>
+                    )}
+                  </View>
+                  {acc.remarks !== null && acc.remarks !== undefined && acc.remarks.trim().length > 0 && (
+                    <Text style={[styles.remarksText, { color: colors.neutral[400] }]} numberOfLines={1}>
+                      {acc.remarks}
+                    </Text>
+                  )}
+                </View>
               </View>
-            </View>
-          ))}
+            );
+          })}
         </ScrollView>
       )}
+
+      <ConfirmationModal
+        visible={deleteTarget !== null}
+        title="Delete Depository Account"
+        subtitle={
+          deleteTarget !== null
+            ? `Remove ${deleteTarget.bankName} (${deleteTarget.accountNumber})? This action cannot be undone.`
+            : undefined
+        }
+        variant="danger"
+        icon="trash-2"
+        confirmText="Delete"
+        cancelText="Cancel"
+        isLoading={isDeleting}
+        onConfirm={handleConfirmDelete}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </View>
   );
 }
@@ -139,6 +361,15 @@ export function BankAccountsTab({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+    position: 'relative',
+  },
+  menuBackdrop: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 50,
   },
   bannerRow: {
     flexDirection: 'row',
@@ -215,7 +446,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 12,
-    paddingBottom: 24,
+    paddingBottom: 60,
   },
   accountCard: {
     width: '100%',
@@ -228,6 +459,7 @@ const styles = StyleSheet.create({
     shadowRadius: 6,
     shadowOffset: { width: 0, height: 2 },
     elevation: 2,
+    overflow: 'visible',
   },
   cardHeader: {
     flexDirection: 'row',
@@ -244,15 +476,75 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
+  bankNameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
   bankName: {
     fontSize: 13,
+    fontWeight: '800',
+    flexShrink: 1,
+  },
+  categoryBadge: {
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: 4,
+  },
+  categoryBadgeText: {
+    fontSize: 9,
     fontWeight: '800',
   },
   branchName: {
     fontSize: 11,
+    marginTop: 1,
   },
-  editBtn: {
-    padding: 6,
+  menuAnchor: {
+    position: 'relative',
+  },
+  moreBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 6,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  actionMenu: {
+    position: 'absolute',
+    top: 36,
+    right: 0,
+    width: 176,
+    borderRadius: 8,
+    borderWidth: 1,
+    paddingVertical: 4,
+    shadowColor: '#000',
+    shadowOpacity: 0.14,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 8,
+    zIndex: 120,
+  },
+  menuItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+  },
+  menuItemDisabled: {
+    opacity: 0.55,
+  },
+  menuItemText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  menuItemHint: {
+    fontSize: 10,
+    marginTop: 1,
+  },
+  menuDivider: {
+    height: 1,
+    marginVertical: 3,
   },
   cardBody: {
     gap: 6,
@@ -261,12 +553,15 @@ const styles = StyleSheet.create({
   fieldRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
+    gap: 8,
   },
   fieldLabel: {
     fontSize: 11,
   },
   fieldValue: {
     fontSize: 11,
+    flexShrink: 1,
+    textAlign: 'right',
   },
   cardFooter: {
     borderTopWidth: 1,
@@ -274,6 +569,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
+  },
+  footerBadges: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
   statusBadge: {
     paddingHorizontal: 8,
@@ -296,8 +597,17 @@ const styles = StyleSheet.create({
   statusTextInactive: {
     color: '#64748B',
   },
+  txChip: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
+  txChipText: {
+    fontSize: 10,
+    fontWeight: '600',
+  },
   remarksText: {
     fontSize: 11,
-    maxWidth: 160,
+    maxWidth: 150,
   },
 });

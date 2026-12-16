@@ -652,6 +652,13 @@ namespace EDGE.Infrastructure.Migrations
                     b.Property<string>("CreatedBy")
                         .HasColumnType("text");
 
+                    b.Property<string>("DepositCategory")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)")
+                        .HasDefaultValue("General");
+
                     b.Property<DateTime>("DepositDate")
                         .HasColumnType("timestamp with time zone");
 
@@ -2329,6 +2336,9 @@ namespace EDGE.Infrastructure.Migrations
                     b.Property<Guid?>("DepositId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("DstDepositId")
+                        .HasColumnType("uuid");
+
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 
@@ -2387,6 +2397,8 @@ namespace EDGE.Infrastructure.Migrations
                     b.HasIndex("CancelledByUserId");
 
                     b.HasIndex("DepositId");
+
+                    b.HasIndex("DstDepositId");
 
                     b.HasIndex("IssuedByUserId");
 
@@ -5414,6 +5426,11 @@ namespace EDGE.Infrastructure.Migrations
                         .HasForeignKey("DepositId")
                         .OnDelete(DeleteBehavior.SetNull);
 
+                    b.HasOne("EDGE.Domain.Entities.BankDeposit", "DstDeposit")
+                        .WithMany("DstReceipts")
+                        .HasForeignKey("DstDepositId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("EDGE.Domain.Entities.User", "IssuedByUser")
                         .WithMany()
                         .HasForeignKey("IssuedByUserId")
@@ -5437,6 +5454,8 @@ namespace EDGE.Infrastructure.Migrations
                     b.Navigation("CancelledByUser");
 
                     b.Navigation("Deposit");
+
+                    b.Navigation("DstDeposit");
 
                     b.Navigation("IssuedByUser");
 
@@ -6036,6 +6055,8 @@ namespace EDGE.Infrastructure.Migrations
 
             modelBuilder.Entity("EDGE.Domain.Entities.BankDeposit", b =>
                 {
+                    b.Navigation("DstReceipts");
+
                     b.Navigation("Receipts");
                 });
 

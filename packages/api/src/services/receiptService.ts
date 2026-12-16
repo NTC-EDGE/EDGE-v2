@@ -159,6 +159,7 @@ export interface OfficialReceiptDto {
   cancellationReason?: string | null;
   remarks?: string | null;
   lineItems: OfficialReceiptLineItemDto[];
+  dstDepositId?: string | null;
 }
 
 export interface AgencyBankAccountDto {
@@ -171,6 +172,8 @@ export interface AgencyBankAccountDto {
   fundCluster: string;
   isActive: boolean;
   remarks?: string | null;
+  depositsCount?: number;
+  hasTransactions?: boolean;
 }
 
 export interface BankDepositDto {
@@ -195,6 +198,7 @@ export interface BankDepositDto {
   depositSlipAttachmentId?: string | null;
   remarks?: string | null;
   receipts: OfficialReceiptDto[];
+  depositCategory?: string;
 }
 
 export interface CashierRcdSummaryDto {
@@ -347,6 +351,19 @@ export interface CreateBankDepositPayload {
   officialReceiptIds: string[];
   depositSlipAttachmentId?: string | null;
   remarks?: string | null;
+}
+
+export interface CreateSeparatedBankDepositPayload {
+  tenantId: string;
+  depositDate: string;
+  officialReceiptIds: string[];
+  otherDepositSlipNumber: string;
+  otherBankAccountId: string;
+  dstDepositSlipNumber: string;
+  dstBankAccountId: string;
+  otherRemarks?: string | null;
+  dstRemarks?: string | null;
+  depositSlipAttachmentId?: string | null;
 }
 
 export const receiptService = {
@@ -522,6 +539,22 @@ export const receiptService = {
     });
   },
 
+  setAgencyBankAccountStatus: async (id: string, isActive: boolean) => {
+    return safeAsync(async () => {
+      const res = await apiClient.patch<{ data: AgencyBankAccountDto }>(`/api/v2/receipts/bank-accounts/${id}/status`, {
+        isActive,
+      });
+      return res.data.data;
+    });
+  },
+
+  deleteAgencyBankAccount: async (id: string) => {
+    return safeAsync(async () => {
+      const res = await apiClient.delete<{ data: boolean }>(`/api/v2/receipts/bank-accounts/${id}`);
+      return res.data.data;
+    });
+  },
+
   getBankDeposits: async (params: {
     tenantId: string;
     bankAccountId?: string;
@@ -545,6 +578,13 @@ export const receiptService = {
   createBankDeposit: async (payload: CreateBankDepositPayload) => {
     return safeAsync(async () => {
       const res = await apiClient.post<{ data: BankDepositDto }>('/api/v2/receipts/deposits', payload);
+      return res.data.data;
+    });
+  },
+
+  createSeparatedBankDeposit: async (payload: CreateSeparatedBankDepositPayload) => {
+    return safeAsync(async () => {
+      const res = await apiClient.post<{ data: BankDepositDto[] }>('/api/v2/receipts/deposits/separated', payload);
       return res.data.data;
     });
   },

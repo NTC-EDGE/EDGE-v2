@@ -76,6 +76,8 @@ public partial class StatutoryReportDocument : IDocument
     private bool IsLandscape =>
         _model.Code is "NTC-COA-APP26-M"
             or "NTC-COA-APP26-D"
+            or "NTC-BTr-COA-01"
+            or "NTC-BTR-COA-01"
             or "NTC-BTR-INC-01"
             or "NTC-APP-SUM-EVAL"
             or "NTC-APP-SUM-SVC"
@@ -195,6 +197,8 @@ public partial class StatutoryReportDocument : IDocument
                     ComposeMisLicensingNtcSheet(container);
                     return;
                 case "NTC-COA-APP26-M":
+                case "NTC-BTr-COA-01":
+                case "NTC-BTR-COA-01":
                     ComposeRcdAppendix26NtcSheet(container);
                     return;
                 case "NTC-COA-APP26-D":
@@ -227,6 +231,8 @@ public partial class StatutoryReportDocument : IDocument
                 break;
             case "NTC-COA-APP26-M":
             case "NTC-COA-APP26-D":
+            case "NTC-BTr-COA-01":
+            case "NTC-BTR-COA-01":
                 ComposeCoaAppendix26Report(container);
                 break;
             case "NTC-BIR-DST-01":

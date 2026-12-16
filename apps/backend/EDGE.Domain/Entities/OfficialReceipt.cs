@@ -36,6 +36,9 @@ public class OfficialReceipt : AuditableEntity
     public Guid? DepositId { get; set; }
     public BankDeposit? Deposit { get; set; }
 
+    public Guid? DstDepositId { get; set; }
+    public BankDeposit? DstDeposit { get; set; }
+
     public ReceiptStatus Status { get; set; } = ReceiptStatus.Issued;
     public DateTime IssuedAt { get; set; } = DateTime.UtcNow;
     public Guid? IssuedByUserId { get; set; }

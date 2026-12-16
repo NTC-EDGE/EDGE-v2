@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   StyleSheet,
   View,
@@ -9,8 +9,15 @@ import {
   TouchableOpacity,
   ActivityIndicator,
 } from 'react-native';
-import { Icon as Lucide, useTheme, DatePickerInput } from '@edge/ui';
-import { receiptService, AgencyBankAccountDto, OfficialReceiptDto } from '@edge/api';
+import { Icon as Lucide, useTheme, DatePickerInput, toast } from '@edge/ui';
+import {
+  receiptService,
+  AgencyBankAccountDto,
+  OfficialReceiptDto,
+  resolveEffectiveTenantId,
+  isDstDepositoryAccount,
+  computeReceiptsDepositSeparation,
+} from '@edge/api';
 
 interface CreateDepositModalProps {
   visible: boolean;
@@ -18,8 +25,11 @@ interface CreateDepositModalProps {
   bankAccounts: AgencyBankAccountDto[];
   undepositedReceipts: OfficialReceiptDto[];
   onClose: () => void;
-  onSuccess: () => void;
+  onSuccess: () => Promise<void> | void;
 }
+
+const formatPeso = (amount: number): string =>
+  `₱${amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 export function CreateDepositModal({
   visible,
@@ -29,30 +39,82 @@ export function CreateDepositModal({
   onClose,
   onSuccess,
 }: CreateDepositModalProps) {
-  const { colors } = useTheme();
-  const [depositSlipNumber, setDepositSlipNumber] = useState('');
-  const [bankAccountId, setBankAccountId] = useState(bankAccounts[0]?.id ?? '');
-  const [depositDate, setDepositDate] = useState(new Date().toISOString().substring(0, 10));
-  const [selectedReceiptIds, setSelectedReceiptIds] = useState<string[]>(
-    undepositedReceipts.map((r) => r.id)
+  const { colors, isDark } = useTheme();
+
+  const activeBankAccounts = useMemo(
+    () => bankAccounts.filter((acc) => acc.isActive),
+    [bankAccounts]
   );
+  const activeOtherAccounts = useMemo(
+    () => activeBankAccounts.filter((acc) => !isDstDepositoryAccount(acc)),
+    [activeBankAccounts]
+  );
+  const activeDstAccounts = useMemo(
+    () => activeBankAccounts.filter((acc) => isDstDepositoryAccount(acc)),
+    [activeBankAccounts]
+  );
+
+  const [depositSlipNumber, setDepositSlipNumber] = useState('');
+  const [bankAccountId, setBankAccountId] = useState('');
+  const [dstDepositSlipNumber, setDstDepositSlipNumber] = useState('');
+  const [dstBankAccountId, setDstBankAccountId] = useState('');
+  const [depositDate, setDepositDate] = useState(new Date().toISOString().substring(0, 10));
+  const [selectedReceiptIds, setSelectedReceiptIds] = useState<string[]>([]);
   const [remarks, setRemarks] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
     if (!visible) return;
-    if (bankAccounts.length > 0 && !bankAccounts.some((acc) => acc.id === bankAccountId)) {
-      setBankAccountId(bankAccounts[0]?.id ?? '');
-    }
+    setDepositSlipNumber('');
+    setDstDepositSlipNumber('');
+    setRemarks('');
+    setDepositDate(new Date().toISOString().substring(0, 10));
     setSelectedReceiptIds(undepositedReceipts.map((r) => r.id));
+    setBankAccountId(activeOtherAccounts[0]?.id ?? activeBankAccounts[0]?.id ?? '');
+    setDstBankAccountId(activeDstAccounts[0]?.id ?? '');
     setErrorMsg(null);
-  }, [visible, bankAccounts, undepositedReceipts]);
+  }, [visible, undepositedReceipts, activeOtherAccounts, activeDstAccounts, activeBankAccounts]);
 
-  const selectedReceipts = undepositedReceipts.filter((r) => selectedReceiptIds.includes(r.id));
-  const totalCash = selectedReceipts.filter((r) => r.paymentMethod === 'Cash').reduce((s, r) => s + r.amount, 0);
-  const totalChecks = selectedReceipts.filter((r) => r.paymentMethod === 'Check').reduce((s, r) => s + r.amount, 0);
-  const totalDepositAmount = totalCash + totalChecks;
+  const allOrSeparation = useMemo(
+    () => computeReceiptsDepositSeparation(undepositedReceipts),
+    [undepositedReceipts]
+  );
+
+  const selectedReceipts = useMemo(
+    () => undepositedReceipts.filter((r) => selectedReceiptIds.includes(r.id)),
+    [undepositedReceipts, selectedReceiptIds]
+  );
+
+  const separation = useMemo(
+    () => computeReceiptsDepositSeparation(selectedReceipts),
+    [selectedReceipts]
+  );
+
+  const isDstOnlyBatch = !separation.requiresSeparation && separation.hasDst && !separation.hasOtherCollections;
+
+  // Keep single-mode bank account synced with matching active accounts
+  useEffect(() => {
+    if (!visible) return;
+    if (separation.requiresSeparation) {
+      if (!activeOtherAccounts.some((acc) => acc.id === bankAccountId)) {
+        setBankAccountId(activeOtherAccounts[0]?.id ?? '');
+      }
+      if (!activeDstAccounts.some((acc) => acc.id === dstBankAccountId)) {
+        setDstBankAccountId(activeDstAccounts[0]?.id ?? '');
+      }
+      return;
+    }
+
+    const matchingAccounts = isDstOnlyBatch ? activeDstAccounts : activeOtherAccounts;
+    if (!matchingAccounts.some((acc) => acc.id === bankAccountId)) {
+      setBankAccountId(matchingAccounts[0]?.id ?? '');
+    }
+  }, [visible, separation.requiresSeparation, isDstOnlyBatch, activeOtherAccounts, activeDstAccounts, bankAccountId, dstBankAccountId]);
+
+  const totalCash = separation.otherCash + separation.dstCash;
+  const totalChecks = separation.otherCheck + separation.dstCheck;
+  const totalDepositAmount = separation.otherTotal + separation.dstTotal;
 
   const toggleSelectReceipt = (id: string) => {
     if (selectedReceiptIds.includes(id)) {
@@ -71,29 +133,95 @@ export function CreateDepositModal({
   };
 
   const handleSubmit = async () => {
-    if (!depositSlipNumber.trim()) {
-      setErrorMsg('Deposit Slip / Machine Validated Reference number is required.');
-      return;
-    }
-    if (!bankAccountId) {
-      setErrorMsg('Please select an authorized government depositary bank account.');
+    const effectiveTenantId = resolveEffectiveTenantId(tenantId) ?? tenantId.trim();
+    if (effectiveTenantId.length === 0) {
+      setErrorMsg('Unable to resolve regional office tenant. Please reload and try again.');
       return;
     }
     if (selectedReceiptIds.length === 0) {
-      setErrorMsg('Please select at least one official receipt to include in this deposit batch.');
+      setErrorMsg('Select at least one official receipt to include in this deposit.');
+      return;
+    }
+
+    const isoDate = new Date(depositDate).toISOString();
+
+    if (separation.requiresSeparation) {
+      if (!depositSlipNumber.trim()) {
+        setErrorMsg('Deposit slip number for Other Collections is required.');
+        return;
+      }
+      if (!bankAccountId) {
+        setErrorMsg('Select an active Other Collections depository bank account.');
+        return;
+      }
+      if (!dstDepositSlipNumber.trim()) {
+        setErrorMsg('Deposit slip number for Documentary Stamp Tax (DST) is required.');
+        return;
+      }
+      if (!dstBankAccountId) {
+        setErrorMsg('Select an active DST depository bank account (e.g. BTr-BIR-Doc Stamp / 3402-2829-15).');
+        return;
+      }
+      if (depositSlipNumber.trim().toLowerCase() === dstDepositSlipNumber.trim().toLowerCase()) {
+        setErrorMsg('Per NTC MO No. 007-07-2026, DST and Other Collections require separate deposit slip numbers.');
+        return;
+      }
+      if (bankAccountId === dstBankAccountId) {
+        setErrorMsg('Per NTC MO No. 007-07-2026, DST and Other Collections require separate depository bank accounts.');
+        return;
+      }
+
+      setIsSubmitting(true);
+      setErrorMsg(null);
+
+      const [, err] = await receiptService.createSeparatedBankDeposit({
+        tenantId: effectiveTenantId,
+        depositDate: isoDate,
+        officialReceiptIds: selectedReceiptIds,
+        otherDepositSlipNumber: depositSlipNumber.trim(),
+        otherBankAccountId: bankAccountId,
+        dstDepositSlipNumber: dstDepositSlipNumber.trim(),
+        dstBankAccountId,
+        otherRemarks: remarks.trim().length > 0 ? remarks.trim() : null,
+        dstRemarks: remarks.trim().length > 0 ? remarks.trim() : null,
+      });
+
+      setIsSubmitting(false);
+
+      if (err !== null) {
+        setErrorMsg(err);
+        return;
+      }
+
+      toast.success('Separated deposits recorded for Other Collections and DST.');
+      await onSuccess();
+      onClose();
+      return;
+    }
+
+    if (!depositSlipNumber.trim()) {
+      setErrorMsg('Deposit slip number is required.');
+      return;
+    }
+    if (!bankAccountId) {
+      setErrorMsg(
+        isDstOnlyBatch
+          ? 'Select an active DST depository bank account.'
+          : 'Select an active depository bank account.'
+      );
       return;
     }
 
     setIsSubmitting(true);
     setErrorMsg(null);
 
-    const [res, err] = await receiptService.createBankDeposit({
-      tenantId,
+    const [, err] = await receiptService.createBankDeposit({
+      tenantId: effectiveTenantId,
       depositSlipNumber: depositSlipNumber.trim(),
       bankAccountId,
-      depositDate: new Date(depositDate).toISOString(),
-      cashAmount: totalCash,
-      checkAmount: totalChecks,
+      depositDate: isoDate,
+      cashAmount: isDstOnlyBatch ? separation.dstCash : separation.otherCash,
+      checkAmount: isDstOnlyBatch ? separation.dstCheck : separation.otherCheck,
       officialReceiptIds: selectedReceiptIds,
       remarks: remarks.trim().length > 0 ? remarks.trim() : null,
     });
@@ -102,26 +230,32 @@ export function CreateDepositModal({
 
     if (err !== null) {
       setErrorMsg(err);
-    } else {
-      setDepositSlipNumber('');
-      setRemarks('');
-      onSuccess();
-      onClose();
+      return;
     }
+
+    toast.success('Bank deposit recorded.');
+    await onSuccess();
+    onClose();
   };
+
+  const inputBg = isDark ? colors.neutral[100] : '#FFFFFF';
+  const cardSurface = isDark ? colors.neutral[50] : '#F8FAFC';
+  const singleMatchingAccounts = isDstOnlyBatch ? activeDstAccounts : activeOtherAccounts;
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <View style={styles.overlay}>
-        <View style={[styles.container, { backgroundColor: colors.cardBg }]}>
+        <View style={[styles.container, { backgroundColor: colors.cardBg, borderColor: colors.border }]}>
           <View style={[styles.header, { borderBottomColor: colors.border }]}>
             <View style={styles.titleRow}>
               <View style={[styles.iconBox, { backgroundColor: colors.brand.indigoLight }]}>
                 <Lucide name="dollar-sign" size={20} color={colors.brand.primary} />
               </View>
-              <View>
-                <Text style={[styles.title, { color: colors.text }]}>Create Bank Deposit & Remittance Batch</Text>
-                <Text style={[styles.subtitle, { color: colors.textMuted }]}>Consolidate collections and record validated bank deposit slip</Text>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.title, { color: colors.text }]}>Create Bank Deposit</Text>
+                <Text style={[styles.subtitle, { color: colors.textMuted }]}>
+                  Record validated depository bank slip for selected Official Receipts
+                </Text>
               </View>
             </View>
             <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
@@ -137,64 +271,22 @@ export function CreateDepositModal({
               </View>
             )}
 
-            <View style={styles.row}>
-              <View style={[styles.formGroup, { flex: 1, marginRight: 8 }]}>
-                <Text style={[styles.label, { color: colors.neutral[700] }]}>Deposit Slip Number *</Text>
-                <TextInput
-                  style={[styles.input, { borderColor: colors.neutral[300], color: colors.text }]}
-                  placeholder="e.g. LBP-DEP-2026-891"
-                  placeholderTextColor={colors.neutral[400]}
-                  value={depositSlipNumber}
-                  onChangeText={setDepositSlipNumber}
-                />
-              </View>
-              <View style={[styles.formGroup, { flex: 1, marginLeft: 8 }]}>
-                <DatePickerInput
-                  label="Deposit Date"
-                  required
-                  placeholder="YYYY-MM-DD"
-                  value={depositDate}
-                  onChangeText={setDepositDate}
-                />
-              </View>
-            </View>
-
-            {/* Bank Account Picker */}
+            {/* Deposit Date */}
             <View style={styles.formGroup}>
-              <Text style={[styles.label, { color: colors.neutral[700] }]}>Government Depositary Bank Account *</Text>
-              <View style={styles.accountSelector}>
-                {bankAccounts.map((acc) => {
-                  const isSelected = bankAccountId === acc.id;
-                  return (
-                    <TouchableOpacity
-                      key={acc.id}
-                      onPress={() => setBankAccountId(acc.id)}
-                      style={[
-                        styles.accountCard,
-                        { borderColor: colors.neutral[200] },
-                        isSelected && { borderColor: colors.brand.primary, backgroundColor: colors.brand.indigoLight },
-                      ]}
-                    >
-                      <View style={{ flex: 1 }}>
-                        <Text style={[styles.accountName, { color: colors.text }, isSelected && { color: colors.brand.primary }]}>
-                          {acc.bankName} - {acc.accountName}
-                        </Text>
-                        <Text style={[styles.accountMeta, { color: colors.textMuted }]}>
-                          Acct #{acc.accountNumber} | Fund Cluster: {acc.fundCluster}
-                        </Text>
-                      </View>
-                      {isSelected && <Lucide name="check-circle" size={18} color={colors.brand.primary} />}
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
+              <DatePickerInput
+                label="Deposit Date"
+                required
+                placeholder="YYYY-MM-DD"
+                value={depositDate}
+                onChangeText={setDepositDate}
+              />
             </View>
 
             {/* Undeposited OR Selection */}
             <View style={[styles.orSection, { borderTopColor: colors.border }]}>
               <View style={styles.orHeader}>
                 <Text style={[styles.sectionTitle, { color: colors.text }]}>
-                  Select Collections to Remit ({selectedReceiptIds.length}/{undepositedReceipts.length})
+                  Official Receipts ({selectedReceiptIds.length}/{undepositedReceipts.length})
                 </Text>
                 <TouchableOpacity onPress={handleSelectAll} style={[styles.selectAllBtn, { backgroundColor: colors.neutral[100] }]}>
                   <Text style={[styles.selectAllBtnText, { color: colors.neutral[700] }]}>
@@ -204,31 +296,49 @@ export function CreateDepositModal({
               </View>
 
               {undepositedReceipts.length === 0 ? (
-                <View style={styles.emptyOrBox}>
-                  <Text style={[styles.emptyOrText, { color: colors.textMuted }]}>No undeposited official receipts currently pending remittance.</Text>
+                <View style={[styles.emptyOrBox, { backgroundColor: cardSurface }]}>
+                  <Text style={[styles.emptyOrText, { color: colors.textMuted }]}>
+                    No undeposited official receipts pending remittance.
+                  </Text>
                 </View>
               ) : (
                 <View style={[styles.orList, { borderColor: colors.neutral[200] }]}>
                   {undepositedReceipts.map((r) => {
                     const isChecked = selectedReceiptIds.includes(r.id);
+                    const orDst = allOrSeparation.receiptDstAmounts[r.id] ?? 0;
                     return (
                       <TouchableOpacity
                         key={r.id}
                         onPress={() => toggleSelectReceipt(r.id)}
-                        style={[styles.orItem, isChecked && styles.orItemSelected]}
+                        style={[
+                          styles.orItem,
+                          { backgroundColor: inputBg },
+                          isChecked && { backgroundColor: isDark ? 'rgba(16,185,129,0.14)' : '#F0FDF4' },
+                        ]}
                       >
-                        <View style={[styles.checkbox, { borderColor: colors.neutral[400] }, isChecked && { backgroundColor: colors.brand.primary, borderColor: colors.brand.primary }]}>
+                        <View
+                          style={[
+                            styles.checkbox,
+                            { borderColor: colors.neutral[400], backgroundColor: inputBg },
+                            isChecked && { backgroundColor: colors.brand.primary, borderColor: colors.brand.primary },
+                          ]}
+                        >
                           {isChecked && <Lucide name="check" size={14} color="#fff" />}
                         </View>
                         <View style={{ flex: 1, marginLeft: 8 }}>
-                          <Text style={[styles.orNum, { color: colors.text }]}>OR #{r.officialReceiptNumber}</Text>
-                          <Text style={[styles.orPayor, { color: colors.textMuted }]}>
+                          <View style={styles.orNumRow}>
+                            <Text style={[styles.orNum, { color: colors.text }]}>OR #{r.officialReceiptNumber}</Text>
+                            {orDst > 0 && (
+                              <View style={styles.dstTag}>
+                                <Text style={styles.dstTagText}>DST {formatPeso(orDst)}</Text>
+                              </View>
+                            )}
+                          </View>
+                          <Text style={[styles.orPayor, { color: colors.textMuted }]} numberOfLines={1}>
                             {r.payorName} ({r.paymentMethod})
                           </Text>
                         </View>
-                        <Text style={[styles.orAmount, { color: colors.text }]}>
-                          ₱{(r.amount ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                        </Text>
+                        <Text style={[styles.orAmount, { color: colors.text }]}>{formatPeso(r.amount ?? 0)}</Text>
                       </TouchableOpacity>
                     );
                   })}
@@ -236,34 +346,226 @@ export function CreateDepositModal({
               )}
             </View>
 
+            {/* NTC MO No. 007-07-2026 Separated Deposit Detection */}
+            {separation.requiresSeparation ? (
+              <View style={styles.separatedWrapper}>
+                <View style={styles.mcBanner}>
+                  <Lucide name="shield" size={16} color="#5B21B6" />
+                  <Text style={styles.mcBannerText}>
+                    NTC MO No. 007-07-2026: DST and other collections must be deposited separately.
+                  </Text>
+                </View>
+
+                {/* Leg 1: Other Collections */}
+                <View style={[styles.legCard, { backgroundColor: cardSurface, borderColor: colors.border }]}>
+                  <View style={styles.legHeader}>
+                    <View style={[styles.legPill, { backgroundColor: '#DBEAFE' }]}>
+                      <Text style={[styles.legPillText, { color: '#1D4ED8' }]}>OTHER COLLECTIONS</Text>
+                    </View>
+                    <Text style={[styles.legAmount, { color: colors.text }]}>{formatPeso(separation.otherTotal)}</Text>
+                  </View>
+                  <Text style={[styles.legBreakdown, { color: colors.textMuted }]}>
+                    Cash: {formatPeso(separation.otherCash)} | Check: {formatPeso(separation.otherCheck)}
+                    {separation.sufTotal > 0 ? ` | SUF: ${formatPeso(separation.sufTotal)}` : ''}
+                    {separation.uplrfTotal > 0 ? ` | UPLRF: ${formatPeso(separation.uplrfTotal)}` : ''}
+                  </Text>
+
+                  <View style={styles.formGroup}>
+                    <Text style={[styles.label, { color: colors.neutral[700] }]}>Other Collections Deposit Slip # *</Text>
+                    <TextInput
+                      style={[styles.input, { borderColor: colors.neutral[300], color: colors.text, backgroundColor: inputBg }]}
+                      placeholder="LBP-NGAs-2026-001"
+                      placeholderTextColor={colors.neutral[400]}
+                      value={depositSlipNumber}
+                      onChangeText={setDepositSlipNumber}
+                    />
+                  </View>
+
+                  <Text style={[styles.label, { color: colors.neutral[700] }]}>Other Collections Depository Account *</Text>
+                  {activeOtherAccounts.length === 0 ? (
+                    <Text style={[styles.missingAccountText, { color: colors.semantic.error }]}>
+                      Add an active Regular Agency / Other Collections depository account first.
+                    </Text>
+                  ) : (
+                    <View style={styles.accountSelector}>
+                      {activeOtherAccounts.map((acc) => {
+                        const isSelected = bankAccountId === acc.id;
+                        return (
+                          <TouchableOpacity
+                            key={acc.id}
+                            onPress={() => setBankAccountId(acc.id)}
+                            style={[
+                              styles.accountCard,
+                              { borderColor: colors.neutral[200], backgroundColor: inputBg },
+                              isSelected && { borderColor: colors.brand.primary, backgroundColor: colors.brand.indigoLight },
+                            ]}
+                          >
+                            <View style={{ flex: 1 }}>
+                              <Text style={[styles.accountName, { color: colors.text }, isSelected && { color: colors.brand.primary }]}>
+                                {acc.bankName} - {acc.accountName}
+                              </Text>
+                              <Text style={[styles.accountMeta, { color: colors.textMuted }]}>
+                                Acct #{acc.accountNumber} | {acc.fundCluster}
+                              </Text>
+                            </View>
+                            {isSelected && <Lucide name="check-circle" size={18} color={colors.brand.primary} />}
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+                  )}
+                </View>
+
+                {/* Leg 2: Documentary Stamp Tax (DST) */}
+                <View style={[styles.legCard, { backgroundColor: cardSurface, borderColor: '#C4B5FD' }]}>
+                  <View style={styles.legHeader}>
+                    <View style={[styles.legPill, { backgroundColor: '#EDE9FE' }]}>
+                      <Text style={[styles.legPillText, { color: '#6D28D9' }]}>DOCUMENTARY STAMP TAX (DST)</Text>
+                    </View>
+                    <Text style={[styles.legAmount, { color: '#6D28D9' }]}>{formatPeso(separation.dstTotal)}</Text>
+                  </View>
+                  <Text style={[styles.legBreakdown, { color: colors.textMuted }]}>
+                    Cash: {formatPeso(separation.dstCash)} | Check: {formatPeso(separation.dstCheck)} | BTr-BIR-Doc Stamp (3402-2829-15)
+                  </Text>
+
+                  <View style={styles.formGroup}>
+                    <Text style={[styles.label, { color: colors.neutral[700] }]}>DST Deposit Slip # *</Text>
+                    <TextInput
+                      style={[styles.input, { borderColor: colors.neutral[300], color: colors.text, backgroundColor: inputBg }]}
+                      placeholder="LBP-DST-2026-001"
+                      placeholderTextColor={colors.neutral[400]}
+                      value={dstDepositSlipNumber}
+                      onChangeText={setDstDepositSlipNumber}
+                    />
+                  </View>
+
+                  <Text style={[styles.label, { color: colors.neutral[700] }]}>DST Depository Account *</Text>
+                  {activeDstAccounts.length === 0 ? (
+                    <Text style={[styles.missingAccountText, { color: colors.semantic.error }]}>
+                      Add an active DST depository account (BTr-BIR-Doc Stamp / 3402-2829-15) under Depository Accounts first.
+                    </Text>
+                  ) : (
+                    <View style={styles.accountSelector}>
+                      {activeDstAccounts.map((acc) => {
+                        const isSelected = dstBankAccountId === acc.id;
+                        return (
+                          <TouchableOpacity
+                            key={acc.id}
+                            onPress={() => setDstBankAccountId(acc.id)}
+                            style={[
+                              styles.accountCard,
+                              { borderColor: colors.neutral[200], backgroundColor: inputBg },
+                              isSelected && { borderColor: '#7C3AED', backgroundColor: '#EDE9FE' },
+                            ]}
+                          >
+                            <View style={{ flex: 1 }}>
+                              <Text style={[styles.accountName, { color: colors.text }, isSelected && { color: '#6D28D9' }]}>
+                                {acc.bankName} - {acc.accountName}
+                              </Text>
+                              <Text style={[styles.accountMeta, { color: colors.textMuted }]}>
+                                Acct #{acc.accountNumber} | {acc.fundCluster}
+                              </Text>
+                            </View>
+                            {isSelected && <Lucide name="check-circle" size={18} color="#7C3AED" />}
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+                  )}
+                </View>
+              </View>
+            ) : (
+              <>
+                <View style={styles.formGroup}>
+                  <Text style={[styles.label, { color: colors.neutral[700] }]}>Deposit Slip Number *</Text>
+                  <TextInput
+                    style={[styles.input, { borderColor: colors.neutral[300], color: colors.text, backgroundColor: inputBg }]}
+                    placeholder="LBP-DEP-2026-001"
+                    placeholderTextColor={colors.neutral[400]}
+                    value={depositSlipNumber}
+                    onChangeText={setDepositSlipNumber}
+                  />
+                </View>
+
+                <View style={styles.formGroup}>
+                  <Text style={[styles.label, { color: colors.neutral[700] }]}>
+                    {isDstOnlyBatch
+                      ? 'DST Depository Bank Account *'
+                      : 'Depository Bank Account *'}
+                  </Text>
+                  {singleMatchingAccounts.length === 0 ? (
+                    <Text style={[styles.missingAccountText, { color: colors.semantic.error }]}>
+                      {isDstOnlyBatch
+                        ? 'Add an active DST depository account (BTr-BIR-Doc Stamp / 3402-2829-15) under Depository Accounts first.'
+                        : 'Add an active depository bank account under Depository Accounts first.'}
+                    </Text>
+                  ) : (
+                    <View style={styles.accountSelector}>
+                      {singleMatchingAccounts.map((acc) => {
+                        const isSelected = bankAccountId === acc.id;
+                        return (
+                          <TouchableOpacity
+                            key={acc.id}
+                            onPress={() => setBankAccountId(acc.id)}
+                            style={[
+                              styles.accountCard,
+                              { borderColor: colors.neutral[200], backgroundColor: cardSurface },
+                              isSelected && { borderColor: colors.brand.primary, backgroundColor: colors.brand.indigoLight },
+                            ]}
+                          >
+                            <View style={{ flex: 1 }}>
+                              <Text style={[styles.accountName, { color: colors.text }, isSelected && { color: colors.brand.primary }]}>
+                                {acc.bankName} - {acc.accountName}
+                              </Text>
+                              <Text style={[styles.accountMeta, { color: colors.textMuted }]}>
+                                Acct #{acc.accountNumber} | {acc.fundCluster}
+                              </Text>
+                            </View>
+                            {isSelected && <Lucide name="check-circle" size={18} color={colors.brand.primary} />}
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+                  )}
+                </View>
+              </>
+            )}
+
             {/* Remittance Totals Summary */}
-            <View style={[styles.summaryCard, { borderColor: colors.border }]}>
+            <View style={[styles.summaryCard, { borderColor: colors.border, backgroundColor: cardSurface }]}>
               <View style={styles.summaryRow}>
                 <Text style={[styles.summaryLabel, { color: colors.textMuted }]}>Cash Collections:</Text>
-                <Text style={[styles.summaryVal, { color: colors.text }]}>
-                  ₱{(totalCash ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                </Text>
+                <Text style={[styles.summaryVal, { color: colors.text }]}>{formatPeso(totalCash)}</Text>
               </View>
               <View style={styles.summaryRow}>
                 <Text style={[styles.summaryLabel, { color: colors.textMuted }]}>Check Collections:</Text>
-                <Text style={[styles.summaryVal, { color: colors.text }]}>
-                  ₱{(totalChecks ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                </Text>
+                <Text style={[styles.summaryVal, { color: colors.text }]}>{formatPeso(totalChecks)}</Text>
               </View>
               <View style={[styles.summaryRow, styles.totalSummaryRow, { borderTopColor: colors.neutral[300] }]}>
-                <Text style={[styles.totalSummaryLabel, { color: colors.text }]}>TOTAL DEPOSIT AMOUNT:</Text>
+                <Text style={[styles.totalSummaryLabel, { color: colors.text }]}>
+                  {separation.requiresSeparation ? 'COMBINED REMITTANCE (2 SLIPS):' : 'TOTAL DEPOSIT AMOUNT:'}
+                </Text>
                 <Text style={[styles.totalSummaryVal, { color: colors.semantic.successText }]}>
-                  ₱{(totalDepositAmount ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  {formatPeso(totalDepositAmount)}
                 </Text>
               </View>
             </View>
 
             <View style={styles.formGroup}>
-              <Text style={[styles.label, { color: colors.neutral[700] }]}>Deposit Slip Remarks / Bank Teller Note</Text>
+              <Text style={[styles.label, { color: colors.neutral[700] }]}>Remarks</Text>
               <TextInput
-                style={[styles.input, { height: 60, textAlignVertical: 'top', borderColor: colors.neutral[300], color: colors.text }]}
+                style={[
+                  styles.input,
+                  {
+                    height: 56,
+                    textAlignVertical: 'top',
+                    borderColor: colors.neutral[300],
+                    color: colors.text,
+                    backgroundColor: inputBg,
+                  },
+                ]}
                 multiline
-                placeholder="Optional deposit details or machine validation note"
+                placeholder="Optional bank teller or validation note"
                 placeholderTextColor={colors.neutral[400]}
                 value={remarks}
                 onChangeText={setRemarks}
@@ -276,7 +578,7 @@ export function CreateDepositModal({
               <Text style={[styles.cancelBtnText, { color: colors.neutral[700] }]}>Cancel</Text>
             </TouchableOpacity>
             <TouchableOpacity
-              onPress={handleSubmit}
+              onPress={() => void handleSubmit()}
               disabled={isSubmitting || selectedReceiptIds.length === 0}
               style={[
                 styles.submitBtn,
@@ -289,7 +591,9 @@ export function CreateDepositModal({
               ) : (
                 <>
                   <Lucide name="check" size={16} color="#fff" />
-                  <Text style={styles.submitBtnText}>Confirm Bank Deposit</Text>
+                  <Text style={styles.submitBtnText}>
+                    {separation.requiresSeparation ? 'Confirm Separated Deposits' : 'Confirm Deposit'}
+                  </Text>
                 </>
               )}
             </TouchableOpacity>
@@ -310,6 +614,7 @@ const styles = StyleSheet.create({
   },
   container: {
     borderRadius: 12,
+    borderWidth: 1,
     width: '100%',
     maxWidth: 680,
     maxHeight: '92%',
@@ -361,17 +666,14 @@ const styles = StyleSheet.create({
     borderColor: '#FCA5A5',
     borderRadius: 8,
     padding: 10,
-    marginBottom: 16,
+    marginBottom: 14,
   },
   errorText: {
     fontSize: 12,
     flex: 1,
   },
   formGroup: {
-    marginBottom: 14,
-  },
-  row: {
-    flexDirection: 'row',
+    marginBottom: 12,
   },
   label: {
     fontSize: 12,
@@ -384,7 +686,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 8,
     fontSize: 13,
-    backgroundColor: '#fff',
   },
   accountSelector: {
     gap: 8,
@@ -395,7 +696,6 @@ const styles = StyleSheet.create({
     padding: 10,
     borderRadius: 8,
     borderWidth: 1,
-    backgroundColor: '#F8FAFC',
   },
   accountName: {
     fontSize: 13,
@@ -405,16 +705,21 @@ const styles = StyleSheet.create({
     fontSize: 11,
     marginTop: 2,
   },
+  missingAccountText: {
+    fontSize: 12,
+    fontWeight: '600',
+    paddingVertical: 6,
+  },
   orSection: {
-    marginBottom: 16,
+    marginBottom: 14,
     borderTopWidth: 1,
-    paddingTop: 16,
+    paddingTop: 14,
   },
   orHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 10,
+    marginBottom: 8,
   },
   sectionTitle: {
     fontSize: 13,
@@ -431,7 +736,6 @@ const styles = StyleSheet.create({
   },
   emptyOrBox: {
     padding: 16,
-    backgroundColor: '#F8FAFC',
     borderRadius: 8,
     alignItems: 'center',
   },
@@ -439,7 +743,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
   orList: {
-    maxHeight: 180,
+    maxHeight: 165,
     borderWidth: 1,
     borderRadius: 8,
     padding: 4,
@@ -450,23 +754,34 @@ const styles = StyleSheet.create({
     padding: 8,
     borderRadius: 4,
     marginBottom: 4,
-    backgroundColor: '#fff',
-  },
-  orItemSelected: {
-    backgroundColor: '#F0FDF4',
   },
   checkbox: {
     width: 20,
     height: 20,
     borderRadius: 4,
     borderWidth: 1,
-    backgroundColor: '#fff',
     justifyContent: 'center',
     alignItems: 'center',
+  },
+  orNumRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
   orNum: {
     fontSize: 12,
     fontWeight: '700',
+  },
+  dstTag: {
+    backgroundColor: '#EDE9FE',
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: 4,
+  },
+  dstTagText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#6D28D9',
   },
   orPayor: {
     fontSize: 11,
@@ -475,12 +790,60 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
   },
-  summaryCard: {
-    backgroundColor: '#F8FAFC',
+  separatedWrapper: {
+    gap: 12,
+    marginBottom: 14,
+  },
+  mcBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#F5F3FF',
+    borderWidth: 1,
+    borderColor: '#C4B5FD',
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+  },
+  mcBannerText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#5B21B6',
+    flex: 1,
+  },
+  legCard: {
     borderWidth: 1,
     borderRadius: 8,
     padding: 12,
-    marginBottom: 16,
+  },
+  legHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 4,
+  },
+  legPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 4,
+  },
+  legPillText: {
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  legAmount: {
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  legBreakdown: {
+    fontSize: 11,
+    marginBottom: 10,
+  },
+  summaryCard: {
+    borderWidth: 1,
+    borderRadius: 8,
+    padding: 12,
+    marginBottom: 14,
   },
   summaryRow: {
     flexDirection: 'row',

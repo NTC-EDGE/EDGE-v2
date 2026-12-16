@@ -110,7 +110,7 @@ public partial class StatutoryReportDocument
                 else if (r.PaymentMethod == PaymentMethod.Online) onlineCollected += tx.Amount;
                 else cashCollected += tx.Amount;
 
-                if (r.Status == ReceiptStatus.Issued && r.DepositId == null)
+                if (r.Status == ReceiptStatus.Issued && r.DepositId == null && r.DstDepositId == null)
                 {
                     undepositedAmount += tx.Amount;
                     undepositedOrCount++;
@@ -176,7 +176,7 @@ public partial class StatutoryReportDocument
         foreach (var tx in paidTx)
         {
             var matchedOr = FindMatchingReceipt(tx);
-            bool isUndeposited = matchedOr != null && matchedOr.Status == ReceiptStatus.Issued && matchedOr.DepositId == null;
+            bool isUndeposited = matchedOr != null && matchedOr.Status == ReceiptStatus.Issued && matchedOr.DepositId == null && matchedOr.DstDepositId == null;
             var detail = ClassifyTransactionDetailed(tx, matchedOr);
 
             foreach (var kvp in detail.AmountByUacsCode)
@@ -247,7 +247,7 @@ public partial class StatutoryReportDocument
         foreach (var tx in paidTx)
         {
             var r = FindMatchingReceipt(tx);
-            if (r != null && r.Status == ReceiptStatus.Issued && r.DepositId == null)
+            if (r != null && r.Status == ReceiptStatus.Issued && r.DepositId == null && r.DstDepositId == null)
             {
                 continue; // Undeposited receipt on hand
             }

@@ -27,6 +27,7 @@ public class OfficialReceiptRepository : IOfficialReceiptRepository
             .Include(r => r.IssuedByUser)
             .Include(r => r.CancelledByUser)
             .Include(r => r.Deposit)
+            .Include(r => r.DstDeposit)
             .FirstOrDefaultAsync(r => r.Id == id, cancellationToken);
     }
 
@@ -38,6 +39,8 @@ public class OfficialReceiptRepository : IOfficialReceiptRepository
             .Include(r => r.IssuedByUser)
             .Include(r => r.CancelledByUser)
             .Include(r => r.Deposit)
+                .ThenInclude(d => d!.BankAccount)
+            .Include(r => r.DstDeposit)
                 .ThenInclude(d => d!.BankAccount)
             .Include(r => r.OrderOfPayment)
             .Include(r => r.Application)
@@ -70,6 +73,7 @@ public class OfficialReceiptRepository : IOfficialReceiptRepository
             .Include(r => r.IssuedByUser)
             .Include(r => r.CancelledByUser)
             .Include(r => r.Deposit)
+            .Include(r => r.DstDeposit)
             .Include(r => r.OrderOfPayment)
                 .ThenInclude(op => op!.StatementOfAccount)
                     .ThenInclude(s => s!.LineItems)
@@ -125,7 +129,7 @@ public class OfficialReceiptRepository : IOfficialReceiptRepository
             .AsNoTracking()
             .Include(r => r.LineItems)
             .Include(r => r.IssuedByUser)
-            .Where(r => (tenantId == Guid.Empty || r.TenantId == tenantId) && r.Status == ReceiptStatus.Issued && r.DepositId == null)
+            .Where(r => (tenantId == Guid.Empty || r.TenantId == tenantId) && r.Status == ReceiptStatus.Issued && r.DepositId == null && r.DstDepositId == null)
             .OrderBy(r => r.IssuedAt)
             .ToListAsync(cancellationToken);
     }

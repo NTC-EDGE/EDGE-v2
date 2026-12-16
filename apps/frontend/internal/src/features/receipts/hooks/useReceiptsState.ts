@@ -12,6 +12,7 @@ import {
   useCancelledOrReport,
   mutateApplications,
   matchesSwrKeyPrefix,
+  resolveEffectiveTenantId,
   PendingPaymentDto,
   OrBookletDto,
   OfficialReceiptDto,
@@ -66,7 +67,13 @@ export function useReceiptsState(options: UseReceiptsStateOptions | boolean = tr
   const canViewReportsTab = hasAccess && (normalizedOptions.canViewReportsTab ?? true);
 
   const { user } = useAuthContext();
-  const tenantId = hasAccess ? (user?.tenantId ?? '') : '';
+  const resolvedTenantId = resolveEffectiveTenantId(user?.tenantId) ?? '';
+  const tenantId = hasAccess ? resolvedTenantId : '';
+  const tenantName = user?.tenantName ?? 'Regional Office';
+  const userName =
+    user !== null && user !== undefined
+      ? [user.firstName, user.lastName].filter((part): part is string => typeof part === 'string' && part.trim().length > 0).join(' ') || user.email
+      : null;
   const currentUserId = user?.id ?? user?.email ?? null;
 
   const initialTab: ReceiptTab = canViewReceiptsTab
@@ -152,7 +159,7 @@ export function useReceiptsState(options: UseReceiptsStateOptions | boolean = tr
   const [reportSubTab, setReportSubTab] = useState<'rcd' | 'cancelled'>('rcd');
 
   // Compute ISO dates for reports
-  const { fromDate, toDate } = useMemo(() => {
+  const { fromDate, toDate, fromDateYmd, toDateYmd } = useMemo(() => {
     const now = new Date();
     const start = new Date(now);
     const end = new Date(now);
@@ -172,7 +179,19 @@ export function useReceiptsState(options: UseReceiptsStateOptions | boolean = tr
       end.setHours(23, 59, 59, 999);
     }
 
-    return { fromDate: start.toISOString(), toDate: end.toISOString() };
+    const toYmd = (d: Date): string => {
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const dd = String(d.getDate()).padStart(2, '0');
+      return `${y}-${m}-${dd}`;
+    };
+
+    return {
+      fromDate: start.toISOString(),
+      toDate: end.toISOString(),
+      fromDateYmd: toYmd(start),
+      toDateYmd: toYmd(end),
+    };
   }, [reportDateRange]);
 
   // Conditional tenant IDs to lazily call endpoints only when the tab or modal is active AND user has permission
@@ -303,7 +322,13 @@ export function useReceiptsState(options: UseReceiptsStateOptions | boolean = tr
 
   return {
     tenantId,
+    tenantName,
+    userName,
     currentUserId,
+    fromDate,
+    toDate,
+    fromDateYmd,
+    toDateYmd,
     activeTab,
     setActiveTab,
     searchQuery,

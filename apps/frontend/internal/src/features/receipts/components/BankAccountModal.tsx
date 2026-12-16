@@ -8,17 +8,56 @@ import {
   TextInput,
   TouchableOpacity,
   ActivityIndicator,
-  Switch,
 } from 'react-native';
-import { Icon as Lucide, useTheme } from '@edge/ui';
-import { receiptService, AgencyBankAccountDto } from '@edge/api';
+import { Icon as Lucide, useTheme, toast } from '@edge/ui';
+import {
+  receiptService,
+  AgencyBankAccountDto,
+  resolveEffectiveTenantId,
+  NGCDS_BUCKET_META,
+} from '@edge/api';
+import { bankAccountSchema } from '../schemas/receiptSchemas';
+
+interface FundClusterPreset {
+  label: string;
+  fundCluster: string;
+  suggestedAccountName: string;
+  suggestedAccountNumber: string;
+}
+
+const FUND_CLUSTER_PRESETS: ReadonlyArray<FundClusterPreset> = [
+  {
+    label: 'Regular Agency Fund (Other Fees)',
+    fundCluster: '01 - Regular Agency Fund',
+    suggestedAccountName: NGCDS_BUCKET_META.OTHER_FEES.btrClearingAccount,
+    suggestedAccountNumber: NGCDS_BUCKET_META.OTHER_FEES.lbpAccountNumber,
+  },
+  {
+    label: 'DST (BTr-BIR-Doc Stamp)',
+    fundCluster: 'DST - Documentary Stamp Tax',
+    suggestedAccountName: NGCDS_BUCKET_META.DST.btrClearingAccount,
+    suggestedAccountNumber: NGCDS_BUCKET_META.DST.lbpAccountNumber,
+  },
+  {
+    label: 'SUF (BTr-NTC DICT-SAGF)',
+    fundCluster: 'SAGF - Spectrum Users Fee',
+    suggestedAccountName: NGCDS_BUCKET_META.SUF.btrClearingAccount,
+    suggestedAccountNumber: NGCDS_BUCKET_META.SUF.lbpAccountNumber,
+  },
+  {
+    label: 'UPLRF (Trust Receipts)',
+    fundCluster: '07 - Trust Receipts (UPLRF)',
+    suggestedAccountName: NGCDS_BUCKET_META.UPLRF.btrClearingAccount,
+    suggestedAccountNumber: NGCDS_BUCKET_META.UPLRF.lbpAccountNumber,
+  },
+];
 
 interface BankAccountModalProps {
   visible: boolean;
   tenantId: string;
   account: AgencyBankAccountDto | null;
   onClose: () => void;
-  onSuccess: () => void;
+  onSuccess: () => Promise<void> | void;
 }
 
 export function BankAccountModal({
@@ -28,18 +67,20 @@ export function BankAccountModal({
   onClose,
   onSuccess,
 }: BankAccountModalProps) {
-  const { colors } = useTheme();
+  const { colors, isDark } = useTheme();
   const [bankName, setBankName] = useState('');
   const [accountName, setAccountName] = useState('');
   const [accountNumber, setAccountNumber] = useState('');
   const [branch, setBranch] = useState('');
-  const [fundCluster, setFundCluster] = useState('01');
+  const [fundCluster, setFundCluster] = useState('01 - Regular Agency Fund');
   const [isActive, setIsActive] = useState(true);
   const [remarks, setRemarks] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!visible) return;
+    setErrorMsg(null);
     if (account !== null) {
       setBankName(account.bankName);
       setAccountName(account.accountName);
@@ -50,74 +91,102 @@ export function BankAccountModal({
       setRemarks(account.remarks ?? '');
     } else {
       setBankName('Land Bank of the Philippines');
-      setAccountName('NTC Regular Fund Collection');
+      setAccountName('BTr-NGAs Fees and Charges');
       setAccountNumber('');
       setBranch('');
-      setFundCluster('01');
+      setFundCluster('01 - Regular Agency Fund');
       setIsActive(true);
       setRemarks('');
     }
-  }, [account]);
+  }, [account, visible]);
+
+  const applyPreset = (preset: FundClusterPreset) => {
+    setFundCluster(preset.fundCluster);
+    if (account === null) {
+      setAccountName(preset.suggestedAccountName);
+      if (accountNumber.trim().length === 0 || FUND_CLUSTER_PRESETS.some((p) => p.suggestedAccountNumber === accountNumber.trim())) {
+        setAccountNumber(preset.suggestedAccountNumber);
+      }
+    }
+  };
 
   const handleSubmit = async () => {
-    if (!bankName.trim() || !accountName.trim() || !accountNumber.trim()) {
-      setErrorMsg('Bank Name, Account Name, and Account Number are required.');
+    const parsed = bankAccountSchema.safeParse({
+      bankName: bankName.trim(),
+      accountName: accountName.trim(),
+      accountNumber: accountNumber.trim(),
+      branch: branch.trim().length > 0 ? branch.trim() : undefined,
+      fundCluster: fundCluster.trim(),
+      isActive,
+      remarks: remarks.trim().length > 0 ? remarks.trim() : undefined,
+    });
+
+    if (!parsed.success) {
+      const firstIssue = parsed.error.issues[0];
+      setErrorMsg(firstIssue !== undefined ? firstIssue.message : 'Please complete all required fields.');
+      return;
+    }
+
+    const effectiveTenantId = resolveEffectiveTenantId(tenantId) ?? tenantId.trim();
+    if (account === null && effectiveTenantId.length === 0) {
+      setErrorMsg('Unable to resolve regional office tenant. Please reload and try again.');
       return;
     }
 
     setIsSubmitting(true);
     setErrorMsg(null);
 
-    let res;
-    let err;
-    if (account !== null) {
-      [res, err] = await receiptService.updateAgencyBankAccount(account.id, {
-        id: account.id,
-        bankName: bankName.trim(),
-        accountName: accountName.trim(),
-        accountNumber: accountNumber.trim(),
-        branch: branch.trim().length > 0 ? branch.trim() : null,
-        fundCluster: fundCluster.trim(),
-        isActive,
-        remarks: remarks.trim().length > 0 ? remarks.trim() : null,
-      });
-    } else {
-      [res, err] = await receiptService.createAgencyBankAccount({
-        tenantId,
-        bankName: bankName.trim(),
-        accountName: accountName.trim(),
-        accountNumber: accountNumber.trim(),
-        branch: branch.trim().length > 0 ? branch.trim() : null,
-        fundCluster: fundCluster.trim(),
-        isActive,
-        remarks: remarks.trim().length > 0 ? remarks.trim() : null,
-      });
-    }
+    const payload = {
+      bankName: parsed.data.bankName,
+      accountName: parsed.data.accountName,
+      accountNumber: parsed.data.accountNumber,
+      branch: parsed.data.branch ?? null,
+      fundCluster: parsed.data.fundCluster,
+      isActive: parsed.data.isActive,
+      remarks: parsed.data.remarks ?? null,
+    };
+
+    const [, err] =
+      account !== null
+        ? await receiptService.updateAgencyBankAccount(account.id, {
+            id: account.id,
+            ...payload,
+          })
+        : await receiptService.createAgencyBankAccount({
+            tenantId: effectiveTenantId,
+            ...payload,
+          });
 
     setIsSubmitting(false);
 
     if (err !== null) {
       setErrorMsg(err);
-    } else {
-      onSuccess();
-      onClose();
+      return;
     }
+
+    toast.success(account !== null ? 'Depository account updated.' : 'Depository account registered.');
+    await onSuccess();
+    onClose();
   };
+
+  const inputBg = isDark ? colors.neutral[100] : '#FFFFFF';
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <View style={styles.overlay}>
-        <View style={[styles.container, { backgroundColor: colors.cardBg }]}>
+        <View style={[styles.container, { backgroundColor: colors.cardBg, borderColor: colors.border }]}>
           <View style={[styles.header, { borderBottomColor: colors.border }]}>
             <View style={styles.titleRow}>
               <View style={[styles.iconBox, { backgroundColor: colors.brand.indigoLight }]}>
                 <Lucide name="credit-card" size={20} color={colors.brand.primary} />
               </View>
-              <View>
+              <View style={{ flex: 1 }}>
                 <Text style={[styles.title, { color: colors.text }]}>
-                  {account !== null ? 'Edit Agency Bank Account' : 'Register Agency Bank Account'}
+                  {account !== null ? 'Edit Depository Account' : 'Add Depository Account'}
                 </Text>
-                <Text style={[styles.subtitle, { color: colors.textMuted }]}>Authorized government depositary bank account (AGDB)</Text>
+                <Text style={[styles.subtitle, { color: colors.textMuted }]}>
+                  Authorized Government Depositary Bank (AGDB)
+                </Text>
               </View>
             </View>
             <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
@@ -133,11 +202,43 @@ export function BankAccountModal({
               </View>
             )}
 
+            {/* Quick Collection Category Presets (NTC MO 007-07-2026 / BTr TC 03-2025) */}
+            <View style={styles.formGroup}>
+              <Text style={[styles.label, { color: colors.neutral[700] }]}>Collection Category (NTC MO 007-07-2026)</Text>
+              <View style={styles.presetGrid}>
+                {FUND_CLUSTER_PRESETS.map((preset) => {
+                  const isSelected = fundCluster.trim().toLowerCase() === preset.fundCluster.toLowerCase();
+                  return (
+                    <TouchableOpacity
+                      key={preset.fundCluster}
+                      onPress={() => applyPreset(preset)}
+                      style={[
+                        styles.presetChip,
+                        {
+                          borderColor: isSelected ? colors.brand.primary : colors.border,
+                          backgroundColor: isSelected ? colors.brand.indigoLight : inputBg,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.presetChipText,
+                          { color: isSelected ? colors.brand.primary : colors.text },
+                        ]}
+                      >
+                        {preset.label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </View>
+
             <View style={styles.formGroup}>
               <Text style={[styles.label, { color: colors.neutral[700] }]}>Bank Name *</Text>
               <TextInput
-                style={[styles.input, { borderColor: colors.neutral[300], color: colors.text }]}
-                placeholder="e.g. Land Bank of the Philippines / DBP"
+                style={[styles.input, { borderColor: colors.neutral[300], color: colors.text, backgroundColor: inputBg }]}
+                placeholder="Land Bank of the Philippines / DBP"
                 placeholderTextColor={colors.neutral[400]}
                 value={bankName}
                 onChangeText={setBankName}
@@ -147,8 +248,8 @@ export function BankAccountModal({
             <View style={styles.formGroup}>
               <Text style={[styles.label, { color: colors.neutral[700] }]}>Account Name *</Text>
               <TextInput
-                style={[styles.input, { borderColor: colors.neutral[300], color: colors.text }]}
-                placeholder="e.g. NTC RO Collections - Regular Agency Fund"
+                style={[styles.input, { borderColor: colors.neutral[300], color: colors.text, backgroundColor: inputBg }]}
+                placeholder="BTr-NGAs Fees and Charges / BTr-BIR-Doc Stamp"
                 placeholderTextColor={colors.neutral[400]}
                 value={accountName}
                 onChangeText={setAccountName}
@@ -159,8 +260,8 @@ export function BankAccountModal({
               <View style={[styles.formGroup, { flex: 1, marginRight: 8 }]}>
                 <Text style={[styles.label, { color: colors.neutral[700] }]}>Account Number *</Text>
                 <TextInput
-                  style={[styles.input, { borderColor: colors.neutral[300], color: colors.text }]}
-                  placeholder="e.g. 0123-4567-89"
+                  style={[styles.input, { borderColor: colors.neutral[300], color: colors.text, backgroundColor: inputBg }]}
+                  placeholder="3402-2870-11"
                   placeholderTextColor={colors.neutral[400]}
                   value={accountNumber}
                   onChangeText={setAccountNumber}
@@ -169,8 +270,8 @@ export function BankAccountModal({
               <View style={[styles.formGroup, { flex: 1, marginLeft: 8 }]}>
                 <Text style={[styles.label, { color: colors.neutral[700] }]}>Fund Cluster *</Text>
                 <TextInput
-                  style={[styles.input, { borderColor: colors.neutral[300], color: colors.text }]}
-                  placeholder="01 (Regular Agency Fund)"
+                  style={[styles.input, { borderColor: colors.neutral[300], color: colors.text, backgroundColor: inputBg }]}
+                  placeholder="01 - Regular Agency Fund"
                   placeholderTextColor={colors.neutral[400]}
                   value={fundCluster}
                   onChangeText={setFundCluster}
@@ -179,10 +280,10 @@ export function BankAccountModal({
             </View>
 
             <View style={styles.formGroup}>
-              <Text style={[styles.label, { color: colors.neutral[700] }]}>Bank Branch</Text>
+              <Text style={[styles.label, { color: colors.neutral[700] }]}>Branch</Text>
               <TextInput
-                style={[styles.input, { borderColor: colors.neutral[300], color: colors.text }]}
-                placeholder="e.g. Diliman Central Branch"
+                style={[styles.input, { borderColor: colors.neutral[300], color: colors.text, backgroundColor: inputBg }]}
+                placeholder="Diliman Central Branch"
                 placeholderTextColor={colors.neutral[400]}
                 value={branch}
                 onChangeText={setBranch}
@@ -196,55 +297,36 @@ export function BankAccountModal({
                 styles.switchRow,
                 {
                   borderColor: isActive ? '#10B981' : colors.border,
-                  backgroundColor: isActive ? '#ECFDF5' : colors.neutral[50],
-                  borderWidth: 1.5,
-                  borderRadius: 12,
-                  padding: 12,
+                  backgroundColor: isActive ? (isDark ? 'rgba(16,185,129,0.12)' : '#ECFDF5') : colors.neutral[50],
                 },
               ]}
             >
               <View style={{ flex: 1, paddingRight: 10 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                  <Text style={[styles.switchLabel, { color: colors.text }]}>Active Account for Remittance</Text>
+                  <Text style={[styles.switchLabel, { color: colors.text }]}>Active for Remittance</Text>
                   <View
-                    style={{
-                      paddingHorizontal: 7,
-                      paddingVertical: 2,
-                      borderRadius: 6,
-                      backgroundColor: isActive ? '#10B981' : colors.neutral[400],
-                    }}
+                    style={[
+                      styles.activePill,
+                      { backgroundColor: isActive ? '#10B981' : colors.neutral[400] },
+                    ]}
                   >
-                    <Text style={{ fontSize: 9, fontWeight: '800', color: '#FFFFFF' }}>
-                      {isActive ? 'ACTIVE' : 'INACTIVE'}
-                    </Text>
+                    <Text style={styles.activePillText}>{isActive ? 'ACTIVE' : 'INACTIVE'}</Text>
                   </View>
                 </View>
                 <Text style={[styles.switchSub, { color: colors.textMuted }]}>
-                  Allow cashiers to remit collections to this Authorized Government Depositary Bank account
+                  Available when creating bank deposit slips
                 </Text>
               </View>
               <View
-                style={{
-                  width: 52,
-                  height: 28,
-                  borderRadius: 14,
-                  padding: 3,
-                  backgroundColor: isActive ? '#10B981' : '#CBD5E1',
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  justifyContent: isActive ? 'flex-end' : 'flex-start',
-                }}
+                style={[
+                  styles.toggleTrack,
+                  {
+                    backgroundColor: isActive ? '#10B981' : '#CBD5E1',
+                    justifyContent: isActive ? 'flex-end' : 'flex-start',
+                  },
+                ]}
               >
-                <View
-                  style={{
-                    width: 22,
-                    height: 22,
-                    borderRadius: 11,
-                    backgroundColor: '#FFFFFF',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                  }}
-                >
+                <View style={styles.toggleThumb}>
                   <Lucide name={isActive ? 'check' : 'x'} size={11} color={isActive ? '#059669' : colors.neutral[500]} />
                 </View>
               </View>
@@ -253,9 +335,18 @@ export function BankAccountModal({
             <View style={styles.formGroup}>
               <Text style={[styles.label, { color: colors.neutral[700] }]}>Remarks</Text>
               <TextInput
-                style={[styles.input, { height: 60, textAlignVertical: 'top', borderColor: colors.neutral[300], color: colors.text }]}
+                style={[
+                  styles.input,
+                  {
+                    height: 60,
+                    textAlignVertical: 'top',
+                    borderColor: colors.neutral[300],
+                    color: colors.text,
+                    backgroundColor: inputBg,
+                  },
+                ]}
                 multiline
-                placeholder="Optional account notes or treasury reference"
+                placeholder="Optional account notes or BTr reference"
                 placeholderTextColor={colors.neutral[400]}
                 value={remarks}
                 onChangeText={setRemarks}
@@ -268,7 +359,7 @@ export function BankAccountModal({
               <Text style={[styles.cancelBtnText, { color: colors.neutral[700] }]}>Cancel</Text>
             </TouchableOpacity>
             <TouchableOpacity
-              onPress={handleSubmit}
+              onPress={() => void handleSubmit()}
               disabled={isSubmitting}
               style={[styles.submitBtn, { backgroundColor: colors.brand.primary }, isSubmitting && { opacity: 0.7 }]}
             >
@@ -278,7 +369,7 @@ export function BankAccountModal({
                 <>
                   <Lucide name="check" size={16} color="#fff" />
                   <Text style={styles.submitBtnText}>
-                    {account !== null ? 'Save Account' : 'Register Account'}
+                    {account !== null ? 'Save Changes' : 'Save Account'}
                   </Text>
                 </>
               )}
@@ -300,6 +391,7 @@ const styles = StyleSheet.create({
   },
   container: {
     borderRadius: 12,
+    borderWidth: 1,
     width: '100%',
     maxWidth: 540,
     maxHeight: '90%',
@@ -351,7 +443,7 @@ const styles = StyleSheet.create({
     borderColor: '#FCA5A5',
     borderRadius: 8,
     padding: 10,
-    marginBottom: 16,
+    marginBottom: 14,
   },
   errorText: {
     fontSize: 12,
@@ -359,6 +451,21 @@ const styles = StyleSheet.create({
   },
   formGroup: {
     marginBottom: 14,
+  },
+  presetGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  presetChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 6,
+    borderWidth: 1,
+  },
+  presetChipText: {
+    fontSize: 11,
+    fontWeight: '600',
   },
   row: {
     flexDirection: 'row',
@@ -374,16 +481,25 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 8,
     fontSize: 13,
-    backgroundColor: '#fff',
   },
   switchRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 10,
-    marginBottom: 16,
-    borderTopWidth: 1,
-    borderBottomWidth: 1,
+    borderWidth: 1.5,
+    borderRadius: 10,
+    padding: 12,
+    marginBottom: 14,
+  },
+  activePill: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  activePillText: {
+    fontSize: 9,
+    fontWeight: '800',
+    color: '#FFFFFF',
   },
   switchLabel: {
     fontSize: 13,
@@ -392,6 +508,22 @@ const styles = StyleSheet.create({
   switchSub: {
     fontSize: 11,
     marginTop: 2,
+  },
+  toggleTrack: {
+    width: 48,
+    height: 26,
+    borderRadius: 13,
+    padding: 3,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  toggleThumb: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   footer: {
     flexDirection: 'row',

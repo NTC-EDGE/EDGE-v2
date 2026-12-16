@@ -35,6 +35,7 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
     private readonly IClerkUserService? _clerkUserService;
     private readonly ITenantDataVisibilityService? _tenantDataVisibilityService;
     private readonly IUacsAccountRepository? _uacsAccountRepository;
+    private readonly IOrBookletRepository? _orBookletRepository;
 
     public GenerateStatutoryReportPdfQueryHandler(
         IApplicationFullRepository applicationRepository,
@@ -51,7 +52,8 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
         IStatutoryReportPdfGenerator pdfGenerator,
         IClerkUserService? clerkUserService = null,
         ITenantDataVisibilityService? tenantDataVisibilityService = null,
-        IUacsAccountRepository? uacsAccountRepository = null)
+        IUacsAccountRepository? uacsAccountRepository = null,
+        IOrBookletRepository? orBookletRepository = null)
     {
         _applicationRepository = applicationRepository;
         _tenantRepository = tenantRepository;
@@ -68,6 +70,7 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
         _clerkUserService = clerkUserService;
         _tenantDataVisibilityService = tenantDataVisibilityService;
         _uacsAccountRepository = uacsAccountRepository;
+        _orBookletRepository = orBookletRepository;
     }
 
     public async Task<ApiResponse<StatutoryReportPdfResult>> Handle(
@@ -413,6 +416,29 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
             .Where(r => r.Status != ReceiptStatus.Cancelled)
             .OrderByDescending(r => r.IssuedAt)
             .ToList();
+
+        bool needsRcdAccountability =
+            normalizedCode == "NTC-COA-APP26-M" ||
+            normalizedCode == "NTC-COA-APP26-D" ||
+            normalizedCode == "NTC-BTR-COA-01";
+
+        var cancelledReceipts = needsRcdAccountability
+            ? allReceipts
+                .Where(r => r.Status == ReceiptStatus.Cancelled)
+                .OrderBy(r => r.OfficialReceiptNumber, StringComparer.OrdinalIgnoreCase)
+                .ToList()
+            : new List<OfficialReceipt>();
+
+        var orBooklets = needsRcdAccountability && _orBookletRepository != null && !skipAllGlobalOperationalData
+            ? await _orBookletRepository.GetByTenantAsync(txQueryTenantId, status: null, cancellationToken: cancellationToken)
+            : new List<OrBooklet>();
+
+        if (restrictedTenantIds.Count > 0 && orBooklets.Count > 0)
+        {
+            orBooklets = orBooklets
+                .Where(b => !restrictedTenantIds.Contains(b.TenantId))
+                .ToList();
+        }
 
         var bankDeposits = needsBankDeposits && !skipAllGlobalOperationalData
             ? await _depositRepository.GetByTenantAsync(
@@ -890,6 +916,8 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
             Transactions = filteredTx,
             PaidTransactions = paidTx.OrderByDescending(t => t.Date).ToList(),
             OfficialReceipts = validReceipts,
+            CancelledOfficialReceipts = cancelledReceipts,
+            OrBooklets = orBooklets,
             YtdPaidTransactions = ytdPaidTx.OrderByDescending(t => t.Date).ToList(),
             YtdOfficialReceipts = ytdValidReceipts,
             BankDeposits = bankDeposits,

@@ -39,6 +39,8 @@ public sealed class StatutoryReportDocumentData
     public IReadOnlyList<TenantTransactionDto> Transactions { get; init; } = Array.Empty<TenantTransactionDto>();
     public IReadOnlyList<TenantTransactionDto> PaidTransactions { get; init; } = Array.Empty<TenantTransactionDto>();
     public IReadOnlyList<OfficialReceipt> OfficialReceipts { get; init; } = Array.Empty<OfficialReceipt>();
+    public IReadOnlyList<OfficialReceipt> CancelledOfficialReceipts { get; init; } = Array.Empty<OfficialReceipt>();
+    public IReadOnlyList<OrBooklet> OrBooklets { get; init; } = Array.Empty<OrBooklet>();
     public IReadOnlyList<TenantTransactionDto> YtdPaidTransactions { get; init; } = Array.Empty<TenantTransactionDto>();
     public IReadOnlyList<OfficialReceipt> YtdOfficialReceipts { get; init; } = Array.Empty<OfficialReceipt>();
     public IReadOnlyList<BankDeposit> BankDeposits { get; init; } = Array.Empty<BankDeposit>();

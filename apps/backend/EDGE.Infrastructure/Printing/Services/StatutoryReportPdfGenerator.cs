@@ -42,6 +42,8 @@ public sealed class StatutoryReportPdfGenerator : IStatutoryReportPdfGenerator
             Transactions = data.Transactions,
             PaidTransactions = data.PaidTransactions,
             OfficialReceipts = data.OfficialReceipts,
+            CancelledOfficialReceipts = data.CancelledOfficialReceipts,
+            OrBooklets = data.OrBooklets,
             YtdPaidTransactions = data.YtdPaidTransactions,
             YtdOfficialReceipts = data.YtdOfficialReceipts,
             BankDeposits = data.BankDeposits,

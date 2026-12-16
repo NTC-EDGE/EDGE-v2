@@ -26,6 +26,7 @@ public class BankDepositRepository : IBankDepositRepository
             .Include(d => d.DepositedByUser)
             .Include(d => d.VerifiedByUser)
             .Include(d => d.Receipts)
+            .Include(d => d.DstReceipts)
             .FirstOrDefaultAsync(d => d.Id == id, cancellationToken);
     }
 
@@ -37,6 +38,8 @@ public class BankDepositRepository : IBankDepositRepository
             .Include(d => d.VerifiedByUser)
             .Include(d => d.DepositSlipAttachment)
             .Include(d => d.Receipts)
+                .ThenInclude(r => r.LineItems)
+            .Include(d => d.DstReceipts)
                 .ThenInclude(r => r.LineItems)
             .FirstOrDefaultAsync(d => d.Id == id, cancellationToken);
     }
@@ -55,6 +58,7 @@ public class BankDepositRepository : IBankDepositRepository
             .Include(d => d.DepositedByUser)
             .Include(d => d.VerifiedByUser)
             .Include(d => d.Receipts)
+            .Include(d => d.DstReceipts)
             .Where(d => tenantId == Guid.Empty || d.TenantId == tenantId);
 
         if (bankAccountId.HasValue)

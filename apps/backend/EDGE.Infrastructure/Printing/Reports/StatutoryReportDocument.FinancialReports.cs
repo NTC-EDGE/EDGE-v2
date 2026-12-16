@@ -22,12 +22,54 @@ public partial class StatutoryReportDocument
             var matchedOr = FindMatchingReceipt(tx);
             var breakdown = ClassifyTransactionUacs(tx, matchedOr);
             string depositStatus = matchedOr != null
-                ? (matchedOr.Status == ReceiptStatus.Deposited || matchedOr.Deposit != null
-                    ? $"DEPOSITED ({matchedOr.Deposit?.DepositSlipNumber ?? "AGDB"})"
+                ? (matchedOr.Status == ReceiptStatus.Deposited || matchedOr.Deposit != null || matchedOr.DstDeposit != null
+                    ? $"DEPOSITED ({matchedOr.Deposit?.DepositSlipNumber ?? matchedOr.DstDeposit?.DepositSlipNumber ?? "AGDB"})"
                     : "UNDEPOSITED")
                 : "REMITTED";
-            return (Tx: tx, Breakdown: breakdown, DepositStatus: depositStatus);
+            return (
+                Date: tx.Date,
+                OrNumber: tx.RefNo ?? string.Empty,
+                Payor: tx.ApplicantName ?? string.Empty,
+                Particulars: tx.ServiceType ?? string.Empty,
+                Amount: tx.Amount,
+                Breakdown: (UacsBreakdown?)breakdown,
+                DepositStatus: depositStatus,
+                IsCancelled: false
+            );
         }).ToList();
+
+        var existingOrNos = new HashSet<string>(
+            uacsRows.Where(r => !string.IsNullOrWhiteSpace(r.OrNumber)).Select(r => r.OrNumber.Trim()),
+            StringComparer.OrdinalIgnoreCase);
+
+        foreach (var cancelled in _model.CancelledOfficialReceipts)
+        {
+            var orNo = (cancelled.OfficialReceiptNumber ?? string.Empty).Trim();
+            if (!string.IsNullOrWhiteSpace(orNo) && existingOrNos.Contains(orNo))
+            {
+                continue;
+            }
+
+            var reason = !string.IsNullOrWhiteSpace(cancelled.CancellationReason)
+                ? $"CANCELLED — {cancelled.CancellationReason.Trim()}"
+                : "CANCELLED OFFICIAL RECEIPT";
+
+            uacsRows.Add((
+                Date: cancelled.IssuedAt,
+                OrNumber: orNo,
+                Payor: "CANCELLED",
+                Particulars: reason,
+                Amount: 0m,
+                Breakdown: null,
+                DepositStatus: "CANCELLED",
+                IsCancelled: true
+            ));
+        }
+
+        uacsRows = uacsRows
+            .OrderBy(r => r.OrNumber, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(r => r.Date)
+            .ToList();
 
         var totals = ComputeUacsTotals(paidTx);
         var depositMetrics = ComputeDepositMetrics(paidTx, totals.Dst);
@@ -41,15 +83,16 @@ public partial class StatutoryReportDocument
             var entityDisplay = !string.IsNullOrWhiteSpace(_model.TenantName)
                 ? $"NATIONAL TELECOMMUNICATIONS COMMISSION — {_model.TenantName.ToUpperInvariant()}"
                 : "NATIONAL TELECOMMUNICATIONS COMMISSION";
-            var orderedOrs = paidTx
-                .Where(tx => !string.IsNullOrWhiteSpace(tx.RefNo))
-                .OrderBy(tx => tx.RefNo, StringComparer.OrdinalIgnoreCase)
-                .Select(tx => tx.RefNo.Trim())
+            var orderedOrs = uacsRows
+                .Where(row => !string.IsNullOrWhiteSpace(row.OrNumber))
+                .OrderBy(row => row.OrNumber, StringComparer.OrdinalIgnoreCase)
+                .Select(row => row.OrNumber.Trim())
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
             var orRangeLabel = orderedOrs.Count > 0
                 ? (orderedOrs.Count == 1 ? orderedOrs[0] : $"{orderedOrs.First()} to {orderedOrs.Last()}")
                 : "N/A";
+            int cancelledOrCount = uacsRows.Count(r => r.IsCancelled);
 
             col.Item().Border(0.8f).BorderColor(Colors.Black).Padding(4).Row(r =>
             {
@@ -122,16 +165,32 @@ public partial class StatutoryReportDocument
                 {
                     foreach (var item in uacsRows)
                     {
-                        var tx = item.Tx;
+                        if (item.IsCancelled || item.Breakdown == null)
+                        {
+                            RenderBodyCell(t, item.Date.ToString("yyyy-MM-dd"));
+                            RenderBodyCell(t, item.OrNumber, bold: true);
+                            RenderBodyCell(t, rcCode);
+                            RenderBodyCell(t, "CANCELLED", alignLeft: true, bold: true);
+                            RenderBodyCell(t, Truncate(item.Particulars, 22), alignLeft: true);
+                            RenderBodyCell(t, Truncate(mfoPap, 10));
+                            RenderBodyCell(t, "0.00", alignRight: true);
+                            for (int colIdx = 0; colIdx < 10; colIdx++)
+                            {
+                                RenderBodyCell(t, "-", alignRight: true);
+                            }
+                            RenderBodyCell(t, "CANCELLED", bold: true);
+                            continue;
+                        }
+
                         var b = item.Breakdown;
                         decimal otherGroup = b.OtherIncome + b.SeminarFees + b.NonOperatingIncome + b.MiscellaneousIncome;
-                        RenderBodyCell(t, tx.Date.ToString("yyyy-MM-dd"));
-                        RenderBodyCell(t, tx.RefNo, bold: true);
+                        RenderBodyCell(t, item.Date.ToString("yyyy-MM-dd"));
+                        RenderBodyCell(t, item.OrNumber, bold: true);
                         RenderBodyCell(t, rcCode);
-                        RenderBodyCell(t, Truncate(tx.ApplicantName, 22), alignLeft: true);
-                        RenderBodyCell(t, Truncate(tx.ServiceType, 20), alignLeft: true);
+                        RenderBodyCell(t, Truncate(item.Payor, 22), alignLeft: true);
+                        RenderBodyCell(t, Truncate(item.Particulars, 20), alignLeft: true);
                         RenderBodyCell(t, Truncate(mfoPap, 10));
-                        RenderBodyCell(t, FormatCurrency(tx.Amount), alignRight: true, bold: true);
+                        RenderBodyCell(t, FormatCurrency(item.Amount), alignRight: true, bold: true);
                         RenderBodyCell(t, FormatZeroDash(b.PermitFees), alignRight: true);
                         RenderBodyCell(t, FormatZeroDash(b.LicenseFees), alignRight: true);
                         RenderBodyCell(t, FormatZeroDash(b.RegistrationFees), alignRight: true);
@@ -159,7 +218,7 @@ public partial class StatutoryReportDocument
                 RenderTotalCell(t, FormatCurrency(totals.FinesPenalties), alignRight: true);
                 RenderTotalCell(t, FormatCurrency(totals.Dst), alignRight: true);
                 RenderTotalCell(t, FormatCurrency(totOtherGroup), alignRight: true);
-                RenderTotalCell(t, $"{uacsRows.Count} ORs");
+                RenderTotalCell(t, cancelledOrCount > 0 ? $"{paidTx.Count} ORs (+{cancelledOrCount} Canc.)" : $"{paidTx.Count} ORs");
             });
 
             // B. SCHEDULE OF BANK DEPOSITS / REMITTANCES & RECONCILIATION
@@ -202,38 +261,126 @@ public partial class StatutoryReportDocument
                         string fundCluster = d.BankAccount != null && !string.IsNullOrWhiteSpace(d.BankAccount.FundCluster)
                             ? d.BankAccount.FundCluster
                             : $"{effectiveFundCluster} (NGP)";
+                        string categorySuffix = string.Equals(d.DepositCategory, "Dst", StringComparison.OrdinalIgnoreCase)
+                            ? " [DST]"
+                            : string.Equals(d.DepositCategory, "OtherCollections", StringComparison.OrdinalIgnoreCase)
+                                ? " [Other]"
+                                : string.Empty;
+                        int linkedOrCount = d.Receipts.Select(r => r.Id).Concat(d.DstReceipts.Select(r => r.Id)).Distinct().Count();
 
                         RenderBodyCell(t, d.DepositDate.ToString("yyyy-MM-dd"));
                         RenderBodyCell(t, d.DepositSlipNumber, bold: true);
                         RenderBodyCell(t, Truncate(bankInfo, 42), alignLeft: true);
-                        RenderBodyCell(t, fundCluster);
+                        RenderBodyCell(t, Truncate($"{fundCluster}{categorySuffix}", 24));
                         RenderBodyCell(t, FormatCurrency(d.CashAmount), alignRight: true);
                         RenderBodyCell(t, FormatCurrency(d.CheckAmount), alignRight: true);
                         RenderBodyCell(t, FormatCurrency(d.TotalAmount), alignRight: true, bold: true);
-                        RenderBodyCell(t, d.Receipts.Count.ToString("N0"));
+                        RenderBodyCell(t, linkedOrCount.ToString("N0"));
                         RenderBodyCell(t, d.Status.ToString().ToUpperInvariant(), bold: true);
                     }
                 });
             }
 
-            // Summary of Remittances & Official Oath Certification (COA GAM Vol. II Appendix 26)
-            col.Item().PaddingTop(4).Border(0.8f).BorderColor(Colors.Black).Padding(5).Row(r =>
+            // C. ACCOUNTABILITY FOR ACCOUNTABLE FORMS (COA GAM VOL. II APPENDIX 26 — AF-51 BOOKLETS)
+            var periodAllReceipts = _model.OfficialReceipts
+                .Concat(_model.CancelledOfficialReceipts)
+                .ToList();
+
+            col.Item().PaddingTop(4).Table(t =>
             {
-                r.RelativeItem(0.48f).Column(c =>
+                t.ColumnsDefinition(cd =>
                 {
-                    c.Item().Text("III. SUMMARY (RECONCILIATION OF COLLECTIONS & DEPOSITS)").Bold().FontSize(7.2f);
-                    c.Item().PaddingTop(2).Text("• Undeposited Collections per last Report: PHP 0.00").FontSize(6.5f);
-                    c.Item().Text($"• Add: Collections per OR Nos. {orRangeLabel} ({paidTx.Count} ORs): PHP {FormatCurrency(depositMetrics.TotalCollected)} (Cash: {FormatCurrency(depositMetrics.CashCollected)} | Check: {FormatCurrency(depositMetrics.CheckCollected)} | Online: {FormatCurrency(depositMetrics.OnlineCollected)})").FontSize(6.5f);
-                    c.Item().Text($"• Less: Deposits with AGDB / BTr ({_model.BankDeposits.Count} Batches): PHP {FormatCurrency(depositMetrics.TotalDeposited)}").Bold().FontSize(6.5f);
-                    c.Item().Text($"• Undeposited Collections, this Report ({depositMetrics.UndepositedOrCount} ORs Awaiting Deposit): PHP {FormatCurrency(depositMetrics.UndepositedBalance)}").Bold().FontSize(6.5f);
+                    cd.RelativeColumn(1.6f); // Form Name & Booklet No.
+                    cd.ConstantColumn(36);   // Beg Qty
+                    cd.ConstantColumn(68);   // Beg From
+                    cd.ConstantColumn(68);   // Beg To
+                    cd.ConstantColumn(36);   // Issued Qty
+                    cd.ConstantColumn(68);   // Issued From
+                    cd.ConstantColumn(68);   // Issued To
+                    cd.ConstantColumn(36);   // End Qty
+                    cd.ConstantColumn(68);   // End From
+                    cd.ConstantColumn(68);   // End To
                 });
 
-                r.RelativeItem(0.52f).PaddingLeft(8).Column(c =>
+                t.Header(h =>
                 {
-                    c.Item().Text("CERTIFICATION (COA GAM VOL. II — APPENDIX 26):").Bold().FontSize(7.2f);
+                    RenderSectionTitleRow(h, 10, "III. ACCOUNTABILITY FOR ACCOUNTABLE FORMS (OFFICIAL RECEIPT — ACCOUNTABLE FORM NO. 51)");
+                    RenderTableHeaderCell(h, "NAME OF FORM & BOOKLET NO.", alignLeft: true);
+                    RenderTableHeaderCell(h, "BEG.\nQTY");
+                    RenderTableHeaderCell(h, "BEG. SERIAL\nFROM");
+                    RenderTableHeaderCell(h, "BEG. SERIAL\nTO");
+                    RenderTableHeaderCell(h, "ISSUED\nQTY");
+                    RenderTableHeaderCell(h, "ISSUED\nFROM");
+                    RenderTableHeaderCell(h, "ISSUED\nTO");
+                    RenderTableHeaderCell(h, "END.\nQTY");
+                    RenderTableHeaderCell(h, "END. SERIAL\nFROM");
+                    RenderTableHeaderCell(h, "END. SERIAL\nTO");
+                });
+
+                if (_model.OrBooklets.Count == 0)
+                {
+                    t.Cell().ColumnSpan(10).Border(0.5f).BorderColor("#CBD5E1").Padding(6).AlignCenter()
+                        .Text("No Accountable Form 51 (AF-51) booklets registered for this reporting unit.").Italic().FontColor(Colors.Grey.Darken1);
+                }
+                else
+                {
+                    foreach (var booklet in _model.OrBooklets.OrderBy(b => b.StartNumber))
+                    {
+                        var bookletReceipts = periodAllReceipts
+                            .Where(r => r.BookletId == booklet.Id)
+                            .OrderBy(r => r.OfficialReceiptNumber, StringComparer.OrdinalIgnoreCase)
+                            .ToList();
+
+                        int periodIssuedQty = bookletReceipts.Count;
+                        string issuedFrom = periodIssuedQty > 0 ? bookletReceipts.First().OfficialReceiptNumber : "-";
+                        string issuedTo = periodIssuedQty > 0 ? bookletReceipts.Last().OfficialReceiptNumber : "-";
+
+                        int endingQty = booklet.RemainingCount;
+                        string endingFrom = endingQty > 0 ? booklet.FormatOrNumber(booklet.CurrentNumber) : "-";
+                        string endingTo = endingQty > 0 ? booklet.FormatOrNumber(booklet.EndNumber) : "-";
+
+                        int begQty = Math.Min(booklet.TotalCount, endingQty + periodIssuedQty);
+                        long begStartNum = Math.Max(booklet.StartNumber, booklet.CurrentNumber - periodIssuedQty);
+                        string begFrom = begQty > 0 ? booklet.FormatOrNumber(begStartNum) : "-";
+                        string begTo = begQty > 0 ? booklet.FormatOrNumber(booklet.EndNumber) : "-";
+
+                        RenderBodyCell(t, $"AF-51 ({booklet.BookletNumber})", alignLeft: true, bold: true);
+                        RenderBodyCell(t, begQty.ToString("N0"));
+                        RenderBodyCell(t, begFrom);
+                        RenderBodyCell(t, begTo);
+                        RenderBodyCell(t, periodIssuedQty.ToString("N0"), bold: periodIssuedQty > 0);
+                        RenderBodyCell(t, issuedFrom);
+                        RenderBodyCell(t, issuedTo);
+                        RenderBodyCell(t, endingQty.ToString("N0"), bold: true);
+                        RenderBodyCell(t, endingFrom);
+                        RenderBodyCell(t, endingTo);
+                    }
+                }
+            });
+
+            // D. SUMMARY, CERTIFICATION & ACCOUNTING UNIT VERIFICATION (COA GAM VOL. II APPENDIX 26)
+            col.Item().PaddingTop(4).Border(0.8f).BorderColor(Colors.Black).Padding(5).Row(r =>
+            {
+                r.RelativeItem(0.46f).Column(c =>
+                {
+                    c.Item().Text("IV. SUMMARY (RECONCILIATION OF COLLECTIONS & DEPOSITS)").Bold().FontSize(7.1f);
+                    c.Item().PaddingTop(2).Text("• Undeposited Collections per last Report: PHP 0.00").FontSize(6.4f);
+                    c.Item().Text($"• Add: Collections per OR Nos. {orRangeLabel} ({paidTx.Count} Valid / {cancelledOrCount} Cancelled): PHP {FormatCurrency(depositMetrics.TotalCollected)}").FontSize(6.4f);
+                    c.Item().Text($"  (Cash: {FormatCurrency(depositMetrics.CashCollected)} | Check: {FormatCurrency(depositMetrics.CheckCollected)} | Online: {FormatCurrency(depositMetrics.OnlineCollected)})").FontSize(6.2f).FontColor(Colors.Grey.Darken2);
+                    c.Item().Text($"• Less: Deposits with AGDB / BTr ({_model.BankDeposits.Count} Batches): PHP {FormatCurrency(depositMetrics.TotalDeposited)}").Bold().FontSize(6.4f);
+                    c.Item().Text($"• Undeposited Collections, this Report ({depositMetrics.UndepositedOrCount} ORs Awaiting Deposit): PHP {FormatCurrency(depositMetrics.UndepositedBalance)}").Bold().FontSize(6.4f);
+                });
+
+                r.RelativeItem(0.54f).PaddingLeft(8).Column(c =>
+                {
+                    c.Item().Text("CERTIFICATION (COA GAM VOL. II — APPENDIX 26):").Bold().FontSize(7.1f);
                     c.Item().PaddingTop(2).Text(
                         $"I hereby certify on my official oath that the above is a true statement of all collections and deposits had by me during the period stated above for which Official Receipt Nos. {orRangeLabel} inclusive, were actually issued by me in the amounts shown thereon, and that I have not received money from whatever source without having issued the necessary Official Receipt in acknowledgement thereof.")
-                        .FontSize(6.3f).Italic();
+                        .FontSize(6.2f).Italic();
+                    c.Item().PaddingTop(3).Text("VERIFICATION AND ACKNOWLEDGEMENT (ACCOUNTING UNIT):").Bold().FontSize(6.8f);
+                    c.Item().Text(
+                        "I hereby certify that the foregoing report of collections and deposits and accountability for accountable forms have been verified and acknowledged receipt of validated deposit slips and duplicate Official Receipts.")
+                        .FontSize(6.1f).Italic().FontColor(Colors.Grey.Darken2);
                 });
             });
 
@@ -244,7 +391,7 @@ public partial class StatutoryReportDocument
             col.Item().PaddingTop(5).Element(c => ComposeSignatories(
                 c,
                 ("PREPARED & CERTIFIED CORRECT BY:", cashierSig.Name, cashierSig.Role),
-                ("VERIFIED & RECONCILED BY:", accountantSig.Name, accountantSig.Role),
+                ("VERIFIED & ACKNOWLEDGED BY:", accountantSig.Name, accountantSig.Role),
                 ("APPROVED BY:", directorSig.Name, directorSig.Role)));
         });
     }

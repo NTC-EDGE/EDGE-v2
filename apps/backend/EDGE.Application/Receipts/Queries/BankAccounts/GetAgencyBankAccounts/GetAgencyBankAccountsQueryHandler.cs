@@ -27,18 +27,25 @@ public class GetAgencyBankAccountsQueryHandler : IRequestHandler<GetAgencyBankAc
     public async Task<ApiResponse<List<AgencyBankAccountDto>>> Handle(GetAgencyBankAccountsQuery request, CancellationToken cancellationToken)
     {
         var accounts = await _bankAccountRepository.GetByTenantAsync(request.TenantId, request.ActiveOnly, cancellationToken);
+        var depositCounts = await _bankAccountRepository.GetDepositCountsByTenantAsync(request.TenantId, cancellationToken);
 
-        var dtos = accounts.Select(a => new AgencyBankAccountDto(
-            a.Id,
-            a.TenantId,
-            a.BankName,
-            a.AccountName,
-            a.AccountNumber,
-            a.Branch,
-            a.FundCluster,
-            a.IsActive,
-            a.Remarks
-        )).ToList();
+        var dtos = accounts.Select(a =>
+        {
+            depositCounts.TryGetValue(a.Id, out var count);
+            return new AgencyBankAccountDto(
+                a.Id,
+                a.TenantId,
+                a.BankName,
+                a.AccountName,
+                a.AccountNumber,
+                a.Branch,
+                a.FundCluster,
+                a.IsActive,
+                a.Remarks,
+                count,
+                count > 0
+            );
+        }).ToList();
 
         return ApiResponse<List<AgencyBankAccountDto>>.Success(dtos);
     }

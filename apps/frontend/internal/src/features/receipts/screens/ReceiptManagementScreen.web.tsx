@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   StyleSheet,
@@ -12,6 +12,9 @@ import { Icon as Lucide, useTheme } from '@edge/ui';
 import { useRole } from '../../shell/context/RoleContext';
 import { usePermissions } from '../../shell/context/PermissionContext';
 import { useAppNavigation } from '../../../navigation/types';
+import { StatutoryReportPreviewModal } from '../../reports/components/StatutoryReportPreviewModal';
+import { STATUTORY_REPORTS_LIST } from '../../reports/utils/statutoryReportGenerator';
+import { StatutoryReportMetadata } from '../../reports/types/statutoryReports';
 import { useReceiptsState, ReceiptTab } from '../hooks/useReceiptsState';
 import { OrBookletsTab } from '../components/OrBookletsTab';
 import { OfficialReceiptsTab } from '../components/OfficialReceiptsTab';
@@ -37,6 +40,10 @@ interface TabDefinition {
   label: string;
   icon: LucideIconName;
   badge?: number;
+}
+
+function isBookletActiveStatus(status: unknown): boolean {
+  return status === 'Active' || status === 0;
 }
 
 export function ReceiptManagementScreen() {
@@ -119,7 +126,7 @@ export function ReceiptManagementScreen() {
       id: 'booklets',
       label: 'OR Booklets (Bundles)',
       icon: 'book',
-      badge: state.booklets.filter((b) => b.status === 'Active' || (b.status as unknown) === 0).length,
+      badge: state.booklets.filter((b) => isBookletActiveStatus(b.status)).length,
       visible: canViewBookletsTab,
     },
     {
@@ -145,6 +152,31 @@ export function ReceiptManagementScreen() {
   ];
   const TABS: TabDefinition[] = ALL_TABS.filter((t) => t.visible);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [isCoaRcdPreviewOpen, setIsCoaRcdPreviewOpen] = useState(false);
+  const [coaStartDate, setCoaStartDate] = useState<string>(state.fromDateYmd);
+  const [coaEndDate, setCoaEndDate] = useState<string>(state.toDateYmd);
+
+  const coaRcdReportMetadata: StatutoryReportMetadata | null = useMemo(() => {
+    const targetCode = state.reportDateRange === 'today' ? 'NTC-COA-APP26-D' : 'NTC-COA-APP26-M';
+    return (
+      STATUTORY_REPORTS_LIST.find((r) => r.code === targetCode) ??
+      STATUTORY_REPORTS_LIST.find((r) => r.code === 'NTC-COA-APP26-M') ??
+      null
+    );
+  }, [state.reportDateRange]);
+
+  const handleOpenCoaRcdPreview = () => {
+    setCoaStartDate(state.fromDateYmd);
+    setCoaEndDate(state.toDateYmd);
+    setIsCoaRcdPreviewOpen(true);
+  };
+
+  const coaPeriodLabel = useMemo(() => {
+    if (coaStartDate === coaEndDate) {
+      return coaStartDate;
+    }
+    return `${coaStartDate} to ${coaEndDate}`;
+  }, [coaStartDate, coaEndDate]);
 
   const handleRefresh = async () => {
     if (isRefreshing) return;
@@ -303,6 +335,7 @@ export function ReceiptManagementScreen() {
               state.setEditingBankAccount(acc);
               state.setIsBankAccountModalOpen(true);
             }}
+            onRefresh={state.refreshAll}
           />
         )}
 
@@ -316,6 +349,7 @@ export function ReceiptManagementScreen() {
             isLoadingRcd={state.isLoadingRcd}
             cancelledReport={state.cancelledReport}
             isLoadingCancelled={state.isLoadingCancelled}
+            onPreviewCoaRcd={handleOpenCoaRcdPreview}
           />
         )}
       </View>
@@ -429,6 +463,26 @@ export function ReceiptManagementScreen() {
           payment={state.selectedEndorsePayment}
           onClose={() => state.setSelectedEndorsePayment(null)}
           onSuccess={state.refreshAll}
+        />
+
+        <StatutoryReportPreviewModal
+          visible={isCoaRcdPreviewOpen}
+          report={coaRcdReportMetadata}
+          tenantName={state.rcdReport?.tenantName ?? state.tenantName}
+          tenantId={state.tenantId}
+          period={coaPeriodLabel}
+          startDate={coaStartDate}
+          endDate={coaEndDate}
+          onDateRangeChange={(nextStart, nextEnd) => {
+            setCoaStartDate(nextStart);
+            setCoaEndDate(nextEnd);
+          }}
+          applications={[]}
+          transactions={[]}
+          officialReceipts={state.rcdReport?.collections ?? state.receipts}
+          feedback={[]}
+          userName={state.userName}
+          onClose={() => setIsCoaRcdPreviewOpen(false)}
         />
       </>
     </View>

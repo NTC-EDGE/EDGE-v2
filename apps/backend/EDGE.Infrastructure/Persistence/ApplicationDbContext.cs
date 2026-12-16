@@ -989,6 +989,11 @@ public class ApplicationDbContext : DbContext, IUnitOfWork
                   .HasForeignKey(e => e.DepositId)
                   .OnDelete(DeleteBehavior.SetNull);
 
+            entity.HasOne(e => e.DstDeposit)
+                  .WithMany(d => d.DstReceipts)
+                  .HasForeignKey(e => e.DstDepositId)
+                  .OnDelete(DeleteBehavior.SetNull);
+
             entity.HasOne(e => e.IssuedByUser)
                   .WithMany()
                   .HasForeignKey(e => e.IssuedByUserId)
@@ -1029,6 +1034,7 @@ public class ApplicationDbContext : DbContext, IUnitOfWork
             entity.Property(e => e.CashAmount).HasColumnType("decimal(18,2)");
             entity.Property(e => e.CheckAmount).HasColumnType("decimal(18,2)");
             entity.Property(e => e.Status).HasConversion<string>();
+            entity.Property(e => e.DepositCategory).IsRequired().HasMaxLength(30).HasDefaultValue("General");
             entity.HasIndex(e => new { e.TenantId, e.DepositDate });
 
             entity.HasOne(e => e.BankAccount)

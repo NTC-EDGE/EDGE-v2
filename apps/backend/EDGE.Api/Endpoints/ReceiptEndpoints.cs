@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using FluentValidation;
 using MediatR;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -21,9 +22,13 @@ using EDGE.Application.Receipts.Commands.Booklets.TransferOrBooklet;
 using EDGE.Application.Receipts.Commands.Receipts.IssueOfficialReceipt;
 using EDGE.Application.Receipts.Commands.Receipts.EditOfficialReceipt;
 using EDGE.Application.Receipts.Commands.Receipts.CancelOfficialReceipt;
+using EDGE.Application.Common.Models;
 using EDGE.Application.Receipts.Commands.Deposits.CreateBankDeposit;
+using EDGE.Application.Receipts.Commands.Deposits.CreateSeparatedBankDeposit;
 using EDGE.Application.Receipts.Commands.BankAccounts.CreateAgencyBankAccount;
 using EDGE.Application.Receipts.Commands.BankAccounts.UpdateAgencyBankAccount;
+using EDGE.Application.Receipts.Commands.BankAccounts.SetAgencyBankAccountStatus;
+using EDGE.Application.Receipts.Commands.BankAccounts.DeleteAgencyBankAccount;
 using EDGE.Application.Receipts.Queries.Booklets.GetOrBooklets;
 using EDGE.Application.Receipts.Queries.Booklets.GetNextAvailableOrNumber;
 using EDGE.Application.Receipts.Queries.Receipts.GetOfficialReceipts;
@@ -143,6 +148,16 @@ public static class ReceiptEndpoints
             .WithSummary("Update Agency Bank Account")
             .WithDescription("Updates an existing agency bank account.");
 
+        group.MapPatch("/bank-accounts/{id:guid}/status", SetAgencyBankAccountStatus)
+            .WithName("SetAgencyBankAccountStatus")
+            .WithSummary("Set Agency Bank Account Status")
+            .WithDescription("Activates or deactivates an existing agency bank account.");
+
+        group.MapDelete("/bank-accounts/{id:guid}", DeleteAgencyBankAccount)
+            .WithName("DeleteAgencyBankAccount")
+            .WithSummary("Delete Agency Bank Account")
+            .WithDescription("Deletes an agency bank account that has no recorded deposit transactions.");
+
         // Deposits
         group.MapGet("/deposits", GetBankDeposits)
             .WithName("GetBankDeposits")
@@ -158,6 +173,11 @@ public static class ReceiptEndpoints
             .WithName("CreateBankDeposit")
             .WithSummary("Create Bank Deposit")
             .WithDescription("Creates a new bank deposit batch and marks linked receipts deposited.");
+
+        group.MapPost("/deposits/separated", CreateSeparatedBankDeposit)
+            .WithName("CreateSeparatedBankDeposit")
+            .WithSummary("Create Separated Bank Deposits (NTC MO 007-07-2026)")
+            .WithDescription("Atomically creates separate Other Collections and Documentary Stamp Tax (DST) bank deposits pursuant to NTC MO No. 007-07-2026.");
 
         // Reports
         group.MapGet("/reports/rcd", GetCashierRcdReport)
@@ -494,12 +514,27 @@ public static class ReceiptEndpoints
         return Results.Ok(result);
     }
 
+    public record SetAgencyBankAccountStatusRequest(bool IsActive);
+
     [HasPermission(Permissions.BankAccountsManage)]
     public static async Task<IResult> CreateAgencyBankAccount(
         [FromBody] CreateAgencyBankAccountCommand command,
-        IMediator mediator)
+        IValidator<CreateAgencyBankAccountCommand> validator,
+        IMediator mediator,
+        ITenantContextService? tenantContextService = null)
     {
-        var result = await mediator.Send(command);
+        var resolvedTenantId = command.TenantId != Guid.Empty
+            ? command.TenantId
+            : ParseTenantId(null, tenantContextService);
+        var resolvedCommand = command with { TenantId = resolvedTenantId };
+
+        var validation = await validator.ValidateAsync(resolvedCommand);
+        if (!validation.IsValid)
+        {
+            return Results.ValidationProblem(validation.ToDictionary());
+        }
+
+        var result = await mediator.Send(resolvedCommand);
         if (!result.Succeeded) return Results.BadRequest(result);
         return Results.Ok(result);
     }
@@ -508,14 +543,73 @@ public static class ReceiptEndpoints
     public static async Task<IResult> UpdateAgencyBankAccount(
         Guid id,
         [FromBody] UpdateAgencyBankAccountCommand command,
+        IValidator<UpdateAgencyBankAccountCommand> validator,
         IMediator mediator)
     {
-        if (id != command.Id)
+        var resolvedCommand = id != command.Id ? command with { Id = id } : command;
+
+        var validation = await validator.ValidateAsync(resolvedCommand);
+        if (!validation.IsValid)
         {
-            command = command with { Id = id };
+            return Results.ValidationProblem(validation.ToDictionary());
         }
-        var result = await mediator.Send(command);
+
+        var result = await mediator.Send(resolvedCommand);
         if (!result.Succeeded) return Results.BadRequest(result);
+        return Results.Ok(result);
+    }
+
+    [HasPermission(Permissions.BankAccountsManage)]
+    public static async Task<IResult> SetAgencyBankAccountStatus(
+        Guid id,
+        [FromBody] SetAgencyBankAccountStatusRequest request,
+        IValidator<SetAgencyBankAccountStatusCommand> validator,
+        IMediator mediator,
+        ITenantContextService? tenantContextService = null)
+    {
+        var resolvedTenantId = ParseTenantId(null, tenantContextService);
+        var command = new SetAgencyBankAccountStatusCommand(id, resolvedTenantId, request.IsActive);
+
+        var validation = await validator.ValidateAsync(command);
+        if (!validation.IsValid)
+        {
+            return Results.ValidationProblem(validation.ToDictionary());
+        }
+
+        var result = await mediator.Send(command);
+        if (!result.Succeeded)
+        {
+            if (result.ErrorCode == ApiErrorCode.NotFound) return Results.NotFound(result);
+            if (result.ErrorCode == ApiErrorCode.Forbidden) return Results.Json(result, statusCode: StatusCodes.Status403Forbidden);
+            return Results.BadRequest(result);
+        }
+        return Results.Ok(result);
+    }
+
+    [HasPermission(Permissions.BankAccountsManage)]
+    public static async Task<IResult> DeleteAgencyBankAccount(
+        Guid id,
+        IValidator<DeleteAgencyBankAccountCommand> validator,
+        IMediator mediator,
+        ITenantContextService? tenantContextService = null)
+    {
+        var resolvedTenantId = ParseTenantId(null, tenantContextService);
+        var command = new DeleteAgencyBankAccountCommand(id, resolvedTenantId);
+
+        var validation = await validator.ValidateAsync(command);
+        if (!validation.IsValid)
+        {
+            return Results.ValidationProblem(validation.ToDictionary());
+        }
+
+        var result = await mediator.Send(command);
+        if (!result.Succeeded)
+        {
+            if (result.ErrorCode == ApiErrorCode.NotFound) return Results.NotFound(result);
+            if (result.ErrorCode == ApiErrorCode.Conflict) return Results.Conflict(result);
+            if (result.ErrorCode == ApiErrorCode.Forbidden) return Results.Json(result, statusCode: StatusCodes.Status403Forbidden);
+            return Results.BadRequest(result);
+        }
         return Results.Ok(result);
     }
 
@@ -548,9 +642,45 @@ public static class ReceiptEndpoints
     [HasPermission(Permissions.ReceiptsDeposit)]
     public static async Task<IResult> CreateBankDeposit(
         [FromBody] CreateBankDepositCommand command,
-        IMediator mediator)
+        IValidator<CreateBankDepositCommand> validator,
+        IMediator mediator,
+        ITenantContextService? tenantContextService = null)
     {
-        var result = await mediator.Send(command);
+        var resolvedTenantId = command.TenantId != Guid.Empty
+            ? command.TenantId
+            : ParseTenantId(null, tenantContextService);
+        var resolvedCommand = command with { TenantId = resolvedTenantId };
+
+        var validation = await validator.ValidateAsync(resolvedCommand);
+        if (!validation.IsValid)
+        {
+            return Results.ValidationProblem(validation.ToDictionary());
+        }
+
+        var result = await mediator.Send(resolvedCommand);
+        if (!result.Succeeded) return Results.BadRequest(result);
+        return Results.Ok(result);
+    }
+
+    [HasPermission(Permissions.ReceiptsDeposit)]
+    public static async Task<IResult> CreateSeparatedBankDeposit(
+        [FromBody] CreateSeparatedBankDepositCommand command,
+        IValidator<CreateSeparatedBankDepositCommand> validator,
+        IMediator mediator,
+        ITenantContextService? tenantContextService = null)
+    {
+        var resolvedTenantId = command.TenantId != Guid.Empty
+            ? command.TenantId
+            : ParseTenantId(null, tenantContextService);
+        var resolvedCommand = command with { TenantId = resolvedTenantId };
+
+        var validation = await validator.ValidateAsync(resolvedCommand);
+        if (!validation.IsValid)
+        {
+            return Results.ValidationProblem(validation.ToDictionary());
+        }
+
+        var result = await mediator.Send(resolvedCommand);
         if (!result.Succeeded) return Results.BadRequest(result);
         return Results.Ok(result);
     }

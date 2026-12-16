@@ -26,9 +26,10 @@ public class UpdateAgencyBankAccountCommandValidator : AbstractValidator<UpdateA
     public UpdateAgencyBankAccountCommandValidator()
     {
         RuleFor(x => x.Id).NotEmpty().WithMessage("Bank account Id is required.");
-        RuleFor(x => x.BankName).NotEmpty().MaximumLength(150).WithMessage("Bank name is required.");
-        RuleFor(x => x.AccountName).NotEmpty().MaximumLength(200).WithMessage("Account name is required.");
-        RuleFor(x => x.AccountNumber).NotEmpty().MaximumLength(100).WithMessage("Account number is required.");
+        RuleFor(x => x.BankName).NotEmpty().MaximumLength(200).WithMessage("Bank name is required and must not exceed 200 characters.");
+        RuleFor(x => x.AccountName).NotEmpty().MaximumLength(200).WithMessage("Account name is required and must not exceed 200 characters.");
+        RuleFor(x => x.AccountNumber).NotEmpty().MaximumLength(100).WithMessage("Account number is required and must not exceed 100 characters.");
+        RuleFor(x => x.Branch).MaximumLength(200).WithMessage("Branch must not exceed 200 characters.");
         RuleFor(x => x.FundCluster).MaximumLength(100).WithMessage("Fund cluster must not exceed 100 characters.");
     }
 }
@@ -64,12 +65,18 @@ public class UpdateAgencyBankAccountCommandHandler : IRequestHandler<UpdateAgenc
         account.AccountName = request.AccountName.Trim();
         account.AccountNumber = request.AccountNumber.Trim();
         account.Branch = request.Branch?.Trim();
-        account.FundCluster = string.IsNullOrWhiteSpace(request.FundCluster) ? "01" : request.FundCluster.Trim();
+        account.FundCluster = string.IsNullOrWhiteSpace(request.FundCluster) ? "01 - Regular Agency Fund" : request.FundCluster.Trim();
         account.IsActive = request.IsActive;
         account.Remarks = request.Remarks?.Trim();
 
         await _bankAccountRepository.UpdateAsync(account, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+        var hasTransactions = await _bankAccountRepository.HasDepositsAsync(account.Id, cancellationToken);
+        var depositCounts = hasTransactions
+            ? await _bankAccountRepository.GetDepositCountsByTenantAsync(account.TenantId, cancellationToken)
+            : new System.Collections.Generic.Dictionary<Guid, int>();
+        depositCounts.TryGetValue(account.Id, out var count);
 
         var dto = new AgencyBankAccountDto(
             account.Id,
@@ -80,7 +87,9 @@ public class UpdateAgencyBankAccountCommandHandler : IRequestHandler<UpdateAgenc
             account.Branch,
             account.FundCluster,
             account.IsActive,
-            account.Remarks
+            account.Remarks,
+            count,
+            hasTransactions
         );
 
         return ApiResponse<AgencyBankAccountDto>.Success(dto, "Agency bank account updated successfully.");

@@ -75,7 +75,8 @@ public record OfficialReceiptDto(
     string? CancelledByUserName,
     string? CancellationReason,
     string? Remarks,
-    List<OfficialReceiptLineItemDto> LineItems
+    List<OfficialReceiptLineItemDto> LineItems,
+    Guid? DstDepositId = null
 );
 
 public record AgencyBankAccountDto(
@@ -87,7 +88,9 @@ public record AgencyBankAccountDto(
     string? Branch,
     string FundCluster,
     bool IsActive,
-    string? Remarks
+    string? Remarks,
+    int DepositsCount = 0,
+    bool HasTransactions = false
 );
 
 public record BankDepositDto(
@@ -111,7 +114,8 @@ public record BankDepositDto(
     string? VerifiedByUserName,
     Guid? DepositSlipAttachmentId,
     string? Remarks,
-    List<OfficialReceiptDto> Receipts
+    List<OfficialReceiptDto> Receipts,
+    string DepositCategory = "General"
 );
 
 public record CashierRcdSummaryDto(

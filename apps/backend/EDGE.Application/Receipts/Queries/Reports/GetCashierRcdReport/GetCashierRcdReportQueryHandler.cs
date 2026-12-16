@@ -210,7 +210,7 @@ public class GetCashierRcdReportQueryHandler : IRequestHandler<GetCashierRcdRepo
             d.TotalAmount,
             d.CashAmount,
             d.CheckAmount,
-            d.Receipts.Count,
+            d.Receipts.Select(r => r.Id).Concat(d.DstReceipts.Select(r => r.Id)).Distinct().Count(),
             d.Status,
             d.DepositedByUserId,
             d.DepositedByUser != null ? $"{d.DepositedByUser.FirstName} {d.DepositedByUser.LastName}".Trim() : null,
@@ -218,7 +218,8 @@ public class GetCashierRcdReportQueryHandler : IRequestHandler<GetCashierRcdRepo
             d.VerifiedByUser != null ? $"{d.VerifiedByUser.FirstName} {d.VerifiedByUser.LastName}".Trim() : null,
             d.DepositSlipAttachmentId,
             d.Remarks,
-            new List<OfficialReceiptDto>()
+            new List<OfficialReceiptDto>(),
+            d.DepositCategory
         )).ToList();
 
         var report = new CashierRcdReportDto(
