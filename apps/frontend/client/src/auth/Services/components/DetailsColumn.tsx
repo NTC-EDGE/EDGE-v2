@@ -83,6 +83,11 @@ export function DetailsColumn({ servicesState }: DetailsColumnProps) {
     searchQuery,
     searchResults,
     confirmSwitchService,
+    autoSaveStatus,
+    lastAutoSavedAt,
+    restoredFromAutoSave,
+    dismissRestoredNotice,
+    discardAutoSavedDraft,
   } = servicesState;
 
   const isWizardActive = activeWizardService !== null;
@@ -127,6 +132,75 @@ export function DetailsColumn({ servicesState }: DetailsColumnProps) {
       ]}
     >
       <View style={{ flex: 1 }}>
+        {activeWizardService !== null && (restoredFromAutoSave || autoSaveStatus !== "idle") && (() => {
+          const isOffline = autoSaveStatus === "offline-saved";
+          const formattedTime =
+            lastAutoSavedAt !== null
+              ? (() => {
+                  const dt = new Date(lastAutoSavedAt);
+                  return Number.isNaN(dt.getTime())
+                    ? ""
+                    : dt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+                })()
+              : "";
+          const statusLabel = isOffline
+            ? `Offline — saved on this device${formattedTime ? ` (${formattedTime})` : ""}`
+            : autoSaveStatus === "saving"
+              ? "Syncing draft..."
+              : restoredFromAutoSave
+                ? `Restored unfinished application${formattedTime ? ` (${formattedTime})` : ""}`
+                : autoSaveStatus === "saved-synced"
+                  ? `Draft auto-saved${formattedTime ? ` · ${formattedTime}` : ""}`
+                  : `Saved on this device${formattedTime ? ` · ${formattedTime}` : ""}`;
+
+          return (
+            <View
+              style={{
+                flexDirection: "row",
+                flexWrap: "wrap",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 8,
+                paddingHorizontal: 14,
+                paddingVertical: 8,
+                backgroundColor: isOffline ? "#FFFBEB" : restoredFromAutoSave ? "#EFF6FF" : "#F8FAFC",
+                borderBottomWidth: 1,
+                borderBottomColor: isOffline ? "#FDE68A" : restoredFromAutoSave ? "#BFDBFE" : "#E2E8F0",
+              }}
+            >
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1 }}>
+                <Icon
+                  name={isOffline ? "wifi-off" : restoredFromAutoSave ? "rotate-ccw" : "check-circle"}
+                  size={14}
+                  color={isOffline ? "#B45309" : restoredFromAutoSave ? "#1D4ED8" : "#059669"}
+                />
+                <Text
+                  style={{
+                    fontSize: 12,
+                    fontWeight: "600",
+                    color: isOffline ? "#92400E" : restoredFromAutoSave ? "#1E3A8A" : "#334155",
+                  }}
+                >
+                  {statusLabel}
+                </Text>
+              </View>
+
+              {restoredFromAutoSave && (
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+                  <TouchableOpacity onPress={discardAutoSavedDraft} activeOpacity={0.7}>
+                    <Text style={{ fontSize: 12, fontWeight: "700", color: "#DC2626" }}>
+                      Start Fresh
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity onPress={dismissRestoredNotice} activeOpacity={0.7}>
+                    <Icon name="x" size={14} color="#64748B" />
+                  </TouchableOpacity>
+                </View>
+              )}
+            </View>
+          );
+        })()}
+
         {activeWizardService === "cpe-accreditation" ? (
           <CPEAccreditationWizard
             onClose={handleClose}
