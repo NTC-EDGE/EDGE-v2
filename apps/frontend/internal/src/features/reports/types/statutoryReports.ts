@@ -12,6 +12,7 @@ export type StatutoryReportCode =
   | 'NTC-BIR-DST-01'
   | 'NTC-BTR-INC-01'
   | 'NTC-APP-SUM-EVAL'
+  | 'NTC-STAFF-PROC'
   | 'NTC-APP-SUM-SVC'
   | 'NTC-APP-SUM-ENT'
   | 'NTC-APP-VOL-01'
@@ -50,7 +51,7 @@ export interface StatutoryReportMetadata {
   category: 'Operations' | 'Finance' | 'Compliance' | 'Spectrum' | 'CSAT' | 'Enforcement';
   badgeColor: string;
   requiresDateRange?: boolean;
-  filterType?: 'evaluator' | 'service' | 'entity' | 'schedule' | 'dateRange' | 'csmScope' | 'none';
+  filterType?: 'evaluator' | 'officer' | 'service' | 'entity' | 'schedule' | 'dateRange' | 'csmScope' | 'none';
   formatOptions?: StatutoryReportFormatOption[];
 }
 

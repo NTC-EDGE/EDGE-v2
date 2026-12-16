@@ -76,6 +76,73 @@ export interface GetOperationalReportStatisticsParams {
   fieldOffices?: string;
 }
 
+export interface OfficerProcessingSummaryItemDto {
+  userId?: string | null;
+  officerName: string;
+  roleName: string;
+  position: string;
+  fieldOfficeName: string;
+  evaluatedCount: number;
+  endorsedCount: number;
+  soaApprovedCount: number;
+  paymentsVerifiedCount: number;
+  issuanceApprovedCount: number;
+  issuedReleasedCount: number;
+  returnedCount: number;
+  uniqueApplicationsCount: number;
+  totalActionsCount: number;
+  totalAmountCollected: number;
+}
+
+export interface OfficerProcessingDetailItemDto {
+  applicationId: string;
+  applicationNumber: string;
+  referenceNumber: string;
+  serviceName: string;
+  applicantName: string;
+  fieldOfficeName: string;
+  officerUserId?: string | null;
+  officerName: string;
+  roleName: string;
+  stage: string;
+  action: string;
+  timestamp: string;
+  currentStatus: string;
+  amount: number;
+}
+
+export interface StaffOfficerOptionDto {
+  userId?: string | null;
+  fullName: string;
+  roleName: string;
+  fieldOfficeName: string;
+}
+
+export interface StaffProcessingReportDto {
+  tenantDisplayName: string;
+  startDate: string;
+  endDate: string;
+  totalDistinctApplications: number;
+  totalOfficersActive: number;
+  totalActions: number;
+  totalAmountCollected: number;
+  officers: OfficerProcessingSummaryItemDto[];
+  details: OfficerProcessingDetailItemDto[];
+  availableRoles: string[];
+  availableOfficers: StaffOfficerOptionDto[];
+}
+
+export interface GetStaffProcessingReportParams {
+  tenantId?: string | null;
+  startDate?: string;
+  endDate?: string;
+  fieldOffices?: string;
+  roleFilter?: string;
+  officerUserId?: string;
+  officerName?: string;
+  includeDetails?: boolean;
+}
+
 export interface PrintStatutoryReportParams {
   code: string;
   tenantId?: string | null;
@@ -86,6 +153,7 @@ export interface PrintStatutoryReportParams {
   fieldOffices?: string;
   format?: string;
   serviceType?: string;
+  roleFilter?: string;
 }
 
 function buildStatutoryPrintQueryParams(
@@ -105,6 +173,7 @@ function buildStatutoryPrintQueryParams(
   if (params.fieldOffices) queryParams.fieldOffices = params.fieldOffices;
   if (params.format) queryParams.format = params.format;
   if (params.serviceType && params.serviceType !== 'all') queryParams.serviceType = params.serviceType;
+  if (params.roleFilter && params.roleFilter !== 'all') queryParams.roleFilter = params.roleFilter;
   return queryParams;
 }
 
@@ -129,6 +198,27 @@ export const reportService = {
       { params: queryParams, timeout: HEAVY_API_TIMEOUT_MS }
     );
     return res.data;
+  },
+
+  getStaffProcessingReport: async (params?: GetStaffProcessingReportParams) => {
+    return safeAsync(async () => {
+      const queryParams: Record<string, string> = {};
+      const effectiveTenantId = resolveEffectiveTenantId(params?.tenantId);
+      if (effectiveTenantId) queryParams.tenantId = effectiveTenantId;
+      if (params?.startDate) queryParams.startDate = params.startDate;
+      if (params?.endDate) queryParams.endDate = params.endDate;
+      if (params?.fieldOffices) queryParams.fieldOffices = params.fieldOffices;
+      if (params?.roleFilter && params.roleFilter !== 'all') queryParams.roleFilter = params.roleFilter;
+      if (params?.officerUserId && params.officerUserId !== 'all') queryParams.officerUserId = params.officerUserId;
+      if (params?.officerName && params.officerName !== 'all') queryParams.officerName = params.officerName;
+      if (params?.includeDetails) queryParams.includeDetails = 'true';
+
+      const res = await apiClient.get<ApiResponse<StaffProcessingReportDto>>(
+        '/api/v2/reports/staff-processing',
+        { params: queryParams, timeout: HEAVY_API_TIMEOUT_MS }
+      );
+      return res.data;
+    });
   },
 
   getStatutoryReportPrintUrl: (params: PrintStatutoryReportParams): string => {

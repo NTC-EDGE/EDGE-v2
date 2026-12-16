@@ -173,6 +173,15 @@ public static class ReportConstants
         BadgeColor: "#0284C7"
     );
 
+    public static readonly StatutoryTemplate StaffProcessing = new(
+        Code: "NTC-STAFF-PROC",
+        Title: "Staff Application Processing Summary Report",
+        Agency: "National Telecommunications Commission (NTC)",
+        Frequency: "Monthly",
+        LegalBasis: "Civil Service Commission SPMS & NTC Internal Processing Accountability",
+        BadgeColor: "#0F766E"
+    );
+
     public static readonly StatutoryTemplate AppSumSvc = new(
         Code: "NTC-APP-SUM-SVC",
         Title: "Application Summary Report by Service",

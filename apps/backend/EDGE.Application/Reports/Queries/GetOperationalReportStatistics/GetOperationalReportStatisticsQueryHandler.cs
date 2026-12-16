@@ -582,6 +582,17 @@ public class GetOperationalReportStatisticsQueryHandler : IRequestHandler<GetOpe
                 TotalAmount: totalCollected
             ),
             new(
+                Code: ReportConstants.StaffProcessing.Code,
+                Title: ReportConstants.StaffProcessing.Title,
+                Agency: ReportConstants.StaffProcessing.Agency,
+                Frequency: ReportConstants.StaffProcessing.Frequency,
+                LegalBasis: ReportConstants.StaffProcessing.LegalBasis,
+                BadgeColor: ReportConstants.StaffProcessing.BadgeColor,
+                RecordCount: totalApps,
+                ComplianceRate: approvalRate,
+                TotalAmount: totalCollected
+            ),
+            new(
                 Code: ReportConstants.AppSumSvc.Code,
                 Title: ReportConstants.AppSumSvc.Title,
                 Agency: ReportConstants.AppSumSvc.Agency,

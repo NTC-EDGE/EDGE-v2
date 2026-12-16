@@ -80,6 +80,7 @@ public partial class StatutoryReportDocument : IDocument
             or "NTC-BTR-COA-01"
             or "NTC-BTR-INC-01"
             or "NTC-APP-SUM-EVAL"
+            or "NTC-STAFF-PROC"
             or "NTC-APP-SUM-SVC"
             or "NTC-APP-SUM-ENT"
             or "NTC-APP-VOL-01";
@@ -215,6 +216,9 @@ public partial class StatutoryReportDocument : IDocument
                 case "NTC-APP-SUM-ENT":
                     ComposeApplicationSummaryNtcSheet(container);
                     return;
+                case "NTC-STAFF-PROC":
+                    ComposeStaffProcessingDetailLedger(container);
+                    return;
                 case "NTC-APP-VOL-01":
                     ComposeApplicationVolumeNtcSheet(container);
                     return;
@@ -245,6 +249,9 @@ public partial class StatutoryReportDocument : IDocument
             case "NTC-APP-SUM-SVC":
             case "NTC-APP-SUM-ENT":
                 ComposeApplicationSummaryReport(container);
+                break;
+            case "NTC-STAFF-PROC":
+                ComposeStaffProcessingSummaryReport(container);
                 break;
             case "NTC-APP-VOL-01":
                 ComposeApplicationVolumeReport(container);

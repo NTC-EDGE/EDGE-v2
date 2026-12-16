@@ -12,6 +12,7 @@ using EDGE.Application.Reports.DTOs;
 using EDGE.Application.Reports.Queries.GenerateStatutoryReportExcel;
 using EDGE.Application.Reports.Queries.GenerateStatutoryReportPdf;
 using EDGE.Application.Reports.Queries.GetOperationalReportStatistics;
+using EDGE.Application.Reports.Queries.GetStaffProcessingReport;
 
 namespace EDGE.Api.Endpoints;
 
@@ -27,6 +28,14 @@ public static class ReportEndpoints
             .WithName("GetOperationalReportStatistics")
             .WithSummary("Retrieve aggregated operational report statistics and statutory filing metrics.")
             .Produces<ApiResponse<OperationalReportStatisticsDto>>(StatusCodes.Status200OK)
+            .ProducesValidationProblem(StatusCodes.Status400BadRequest)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces(StatusCodes.Status403Forbidden);
+
+        group.MapGet("/staff-processing", GetStaffProcessingReport)
+            .WithName("GetStaffProcessingReport")
+            .WithSummary("Retrieve per-officer application processing summary and optional detailed action ledger.")
+            .Produces<ApiResponse<StaffProcessingReportDto>>(StatusCodes.Status200OK)
             .ProducesValidationProblem(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status401Unauthorized)
             .Produces(StatusCodes.Status403Forbidden);
@@ -50,6 +59,7 @@ public static class ReportEndpoints
             [FromQuery] string? fieldOffices,
             [FromQuery] string? format,
             [FromQuery] string? serviceType,
+            [FromQuery] string? roleFilter,
             HttpContext httpContext,
             IMediator mediator,
             IValidator<GenerateStatutoryReportPdfQuery> validator,
@@ -64,6 +74,7 @@ public static class ReportEndpoints
                 fieldOffices,
                 format,
                 serviceType,
+                roleFilter,
                 httpContext,
                 mediator,
                 validator,
@@ -136,6 +147,52 @@ public static class ReportEndpoints
         return Results.Ok(result);
     }
 
+    public static async Task<IResult> GetStaffProcessingReport(
+        [FromQuery] Guid? tenantId,
+        [FromQuery] DateTime? startDate,
+        [FromQuery] DateTime? endDate,
+        [FromQuery] string? fieldOffices,
+        [FromQuery] string? roleFilter,
+        [FromQuery] Guid? officerUserId,
+        [FromQuery] string? officerName,
+        [FromQuery] bool? includeDetails,
+        IMediator mediator,
+        IValidator<GetStaffProcessingReportQuery> validator,
+        CancellationToken cancellationToken)
+    {
+        var query = new GetStaffProcessingReportQuery(
+            TenantId: tenantId,
+            StartDate: startDate,
+            EndDate: endDate,
+            FieldOffices: fieldOffices,
+            RoleFilter: roleFilter,
+            OfficerUserId: officerUserId,
+            OfficerName: officerName,
+            IncludeDetails: includeDetails ?? false);
+
+        var validationResult = await validator.ValidateAsync(query, cancellationToken);
+        if (!validationResult.IsValid)
+        {
+            return Results.ValidationProblem(validationResult.ToDictionary());
+        }
+
+        var result = await mediator.Send(query, cancellationToken);
+        if (!result.Succeeded)
+        {
+            if (result.Message != null && result.Message.StartsWith("403", StringComparison.OrdinalIgnoreCase))
+            {
+                return Results.Forbid();
+            }
+            if (result.Message != null && result.Message.StartsWith("401", StringComparison.OrdinalIgnoreCase))
+            {
+                return Results.Unauthorized();
+            }
+            return Results.BadRequest(result);
+        }
+
+        return Results.Ok(result);
+    }
+
     public static async Task<IResult> PrintStatutoryReport(
         [FromQuery] string? code,
         [FromQuery] Guid? tenantId,
@@ -146,6 +203,7 @@ public static class ReportEndpoints
         [FromQuery] string? fieldOffices,
         [FromQuery] string? format,
         [FromQuery] string? serviceType,
+        [FromQuery] string? roleFilter,
         HttpContext httpContext,
         IMediator mediator,
         IValidator<GenerateStatutoryReportPdfQuery> validator,
@@ -161,7 +219,8 @@ public static class ReportEndpoints
             SecondaryFilter: secondaryFilter,
             FieldOffices: fieldOffices,
             Format: format,
-            ServiceType: serviceType);
+            ServiceType: serviceType,
+            RoleFilter: roleFilter);
 
         var validationResult = await validator.ValidateAsync(query, cancellationToken);
         if (!validationResult.IsValid)
