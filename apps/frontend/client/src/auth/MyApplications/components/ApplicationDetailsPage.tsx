@@ -41,6 +41,9 @@ import { ReassessmentModal } from './applicationDetails/ReassessmentModal';
 import { EditReturnedApplicationModal } from './applicationDetails/EditReturnedApplicationModal';
 import { resolveApplicationTenantId, isGuid } from '../../../shared/helpers/tenantHelper';
 import { openApplicationDetail } from '../../../shared/helpers/applicationNavigationHelper';
+import { openDraftInServices } from '../../../shared/helpers/pendingDraftNavigationHelper';
+import { useAppNavigation } from '../../../navigation';
+import { ConfirmationDialog } from '../../../shared/components/ConfirmationDialog';
 import { resolveFileFromUpload } from '../../Services/shared/helpers/requirementUploadHelper';
 import { PreReleaseFeedbackModal } from '../features/preReleaseFeedback/components/PreReleaseFeedbackModal';
 import { useApplicationFeedbackGate } from '../features/preReleaseFeedback/hooks/useApplicationFeedbackGate';
@@ -68,6 +71,7 @@ export function ApplicationDetailsPage({
   const { width } = useWindowDimensions();
   const isDesktop = width >= 992;
   const api = useApi();
+  const navigation = useAppNavigation();
   const { getToken } = useAuth();
   const toast = useToast();
 
@@ -85,6 +89,10 @@ export function ApplicationDetailsPage({
   const [uploadingDocId, setUploadingDocId] = useState<string | null>(null);
   const [isEditReturnedModalOpen, setIsEditReturnedModalOpen] = useState(false);
   const [isFeedbackModalOpen, setIsFeedbackModalOpen] = useState(false);
+  const [selectedModificationIds, setSelectedModificationIds] = useState<string[]>([]);
+  const [isModificationConfirmOpen, setIsModificationConfirmOpen] = useState(false);
+  const [isCreatingModification, setIsCreatingModification] = useState(false);
+  const [modificationError, setModificationError] = useState<string | null>(null);
   const [pendingIssuedUnlock, setPendingIssuedUnlock] = useState<{
     applicantId?: string;
     downloadDoc?: ApplicationDocument;
@@ -93,6 +101,9 @@ export function ApplicationDetailsPage({
   useEffect(() => {
     setAppState(initialApp);
     setSelectedApplicant(null);
+    setSelectedModificationIds([]);
+    setIsModificationConfirmOpen(false);
+    setModificationError(null);
     setTablePage(1);
   }, [initialApp.id]);
 
@@ -515,6 +526,70 @@ export function ApplicationDetailsPage({
     setIsEditReturnedModalOpen(true);
   };
 
+  const eligibleModificationIds = useMemo(() => {
+    if (!app.canApplyForModification || !isBulk) return [];
+    return appApplicants
+      .filter((a) => {
+        if (!a.id) return false;
+        const norm = (a.status || '').toString().toUpperCase();
+        return norm !== 'DECLINED' && norm !== 'INCOMPLETE' && norm !== 'RETURNED';
+      })
+      .map((a) => a.id);
+  }, [app.canApplyForModification, isBulk, appApplicants]);
+
+  const handleToggleModificationId = (applicantId: string) => {
+    setSelectedModificationIds((prev) =>
+      prev.includes(applicantId) ? prev.filter((id) => id !== applicantId) : [...prev, applicantId]
+    );
+  };
+
+  const handleToggleSelectAllModification = () => {
+    setSelectedModificationIds((prev) =>
+      prev.length === eligibleModificationIds.length ? [] : [...eligibleModificationIds]
+    );
+  };
+
+  const handleOpenModificationConfirm = () => {
+    if (isBulk && selectedModificationIds.length === 0) {
+      toast.error('Select Items', 'Select at least one completed item to modify.');
+      return;
+    }
+    setModificationError(null);
+    setIsModificationConfirmOpen(true);
+  };
+
+  const handleConfirmApplyModification = async () => {
+    setIsCreatingModification(true);
+    setModificationError(null);
+    try {
+      const payload = isBulk ? { applicantIds: selectedModificationIds } : {};
+      const res = await api.post<SingleApplicationResponse>(
+        `/api/v2/applications/${app.id}/modification-draft`,
+        payload
+      );
+
+      if (!res?.succeeded || !res.data?.id) {
+        const msg = res?.message || 'Unable to start modification application.';
+        setModificationError(msg);
+        return;
+      }
+
+      const newDraftId = res.data.id;
+      setIsModificationConfirmOpen(false);
+      setSelectedModificationIds([]);
+      toast.success(
+        'New Modification Application Ready',
+        'Review and update the fields you wish to modify, then submit.'
+      );
+      openDraftInServices(newDraftId);
+      navigation.navigate('Services');
+    } catch (err: unknown) {
+      setModificationError(extractApiErrorMessage(err) || 'Failed to create modification application.');
+    } finally {
+      setIsCreatingModification(false);
+    }
+  };
+
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.contentContainer}>
       <View
@@ -543,6 +618,8 @@ export function ApplicationDetailsPage({
           elements={elementsLabel}
           primaryName={primaryName}
           docsCount={docs.length}
+          onApplyModification={handleOpenModificationConfirm}
+          isApplyingModification={isCreatingModification}
         />
 
         {/* Active Renewal or Proceeded Official Application Banner */}
@@ -826,6 +903,13 @@ export function ApplicationDetailsPage({
               canEditRequirements={isReturnedForCorrection}
               uploadingDocId={uploadingDocId}
               onUploadRequirement={handleUploadRequirement}
+              canApplyForModification={Boolean(app.canApplyForModification)}
+              selectedModificationIds={selectedModificationIds}
+              eligibleModificationIds={eligibleModificationIds}
+              onToggleModificationId={handleToggleModificationId}
+              onToggleSelectAllModification={handleToggleSelectAllModification}
+              onApplyBulkModification={handleOpenModificationConfirm}
+              isApplyingModification={isCreatingModification}
             />
           ) : (
             <SingleApplicantSection
@@ -1014,6 +1098,42 @@ export function ApplicationDetailsPage({
           );
           refetch();
         }}
+      />
+      <ConfirmationDialog
+        visible={isModificationConfirmOpen}
+        title="Apply for Modification"
+        message={
+          isBulk
+            ? `Creates a new ${selectedModificationIds.length > 1 ? 'Bulk' : 'Single'} Modification application for ${selectedModificationIds.length} selected item${selectedModificationIds.length === 1 ? '' : 's'} under ${app.serviceName}.`
+            : `Creates a new Modification application for ${app.serviceName} pre-filled with your current details.`
+        }
+        iconName="edit-3"
+        errorMessage={modificationError}
+        onClose={() => {
+          if (!isCreatingModification) {
+            setIsModificationConfirmOpen(false);
+            setModificationError(null);
+          }
+        }}
+        actions={[
+          {
+            text: 'Cancel',
+            style: 'cancel',
+            disabled: isCreatingModification,
+            onPress: () => {
+              setIsModificationConfirmOpen(false);
+              setModificationError(null);
+            },
+          },
+          {
+            text: 'Continue',
+            style: 'default',
+            iconName: 'edit-3',
+            loading: isCreatingModification,
+            disabled: isCreatingModification,
+            onPress: () => void handleConfirmApplyModification(),
+          },
+        ]}
       />
     </ScrollView>
   );

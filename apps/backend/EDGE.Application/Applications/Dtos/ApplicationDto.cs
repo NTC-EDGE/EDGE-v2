@@ -81,6 +81,8 @@ public class ApplicationDto
     public bool HasActiveRenewal { get; set; }
     public Guid? ActiveRenewalApplicationId { get; set; }
     public string? ActiveRenewalReferenceNumber { get; set; }
+    public Guid? ModificationVariantId { get; set; }
+    public bool CanApplyForModification { get; set; }
     public string? IssuanceApprovalStage { get; set; }
     public Guid? IssuanceEndorsedToUserId { get; set; }
     public string? IssuanceEndorsedToName { get; set; }

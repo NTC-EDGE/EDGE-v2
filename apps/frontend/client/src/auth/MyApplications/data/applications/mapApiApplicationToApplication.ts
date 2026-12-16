@@ -175,6 +175,8 @@ export function mapApiApplicationToApplication(dto: ApiApplicationDto): Applicat
     issuingOfficer: billing.primarySoaDto?.approvedByName || dto.issuingOfficer,
     filingUser: dto.filingUser,
     rawStatus,
+    modificationVariantId: dto.modificationVariantId ?? null,
+    canApplyForModification: Boolean(dto.canApplyForModification),
   };
 
   if (isBulk) {

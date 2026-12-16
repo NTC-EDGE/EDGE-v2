@@ -22,17 +22,23 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
     private readonly ITenantDataVisibilityService? _tenantDataVisibilityService;
     private readonly ITenantContextService? _tenantContextService;
     private readonly IUserAuthorizationService? _userAuthService;
+    private readonly IServiceVariantRepository? _serviceVariantRepository;
+    private readonly IRegionalConfigurationService? _regionalConfigurationService;
 
     public GetApplicationByIdQueryHandler(
         IApplicationFullRepository repository,
         ITenantDataVisibilityService? tenantDataVisibilityService = null,
         ITenantContextService? tenantContextService = null,
-        IUserAuthorizationService? userAuthService = null)
+        IUserAuthorizationService? userAuthService = null,
+        IServiceVariantRepository? serviceVariantRepository = null,
+        IRegionalConfigurationService? regionalConfigurationService = null)
     {
         _repository = repository;
         _tenantDataVisibilityService = tenantDataVisibilityService;
         _tenantContextService = tenantContextService;
         _userAuthService = userAuthService;
+        _serviceVariantRepository = serviceVariantRepository;
+        _regionalConfigurationService = regionalConfigurationService;
     }
 
     private static string? FormatServiceVariantType(ServiceVariantType? type)
@@ -775,6 +781,46 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
         if (string.IsNullOrWhiteSpace(dto.ServiceVariantType))
         {
             dto.ServiceVariantType = dto.Applicants.FirstOrDefault(a => !string.IsNullOrWhiteSpace(a.ApplicationType))?.ApplicationType;
+        }
+
+        // Resolve Modification eligibility for completed official applications
+        var isCompletedOfficial =
+            (effectiveStatus == ApplicationStatus.Completed || effectiveStatus == ApplicationStatus.Approved) &&
+            app.Intent == ApplicationIntent.Regular;
+        var hasEligibleApplicant = (app.ApplicationApplicants ?? Enumerable.Empty<Domain.Entities.ApplicationApplicant>())
+            .Any(aa => aa.Applicant != null && aa.Applicant.Status != ApplicantStatus.Incomplete);
+
+        if (isCompletedOfficial && hasEligibleApplicant && primaryService != null)
+        {
+            var modVariant = primaryService.ServiceVariants?
+                .FirstOrDefault(v => !v.IsDeleted && v.Type == ServiceVariantType.Modification);
+
+            if (modVariant == null && _serviceVariantRepository != null)
+            {
+                var variants = await _serviceVariantRepository.GetByServiceIdAsync(primaryService.Id, cancellationToken);
+                modVariant = variants.FirstOrDefault(v => !v.IsDeleted && v.Type == ServiceVariantType.Modification);
+            }
+
+            if (modVariant != null)
+            {
+                var isHiddenByRegion = false;
+                if (_regionalConfigurationService != null && app.TenantId != Guid.Empty)
+                {
+                    var visibility = await _regionalConfigurationService.GetServiceVisibilityAsync(app.TenantId, cancellationToken);
+                    if (visibility != null &&
+                        (visibility.HiddenServiceIds.Contains(primaryService.Id) ||
+                         visibility.HiddenVariantIds.Contains(modVariant.Id)))
+                    {
+                        isHiddenByRegion = true;
+                    }
+                }
+
+                if (!isHiddenByRegion)
+                {
+                    dto.ModificationVariantId = modVariant.Id;
+                    dto.CanApplyForModification = true;
+                }
+            }
         }
 
         return ApiResponse<ApplicationDto>.Success(dto, "Application details retrieved successfully.");

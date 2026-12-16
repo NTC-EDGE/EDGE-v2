@@ -21,6 +21,10 @@ import { ServiceRequirementItem } from "../shared/hooks/useGeneralServiceWizard"
 import { isServiceVariantIndividual } from "../shared/helpers/applicantDisplayHelper";
 import { uploadRequirementsAfterSubmit } from "../shared/helpers/requirementUploadHelper";
 import { resolveEffectiveTenantId } from "../../../shared/helpers/tenantHelper";
+import {
+  consumePendingDraftId,
+  subscribeToPendingDraft,
+} from "../../../shared/helpers/pendingDraftNavigationHelper";
 import { beginManualActivity, CurrentUserProfile } from "@edge/api";
 import { synthesizeAllApplicantFieldValues } from "../shared/helpers/applicantFieldSynthesizer";
 import {
@@ -929,12 +933,59 @@ export function useServices() {
                 a.yearGraduated ||
                 findDraftField((lbl, id) => id.includes("0063") || lbl.includes("graduat"));
 
+              const companyObj = isDraftRecord(a.company)
+                ? a.company
+                : isDraftRecord(d.company)
+                ? d.company
+                : null;
+              const readCompanyStr = (key: string): string => {
+                if (companyObj && typeof companyObj[key] === "string") {
+                  return String(companyObj[key]);
+                }
+                return "";
+              };
+              const rawApplicantType = typeof a.applicantType === "string" ? a.applicantType.toLowerCase() : "";
+              const resolvedApplicantType: "individual" | "company" =
+                rawApplicantType === "company" ||
+                readCompanyStr("name").trim().length > 0 ||
+                (typeof a.companyName === "string" && a.companyName.trim().length > 0)
+                  ? "company"
+                  : "individual";
+              const resolvedCompanyName =
+                readCompanyStr("name") ||
+                (typeof a.companyName === "string" ? a.companyName : "") ||
+                (typeof d.companyName === "string" ? d.companyName : "");
+              const resolvedCompanyAddress =
+                readCompanyStr("address") ||
+                (typeof a.companyAddress === "string" ? a.companyAddress : "");
+              const resolvedCompanyEmail =
+                readCompanyStr("email") ||
+                (typeof a.companyEmail === "string" ? a.companyEmail : "");
+              const resolvedCompanyContact =
+                readCompanyStr("contactNumber") ||
+                (typeof a.companyContactNumber === "string" ? a.companyContactNumber : "");
+              const resolvedRegNo =
+                readCompanyStr("registrationNumber") ||
+                (typeof a.dtiSecRegistration === "string" ? a.dtiSecRegistration : "");
+
               return {
                 id: idx + 1,
+                applicantType: resolvedApplicantType,
+                companyName: resolvedCompanyName || undefined,
+                companyAddress: resolvedCompanyAddress || undefined,
+                companyEmail: resolvedCompanyEmail || undefined,
+                companyContactNumber: resolvedCompanyContact || undefined,
+                dtiSecRegistration: resolvedRegNo || undefined,
                 firstName: d.firstName || "",
                 lastName: d.lastName || "",
                 middleName: d.middleName || "",
                 suffix: d.suffix || "",
+                representativeFirstName: resolvedApplicantType === "company" ? d.firstName || undefined : undefined,
+                representativeMiddleName: resolvedApplicantType === "company" ? d.middleName || undefined : undefined,
+                representativeLastName: resolvedApplicantType === "company" ? d.lastName || undefined : undefined,
+                representativeSuffix: resolvedApplicantType === "company" ? d.suffix || undefined : undefined,
+                representativeEmail: resolvedApplicantType === "company" ? (d.emailAddress || d.email || a.email || undefined) : undefined,
+                representativeContactNumber: resolvedApplicantType === "company" ? (d.contactNumber || d.contactNo || a.contactNumber || undefined) : undefined,
                 email: d.emailAddress || d.email || a.email || "",
                 contactNo: d.contactNumber || d.contactNo || a.contactNumber || "",
                 address: d.address || d.streetAddress || "",
@@ -958,6 +1009,7 @@ export function useServices() {
                 birthDay: birthParts[2] ? String(parseInt(birthParts[2], 10)) : "",
                 notes: "",
                 selectedVariantId: a.serviceVariantId || fullDraft.serviceVariantId || "",
+                selectedVariantName: a.serviceVariantName || fullDraft.serviceVariantName || fullDraft.serviceVariantType || undefined,
                 formFieldValues: rawFormFieldValues,
                 uploads: buildDraftUploadsMap(a, totalDraftApplicants, false),
                 files: {},
@@ -973,6 +1025,20 @@ export function useServices() {
       });
     }, Platform.OS === "web" ? 0 : 300);
   };
+
+  const loadDraftRef = useRef(loadDraft);
+  loadDraftRef.current = loadDraft;
+
+  useEffect(() => {
+    const pendingId = consumePendingDraftId();
+    if (pendingId) {
+      void loadDraftRef.current({ id: pendingId });
+    }
+    const unsubscribe = subscribeToPendingDraft((draftId) => {
+      void loadDraftRef.current({ id: draftId });
+    });
+    return unsubscribe;
+  }, []);
 
   const handleAddGeneralApplicant = () => {
     const nextId = generalApplicants.length + 1;

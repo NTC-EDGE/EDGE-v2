@@ -20,6 +20,7 @@ using EDGE.Application.Applications.Commands.FinalizeApplicationSubmission;
 using EDGE.Application.Applications.Commands.PreviewCsvImport;
 using EDGE.Application.Applications.Commands.RemoveApplicantFromApplication;
 using EDGE.Application.Applications.Commands.ConvertAssessmentToRealApplication;
+using EDGE.Application.Applications.Commands.CreateModificationDraft;
 using EDGE.Application.Applications.Commands.ReprocessAssessment;
 using EDGE.Application.Applications.Commands.SubmitApplication;
 using EDGE.Application.Applications.Commands.UpdateApplication;
@@ -175,6 +176,12 @@ public static class ApplicationEndpoints
             .WithName("ReprocessAssessment")
             .WithSummary("Request re-assessment for an assessment-only application")
             .WithDescription("Requests re-evaluation and recalculation of SOA for an assessment-only application.");
+
+        group.MapPost("/{id:guid}/modification-draft", CreateModificationDraftEndpoint)
+            .RequireAuthorization(new HasPermissionAttribute(Permissions.SubmitApplication))
+            .WithName("CreateModificationDraft")
+            .WithSummary("Create a new modification draft application from a completed application")
+            .WithDescription("Clones a completed single or bulk application (or selected completed applicants) into a brand-new Modification draft application.");
 
         group.MapPatch("/{id:guid}/status", UpdateApplicationStatus)
             .RequireAuthorization(new HasPermissionAttribute(Permissions.UpdateApplication))
@@ -1543,9 +1550,40 @@ public static class ApplicationEndpoints
         return Results.File(pdfBytes, "application/pdf", enableRangeProcessing: true);
     }
 
+    private static async Task<IResult> CreateModificationDraftEndpoint(
+        Guid id,
+        CreateModificationDraftRequest? request,
+        IMediator mediator,
+        IValidator<CreateModificationDraftCommand> validator,
+        CancellationToken cancellationToken)
+    {
+        var command = new CreateModificationDraftCommand(id, request?.ApplicantIds);
+        var validationResult = await validator.ValidateAsync(command, cancellationToken);
+        if (!validationResult.IsValid)
+        {
+            return Results.ValidationProblem(validationResult.ToDictionary());
+        }
+
+        try
+        {
+            var result = await mediator.Send(command, cancellationToken);
+            if (!result.Succeeded)
+            {
+                return Results.BadRequest(result);
+            }
+            return Results.Ok(result);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return Results.Json(new { error = ex.Message }, statusCode: StatusCodes.Status403Forbidden);
+        }
+    }
+
     private static string SanitizePdfFileName(string rawName) =>
         EDGE.Application.Common.Helpers.HttpFileNameHelper.SanitizeAsciiPdfFileName(rawName, "Document.pdf");
 }
+
+public record CreateModificationDraftRequest(List<Guid>? ApplicantIds);
 
 public record TogglePinRequest(bool? IsPinned);
 public record ToggleArchiveRequest(bool? IsArchived);

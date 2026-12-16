@@ -1745,6 +1745,8 @@ export interface ApplicationDto {
   hasActiveRenewal?: boolean;
   activeRenewalApplicationId?: string;
   activeRenewalReferenceNumber?: string;
+  modificationVariantId?: string | null;
+  canApplyForModification?: boolean;
 }
 
 export type IssuanceApprovalStage =
@@ -1944,6 +1946,8 @@ export interface ApplicationSummaryDto {
   hasActiveRenewal?: boolean;
   activeRenewalApplicationId?: string;
   activeRenewalReferenceNumber?: string;
+  modificationVariantId?: string | null;
+  canApplyForModification?: boolean;
 }
 
 // ─── Paged Applications & Statistics ────────────────────
