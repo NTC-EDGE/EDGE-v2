@@ -19,6 +19,7 @@ public class UserDto
     public bool? IsOnline { get; set; }
     public DateTime? LastOnline { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
+    public bool HasTransactions { get; set; }
     public List<UserTenantMembershipDto> TenantMemberships { get; set; } = new();
 }
 

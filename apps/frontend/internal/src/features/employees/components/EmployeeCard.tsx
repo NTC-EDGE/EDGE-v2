@@ -9,6 +9,7 @@ import {
   measureViewAnchor,
 } from '@edge/ui';
 import { usePermissions } from '../../shell/context/PermissionContext';
+import { useAuthContext } from '../../auth/context/AuthContext';
 import { Employee } from '../types/employeeTypes';
 import { employeeCardStyles as styles } from '../styles/employeeCardStyles';
 
@@ -18,6 +19,7 @@ interface EmployeeCardProps {
   onEdit: (employee: Employee) => void;
   onReassignFieldOffice?: (employee: Employee) => void;
   onChangeEmail?: (employee: Employee) => void;
+  onChangePassword?: (employee: Employee) => void;
   onDelete: (employee: Employee) => void;
 }
 
@@ -27,6 +29,7 @@ export function EmployeeCard({
   onEdit,
   onReassignFieldOffice,
   onChangeEmail,
+  onChangePassword,
   onDelete,
 }: EmployeeCardProps) {
   const [isHovered, setIsHovered] = useState(false);
@@ -34,6 +37,13 @@ export function EmployeeCard({
   const [menuAnchor, setMenuAnchor] = useState<ActionPopoverAnchorRect | null>(null);
   const menuBtnRef = useRef<View | null>(null);
   const { hasPermission, isSuperAdmin, isAdmin } = usePermissions();
+  const { user: currentUser } = useAuthContext();
+
+  const isSelf =
+    currentUser !== null &&
+    currentUser !== undefined &&
+    (employee.id === currentUser.id ||
+      employee.email.toLowerCase() === (currentUser.email ?? '').toLowerCase());
 
   const handleTogglePopover = () => {
     if (showPopover) {
@@ -58,7 +68,9 @@ export function EmployeeCard({
 
   const initials = getInitials(employee.firstName, employee.lastName);
 
-  const handleAction = (action: 'view' | 'edit' | 'reassign-office' | 'change-email' | 'delete') => {
+  const handleAction = (
+    action: 'view' | 'edit' | 'reassign-office' | 'change-email' | 'change-password' | 'delete'
+  ) => {
     setShowPopover(false);
     if (action === 'view') {
       onView(employee);
@@ -68,6 +80,8 @@ export function EmployeeCard({
       onReassignFieldOffice?.(employee);
     } else if (action === 'change-email') {
       onChangeEmail?.(employee);
+    } else if (action === 'change-password') {
+      onChangePassword?.(employee);
     } else if (action === 'delete') {
       onDelete(employee);
     }
@@ -180,6 +194,13 @@ export function EmployeeCard({
               <Lucide name="mail" size={15} color={COLORS.brand[700]} style={styles.popoverIcon} />
               <Text style={styles.popoverItemText}>Change Email</Text>
             </Pressable>
+
+            {!isSelf && onChangePassword !== undefined && (
+              <Pressable style={styles.popoverItem} onPress={() => handleAction('change-password')}>
+                <Lucide name="key" size={15} color={COLORS.brand[700]} style={styles.popoverIcon} />
+                <Text style={styles.popoverItemText}>Change Password</Text>
+              </Pressable>
+            )}
           </>
         )}
 

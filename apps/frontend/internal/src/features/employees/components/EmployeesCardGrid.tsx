@@ -11,6 +11,7 @@ interface EmployeesCardGridProps {
   onEdit: (emp: Employee) => void;
   onReassignFieldOffice: (emp: Employee) => void;
   onChangeEmail: (emp: Employee) => void;
+  onChangePassword: (emp: Employee) => void;
   onDelete: (emp: Employee) => void;
   onResetFilters: () => void;
 }
@@ -21,6 +22,7 @@ export function EmployeesCardGrid({
   onEdit,
   onReassignFieldOffice,
   onChangeEmail,
+  onChangePassword,
   onDelete,
   onResetFilters,
 }: EmployeesCardGridProps) {
@@ -64,6 +66,7 @@ export function EmployeesCardGrid({
           onEdit={onEdit}
           onReassignFieldOffice={onReassignFieldOffice}
           onChangeEmail={onChangeEmail}
+          onChangePassword={onChangePassword}
           onDelete={onDelete}
         />
       ))}

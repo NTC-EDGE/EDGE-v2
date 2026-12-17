@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
 using Microsoft.Extensions.Logging;
+using EDGE.Application.Common.Exceptions;
 using EDGE.Application.Common.Interfaces;
 using EDGE.Domain.Authorization;
 
@@ -18,6 +19,8 @@ public class DeleteUserCommandHandler : IRequestHandler<DeleteUserCommand, bool>
     private readonly IClerkUserService? _clerkUserService;
     private readonly ICurrentUserService? _currentUserService;
     private readonly IUserAuthorizationService? _userAuthorizationService;
+    private readonly ITenantContextService? _tenantContextService;
+    private readonly IUserTransactionCheckRepository? _userTransactionCheckRepository;
     private readonly ILogger<DeleteUserCommandHandler>? _logger;
 
     public DeleteUserCommandHandler(
@@ -28,7 +31,9 @@ public class DeleteUserCommandHandler : IRequestHandler<DeleteUserCommand, bool>
         IClerkUserService? clerkUserService = null,
         ICurrentUserService? currentUserService = null,
         IUserAuthorizationService? userAuthorizationService = null,
-        ILogger<DeleteUserCommandHandler>? logger = null)
+        ILogger<DeleteUserCommandHandler>? logger = null,
+        ITenantContextService? tenantContextService = null,
+        IUserTransactionCheckRepository? userTransactionCheckRepository = null)
     {
         _userRepository = userRepository;
         _unitOfWork = unitOfWork;
@@ -38,13 +43,16 @@ public class DeleteUserCommandHandler : IRequestHandler<DeleteUserCommand, bool>
         _currentUserService = currentUserService;
         _userAuthorizationService = userAuthorizationService;
         _logger = logger;
+        _tenantContextService = tenantContextService;
+        _userTransactionCheckRepository = userTransactionCheckRepository;
     }
 
     public async Task<bool> Handle(DeleteUserCommand request, CancellationToken cancellationToken)
     {
+        var isSuperAdminCaller = false;
         if (_userAuthorizationService != null)
         {
-            var isSuperAdminCaller = await _userAuthorizationService.HasRoleAsync(SystemRoles.SuperAdmin, cancellationToken);
+            isSuperAdminCaller = await _userAuthorizationService.HasRoleAsync(SystemRoles.SuperAdmin, cancellationToken);
             var canDeleteUsers = isSuperAdminCaller ||
                                  await _userAuthorizationService.HasPermissionAsync(Permissions.DeleteUsers, cancellationToken) ||
                                  await _userAuthorizationService.HasPermissionAsync(Permissions.ManageUsers, cancellationToken);
@@ -53,6 +61,10 @@ public class DeleteUserCommandHandler : IRequestHandler<DeleteUserCommand, bool>
             {
                 throw new UnauthorizedAccessException("You do not have permission to delete user accounts.");
             }
+        }
+        else if (_tenantContextService != null)
+        {
+            isSuperAdminCaller = await _tenantContextService.IsCurrentUserSuperAdminAsync(cancellationToken);
         }
 
         var user = await _userRepository.GetByIdAsync(request.Id, cancellationToken);
@@ -79,12 +91,39 @@ public class DeleteUserCommandHandler : IRequestHandler<DeleteUserCommand, bool>
             throw new InvalidOperationException("The primary system administrator account cannot be deleted.");
         }
 
-        if (user.IsSuperAdmin && _userAuthorizationService != null)
+        if (user.IsSuperAdmin)
         {
-            var isSuperAdminCaller = await _userAuthorizationService.HasRoleAsync(SystemRoles.SuperAdmin, cancellationToken);
-            if (!isSuperAdminCaller)
+            if ((_userAuthorizationService != null || _tenantContextService != null) && !isSuperAdminCaller)
             {
                 throw new UnauthorizedAccessException("Only System Administrators can delete a System Administrator account.");
+            }
+
+            var activeSuperAdminCount = await _userRepository.CountSuperAdminsAsync(cancellationToken);
+            if (activeSuperAdminCount <= 1)
+            {
+                throw new InvalidOperationException("Cannot delete the last remaining System Administrator account.");
+            }
+        }
+
+        // Tenant-scoping guard: non-SuperAdmin callers may only delete active staff in their own regional office
+        if (!isSuperAdminCaller && _tenantContextService != null && _tenantMemberRepository != null)
+        {
+            var callerTenantIds = await _tenantContextService.GetUserActiveTenantIdsAsync(cancellationToken);
+            var targetMemberships = await _tenantMemberRepository.GetMembersByUserAsync(user.Id, cancellationToken);
+            var sharesActiveTenant = targetMemberships.Any(m => !m.IsDeleted && !m.IsVacant && callerTenantIds.Contains(m.TenantId));
+            if (!sharesActiveTenant)
+            {
+                throw new UnauthorizedAccessException("You can only delete accounts of active staff members in your own regional office.");
+            }
+        }
+
+        // Transaction guard: never delete client or internal accounts that have existing transactions
+        if (_userTransactionCheckRepository != null)
+        {
+            var txSummary = await _userTransactionCheckRepository.GetUserTransactionSummaryAsync(user.Id, cancellationToken);
+            if (txSummary.HasTransactions)
+            {
+                throw new UserHasTransactionsException(txSummary.Categories);
             }
         }
 

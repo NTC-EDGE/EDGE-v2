@@ -12,6 +12,7 @@ interface UseEmployeeTableColumnsParams {
   onEdit: (emp: Employee) => void;
   onReassignFieldOffice: (emp: Employee) => void;
   onChangeEmail: (emp: Employee) => void;
+  onChangePassword: (emp: Employee) => void;
   onDelete: (emp: Employee) => void;
 }
 
@@ -22,6 +23,7 @@ export function useEmployeeTableColumns({
   onEdit,
   onReassignFieldOffice,
   onChangeEmail,
+  onChangePassword,
   onDelete,
 }: UseEmployeeTableColumnsParams): ColumnDef<Employee, unknown>[] {
   return useMemo(
@@ -99,6 +101,7 @@ export function useEmployeeTableColumns({
               onEdit={onEdit}
               onReassignFieldOffice={onReassignFieldOffice}
               onChangeEmail={onChangeEmail}
+              onChangePassword={onChangePassword}
               onDelete={onDelete}
             />
           );
@@ -106,7 +109,7 @@ export function useEmployeeTableColumns({
         meta: { flex: 1.0 },
       },
     ],
-    [activePopoverId, setActivePopoverId, onView, onEdit, onReassignFieldOffice, onChangeEmail, onDelete]
+    [activePopoverId, setActivePopoverId, onView, onEdit, onReassignFieldOffice, onChangeEmail, onChangePassword, onDelete]
   );
 }
 

@@ -66,6 +66,9 @@ export function useEmployeesData() {
   const [isChangeEmailModalOpen, setIsChangeEmailModalOpen] = useState(false);
   const [changingEmailEmployee, setChangingEmailEmployee] = useState<Employee | null>(null);
 
+  const [isChangePasswordModalOpen, setIsChangePasswordModalOpen] = useState(false);
+  const [changingPasswordEmployee, setChangingPasswordEmployee] = useState<Employee | null>(null);
+
   const [isReassignModalOpen, setIsReassignModalOpen] = useState(false);
   const [reassigningEmployee, setReassigningEmployee] = useState<Employee | null>(null);
 
@@ -170,6 +173,17 @@ export function useEmployeesData() {
     setIsReassignModalOpen(true);
   };
 
+  const handleOpenChangePasswordModal = (emp: Employee) => {
+    setChangingPasswordEmployee(emp);
+    setIsChangePasswordModalOpen(true);
+  };
+
+  const handleChangePasswordSuccess = (_emp: Employee, message: string) => {
+    showToast(message, 'success');
+    setIsChangePasswordModalOpen(false);
+    setChangingPasswordEmployee(null);
+  };
+
   const {
     handleSaveEmployee: executeSaveEmployee,
     handleAssignExistingSuccess,
@@ -245,6 +259,10 @@ export function useEmployeesData() {
     setIsChangeEmailModalOpen,
     changingEmailEmployee,
     setChangingEmailEmployee,
+    isChangePasswordModalOpen,
+    setIsChangePasswordModalOpen,
+    changingPasswordEmployee,
+    setChangingPasswordEmployee,
     isReassignModalOpen,
     setIsReassignModalOpen,
     reassigningEmployee,
@@ -257,6 +275,8 @@ export function useEmployeesData() {
     handleOpenEditModal,
     handleOpenChangeEmailModal,
     handleChangeEmailSuccess,
+    handleOpenChangePasswordModal,
+    handleChangePasswordSuccess,
     handleOpenReassignModal,
     handleReassignFieldOfficeSuccess,
     handleOpenDetailsPage,

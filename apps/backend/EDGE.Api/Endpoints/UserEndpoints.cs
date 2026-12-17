@@ -20,6 +20,7 @@ using EDGE.Application.Users.Commands.AdminCreateUser;
 using EDGE.Application.Users.Commands.ResendOnboardingEmail;
 using EDGE.Application.Users.Commands.SyncClerkUsers;
 using EDGE.Application.Users.Commands.ChangeUserEmail;
+using EDGE.Application.Users.Commands.ChangeUserPassword;
 using EDGE.Application.Users.Commands.SelfChangeEmail;
 
 namespace EDGE.Api.Endpoints;
@@ -107,6 +108,17 @@ public static class UserEndpoints
             .Produces(StatusCodes.Status400BadRequest)
             .RequireAuthorization();
 
+        group.MapPost("/{id:guid}/change-password", ChangeUserPassword)
+            .WithName("ChangeUserPassword")
+            .WithSummary("Set a new password for a user account (write-only)")
+            .WithDescription("Allows authorized administrators to set a new sign-in password for a user without viewing the existing password.")
+            .Produces<AdminChangeUserPasswordResultDto>(StatusCodes.Status200OK)
+            .ProducesValidationProblem()
+            .Produces(StatusCodes.Status403Forbidden)
+            .Produces(StatusCodes.Status404NotFound)
+            .Produces(StatusCodes.Status400BadRequest)
+            .RequireAuthorization();
+
         group.MapPost("/me/change-email/request-code", RequestMyEmailChangeCode)
             .WithName("RequestMyEmailChangeCode")
             .WithSummary("Request verification code to change own login email")
@@ -149,11 +161,13 @@ public static class UserEndpoints
         group.MapDelete("/{id:guid}", DeleteUser)
             .WithName("DeleteUser")
             .WithSummary("Delete user account")
-            .WithDescription("Allows System Administrators to delete a user account, clean up tenant memberships, and revoke identity provider access.")
+            .WithDescription("Allows System Administrators to delete a user account with no existing transactions, clean up tenant memberships, and revoke identity provider access.")
             .Produces(StatusCodes.Status204NoContent)
+            .ProducesValidationProblem()
             .Produces(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status403Forbidden)
             .Produces(StatusCodes.Status404NotFound)
+            .Produces(StatusCodes.Status409Conflict)
             .RequireAuthorization();
 
 
@@ -568,6 +582,69 @@ public static class UserEndpoints
         }
     }
 
+    public sealed record ChangeUserPasswordRequest(
+        string NewPassword,
+        string ConfirmPassword,
+        bool SignOutOtherSessions = true);
+
+    public static async Task<IResult> ChangeUserPassword(
+        Guid id,
+        ChangeUserPasswordRequest request,
+        IValidator<AdminChangeUserPasswordCommand> validator,
+        EDGE.Application.Common.Interfaces.IUserAuthorizationService userAuthorizationService,
+        IMediator mediator)
+    {
+        var canUpdateUsers = await userAuthorizationService.HasAnyPermissionAsync(
+            new[] { Permissions.ManageUsers, Permissions.UpdateUsers });
+        if (!canUpdateUsers)
+        {
+            return Results.Json(
+                new { message = "Access Denied: Missing permission (users.update or users.manage)." },
+                statusCode: StatusCodes.Status403Forbidden);
+        }
+
+        var command = new AdminChangeUserPasswordCommand(
+            id,
+            request.NewPassword,
+            request.ConfirmPassword,
+            request.SignOutOtherSessions);
+
+        var validationResult = await validator.ValidateAsync(command);
+        if (!validationResult.IsValid)
+        {
+            return Results.ValidationProblem(validationResult.ToDictionary());
+        }
+
+        try
+        {
+            var result = await mediator.Send(command);
+            return result is not null
+                ? Results.Ok(result)
+                : Results.NotFound(new { message = $"User with ID '{id}' was not found." });
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            var safeMessage = EDGE.Api.Middleware.ErrorMessageSanitizer.SanitizeForClient(
+                ex.Message,
+                "You do not have permission to change this account's password.");
+            return Results.Json(new { message = safeMessage }, statusCode: StatusCodes.Status403Forbidden);
+        }
+        catch (EDGE.Application.Common.Exceptions.IdentityProviderException ex)
+        {
+            var safeMessage = EDGE.Api.Middleware.ErrorMessageSanitizer.SanitizeForClient(
+                ex.UserMessage,
+                "Unable to update password right now. Please try again later.");
+            return Results.BadRequest(new { message = safeMessage });
+        }
+        catch (InvalidOperationException ex)
+        {
+            var safeMessage = EDGE.Api.Middleware.ErrorMessageSanitizer.SanitizeForClient(
+                ex.Message,
+                "Unable to update password right now. Please try again later.");
+            return Results.BadRequest(new { message = safeMessage });
+        }
+    }
+
     public sealed record RequestMyEmailChangeCodeRequest(string NewEmail);
 
     public static async Task<IResult> RequestMyEmailChangeCode(
@@ -866,16 +943,21 @@ public static class UserEndpoints
     }
 
     [HasPermission(Permissions.DeleteUsers)]
-    public static async Task<IResult> DeleteUser(Guid id, IMediator mediator)
+    public static async Task<IResult> DeleteUser(
+        Guid id,
+        IValidator<DeleteUserCommand> validator,
+        IMediator mediator)
     {
-        if (id == Guid.Empty)
+        var command = new DeleteUserCommand(id);
+        var validationResult = await validator.ValidateAsync(command);
+        if (!validationResult.IsValid)
         {
-            return Results.BadRequest(new { message = "A valid user ID is required." });
+            return Results.ValidationProblem(validationResult.ToDictionary());
         }
 
         try
         {
-            var success = await mediator.Send(new DeleteUserCommand(id));
+            var success = await mediator.Send(command);
             return success ? Results.NoContent() : Results.NotFound(new { message = "User account was not found." });
         }
         catch (UnauthorizedAccessException ex)
@@ -884,6 +966,20 @@ public static class UserEndpoints
                 ex.Message,
                 "You do not have permission to delete this account.");
             return Results.Json(new { message = safeMessage }, statusCode: StatusCodes.Status403Forbidden);
+        }
+        catch (EDGE.Application.Common.Exceptions.UserHasTransactionsException ex)
+        {
+            var safeMessage = EDGE.Api.Middleware.ErrorMessageSanitizer.SanitizeForClient(
+                ex.Message,
+                "This account cannot be deleted because it has existing transactions.");
+            return Results.Json(
+                new
+                {
+                    message = safeMessage,
+                    hasTransactions = true,
+                    categories = ex.Categories
+                },
+                statusCode: StatusCodes.Status409Conflict);
         }
         catch (InvalidOperationException ex)
         {

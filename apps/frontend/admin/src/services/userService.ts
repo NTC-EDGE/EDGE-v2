@@ -79,6 +79,22 @@ export interface ChangeUserEmailResult {
   message?: string;
 }
 
+export interface AdminChangeUserPasswordPayload {
+  newPassword: string;
+  confirmPassword: string;
+  signOutOtherSessions?: boolean;
+}
+
+export interface AdminChangeUserPasswordResult {
+  userId: string;
+  email: string;
+  fullName: string;
+  passwordUpdated: boolean;
+  sessionsRevoked: boolean;
+  identityAccountProvisioned: boolean;
+  message: string;
+}
+
 export interface SyncedUserSummary {
   id: string;
   authUserId: string;
@@ -171,6 +187,20 @@ export function useUserService() {
     );
   };
 
+  const changeUserPassword = async (
+    id: string,
+    payload: AdminChangeUserPasswordPayload
+  ): Promise<AdminChangeUserPasswordResult> => {
+    return post<AdminChangeUserPasswordResult, AdminChangeUserPasswordPayload>(
+      `/api/v2/users/${id}/change-password`,
+      {
+        newPassword: payload.newPassword,
+        confirmPassword: payload.confirmPassword,
+        signOutOtherSessions: payload.signOutOtherSessions ?? true,
+      }
+    );
+  };
+
   const resendOnboardingEmail = async (
     id: string,
     payload: ResendOnboardingEmailPayload = { resetTemporaryPassword: true }
@@ -191,6 +221,7 @@ export function useUserService() {
     updateUserSuperAdmin,
     deleteUser,
     changeUserEmail,
+    changeUserPassword,
     resendOnboardingEmail,
   };
 }

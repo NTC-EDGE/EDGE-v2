@@ -30,7 +30,7 @@ interface SupportUserTableProps {
   canDeleteAccounts?: boolean;
   onOpenWorkbench: (user: GlobalSupportUser, initialTab?: "health" | "access" | "audit" | "sessions" | "tickets") => void;
   onUnlockAccount: (userId: string) => void;
-  onResetPassword: (userId: string) => void;
+  onOpenChangePasswordModal: (user: GlobalSupportUser) => void;
   onRevokeSessions: (userId: string) => void;
   onOpenStatusModal: (user: GlobalSupportUser) => void;
   onOpenDeleteModal?: (user: GlobalSupportUser) => void;
@@ -45,7 +45,7 @@ export function SupportUserTable({
   canDeleteAccounts = false,
   onOpenWorkbench,
   onUnlockAccount,
-  onResetPassword,
+  onOpenChangePasswordModal,
   onRevokeSessions,
   onOpenStatusModal,
   onOpenDeleteModal,
@@ -172,6 +172,12 @@ export function SupportUserTable({
         </Button>
       )}
       rowActionMenu={(usr) => {
+        const isSelf =
+          (currentUserId !== null && currentUserId !== undefined && usr.id === currentUserId) ||
+          (currentUserEmail !== null &&
+            currentUserEmail !== undefined &&
+            usr.email.toLowerCase() === currentUserEmail.toLowerCase());
+
         const items: ActionMenuItem[] = [
           {
             label: usr.isLockedOut ? "Unlock Account Now" : "Account Health Check",
@@ -184,11 +190,17 @@ export function SupportUserTable({
               }
             },
           },
-          {
-            label: "Send Password Reset Email",
+        ];
+
+        if (!isSelf) {
+          items.push({
+            label: "Change Password",
             icon: Key,
-            onClick: () => onResetPassword(usr.id),
-          },
+            onClick: () => onOpenChangePasswordModal(usr),
+          });
+        }
+
+        items.push(
           {
             label: "Revoke Active Sessions",
             icon: RefreshCw,
@@ -203,20 +215,22 @@ export function SupportUserTable({
             label: "View Audit Log History",
             icon: FileText,
             onClick: () => onOpenWorkbench(usr, "audit"),
-          },
-        ];
+          }
+        );
 
         if (
           canDeleteAccounts &&
           onOpenDeleteModal !== undefined &&
-          usr.id !== currentUserId &&
-          usr.email.toLowerCase() !== (currentUserEmail ?? "").toLowerCase() &&
+          !isSelf &&
           usr.email.toLowerCase() !== "superadmin@ntcedge.com"
         ) {
+          const hasTx = usr.hasTransactions === true;
           items.push({
             label: "Delete Account",
             icon: Trash2,
             variant: "destructive",
+            disabled: hasTx,
+            title: hasTx ? "Cannot delete — account has existing transactions" : undefined,
             onClick: () => onOpenDeleteModal(usr),
           });
         }

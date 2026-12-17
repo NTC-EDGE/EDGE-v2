@@ -621,7 +621,7 @@ public class AdminCreateUserCommandHandler : IRequestHandler<AdminCreateUserComm
         return $"NtcStaff_{randomSuffix}!";
     }
 
-    private static string GenerateSafeClerkUsername(string firstName, string lastName, string email)
+    internal static string GenerateSafeClerkUsername(string firstName, string lastName, string email)
     {
         var cleanFirst = EDGE.Application.Common.Helpers.TextNormalizationHelper.FoldToAsciiAlphanumeric(firstName);
         var cleanLast = EDGE.Application.Common.Helpers.TextNormalizationHelper.FoldToAsciiAlphanumeric(lastName);

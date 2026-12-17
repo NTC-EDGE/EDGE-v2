@@ -31,6 +31,7 @@ public class TenantMemberDto
     public string? PreviousOccupantName { get; set; }
     public string? PreviousOccupantEmail { get; set; }
     public List<string> Permissions { get; set; } = [];
+    public bool HasTransactions { get; set; }
     public bool IsDeleted { get; set; }
     public DateTime CreatedAt { get; set; }
     public string? CreatedBy { get; set; }

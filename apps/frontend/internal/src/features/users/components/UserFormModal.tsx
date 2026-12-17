@@ -88,7 +88,7 @@ export function UserFormModal({ isOpen, onClose, onSubmit, userToEdit }: UserFor
       setApplicationsCount(userToEdit.applicationsCount.toString());
       setStatus(userToEdit.status);
       setDescription(userToEdit.description || '');
-      setPassword(userToEdit.password || '');
+      setPassword('');
     } else {
       setFirstName('');
       setMiddleName('');
@@ -393,56 +393,57 @@ export function UserFormModal({ isOpen, onClose, onSubmit, userToEdit }: UserFor
               />
             </View>
 
-            {/* Password Input */}
-            <View style={styles.formGroup}>
-              <Text style={styles.label}>{isEditing ? 'New Password (Optional)' : 'Password *'}</Text>
-              <View style={styles.inputWithIconWrapper}>
-                <TextInput
-                  style={[styles.input, { paddingRight: 45 }, errors.password !== undefined && styles.inputError]}
-                  value={password}
-                  onChangeText={setPassword}
-                  placeholder="Enter password (min. 8 characters)"
-                  secureTextEntry={!showPassword}
-                  placeholderTextColor={COLORS.neutral[400]}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                />
-                <Pressable
-                  style={styles.eyeIconButton}
-                  onPress={() => setShowPassword((prev) => !prev)}
-                >
-                  <Lucide name={showPassword ? 'eye-off' : 'eye'} size={18} color={COLORS.neutral[500]} />
-                </Pressable>
-              </View>
-              {errors.password !== undefined && <Text style={styles.errorText}>{errors.password}</Text>}
-            </View>
-
-            {/* Confirm Password Input */}
-            {(!isEditing || password.trim().length > 0) && (
-              <View style={styles.formGroup}>
-                <Text style={styles.label}>Confirm Password *</Text>
-                <View style={styles.inputWithIconWrapper}>
-                  <TextInput
-                    style={[styles.input, { paddingRight: 45 }, errors.confirmPassword !== undefined && styles.inputError]}
-                    value={confirmPassword}
-                    onChangeText={setConfirmPassword}
-                    placeholder="Re-enter password to verify"
-                    secureTextEntry={!showConfirmPassword}
-                    placeholderTextColor={COLORS.neutral[400]}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                  />
-                  <Pressable
-                    style={styles.eyeIconButton}
-                    onPress={() => setShowConfirmPassword((prev) => !prev)}
-                  >
-                    <Lucide name={showConfirmPassword ? 'eye-off' : 'eye'} size={18} color={COLORS.neutral[500]} />
-                  </Pressable>
+            {/* Password Input (Create Mode Only — existing passwords cannot be viewed or edited here) */}
+            {!isEditing && (
+              <>
+                <View style={styles.formGroup}>
+                  <Text style={styles.label}>Password *</Text>
+                  <View style={styles.inputWithIconWrapper}>
+                    <TextInput
+                      style={[styles.input, { paddingRight: 45 }, errors.password !== undefined && styles.inputError]}
+                      value={password}
+                      onChangeText={setPassword}
+                      placeholder="Enter password (min. 8 characters)"
+                      secureTextEntry={!showPassword}
+                      placeholderTextColor={COLORS.neutral[400]}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                    />
+                    <Pressable
+                      style={styles.eyeIconButton}
+                      onPress={() => setShowPassword((prev) => !prev)}
+                    >
+                      <Lucide name={showPassword ? 'eye-off' : 'eye'} size={18} color={COLORS.neutral[500]} />
+                    </Pressable>
+                  </View>
+                  {errors.password !== undefined && <Text style={styles.errorText}>{errors.password}</Text>}
                 </View>
-                {errors.confirmPassword !== undefined && (
-                  <Text style={styles.errorText}>{errors.confirmPassword}</Text>
-                )}
-              </View>
+
+                <View style={styles.formGroup}>
+                  <Text style={styles.label}>Confirm Password *</Text>
+                  <View style={styles.inputWithIconWrapper}>
+                    <TextInput
+                      style={[styles.input, { paddingRight: 45 }, errors.confirmPassword !== undefined && styles.inputError]}
+                      value={confirmPassword}
+                      onChangeText={setConfirmPassword}
+                      placeholder="Re-enter password to verify"
+                      secureTextEntry={!showConfirmPassword}
+                      placeholderTextColor={COLORS.neutral[400]}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                    />
+                    <Pressable
+                      style={styles.eyeIconButton}
+                      onPress={() => setShowConfirmPassword((prev) => !prev)}
+                    >
+                      <Lucide name={showConfirmPassword ? 'eye-off' : 'eye'} size={18} color={COLORS.neutral[500]} />
+                    </Pressable>
+                  </View>
+                  {errors.confirmPassword !== undefined && (
+                    <Text style={styles.errorText}>{errors.confirmPassword}</Text>
+                  )}
+                </View>
+              </>
             )}
 
             {/* Address */}

@@ -48,7 +48,24 @@ export interface CreateUserApiResponse {
   emailDeliveryMessage?: string | null;
   temporaryPassword?: string | null;
   resolvedRedirectUrl?: string | null;
+  hasTransactions?: boolean;
   createdAt: string;
+}
+
+export interface AdminChangeUserPasswordRequest {
+  newPassword: string;
+  confirmPassword: string;
+  signOutOtherSessions?: boolean;
+}
+
+export interface AdminChangeUserPasswordResult {
+  userId: string;
+  email: string;
+  fullName: string;
+  passwordUpdated: boolean;
+  sessionsRevoked: boolean;
+  identityAccountProvisioned: boolean;
+  message: string;
 }
 
 export interface ResendOnboardingEmailRequest {
@@ -296,6 +313,23 @@ export const userService = {
       }
       return [];
     }, 'Failed to fetch users');
+  },
+
+  /**
+   * Set a new sign-in password for a user account (write-only; never reveals existing password)
+   */
+  async adminChangeUserPassword(id: string, payload: AdminChangeUserPasswordRequest) {
+    return safeAsync(async () => {
+      const response = await apiClient.post<AdminChangeUserPasswordResult>(
+        `/api/v2/users/${id}/change-password`,
+        {
+          newPassword: payload.newPassword,
+          confirmPassword: payload.confirmPassword,
+          signOutOtherSessions: payload.signOutOtherSessions ?? true,
+        }
+      );
+      return response.data;
+    }, 'Failed to update user password');
   },
 
   /**

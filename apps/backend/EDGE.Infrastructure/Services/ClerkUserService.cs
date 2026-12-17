@@ -680,6 +680,69 @@ public class ClerkUserService : IClerkUserService
         return userResponse;
     }
 
+    public async Task UpdateUserPasswordAsync(
+        string userId,
+        string newPassword,
+        bool signOutOfOtherSessions = true,
+        bool skipPasswordChecks = false)
+    {
+        var payload = new UpdateClerkUserPayload
+        {
+            Password = newPassword,
+            SkipPasswordChecks = skipPasswordChecks,
+            SignOutOfOtherSessions = signOutOfOtherSessions
+        };
+
+        string jsonPayload = JsonSerializer.Serialize(payload, RequestSerializerOptions);
+        var content = new StringContent(jsonPayload, Encoding.UTF8, "application/json");
+
+        HttpResponseMessage response;
+        try
+        {
+            response = await _httpClient.PatchAsync($"users/{Uri.EscapeDataString(userId)}", content);
+        }
+        catch (HttpRequestException ex)
+        {
+            _logger.LogError(ex, "Network error updating password in identity provider for user {UserId}.", userId);
+            throw new IdentityProviderException(
+                "Unable to connect to the authentication service right now. Please try again shortly.",
+                technicalMessage: ex.Message,
+                errorCode: "network_error",
+                isTransient: true,
+                innerException: ex);
+        }
+        catch (TaskCanceledException ex)
+        {
+            _logger.LogError(ex, "Timeout updating password in identity provider for user {UserId}.", userId);
+            throw new IdentityProviderException(
+                "The authentication service timed out while updating the password. Please try again.",
+                technicalMessage: ex.Message,
+                errorCode: "timeout",
+                isTransient: true,
+                innerException: ex);
+        }
+
+        string responseBody = await response.Content.ReadAsStringAsync();
+
+        if (!response.IsSuccessStatusCode)
+        {
+            string errorDetails = ExtractErrorDetails(responseBody, response.StatusCode);
+            _logger.LogWarning(
+                "Clerk password update failed for {UserId}. Status: {Status} Error: {Error}",
+                userId, response.StatusCode, errorDetails);
+
+            throw BuildIdentityProviderException(
+                "update password",
+                responseBody,
+                response.StatusCode,
+                errorDetails,
+                "Unable to update the password right now. Please try a stronger password or try again later.");
+        }
+
+        // Security: never log password payloads or raw credentials
+        _logger.LogInformation("Identity provider password updated successfully for user {UserId}.", userId);
+    }
+
     public async Task<ClerkEmailUpdateResult> UpdateUserPrimaryEmailAsync(string userId, string newEmail)
     {
         var normalizedEmail = newEmail.Trim().ToLowerInvariant();

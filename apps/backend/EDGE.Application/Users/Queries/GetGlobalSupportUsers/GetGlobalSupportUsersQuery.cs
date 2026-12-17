@@ -30,6 +30,7 @@ public record GlobalSupportUserDto
     public DateTimeOffset CreatedAt { get; init; }
     public int OpenTicketsCount { get; init; }
     public int TotalTicketsCount { get; init; }
+    public bool HasTransactions { get; init; }
 }
 
 public record GetGlobalSupportUsersQuery(

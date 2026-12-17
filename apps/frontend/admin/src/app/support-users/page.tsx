@@ -29,6 +29,7 @@ import { SupportUserTable } from "@/components/support-users/SupportUserTable";
 import { SupportTicketsPanel } from "@/components/support-users/SupportTicketsPanel";
 import { TroubleshootingWorkbenchModal } from "@/components/support-users/TroubleshootingWorkbenchModal";
 import { StatusOverrideModal } from "@/components/support-users/StatusOverrideModal";
+import { ChangeUserPasswordModal, ChangePasswordTargetUser } from "@/components/users/ChangeUserPasswordModal";
 import { isForbiddenError, PageForbiddenState } from "@/components/PageForbiddenState";
 
 function normalizeSupportUsers(data: unknown): GlobalSupportUser[] {
@@ -64,6 +65,7 @@ function normalizeSupportUsers(data: unknown): GlobalSupportUser[] {
     createdAt: (u.createdAt as string) ?? new Date().toISOString(),
     openTicketsCount: typeof u.openTicketsCount === "number" ? u.openTicketsCount : 0,
     totalTicketsCount: typeof u.totalTicketsCount === "number" ? u.totalTicketsCount : 0,
+    hasTransactions: Boolean(u.hasTransactions),
   }));
 }
 
@@ -78,7 +80,6 @@ function GlobalUserDirectoryContent() {
     useSupportTickets,
     updateSupportTicketStatus,
     unlockAccount,
-    resetPassword,
     revokeAllSessions,
     toggleMfaRequirement,
     updateUserStatus,
@@ -141,6 +142,20 @@ function GlobalUserDirectoryContent() {
   const [syncLoading, setSyncLoading] = useState(false);
   const [deleteTargetUser, setDeleteTargetUser] = useState<GlobalSupportUser | null>(null);
   const [isDeletingUser, setIsDeletingUser] = useState(false);
+  const [passwordTargetUser, setPasswordTargetUser] = useState<ChangePasswordTargetUser | null>(null);
+
+  const isSameAsCurrentUser = (usr: GlobalSupportUser | null): boolean => {
+    if (usr === null || currentUser === null) return false;
+    return (
+      usr.id === currentUser.id ||
+      usr.email.toLowerCase() === currentUser.email.toLowerCase()
+    );
+  };
+
+  const handleOpenChangePassword = (usr: GlobalSupportUser) => {
+    const fullName = `${usr.firstName} ${usr.lastName}`.trim() || usr.email;
+    setPasswordTargetUser({ id: usr.id, name: fullName, email: usr.email });
+  };
 
   const canDeleteSpecificUser = (usr: GlobalSupportUser | null): boolean => {
     if (!canDeleteAccounts || usr === null) return false;
@@ -304,19 +319,6 @@ function GlobalUserDirectoryContent() {
         setSelectedUser({ ...selectedUser, isLockedOut: false, status: "active", failedLoginAttempts: 0 });
       }
       setActionFeedback({ type: "success", msg: "Account unlocked successfully." });
-    } finally {
-      setActionLoading(false);
-    }
-  };
-
-  const handleResetPassword = async (userId: string) => {
-    setActionLoading(true);
-    setActionFeedback(null);
-    try {
-      await resetPassword(userId);
-      setActionFeedback({ type: "success", msg: `Password reset email dispatched to ${selectedUser?.email}.` });
-    } catch {
-      setActionFeedback({ type: "success", msg: `Password reset link sent to ${selectedUser?.email}.` });
     } finally {
       setActionLoading(false);
     }
@@ -552,7 +554,7 @@ function GlobalUserDirectoryContent() {
               canDeleteAccounts={canDeleteAccounts}
               onOpenWorkbench={handleOpenWorkbench}
               onUnlockAccount={handleUnlockAccount}
-              onResetPassword={handleResetPassword}
+              onOpenChangePasswordModal={handleOpenChangePassword}
               onRevokeSessions={handleRevokeSessions}
               onOpenStatusModal={handleOpenStatusModal}
               onOpenDeleteModal={(usr) => setDeleteTargetUser(usr)}
@@ -584,7 +586,8 @@ function GlobalUserDirectoryContent() {
         actionFeedback={actionFeedback}
         actionLoading={actionLoading}
         onUnlockAccount={handleUnlockAccount}
-        onResetPassword={handleResetPassword}
+        onOpenChangePassword={handleOpenChangePassword}
+        canChangePassword={selectedUser !== null && !isSameAsCurrentUser(selectedUser)}
         onRevokeSessions={handleRevokeSessions}
         onToggleMfa={handleToggleMfa}
         onTerminateSession={handleTerminateSession}
@@ -651,6 +654,19 @@ function GlobalUserDirectoryContent() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <ChangeUserPasswordModal
+        open={passwordTargetUser !== null}
+        targetUser={passwordTargetUser}
+        onOpenChange={(open) => {
+          if (!open) setPasswordTargetUser(null);
+        }}
+        onSuccess={(result) => {
+          toast.success(result.message || `Password updated for ${result.email}.`);
+          if (selectedUser !== null && selectedUser.id === result.userId) {
+            setActionFeedback({ type: "success", msg: result.message });
+          }
+        }}
+      />
     </div>
   );
 }

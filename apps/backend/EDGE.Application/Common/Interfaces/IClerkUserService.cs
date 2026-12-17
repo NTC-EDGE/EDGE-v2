@@ -6,6 +6,7 @@ public interface IClerkUserService
 {
     Task UpdateUserMetadataAsync(string userId, UserMetadataPayload payload);
     Task<ClerkUserResponse?> UpdateUserAsync(string userId, UpdateClerkUserPayload payload);
+    Task UpdateUserPasswordAsync(string userId, string newPassword, bool signOutOfOtherSessions = true, bool skipPasswordChecks = false);
     Task<ClerkEmailUpdateResult> UpdateUserPrimaryEmailAsync(string userId, string newEmail);
     Task<ClerkUserResponse> CreateUserAsync(CreateClerkUserPayload payload);
     Task<bool> DeleteUserAsync(string userId);
@@ -55,6 +56,7 @@ public class UpdateClerkUserPayload
     [JsonPropertyName("username")] public string? Username { get; set; }
     [JsonPropertyName("password")] public string? Password { get; set; }
     [JsonPropertyName("skip_password_checks")] public bool? SkipPasswordChecks { get; set; }
+    [JsonPropertyName("sign_out_of_other_sessions")] public bool? SignOutOfOtherSessions { get; set; }
     [JsonPropertyName("public_metadata")] public object? PublicMetadata { get; set; }
     [JsonPropertyName("private_metadata")] public object? PrivateMetadata { get; set; }
 }

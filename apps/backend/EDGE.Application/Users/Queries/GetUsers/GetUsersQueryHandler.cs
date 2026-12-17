@@ -13,10 +13,14 @@ namespace EDGE.Application.Users.Queries;
 public class GetUsersQueryHandler : IRequestHandler<GetUsersQuery, PaginatedApiResponse<UserDto>>
 {
     private readonly IUserRepository _userRepository;
+    private readonly IUserTransactionCheckRepository? _userTransactionCheckRepository;
 
-    public GetUsersQueryHandler(IUserRepository userRepository)
+    public GetUsersQueryHandler(
+        IUserRepository userRepository,
+        IUserTransactionCheckRepository? userTransactionCheckRepository = null)
     {
         _userRepository = userRepository;
+        _userTransactionCheckRepository = userTransactionCheckRepository;
     }
 
     public async Task<PaginatedApiResponse<UserDto>> Handle(GetUsersQuery request, CancellationToken cancellationToken)
@@ -33,6 +37,12 @@ public class GetUsersQueryHandler : IRequestHandler<GetUsersQuery, PaginatedApiR
             request.IsActive,
             request.StaffOnly,
             cancellationToken);
+
+        var userIdsWithTransactions = _userTransactionCheckRepository != null && items.Count > 0
+            ? await _userTransactionCheckRepository.GetUserIdsWithTransactionsAsync(
+                items.Select(u => u.Id).ToList(),
+                cancellationToken)
+            : new HashSet<Guid>();
 
         var paginatedUsers = items
             .Select(u => new UserDto
@@ -51,6 +61,7 @@ public class GetUsersQueryHandler : IRequestHandler<GetUsersQuery, PaginatedApiR
                 IsOnline = u.IsOnline,
                 LastOnline = u.LastOnline,
                 CreatedAt = u.CreatedAt,
+                HasTransactions = userIdsWithTransactions.Contains(u.Id),
                 TenantMemberships = u.TenantMemberships != null
                     ? u.TenantMemberships.Select(tm => new UserTenantMembershipDto
                     {

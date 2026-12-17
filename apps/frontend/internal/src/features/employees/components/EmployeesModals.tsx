@@ -3,6 +3,7 @@ import { FieldOffice, ReassignFieldOfficeResultDto } from '@edge/api';
 import { Employee } from '../types/employeeTypes';
 import { EmployeeFormModal } from './EmployeeFormModal';
 import { ChangeEmployeeEmailModal } from './ChangeEmployeeEmailModal';
+import { ChangeEmployeePasswordModal } from './ChangeEmployeePasswordModal';
 import { DeleteConfirmModal } from './DeleteConfirmModal';
 import { ReassignFieldOfficeModal } from './ReassignFieldOfficeModal';
 import {
@@ -24,6 +25,10 @@ interface EmployeesModalsProps {
   changingEmailEmployee: Employee | null;
   onCloseChangeEmailModal: () => void;
   onChangeEmailSuccess: (updatedEmp: Employee) => void;
+  isChangePasswordModalOpen: boolean;
+  changingPasswordEmployee: Employee | null;
+  onCloseChangePasswordModal: () => void;
+  onChangePasswordSuccess: (emp: Employee, message: string) => void;
   isReassignModalOpen: boolean;
   reassigningEmployee: Employee | null;
   onCloseReassignModal: () => void;
@@ -48,6 +53,10 @@ export function EmployeesModals({
   changingEmailEmployee,
   onCloseChangeEmailModal,
   onChangeEmailSuccess,
+  isChangePasswordModalOpen,
+  changingPasswordEmployee,
+  onCloseChangePasswordModal,
+  onChangePasswordSuccess,
   isReassignModalOpen,
   reassigningEmployee,
   onCloseReassignModal,
@@ -78,6 +87,13 @@ export function EmployeesModals({
         employee={changingEmailEmployee}
         onClose={onCloseChangeEmailModal}
         onSuccess={onChangeEmailSuccess}
+      />
+
+      <ChangeEmployeePasswordModal
+        visible={isChangePasswordModalOpen}
+        employee={changingPasswordEmployee}
+        onClose={onCloseChangePasswordModal}
+        onSuccess={onChangePasswordSuccess}
       />
 
       <ReassignFieldOfficeModal

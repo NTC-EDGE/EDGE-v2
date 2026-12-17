@@ -53,6 +53,7 @@ import { useUserService } from "@/services/userService";
 import { useAdminScope } from "@/lib/admin-scope-context";
 import { VacatePositionModal } from "./VacatePositionModal";
 import { FillVacantPositionModal } from "./FillVacantPositionModal";
+import { ChangeUserPasswordModal, ChangePasswordTargetUser } from "@/components/users/ChangeUserPasswordModal";
 
 interface MembersTabProps {
   currentTenant: Tenant;
@@ -475,6 +476,27 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+  const [passwordTargetMember, setPasswordTargetMember] = useState<ChangePasswordTargetUser | null>(null);
+
+  const isMemberCurrentUser = (member: TenantMember): boolean => {
+    if (!member.userId || currentUser === null) return false;
+    const memberEmail = (member.userEmail ?? "").toLowerCase();
+    return (
+      member.userId === currentUser.id ||
+      (memberEmail.length > 0 && memberEmail === currentUser.email.toLowerCase())
+    );
+  };
+
+  const handleOpenChangePassword = (member: TenantMember) => {
+    if (!member.userId) return;
+    const fullName = `${member.userFirstName ?? ""} ${member.userLastName ?? ""}`.trim() || member.userEmail;
+    setPasswordTargetMember({
+      id: member.userId,
+      name: fullName,
+      email: member.userEmail,
+    });
   };
 
   const canDeleteMemberAccount = (member: TenantMember): boolean => {
@@ -1061,21 +1083,26 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
             ];
             if (canManageTenantMembers) {
               if (member.userId) {
-                memberActionItems.push(
-                  {
-                    label: "Change Login Email",
-                    icon: Mail,
-                    onClick: () => handleOpenChangeEmail(member),
-                  },
-                  {
-                    label:
-                      resendingUserId === member.userId
-                        ? "Sending Onboarding Email..."
-                        : "Resend Onboarding Email",
-                    icon: Send,
-                    onClick: () => void handleResendOnboarding(member),
-                  }
-                );
+                memberActionItems.push({
+                  label: "Change Login Email",
+                  icon: Mail,
+                  onClick: () => handleOpenChangeEmail(member),
+                });
+                if (!isMemberCurrentUser(member)) {
+                  memberActionItems.push({
+                    label: "Change Password",
+                    icon: Key,
+                    onClick: () => handleOpenChangePassword(member),
+                  });
+                }
+                memberActionItems.push({
+                  label:
+                    resendingUserId === member.userId
+                      ? "Sending Onboarding Email..."
+                      : "Resend Onboarding Email",
+                  icon: Send,
+                  onClick: () => void handleResendOnboarding(member),
+                });
               }
               memberActionItems.push(
                 {
@@ -1096,11 +1123,14 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
                 }
               );
               if (canDeleteMemberAccount(member)) {
+                const hasTx = member.hasTransactions === true;
                 memberActionItems.push({
                   label: "Delete Account",
                   icon: Trash2,
                   onClick: () => handleOpenDeleteAccount(member),
                   variant: "destructive",
+                  disabled: hasTx,
+                  title: hasTx ? "Cannot delete — account has existing transactions" : undefined,
                 });
               }
             }
@@ -2330,6 +2360,17 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <ChangeUserPasswordModal
+        open={passwordTargetMember !== null}
+        targetUser={passwordTargetMember}
+        onOpenChange={(open) => {
+          if (!open) setPasswordTargetMember(null);
+        }}
+        onSuccess={(result) => {
+          showToast.success(result.message || `Password updated for ${result.email}.`);
+        }}
+      />
     </div>
   );
 }

@@ -25,11 +25,16 @@ public class GetMembersByTenantQueryHandler : IRequestHandler<GetMembersByTenant
 
     private readonly ITenantRepository _tenantRepository;
     private readonly ITenantMemberRepository _memberRepository;
+    private readonly IUserTransactionCheckRepository? _userTransactionCheckRepository;
 
-    public GetMembersByTenantQueryHandler(ITenantRepository tenantRepository, ITenantMemberRepository memberRepository)
+    public GetMembersByTenantQueryHandler(
+        ITenantRepository tenantRepository,
+        ITenantMemberRepository memberRepository,
+        IUserTransactionCheckRepository? userTransactionCheckRepository = null)
     {
         _tenantRepository = tenantRepository;
         _memberRepository = memberRepository;
+        _userTransactionCheckRepository = userTransactionCheckRepository;
     }
 
     public static bool IsExcludedNonEmployeeRole(string? roleKey, string? roleName)
@@ -88,7 +93,18 @@ public class GetMembersByTenantQueryHandler : IRequestHandler<GetMembersByTenant
             });
         }
 
-        return filteredMembers.Select(m => new TenantMemberDto
+        var materialisedMembers = filteredMembers.ToList();
+        var occupiedUserIds = materialisedMembers
+            .Where(m => m.UserId.HasValue && m.UserId.Value != Guid.Empty)
+            .Select(m => m.UserId!.Value)
+            .Distinct()
+            .ToList();
+
+        var userIdsWithTransactions = _userTransactionCheckRepository != null && occupiedUserIds.Count > 0
+            ? await _userTransactionCheckRepository.GetUserIdsWithTransactionsAsync(occupiedUserIds, cancellationToken)
+            : new HashSet<Guid>();
+
+        return materialisedMembers.Select(m => new TenantMemberDto
         {
             Id = m.Id,
             TenantId = m.TenantId,
@@ -119,6 +135,7 @@ public class GetMembersByTenantQueryHandler : IRequestHandler<GetMembersByTenant
             PreviousOccupantName = m.PreviousOccupantName,
             PreviousOccupantEmail = m.PreviousOccupantEmail,
             Permissions = m.Role?.RolePermissions?.Select(rp => rp.PermissionKey).ToList() ?? [],
+            HasTransactions = m.UserId.HasValue && userIdsWithTransactions.Contains(m.UserId.Value),
             IsDeleted = m.IsDeleted,
             CreatedAt = m.CreatedAt,
             CreatedBy = m.CreatedBy,

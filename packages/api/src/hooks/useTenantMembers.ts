@@ -33,6 +33,7 @@ export interface TenantMemberDto {
   vacatedRemarks?: string | null;
   previousOccupantName?: string | null;
   permissions?: string[];
+  hasTransactions?: boolean;
   isDeleted: boolean;
   createdAt: string;
 }

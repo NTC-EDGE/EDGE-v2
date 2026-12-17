@@ -12,6 +12,7 @@ import {
   measureViewAnchor,
 } from '@edge/ui';
 import { usePermissions } from '../../shell/context/PermissionContext';
+import { useAuthContext } from '../../auth/context/AuthContext';
 import { Employee } from '../types/employeeTypes';
 
 interface TableActionCellProps {
@@ -22,6 +23,7 @@ interface TableActionCellProps {
   onEdit: (emp: Employee) => void;
   onReassignFieldOffice?: (emp: Employee) => void;
   onChangeEmail?: (emp: Employee) => void;
+  onChangePassword?: (emp: Employee) => void;
   onDelete: (emp: Employee) => void;
 }
 
@@ -33,12 +35,20 @@ export function TableActionCell({
   onEdit,
   onReassignFieldOffice,
   onChangeEmail,
+  onChangePassword,
   onDelete,
 }: TableActionCellProps) {
   const isPopoverOpen = activePopoverId === employee.id;
   const [menuAnchor, setMenuAnchor] = useState<ActionPopoverAnchorRect | null>(null);
   const triggerRef = useRef<View | null>(null);
   const { hasPermission, isSuperAdmin, isAdmin } = usePermissions();
+  const { user: currentUser } = useAuthContext();
+
+  const isSelf =
+    currentUser !== null &&
+    currentUser !== undefined &&
+    (employee.id === currentUser.id ||
+      employee.email.toLowerCase() === (currentUser.email ?? '').toLowerCase());
 
   const handleToggle = () => {
     if (isPopoverOpen) {
@@ -55,7 +65,9 @@ export function TableActionCell({
   const canEdit = isSuperAdmin || isAdmin || hasPermission('tenants.members_manage') || hasPermission('users.update');
   const canDelete = isSuperAdmin || isAdmin || hasPermission('tenants.members_manage') || hasPermission('users.delete');
 
-  const handleAction = (action: 'view' | 'edit' | 'reassign-office' | 'change-email' | 'delete') => {
+  const handleAction = (
+    action: 'view' | 'edit' | 'reassign-office' | 'change-email' | 'change-password' | 'delete'
+  ) => {
     setActivePopoverId(null);
     if (action === 'view') {
       onView(employee);
@@ -65,6 +77,8 @@ export function TableActionCell({
       onReassignFieldOffice?.(employee);
     } else if (action === 'change-email') {
       onChangeEmail?.(employee);
+    } else if (action === 'change-password') {
+      onChangePassword?.(employee);
     } else if (action === 'delete') {
       onDelete(employee);
     }
@@ -111,6 +125,13 @@ export function TableActionCell({
               <Lucide name="mail" size={14} color={COLORS.brand[700]} style={styles.popoverIcon} />
               <Text style={styles.popoverItemText}>Change Email</Text>
             </Pressable>
+
+            {!isSelf && onChangePassword !== undefined && (
+              <Pressable style={styles.popoverItem} onPress={() => handleAction('change-password')}>
+                <Lucide name="key" size={14} color={COLORS.brand[700]} style={styles.popoverIcon} />
+                <Text style={styles.popoverItemText}>Change Password</Text>
+              </Pressable>
+            )}
           </>
         )}
 

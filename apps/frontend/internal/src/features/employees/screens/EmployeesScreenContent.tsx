@@ -34,6 +34,7 @@ export function EmployeesScreenContent({
     onEdit: data.handleOpenEditModal,
     onReassignFieldOffice: data.handleOpenReassignModal,
     onChangeEmail: data.handleOpenChangeEmailModal,
+    onChangePassword: data.handleOpenChangePasswordModal,
     onDelete: data.handleOpenDeleteModal,
   });
 
@@ -129,6 +130,7 @@ export function EmployeesScreenContent({
             onEdit={data.handleOpenEditModal}
             onReassignFieldOffice={data.handleOpenReassignModal}
             onChangeEmail={data.handleOpenChangeEmailModal}
+            onChangePassword={data.handleOpenChangePasswordModal}
             onDelete={data.handleOpenDeleteModal}
             onResetFilters={() => {
               data.setSearchQuery('');
@@ -179,6 +181,13 @@ export function EmployeesScreenContent({
           data.setChangingEmailEmployee(null);
         }}
         onChangeEmailSuccess={data.handleChangeEmailSuccess}
+        isChangePasswordModalOpen={data.isChangePasswordModalOpen}
+        changingPasswordEmployee={data.changingPasswordEmployee}
+        onCloseChangePasswordModal={() => {
+          data.setIsChangePasswordModalOpen(false);
+          data.setChangingPasswordEmployee(null);
+        }}
+        onChangePasswordSuccess={data.handleChangePasswordSuccess}
         isReassignModalOpen={data.isReassignModalOpen}
         reassigningEmployee={data.reassigningEmployee}
         onCloseReassignModal={() => {

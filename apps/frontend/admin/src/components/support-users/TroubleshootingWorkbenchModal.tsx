@@ -29,7 +29,8 @@ interface TroubleshootingWorkbenchModalProps {
   actionFeedback: { type: "success" | "error"; msg: string } | null;
   actionLoading: boolean;
   onUnlockAccount: (userId: string) => void;
-  onResetPassword: (userId: string) => void;
+  onOpenChangePassword: (user: GlobalSupportUser) => void;
+  canChangePassword?: boolean;
   onRevokeSessions: (userId: string) => void;
   onToggleMfa: (userId: string, currentMfa: boolean) => void;
   onTerminateSession: (sessionId: string) => void;
@@ -52,7 +53,8 @@ export function TroubleshootingWorkbenchModal({
   actionFeedback,
   actionLoading,
   onUnlockAccount,
-  onResetPassword,
+  onOpenChangePassword,
+  canChangePassword = true,
   onRevokeSessions,
   onToggleMfa,
   onTerminateSession,
@@ -105,8 +107,13 @@ export function TroubleshootingWorkbenchModal({
                       type="button"
                       variant="outline"
                       onClick={() => onRequestDeleteAccount(selectedUser)}
-                      disabled={actionLoading}
-                      className="border-rose-300 dark:border-rose-800 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 font-semibold text-xs px-3 py-2 rounded-xl flex items-center gap-1.5"
+                      disabled={actionLoading || selectedUser.hasTransactions === true}
+                      title={
+                        selectedUser.hasTransactions === true
+                          ? "Cannot delete — account has existing transactions"
+                          : undefined
+                      }
+                      className="border-rose-300 dark:border-rose-800 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 font-semibold text-xs px-3 py-2 rounded-xl flex items-center gap-1.5 disabled:opacity-50"
                     >
                       <Trash2 className="w-3.5 h-3.5" /> Delete Account
                     </Button>
@@ -200,8 +207,9 @@ export function TroubleshootingWorkbenchModal({
                 <HealthTab
                   user={selectedUser}
                   actionLoading={actionLoading}
+                  canChangePassword={canChangePassword}
                   onUnlockAccount={onUnlockAccount}
-                  onResetPassword={onResetPassword}
+                  onChangePassword={onOpenChangePassword}
                   onToggleMfa={onToggleMfa}
                   onRevokeSessions={onRevokeSessions}
                 />

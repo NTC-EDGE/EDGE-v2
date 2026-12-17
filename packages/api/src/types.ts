@@ -292,6 +292,7 @@ export interface TenantMember {
   previousOccupantUserId?: string | null;
   previousOccupantName?: string | null;
   previousOccupantEmail?: string | null;
+  hasTransactions?: boolean;
   isDeleted?: boolean;
   createdAt?: string;
   createdBy?: string | null;
@@ -481,6 +482,7 @@ export interface GlobalSupportUser {
   createdAt: string;
   openTicketsCount: number;
   totalTicketsCount: number;
+  hasTransactions?: boolean;
 }
 
 export interface TenantClientDto {
