@@ -23,6 +23,10 @@ public class RegionalConfigurationDtoValidator : AbstractValidator<RegionalConfi
             .MaximumLength(50)
             .WithMessage("MFO / PAP Code must not exceed 50 characters.");
 
+        RuleFor(x => x.SoaApprovalSignatoryMode)
+            .Must(mode => string.IsNullOrWhiteSpace(mode) || SoaApprovalSignatoryModes.IsValid(mode))
+            .WithMessage("SOA Approval Signatory Mode must be one of: ApprovingOfficer, RegionalDirector, or ChiefEod.");
+
         When(x => x.ReportSignatories != null, () =>
         {
             RuleFor(x => x.ReportSignatories!.RegionalDirectorName).MaximumLength(150);

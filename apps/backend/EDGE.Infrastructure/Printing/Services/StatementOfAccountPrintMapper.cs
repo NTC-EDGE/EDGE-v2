@@ -1,7 +1,9 @@
 using System;
 using System.Linq;
 using System.Text.RegularExpressions;
+using EDGE.Application.Applications.Helpers;
 using EDGE.Application.Common.Helpers;
+using EDGE.Application.Common.Interfaces;
 using EDGE.Domain.Entities;
 using EDGE.Domain.Enums;
 using EDGE.Infrastructure.Printing.Models;
@@ -22,7 +24,9 @@ public static class StatementOfAccountPrintMapper
         OfficialReceipt? receipt = null,
         string? overrideOrNumber = null,
         IEnumerable<OfficialReceipt>? receipts = null,
-        SoaNote? tenantSoaNote = null)
+        SoaNote? tenantSoaNote = null,
+        RegionalConfigurationDto? regionalConfig = null,
+        ResolvedSoaApprovingOfficer? actualApprovingOfficer = null)
     {
         var sheets = MapToPrintModels(
             soa: soa,
@@ -32,7 +36,9 @@ public static class StatementOfAccountPrintMapper
             receipt: receipt,
             overrideOrNumber: overrideOrNumber,
             receipts: receipts,
-            tenantSoaNote: tenantSoaNote);
+            tenantSoaNote: tenantSoaNote,
+            regionalConfig: regionalConfig,
+            actualApprovingOfficer: actualApprovingOfficer);
         return sheets[0];
     }
 
@@ -48,7 +54,9 @@ public static class StatementOfAccountPrintMapper
         OfficialReceipt? receipt = null,
         string? overrideOrNumber = null,
         IEnumerable<OfficialReceipt>? receipts = null,
-        SoaNote? tenantSoaNote = null)
+        SoaNote? tenantSoaNote = null,
+        RegionalConfigurationDto? regionalConfig = null,
+        ResolvedSoaApprovingOfficer? actualApprovingOfficer = null)
     {
         var baseModel = BuildBasePrintModel(
             soa: soa,
@@ -59,6 +67,8 @@ public static class StatementOfAccountPrintMapper
             overrideOrNumber: overrideOrNumber,
             receipts: receipts,
             tenantSoaNote: tenantSoaNote,
+            regionalConfig: regionalConfig,
+            actualApprovingOfficer: actualApprovingOfficer,
             out var creationDate,
             out var activeOp,
             out var primaryService);
@@ -414,6 +424,8 @@ public static class StatementOfAccountPrintMapper
         string? overrideOrNumber,
         IEnumerable<OfficialReceipt>? receipts,
         SoaNote? tenantSoaNote,
+        RegionalConfigurationDto? regionalConfig,
+        ResolvedSoaApprovingOfficer? actualApprovingOfficer,
         out DateTime creationDate,
         out OrderOfPayment? activeOp,
         out Service? primaryService)
@@ -741,39 +753,19 @@ public static class StatementOfAccountPrintMapper
             model.PreparedByTitle = $"Evaluator, {fallbackRegionLabel}";
         }
 
-        // 8B. Resolve APPROVED BY:
-        // Rule: The Chief of Enforcement and Operations Division (Chief of EOD).
-        // If no Chief of EOD in the specified region, automatically defaults to Regional Director.
-        var chiefOrDirectorHistory = allHistories.FirstOrDefault(h =>
-            (h.StaffRole != null && (h.StaffRole.Contains("Chief", StringComparison.OrdinalIgnoreCase) ||
-                                     h.StaffRole.Contains("CEOD", StringComparison.OrdinalIgnoreCase) ||
-                                     h.StaffRole.Contains("Regional Director", StringComparison.OrdinalIgnoreCase) ||
-                                     h.StaffRole.Contains("Director", StringComparison.OrdinalIgnoreCase))) ||
-            (h.Action != null && (h.Action.Contains("Chief", StringComparison.OrdinalIgnoreCase) ||
-                                  h.Action.Contains("Director", StringComparison.OrdinalIgnoreCase))));
+        // 8B. Resolve APPROVED BY using regional SOA signatory configuration (report display only;
+        // application logs, SOA history, and staff reports always record the actual approving officer).
+        var resolvedApprover = SoaSignatoryResolver.Resolve(
+            soa: soa,
+            app: app,
+            regionalConfig: regionalConfig,
+            regionalSignatories: regionalSignatories,
+            actualApprovingOfficer: actualApprovingOfficer);
 
-        if (chiefOrDirectorHistory != null && !string.IsNullOrWhiteSpace(chiefOrDirectorHistory.StaffName))
-        {
-            model.ApprovedByName = chiefOrDirectorHistory.StaffName;
-            model.ApprovedByUserId = chiefOrDirectorHistory.PerformedByUserId;
-            var isDirector = chiefOrDirectorHistory.StaffRole != null &&
-                             chiefOrDirectorHistory.StaffRole.Contains("Director", StringComparison.OrdinalIgnoreCase);
-            model.ApprovedByTitle = isDirector
-                ? $"Regional Director, {fallbackRegionLabel}"
-                : $"Chief, Enforcement & Operations Division, {fallbackRegionLabel}";
-            model.ApprovedBySignature = regionalSignatories?.GetResolvedApproverSignature();
-        }
-        else if (regionalSignatories != null)
-        {
-            model.ApprovedByName = regionalSignatories.GetResolvedApproverName(defaultFallback: "CHIEF, EOD");
-            model.ApprovedByTitle = regionalSignatories.GetResolvedApproverTitle();
-            model.ApprovedBySignature = regionalSignatories.GetResolvedApproverSignature();
-        }
-        else
-        {
-            model.ApprovedByName = "CHIEF, EOD";
-            model.ApprovedByTitle = $"Chief, Enforcement & Operations Division, {fallbackRegionLabel}";
-        }
+        model.ApprovedByName = resolvedApprover.Name;
+        model.ApprovedByTitle = resolvedApprover.Title;
+        model.ApprovedByUserId = resolvedApprover.SignatureUserId;
+        model.ApprovedBySignature = resolvedApprover.InlineSignature;
 
         if (!string.IsNullOrWhiteSpace(model.ApprovedBySignature))
         {

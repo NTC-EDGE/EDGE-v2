@@ -119,6 +119,9 @@ public class RegionalConfigurationService : IRegionalConfigurationService
         var endorsementOnlyRolesConfig = await _systemConfigRepository.GetByKeyAsync($"TenantConfig:{resolvedTenantId}:EndorsementOnlyEvaluationRoles", cancellationToken)
             ?? await _systemConfigRepository.GetByKeyAsync($"RegionalConfig:{cleanCode}:EndorsementOnlyEvaluationRoles", cancellationToken);
 
+        var soaApprovalSignatoryModeConfig = await _systemConfigRepository.GetByKeyAsync($"TenantConfig:{resolvedTenantId}:SoaApprovalSignatoryMode", cancellationToken)
+            ?? await _systemConfigRepository.GetByKeyAsync($"RegionalConfig:{cleanCode}:SoaApprovalSignatoryMode", cancellationToken);
+
         var allowManualSoa = bool.TryParse(allowManualSoaConfig?.Value, out var parsedManualSoa) && parsedManualSoa;
         var allowManualOp = bool.TryParse(allowManualOpConfig?.Value, out var parsedManualOp) && parsedManualOp;
         var enableInternalEmail = enableInternalEmailConfig == null
@@ -152,6 +155,7 @@ public class RegionalConfigurationService : IRegionalConfigurationService
         var endorsementOnlyEvaluationRoles = endorsementOnlyRolesConfig?.Value == null
             ? await ResolveDefaultEndorsementOnlyEvaluationRolesAsync(resolvedTenantId, cancellationToken)
             : ParseEndorsementOnlyEvaluationRoles(endorsementOnlyRolesConfig.Value);
+        var soaApprovalSignatoryMode = SoaApprovalSignatoryModes.Normalize(soaApprovalSignatoryModeConfig?.Value);
 
         async Task<string> ReadSignatoryAsync(string fieldKey, string defaultValue)
         {
@@ -236,6 +240,7 @@ public class RegionalConfigurationService : IRegionalConfigurationService
             RequireIssuanceApprovalChain = requireIssuanceApprovalChain,
             ReturnToEvaluatorAfterRdApproval = returnToEvaluatorAfterRdApproval,
             EndorsementOnlyEvaluationRoles = endorsementOnlyEvaluationRoles,
+            SoaApprovalSignatoryMode = soaApprovalSignatoryMode,
             ReportSignatories = signatories
         };
     }
@@ -279,6 +284,16 @@ public class RegionalConfigurationService : IRegionalConfigurationService
         if (dto.SupportPhone != null)
         {
             await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:SupportPhone", dto.SupportPhone.Trim(), $"Support telephone contact for tenant {tenantId}", cancellationToken);
+        }
+
+        if (!string.IsNullOrWhiteSpace(dto.SoaApprovalSignatoryMode))
+        {
+            var normalizedSoaSignatoryMode = SoaApprovalSignatoryModes.Normalize(dto.SoaApprovalSignatoryMode);
+            await SetOrUpdateConfigAsync(
+                $"TenantConfig:{tenantId}:SoaApprovalSignatoryMode",
+                normalizedSoaSignatoryMode,
+                $"Default signatory mode printed under Approved By on SOA reports for tenant {tenantId} (report display only; application logs always record the actual approving officer)",
+                cancellationToken);
         }
 
         if (dto.ReportSignatories != null)

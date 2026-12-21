@@ -16,6 +16,11 @@ export interface RegionOption {
 
 export type { ApiResponse };
 
+export type SoaApprovalSignatoryMode =
+  | 'ApprovingOfficer'
+  | 'RegionalDirector'
+  | 'ChiefEod';
+
 export interface ReportSignatoriesDto {
   regionalDirectorName: string;
   regionalDirectorTitle: string;
@@ -56,6 +61,7 @@ export interface RegionalConfigDto {
   requireIssuanceApprovalChain?: boolean;
   returnToEvaluatorAfterRdApproval?: boolean;
   endorsementOnlyEvaluationRoles?: string[];
+  soaApprovalSignatoryMode?: SoaApprovalSignatoryMode;
   reportSignatories?: ReportSignatoriesDto;
 }
 

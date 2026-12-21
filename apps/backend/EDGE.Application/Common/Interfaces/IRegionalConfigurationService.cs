@@ -21,6 +21,38 @@ public class ClientServiceVisibilitySummaryDto
     public Dictionary<Guid, bool> TenantAssessmentApplicationsMap { get; set; } = new();
 }
 
+public static class SoaApprovalSignatoryModes
+{
+    public const string ApprovingOfficer = "ApprovingOfficer";
+    public const string RegionalDirector = "RegionalDirector";
+    public const string ChiefEod = "ChiefEod";
+
+    public static readonly string[] All =
+    {
+        ApprovingOfficer,
+        RegionalDirector,
+        ChiefEod
+    };
+
+    public static bool IsValid(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return false;
+        var trimmed = value.Trim();
+        return string.Equals(trimmed, ApprovingOfficer, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(trimmed, RegionalDirector, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(trimmed, ChiefEod, StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static string Normalize(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return ApprovingOfficer;
+        var trimmed = value.Trim();
+        if (string.Equals(trimmed, RegionalDirector, StringComparison.OrdinalIgnoreCase)) return RegionalDirector;
+        if (string.Equals(trimmed, ChiefEod, StringComparison.OrdinalIgnoreCase)) return ChiefEod;
+        return ApprovingOfficer;
+    }
+}
+
 public class ReportSignatoriesDto
 {
     public string RegionalDirectorName { get; set; } = string.Empty;
@@ -68,6 +100,7 @@ public class RegionalConfigurationDto
         "chief_eod",
         "legal"
     };
+    public string SoaApprovalSignatoryMode { get; set; } = SoaApprovalSignatoryModes.ApprovingOfficer;
     public ReportSignatoriesDto? ReportSignatories { get; set; }
 }
 

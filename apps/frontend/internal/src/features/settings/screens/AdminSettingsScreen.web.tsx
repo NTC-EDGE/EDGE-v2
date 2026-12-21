@@ -694,8 +694,9 @@ export function AdminSettingsScreen(): React.ReactElement {
                 showToast(`Internal officer email alerts ${enabled ? 'enabled' : 'disabled'}.`, 'success');
                 void refetchTenantConfig();
               }}
+              soaApprovalSignatoryMode={tenantConfig.soaApprovalSignatoryMode}
               reportSignatories={tenantConfig.reportSignatories}
-              onSaveReportSignatories={async (signatories) => {
+              onSaveReportSignatories={async (signatories, soaApprovalSignatoryMode) => {
                 if (effectiveTenantId === undefined || effectiveTenantId.length === 0) {
                   showToast('Active regional office context is required to save report signatories.', 'error');
                   return;
@@ -705,6 +706,7 @@ export function AdminSettingsScreen(): React.ReactElement {
                   updateTenantConfig({
                     ...tenantConfig,
                     tenantId: targetTenantId,
+                    soaApprovalSignatoryMode,
                     reportSignatories: signatories,
                   })
                 );
@@ -712,7 +714,7 @@ export function AdminSettingsScreen(): React.ReactElement {
                   showToast(err || 'Failed to save report signatories.', 'error');
                   return;
                 }
-                showToast('Statutory report signatories saved successfully!', 'success');
+                showToast('Report signatories and SOA signatory setting saved.', 'success');
                 void refetchTenantConfig();
               }}
               onEditConfig={handleEditConfig}

@@ -1921,11 +1921,18 @@ export function SoaReportPreviewModal({
                       {app.soaPreparedByName || app.evaluatingOfficer || (app.office ? `AUTHORIZED EVALUATOR (${app.office})` : 'AUTHORIZED EVALUATOR')}
                     </Text>
                   </View>
-                  <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-                    <Text style={{ fontSize: 12, color: isDark ? colors.neutral[400] : colors.neutral[600] }}>Approved By (Chief, EOD):</Text>
-                    <Text style={{ fontSize: 12, fontWeight: '700', color: isDark ? colors.neutral[100] : colors.neutral[900] }}>
-                      {app.soaApprovedByName || app.issuingOfficer || app.endorsedTo || (app.office ? `CHIEF, EOD (${app.office})` : 'CHIEF, EOD')}
-                    </Text>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
+                    <Text style={{ fontSize: 12, color: isDark ? colors.neutral[400] : colors.neutral[600] }}>Approved By:</Text>
+                    <View style={{ alignItems: 'flex-end', flexShrink: 1 }}>
+                      <Text style={{ fontSize: 12, fontWeight: '700', color: isDark ? colors.neutral[100] : colors.neutral[900] }}>
+                        {app.soaApprovedByName || app.issuingOfficer || app.endorsedTo || (app.office ? `CHIEF, EOD (${app.office})` : 'CHIEF, EOD')}
+                      </Text>
+                      {typeof app.soaApprovedByTitle === 'string' && app.soaApprovedByTitle.trim().length > 0 && (
+                        <Text style={{ fontSize: 11, color: isDark ? colors.neutral[400] : colors.neutral[500] }}>
+                          {app.soaApprovedByTitle}
+                        </Text>
+                      )}
+                    </View>
                   </View>
                 </View>
               </View>

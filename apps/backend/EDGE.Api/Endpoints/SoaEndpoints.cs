@@ -12,6 +12,7 @@ using EDGE.Application.Applications.Commands.CreateSoa;
 using EDGE.Application.Applications.Commands.ApproveSoa;
 using EDGE.Application.Applications.Commands.ReturnSoa;
 using EDGE.Application.Applications.Commands.UpdateSoaNumber;
+using EDGE.Application.Applications.Helpers;
 using EDGE.Application.Common.Interfaces;
 using EDGE.Application.Storage.Queries.GetFileDownload;
 using EDGE.Domain.Authorization;
@@ -318,6 +319,12 @@ public static class SoaEndpoints
             // Fallback to default regional signatories when lookup fails
         }
 
+        var (regionalConfig, actualApprovingOfficer) = await ResolveSoaSignatoryContextAsync(
+            soa,
+            app.TenantId,
+            httpContext,
+            cancellationToken);
+
         var printModels = StatementOfAccountPrintMapper.MapToPrintModels(
             soa: soa,
             app: app,
@@ -326,7 +333,9 @@ public static class SoaEndpoints
             receipt: receipt,
             overrideOrNumber: orNumber,
             receipts: matchingReceipts,
-            tenantSoaNote: tenantSoaNote);
+            tenantSoaNote: tenantSoaNote,
+            regionalConfig: regionalConfig,
+            actualApprovingOfficer: actualApprovingOfficer);
         var primaryPrintModel = printModels[0];
         await PopulateSignatorySignaturesAsync(primaryPrintModel, httpContext, cancellationToken);
         for (int i = 1; i < printModels.Count; i++)
@@ -439,6 +448,11 @@ public static class SoaEndpoints
         }
 
         var regionalSignatories = await repository.GetRegionalSignatoriesAsync(app?.TenantId, app?.RegionId, cancellationToken);
+        var (regionalConfig, actualApprovingOfficer) = await ResolveSoaSignatoryContextAsync(
+            soa,
+            tenantId,
+            httpContext,
+            cancellationToken);
         var printModels = StatementOfAccountPrintMapper.MapToPrintModels(
             soa: soa,
             app: app,
@@ -447,7 +461,9 @@ public static class SoaEndpoints
             receipt: receipt,
             overrideOrNumber: orNumber,
             receipts: matchingReceipts,
-            tenantSoaNote: tenantSoaNote);
+            tenantSoaNote: tenantSoaNote,
+            regionalConfig: regionalConfig,
+            actualApprovingOfficer: actualApprovingOfficer);
         var primaryPrintModel = printModels[0];
         await PopulateSignatorySignaturesAsync(primaryPrintModel, httpContext, cancellationToken);
         for (int i = 1; i < printModels.Count; i++)
@@ -465,6 +481,86 @@ public static class SoaEndpoints
 
         httpContext.Response.Headers.ContentDisposition = $"inline; filename=\"{fileName}\"";
         return Results.File(pdfBytes, "application/pdf", enableRangeProcessing: true);
+    }
+
+    private static async Task<(RegionalConfigurationDto? RegionalConfig, ResolvedSoaApprovingOfficer? ApprovingOfficer)>
+        ResolveSoaSignatoryContextAsync(
+            StatementOfAccount? soa,
+            Guid tenantId,
+            HttpContext? httpContext,
+            CancellationToken cancellationToken)
+    {
+        RegionalConfigurationDto? regionalConfig = null;
+        ResolvedSoaApprovingOfficer? approvingOfficer = null;
+
+        try
+        {
+            var services = httpContext?.RequestServices;
+            if (services == null)
+            {
+                return (null, null);
+            }
+
+            if (tenantId != Guid.Empty)
+            {
+                var regionalConfigService = services.GetService<IRegionalConfigurationService>();
+                if (regionalConfigService != null)
+                {
+                    regionalConfig = await regionalConfigService.GetConfigurationAsync(tenantId, cancellationToken);
+                }
+            }
+
+            if (soa?.ApprovedByUserId is { } approverId && approverId != Guid.Empty)
+            {
+                var userRepo = services.GetService<IUserRepository>();
+                var memberRepo = services.GetService<ITenantMemberRepository>();
+                if (userRepo != null)
+                {
+                    var approverUser = await userRepo.GetByIdAsync(approverId, cancellationToken);
+                    if (approverUser != null)
+                    {
+                        string? title = null;
+                        string? roleName = null;
+                        if (memberRepo != null)
+                        {
+                            var memberships = await memberRepo.GetMembersByUserAsync(approverId, cancellationToken);
+                            var activeMember = memberships
+                                .Where(m => !m.IsDeleted && !m.IsVacant)
+                                .OrderByDescending(m => tenantId != Guid.Empty && m.TenantId == tenantId)
+                                .FirstOrDefault();
+                            if (activeMember != null)
+                            {
+                                title = !string.IsNullOrWhiteSpace(activeMember.Designation)
+                                    ? activeMember.Designation
+                                    : (!string.IsNullOrWhiteSpace(activeMember.Position)
+                                        ? activeMember.Position
+                                        : (!string.IsNullOrWhiteSpace(activeMember.JobTitle)
+                                            ? activeMember.JobTitle
+                                            : activeMember.Role?.Name));
+                                roleName = activeMember.Role?.Name;
+                            }
+                        }
+
+                        var fullName = approverUser.GetFullName();
+                        if (!string.IsNullOrWhiteSpace(fullName))
+                        {
+                            approvingOfficer = new ResolvedSoaApprovingOfficer(
+                                UserId: approverUser.Id,
+                                FullName: fullName,
+                                Title: title,
+                                RoleName: roleName,
+                                ESignature: approverUser.ESignature);
+                        }
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Never block SOA printing if optional signatory enrichment fails
+        }
+
+        return (regionalConfig, approvingOfficer);
     }
 
     private static async Task PopulateSignatorySignaturesAsync(

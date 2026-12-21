@@ -25,6 +25,8 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
     private readonly ICurrentUserService? _currentUserService;
     private readonly IServiceVariantRepository? _serviceVariantRepository;
     private readonly IRegionalConfigurationService? _regionalConfigurationService;
+    private readonly IUserRepository? _userRepository;
+    private readonly ITenantMemberRepository? _tenantMemberRepository;
 
     public GetApplicationByIdQueryHandler(
         IApplicationFullRepository repository,
@@ -33,7 +35,9 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
         IUserAuthorizationService? userAuthService = null,
         ICurrentUserService? currentUserService = null,
         IServiceVariantRepository? serviceVariantRepository = null,
-        IRegionalConfigurationService? regionalConfigurationService = null)
+        IRegionalConfigurationService? regionalConfigurationService = null,
+        IUserRepository? userRepository = null,
+        ITenantMemberRepository? tenantMemberRepository = null)
     {
         _repository = repository;
         _tenantDataVisibilityService = tenantDataVisibilityService;
@@ -42,6 +46,8 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
         _currentUserService = currentUserService;
         _serviceVariantRepository = serviceVariantRepository;
         _regionalConfigurationService = regionalConfigurationService;
+        _userRepository = userRepository;
+        _tenantMemberRepository = tenantMemberRepository;
     }
 
     private static string? FormatServiceVariantType(ServiceVariantType? type)
@@ -166,6 +172,74 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
             .FirstOrDefault(o => o.Status == Domain.Enums.OpStatus.Paid || !string.IsNullOrWhiteSpace(o.OfficialReceiptNumber));
 
         var regionalSignatories = await _repository.GetRegionalSignatoriesAsync(app.TenantId, app.RegionId, cancellationToken);
+        RegionalConfigurationDto? regionalConfigForSignatories = null;
+        if (_regionalConfigurationService != null && app.TenantId != Guid.Empty)
+        {
+            try
+            {
+                regionalConfigForSignatories = await _regionalConfigurationService.GetConfigurationAsync(app.TenantId, cancellationToken);
+            }
+            catch
+            {
+                // Keep application detail loading resilient if regional config fails
+            }
+        }
+
+        var soaApprovingOfficersById = new System.Collections.Generic.Dictionary<Guid, ResolvedSoaApprovingOfficer>();
+        if (_userRepository != null && app.StatementsOfAccount != null)
+        {
+            var distinctApproverIds = app.StatementsOfAccount
+                .Where(s => !s.IsDeleted && s.ApprovedByUserId.HasValue && s.ApprovedByUserId.Value != Guid.Empty)
+                .Select(s => s.ApprovedByUserId!.Value)
+                .Distinct()
+                .ToList();
+
+            foreach (var approverId in distinctApproverIds)
+            {
+                try
+                {
+                    var approverUser = await _userRepository.GetByIdAsync(approverId, cancellationToken);
+                    if (approverUser == null) continue;
+
+                    string? title = null;
+                    string? roleName = null;
+                    if (_tenantMemberRepository != null)
+                    {
+                        var memberships = await _tenantMemberRepository.GetMembersByUserAsync(approverId, cancellationToken);
+                        var activeMember = memberships
+                            .Where(m => !m.IsDeleted && !m.IsVacant)
+                            .OrderByDescending(m => app.TenantId != Guid.Empty && m.TenantId == app.TenantId)
+                            .FirstOrDefault();
+                        if (activeMember != null)
+                        {
+                            title = !string.IsNullOrWhiteSpace(activeMember.Designation)
+                                ? activeMember.Designation
+                                : (!string.IsNullOrWhiteSpace(activeMember.Position)
+                                    ? activeMember.Position
+                                    : (!string.IsNullOrWhiteSpace(activeMember.JobTitle)
+                                        ? activeMember.JobTitle
+                                        : activeMember.Role?.Name));
+                            roleName = activeMember.Role?.Name;
+                        }
+                    }
+
+                    var fullName = approverUser.GetFullName();
+                    if (!string.IsNullOrWhiteSpace(fullName))
+                    {
+                        soaApprovingOfficersById[approverId] = new ResolvedSoaApprovingOfficer(
+                            UserId: approverUser.Id,
+                            FullName: fullName,
+                            Title: title,
+                            RoleName: roleName,
+                            ESignature: approverUser.ESignature);
+                    }
+                }
+                catch
+                {
+                    // Never fail application detail lookup on optional approver profile enrichment
+                }
+            }
+        }
 
         var rawOrSources = (app.OrdersOfPayment ?? Enumerable.Empty<Domain.Entities.OrderOfPayment>())
             .Where(o => o.Status != Domain.Enums.OpStatus.Returned)
@@ -691,8 +765,22 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
                 OrNumbers = allOrNumbers,
                 PreparedByName = regionalSignatories.GetResolvedEvaluatorName(resolvedEvaluatorName),
                 PreparedByTitle = resolvedEvaluatorTitle,
-                ApprovedByName = resolvedApproverName,
-                ApprovedByTitle = resolvedApproverTitle,
+                ApprovedByName = SoaSignatoryResolver.Resolve(
+                    s,
+                    app,
+                    regionalConfigForSignatories,
+                    regionalSignatories,
+                    s.ApprovedByUserId.HasValue && soaApprovingOfficersById.TryGetValue(s.ApprovedByUserId.Value, out var officerForName)
+                        ? officerForName
+                        : null).Name,
+                ApprovedByTitle = SoaSignatoryResolver.Resolve(
+                    s,
+                    app,
+                    regionalConfigForSignatories,
+                    regionalSignatories,
+                    s.ApprovedByUserId.HasValue && soaApprovingOfficersById.TryGetValue(s.ApprovedByUserId.Value, out var officerForTitle)
+                        ? officerForTitle
+                        : null).Title,
                 LineItems = (s.LineItems ?? Enumerable.Empty<Domain.Entities.SoaLineItem>())
                     .OrderBy(li => li.ParticularColumnIndex)
                     .ThenBy(li => li.Id)

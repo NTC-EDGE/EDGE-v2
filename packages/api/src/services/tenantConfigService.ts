@@ -50,6 +50,7 @@ export const DEFAULT_TENANT_CONFIG: RegionalConfigDto = {
   requireIssuanceApprovalChain: false,
   returnToEvaluatorAfterRdApproval: true,
   endorsementOnlyEvaluationRoles: [...DEFAULT_ENDORSEMENT_ONLY_EVALUATION_ROLES],
+  soaApprovalSignatoryMode: 'ApprovingOfficer',
   reportSignatories: DEFAULT_REPORT_SIGNATORIES,
 };
 
@@ -138,6 +139,8 @@ export const updateTenantConfig = async (
       config.returnToEvaluatorAfterRdApproval ?? DEFAULT_TENANT_CONFIG.returnToEvaluatorAfterRdApproval,
     endorsementOnlyEvaluationRoles:
       config.endorsementOnlyEvaluationRoles ?? [...DEFAULT_ENDORSEMENT_ONLY_EVALUATION_ROLES],
+    soaApprovalSignatoryMode:
+      config.soaApprovalSignatoryMode ?? DEFAULT_TENANT_CONFIG.soaApprovalSignatoryMode,
     reportSignatories: config.reportSignatories ?? DEFAULT_REPORT_SIGNATORIES,
   };
 };

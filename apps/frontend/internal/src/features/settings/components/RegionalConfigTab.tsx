@@ -12,6 +12,7 @@ import {
 import { COLORS, SPACING, RADIUS, SHADOWS, TYPOGRAPHY, Icon as Lucide, useTheme } from '@edge/ui';
 import {
   ReportSignatoriesDto,
+  SoaApprovalSignatoryMode,
   useAdminRoles,
 } from '@edge/api';
 import { RegionalConfigCard, BranchOffice, BranchOfficeStats } from '../types/adminSettingsTypes';
@@ -69,8 +70,12 @@ interface RegionalConfigTabProps {
   onToggleRequireIssuanceApprovalChain?: (enabled: boolean) => Promise<boolean | void> | boolean | void;
   returnToEvaluatorAfterRdApproval?: boolean;
   onToggleReturnToEvaluatorAfterRdApproval?: (enabled: boolean) => Promise<boolean | void> | boolean | void;
+  soaApprovalSignatoryMode?: SoaApprovalSignatoryMode;
   reportSignatories?: ReportSignatoriesDto;
-  onSaveReportSignatories?: (signatories: ReportSignatoriesDto) => Promise<void> | void;
+  onSaveReportSignatories?: (
+    signatories: ReportSignatoriesDto,
+    soaApprovalSignatoryMode: SoaApprovalSignatoryMode
+  ) => Promise<void> | void;
   onEditConfig: (config: RegionalConfigCard) => void;
   onDeleteConfig: (id: string, name: string) => void;
   onAddBranchOffice: () => void;
@@ -113,6 +118,7 @@ export function RegionalConfigTab({
   onToggleRequireIssuanceApprovalChain,
   returnToEvaluatorAfterRdApproval = true,
   onToggleReturnToEvaluatorAfterRdApproval,
+  soaApprovalSignatoryMode = 'ApprovingOfficer',
   reportSignatories,
   onSaveReportSignatories,
   onEditConfig,
@@ -749,7 +755,14 @@ export function RegionalConfigTab({
   }, [configs]);
 
   const configuredSignatoriesSummary = useMemo(() => {
-    if (reportSignatories === undefined) return { label: 'Default', configured: 0 };
+    const modeShort =
+      soaApprovalSignatoryMode === 'RegionalDirector'
+        ? 'SOA: RD'
+        : soaApprovalSignatoryMode === 'ChiefEod'
+        ? 'SOA: Chief EOD'
+        : 'SOA: Approver';
+
+    if (reportSignatories === undefined) return { label: modeShort, configured: 0 };
     const names = [
       reportSignatories.regionalDirectorName,
       reportSignatories.chiefEodName,
@@ -760,10 +773,10 @@ export function RegionalConfigTab({
     ];
     const configured = names.filter((n) => typeof n === 'string' && n.trim().length > 0).length;
     return {
-      label: configured > 0 ? `${configured}/6 Set` : 'Default',
+      label: configured > 0 ? `${configured}/6 Set • ${modeShort}` : modeShort,
       configured,
     };
-  }, [reportSignatories]);
+  }, [reportSignatories, soaApprovalSignatoryMode]);
 
   return (
     <View style={[styles.container, { backgroundColor: colors.bg }]}>
@@ -2368,6 +2381,7 @@ export function RegionalConfigTab({
               <ReportSignatoriesCard
                 tenantId={tenantId}
                 signatories={reportSignatories}
+                soaApprovalSignatoryMode={soaApprovalSignatoryMode}
                 onSave={onSaveReportSignatories}
               />
             </CollapsibleConfigSection>

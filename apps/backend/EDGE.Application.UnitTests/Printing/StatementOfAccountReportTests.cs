@@ -360,6 +360,194 @@ public class StatementOfAccountReportTests
         Assert.Equal("Engr. Solo Evaluator", model.PreparedByName);
         Assert.Equal("Dir. Teodoro Regional", model.ApprovedByName);
         Assert.Contains("Regional Director", model.ApprovedByTitle);
+        Assert.Null(model.ApprovedBySignature);
+    }
+
+    [Fact]
+    public void StatementOfAccountPrintMapper_ApprovingOfficerMode_PrintsActualApprovingAccountant()
+    {
+        var appId = System.Guid.NewGuid();
+        var accountantId = System.Guid.NewGuid();
+        var app = new Domain.Entities.Application
+        {
+            Id = appId,
+            Status = Domain.Enums.ApplicationStatus.PendingPayment,
+            Office = "NTC Region X",
+            Histories = new System.Collections.Generic.List<Domain.Entities.ApplicationHistory>
+            {
+                new()
+                {
+                    StaffName = "Engr. Jane Evaluator",
+                    StaffRole = "Evaluator",
+                    Action = "Evaluation Completed",
+                    ToStatus = Domain.Enums.ApplicationStatus.ForAccountant,
+                    Timestamp = System.DateTime.UtcNow.AddHours(-2)
+                },
+                new()
+                {
+                    PerformedByUserId = accountantId,
+                    StaffName = "Maria Clara Accountant",
+                    StaffRole = "Accountant",
+                    Action = "SOA Approved by Accountant",
+                    ToStatus = Domain.Enums.ApplicationStatus.PendingPayment,
+                    Timestamp = System.DateTime.UtcNow.AddHours(-1)
+                }
+            }
+        };
+
+        var soa = new Domain.Entities.StatementOfAccount
+        {
+            ApplicationId = appId,
+            SoaNumber = "SOA-2026-ACCT-01",
+            Status = Domain.Enums.SoaStatus.Approved,
+            ApprovedByUserId = accountantId,
+            ApprovedAt = System.DateTime.UtcNow.AddHours(-1),
+            DueDate = System.DateTime.UtcNow.AddDays(15)
+        };
+
+        var regionalConfig = new EDGE.Application.Common.Interfaces.RegionalConfigurationDto
+        {
+            SoaApprovalSignatoryMode = EDGE.Application.Common.Interfaces.SoaApprovalSignatoryModes.ApprovingOfficer,
+            ReportSignatories = new EDGE.Application.Common.Interfaces.ReportSignatoriesDto
+            {
+                RegionalDirectorName = "Dir. Teodoro Regional",
+                RegionalDirectorTitle = "Regional Director"
+            }
+        };
+
+        var approvingOfficer = new EDGE.Application.Applications.Helpers.ResolvedSoaApprovingOfficer(
+            UserId: accountantId,
+            FullName: "Maria Clara Accountant",
+            Title: "Regional Accountant III",
+            RoleName: "Accountant",
+            ESignature: "sig-file-guid");
+
+        var model = StatementOfAccountPrintMapper.MapToPrintModel(
+            soa: soa,
+            app: app,
+            regionalConfig: regionalConfig,
+            actualApprovingOfficer: approvingOfficer);
+
+        Assert.Equal("Maria Clara Accountant", model.ApprovedByName);
+        Assert.Contains("Regional Accountant III", model.ApprovedByTitle);
+        Assert.Equal(accountantId, model.ApprovedByUserId);
+        Assert.Equal("sig-file-guid", model.ApprovedBySignature);
+    }
+
+    [Fact]
+    public void StatementOfAccountPrintMapper_RegionalDirectorMode_PrintsRdOnReportOnly_WhileLogsKeepAccountant()
+    {
+        var appId = System.Guid.NewGuid();
+        var accountantId = System.Guid.NewGuid();
+        var app = new Domain.Entities.Application
+        {
+            Id = appId,
+            Status = Domain.Enums.ApplicationStatus.PendingPayment,
+            Office = "NTC Region X",
+            Histories = new System.Collections.Generic.List<Domain.Entities.ApplicationHistory>
+            {
+                new()
+                {
+                    PerformedByUserId = accountantId,
+                    StaffName = "Maria Clara Accountant",
+                    StaffRole = "Accountant",
+                    Action = "SOA Approved by Accountant",
+                    ToStatus = Domain.Enums.ApplicationStatus.PendingPayment,
+                    Timestamp = System.DateTime.UtcNow.AddHours(-1)
+                }
+            }
+        };
+
+        var soa = new Domain.Entities.StatementOfAccount
+        {
+            ApplicationId = appId,
+            SoaNumber = "SOA-2026-RD-01",
+            Status = Domain.Enums.SoaStatus.Approved,
+            ApprovedByUserId = accountantId,
+            ApprovedAt = System.DateTime.UtcNow.AddHours(-1),
+            DueDate = System.DateTime.UtcNow.AddDays(15)
+        };
+
+        var regionalConfig = new EDGE.Application.Common.Interfaces.RegionalConfigurationDto
+        {
+            SoaApprovalSignatoryMode = EDGE.Application.Common.Interfaces.SoaApprovalSignatoryModes.RegionalDirector,
+            ReportSignatories = new EDGE.Application.Common.Interfaces.ReportSignatoriesDto
+            {
+                RegionalDirectorName = "Dir. Teodoro Regional",
+                RegionalDirectorTitle = "Regional Director"
+            }
+        };
+
+        var liveSignatories = new EDGE.Application.Applications.Dtos.RegionalSignatoriesDto
+        {
+            ChiefEodName = "Engr. Roberto Chief",
+            ChiefEodTitle = "Chief, Enforcement & Operations Division",
+            RegionalDirectorName = "Dir. Teodoro Regional",
+            RegionalDirectorTitle = "Regional Director",
+            RegionalDirectorSignature = "rd-sig-guid",
+            RegionCode = "R10"
+        };
+
+        var approvingOfficer = new EDGE.Application.Applications.Helpers.ResolvedSoaApprovingOfficer(
+            UserId: accountantId,
+            FullName: "Maria Clara Accountant",
+            Title: "Regional Accountant III",
+            RoleName: "Accountant",
+            ESignature: "acct-sig-guid");
+
+        var model = StatementOfAccountPrintMapper.MapToPrintModel(
+            soa: soa,
+            app: app,
+            regionalSignatories: liveSignatories,
+            regionalConfig: regionalConfig,
+            actualApprovingOfficer: approvingOfficer);
+
+        // SOA document prints RD's name, title, and RD's e-signature
+        Assert.Equal("Dir. Teodoro Regional", model.ApprovedByName);
+        Assert.Contains("Regional Director", model.ApprovedByTitle);
+        Assert.Equal("rd-sig-guid", model.ApprovedBySignature);
+
+        // Audit trail and SOA entity still record the actual approving Accountant
+        Assert.Equal(accountantId, soa.ApprovedByUserId);
+        Assert.Equal("Maria Clara Accountant", app.Histories.First().StaffName);
+    }
+
+    [Fact]
+    public void StatementOfAccountPrintMapper_RegionalDirectorMode_DoesNotStampSignatureBeforeApproval()
+    {
+        var appId = System.Guid.NewGuid();
+        var soa = new Domain.Entities.StatementOfAccount
+        {
+            ApplicationId = appId,
+            SoaNumber = "SOA-2026-PENDING-RD",
+            Status = Domain.Enums.SoaStatus.Pending,
+            DueDate = System.DateTime.UtcNow.AddDays(15)
+        };
+
+        var regionalConfig = new EDGE.Application.Common.Interfaces.RegionalConfigurationDto
+        {
+            SoaApprovalSignatoryMode = EDGE.Application.Common.Interfaces.SoaApprovalSignatoryModes.RegionalDirector,
+            ReportSignatories = new EDGE.Application.Common.Interfaces.ReportSignatoriesDto
+            {
+                RegionalDirectorName = "Dir. Teodoro Regional",
+                RegionalDirectorTitle = "Regional Director"
+            }
+        };
+
+        var liveSignatories = new EDGE.Application.Applications.Dtos.RegionalSignatoriesDto
+        {
+            RegionalDirectorName = "Dir. Teodoro Regional",
+            RegionalDirectorSignature = "rd-sig-guid"
+        };
+
+        var model = StatementOfAccountPrintMapper.MapToPrintModel(
+            soa: soa,
+            regionalSignatories: liveSignatories,
+            regionalConfig: regionalConfig);
+
+        Assert.Equal("Dir. Teodoro Regional", model.ApprovedByName);
+        Assert.Null(model.ApprovedBySignature);
+        Assert.Null(model.ApprovedByUserId);
     }
 
     private static void SavePdfToTemp(string filename, byte[] bytes)
