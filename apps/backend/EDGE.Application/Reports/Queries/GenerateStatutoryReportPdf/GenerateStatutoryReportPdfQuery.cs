@@ -18,5 +18,8 @@ public sealed record GenerateStatutoryReportPdfQuery(
     string? RoleFilter = null,
     string? ExpiryStatus = null,
     string? DocumentType = null,
-    string? RenewalStatus = null
+    string? RenewalStatus = null,
+    string? BillingStatus = null,
+    string? FilingIntent = null,
+    string? PaymentMethod = null
 ) : IRequest<ApiResponse<StatutoryReportPdfResult>>;

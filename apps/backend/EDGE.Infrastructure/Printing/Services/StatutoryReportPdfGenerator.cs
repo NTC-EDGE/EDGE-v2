@@ -56,7 +56,12 @@ public sealed class StatutoryReportPdfGenerator : IStatutoryReportPdfGenerator
             ExpiringAuthorizationsReport = data.ExpiringAuthorizationsReport,
             ExpiryStatusFilter = data.ExpiryStatusFilter,
             DocumentTypeFilter = data.DocumentTypeFilter,
-            RenewalStatusFilter = data.RenewalStatusFilter
+            RenewalStatusFilter = data.RenewalStatusFilter,
+            SoaReport = data.SoaReport,
+            OpReport = data.OpReport,
+            BillingStatusFilter = data.BillingStatusFilter,
+            FilingIntentFilter = data.FilingIntentFilter,
+            PaymentMethodFilter = data.PaymentMethodFilter
         };
 
         return _printingService.PrintStatutoryReport(model);

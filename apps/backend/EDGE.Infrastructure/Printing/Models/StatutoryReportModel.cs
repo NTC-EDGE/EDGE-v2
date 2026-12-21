@@ -51,4 +51,9 @@ public class StatutoryReportModel
     public string? ExpiryStatusFilter { get; set; }
     public string? DocumentTypeFilter { get; set; }
     public string? RenewalStatusFilter { get; set; }
+    public SoaReportDto? SoaReport { get; set; }
+    public OpReportDto? OpReport { get; set; }
+    public string? BillingStatusFilter { get; set; }
+    public string? FilingIntentFilter { get; set; }
+    public string? PaymentMethodFilter { get; set; }
 }

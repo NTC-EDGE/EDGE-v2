@@ -26,6 +26,7 @@ public class GetOperationalReportStatisticsQueryHandler : IRequestHandler<GetOpe
     private readonly ICurrentUserService _currentUserService;
     private readonly IFieldOfficeRepository? _fieldOfficeRepository;
     private readonly ITenantDataVisibilityService? _tenantDataVisibilityService;
+    private readonly ISoaOpReportRepository? _soaOpReportRepository;
 
     public GetOperationalReportStatisticsQueryHandler(
         IApplicationFullRepository applicationRepository,
@@ -34,7 +35,8 @@ public class GetOperationalReportStatisticsQueryHandler : IRequestHandler<GetOpe
         ITenantContextService tenantContextService,
         ICurrentUserService currentUserService,
         IFieldOfficeRepository? fieldOfficeRepository = null,
-        ITenantDataVisibilityService? tenantDataVisibilityService = null)
+        ITenantDataVisibilityService? tenantDataVisibilityService = null,
+        ISoaOpReportRepository? soaOpReportRepository = null)
     {
         _applicationRepository = applicationRepository;
         _tenantRepository = tenantRepository;
@@ -43,6 +45,7 @@ public class GetOperationalReportStatisticsQueryHandler : IRequestHandler<GetOpe
         _currentUserService = currentUserService;
         _fieldOfficeRepository = fieldOfficeRepository;
         _tenantDataVisibilityService = tenantDataVisibilityService;
+        _soaOpReportRepository = soaOpReportRepository;
     }
 
     public async Task<ApiResponse<OperationalReportStatisticsDto>> Handle(GetOperationalReportStatisticsQuery request, CancellationToken cancellationToken)
@@ -513,6 +516,72 @@ public class GetOperationalReportStatisticsQueryHandler : IRequestHandler<GetOpe
             (!string.IsNullOrEmpty(a.ServiceCategory) && (a.ServiceCategory.Contains("Exam", StringComparison.OrdinalIgnoreCase) || a.ServiceCategory.Contains("Operator", StringComparison.OrdinalIgnoreCase))) ||
             (!string.IsNullOrEmpty(a.ServiceName) && (a.ServiceName.Contains("Exam", StringComparison.OrdinalIgnoreCase) || a.ServiceName.Contains("Operator", StringComparison.OrdinalIgnoreCase) || a.ServiceName.Contains("ROCE", StringComparison.OrdinalIgnoreCase))));
 
+        int soaRecordCount = filteredTx.Count;
+        decimal soaTotalAmount = totalInvoiced;
+        int opRecordCount = filteredTx.Count;
+        decimal opTotalAmountDue = totalInvoiced;
+        decimal opTotalAmountPaid = totalCollected;
+        if (_soaOpReportRepository != null && targetTenantId.HasValue && targetTenantId.Value != Guid.Empty && !skipAllGlobalOperationalData)
+        {
+            DateTime? periodStartUtc = null;
+            DateTime? periodEndUtc = null;
+            if (periodMode == "custom" || (string.IsNullOrWhiteSpace(request.PeriodMode) && request.StartDate.HasValue && request.EndDate.HasValue))
+            {
+                periodStartUtc = request.StartDate.HasValue ? DateTime.SpecifyKind(request.StartDate.Value.Date, DateTimeKind.Utc) : null;
+                periodEndUtc = request.EndDate.HasValue ? DateTime.SpecifyKind(request.EndDate.Value.Date.AddDays(1).AddTicks(-1), DateTimeKind.Utc) : null;
+            }
+            else if (periodMode == "monthly")
+            {
+                var start = new DateTime(activeYear, activeMonth + 1, 1, 0, 0, 0, DateTimeKind.Utc);
+                periodStartUtc = start;
+                periodEndUtc = start.AddMonths(1).AddTicks(-1);
+            }
+            else if (periodMode == "quarterly")
+            {
+                var startMonth = (activeQuarter - 1) * 3 + 1;
+                var start = new DateTime(activeYear, startMonth, 1, 0, 0, 0, DateTimeKind.Utc);
+                periodStartUtc = start;
+                periodEndUtc = start.AddMonths(3).AddTicks(-1);
+            }
+            else if (periodMode == "yearly")
+            {
+                var start = new DateTime(activeYear, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+                periodStartUtc = start;
+                periodEndUtc = start.AddYears(1).AddTicks(-1);
+            }
+            else
+            {
+                periodStartUtc = DateTime.UtcNow.AddDays(-30);
+                periodEndUtc = DateTime.UtcNow;
+            }
+
+            List<string>? billingOfficeTokens = null;
+            if (!string.IsNullOrWhiteSpace(request.FieldOffices) && !string.Equals(request.FieldOffices.Trim(), "all", StringComparison.OrdinalIgnoreCase))
+            {
+                billingOfficeTokens = request.FieldOffices
+                    .Split(new[] { ',', ';', '|' }, StringSplitOptions.RemoveEmptyEntries)
+                    .Select(s => s.Trim())
+                    .Where(s => s.Length > 0 && !s.Equals("ALL", StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+                if (billingOfficeTokens.Count == 0) billingOfficeTokens = null;
+            }
+
+            var counts = await _soaOpReportRepository.GetPeriodBillingCountsAsync(
+                targetTenantId.Value,
+                periodStartUtc,
+                periodEndUtc,
+                billingOfficeTokens,
+                cancellationToken);
+            soaRecordCount = counts.SoaCount;
+            soaTotalAmount = counts.SoaTotal;
+            opRecordCount = counts.OpCount;
+            opTotalAmountDue = counts.OpTotalDue;
+            opTotalAmountPaid = counts.OpTotalPaid;
+        }
+        var opCollectionCompliance = opTotalAmountDue > 0m
+            ? (int)Math.Round((double)(opTotalAmountPaid / opTotalAmountDue) * 100.0)
+            : 100;
+
         var statutorySummaries = new List<StatutoryReportSummaryDto>
         {
             new(
@@ -646,6 +715,28 @@ public class GetOperationalReportStatisticsQueryHandler : IRequestHandler<GetOpe
                 RecordCount: approvedCount,
                 ComplianceRate: approvalRate,
                 TotalAmount: null
+            ),
+            new(
+                Code: ReportConstants.SoaRegister.Code,
+                Title: ReportConstants.SoaRegister.Title,
+                Agency: ReportConstants.SoaRegister.Agency,
+                Frequency: ReportConstants.SoaRegister.Frequency,
+                LegalBasis: ReportConstants.SoaRegister.LegalBasis,
+                BadgeColor: ReportConstants.SoaRegister.BadgeColor,
+                RecordCount: soaRecordCount,
+                ComplianceRate: 100,
+                TotalAmount: soaTotalAmount
+            ),
+            new(
+                Code: ReportConstants.OpRegister.Code,
+                Title: ReportConstants.OpRegister.Title,
+                Agency: ReportConstants.OpRegister.Agency,
+                Frequency: ReportConstants.OpRegister.Frequency,
+                LegalBasis: ReportConstants.OpRegister.LegalBasis,
+                BadgeColor: ReportConstants.OpRegister.BadgeColor,
+                RecordCount: opRecordCount,
+                ComplianceRate: opCollectionCompliance,
+                TotalAmount: opTotalAmountDue
             ),
             new(
                 Code: ReportConstants.BarNo1.Code,

@@ -38,6 +38,7 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
     private readonly IOrBookletRepository? _orBookletRepository;
     private readonly IOfficerProcessingReportRepository? _officerProcessingReportRepository;
     private readonly IExpiringAuthorizationsReportRepository? _expiringAuthorizationsReportRepository;
+    private readonly ISoaOpReportRepository? _soaOpReportRepository;
 
     public GenerateStatutoryReportPdfQueryHandler(
         IApplicationFullRepository applicationRepository,
@@ -57,7 +58,8 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
         IUacsAccountRepository? uacsAccountRepository = null,
         IOrBookletRepository? orBookletRepository = null,
         IOfficerProcessingReportRepository? officerProcessingReportRepository = null,
-        IExpiringAuthorizationsReportRepository? expiringAuthorizationsReportRepository = null)
+        IExpiringAuthorizationsReportRepository? expiringAuthorizationsReportRepository = null,
+        ISoaOpReportRepository? soaOpReportRepository = null)
     {
         _applicationRepository = applicationRepository;
         _tenantRepository = tenantRepository;
@@ -77,6 +79,7 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
         _orBookletRepository = orBookletRepository;
         _officerProcessingReportRepository = officerProcessingReportRepository;
         _expiringAuthorizationsReportRepository = expiringAuthorizationsReportRepository;
+        _soaOpReportRepository = soaOpReportRepository;
     }
 
     public async Task<ApiResponse<StatutoryReportPdfResult>> Handle(
@@ -736,6 +739,8 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
             ReportConstants.AppVol01,
             ReportConstants.ExamMst01,
             ReportConstants.ExpiringAuthorizations,
+            ReportConstants.SoaRegister,
+            ReportConstants.OpRegister,
             ReportConstants.BarNo1,
             ReportConstants.BTrCoa01,
             ReportConstants.ArtaRa11032,
@@ -977,6 +982,56 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
                 cancellationToken: cancellationToken);
         }
 
+        SoaReportDto? soaReport = null;
+        OpReportDto? opReport = null;
+        if ((normalizedCode == ReportConstants.SoaRegister.Code || normalizedCode == ReportConstants.OpRegister.Code) &&
+            _soaOpReportRepository != null &&
+            targetTenantId.HasValue && targetTenantId.Value != Guid.Empty &&
+            !skipAllGlobalOperationalData)
+        {
+            List<string>? parsedBillingOffices = null;
+            if (!string.IsNullOrWhiteSpace(request.FieldOffices))
+            {
+                parsedBillingOffices = request.FieldOffices
+                    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Where(o => !o.Equals("ALL", StringComparison.OrdinalIgnoreCase))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                if (parsedBillingOffices.Count == 0) parsedBillingOffices = null;
+            }
+
+            var billingStartUtc = DateTime.SpecifyKind(filterStart.Date, DateTimeKind.Utc);
+            var billingEndUtc = DateTime.SpecifyKind(filterEnd.Date.AddDays(1).AddTicks(-1), DateTimeKind.Utc);
+            var serviceArg = string.IsNullOrWhiteSpace(trimmedSecondary) || trimmedSecondary.Equals("all", StringComparison.OrdinalIgnoreCase)
+                ? null
+                : trimmedSecondary;
+
+            if (normalizedCode == ReportConstants.SoaRegister.Code)
+            {
+                soaReport = await _soaOpReportRepository.GetSoaReportAsync(
+                    tenantId: targetTenantId.Value,
+                    startDateUtc: billingStartUtc,
+                    endDateUtc: billingEndUtc,
+                    fieldOffices: parsedBillingOffices,
+                    soaStatus: request.BillingStatus,
+                    filingIntent: request.FilingIntent,
+                    serviceName: serviceArg,
+                    cancellationToken: cancellationToken);
+            }
+            else
+            {
+                opReport = await _soaOpReportRepository.GetOpReportAsync(
+                    tenantId: targetTenantId.Value,
+                    startDateUtc: billingStartUtc,
+                    endDateUtc: billingEndUtc,
+                    fieldOffices: parsedBillingOffices,
+                    opStatus: request.BillingStatus,
+                    paymentMethod: request.PaymentMethod,
+                    serviceName: serviceArg,
+                    cancellationToken: cancellationToken);
+            }
+        }
+
         var documentData = new StatutoryReportDocumentData
         {
             Code = matchedTemplate.Code,
@@ -1018,7 +1073,12 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
             ExpiringAuthorizationsReport = expiringAuthorizationsReport,
             ExpiryStatusFilter = string.IsNullOrWhiteSpace(request.ExpiryStatus) ? null : request.ExpiryStatus.Trim(),
             DocumentTypeFilter = string.IsNullOrWhiteSpace(request.DocumentType) ? null : request.DocumentType.Trim(),
-            RenewalStatusFilter = string.IsNullOrWhiteSpace(request.RenewalStatus) ? null : request.RenewalStatus.Trim()
+            RenewalStatusFilter = string.IsNullOrWhiteSpace(request.RenewalStatus) ? null : request.RenewalStatus.Trim(),
+            SoaReport = soaReport,
+            OpReport = opReport,
+            BillingStatusFilter = string.IsNullOrWhiteSpace(request.BillingStatus) ? null : request.BillingStatus.Trim(),
+            FilingIntentFilter = string.IsNullOrWhiteSpace(request.FilingIntent) ? null : request.FilingIntent.Trim(),
+            PaymentMethodFilter = string.IsNullOrWhiteSpace(request.PaymentMethod) ? null : request.PaymentMethod.Trim()
         };
 
         byte[] pdfBytes = _pdfGenerator.GeneratePdf(documentData);

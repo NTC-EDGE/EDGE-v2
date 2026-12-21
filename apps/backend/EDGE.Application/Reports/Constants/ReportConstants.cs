@@ -226,4 +226,22 @@ public static class ReportConstants
         LegalBasis: "Radio Control Act (Act 3846) & NTC Licensing Renewal Regulations",
         BadgeColor: "#E11D48"
     );
+
+    public static readonly StatutoryTemplate SoaRegister = new(
+        Code: "NTC-SOA-REG",
+        Title: "Statement of Account (SOA) Summary & Register Report",
+        Agency: "National Telecommunications Commission (NTC)",
+        Frequency: "Monthly",
+        LegalBasis: "NTC Revenue Assessment & Billing Guidelines / GAM Vol. I",
+        BadgeColor: "#0369A1"
+    );
+
+    public static readonly StatutoryTemplate OpRegister = new(
+        Code: "NTC-OP-REG",
+        Title: "Order of Payment (OP) Summary & Register Report",
+        Agency: "National Telecommunications Commission (NTC)",
+        Frequency: "Monthly",
+        LegalBasis: "COA GAM Vol. I Appendix 28 & NTC Treasury Billing Controls",
+        BadgeColor: "#1D4ED8"
+    );
 }

@@ -116,6 +116,7 @@ public static class DependencyInjection
         services.AddScoped<IOfficialReceiptRepository, OfficialReceiptRepository>();
         services.AddScoped<IOfficerProcessingReportRepository, OfficerProcessingReportRepository>();
         services.AddScoped<IExpiringAuthorizationsReportRepository, ExpiringAuthorizationsReportRepository>();
+        services.AddScoped<ISoaOpReportRepository, SoaOpReportRepository>();
         services.AddScoped<IAgencyBankAccountRepository, AgencyBankAccountRepository>();
         services.AddScoped<IBankDepositRepository, BankDepositRepository>();
         services.AddScoped<IDocumentTypeRepository, DocumentTypeRepository>();

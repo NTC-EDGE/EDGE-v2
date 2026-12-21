@@ -202,13 +202,15 @@ public class GetOperationalReportStatisticsQueryHandlerTests
         marchBucket.TotalApplications.Should().Be(3);
         marchBucket.TotalRevenue.Should().Be(5000m);
 
-        // Statutory report summaries: 18 standard forms (12 regional + 6 general)
-        data.StatutoryReports.Should().HaveCount(18);
+        // Statutory report summaries: 20 standard forms (14 regional + 6 general)
+        data.StatutoryReports.Should().HaveCount(20);
         data.StatutoryReports.Should().Contain(r => r.Code == "NTC-MIS-OPS");
         data.StatutoryReports.Should().Contain(r => r.Code == "NTC-COA-APP26-M");
         data.StatutoryReports.Should().Contain(r => r.Code == "NTC-COA-APP26-D");
         data.StatutoryReports.Should().Contain(r => r.Code == "NTC-BIR-DST-01");
         data.StatutoryReports.Should().Contain(r => r.Code == "NTC-BTR-INC-01");
+        data.StatutoryReports.Should().Contain(r => r.Code == "NTC-SOA-REG");
+        data.StatutoryReports.Should().Contain(r => r.Code == "NTC-OP-REG");
         data.StatutoryReports.Should().Contain(r => r.Code == "NTC-APP-SUM-EVAL");
         data.StatutoryReports.Should().Contain(r => r.Code == "NTC-STAFF-PROC");
         data.StatutoryReports.Should().Contain(r => r.Code == "NTC-EXP-AUTH");

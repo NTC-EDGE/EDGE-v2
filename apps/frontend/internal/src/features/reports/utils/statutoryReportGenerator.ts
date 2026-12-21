@@ -176,6 +176,62 @@ export const STATUTORY_REPORTS_LIST: StatutoryReportMetadata[] = [
     ],
   },
   {
+    code: 'NTC-SOA-REG',
+    title: 'Statement of Account (SOA) Summary & Register Report',
+    subTitle: 'Regional Assessment & SOA Billing Register by Status, Intent & Service',
+    agency: 'National Telecommunications Commission (NTC)',
+    frequency: 'Monthly',
+    legalBasis: 'NTC Revenue Assessment & Billing Guidelines / GAM Vol. I',
+    description:
+      'Aggregated summary and detailed register of all Statements of Account issued in the period, filterable by SOA status, Regular vs Assessment-Only intent, service, and field office.',
+    category: 'Finance',
+    badgeColor: '#0369A1',
+    requiresDateRange: true,
+    filterType: 'soa-register',
+    formatOptions: [
+      {
+        id: 'standard',
+        label: 'Summary Matrix (By Status & Service)',
+        shortLabel: 'Summary Matrix',
+        description: 'KPI totals with SOA breakdown by status (Approved, For OP, Pending, Returned) and service.',
+      },
+      {
+        id: 'ntc-sheet',
+        label: 'Detailed SOA Register (Per SOA)',
+        shortLabel: 'Detailed Register',
+        description: 'Landscape register listing SOA number, date, payor, service, intent, status, linked OP, approver, and assessed amount.',
+      },
+    ],
+  },
+  {
+    code: 'NTC-OP-REG',
+    title: 'Order of Payment (OP) Summary & Register Report',
+    subTitle: 'Regional Order of Payment Billing, Collection & Balance Register',
+    agency: 'National Telecommunications Commission (NTC)',
+    frequency: 'Monthly',
+    legalBasis: 'COA GAM Vol. I Appendix 28 & NTC Treasury Billing Controls',
+    description:
+      'Aggregated summary and detailed register of Orders of Payment billed, paid, processing, or returned, showing collection rate, payment methods, Official Receipt numbers, and outstanding balances.',
+    category: 'Finance',
+    badgeColor: '#1D4ED8',
+    requiresDateRange: true,
+    filterType: 'op-register',
+    formatOptions: [
+      {
+        id: 'standard',
+        label: 'Summary Matrix (By Status, Method & Service)',
+        shortLabel: 'Summary Matrix',
+        description: 'KPI totals (Billed, Collected, Balance, Collection Rate) grouped by OP status, payment method, and service.',
+      },
+      {
+        id: 'ntc-sheet',
+        label: 'Detailed OP Register (Per OP)',
+        shortLabel: 'Detailed Register',
+        description: 'Landscape register listing OP number, SOA number, payor, status, payment method, OR number, date paid, due, paid, and balance.',
+      },
+    ],
+  },
+  {
     code: 'NTC-APP-SUM-EVAL',
     title: 'Application Summary Report by Evaluator',
     subTitle: 'Staff Productivity & Regional Regulatory Evaluator Audit',

@@ -54,6 +54,11 @@ public sealed class StatutoryReportDocumentData
     public string? ExpiryStatusFilter { get; init; }
     public string? DocumentTypeFilter { get; init; }
     public string? RenewalStatusFilter { get; init; }
+    public SoaReportDto? SoaReport { get; init; }
+    public OpReportDto? OpReport { get; init; }
+    public string? BillingStatusFilter { get; init; }
+    public string? FilingIntentFilter { get; init; }
+    public string? PaymentMethodFilter { get; init; }
 }
 
 public sealed record StatutoryReportPdfResult(

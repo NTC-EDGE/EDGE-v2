@@ -17,7 +17,9 @@ export type StatutoryReportCode =
   | 'NTC-APP-SUM-ENT'
   | 'NTC-APP-VOL-01'
   | 'NTC-EXAM-MST-01'
-  | 'NTC-EXP-AUTH';
+  | 'NTC-EXP-AUTH'
+  | 'NTC-SOA-REG'
+  | 'NTC-OP-REG';
 
 export type SubmissionAgency =
   | 'DBM & NEDA'
@@ -52,7 +54,7 @@ export interface StatutoryReportMetadata {
   category: 'Operations' | 'Finance' | 'Compliance' | 'Spectrum' | 'CSAT' | 'Enforcement';
   badgeColor: string;
   requiresDateRange?: boolean;
-  filterType?: 'evaluator' | 'officer' | 'service' | 'entity' | 'schedule' | 'dateRange' | 'csmScope' | 'application-expiry' | 'none';
+  filterType?: 'evaluator' | 'officer' | 'service' | 'entity' | 'schedule' | 'dateRange' | 'csmScope' | 'application-expiry' | 'soa-register' | 'op-register' | 'none';
   formatOptions?: StatutoryReportFormatOption[];
 }
 

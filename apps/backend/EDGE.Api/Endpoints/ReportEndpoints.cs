@@ -12,7 +12,9 @@ using EDGE.Application.Reports.DTOs;
 using EDGE.Application.Reports.Queries.GenerateStatutoryReportExcel;
 using EDGE.Application.Reports.Queries.GenerateStatutoryReportPdf;
 using EDGE.Application.Reports.Queries.GetExpiringAuthorizationsReport;
+using EDGE.Application.Reports.Queries.GetOpReport;
 using EDGE.Application.Reports.Queries.GetOperationalReportStatistics;
+using EDGE.Application.Reports.Queries.GetSoaReport;
 using EDGE.Application.Reports.Queries.GetStaffProcessingReport;
 
 namespace EDGE.Api.Endpoints;
@@ -49,6 +51,22 @@ public static class ReportEndpoints
             .Produces(StatusCodes.Status401Unauthorized)
             .Produces(StatusCodes.Status403Forbidden);
 
+        group.MapGet("/soa-register", GetSoaReport)
+            .WithName("GetSoaReport")
+            .WithSummary("Retrieve Statement of Account (SOA) summary and register report.")
+            .Produces<ApiResponse<SoaReportDto>>(StatusCodes.Status200OK)
+            .ProducesValidationProblem(StatusCodes.Status400BadRequest)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces(StatusCodes.Status403Forbidden);
+
+        group.MapGet("/op-register", GetOpReport)
+            .WithName("GetOpReport")
+            .WithSummary("Retrieve Order of Payment (OP) summary and register report.")
+            .Produces<ApiResponse<OpReportDto>>(StatusCodes.Status200OK)
+            .ProducesValidationProblem(StatusCodes.Status400BadRequest)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces(StatusCodes.Status403Forbidden);
+
         group.MapGet("/statutory/print", PrintStatutoryReport)
             .RequireRateLimiting(EDGE.Api.Services.RateLimitPolicies.HeavyCompute)
             .WithName("PrintStatutoryReport")
@@ -72,6 +90,9 @@ public static class ReportEndpoints
             [FromQuery] string? expiryStatus,
             [FromQuery] string? documentType,
             [FromQuery] string? renewalStatus,
+            [FromQuery] string? billingStatus,
+            [FromQuery] string? filingIntent,
+            [FromQuery] string? paymentMethod,
             HttpContext httpContext,
             IMediator mediator,
             IValidator<GenerateStatutoryReportPdfQuery> validator,
@@ -90,6 +111,9 @@ public static class ReportEndpoints
                 expiryStatus,
                 documentType,
                 renewalStatus,
+                billingStatus,
+                filingIntent,
+                paymentMethod,
                 httpContext,
                 mediator,
                 validator,
@@ -254,6 +278,94 @@ public static class ReportEndpoints
         return Results.Ok(result);
     }
 
+    public static async Task<IResult> GetSoaReport(
+        [FromQuery] Guid? tenantId,
+        [FromQuery] DateTime? startDate,
+        [FromQuery] DateTime? endDate,
+        [FromQuery] string? fieldOffices,
+        [FromQuery] string? soaStatus,
+        [FromQuery] string? filingIntent,
+        [FromQuery] string? serviceName,
+        IMediator mediator,
+        IValidator<GetSoaReportQuery> validator,
+        CancellationToken cancellationToken)
+    {
+        var query = new GetSoaReportQuery(
+            TenantId: tenantId,
+            StartDate: startDate,
+            EndDate: endDate,
+            FieldOffices: fieldOffices,
+            SoaStatus: soaStatus,
+            FilingIntent: filingIntent,
+            ServiceName: serviceName);
+
+        var validationResult = await validator.ValidateAsync(query, cancellationToken);
+        if (!validationResult.IsValid)
+        {
+            return Results.ValidationProblem(validationResult.ToDictionary());
+        }
+
+        var result = await mediator.Send(query, cancellationToken);
+        if (!result.Succeeded)
+        {
+            if (result.Message != null && result.Message.StartsWith("403", StringComparison.OrdinalIgnoreCase))
+            {
+                return Results.Forbid();
+            }
+            if (result.Message != null && result.Message.StartsWith("401", StringComparison.OrdinalIgnoreCase))
+            {
+                return Results.Unauthorized();
+            }
+            return Results.BadRequest(result);
+        }
+
+        return Results.Ok(result);
+    }
+
+    public static async Task<IResult> GetOpReport(
+        [FromQuery] Guid? tenantId,
+        [FromQuery] DateTime? startDate,
+        [FromQuery] DateTime? endDate,
+        [FromQuery] string? fieldOffices,
+        [FromQuery] string? opStatus,
+        [FromQuery] string? paymentMethod,
+        [FromQuery] string? serviceName,
+        IMediator mediator,
+        IValidator<GetOpReportQuery> validator,
+        CancellationToken cancellationToken)
+    {
+        var query = new GetOpReportQuery(
+            TenantId: tenantId,
+            StartDate: startDate,
+            EndDate: endDate,
+            FieldOffices: fieldOffices,
+            OpStatus: opStatus,
+            PaymentMethod: paymentMethod,
+            ServiceName: serviceName);
+
+        var validationResult = await validator.ValidateAsync(query, cancellationToken);
+        if (!validationResult.IsValid)
+        {
+            return Results.ValidationProblem(validationResult.ToDictionary());
+        }
+
+        var result = await mediator.Send(query, cancellationToken);
+        if (!result.Succeeded)
+        {
+            if (result.Message != null && result.Message.StartsWith("403", StringComparison.OrdinalIgnoreCase))
+            {
+                return Results.Forbid();
+            }
+            if (result.Message != null && result.Message.StartsWith("401", StringComparison.OrdinalIgnoreCase))
+            {
+                return Results.Unauthorized();
+            }
+            return Results.BadRequest(result);
+        }
+
+        return Results.Ok(result);
+    }
+
     public static async Task<IResult> PrintStatutoryReport(
         [FromQuery] string? code,
         [FromQuery] Guid? tenantId,
@@ -268,6 +380,9 @@ public static class ReportEndpoints
         [FromQuery] string? expiryStatus,
         [FromQuery] string? documentType,
         [FromQuery] string? renewalStatus,
+        [FromQuery] string? billingStatus,
+        [FromQuery] string? filingIntent,
+        [FromQuery] string? paymentMethod,
         HttpContext httpContext,
         IMediator mediator,
         IValidator<GenerateStatutoryReportPdfQuery> validator,
@@ -287,7 +402,10 @@ public static class ReportEndpoints
             RoleFilter: roleFilter,
             ExpiryStatus: expiryStatus,
             DocumentType: documentType,
-            RenewalStatus: renewalStatus);
+            RenewalStatus: renewalStatus,
+            BillingStatus: billingStatus,
+            FilingIntent: filingIntent,
+            PaymentMethod: paymentMethod);
 
         var validationResult = await validator.ValidateAsync(query, cancellationToken);
         if (!validationResult.IsValid)
