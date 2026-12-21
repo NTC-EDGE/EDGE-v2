@@ -45,6 +45,21 @@ public sealed class GenerateStatutoryReportPdfQueryValidator : AbstractValidator
             .When(x => !string.IsNullOrWhiteSpace(x.RoleFilter))
             .WithMessage("RoleFilter cannot exceed 100 characters.");
 
+        RuleFor(x => x.ExpiryStatus)
+            .MaximumLength(50)
+            .When(x => !string.IsNullOrWhiteSpace(x.ExpiryStatus))
+            .WithMessage("ExpiryStatus filter cannot exceed 50 characters.");
+
+        RuleFor(x => x.DocumentType)
+            .MaximumLength(100)
+            .When(x => !string.IsNullOrWhiteSpace(x.DocumentType))
+            .WithMessage("DocumentType filter cannot exceed 100 characters.");
+
+        RuleFor(x => x.RenewalStatus)
+            .MaximumLength(50)
+            .When(x => !string.IsNullOrWhiteSpace(x.RenewalStatus))
+            .WithMessage("RenewalStatus filter cannot exceed 50 characters.");
+
         RuleFor(x => x.EndDate)
             .GreaterThanOrEqualTo(x => x.StartDate!.Value)
             .When(x => x.StartDate.HasValue && x.EndDate.HasValue)

@@ -52,7 +52,11 @@ public sealed class StatutoryReportPdfGenerator : IStatutoryReportPdfGenerator
             AverageCsat = data.AverageCsat,
             ArtaCsmData = data.ArtaCsmData,
             UacsCatalog = data.UacsCatalog,
-            StaffProcessingReport = data.StaffProcessingReport
+            StaffProcessingReport = data.StaffProcessingReport,
+            ExpiringAuthorizationsReport = data.ExpiringAuthorizationsReport,
+            ExpiryStatusFilter = data.ExpiryStatusFilter,
+            DocumentTypeFilter = data.DocumentTypeFilter,
+            RenewalStatusFilter = data.RenewalStatusFilter
         };
 
         return _printingService.PrintStatutoryReport(model);

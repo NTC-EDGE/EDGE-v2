@@ -40,9 +40,9 @@ interface CategoryOption {
 }
 
 const TENANT_CATEGORIES: CategoryOption[] = [
-  { id: 'all', label: 'All', count: 12, icon: 'book' },
+  { id: 'all', label: 'All', count: 13, icon: 'book' },
   { id: 'finance', label: 'Finance', count: 4, icon: 'dollar-sign' },
-  { id: 'applications', label: 'Ledgers', count: 5, icon: 'file-text' },
+  { id: 'applications', label: 'Ledgers', count: 6, icon: 'file-text' },
   { id: 'operations', label: 'Operations', count: 2, icon: 'activity' },
   { id: 'csm', label: 'Client CSM', count: 1, icon: 'smile' },
 ];
@@ -78,6 +78,7 @@ export function ReportsScreen() {
         matchesCategory =
           code === 'NTC-APP-SUM-EVAL' ||
           code === 'NTC-STAFF-PROC' ||
+          code === 'NTC-EXP-AUTH' ||
           code === 'NTC-APP-SUM-SVC' ||
           code === 'NTC-APP-SUM-ENT' ||
           code === 'NTC-APP-VOL-01';

@@ -143,6 +143,86 @@ export interface GetStaffProcessingReportParams {
   includeDetails?: boolean;
 }
 
+export type ExpiryStatusFilterValue =
+  | 'all'
+  | 'expired'
+  | 'expiring-30'
+  | 'expiring-60'
+  | 'expiring-90'
+  | 'custom';
+
+export type RenewalStatusFilterValue =
+  | 'unrenewed'
+  | 'in-progress'
+  | 'renewed'
+  | 'all';
+
+export interface ExpiringAuthorizationGroupSummaryDto {
+  documentType: string;
+  serviceName: string;
+  serviceCategory: string;
+  expiredCount: number;
+  expiring30Count: number;
+  expiring60Count: number;
+  expiring90Count: number;
+  renewalInProgressCount: number;
+  totalCount: number;
+}
+
+export interface ExpiringAuthorizationItemDto {
+  issuedDocumentId: string;
+  applicationId: string;
+  applicationNumber: string;
+  referenceNumber: string;
+  documentType: string;
+  licenseNumber: string;
+  formNumber: string;
+  callSign: string;
+  serviceName: string;
+  serviceCategory: string;
+  granteeName: string;
+  contactEmail: string;
+  contactNumber: string;
+  fieldOfficeName: string;
+  issueDate: string;
+  expiryDate: string;
+  daysUntilExpiry: number;
+  expiryBucket: string;
+  renewalStatus: string;
+  activeRenewalReferenceNumber?: string | null;
+}
+
+export interface ExpiringAuthorizationsReportDto {
+  tenantDisplayName: string;
+  asOfDate: string;
+  startDate?: string | null;
+  endDate?: string | null;
+  expiryStatusFilter: string;
+  renewalStatusFilter: string;
+  totalMonitoredCount: number;
+  expiredUnrenewedCount: number;
+  expiringWithin30DaysCount: number;
+  expiringWithin60DaysCount: number;
+  expiringWithin90DaysCount: number;
+  renewalInProgressCount: number;
+  renewedCount: number;
+  summaryByApplication: ExpiringAuthorizationGroupSummaryDto[];
+  items: ExpiringAuthorizationItemDto[];
+  availableDocumentTypes: string[];
+  availableServices: string[];
+}
+
+export interface GetExpiringAuthorizationsReportParams {
+  tenantId?: string | null;
+  expiryStatus?: ExpiryStatusFilterValue;
+  startDate?: string;
+  endDate?: string;
+  fieldOffices?: string;
+  documentType?: string;
+  serviceName?: string;
+  renewalStatus?: RenewalStatusFilterValue;
+}
+
 export interface PrintStatutoryReportParams {
   code: string;
   tenantId?: string | null;
@@ -154,6 +234,9 @@ export interface PrintStatutoryReportParams {
   format?: string;
   serviceType?: string;
   roleFilter?: string;
+  expiryStatus?: string;
+  documentType?: string;
+  renewalStatus?: string;
 }
 
 function buildStatutoryPrintQueryParams(
@@ -174,6 +257,9 @@ function buildStatutoryPrintQueryParams(
   if (params.format) queryParams.format = params.format;
   if (params.serviceType && params.serviceType !== 'all') queryParams.serviceType = params.serviceType;
   if (params.roleFilter && params.roleFilter !== 'all') queryParams.roleFilter = params.roleFilter;
+  if (params.expiryStatus) queryParams.expiryStatus = params.expiryStatus;
+  if (params.documentType && params.documentType !== 'all') queryParams.documentType = params.documentType;
+  if (params.renewalStatus) queryParams.renewalStatus = params.renewalStatus;
   return queryParams;
 }
 
@@ -215,6 +301,27 @@ export const reportService = {
 
       const res = await apiClient.get<ApiResponse<StaffProcessingReportDto>>(
         '/api/v2/reports/staff-processing',
+        { params: queryParams, timeout: HEAVY_API_TIMEOUT_MS }
+      );
+      return res.data;
+    });
+  },
+
+  getExpiringAuthorizationsReport: async (params?: GetExpiringAuthorizationsReportParams) => {
+    return safeAsync(async () => {
+      const queryParams: Record<string, string> = {};
+      const effectiveTenantId = resolveEffectiveTenantId(params?.tenantId);
+      if (effectiveTenantId) queryParams.tenantId = effectiveTenantId;
+      if (params?.expiryStatus) queryParams.expiryStatus = params.expiryStatus;
+      if (params?.startDate) queryParams.startDate = params.startDate;
+      if (params?.endDate) queryParams.endDate = params.endDate;
+      if (params?.fieldOffices) queryParams.fieldOffices = params.fieldOffices;
+      if (params?.documentType && params.documentType !== 'all') queryParams.documentType = params.documentType;
+      if (params?.serviceName && params.serviceName !== 'all') queryParams.serviceName = params.serviceName;
+      if (params?.renewalStatus) queryParams.renewalStatus = params.renewalStatus;
+
+      const res = await apiClient.get<ApiResponse<ExpiringAuthorizationsReportDto>>(
+        '/api/v2/reports/expiring-authorizations',
         { params: queryParams, timeout: HEAVY_API_TIMEOUT_MS }
       );
       return res.data;

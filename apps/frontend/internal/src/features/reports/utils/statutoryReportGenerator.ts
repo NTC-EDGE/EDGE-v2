@@ -232,6 +232,34 @@ export const STATUTORY_REPORTS_LIST: StatutoryReportMetadata[] = [
     ],
   },
   {
+    code: 'NTC-EXP-AUTH',
+    title: 'Expired & Expiring Licenses, Permits & Certificates Report',
+    subTitle: 'Validity Aging & Renewal Monitoring Ledger',
+    agency: 'National Telecommunications Commission (NTC)',
+    frequency: 'Monthly',
+    legalBasis: 'Radio Control Act (Act 3846) & NTC Licensing Renewal Regulations',
+    description:
+      'Monitors expired and soon-to-expire released licenses, permits, certificates, and accreditations with filters by expiry window, document type, application/service, renewal status, and field office.',
+    category: 'Operations',
+    badgeColor: '#E11D48',
+    requiresDateRange: true,
+    filterType: 'application-expiry',
+    formatOptions: [
+      {
+        id: 'standard',
+        label: 'Summary & Expiry Aging Matrix',
+        shortLabel: 'Summary Matrix',
+        description: 'Aging summary grouped by document type and application/service (Expired, <=30d, 31-60d, 61-90d, Renewing).',
+      },
+      {
+        id: 'ntc-sheet',
+        label: 'Detailed Expired & Expiring Ledger',
+        shortLabel: 'Detailed Ledger',
+        description: 'Row-by-row register of licenses, permits, and certificates with issue/expiry dates, days overdue/remaining, and renewal status.',
+      },
+    ],
+  },
+  {
     code: 'NTC-APP-SUM-SVC',
     title: 'Application Summary Report by Service',
     subTitle: 'Service-Specific Application Volume & Issuance Ledger',

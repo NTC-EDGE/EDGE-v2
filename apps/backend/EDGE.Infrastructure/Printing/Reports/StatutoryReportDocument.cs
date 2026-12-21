@@ -83,7 +83,8 @@ public partial class StatutoryReportDocument : IDocument
             or "NTC-STAFF-PROC"
             or "NTC-APP-SUM-SVC"
             or "NTC-APP-SUM-ENT"
-            or "NTC-APP-VOL-01";
+            or "NTC-APP-VOL-01"
+            or "NTC-EXP-AUTH";
 
     public void Compose(IDocumentContainer container)
     {
@@ -219,6 +220,9 @@ public partial class StatutoryReportDocument : IDocument
                 case "NTC-STAFF-PROC":
                     ComposeStaffProcessingDetailLedger(container);
                     return;
+                case "NTC-EXP-AUTH":
+                    ComposeExpiringAuthorizationsDetailLedger(container);
+                    return;
                 case "NTC-APP-VOL-01":
                     ComposeApplicationVolumeNtcSheet(container);
                     return;
@@ -252,6 +256,9 @@ public partial class StatutoryReportDocument : IDocument
                 break;
             case "NTC-STAFF-PROC":
                 ComposeStaffProcessingSummaryReport(container);
+                break;
+            case "NTC-EXP-AUTH":
+                ComposeExpiringAuthorizationsSummaryReport(container);
                 break;
             case "NTC-APP-VOL-01":
                 ComposeApplicationVolumeReport(container);

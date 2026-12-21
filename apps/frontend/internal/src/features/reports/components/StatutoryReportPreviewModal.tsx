@@ -38,6 +38,9 @@ import {
   reportService,
   PrintStatutoryReportParams,
   StaffProcessingReportDto,
+  ExpiringAuthorizationsReportDto,
+  ExpiryStatusFilterValue,
+  RenewalStatusFilterValue,
 } from '@edge/api';
 import {
   generateStatutoryCsv,
@@ -49,6 +52,22 @@ import {
   resolveApplicationFilingType,
   filterApplicationsForStatutoryReport,
 } from '../utils/statutoryReportGenerator';
+
+const EXPIRY_FILTER_OPTIONS: ReadonlyArray<{ id: ExpiryStatusFilterValue; label: string }> = [
+  { id: 'all', label: 'All Expired & <=90d' },
+  { id: 'expired', label: 'Expired Only' },
+  { id: 'expiring-30', label: 'Expiring <= 30d' },
+  { id: 'expiring-60', label: 'Expiring <= 60d' },
+  { id: 'expiring-90', label: 'Expiring <= 90d' },
+  { id: 'custom', label: 'Custom Date Range' },
+];
+
+const RENEWAL_FILTER_OPTIONS: ReadonlyArray<{ id: RenewalStatusFilterValue; label: string }> = [
+  { id: 'unrenewed', label: 'Unrenewed Only' },
+  { id: 'in-progress', label: 'Renewal In Progress' },
+  { id: 'renewed', label: 'Already Renewed' },
+  { id: 'all', label: 'All' },
+];
 
 export interface StatutoryReportPreviewModalProps {
   visible: boolean;
@@ -128,6 +147,11 @@ export function StatutoryReportPreviewModal({
   const [selectedRoleFilter, setSelectedRoleFilter] = useState<string>('all');
   // Live staff processing summary for filter options & 1:1 CSV export
   const [staffProcessingData, setStaffProcessingData] = useState<StaffProcessingReportDto | null>(null);
+  // Expiry / Document Type / Renewal filters (NTC-EXP-AUTH)
+  const [selectedExpiryStatus, setSelectedExpiryStatus] = useState<ExpiryStatusFilterValue>('all');
+  const [selectedDocumentType, setSelectedDocumentType] = useState<string>('all');
+  const [selectedRenewalStatus, setSelectedRenewalStatus] = useState<RenewalStatusFilterValue>('unrenewed');
+  const [expiringAuthData, setExpiringAuthData] = useState<ExpiringAuthorizationsReportDto | null>(null);
   // Report Format selector (Existing Standard Statutory vs. NTC Sheet Format)
   const [selectedFormat, setSelectedFormat] = useState<StatutoryReportFormatId>('standard');
 
@@ -143,6 +167,10 @@ export function StatutoryReportPreviewModal({
       setSelectedServiceTypeFilter('all');
       setSelectedRoleFilter('all');
       setStaffProcessingData(null);
+      setSelectedExpiryStatus('all');
+      setSelectedDocumentType('all');
+      setSelectedRenewalStatus('unrenewed');
+      setExpiringAuthData(null);
       setSelectedFormat('standard');
       setShowActionMenu(false);
       setShowMobileFilters(false);
@@ -184,6 +212,44 @@ export function StatutoryReportPreviewModal({
     selectedRoleFilter,
     selectedSecondaryFilter,
     selectedFormat,
+    reloadKey,
+  ]);
+
+  useEffect(() => {
+    if (!visible || report === null || report.code !== 'NTC-EXP-AUTH') {
+      return;
+    }
+    let cancelled = false;
+    const loadExpiringData = async () => {
+      const [res] = await reportService.getExpiringAuthorizationsReport({
+        tenantId: tenantId ?? undefined,
+        expiryStatus: selectedExpiryStatus,
+        startDate: selectedExpiryStatus === 'custom' ? activeDateRange.start : undefined,
+        endDate: selectedExpiryStatus === 'custom' ? activeDateRange.end : undefined,
+        fieldOffices: fieldOfficesParam,
+        documentType: selectedDocumentType !== 'all' ? selectedDocumentType : undefined,
+        serviceName: selectedSecondaryFilter !== 'all' ? selectedSecondaryFilter : undefined,
+        renewalStatus: selectedRenewalStatus,
+      });
+      if (!cancelled && res && res.succeeded && res.data) {
+        setExpiringAuthData(res.data);
+      }
+    };
+    void loadExpiringData();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    visible,
+    report,
+    tenantId,
+    selectedExpiryStatus,
+    activeDateRange.start,
+    activeDateRange.end,
+    fieldOfficesParam,
+    selectedDocumentType,
+    selectedSecondaryFilter,
+    selectedRenewalStatus,
     reloadKey,
   ]);
 
@@ -230,6 +296,12 @@ export function StatutoryReportPreviewModal({
         report.code === 'NTC-STAFF-PROC' && selectedRoleFilter !== 'all'
           ? selectedRoleFilter
           : undefined,
+      expiryStatus: report.code === 'NTC-EXP-AUTH' ? selectedExpiryStatus : undefined,
+      documentType:
+        report.code === 'NTC-EXP-AUTH' && selectedDocumentType !== 'all'
+          ? selectedDocumentType
+          : undefined,
+      renewalStatus: report.code === 'NTC-EXP-AUTH' ? selectedRenewalStatus : undefined,
     };
   }, [
     report,
@@ -240,6 +312,9 @@ export function StatutoryReportPreviewModal({
     selectedSecondaryFilter,
     selectedServiceTypeFilter,
     selectedRoleFilter,
+    selectedExpiryStatus,
+    selectedDocumentType,
+    selectedRenewalStatus,
     selectedFormat,
     fieldOfficesParam,
   ]);
@@ -572,14 +647,84 @@ export function StatutoryReportPreviewModal({
 
   const isCsmReport = report.code === 'ARTA-CSM-EXT' || report.code === 'NTC-CSMR-8888';
   const isStaffProcessingReport = report.code === 'NTC-STAFF-PROC';
-  const totalApps = isStaffProcessingReport
-    ? (staffProcessingData?.totalDistinctApplications ?? filteredApps.length)
-    : isCsmReport
-      ? dateFilteredFeedback.length
-      : filteredApps.length;
+  const isExpiringAuthReport = report.code === 'NTC-EXP-AUTH';
+  const totalApps = isExpiringAuthReport
+    ? (expiringAuthData?.totalMonitoredCount ?? 0)
+    : isStaffProcessingReport
+      ? (staffProcessingData?.totalDistinctApplications ?? filteredApps.length)
+      : isCsmReport
+        ? dateFilteredFeedback.length
+        : filteredApps.length;
   const totalRevenue = paidTx.reduce((sum, tx) => sum + (tx.amount ?? 0), 0);
 
   const handleCsvDownload = () => {
+    if (isExpiringAuthReport && expiringAuthData !== null) {
+      const escapeCsv = (val: string | number): string => {
+        const s = String(val);
+        return s.includes(',') || s.includes('"') || s.includes('\n')
+          ? `"${s.replace(/"/g, '""')}"`
+          : s;
+      };
+      const lines: string[] = [];
+      if (selectedFormat === 'ntc-sheet') {
+        lines.push(
+          'License / Permit No.,Form No.,Document Type,Application / Service,Category,Grantee / Entity,Call Sign,Application #,Field Office,Issue Date,Expiry Date,Days Until Expiry,Expiry Bucket,Renewal Status,Renewal Ref #,Email,Contact #'
+        );
+        for (const item of expiringAuthData.items) {
+          lines.push(
+            [
+              item.licenseNumber,
+              item.formNumber,
+              item.documentType,
+              item.serviceName,
+              item.serviceCategory,
+              item.granteeName,
+              item.callSign,
+              item.applicationNumber || item.referenceNumber,
+              item.fieldOfficeName,
+              item.issueDate.slice(0, 10),
+              item.expiryDate.slice(0, 10),
+              item.daysUntilExpiry,
+              item.expiryBucket,
+              item.renewalStatus,
+              item.activeRenewalReferenceNumber ?? '',
+              item.contactEmail,
+              item.contactNumber,
+            ]
+              .map(escapeCsv)
+              .join(',')
+          );
+        }
+      } else {
+        lines.push(
+          'Document Type,Application / Service,Category,Expired,Expiring <= 30d,Expiring 31-60d,Expiring 61-90d,Renewal In Progress,Total'
+        );
+        for (const grp of expiringAuthData.summaryByApplication) {
+          lines.push(
+            [
+              grp.documentType,
+              grp.serviceName,
+              grp.serviceCategory,
+              grp.expiredCount,
+              grp.expiring30Count,
+              grp.expiring60Count,
+              grp.expiring90Count,
+              grp.renewalInProgressCount,
+              grp.totalCount,
+            ]
+              .map(escapeCsv)
+              .join(',')
+          );
+        }
+      }
+      const suffix = selectedFormat === 'ntc-sheet' ? '_ledger' : '_summary';
+      downloadCsvFile(
+        lines.join('\n'),
+        `NTC-EXP-AUTH${suffix}_${expiringAuthData.asOfDate.slice(0, 10)}.csv`
+      );
+      return;
+    }
+
     if (isStaffProcessingReport && staffProcessingData !== null) {
       const escapeCsv = (val: string | number): string => {
         const s = String(val);
@@ -1710,6 +1855,250 @@ export function StatutoryReportPreviewModal({
                         })}
                     </ScrollView>
                   )}
+                </>
+              )}
+
+              {/* Expired & Expiring Licenses / Permits / Certificates Filters (NTC-EXP-AUTH) */}
+              {isExpiringAuthReport && (
+                <>
+                  {/* Expiry Window Row */}
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 6,
+                      paddingTop: 2,
+                    }}
+                  >
+                    <Text style={[styles.dateLabel, { color: colors.textMuted, marginRight: 4 }]}>
+                      EXPIRY:
+                    </Text>
+                    {EXPIRY_FILTER_OPTIONS.map((opt) => {
+                      const isActive = selectedExpiryStatus === opt.id;
+                      return (
+                        <Pressable
+                          key={opt.id}
+                          style={[
+                            {
+                              paddingHorizontal: 10,
+                              paddingVertical: 4,
+                              borderRadius: 16,
+                              borderWidth: 1,
+                              borderColor: isActive
+                                ? isDark
+                                  ? colors.brand[500]
+                                  : colors.brand.primary
+                                : colors.border,
+                              backgroundColor: isActive
+                                ? isDark
+                                  ? colors.neutral[800]
+                                  : colors.brand.light
+                                : 'transparent',
+                            },
+                            Platform.select({ web: { cursor: 'pointer' } }),
+                          ]}
+                          onPress={() => setSelectedExpiryStatus(opt.id)}
+                        >
+                          <Text
+                            style={{
+                              fontSize: 11,
+                              fontWeight: isActive ? '700' : '500',
+                              color: isActive
+                                ? isDark
+                                  ? colors.brand[400]
+                                  : colors.brand.primary
+                                : colors.textMuted,
+                            }}
+                          >
+                            {opt.label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+
+                  {/* Document Type Row */}
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 6,
+                      paddingTop: 2,
+                    }}
+                  >
+                    <Text style={[styles.dateLabel, { color: colors.textMuted, marginRight: 4 }]}>
+                      DOCUMENT TYPE:
+                    </Text>
+                    {[
+                      'all',
+                      ...(expiringAuthData !== null && expiringAuthData.availableDocumentTypes.length > 0
+                        ? expiringAuthData.availableDocumentTypes
+                        : ['License', 'Permit', 'Certificate', 'Accreditation']),
+                    ].map((docOpt) => {
+                      const isActive = selectedDocumentType === docOpt;
+                      return (
+                        <Pressable
+                          key={docOpt}
+                          style={[
+                            {
+                              paddingHorizontal: 10,
+                              paddingVertical: 4,
+                              borderRadius: 16,
+                              borderWidth: 1,
+                              borderColor: isActive
+                                ? isDark
+                                  ? colors.brand[500]
+                                  : colors.brand.primary
+                                : colors.border,
+                              backgroundColor: isActive
+                                ? isDark
+                                  ? colors.neutral[800]
+                                  : colors.brand.light
+                                : 'transparent',
+                            },
+                            Platform.select({ web: { cursor: 'pointer' } }),
+                          ]}
+                          onPress={() => setSelectedDocumentType(docOpt)}
+                        >
+                          <Text
+                            style={{
+                              fontSize: 11,
+                              fontWeight: isActive ? '700' : '500',
+                              color: isActive
+                                ? isDark
+                                  ? colors.brand[400]
+                                  : colors.brand.primary
+                                : colors.textMuted,
+                            }}
+                          >
+                            {docOpt === 'all' ? 'All Types' : docOpt}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+
+                  {/* Application / Service Row */}
+                  {expiringAuthData !== null && expiringAuthData.availableServices.length > 0 && (
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      contentContainerStyle={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 6,
+                        paddingTop: 2,
+                      }}
+                    >
+                      <Text style={[styles.dateLabel, { color: colors.textMuted, marginRight: 4 }]}>
+                        APPLICATION:
+                      </Text>
+                      {['all', ...expiringAuthData.availableServices].map((svcOpt) => {
+                        const isActive = selectedSecondaryFilter === svcOpt;
+                        return (
+                          <Pressable
+                            key={svcOpt}
+                            style={[
+                              {
+                                paddingHorizontal: 10,
+                                paddingVertical: 4,
+                                borderRadius: 16,
+                                borderWidth: 1,
+                                borderColor: isActive
+                                  ? isDark
+                                    ? colors.brand[500]
+                                    : colors.brand.primary
+                                  : colors.border,
+                                backgroundColor: isActive
+                                  ? isDark
+                                    ? colors.neutral[800]
+                                    : colors.brand.light
+                                  : 'transparent',
+                              },
+                              Platform.select({ web: { cursor: 'pointer' } }),
+                            ]}
+                            onPress={() => setSelectedSecondaryFilter(svcOpt)}
+                          >
+                            <Text
+                              style={{
+                                fontSize: 11,
+                                fontWeight: isActive ? '700' : '500',
+                                color: isActive
+                                  ? isDark
+                                    ? colors.brand[400]
+                                    : colors.brand.primary
+                                  : colors.textMuted,
+                              }}
+                            >
+                              {svcOpt === 'all' ? 'All Applications' : svcOpt}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </ScrollView>
+                  )}
+
+                  {/* Renewal Status Row */}
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 6,
+                      paddingTop: 2,
+                    }}
+                  >
+                    <Text style={[styles.dateLabel, { color: colors.textMuted, marginRight: 4 }]}>
+                      RENEWAL:
+                    </Text>
+                    {RENEWAL_FILTER_OPTIONS.map((opt) => {
+                      const isActive = selectedRenewalStatus === opt.id;
+                      return (
+                        <Pressable
+                          key={opt.id}
+                          style={[
+                            {
+                              paddingHorizontal: 10,
+                              paddingVertical: 4,
+                              borderRadius: 16,
+                              borderWidth: 1,
+                              borderColor: isActive
+                                ? isDark
+                                  ? colors.brand[500]
+                                  : colors.brand.primary
+                                : colors.border,
+                              backgroundColor: isActive
+                                ? isDark
+                                  ? colors.neutral[800]
+                                  : colors.brand.light
+                                : 'transparent',
+                            },
+                            Platform.select({ web: { cursor: 'pointer' } }),
+                          ]}
+                          onPress={() => setSelectedRenewalStatus(opt.id)}
+                        >
+                          <Text
+                            style={{
+                              fontSize: 11,
+                              fontWeight: isActive ? '700' : '500',
+                              color: isActive
+                                ? isDark
+                                  ? colors.brand[400]
+                                  : colors.brand.primary
+                                : colors.textMuted,
+                            }}
+                          >
+                            {opt.label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
                 </>
               )}
 

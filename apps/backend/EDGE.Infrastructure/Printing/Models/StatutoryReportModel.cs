@@ -47,4 +47,8 @@ public class StatutoryReportModel
     public ArtaCsmReportData? ArtaCsmData { get; set; }
     public UacsCatalogSnapshot? UacsCatalog { get; set; }
     public StaffProcessingReportDto? StaffProcessingReport { get; set; }
+    public ExpiringAuthorizationsReportDto? ExpiringAuthorizationsReport { get; set; }
+    public string? ExpiryStatusFilter { get; set; }
+    public string? DocumentTypeFilter { get; set; }
+    public string? RenewalStatusFilter { get; set; }
 }

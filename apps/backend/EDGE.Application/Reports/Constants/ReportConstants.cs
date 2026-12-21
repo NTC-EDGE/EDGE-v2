@@ -217,4 +217,13 @@ public static class ReportConstants
         LegalBasis: "Radio Control Act (Act 3846) & Radio Operator Examination Guidelines",
         BadgeColor: "#EA580C"
     );
+
+    public static readonly StatutoryTemplate ExpiringAuthorizations = new(
+        Code: "NTC-EXP-AUTH",
+        Title: "Expired & Expiring Licenses, Permits & Certificates Report",
+        Agency: "National Telecommunications Commission (NTC)",
+        Frequency: "Monthly",
+        LegalBasis: "Radio Control Act (Act 3846) & NTC Licensing Renewal Regulations",
+        BadgeColor: "#E11D48"
+    );
 }

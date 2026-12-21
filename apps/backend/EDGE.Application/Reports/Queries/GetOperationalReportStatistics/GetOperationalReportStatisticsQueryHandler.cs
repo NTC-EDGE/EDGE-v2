@@ -637,6 +637,17 @@ public class GetOperationalReportStatisticsQueryHandler : IRequestHandler<GetOpe
                 TotalAmount: null
             ),
             new(
+                Code: ReportConstants.ExpiringAuthorizations.Code,
+                Title: ReportConstants.ExpiringAuthorizations.Title,
+                Agency: ReportConstants.ExpiringAuthorizations.Agency,
+                Frequency: ReportConstants.ExpiringAuthorizations.Frequency,
+                LegalBasis: ReportConstants.ExpiringAuthorizations.LegalBasis,
+                BadgeColor: ReportConstants.ExpiringAuthorizations.BadgeColor,
+                RecordCount: approvedCount,
+                ComplianceRate: approvalRate,
+                TotalAmount: null
+            ),
+            new(
                 Code: ReportConstants.BarNo1.Code,
                 Title: ReportConstants.BarNo1.Title,
                 Agency: ReportConstants.BarNo1.Agency,

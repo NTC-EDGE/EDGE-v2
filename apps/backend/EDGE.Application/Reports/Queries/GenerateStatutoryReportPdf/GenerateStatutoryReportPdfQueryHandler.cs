@@ -37,6 +37,7 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
     private readonly IUacsAccountRepository? _uacsAccountRepository;
     private readonly IOrBookletRepository? _orBookletRepository;
     private readonly IOfficerProcessingReportRepository? _officerProcessingReportRepository;
+    private readonly IExpiringAuthorizationsReportRepository? _expiringAuthorizationsReportRepository;
 
     public GenerateStatutoryReportPdfQueryHandler(
         IApplicationFullRepository applicationRepository,
@@ -55,7 +56,8 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
         ITenantDataVisibilityService? tenantDataVisibilityService = null,
         IUacsAccountRepository? uacsAccountRepository = null,
         IOrBookletRepository? orBookletRepository = null,
-        IOfficerProcessingReportRepository? officerProcessingReportRepository = null)
+        IOfficerProcessingReportRepository? officerProcessingReportRepository = null,
+        IExpiringAuthorizationsReportRepository? expiringAuthorizationsReportRepository = null)
     {
         _applicationRepository = applicationRepository;
         _tenantRepository = tenantRepository;
@@ -74,6 +76,7 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
         _uacsAccountRepository = uacsAccountRepository;
         _orBookletRepository = orBookletRepository;
         _officerProcessingReportRepository = officerProcessingReportRepository;
+        _expiringAuthorizationsReportRepository = expiringAuthorizationsReportRepository;
     }
 
     public async Task<ApiResponse<StatutoryReportPdfResult>> Handle(
@@ -732,6 +735,7 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
             ReportConstants.AppSumEnt,
             ReportConstants.AppVol01,
             ReportConstants.ExamMst01,
+            ReportConstants.ExpiringAuthorizations,
             ReportConstants.BarNo1,
             ReportConstants.BTrCoa01,
             ReportConstants.ArtaRa11032,
@@ -932,6 +936,47 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
                 cancellationToken);
         }
 
+        ExpiringAuthorizationsReportDto? expiringAuthorizationsReport = null;
+        if (normalizedCode == ReportConstants.ExpiringAuthorizations.Code &&
+            _expiringAuthorizationsReportRepository != null &&
+            targetTenantId.HasValue && targetTenantId.Value != Guid.Empty &&
+            !skipAllGlobalOperationalData)
+        {
+            List<string>? parsedExpOffices = null;
+            if (!string.IsNullOrWhiteSpace(request.FieldOffices))
+            {
+                parsedExpOffices = request.FieldOffices
+                    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Where(o => !o.Equals("ALL", StringComparison.OrdinalIgnoreCase))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                if (parsedExpOffices.Count == 0) parsedExpOffices = null;
+            }
+
+            var effectiveExpiryStatus = string.IsNullOrWhiteSpace(request.ExpiryStatus) ? "all" : request.ExpiryStatus.Trim();
+            var startUtc = request.StartDate.HasValue
+                ? DateTime.SpecifyKind(request.StartDate.Value.Date, DateTimeKind.Utc)
+                : (DateTime?)null;
+            var endUtc = request.EndDate.HasValue
+                ? DateTime.SpecifyKind(request.EndDate.Value.Date.AddDays(1).AddTicks(-1), DateTimeKind.Utc)
+                : (DateTime?)null;
+
+            var serviceArg = string.IsNullOrWhiteSpace(trimmedSecondary) || trimmedSecondary.Equals("all", StringComparison.OrdinalIgnoreCase)
+                ? null
+                : trimmedSecondary;
+
+            expiringAuthorizationsReport = await _expiringAuthorizationsReportRepository.GetExpiringAuthorizationsReportAsync(
+                tenantId: targetTenantId.Value,
+                expiryStatus: effectiveExpiryStatus,
+                startDateUtc: startUtc,
+                endDateUtc: endUtc,
+                fieldOffices: parsedExpOffices,
+                documentType: request.DocumentType,
+                serviceName: serviceArg,
+                renewalStatus: string.IsNullOrWhiteSpace(request.RenewalStatus) ? "unrenewed" : request.RenewalStatus.Trim(),
+                cancellationToken: cancellationToken);
+        }
+
         var documentData = new StatutoryReportDocumentData
         {
             Code = matchedTemplate.Code,
@@ -969,7 +1014,11 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
             AverageCsat = avgCsat,
             ArtaCsmData = artaCsmData,
             UacsCatalog = uacsCatalog,
-            StaffProcessingReport = staffProcessingReport
+            StaffProcessingReport = staffProcessingReport,
+            ExpiringAuthorizationsReport = expiringAuthorizationsReport,
+            ExpiryStatusFilter = string.IsNullOrWhiteSpace(request.ExpiryStatus) ? null : request.ExpiryStatus.Trim(),
+            DocumentTypeFilter = string.IsNullOrWhiteSpace(request.DocumentType) ? null : request.DocumentType.Trim(),
+            RenewalStatusFilter = string.IsNullOrWhiteSpace(request.RenewalStatus) ? null : request.RenewalStatus.Trim()
         };
 
         byte[] pdfBytes = _pdfGenerator.GeneratePdf(documentData);

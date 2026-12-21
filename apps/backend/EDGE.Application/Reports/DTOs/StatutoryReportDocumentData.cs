@@ -50,6 +50,10 @@ public sealed class StatutoryReportDocumentData
     public ArtaCsmReportData? ArtaCsmData { get; init; }
     public UacsCatalogSnapshot? UacsCatalog { get; init; }
     public StaffProcessingReportDto? StaffProcessingReport { get; init; }
+    public ExpiringAuthorizationsReportDto? ExpiringAuthorizationsReport { get; init; }
+    public string? ExpiryStatusFilter { get; init; }
+    public string? DocumentTypeFilter { get; init; }
+    public string? RenewalStatusFilter { get; init; }
 }
 
 public sealed record StatutoryReportPdfResult(
