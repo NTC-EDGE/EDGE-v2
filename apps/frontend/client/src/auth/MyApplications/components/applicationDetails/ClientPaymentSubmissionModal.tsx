@@ -49,7 +49,6 @@ export function ClientPaymentSubmissionModal({
     referenceNumber,
     setReferenceNumber,
     payorName,
-    setPayorName,
     remarks,
     setRemarks,
     isSubmitting,
@@ -214,13 +213,19 @@ export function ClientPaymentSubmissionModal({
               </View>
               <View style={styles.formSection}>
                 <View style={styles.inputGroup}>
-                  <Text style={styles.inputLabel}>Payee / Payor Full Name</Text>
+                  <View style={styles.lockedLabelRow}>
+                    <Text style={styles.inputLabel}>Payee / Payor Name</Text>
+                    <View style={styles.lockedHintRow}>
+                      <Icon name="lock" size={11} color="#64748B" />
+                      <Text style={styles.lockedHintText}>Editable by Cashier only</Text>
+                    </View>
+                  </View>
                   <TextInput
-                    style={styles.textInput}
-                    value={payorName}
-                    onChangeText={setPayorName}
-                    placeholder="e.g. Juan Dela Cruz / Acme Corp"
-                    placeholderTextColor="#94A3B8"
+                    style={[styles.textInput, styles.textInputDisabled]}
+                    value={payorName || '—'}
+                    editable={false}
+                    selectTextOnFocus={false}
+                    accessibilityState={{ disabled: true }}
                   />
                 </View>
 

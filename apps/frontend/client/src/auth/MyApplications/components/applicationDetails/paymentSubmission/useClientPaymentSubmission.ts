@@ -86,7 +86,13 @@ export function useClientPaymentSubmission({ app, onClose, onSuccess, visible }:
   const [useSeparateOnlineRefs, setUseSeparateOnlineRefs] = useState(false);
   const [ngcdsBucketRows, setNgcdsBucketRows] = useState<NgcdsBucketPaymentRow[]>(createDefaultNgcdsBucketRows);
   const [referenceNumber, setReferenceNumber] = useState('');
-  const [payorName, setPayorName] = useState(app.applicantName || app.companyName || '');
+  const payorName = useMemo(() => {
+    const soaIssuedTo = typeof app.soa?.issuedToName === 'string' ? app.soa.issuedToName.trim() : '';
+    if (soaIssuedTo.length > 0) return soaIssuedTo;
+    const applicant = typeof app.applicantName === 'string' ? app.applicantName.trim() : '';
+    if (applicant.length > 0) return applicant;
+    return typeof app.companyName === 'string' ? app.companyName.trim() : '';
+  }, [app.soa?.issuedToName, app.applicantName, app.companyName]);
   const [remarks, setRemarks] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -152,7 +158,6 @@ export function useClientPaymentSubmission({ app, onClose, onSuccess, visible }:
       setUseSeparateOnlineRefs(false);
       setNgcdsBucketRows(createDefaultNgcdsBucketRows());
       setReferenceNumber('');
-      setPayorName(app.applicantName || app.companyName || '');
       setRemarks('');
       setCheckNumber('');
       setCheckBank('');
@@ -852,7 +857,6 @@ export function useClientPaymentSubmission({ app, onClose, onSuccess, visible }:
     referenceNumber,
     setReferenceNumber,
     payorName,
-    setPayorName,
     remarks,
     setRemarks,
     isSubmitting,
