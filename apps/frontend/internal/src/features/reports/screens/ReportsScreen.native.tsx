@@ -6,7 +6,6 @@ import {
   Pressable,
   ScrollView,
   SafeAreaView,
-  TextInput,
 } from 'react-native';
 import {
   COLORS,
@@ -22,10 +21,7 @@ import {
   RADIUS,
   TYPOGRAPHY,
 } from '@edge/ui';
-import {
-  useReportsState,
-  StatutoryPeriod,
-} from '../hooks/useReportsState';
+import { useReportsState } from '../hooks/useReportsState';
 import { StatutoryReportPreviewModal } from '../components/StatutoryReportPreviewModal';
 import { StatutoryReportSummary, StatutoryReportCode } from '../types/statutoryReports';
 
@@ -45,14 +41,6 @@ const TENANT_CATEGORIES: CategoryOption[] = [
   { id: 'applications', label: 'Ledgers', count: 6, icon: 'file-text' },
   { id: 'operations', label: 'Operations', count: 2, icon: 'activity' },
   { id: 'csm', label: 'Client CSM', count: 1, icon: 'smile' },
-];
-
-const STATUTORY_PERIODS: Array<{ id: StatutoryPeriod; label: string }> = [
-  { id: 'Q1 2026', label: 'Q1 2026' },
-  { id: 'Q2 2026', label: 'Q2 2026' },
-  { id: 'Q3 2026', label: 'Q3 2026' },
-  { id: 'Q4 2026', label: 'Q4 2026' },
-  { id: 'Annual 2026', label: 'Annual' },
 ];
 
 export function ReportsScreen() {
@@ -105,11 +93,6 @@ export function ReportsScreen() {
     });
   }, [state.statutoryReports, tenantCategory, state.searchQuery]);
 
-  const formatCurrency = (amount?: number | null) => {
-    const safeAmt = amount ?? 0;
-    return `₱${safeAmt.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  };
-
   const effectivePeriod = state.periodMode === 'custom'
     ? `${state.startDate} to ${state.endDate}`
     : state.selectedPeriod;
@@ -135,86 +118,6 @@ export function ReportsScreen() {
             </Button>
           }
         />
-
-        {/* Compact Metrics Strip */}
-        <View style={[styles.metricsStrip, { backgroundColor: isDark ? colors.neutral[900] : '#F0FDF4', borderColor: isDark ? colors.neutral[800] : '#DCFCE7' }]}>
-          <Text style={[styles.metricStripText, { color: colors.text }]}>
-            {state.tenantDisplayName} • {state.stats.totalApps} filings • {state.stats.approvalRate}% SLA • {formatCurrency(state.stats.totalCollected)}
-          </Text>
-        </View>
-
-        {/* Period selector */}
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.periodScroll}>
-          {STATUTORY_PERIODS.map((p) => {
-            const isActive = state.periodMode !== 'custom' && state.selectedPeriod === p.id;
-            return (
-              <Pressable
-                key={p.id}
-                style={[
-                  styles.periodPill,
-                  { borderColor: colors.border },
-                  isActive && {
-                    backgroundColor: isDark ? colors.neutral[800] : colors.brand.light,
-                    borderColor: isDark ? colors.brand[500] : colors.brand.primary,
-                  },
-                ]}
-                onPress={() => {
-                  state.setSelectedPeriod(p.id);
-                }}
-              >
-                <Text
-                  style={[
-                    styles.periodPillText,
-                    { color: isActive ? (isDark ? colors.brand[500] : colors.brand.primary) : colors.textMuted },
-                  ]}
-                >
-                  {p.label}
-                </Text>
-              </Pressable>
-            );
-          })}
-          <Pressable
-            style={[
-              styles.periodPill,
-              { borderColor: colors.border },
-              state.periodMode === 'custom' && {
-                backgroundColor: isDark ? colors.neutral[800] : colors.brand.light,
-                borderColor: isDark ? colors.brand[500] : colors.brand.primary,
-              },
-            ]}
-            onPress={() => state.setPeriodMode('custom')}
-          >
-            <Text
-              style={[
-                styles.periodPillText,
-                { color: state.periodMode === 'custom' ? (isDark ? colors.brand[500] : colors.brand.primary) : colors.textMuted },
-              ]}
-            >
-              Custom
-            </Text>
-          </Pressable>
-        </ScrollView>
-
-        {/* Custom Date Inputs */}
-        {state.periodMode === 'custom' && (
-          <View style={styles.customDateRow}>
-            <TextInput
-              style={[styles.customInput, { backgroundColor: isDark ? colors.neutral[900] : colors.neutral[50], borderColor: colors.border, color: colors.text }]}
-              value={state.startDate}
-              onChangeText={state.setStartDate}
-              placeholder="Start Date"
-              placeholderTextColor={colors.textMuted}
-            />
-            <Text style={{ color: colors.textMuted }}>to</Text>
-            <TextInput
-              style={[styles.customInput, { backgroundColor: isDark ? colors.neutral[900] : colors.neutral[50], borderColor: colors.border, color: colors.text }]}
-              value={state.endDate}
-              onChangeText={state.setEndDate}
-              placeholder="End Date"
-              placeholderTextColor={colors.textMuted}
-            />
-          </View>
-        )}
 
         {/* Field Office Checkbox Filter (For Monitoring Only) */}
         {state.fieldOfficeOptions.length > 0 && (

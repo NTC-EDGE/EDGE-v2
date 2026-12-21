@@ -22,12 +22,8 @@ import {
   RADIUS,
   TYPOGRAPHY,
   SHADOWS,
-  DatePickerInput,
 } from '@edge/ui';
-import {
-  useReportsState,
-  StatutoryPeriod,
-} from '../hooks/useReportsState';
+import { useReportsState } from '../hooks/useReportsState';
 import { StatutoryReportPreviewModal } from '../components/StatutoryReportPreviewModal';
 import { StatutoryReportSummary, StatutoryReportCode, StatutoryReportMetadata } from '../types/statutoryReports';
 import {
@@ -51,14 +47,6 @@ const TENANT_CATEGORIES: CategoryOption[] = [
   { id: 'applications', label: 'Application Ledgers (ARTA / NTC)', count: 6, icon: 'file-text' },
   { id: 'operations', label: 'Operations & Exams (MIS)', count: 2, icon: 'activity' },
   { id: 'csm', label: 'Client Feedback & CSM (ARTA)', count: 1, icon: 'smile' },
-];
-
-const STATUTORY_PERIODS: Array<{ id: StatutoryPeriod; label: string }> = [
-  { id: 'Q1 2026', label: '1st Quarter 2026' },
-  { id: 'Q2 2026', label: '2nd Quarter 2026' },
-  { id: 'Q3 2026', label: '3rd Quarter 2026' },
-  { id: 'Q4 2026', label: '4th Quarter 2026' },
-  { id: 'Annual 2026', label: 'Annual 2026' },
 ];
 
 export function ReportsScreen() {
@@ -129,11 +117,6 @@ export function ReportsScreen() {
     });
   }, [state.statutoryReports, tenantCategory, state.searchQuery]);
 
-  const formatCurrency = (amount?: number | null) => {
-    const safeAmt = amount ?? 0;
-    return `₱${safeAmt.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  };
-
   const effectivePeriod = state.periodMode === 'custom'
     ? `${state.startDate} to ${state.endDate}`
     : state.selectedPeriod;
@@ -169,179 +152,14 @@ export function ReportsScreen() {
           }
         />
 
-        {/* ── Compact Regional Context & Live Metrics Strip ── */}
-        <View
-          style={[
-            styles.metricsStrip,
-            {
-              backgroundColor: isDark ? colors.neutral[900] : '#F0FDF4',
-              borderColor: isDark ? colors.neutral[800] : '#DCFCE7',
-            },
-          ]}
-        >
-          <View style={styles.metricItem}>
-            <Lucide name="map-pin" size={14} color={isDark ? colors.brand[500] : colors.brand.primary} />
-            <Text style={[styles.metricLabel, { color: colors.textMuted }]}>Regional Tenant:</Text>
-            <Text style={[styles.metricValue, { color: colors.text }]}>{state.tenantDisplayName}</Text>
-          </View>
-
-          <View style={styles.metricDivider} />
-
-          <View style={styles.metricItem}>
-            <Lucide name="clock" size={14} color={colors.textMuted} />
-            <Text style={[styles.metricLabel, { color: colors.textMuted }]}>Active Range:</Text>
-            <Text style={[styles.metricValue, { color: colors.text }]}>{effectivePeriod}</Text>
-          </View>
-
-          <View style={styles.metricDivider} />
-
-          <View style={styles.metricItem}>
-            <Lucide name="file-text" size={14} color={COLORS.semantic.info} />
-            <Text style={[styles.metricLabel, { color: colors.textMuted }]}>Applications:</Text>
-            <Text style={[styles.metricValue, { color: colors.text }]}>{state.stats.totalApps} records</Text>
-          </View>
-
-          <View style={styles.metricDivider} />
-
-          <View style={styles.metricItem}>
-            <Lucide name="check-circle" size={14} color={COLORS.semantic.success} />
-            <Text style={[styles.metricLabel, { color: colors.textMuted }]}>SLA Compliance:</Text>
-            <Text style={[styles.metricValue, { color: COLORS.semantic.success }]}>
-              {state.stats.approvalRate}%
-            </Text>
-          </View>
-
-          <View style={styles.metricDivider} />
-
-          <View style={styles.metricItem}>
-            <Lucide name="dollar-sign" size={14} color={COLORS.semantic.warning} />
-            <Text style={[styles.metricLabel, { color: colors.textMuted }]}>Total Collections:</Text>
-            <Text style={[styles.metricValue, { color: COLORS.semantic.warning }]}>
-              {formatCurrency(state.stats.totalCollected)}
-            </Text>
-          </View>
-        </View>
-
-        {/* ── Unified Filing Period, Category Filter Tabs & Search Bar ── */}
+        {/* ── Category Filter Tabs, Field Office Filter & Search Bar ── */}
         <AnimatedCard
           style={[
             styles.categoryNavCard,
             { backgroundColor: colors.cardBg, borderColor: colors.border },
           ]}
         >
-          {/* Row 1: Filing Period / Date Range Selector */}
-          <View style={[styles.periodControlsWrapper, { paddingBottom: SPACING[12], marginBottom: SPACING[12], borderBottomWidth: 1, borderBottomColor: colors.border }]}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: SPACING[8] }}>
-              <Text style={[styles.controlSectionLabel, { color: colors.textMuted, marginBottom: 0 }]}>
-                FILING PERIOD / DATE RANGE:
-              </Text>
-              <View style={styles.periodPillsRow}>
-                {STATUTORY_PERIODS.map((p) => {
-                  const isActive = state.periodMode !== 'custom' && state.selectedPeriod === p.id;
-                  return (
-                    <Pressable
-                      key={p.id}
-                      style={[
-                        styles.periodPill,
-                        { borderColor: colors.border },
-                        isActive && {
-                          backgroundColor: isDark ? colors.neutral[800] : colors.brand.light,
-                          borderColor: isDark ? colors.brand[500] : colors.brand.primary,
-                        },
-                        Platform.select({ web: { cursor: 'pointer' } }),
-                      ]}
-                      onPress={() => {
-                        state.setSelectedPeriod(p.id);
-                      }}
-                    >
-                      <Text
-                        style={[
-                          styles.periodPillText,
-                          {
-                            color: isActive
-                              ? (isDark ? colors.brand[500] : colors.brand.primary)
-                              : colors.textMuted,
-                            fontWeight: isActive
-                              ? TYPOGRAPHY.weights.bold
-                              : TYPOGRAPHY.weights.regular,
-                          },
-                        ]}
-                      >
-                        {p.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-
-                <Pressable
-                  style={[
-                    styles.periodPill,
-                    { borderColor: colors.border },
-                    state.periodMode === 'custom' && {
-                      backgroundColor: isDark ? colors.neutral[800] : colors.brand.light,
-                      borderColor: isDark ? colors.brand[500] : colors.brand.primary,
-                    },
-                    Platform.select({ web: { cursor: 'pointer' } }),
-                  ]}
-                  onPress={() => {
-                    state.setPeriodMode('custom');
-                  }}
-                >
-                  <Lucide
-                    name="calendar"
-                    size={12}
-                    color={
-                      state.periodMode === 'custom'
-                        ? (isDark ? colors.brand[500] : colors.brand.primary)
-                        : colors.textMuted
-                    }
-                  />
-                  <Text
-                    style={[
-                      styles.periodPillText,
-                      {
-                        color: state.periodMode === 'custom'
-                          ? (isDark ? colors.brand[500] : colors.brand.primary)
-                          : colors.textMuted,
-                        fontWeight: state.periodMode === 'custom'
-                          ? TYPOGRAPHY.weights.bold
-                          : TYPOGRAPHY.weights.regular,
-                      },
-                    ]}
-                  >
-                    Custom Dates
-                  </Text>
-                </Pressable>
-              </View>
-            </View>
-
-            {state.periodMode === 'custom' && (
-              <View style={styles.customDateInputsRow}>
-                <View style={styles.dateInputGroup}>
-                  <Text style={[styles.dateInputLabel, { color: colors.textMuted }]}>Start:</Text>
-                  <View style={{ minWidth: 165 }}>
-                    <DatePickerInput
-                      value={state.startDate}
-                      onChangeText={state.setStartDate}
-                      placeholder="YYYY-MM-DD"
-                    />
-                  </View>
-                </View>
-                <View style={styles.dateInputGroup}>
-                  <Text style={[styles.dateInputLabel, { color: colors.textMuted }]}>End:</Text>
-                  <View style={{ minWidth: 165 }}>
-                    <DatePickerInput
-                      value={state.endDate}
-                      onChangeText={state.setEndDate}
-                      placeholder="YYYY-MM-DD"
-                    />
-                  </View>
-                </View>
-              </View>
-            )}
-          </View>
-
-          {/* Row 2: Field Office Checkbox Filter (For Monitoring Purposes Only) */}
+          {/* Field Office Checkbox Filter (For Monitoring Purposes Only) */}
           {state.fieldOfficeOptions.length > 0 && (
             <View
               style={{
