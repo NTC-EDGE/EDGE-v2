@@ -307,8 +307,11 @@ public class OfficialReceiptReport : IDocument
                     c.Item().PaddingTop(1).LineHorizontal(0.8f).LineColor(Colors.Black);
 
                     // 4. Officer Title BELOW line
+                    var landscapeOfficerTitle = !string.IsNullOrWhiteSpace(_model.CollectingOfficerTitle)
+                        ? _model.CollectingOfficerTitle.Trim()
+                        : "COLLECTING OFFICER";
                     c.Item().PaddingTop(1).AlignCenter()
-                        .Text("COLLECTING OFFICER")
+                        .Text(landscapeOfficerTitle)
                         .FontSize(7f).LetterSpacing(0.03f);
                 });
         });
@@ -555,8 +558,11 @@ public class OfficialReceiptReport : IDocument
                     c.Item().PaddingTop(1).LineHorizontal(0.8f).LineColor(Colors.Black);
 
                     // 3. Officer Title (Below line)
+                    var portraitOfficerTitle = !string.IsNullOrWhiteSpace(_model.CollectingOfficerTitle)
+                        ? _model.CollectingOfficerTitle.Trim()
+                        : "COLLECTING OFFICER";
                     c.Item().PaddingTop(1).AlignCenter()
-                        .Text("COLLECTING OFFICER")
+                        .Text(portraitOfficerTitle)
                         .FontSize(7.5f).LetterSpacing(0.03f);
                 });
         });

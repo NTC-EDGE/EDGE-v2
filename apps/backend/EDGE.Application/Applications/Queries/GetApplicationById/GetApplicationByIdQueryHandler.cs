@@ -324,9 +324,47 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
         var evaluatorHistory = allHistories.FirstOrDefault(h =>
             !string.IsNullOrWhiteSpace(h.StaffName) &&
             string.Equals(h.StaffName, resolvedEvaluatorName, StringComparison.OrdinalIgnoreCase));
-        var resolvedEvaluatorTitle = regionalSignatories.GetResolvedEvaluatorTitle(evaluatorHistory?.StaffRole);
-        var resolvedApproverName = regionalSignatories.GetResolvedApproverName();
-        var resolvedApproverTitle = regionalSignatories.GetResolvedApproverTitle();
+
+        string? actualEvaluatorDesignation = SignatoryTitleResolver.TryResolveConfiguredTitleForName(
+            resolvedEvaluatorName,
+            regionalConfigForSignatories?.ReportSignatories);
+        if (string.IsNullOrWhiteSpace(actualEvaluatorDesignation) &&
+            resolvedEvaluatorId.HasValue &&
+            resolvedEvaluatorId.Value != Guid.Empty &&
+            _tenantMemberRepository != null)
+        {
+            try
+            {
+                var evalMemberships = await _tenantMemberRepository.GetMembersByUserAsync(resolvedEvaluatorId.Value, cancellationToken);
+                var activeEvalMember = evalMemberships
+                    .Where(m => !m.IsDeleted && !m.IsVacant)
+                    .OrderByDescending(m => app.TenantId != Guid.Empty && m.TenantId == app.TenantId)
+                    .FirstOrDefault();
+                if (activeEvalMember != null)
+                {
+                    actualEvaluatorDesignation = !string.IsNullOrWhiteSpace(activeEvalMember.Designation)
+                        ? activeEvalMember.Designation.Trim()
+                        : (!string.IsNullOrWhiteSpace(activeEvalMember.Position)
+                            ? activeEvalMember.Position.Trim()
+                            : (!string.IsNullOrWhiteSpace(activeEvalMember.JobTitle)
+                                ? activeEvalMember.JobTitle.Trim()
+                                : null));
+                }
+            }
+            catch
+            {
+                // Keep resilient if optional evaluator member lookup fails
+            }
+        }
+
+        var resolvedEvaluatorTitle = !string.IsNullOrWhiteSpace(actualEvaluatorDesignation)
+            ? actualEvaluatorDesignation
+            : regionalSignatories.GetResolvedEvaluatorTitle(evaluatorHistory?.StaffRole);
+        var mergedSignatoriesForSummary = SignatoryTitleResolver.MergeWithConfigured(
+            regionalSignatories,
+            regionalConfigForSignatories?.ReportSignatories);
+        var resolvedApproverName = mergedSignatoriesForSummary.GetResolvedApproverName();
+        var resolvedApproverTitle = mergedSignatoriesForSummary.GetResolvedApproverTitle();
 
         var accountantHistory = allHistories.FirstOrDefault(h =>
             !string.IsNullOrWhiteSpace(h.StaffName) &&

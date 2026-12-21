@@ -405,7 +405,8 @@ public class FormPrintingService : IFormPrintingService
                         model.ReceiptNo,
                         verifyBaseUrl,
                         isLandscape: true,
-                        logos: _reportLogoProvider?.GetLogos());
+                        logos: _reportLogoProvider?.GetLogos(),
+                        collectingOfficerTitle: model.CollectingOfficerTitle);
                 }
                 catch (Exception ex)
                 {

@@ -124,7 +124,10 @@ public class RegionalSignatoriesDto
     public string GetResolvedCollectingOfficerTitle(string? customPosition = null)
     {
         if (!string.IsNullOrWhiteSpace(customPosition))
-            return customPosition;
+            return customPosition.Trim();
+
+        if (!string.IsNullOrWhiteSpace(CollectingOfficerTitle))
+            return CollectingOfficerTitle.Trim();
 
         var regionLabel = GetRegionLabel();
         return regionLabel != "NTC" ? $"Special Collecting Officer, {regionLabel}" : "Special Collecting Officer";

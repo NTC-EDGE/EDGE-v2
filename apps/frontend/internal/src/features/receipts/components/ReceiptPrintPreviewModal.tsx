@@ -10,7 +10,14 @@ import {
   TextInput,
 } from 'react-native';
 import { EdgeCircleSpinner, Icon as Lucide, useTheme } from '@edge/ui';
-import { OfficialReceiptDto, parseApiError, receiptService, usePublicSystemConfig } from '@edge/api';
+import {
+  fetchTenantConfig,
+  OfficialReceiptDto,
+  parseApiError,
+  receiptService,
+  ReportSignatoriesDto,
+  usePublicSystemConfig,
+} from '@edge/api';
 import { useAuthContext } from '../../auth/context/AuthContext';
 import {
   DEFAULT_PRINTER_PROFILE_ID,
@@ -70,6 +77,8 @@ export function ReceiptPrintPreviewModal({
   const [isLoadingPdf, setIsLoadingPdf] = useState<boolean>(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState<number>(0);
+  const [configuredSignatories, setConfiguredSignatories] = useState<ReportSignatoriesDto | null>(null);
+  const [configuredAgencyName, setConfiguredAgencyName] = useState<string | null>(null);
 
   const hydrateFromDevicePrinter = (printerId: string) => {
     const savedConfig = loadUserReportPrintConfig('AF-51', effectiveLegacyUserId, printerId);
@@ -109,6 +118,29 @@ export function ReceiptPrintPreviewModal({
       hydrateFromDevicePrinter(currentPrinterId);
     }
   }, [visible, effectiveLegacyUserId]);
+
+  useEffect(() => {
+    if (!visible) return;
+    let active = true;
+    const loadTenantSignatories = async () => {
+      try {
+        const cfg = await fetchTenantConfig(receipt?.tenantId);
+        if (!active) return;
+        setConfiguredSignatories(cfg.reportSignatories ?? null);
+        setConfiguredAgencyName(
+          typeof cfg.tenantName === 'string' && cfg.tenantName.trim().length > 0
+            ? cfg.tenantName.trim()
+            : null
+        );
+      } catch {
+        // Keep safe defaults if optional tenant config fetch fails
+      }
+    };
+    void loadTenantSignatories();
+    return () => {
+      active = false;
+    };
+  }, [visible, receipt?.tenantId]);
 
   useEffect(() => {
     let active = true;
@@ -240,6 +272,13 @@ export function ReceiptPrintPreviewModal({
       }
     }
 
+    const resolvedOfficerName =
+      receipt.issuedByUserName && receipt.issuedByUserName.trim().length > 0
+        ? receipt.issuedByUserName.trim()
+        : (configuredSignatories?.collectingOfficerName?.trim() || undefined);
+    const resolvedOfficerTitle =
+      configuredSignatories?.collectingOfficerTitle?.trim() || undefined;
+
     const printOptions: OfficialReceiptPrintOptions = {
       outputMode,
       paperSize,
@@ -251,8 +290,9 @@ export function ReceiptPrintPreviewModal({
         offsetYmm: offsetY,
         scalePercent,
       },
-      collectingOfficerName: receipt.issuedByUserName ?? undefined,
-      agencyOffice: 'National Telecommunications Commission',
+      collectingOfficerName: resolvedOfficerName,
+      collectingOfficerTitle: resolvedOfficerTitle,
+      agencyOffice: configuredAgencyName ?? 'National Telecommunications Commission',
       reportLogos: publicSystemConfig.reportLogos,
       verificationPortalBaseUrl: publicSystemConfig.clientPortalBaseUrl,
     };

@@ -170,12 +170,24 @@ public static class SoaSignatoryResolver
         // 1. Prefer the actual officer resolved from StatementOfAccount.ApprovedByUserId
         if (actualApprovingOfficer != null && !string.IsNullOrWhiteSpace(actualApprovingOfficer.FullName))
         {
-            var rawTitle = !string.IsNullOrWhiteSpace(actualApprovingOfficer.Title)
-                ? actualApprovingOfficer.Title.Trim()
-                : (!string.IsNullOrWhiteSpace(actualApprovingOfficer.RoleName)
-                    ? actualApprovingOfficer.RoleName.Trim()
-                    : "Approving Officer");
-            var title = QualifyWithRegionIfGeneric(rawTitle, rawTitle, regionLabel);
+            var configuredMatchTitle = SignatoryTitleResolver.TryResolveConfiguredTitleForName(
+                actualApprovingOfficer.FullName,
+                configured);
+
+            string title;
+            if (!string.IsNullOrWhiteSpace(configuredMatchTitle))
+            {
+                title = QualifyIfBareGenericRole(configuredMatchTitle, regionLabel);
+            }
+            else
+            {
+                var rawTitle = !string.IsNullOrWhiteSpace(actualApprovingOfficer.Title)
+                    ? actualApprovingOfficer.Title.Trim()
+                    : (!string.IsNullOrWhiteSpace(actualApprovingOfficer.RoleName)
+                        ? actualApprovingOfficer.RoleName.Trim()
+                        : "Approving Officer");
+                title = QualifyIfBareGenericRole(rawTitle, regionLabel);
+            }
 
             return new ResolvedSoaApproverSignatory(
                 Name: actualApprovingOfficer.FullName.Trim(),
@@ -188,10 +200,16 @@ public static class SoaSignatoryResolver
         var historyApproval = FindApprovalHistoryEntry(soa, app);
         if (historyApproval != null && !string.IsNullOrWhiteSpace(historyApproval.StaffName))
         {
-            var rawRole = !string.IsNullOrWhiteSpace(historyApproval.StaffRole)
-                ? historyApproval.StaffRole.Trim()
-                : "Approving Officer";
-            var title = FormatRoleTitle(rawRole, regionLabel);
+            var configuredHistoryTitle = SignatoryTitleResolver.TryResolveConfiguredTitleForName(
+                historyApproval.StaffName,
+                configured);
+            var title = !string.IsNullOrWhiteSpace(configuredHistoryTitle)
+                ? QualifyIfBareGenericRole(configuredHistoryTitle, regionLabel)
+                : FormatRoleTitle(
+                    !string.IsNullOrWhiteSpace(historyApproval.StaffRole)
+                        ? historyApproval.StaffRole.Trim()
+                        : "Approving Officer",
+                    regionLabel);
 
             return new ResolvedSoaApproverSignatory(
                 Name: historyApproval.StaffName.Trim(),
@@ -269,7 +287,39 @@ public static class SoaSignatoryResolver
                 ? $"Chief, Enforcement & Operations Division, {regionLabel}"
                 : "Chief, Enforcement & Operations Division";
         }
-        return QualifyWithRegionIfGeneric(rawRole, rawRole, regionLabel);
+        return QualifyIfBareGenericRole(rawRole, regionLabel);
+    }
+
+    private static readonly string[] BareGenericRoles =
+    {
+        "Regional Director",
+        "Chief, Enforcement & Operations Division",
+        "Chief of EOD",
+        "Accountant",
+        "Evaluator",
+        "Approving Officer",
+        "Collecting Officer",
+        "Special Collecting Officer"
+    };
+
+    private static string QualifyIfBareGenericRole(string title, string regionLabel)
+    {
+        if (string.IsNullOrWhiteSpace(regionLabel) || regionLabel == "NTC")
+        {
+            return title;
+        }
+        if (title.Contains(regionLabel, StringComparison.OrdinalIgnoreCase) || title.Contains("NTC", StringComparison.OrdinalIgnoreCase))
+        {
+            return title;
+        }
+        foreach (var generic in BareGenericRoles)
+        {
+            if (string.Equals(title, generic, StringComparison.OrdinalIgnoreCase))
+            {
+                return $"{title}, {regionLabel}";
+            }
+        }
+        return title;
     }
 
     private static string QualifyWithRegionIfGeneric(string title, string genericTitle, string regionLabel)

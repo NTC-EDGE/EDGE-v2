@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
 using EDGE.Application.Common.Interfaces;
 using EDGE.Domain.Authorization;
 using EDGE.Domain.Entities;
@@ -384,13 +385,23 @@ public static class ReceiptEndpoints
             app = await appRepository.GetByIdWithDetailsAsync(receipt.OrderOfPayment.ApplicationId, true, cancellationToken);
         }
 
+        var (regionalSignatories, configuredSignatories, issuingOfficerTitle) = await ResolveReceiptSignatoryContextAsync(
+            receipt: receipt,
+            app: app,
+            appRepository: appRepository,
+            httpContext: httpContext,
+            cancellationToken: cancellationToken);
+
         var printModel = OfficialReceiptPrintMapper.MapToPrintModel(
             receipt: receipt,
             op: receipt.OrderOfPayment,
             app: app,
             template: template,
             overridePayor: payorName,
-            overrideDate: issueDate);
+            overrideDate: issueDate,
+            regionalSignatories: regionalSignatories,
+            configuredSignatories: configuredSignatories,
+            issuingOfficerTitle: issuingOfficerTitle);
         var pdfBytes = printingService.PrintOfficialReceipt(printModel);
         var fileName = SanitizePdfFileName($"OR_{receipt.OfficialReceiptNumber ?? id.ToString()}.pdf");
 
@@ -479,6 +490,13 @@ public static class ReceiptEndpoints
         var effectiveOp = paidOp
             ?? appOps.OrderByDescending(o => o.CreatedAt).FirstOrDefault();
 
+        var (regionalSignatories, configuredSignatories, issuingOfficerTitle) = await ResolveReceiptSignatoryContextAsync(
+            receipt: receipt,
+            app: app,
+            appRepository: appRepository,
+            httpContext: httpContext,
+            cancellationToken: cancellationToken);
+
         var printModel = OfficialReceiptPrintMapper.MapToPrintModel(
             receipt: receipt,
             op: effectiveOp,
@@ -487,7 +505,10 @@ public static class ReceiptEndpoints
             template: template,
             overridePayor: payorName,
             overrideOrNumber: orNumber,
-            overrideDate: issueDate);
+            overrideDate: issueDate,
+            regionalSignatories: regionalSignatories,
+            configuredSignatories: configuredSignatories,
+            issuingOfficerTitle: issuingOfficerTitle);
         var pdfBytes = printingService.PrintOfficialReceipt(printModel);
         var orNo = receipt?.OfficialReceiptNumber ?? effectiveOp?.OfficialReceiptNumber ?? orNumber ?? app.ReferenceNumber ?? id.ToString();
         var fileName = SanitizePdfFileName($"OR_{orNo}.pdf");
@@ -499,6 +520,88 @@ public static class ReceiptEndpoints
 
         httpContext.Response.Headers.ContentDisposition = $"inline; filename=\"{fileName}\"";
         return Results.File(pdfBytes, "application/pdf", enableRangeProcessing: true);
+    }
+
+    private static async Task<(
+        EDGE.Application.Applications.Dtos.RegionalSignatoriesDto? RegionalSignatories,
+        ReportSignatoriesDto? ConfiguredSignatories,
+        string? IssuingOfficerTitle)> ResolveReceiptSignatoryContextAsync(
+        OfficialReceipt? receipt,
+        Domain.Entities.Application? app,
+        IApplicationFullRepository appRepository,
+        HttpContext? httpContext,
+        CancellationToken cancellationToken)
+    {
+        EDGE.Application.Applications.Dtos.RegionalSignatoriesDto? regionalSignatories = null;
+        ReportSignatoriesDto? configuredSignatories = null;
+        string? issuingOfficerTitle = null;
+
+        var tenantId = receipt?.TenantId is { } rTid && rTid != Guid.Empty
+            ? rTid
+            : (app?.TenantId ?? Guid.Empty);
+        var regionId = app?.RegionId;
+
+        try
+        {
+            if (tenantId != Guid.Empty || (regionId.HasValue && regionId.Value != Guid.Empty))
+            {
+                regionalSignatories = await appRepository.GetRegionalSignatoriesAsync(
+                    tenantId != Guid.Empty ? tenantId : null,
+                    regionId,
+                    cancellationToken);
+            }
+        }
+        catch
+        {
+            // Keep resilient if optional regional signatory lookup fails
+        }
+
+        try
+        {
+            var services = httpContext?.RequestServices;
+            if (services != null)
+            {
+                if (tenantId != Guid.Empty)
+                {
+                    var configService = services.GetService<IRegionalConfigurationService>();
+                    if (configService != null)
+                    {
+                        var config = await configService.GetConfigurationAsync(tenantId, cancellationToken);
+                        configuredSignatories = config?.ReportSignatories;
+                    }
+                }
+
+                var issuerUserId = receipt?.IssuedByUserId;
+                if (issuerUserId.HasValue && issuerUserId.Value != Guid.Empty)
+                {
+                    var memberRepo = services.GetService<ITenantMemberRepository>();
+                    if (memberRepo != null)
+                    {
+                        var memberships = await memberRepo.GetMembersByUserAsync(issuerUserId.Value, cancellationToken);
+                        var activeMember = memberships
+                            .Where(m => !m.IsDeleted && !m.IsVacant)
+                            .OrderByDescending(m => tenantId != Guid.Empty && m.TenantId == tenantId)
+                            .FirstOrDefault();
+                        if (activeMember != null)
+                        {
+                            issuingOfficerTitle = !string.IsNullOrWhiteSpace(activeMember.Designation)
+                                ? activeMember.Designation.Trim()
+                                : (!string.IsNullOrWhiteSpace(activeMember.Position)
+                                    ? activeMember.Position.Trim()
+                                    : (!string.IsNullOrWhiteSpace(activeMember.JobTitle)
+                                        ? activeMember.JobTitle.Trim()
+                                        : null));
+                        }
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Keep resilient if optional signatory enrichment fails
+        }
+
+        return (regionalSignatories, configuredSignatories, issuingOfficerTitle);
     }
 
     private static string SanitizePdfFileName(string rawName) =>

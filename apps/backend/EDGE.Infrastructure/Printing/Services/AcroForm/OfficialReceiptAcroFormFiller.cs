@@ -4,8 +4,15 @@ using System.Linq;
 using EDGE.Application.Common.Interfaces;
 using EDGE.Infrastructure.Printing.Models;
 using iText.Forms;
+using iText.IO.Font.Constants;
+using iText.Kernel.Colors;
+using iText.Kernel.Font;
 using iText.Kernel.Geom;
 using iText.Kernel.Pdf;
+using iText.Kernel.Pdf.Canvas;
+using iText.Layout;
+using iText.Layout.Element;
+using iText.Layout.Properties;
 
 namespace EDGE.Infrastructure.Printing.Services.AcroForm;
 
@@ -61,6 +68,24 @@ public static class OfficialReceiptAcroFormFiller
                 SetField(form, "DetailsOfPayment", !string.IsNullOrWhiteSpace(details) ? details : "Assessment & Regulatory Fees", fontCache);
                 SetField(form, "Cashier", model.CollectingOfficer ?? "Collecting Officer", fontCache);
 
+                var hasTitleField = form.GetField("CashierPosition") != null
+                    || form.GetField("CashierTitle") != null
+                    || form.GetField("CollectingOfficerTitle") != null;
+                if (hasTitleField && !string.IsNullOrWhiteSpace(model.CollectingOfficerTitle))
+                {
+                    SetField(form, "CashierPosition", model.CollectingOfficerTitle.Trim(), fontCache);
+                    SetField(form, "CashierTitle", model.CollectingOfficerTitle.Trim(), fontCache);
+                    SetField(form, "CollectingOfficerTitle", model.CollectingOfficerTitle.Trim(), fontCache);
+                }
+
+                Rectangle? cashierRect = null;
+                var cashierField = form.GetField("Cashier");
+                var cashierWidgets = cashierField?.GetWidgets();
+                if (cashierWidgets != null && cashierWidgets.Count > 0)
+                {
+                    cashierRect = cashierWidgets[0].GetRectangle()?.ToRectangle();
+                }
+
                 // Payment mode checkboxes (CheckBox0: Cash, CheckBox1: Check)
                 if (model.SelectedPaymentType == PaymentType.Cash)
                 {
@@ -74,6 +99,15 @@ public static class OfficialReceiptAcroFormFiller
 
                 // Flatten all fields to bake into the official government document
                 form.FlattenFields();
+
+                // Over-stamp custom Collecting Officer Official Title / Designation when configured
+                if (!hasTitleField &&
+                    !string.IsNullOrWhiteSpace(model.CollectingOfficerTitle) &&
+                    !string.Equals(model.CollectingOfficerTitle.Trim(), "COLLECTING OFFICER", StringComparison.OrdinalIgnoreCase) &&
+                    pdfDoc.GetNumberOfPages() >= 1)
+                {
+                    StampCustomCollectingOfficerTitlePortrait(pdfDoc.GetFirstPage(), pdfDoc, cashierRect, model.CollectingOfficerTitle.Trim());
+                }
             }
 
             // Over-stamp custom configured header logos (e.g., Bagong Pilipinas / NTC Seal) if uploaded in Admin Settings
@@ -100,11 +134,15 @@ public static class OfficialReceiptAcroFormFiller
         string? receiptNo,
         string? verificationPortalBaseUrl = null,
         bool isLandscape = true,
-        ReportLogoBundle? logos = null)
+        ReportLogoBundle? logos = null,
+        string? collectingOfficerTitle = null)
     {
         bool needsQr = !string.IsNullOrWhiteSpace(receiptNo);
         bool needsLogos = PdfHeaderLogoOverStamper.HasAnyCustomLogo(logos);
-        if (pdfBytes == null || pdfBytes.Length == 0 || (!needsQr && !needsLogos))
+        bool needsCustomTitle = isLandscape &&
+            !string.IsNullOrWhiteSpace(collectingOfficerTitle) &&
+            !string.Equals(collectingOfficerTitle.Trim(), "COLLECTING OFFICER", StringComparison.OrdinalIgnoreCase);
+        if (pdfBytes == null || pdfBytes.Length == 0 || (!needsQr && !needsLogos && !needsCustomTitle))
         {
             return pdfBytes ?? Array.Empty<byte>();
         }
@@ -121,6 +159,10 @@ public static class OfficialReceiptAcroFormFiller
                 {
                     PdfHeaderLogoOverStamper.ApplyToPdfDocument(pdfDoc, logos);
                 }
+                if (needsCustomTitle && pdfDoc.GetNumberOfPages() >= 1)
+                {
+                    StampCustomCollectingOfficerTitleLandscape(pdfDoc.GetFirstPage(), pdfDoc, collectingOfficerTitle!.Trim());
+                }
                 if (needsQr)
                 {
                     StampVerificationQr(pdfDoc, receiptNo, verificationPortalBaseUrl, isLandscape);
@@ -132,6 +174,101 @@ public static class OfficialReceiptAcroFormFiller
         {
             return pdfBytes;
         }
+    }
+
+    private static void StampCustomCollectingOfficerTitlePortrait(
+        PdfPage page,
+        PdfDocument pdfDoc,
+        Rectangle? cashierRect,
+        string officialTitle)
+    {
+        try
+        {
+            var pageSize = page.GetPageSize();
+            float bandX;
+            float bandWidth;
+            float bandY;
+            const float bandHeight = 14f;
+
+            if (cashierRect != null && cashierRect.GetWidth() > 30f)
+            {
+                bandX = Math.Max(10f, cashierRect.GetX() - 4f);
+                bandWidth = Math.Min(pageSize.GetWidth() - bandX - 10f, cashierRect.GetWidth() + 8f);
+                bandY = Math.Max(36f, cashierRect.GetY() - bandHeight - 2.5f);
+            }
+            else
+            {
+                // Calibrated Accountable Form No. 51 portrait (396 x 612pt): "COLLECTING OFFICER" sits in lower-right signatory block
+                bandX = pageSize.GetWidth() * 0.47f;
+                bandWidth = pageSize.GetWidth() * 0.47f;
+                bandY = pageSize.GetHeight() * 0.125f;
+            }
+
+            DrawMaskedCenteredTitle(page, pdfDoc, new Rectangle(bandX, bandY, bandWidth, bandHeight), officialTitle, 7.5f);
+        }
+        catch
+        {
+            // Never fail receipt PDF generation if custom title stamp fails
+        }
+    }
+
+    private static void StampCustomCollectingOfficerTitleLandscape(
+        PdfPage page,
+        PdfDocument pdfDoc,
+        string officialTitle)
+    {
+        try
+        {
+            var pageSize = page.GetPageSize();
+            // Landscape OR template (792 x 612pt): signature line at Top-Y=534.8 (Bottom-Y ≈ 77.2pt),
+            // pre-printed "COLLECTING OFFICER" sits directly below the line around Bottom-Y 60..75pt, X=527..747pt.
+            float scaleX = pageSize.GetWidth() / 792f;
+            float scaleY = pageSize.GetHeight() / 612f;
+            var rect = new Rectangle(522f * scaleX, 58f * scaleY, 230f * scaleX, 16f * scaleY);
+            DrawMaskedCenteredTitle(page, pdfDoc, rect, officialTitle, 8.5f);
+        }
+        catch
+        {
+            // Never fail receipt PDF generation if custom title stamp fails
+        }
+    }
+
+    private static void DrawMaskedCenteredTitle(
+        PdfPage page,
+        PdfDocument pdfDoc,
+        Rectangle rect,
+        string title,
+        float maxFontSize)
+    {
+        var normalized = AcroFormTextFitHelper.NormalizeForPdfText(title);
+        if (string.IsNullOrWhiteSpace(normalized)) return;
+
+        var font = PdfFontFactory.CreateFont(StandardFonts.HELVETICA);
+        float usableWidth = Math.Max(20f, rect.GetWidth() - 4f);
+        float fontSize = maxFontSize;
+        while (fontSize > 5.0f && font.GetWidth(normalized, fontSize) > usableWidth)
+        {
+            fontSize -= 0.4f;
+        }
+
+        var canvas = new PdfCanvas(page.NewContentStreamAfter(), page.GetResources(), pdfDoc);
+        canvas.SaveState();
+        canvas.SetFillColor(ColorConstants.WHITE);
+        canvas.Rectangle(rect);
+        canvas.Fill();
+        canvas.RestoreState();
+
+        using var layoutCanvas = new Canvas(canvas, page.GetPageSize());
+        var p = new Paragraph(normalized)
+            .SetFont(font)
+            .SetFontSize(fontSize)
+            .SetFontColor(ColorConstants.BLACK)
+            .SetMargin(0)
+            .SetPadding(0);
+
+        float centerX = rect.GetX() + (rect.GetWidth() / 2f);
+        float baselineY = rect.GetY() + Math.Max(1.5f, (rect.GetHeight() - fontSize) / 2f);
+        layoutCanvas.ShowTextAligned(p, centerX, baselineY, TextAlignment.CENTER);
     }
 
     private static void StampVerificationQr(

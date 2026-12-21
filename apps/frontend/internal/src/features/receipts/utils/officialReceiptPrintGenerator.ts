@@ -174,6 +174,7 @@ function generateOfficialReceiptPlainPaperHtml(
   const amountWords = numberToWords(receipt.amount);
   const isCancelled = receipt.status === 'Cancelled' || (receipt.status as unknown) === 2;
   const collectingOfficer = safeStr(options.collectingOfficerName || receipt.issuedByUserName, 'Authorized Collecting Officer');
+  const collectingOfficerTitle = safeStr(options.collectingOfficerTitle, 'Collecting Officer');
   const agencyOffice = safeStr(options.agencyOffice, 'NTC Regional Office No. VII');
 
   const lineItems = receipt.lineItems && receipt.lineItems.length > 0
@@ -424,8 +425,8 @@ function generateOfficialReceiptPlainPaperHtml(
         <div class="signature-box">
           <div style="font-size: 7pt; color: #475569; margin-bottom: 8px;">RECEIVED THE AMOUNT STATED ABOVE</div>
           <div class="sign-line"></div>
-          <div class="sign-name">${collectingOfficer}</div>
-          <div class="sign-role">Collecting Officer / Cashier</div>
+          <div class="sign-name">${escapeHtml(collectingOfficer)}</div>
+          <div class="sign-role">${escapeHtml(collectingOfficerTitle)}</div>
         </div>
       </div>
       <div style="font-size: 6.5pt; color: #94a3b8; text-align: center; margin-top: 4px;">

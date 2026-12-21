@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using EDGE.Application.Applications.Dtos;
+using EDGE.Application.Applications.Helpers;
+using EDGE.Application.Common.Interfaces;
 using EDGE.Application.Receipts.Helpers;
 using EDGE.Domain.Entities;
 using EDGE.Domain.Enums;
@@ -22,7 +25,10 @@ public static class OfficialReceiptPrintMapper
         string? template = null,
         string? overridePayor = null,
         string? overrideOrNumber = null,
-        DateTime? overrideDate = null)
+        DateTime? overrideDate = null,
+        RegionalSignatoriesDto? regionalSignatories = null,
+        ReportSignatoriesDto? configuredSignatories = null,
+        string? issuingOfficerTitle = null)
     {
         var isLandscape = string.Equals(template, "landscape", StringComparison.OrdinalIgnoreCase);
 
@@ -207,7 +213,8 @@ public static class OfficialReceiptPrintMapper
             model.SelectedPaymentType = PaymentType.Cash;
         }
 
-        // 6. Collecting Officer / Cashier
+        // 6. Collecting Officer / Cashier (Name + Official Title / Designation)
+        var mergedSignatories = SignatoryTitleResolver.MergeWithConfigured(regionalSignatories, configuredSignatories);
         var cashierStaffName = receipt?.IssuedByUser != null
             ? $"{receipt.IssuedByUser.FirstName} {receipt.IssuedByUser.LastName}".Trim()
             : (activeOp?.Histories ?? Enumerable.Empty<OpHistory>()).FirstOrDefault(h =>
@@ -215,9 +222,44 @@ public static class OfficialReceiptPrintMapper
                 ((h.Action != null && (h.Action.Contains("Payment") || h.Action.Contains("Official Receipt") || h.Action.Contains("Verified"))) ||
                  h.StaffRole == "Cashier"))?.StaffName;
 
-        model.CollectingOfficer = !string.IsNullOrWhiteSpace(cashierStaffName)
-            ? cashierStaffName
-            : "Collecting Officer";
+        var resolvedOfficerName = !string.IsNullOrWhiteSpace(cashierStaffName)
+            ? cashierStaffName.Trim()
+            : (!string.IsNullOrWhiteSpace(mergedSignatories.CollectingOfficerName)
+                ? mergedSignatories.CollectingOfficerName.Trim()
+                : "Collecting Officer");
+
+        model.CollectingOfficer = resolvedOfficerName;
+
+        var configuredNameMatchedTitle = SignatoryTitleResolver.TryResolveConfiguredTitleForName(
+            resolvedOfficerName,
+            configuredSignatories);
+
+        if (!string.IsNullOrWhiteSpace(configuredNameMatchedTitle))
+        {
+            model.CollectingOfficerTitle = configuredNameMatchedTitle;
+        }
+        else if (!string.IsNullOrWhiteSpace(cashierStaffName) && !string.IsNullOrWhiteSpace(issuingOfficerTitle))
+        {
+            model.CollectingOfficerTitle = issuingOfficerTitle.Trim();
+        }
+        else if (SignatoryTitleResolver.IsCustomConfiguredTitle(
+            configuredSignatories?.CollectingOfficerTitle,
+            SignatoryTitleResolver.DefaultCollectingOfficerTitle))
+        {
+            model.CollectingOfficerTitle = configuredSignatories!.CollectingOfficerTitle.Trim();
+        }
+        else if (!string.IsNullOrWhiteSpace(mergedSignatories.CollectingOfficerTitle))
+        {
+            model.CollectingOfficerTitle = mergedSignatories.CollectingOfficerTitle.Trim();
+        }
+        else if (!string.IsNullOrWhiteSpace(configuredSignatories?.CollectingOfficerTitle))
+        {
+            model.CollectingOfficerTitle = configuredSignatories.CollectingOfficerTitle.Trim();
+        }
+        else
+        {
+            model.CollectingOfficerTitle = "Collecting Officer";
+        }
 
         return model;
     }

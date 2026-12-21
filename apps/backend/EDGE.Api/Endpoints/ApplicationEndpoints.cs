@@ -1308,6 +1308,21 @@ public static class ApplicationEndpoints
             // Keep printing issued document even if optional regional signatory lookup fails
         }
 
+        ReportSignatoriesDto? configuredSignatories = null;
+        try
+        {
+            var regionalConfigService = httpContext?.RequestServices?.GetService<IRegionalConfigurationService>();
+            if (regionalConfigService != null && app.TenantId != Guid.Empty)
+            {
+                var regionalConfig = await regionalConfigService.GetConfigurationAsync(app.TenantId, cancellationToken);
+                configuredSignatories = regionalConfig?.ReportSignatories;
+            }
+        }
+        catch
+        {
+            // Keep printing issued document even if optional regional configuration lookup fails
+        }
+
         async Task PopulateApplicantPhotoBytesAsync(IssuedDocumentModel model)
         {
             if (model.ApplicantPhotoBytes != null && model.ApplicantPhotoBytes.Length > 0) return;
@@ -1345,7 +1360,7 @@ public static class ApplicationEndpoints
             var matchedIdx = orderedAppApplicants.FindIndex(aa => aa.ApplicantId == parsedApplicantId.Value);
             var matchedAa = matchedIdx >= 0 ? orderedAppApplicants[matchedIdx] : orderedAppApplicants.FirstOrDefault();
             var singleDoc = BuildDocForApplicant(matchedAa, matchedIdx >= 0 ? matchedIdx : 0, 1);
-            var singleModel = IssuedDocumentPrintMapper.MapToPrintModel(singleDoc, app, regionalSignatories);
+            var singleModel = IssuedDocumentPrintMapper.MapToPrintModel(singleDoc, app, regionalSignatories, configuredSignatories);
             await PopulateApplicantPhotoBytesAsync(singleModel);
             var singlePdfBytes = printingService.PrintIssuedDocument(singleModel);
             var singleSafeDocName = SanitizePdfFileName($"{singleModel.DocumentType}_{singleModel.LicenseNumber ?? singleModel.FormNumber ?? id.ToString()}.pdf");
@@ -1362,7 +1377,7 @@ public static class ApplicationEndpoints
         if (orderedAppApplicants.Count > 1)
         {
             var models = orderedAppApplicants
-                .Select((aa, idx) => IssuedDocumentPrintMapper.MapToPrintModel(BuildDocForApplicant(aa, idx, orderedAppApplicants.Count), app, regionalSignatories))
+                .Select((aa, idx) => IssuedDocumentPrintMapper.MapToPrintModel(BuildDocForApplicant(aa, idx, orderedAppApplicants.Count), app, regionalSignatories, configuredSignatories))
                 .ToList();
             foreach (var m in models)
             {
@@ -1382,7 +1397,7 @@ public static class ApplicationEndpoints
         }
 
         var issuedDoc = BuildDocForApplicant(orderedAppApplicants.FirstOrDefault(), 0, 1);
-        var printModel = IssuedDocumentPrintMapper.MapToPrintModel(issuedDoc, app, regionalSignatories);
+        var printModel = IssuedDocumentPrintMapper.MapToPrintModel(issuedDoc, app, regionalSignatories, configuredSignatories);
         await PopulateApplicantPhotoBytesAsync(printModel);
         var pdfBytes = printingService.PrintIssuedDocument(printModel);
         var safeDocName = SanitizePdfFileName($"{printModel.DocumentType}_{printModel.LicenseNumber ?? printModel.FormNumber ?? id.ToString()}.pdf");

@@ -11,8 +11,14 @@ using iText.Kernel.Colors;
 using iText.Kernel.Font;
 using iText.Kernel.Pdf;
 using iText.Kernel.Pdf.Canvas;
+using iText.Kernel.Pdf.Canvas.Parser;
+using iText.Kernel.Pdf.Canvas.Parser.Filter;
+using iText.Kernel.Pdf.Canvas.Parser.Listener;
 using iText.IO.Font.Constants;
 using iText.IO.Image;
+using iText.Layout;
+using iText.Layout.Element;
+using iText.Layout.Properties;
 using SkiaSharp;
 
 namespace EDGE.Infrastructure.Printing.Services.AcroForm;
@@ -211,6 +217,20 @@ public static class IssuedDocumentAcroFormFiller
                 Set("directorX", director);
                 Set("Commissioner", model.CommissionerName ?? "COMMISSIONER");
 
+                var hasDirectorTitleField = form.GetField("DirectorPosition") != null
+                    || form.GetField("DirectorTitle") != null
+                    || form.GetField("SignatoryTitle") != null
+                    || form.GetField("Designation") != null;
+                if (hasDirectorTitleField && !string.IsNullOrWhiteSpace(model.SignatoryTitle))
+                {
+                    Set("DirectorPosition", model.SignatoryTitle);
+                    Set("DirectorTitle", model.SignatoryTitle);
+                    Set("SignatoryTitle", model.SignatoryTitle);
+                    Set("Designation", model.SignatoryTitle);
+                }
+
+                var (dirNamePage, dirNameRect) = ExtractWidgetLocation(pdfDoc, form, "Director", "Director.", "directorX");
+
                 var evaluator = !string.IsNullOrWhiteSpace(model.EvaluatorName) ? model.EvaluatorName : (model.OriginalEvaluatorName ?? "Licensing Officer");
                 Set("Evaluator", evaluator);
                 Set("EvaluatorLabel", model.EvaluatorLabel ?? "Evaluated and Certified By:");
@@ -271,10 +291,144 @@ public static class IssuedDocumentAcroFormFiller
                 {
                     SignatoryImageHelper.StampSignatureCentered(pdfDoc, evalSigPage, evalSigRect, model.EvaluatorSignatureBytes);
                 }
+
+                // 16. Stamp Signatory Official Title / Designation directly beneath the signatory name line
+                //     on issued document templates that do not have a dedicated title AcroForm field.
+                if (!hasDirectorTitleField && dirNameRect != null && !string.IsNullOrWhiteSpace(model.SignatoryTitle))
+                {
+                    int dirPageNumber = pdfDoc.GetPageNumber(dirNamePage);
+                    StampSignatoryTitleBelowDirector(
+                        pdfDoc,
+                        dirNamePage,
+                        dirPageNumber,
+                        templateBytes,
+                        dirNameRect,
+                        model.SignatoryTitle.Trim());
+                }
             }
         }
 
         return outStream.ToArray();
+    }
+
+    private static void StampSignatoryTitleBelowDirector(
+        PdfDocument pdfDoc,
+        PdfPage page,
+        int pageNumber,
+        byte[] templateBytes,
+        iText.Kernel.Geom.Rectangle dirNameRect,
+        string officialTitle)
+    {
+        try
+        {
+            var normalized = AcroFormTextFitHelper.NormalizeForPdfText(officialTitle);
+            if (string.IsNullOrWhiteSpace(normalized)) return;
+
+            var pageSize = page.GetPageSize();
+            const float titleBandHeight = 12f;
+            float bandX = Math.Max(12f, dirNameRect.GetX());
+            float bandWidth = Math.Min(pageSize.GetWidth() - bandX - 12f, Math.Max(dirNameRect.GetWidth(), 140f));
+
+            // Probe right beneath the Director field using a read-only reader over the original template bytes
+            // so we see only pre-printed static template captions (never newly flattened form values).
+            float candidateY = dirNameRect.GetY() - titleBandHeight - 1.5f;
+            bool needsMask = false;
+
+            using (var probeStream = new MemoryStream(templateBytes))
+            using (var probeReader = new PdfReader(probeStream))
+            using (var probeDoc = new PdfDocument(probeReader))
+            {
+                var probePage = pageNumber >= 1 && pageNumber <= probeDoc.GetNumberOfPages()
+                    ? probeDoc.GetPage(pageNumber)
+                    : probeDoc.GetFirstPage();
+
+                for (int attempt = 0; attempt < 2; attempt++)
+                {
+                    if (candidateY < 8f)
+                    {
+                        return;
+                    }
+
+                    var probeRect = new iText.Kernel.Geom.Rectangle(bandX, candidateY - 1f, bandWidth, titleBandHeight + 2f);
+                    var regionFilter = new TextRegionEventFilter(probeRect);
+                    var listener = new FilteredTextEventListener(new LocationTextExtractionStrategy(), regionFilter);
+                    var existingText = (PdfTextExtractor.GetTextFromPage(probePage, listener) ?? string.Empty).Trim();
+
+                    if (string.IsNullOrWhiteSpace(existingText))
+                    {
+                        break;
+                    }
+
+                    // Pure underline/rule characters (e.g. "___________") -> move slightly below the signature line
+                    var strippedNonRule = System.Text.RegularExpressions.Regex.Replace(existingText, @"[\s_\-\u2013\u2014\.]+", string.Empty);
+                    if (strippedNonRule.Length == 0)
+                    {
+                        if (attempt == 0)
+                        {
+                            candidateY -= 8.5f;
+                            continue;
+                        }
+                        break;
+                    }
+
+                    var lower = existingText.ToLowerInvariant();
+                    bool isGenericSignatoryLabel =
+                        lower.Contains("regional director") ||
+                        lower.Equals("director") ||
+                        lower.Contains("authorized signatory") ||
+                        lower.Contains("signatory");
+
+                    if (isGenericSignatoryLabel)
+                    {
+                        needsMask = true;
+                        break;
+                    }
+
+                    // Preserve unrelated pre-printed captions (e.g., "APPROVED/DISAPPROVED" on Admission Slip)
+                    return;
+                }
+            }
+
+            if (candidateY < 8f)
+            {
+                return;
+            }
+
+            var targetRect = new iText.Kernel.Geom.Rectangle(bandX, candidateY, bandWidth, titleBandHeight);
+            var font = PdfFontFactory.CreateFont(StandardFonts.HELVETICA);
+            float usableWidth = Math.Max(40f, targetRect.GetWidth() - 6f);
+            float fontSize = 8.5f;
+            while (fontSize > 5.5f && font.GetWidth(normalized, fontSize) > usableWidth)
+            {
+                fontSize -= 0.4f;
+            }
+
+            float textWidth = font.GetWidth(normalized, fontSize);
+            float centerX = dirNameRect.GetX() + (dirNameRect.GetWidth() / 2f);
+            float textX = Math.Max(12f, Math.Min(pageSize.GetWidth() - textWidth - 12f, centerX - (textWidth / 2f)));
+            float baselineY = targetRect.GetY() + Math.Max(1.5f, (targetRect.GetHeight() - fontSize) / 2f);
+
+            var canvas = new PdfCanvas(page.NewContentStreamAfter(), page.GetResources(), pdfDoc);
+            canvas.SaveState();
+            if (needsMask)
+            {
+                canvas.SetFillColor(ColorConstants.WHITE);
+                canvas.Rectangle(targetRect);
+                canvas.Fill();
+            }
+
+            canvas.BeginText();
+            canvas.SetFontAndSize(font, fontSize);
+            canvas.SetFillColor(new DeviceRgb(30, 41, 59));
+            canvas.MoveText(textX, baselineY);
+            canvas.ShowText(normalized);
+            canvas.EndText();
+            canvas.RestoreState();
+        }
+        catch
+        {
+            // Never fail issued document PDF generation if optional signatory title stamp fails
+        }
     }
 
     private static void SetField(PdfAcroForm form, string fieldName, string? value, AcroFormFontCache fontCache)

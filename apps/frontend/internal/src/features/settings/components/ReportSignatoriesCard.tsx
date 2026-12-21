@@ -49,7 +49,7 @@ const SIGNATORY_SLOTS: readonly SignatorySlotConfig[] = [
     titleKey: 'regionalDirectorTitle',
     namePlaceholder: 'e.g., ENGR. JUAN DELA CRUZ',
     titlePlaceholder: 'Regional Director',
-    usedIn: 'MIS Operations, Application Summaries, Volume Analytics, Examination Masterlist, ARTA CSM Report',
+    usedIn: 'Issued Licenses, Permits & Certificates, SOA (RD mode), MIS Operations, Application Summaries, Volume Analytics, Examination Masterlist, ARTA CSM Report',
   },
   {
     id: 'chief-eod',
@@ -60,7 +60,7 @@ const SIGNATORY_SLOTS: readonly SignatorySlotConfig[] = [
     titleKey: 'chiefEodTitle',
     namePlaceholder: 'e.g., ENGR. MARIA SANTOS',
     titlePlaceholder: 'Chief, Enforcement & Operations Division',
-    usedIn: 'Application Summaries (Evaluator, Service, Entity), Application Volume Analytics, ARTA CSM Report',
+    usedIn: 'SOA (Chief EOD mode), Application Summaries (Evaluator, Service, Entity), Application Volume Analytics, ARTA CSM Report',
   },
   {
     id: 'exam-proctor',
@@ -82,7 +82,7 @@ const SIGNATORY_SLOTS: readonly SignatorySlotConfig[] = [
     titleKey: 'regionalAccountantTitle',
     namePlaceholder: 'e.g., CPA ANA GARCIA',
     titlePlaceholder: 'Regional Accountant III',
-    usedIn: 'COA Appendix 26 (Monthly & Daily), BIR DST, BTr Income Remittance',
+    usedIn: 'Order of Payment (OP), COA Appendix 26 (Monthly & Daily), BIR DST, BTr Income Remittance, SOA/OP Reports',
   },
   {
     id: 'collecting-officer',
@@ -93,7 +93,7 @@ const SIGNATORY_SLOTS: readonly SignatorySlotConfig[] = [
     titleKey: 'collectingOfficerTitle',
     namePlaceholder: 'Leave blank to use logged-in officer',
     titlePlaceholder: 'Collecting Officer / Regional Cashier III',
-    usedIn: 'COA Appendix 26 (Monthly & Daily), BIR DST, BTr Income Remittance',
+    usedIn: 'Official Receipt (OR), COA Appendix 26 (Monthly & Daily), BIR DST, BTr Income Remittance',
     supportsAutoFallback: true,
   },
   {

@@ -26,7 +26,8 @@ public static class StatementOfAccountPrintMapper
         IEnumerable<OfficialReceipt>? receipts = null,
         SoaNote? tenantSoaNote = null,
         RegionalConfigurationDto? regionalConfig = null,
-        ResolvedSoaApprovingOfficer? actualApprovingOfficer = null)
+        ResolvedSoaApprovingOfficer? actualApprovingOfficer = null,
+        string? actualEvaluatorTitle = null)
     {
         var sheets = MapToPrintModels(
             soa: soa,
@@ -38,7 +39,8 @@ public static class StatementOfAccountPrintMapper
             receipts: receipts,
             tenantSoaNote: tenantSoaNote,
             regionalConfig: regionalConfig,
-            actualApprovingOfficer: actualApprovingOfficer);
+            actualApprovingOfficer: actualApprovingOfficer,
+            actualEvaluatorTitle: actualEvaluatorTitle);
         return sheets[0];
     }
 
@@ -56,7 +58,8 @@ public static class StatementOfAccountPrintMapper
         IEnumerable<OfficialReceipt>? receipts = null,
         SoaNote? tenantSoaNote = null,
         RegionalConfigurationDto? regionalConfig = null,
-        ResolvedSoaApprovingOfficer? actualApprovingOfficer = null)
+        ResolvedSoaApprovingOfficer? actualApprovingOfficer = null,
+        string? actualEvaluatorTitle = null)
     {
         var baseModel = BuildBasePrintModel(
             soa: soa,
@@ -69,6 +72,7 @@ public static class StatementOfAccountPrintMapper
             tenantSoaNote: tenantSoaNote,
             regionalConfig: regionalConfig,
             actualApprovingOfficer: actualApprovingOfficer,
+            actualEvaluatorTitle: actualEvaluatorTitle,
             out var creationDate,
             out var activeOp,
             out var primaryService);
@@ -426,6 +430,7 @@ public static class StatementOfAccountPrintMapper
         SoaNote? tenantSoaNote,
         RegionalConfigurationDto? regionalConfig,
         ResolvedSoaApprovingOfficer? actualApprovingOfficer,
+        string? actualEvaluatorTitle,
         out DateTime creationDate,
         out OrderOfPayment? activeOp,
         out Service? primaryService)
@@ -744,7 +749,19 @@ public static class StatementOfAccountPrintMapper
                 ? regionalSignatories.GetResolvedEvaluatorName()
                 : (!string.IsNullOrWhiteSpace(fallbackRegionLabel) && fallbackRegionLabel != "NTC" ? $"EVALUATOR, {fallbackRegionLabel}" : "EVALUATOR"));
 
-        if (regionalSignatories != null)
+        var configuredEvaluatorTitle = SignatoryTitleResolver.TryResolveConfiguredTitleForName(
+            model.PreparedByName,
+            regionalConfig?.ReportSignatories);
+
+        if (!string.IsNullOrWhiteSpace(configuredEvaluatorTitle))
+        {
+            model.PreparedByTitle = configuredEvaluatorTitle;
+        }
+        else if (!string.IsNullOrWhiteSpace(actualEvaluatorTitle))
+        {
+            model.PreparedByTitle = actualEvaluatorTitle.Trim();
+        }
+        else if (regionalSignatories != null)
         {
             model.PreparedByTitle = regionalSignatories.GetResolvedEvaluatorTitle(evaluatorHistory?.StaffRole);
         }

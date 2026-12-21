@@ -307,6 +307,9 @@ public static class OpEndpoints
             // Keep printing OP even if optional signatory lookup fails
         }
 
+        var signingOfficerUserId = ResolveSigningOfficerUserId(op, app);
+        var signingOfficerTitle = await ResolveOfficerDesignationAsync(signingOfficerUserId, app.TenantId, httpContext, cancellationToken);
+
         var printModel = OrderOfPaymentPrintMapper.MapToPrintModel(
             op: op,
             soa: soa,
@@ -316,7 +319,9 @@ public static class OpEndpoints
             receipt: receipt,
             overrideOrNumber: orNumber,
             receipts: matchingReceipts,
-            regionalSignatories: regionalSignatories);
+            regionalSignatories: regionalSignatories,
+            configuredSignatories: regionalConfig?.ReportSignatories,
+            signingOfficerTitle: signingOfficerTitle);
         await PopulateSignatorySignatureAsync(printModel, httpContext, cancellationToken);
         var pdfBytes = printingService.PrintOrderOfPayment(printModel);
         var fileName = SanitizePdfFileName($"OP_{op.OpNumber ?? app.ReferenceNumber ?? id.ToString()}.pdf");
@@ -418,6 +423,9 @@ public static class OpEndpoints
             // Keep printing OP even if optional signatory lookup fails
         }
 
+        var signingOfficerUserId = ResolveSigningOfficerUserId(op, app);
+        var signingOfficerTitle = await ResolveOfficerDesignationAsync(signingOfficerUserId, tenantId, httpContext, cancellationToken);
+
         var printModel = OrderOfPaymentPrintMapper.MapToPrintModel(
             op: op,
             soa: soa,
@@ -427,7 +435,9 @@ public static class OpEndpoints
             receipt: receipt,
             overrideOrNumber: orNumber,
             receipts: matchingReceipts,
-            regionalSignatories: regionalSignatories);
+            regionalSignatories: regionalSignatories,
+            configuredSignatories: regionalConfig?.ReportSignatories,
+            signingOfficerTitle: signingOfficerTitle);
         await PopulateSignatorySignatureAsync(printModel, httpContext, cancellationToken);
         var pdfBytes = printingService.PrintOrderOfPayment(printModel);
         var fileName = SanitizePdfFileName($"OP_{op.OpNumber ?? opId.ToString()}.pdf");
@@ -439,6 +449,58 @@ public static class OpEndpoints
 
         httpContext.Response.Headers.ContentDisposition = $"inline; filename=\"{fileName}\"";
         return Results.File(pdfBytes, "application/pdf", enableRangeProcessing: true);
+    }
+
+    private static Guid? ResolveSigningOfficerUserId(OrderOfPayment op, Domain.Entities.Application? app)
+    {
+        return (op.Histories ?? Enumerable.Empty<OpHistory>())
+            .OrderByDescending(h => h.Timestamp)
+            .FirstOrDefault(h => !string.IsNullOrWhiteSpace(h.StaffName) &&
+                ((h.StaffRole != null && (h.StaffRole.Contains("Accountant", StringComparison.OrdinalIgnoreCase) ||
+                                          h.StaffRole.Contains("Collecting", StringComparison.OrdinalIgnoreCase))) ||
+                 (h.Action != null && (h.Action.Contains("Approved", StringComparison.OrdinalIgnoreCase) ||
+                                       h.Action.Contains("Generated", StringComparison.OrdinalIgnoreCase)))))
+            ?.PerformedByUserId
+            ?? (app?.Histories ?? Enumerable.Empty<ApplicationHistory>())
+                .OrderByDescending(h => h.Timestamp)
+                .FirstOrDefault(h => !string.IsNullOrWhiteSpace(h.StaffName) &&
+                    (h.StaffRole != null && h.StaffRole.Contains("Accountant", StringComparison.OrdinalIgnoreCase)))
+                ?.PerformedByUserId;
+    }
+
+    private static async Task<string?> ResolveOfficerDesignationAsync(
+        Guid? userId,
+        Guid tenantId,
+        HttpContext? httpContext,
+        CancellationToken cancellationToken)
+    {
+        if (!userId.HasValue || userId.Value == Guid.Empty)
+        {
+            return null;
+        }
+
+        try
+        {
+            var memberRepo = httpContext?.RequestServices?.GetService<ITenantMemberRepository>();
+            if (memberRepo == null) return null;
+
+            var memberships = await memberRepo.GetMembersByUserAsync(userId.Value, cancellationToken);
+            var activeMember = memberships
+                .Where(m => !m.IsDeleted && !m.IsVacant)
+                .OrderByDescending(m => tenantId != Guid.Empty && m.TenantId == tenantId)
+                .FirstOrDefault();
+            if (activeMember == null) return null;
+
+            if (!string.IsNullOrWhiteSpace(activeMember.Designation)) return activeMember.Designation.Trim();
+            if (!string.IsNullOrWhiteSpace(activeMember.Position)) return activeMember.Position.Trim();
+            if (!string.IsNullOrWhiteSpace(activeMember.JobTitle)) return activeMember.JobTitle.Trim();
+        }
+        catch
+        {
+            // Keep resilient if optional officer designation lookup fails
+        }
+
+        return null;
     }
 
     private static async Task PopulateSignatorySignatureAsync(

@@ -6,6 +6,7 @@ using System.Text.Json;
 using EDGE.Application.Applications.Common;
 using EDGE.Application.Applications.Dtos;
 using EDGE.Application.Applications.Helpers;
+using EDGE.Application.Common.Interfaces;
 using EDGE.Domain.Entities;
 using EDGE.Infrastructure.Printing.Models;
 using EDGE.Infrastructure.Printing.Services.AcroForm;
@@ -22,7 +23,8 @@ public static class IssuedDocumentPrintMapper
     public static IssuedDocumentModel MapToPrintModel(
         IssuedDocumentDetail doc,
         EDGE.Domain.Entities.Application? app = null,
-        RegionalSignatoriesDto? regionalSignatories = null)
+        RegionalSignatoriesDto? regionalSignatories = null,
+        ReportSignatoriesDto? configuredSignatories = null)
     {
         var model = new IssuedDocumentModel();
 
@@ -267,14 +269,16 @@ public static class IssuedDocumentPrintMapper
         model.AmountPaid = paidOp?.AmountDue;
         model.OrAmount = paidOp != null && paidOp.AmountDue > 0 ? paidOp.AmountDue.ToString("N2") : string.Empty;
         model.OrDate = paidOp?.PaidAt?.ToString("MM/dd/yyyy") ?? model.IssueDate.ToString("MM/dd/yyyy");
+        var mergedSignatories = SignatoryTitleResolver.MergeWithConfigured(regionalSignatories, configuredSignatories);
+
         var regionalOfficeLabel = !string.IsNullOrWhiteSpace(app?.Office)
             ? app.Office
-            : (!string.IsNullOrWhiteSpace(regionalSignatories?.OfficeName)
-                ? regionalSignatories.OfficeName
+            : (!string.IsNullOrWhiteSpace(mergedSignatories.OfficeName)
+                ? mergedSignatories.OfficeName
                 : (!string.IsNullOrWhiteSpace(app?.Region?.Name) ? $"NTC {app.Region.Name}" : null));
 
-        model.OrBy = !string.IsNullOrWhiteSpace(regionalSignatories?.CollectingOfficerName)
-            ? regionalSignatories.CollectingOfficerName.Trim()
+        model.OrBy = !string.IsNullOrWhiteSpace(mergedSignatories.CollectingOfficerName)
+            ? mergedSignatories.CollectingOfficerName.Trim()
             : (!string.IsNullOrWhiteSpace(regionalOfficeLabel)
                 ? $"Special Collecting Officer, {regionalOfficeLabel}"
                 : "Special Collecting Officer");
@@ -286,35 +290,63 @@ public static class IssuedDocumentPrintMapper
             ? app.Office
             : (!string.IsNullOrWhiteSpace(app?.Tenant?.Name)
                 ? app.Tenant.Name
-                : (!string.IsNullOrWhiteSpace(regionalSignatories?.OfficeName)
-                    ? regionalSignatories.OfficeName
+                : (!string.IsNullOrWhiteSpace(mergedSignatories.OfficeName)
+                    ? mergedSignatories.OfficeName
                     : (app?.Region?.Name ?? string.Empty)));
         model.PlaceCreated = !string.IsNullOrWhiteSpace(model.RegionalOffice) ? model.RegionalOffice : "Quezon City, Philippines";
 
-        var resolvedDirectorName = !string.IsNullOrWhiteSpace(regionalSignatories?.RegionalDirectorName)
-            ? regionalSignatories.RegionalDirectorName.Trim()
-            : (!string.IsNullOrWhiteSpace(regionalSignatories?.ChiefEodName)
-                ? regionalSignatories.ChiefEodName.Trim()
-                : (!string.IsNullOrWhiteSpace(doc.IssuedByStaffName) &&
-                   !string.Equals(doc.IssuedByStaffName.Trim(), "Authorized Licensing Officer", StringComparison.OrdinalIgnoreCase)
-                    ? doc.IssuedByStaffName.Trim()
-                    : "REGIONAL DIRECTOR"));
-
-        model.SignatoryName = resolvedDirectorName;
-        model.SignatoryTitle = !string.IsNullOrWhiteSpace(regionalSignatories?.RegionalDirectorTitle)
-            ? regionalSignatories.RegionalDirectorTitle.Trim()
-            : "Regional Director / Authorized Signatory";
-        model.SignatorySignatureBytes = SignatoryImageHelper.TryDecodeInlineSignatureBytes(
-            regionalSignatories?.RegionalDirectorSignature ?? regionalSignatories?.ChiefEodSignature);
+        // Pair SignatoryName and SignatoryTitle strictly to the same resolved signatory
+        if (!string.IsNullOrWhiteSpace(mergedSignatories.RegionalDirectorName))
+        {
+            model.SignatoryName = mergedSignatories.RegionalDirectorName.Trim();
+            model.SignatoryTitle = !string.IsNullOrWhiteSpace(mergedSignatories.RegionalDirectorTitle)
+                ? mergedSignatories.RegionalDirectorTitle.Trim()
+                : "Regional Director";
+            model.SignatorySignatureBytes = SignatoryImageHelper.TryDecodeInlineSignatureBytes(
+                mergedSignatories.RegionalDirectorSignature);
+        }
+        else if (!string.IsNullOrWhiteSpace(mergedSignatories.ChiefEodName))
+        {
+            model.SignatoryName = mergedSignatories.ChiefEodName.Trim();
+            model.SignatoryTitle = !string.IsNullOrWhiteSpace(mergedSignatories.ChiefEodTitle)
+                ? mergedSignatories.ChiefEodTitle.Trim()
+                : "Chief, Enforcement & Operations Division";
+            model.SignatorySignatureBytes = SignatoryImageHelper.TryDecodeInlineSignatureBytes(
+                mergedSignatories.ChiefEodSignature);
+        }
+        else if (!string.IsNullOrWhiteSpace(doc.IssuedByStaffName) &&
+                 !string.Equals(doc.IssuedByStaffName.Trim(), "Authorized Licensing Officer", StringComparison.OrdinalIgnoreCase))
+        {
+            model.SignatoryName = doc.IssuedByStaffName.Trim();
+            var matchedConfiguredTitle = SignatoryTitleResolver.TryResolveConfiguredTitleForName(
+                model.SignatoryName,
+                configuredSignatories);
+            model.SignatoryTitle = !string.IsNullOrWhiteSpace(matchedConfiguredTitle)
+                ? matchedConfiguredTitle
+                : (!string.IsNullOrWhiteSpace(mergedSignatories.RegionalDirectorTitle)
+                    ? mergedSignatories.RegionalDirectorTitle.Trim()
+                    : "Regional Director / Authorized Signatory");
+            model.SignatorySignatureBytes = SignatoryImageHelper.TryDecodeInlineSignatureBytes(
+                mergedSignatories.RegionalDirectorSignature ?? mergedSignatories.ChiefEodSignature);
+        }
+        else
+        {
+            model.SignatoryName = "REGIONAL DIRECTOR";
+            model.SignatoryTitle = !string.IsNullOrWhiteSpace(mergedSignatories.RegionalDirectorTitle)
+                ? mergedSignatories.RegionalDirectorTitle.Trim()
+                : "Regional Director / Authorized Signatory";
+            model.SignatorySignatureBytes = SignatoryImageHelper.TryDecodeInlineSignatureBytes(
+                mergedSignatories.RegionalDirectorSignature ?? mergedSignatories.ChiefEodSignature);
+        }
 
         model.OriginalEvaluatorName = doc.OriginalEvaluatorName;
         model.EvaluatorName = !string.IsNullOrWhiteSpace(doc.OriginalEvaluatorName)
             ? doc.OriginalEvaluatorName.Trim()
-            : (!string.IsNullOrWhiteSpace(regionalSignatories?.ChiefEodName)
-                ? regionalSignatories.ChiefEodName.Trim()
+            : (!string.IsNullOrWhiteSpace(mergedSignatories.ChiefEodName)
+                ? mergedSignatories.ChiefEodName.Trim()
                 : "Licensing Officer");
         model.EvaluatorSignatureBytes = SignatoryImageHelper.TryDecodeInlineSignatureBytes(
-            regionalSignatories?.ChiefEodSignature);
+            mergedSignatories.ChiefEodSignature);
         model.Remarks = doc.Remarks;
         model.IsAlternateIssuer = doc.IsAlternateIssuer;
 

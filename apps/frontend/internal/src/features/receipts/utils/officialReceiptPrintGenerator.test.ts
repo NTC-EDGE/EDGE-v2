@@ -65,4 +65,17 @@ describe('officialReceiptPrintGenerator (AF-51)', () => {
     // 12th item index 11: 72 + 11 * 5 = 127mm (< 136mm Total Amount)
     expect(html).toContain('top: 127mm;');
   });
+
+  it('renders the configured collectingOfficerTitle instead of a hardcoded cashier role on plain paper', () => {
+    const html = generateOfficialReceiptPrintHtml(createMockReceipt(), {
+      ...createOverlayOptions(),
+      outputMode: 'plain_paper',
+      collectingOfficerName: 'MARIA TERESA REYES',
+      collectingOfficerTitle: 'Special Collecting Officer II',
+    });
+
+    expect(html).toContain('MARIA TERESA REYES');
+    expect(html).toContain('Special Collecting Officer II');
+    expect(html).not.toContain('Collecting Officer / Cashier');
+  });
 });

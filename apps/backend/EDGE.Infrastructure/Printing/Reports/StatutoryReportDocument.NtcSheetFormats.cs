@@ -1680,7 +1680,7 @@ public partial class StatutoryReportDocument
                     {
                         sig.Item().BorderBottom(0.7f).BorderColor(Colors.Black).AlignCenter()
                             .Text(sco.Name.ToUpperInvariant()).FontSize(7.2f).Bold();
-                        sig.Item().PaddingTop(1).AlignCenter().Text($"{sco.Role} (Official Designation)").FontSize(6.4f).FontColor("#334155");
+                        sig.Item().PaddingTop(1).AlignCenter().Text(sco.Role).FontSize(6.4f).FontColor("#334155");
                     });
                 });
             });
