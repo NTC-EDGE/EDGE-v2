@@ -26,6 +26,8 @@ export interface CPEAccreditationWizardProps {
   isSavingDraft?: boolean;
 }
 
+import type { UploadedFileItem } from "../../../../../shared/utils/uploadSlotHelpers";
+
 export interface ApplicantData {
   id: number;
   appType: "NEW" | "RENEWAL" | "MODIFICATION";
@@ -53,7 +55,7 @@ export interface ApplicantData {
   expiryDate: string;
   expiryYear: string;
   signature?: string;
-  uploads: Record<string, string | { name: string; uri: string }>;
+  uploads: Record<string, string | UploadedFileItem | UploadedFileItem[]>;
   formFieldValues?: Array<{ fieldId: string; fieldLabel: string; value: string }>;
 }
 

@@ -26,6 +26,7 @@ using EDGE.Application.Applications.Commands.SubmitApplication;
 using EDGE.Application.Applications.Commands.UpdateApplication;
 using EDGE.Application.Applications.Commands.UpdateApplicationApplicant;
 using EDGE.Application.Applications.Commands.UpdateApplicationStatus;
+using EDGE.Application.Applications.Commands.DeleteApplicantRequirement;
 using EDGE.Application.Applications.Commands.UploadApplicantRequirement;
 using EDGE.Application.Applications.Queries.GetApplicationActivities;
 using EDGE.Application.Applications.Queries.GetAllApplications;
@@ -343,7 +344,13 @@ public static class ApplicationEndpoints
             .RequireRateLimiting(EDGE.Api.Services.RateLimitPolicies.FileUpload)
             .WithName("UploadApplicantRequirement")
             .WithSummary("Upload applicant requirement attachment")
-            .WithDescription("Uploads a specific file attachment satisfying a document requirement for a single applicant.");
+            .WithDescription("Uploads or appends a file attachment satisfying a document requirement for a single applicant.");
+
+        group.MapDelete("/{id:guid}/applicants/{applicantId:guid}/requirements/{submittedRequirementId:guid}", DeleteApplicantRequirementEndpoint)
+            .RequireAuthorization()
+            .WithName("DeleteApplicantRequirement")
+            .WithSummary("Delete a specific applicant requirement attachment")
+            .WithDescription("Removes a single submitted file attachment from an applicant's document requirement.");
 
         group.MapGet("/{id:guid}/applicants/{applicantId:guid}/requirements", GetApplicantRequirementsEndpoint)
             .RequireAuthorization(new HasPermissionAttribute(Permissions.ReadApplication))
@@ -645,6 +652,33 @@ public static class ApplicationEndpoints
 
         var result = await mediator.Send(fullCommand);
         return result.Succeeded ? Results.Ok(result) : Results.BadRequest(result);
+    }
+
+    public static async Task<IResult> DeleteApplicantRequirementEndpoint(
+        Guid id,
+        Guid applicantId,
+        Guid submittedRequirementId,
+        IValidator<DeleteApplicantRequirementCommand> validator,
+        IMediator mediator)
+    {
+        var command = new DeleteApplicantRequirementCommand(id, applicantId, submittedRequirementId);
+        var validationResult = await validator.ValidateAsync(command);
+        if (!validationResult.IsValid)
+        {
+            return Results.ValidationProblem(validationResult.ToDictionary());
+        }
+
+        var result = await mediator.Send(command);
+        if (!result.Succeeded)
+        {
+            if (result.Message != null && result.Message.StartsWith("403", StringComparison.OrdinalIgnoreCase))
+            {
+                return Results.Forbid();
+            }
+            return Results.BadRequest(result);
+        }
+
+        return Results.Ok(result);
     }
 
     [HasPermission(Permissions.ReadApplication)]

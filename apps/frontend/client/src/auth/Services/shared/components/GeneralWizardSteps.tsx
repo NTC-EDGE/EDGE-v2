@@ -14,6 +14,7 @@ import { GeneralRegionOfficeStep } from "./GeneralRegionOfficeStep";
 import { GeneralFilingModeStep } from "./GeneralFilingModeStep";
 import { GeneralFilingDetailsStep } from "./GeneralFilingDetailsStep";
 import { GeneralDocumentUploadStep } from "./GeneralDocumentUploadStep";
+import { UploadedFileItem } from "../../../../shared/utils/uploadSlotHelpers";
 import { GeneralReviewSubmitStep } from "./GeneralReviewSubmitStep";
 import { isServiceVariantIndividual } from "../helpers/applicantDisplayHelper";
 import { applyImportedApplicantsToCohort, BulkImportMode } from "../spreadsheet";
@@ -56,7 +57,7 @@ interface GeneralWizardStepsProps {
     fields: Partial<GeneralApplicantData> | ((prevApp: GeneralApplicantData) => Partial<GeneralApplicantData>)
   ) => void;
   isWeb: boolean;
-  onUploadPress: (req: string, file: { name: string; uri: string; type?: string; file?: File | Blob }) => void;
+  onUploadPress: (req: string, file: UploadedFileItem | UploadedFileItem[]) => void;
   onRemoveUpload: (req: string) => void;
   onRequiredFieldsChange?: (requiredFieldIds: string[], fieldLabels?: Record<string, string>) => void;
   errors?: Record<string, string>;

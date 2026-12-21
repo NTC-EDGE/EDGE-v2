@@ -1213,6 +1213,17 @@ export interface ApplicationRequirementDto {
   isApproved: boolean;
 }
 
+export interface ApplicantRequirementAttachmentDto {
+  submittedRequirementId: string;
+  storedFileId?: string | null;
+  fileName?: string | null;
+  contentType?: string | null;
+  fileSizeBytes?: number | null;
+  url?: string | null;
+  isApproved: boolean;
+  uploadedAt?: string | null;
+}
+
 export interface ApplicantRequirementItemDto {
   requirementId: string;
   serviceVariantRequirementId?: string | null;
@@ -1227,6 +1238,7 @@ export interface ApplicantRequirementItemDto {
   url?: string | null;
   isApproved: boolean;
   uploadedAt?: string | null;
+  attachments?: ApplicantRequirementAttachmentDto[];
 }
 
 export interface StoredFileDto {

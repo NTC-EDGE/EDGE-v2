@@ -43,6 +43,7 @@ interface StoredUploadRecord {
   uri: string;
   type?: string;
   storedFileId?: string;
+  submittedRequirementId?: string;
   idbBlobKey?: string;
 }
 
@@ -234,128 +235,202 @@ async function clearAllBlobsFromIndexedDb(): Promise<void> {
   });
 }
 
+function sanitizeSingleUploadRecord(
+  rawVal: unknown,
+  blobKey: string,
+  userId: string,
+  blobsToStore: IndexedDbBlobEntry[]
+): StoredUploadRecord | string | null {
+  if (typeof rawVal === "string") {
+    return !rawVal.startsWith("blob:") ? rawVal : null;
+  }
+  if (!isRecord(rawVal)) {
+    return null;
+  }
+
+  const name = typeof rawVal.name === "string" ? rawVal.name : "document";
+  const uri = typeof rawVal.uri === "string" ? rawVal.uri : "";
+  const type = typeof rawVal.type === "string" ? rawVal.type : undefined;
+  const storedFileId = typeof rawVal.storedFileId === "string" ? rawVal.storedFileId : undefined;
+  const submittedRequirementId =
+    typeof rawVal.submittedRequirementId === "string" ? rawVal.submittedRequirementId : undefined;
+  const rawFile = rawVal.file;
+
+  if (isBlobLike(rawFile)) {
+    blobsToStore.push({
+      key: blobKey,
+      userId,
+      name,
+      type: type ?? (rawFile.type || "application/octet-stream"),
+      blob: rawFile,
+      savedAt: Date.now(),
+    });
+    return {
+      name,
+      uri: uri.startsWith("blob:") ? "" : uri,
+      type,
+      storedFileId,
+      submittedRequirementId,
+      idbBlobKey: blobKey,
+    };
+  }
+
+  if (storedFileId !== undefined || (uri.length > 0 && !uri.startsWith("blob:"))) {
+    return {
+      name,
+      uri: uri.startsWith("blob:") ? "" : uri,
+      type,
+      storedFileId,
+      submittedRequirementId,
+      idbBlobKey: typeof rawVal.idbBlobKey === "string" ? rawVal.idbBlobKey : undefined,
+    };
+  }
+
+  return null;
+}
+
 function sanitizeUploadsForStorage(
   uploads: unknown,
   userId: string,
   bucketPrefix: string,
   applicantIndex: number,
   blobsToStore: IndexedDbBlobEntry[]
-): Record<string, StoredUploadRecord | string> {
-  const sanitized: Record<string, StoredUploadRecord | string> = {};
+): Record<string, StoredUploadRecord | StoredUploadRecord[] | string> {
+  const sanitized: Record<string, StoredUploadRecord | StoredUploadRecord[] | string> = {};
   if (!isRecord(uploads)) {
     return sanitized;
   }
 
   for (const [slotKey, rawVal] of Object.entries(uploads)) {
-    if (typeof rawVal === "string") {
-      if (!rawVal.startsWith("blob:")) {
-        sanitized[slotKey] = rawVal;
+    if (Array.isArray(rawVal)) {
+      const sanitizedList: StoredUploadRecord[] = [];
+      for (let fileIdx = 0; fileIdx < rawVal.length; fileIdx++) {
+        const blobKey = `${userId}:${bucketPrefix}:${applicantIndex}:${slotKey}:${fileIdx}`;
+        const cleaned = sanitizeSingleUploadRecord(rawVal[fileIdx], blobKey, userId, blobsToStore);
+        if (cleaned !== null) {
+          if (typeof cleaned === "string") {
+            sanitizedList.push({ name: cleaned, uri: "" });
+          } else {
+            sanitizedList.push(cleaned);
+          }
+        }
+      }
+      if (sanitizedList.length > 0) {
+        sanitized[slotKey] = sanitizedList;
       }
       continue;
     }
 
-    if (!isRecord(rawVal)) {
-      continue;
-    }
-
-    const name = typeof rawVal.name === "string" ? rawVal.name : "document";
-    const uri = typeof rawVal.uri === "string" ? rawVal.uri : "";
-    const type = typeof rawVal.type === "string" ? rawVal.type : undefined;
-    const storedFileId = typeof rawVal.storedFileId === "string" ? rawVal.storedFileId : undefined;
-    const rawFile = rawVal.file;
-
-    if (isBlobLike(rawFile)) {
-      const blobKey = `${userId}:${bucketPrefix}:${applicantIndex}:${slotKey}`;
-      blobsToStore.push({
-        key: blobKey,
-        userId,
-        name,
-        type: type ?? (rawFile.type || "application/octet-stream"),
-        blob: rawFile,
-        savedAt: Date.now(),
-      });
-      sanitized[slotKey] = {
-        name,
-        uri: uri.startsWith("blob:") ? "" : uri,
-        type,
-        storedFileId,
-        idbBlobKey: blobKey,
-      };
-    } else if (storedFileId !== undefined || (uri.length > 0 && !uri.startsWith("blob:"))) {
-      sanitized[slotKey] = {
-        name,
-        uri: uri.startsWith("blob:") ? "" : uri,
-        type,
-        storedFileId,
-        idbBlobKey: typeof rawVal.idbBlobKey === "string" ? rawVal.idbBlobKey : undefined,
-      };
+    const blobKey = `${userId}:${bucketPrefix}:${applicantIndex}:${slotKey}`;
+    const cleaned = sanitizeSingleUploadRecord(rawVal, blobKey, userId, blobsToStore);
+    if (cleaned !== null) {
+      sanitized[slotKey] = cleaned;
     }
   }
 
   return sanitized;
 }
 
+type RestoredUploadItem = {
+  name: string;
+  uri: string;
+  type?: string;
+  storedFileId?: string;
+  submittedRequirementId?: string;
+  file?: Blob;
+};
+
+function rehydrateSingleUploadRecord(
+  rawVal: unknown,
+  blobMap: Map<string, IndexedDbBlobEntry>
+): RestoredUploadItem | string | null {
+  if (typeof rawVal === "string") {
+    return !rawVal.startsWith("blob:") ? rawVal : null;
+  }
+  if (!isRecord(rawVal)) {
+    return null;
+  }
+
+  const name = typeof rawVal.name === "string" ? rawVal.name : "document";
+  const storedUri = typeof rawVal.uri === "string" ? rawVal.uri : "";
+  const type = typeof rawVal.type === "string" ? rawVal.type : undefined;
+  const storedFileId = typeof rawVal.storedFileId === "string" ? rawVal.storedFileId : undefined;
+  const submittedRequirementId =
+    typeof rawVal.submittedRequirementId === "string" ? rawVal.submittedRequirementId : undefined;
+  const idbBlobKey = typeof rawVal.idbBlobKey === "string" ? rawVal.idbBlobKey : undefined;
+
+  if (idbBlobKey !== undefined) {
+    const blobEntry = blobMap.get(idbBlobKey);
+    if (blobEntry !== undefined) {
+      const objectUrl =
+        typeof URL !== "undefined" && typeof URL.createObjectURL === "function"
+          ? URL.createObjectURL(blobEntry.blob)
+          : storedUri;
+      let restoredFile: Blob = blobEntry.blob;
+      if (typeof File !== "undefined") {
+        try {
+          restoredFile = new File([blobEntry.blob], blobEntry.name, {
+            type: blobEntry.type || blobEntry.blob.type,
+          });
+        } catch {
+          restoredFile = blobEntry.blob;
+        }
+      }
+      return {
+        name: blobEntry.name,
+        uri: objectUrl,
+        type: type ?? blobEntry.type,
+        storedFileId,
+        submittedRequirementId,
+        file: restoredFile,
+      };
+    }
+  }
+
+  if (storedFileId !== undefined || (storedUri.length > 0 && !storedUri.startsWith("blob:"))) {
+    return {
+      name,
+      uri: storedUri,
+      type,
+      storedFileId,
+      submittedRequirementId,
+    };
+  }
+
+  return null;
+}
+
 function rehydrateUploadsFromStorage(
   uploads: unknown,
   blobMap: Map<string, IndexedDbBlobEntry>
-): Record<string, { name: string; uri: string; type?: string; storedFileId?: string; file?: Blob } | string> {
-  const restored: Record<string, { name: string; uri: string; type?: string; storedFileId?: string; file?: Blob } | string> = {};
+): Record<string, RestoredUploadItem | RestoredUploadItem[] | string> {
+  const restored: Record<string, RestoredUploadItem | RestoredUploadItem[] | string> = {};
   if (!isRecord(uploads)) {
     return restored;
   }
 
   for (const [slotKey, rawVal] of Object.entries(uploads)) {
-    if (typeof rawVal === "string") {
-      if (!rawVal.startsWith("blob:")) {
-        restored[slotKey] = rawVal;
-      }
-      continue;
-    }
-    if (!isRecord(rawVal)) {
-      continue;
-    }
-
-    const name = typeof rawVal.name === "string" ? rawVal.name : "document";
-    const storedUri = typeof rawVal.uri === "string" ? rawVal.uri : "";
-    const type = typeof rawVal.type === "string" ? rawVal.type : undefined;
-    const storedFileId = typeof rawVal.storedFileId === "string" ? rawVal.storedFileId : undefined;
-    const idbBlobKey = typeof rawVal.idbBlobKey === "string" ? rawVal.idbBlobKey : undefined;
-
-    if (idbBlobKey !== undefined) {
-      const blobEntry = blobMap.get(idbBlobKey);
-      if (blobEntry !== undefined) {
-        const objectUrl =
-          typeof URL !== "undefined" && typeof URL.createObjectURL === "function"
-            ? URL.createObjectURL(blobEntry.blob)
-            : storedUri;
-        let restoredFile: Blob = blobEntry.blob;
-        if (typeof File !== "undefined") {
-          try {
-            restoredFile = new File([blobEntry.blob], blobEntry.name, {
-              type: blobEntry.type || blobEntry.blob.type,
-            });
-          } catch {
-            restoredFile = blobEntry.blob;
+    if (Array.isArray(rawVal)) {
+      const restoredList: RestoredUploadItem[] = [];
+      for (const entry of rawVal) {
+        const item = rehydrateSingleUploadRecord(entry, blobMap);
+        if (item !== null) {
+          if (typeof item === "string") {
+            restoredList.push({ name: item, uri: "" });
+          } else {
+            restoredList.push(item);
           }
         }
-        restored[slotKey] = {
-          name: blobEntry.name,
-          uri: objectUrl,
-          type: type ?? blobEntry.type,
-          storedFileId,
-          file: restoredFile,
-        };
-        continue;
       }
+      if (restoredList.length > 0) {
+        restored[slotKey] = restoredList;
+      }
+      continue;
     }
 
-    if (storedFileId !== undefined || (storedUri.length > 0 && !storedUri.startsWith("blob:"))) {
-      restored[slotKey] = {
-        name,
-        uri: storedUri,
-        type,
-        storedFileId,
-      };
+    const item = rehydrateSingleUploadRecord(rawVal, blobMap);
+    if (item !== null) {
+      restored[slotKey] = item;
     }
   }
 

@@ -2,10 +2,11 @@ import React from "react";
 import { useWindowDimensions } from "react-native";
 import { ApplicantData } from "../../types/cpeTypes";
 import { SharedDocumentUpload } from "../../../../../../shared/components/SharedDocumentUpload";
+import { UploadedFileItem } from "../../../../../../shared/utils/uploadSlotHelpers";
 interface CPEStep6DocumentUploadProps {
   activeApplicant: ApplicantData;
   updateActiveApplicant: (fields: Partial<ApplicantData>) => void;
-  handleDocumentPick: (key: string, file: { name: string; uri: string }) => void;
+  handleDocumentPick: (key: string, file: UploadedFileItem | UploadedFileItem[]) => void;
 }
 
 export const getRequirementsList = (type: "NEW" | "RENEWAL" | "MODIFICATION"): string[] => {

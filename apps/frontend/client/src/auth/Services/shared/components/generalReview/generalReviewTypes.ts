@@ -1,6 +1,7 @@
 import { Icon } from '@edge/ui';
 import { NTCService } from '../../../data/servicesData';
 import { TenantInfo, OfficeInfo, GeneralApplicantData, ServiceRequirementItem } from '../../hooks/useGeneralServiceWizard';
+import { UploadedFileItem } from '../../../../../shared/utils/uploadSlotHelpers';
 
 export interface GeneralReviewSubmitStepProps {
   service: NTCService;
@@ -22,7 +23,7 @@ export interface GeneralReviewSubmitStepProps {
   onSelectApplicant?: (idx: number) => void;
   onUpdateUpload?: (
     key: string,
-    file: { name: string; uri: string; type?: string; file?: File | Blob }
+    file: UploadedFileItem | UploadedFileItem[]
   ) => void;
 }
 

@@ -422,12 +422,27 @@ export const applicationService = {
       requirementId?: string;
       serviceVariantRequirementId?: string;
       storedFileId: string;
+      replaceExisting?: boolean;
+      replaceSubmittedRequirementId?: string;
     }
   ) {
     return safeAsync(async () => {
       const response = await apiClient.post<ApiResponse<string>>(
         `/api/v2/applications/${applicationId}/applicants/${applicantId}/requirements`,
         payload
+      );
+      return response.data;
+    });
+  },
+
+  async deleteApplicantRequirement(
+    applicationId: string,
+    applicantId: string,
+    submittedRequirementId: string
+  ) {
+    return safeAsync(async () => {
+      const response = await apiClient.delete<ApiResponse<boolean>>(
+        `/api/v2/applications/${applicationId}/applicants/${applicantId}/requirements/${submittedRequirementId}`
       );
       return response.data;
     });

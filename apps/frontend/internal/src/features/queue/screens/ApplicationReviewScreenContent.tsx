@@ -464,6 +464,11 @@ export function ApplicationReviewScreenContent({
           requirementId: currentDoc.requirementId,
           serviceVariantRequirementId: currentDoc.serviceVariantRequirementId ?? undefined,
           storedFileId: uploadRes.data.id,
+          replaceExisting: currentDoc.isIdPhoto === true ? true : undefined,
+          replaceSubmittedRequirementId:
+            typeof currentDoc.submittedRequirementId === 'string' && currentDoc.submittedRequirementId.trim() !== ''
+              ? currentDoc.submittedRequirementId
+              : undefined,
         }
       );
 

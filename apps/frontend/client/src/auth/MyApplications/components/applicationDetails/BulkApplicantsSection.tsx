@@ -58,7 +58,10 @@ interface BulkApplicantsSectionProps {
   setPreviewLoadingId: (id: string | null) => void;
   canEditRequirements?: boolean;
   uploadingDocId?: string | null;
-  onUploadRequirement?: (doc: ApplicationDocument, matchedReq?: RawRequirement) => void;
+  deletingAttachmentId?: string | null;
+  onUploadRequirement?: (doc: ApplicationDocument, matchedReq?: RawRequirement, replaceSubmittedRequirementId?: string) => void;
+  onAddRequirementFiles?: (doc: ApplicationDocument, matchedReq?: RawRequirement) => void;
+  onDeleteRequirementAttachment?: (doc: ApplicationDocument, submittedRequirementId: string) => void;
   canApplyForModification?: boolean;
   selectedModificationIds?: string[];
   eligibleModificationIds?: string[];
@@ -99,7 +102,10 @@ export function BulkApplicantsSection({
   setPreviewLoadingId,
   canEditRequirements,
   uploadingDocId,
+  deletingAttachmentId,
   onUploadRequirement,
+  onAddRequirementFiles,
+  onDeleteRequirementAttachment,
   canApplyForModification = false,
   selectedModificationIds = [],
   eligibleModificationIds = [],
@@ -532,7 +538,10 @@ export function BulkApplicantsSection({
                 setPreviewLoadingId={setPreviewLoadingId}
                 canEditRequirements={canEditRequirements}
                 uploadingDocId={uploadingDocId}
+                deletingAttachmentId={deletingAttachmentId}
                 onUploadRequirement={onUploadRequirement}
+                onAddRequirementFiles={onAddRequirementFiles}
+                onDeleteRequirementAttachment={onDeleteRequirementAttachment}
               />
             );
           })() : (

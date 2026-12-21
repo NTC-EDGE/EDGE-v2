@@ -233,7 +233,8 @@ public class UploadApplicantRequirementCommandHandlerTests
             ApplicationId = appId,
             ApplicantId = applicantId,
             RequirementId = reqId,
-            StoredFileId = newStoredFileId
+            StoredFileId = newStoredFileId,
+            ReplaceSubmittedRequirementId = existingRequirementId
         };
 
         // Act

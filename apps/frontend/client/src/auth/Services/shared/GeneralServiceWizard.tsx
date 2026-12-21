@@ -11,6 +11,7 @@ import { NTCService } from "../data/servicesData";
 import { GeneralWizardNavigation } from "./components/GeneralWizardNavigation";
 import { GeneralWizardModals } from "./components/GeneralWizardModals";
 import { GeneralWizardSteps } from "./components/GeneralWizardSteps";
+import { UploadedFileItem } from "../../../shared/utils/uploadSlotHelpers";
 import { GeneralBulkApplicationFlow } from "./components/GeneralBulkApplicationFlow";
 import {
   useGeneralServiceWizard,
@@ -431,7 +432,7 @@ export function GeneralServiceWizard({
           updateActiveApplicant={handleUpdateActiveApplicant}
           isWeb={isWeb}
 
-          onUploadPress={(req: string, file: { name: string; uri: string; type?: string; file?: File | Blob }) => {
+          onUploadPress={(req: string, file: UploadedFileItem | UploadedFileItem[]) => {
             clearFieldError(req);
             updateActiveApplicant((prev) => ({
               uploads: { ...(prev.uploads || {}), [req]: file },

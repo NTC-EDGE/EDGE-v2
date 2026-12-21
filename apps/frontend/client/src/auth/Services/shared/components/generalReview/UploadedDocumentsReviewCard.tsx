@@ -5,12 +5,18 @@ import { NTCService } from '../../../data/servicesData';
 import { GeneralApplicantData, ServiceRequirementItem } from '../../hooks/useGeneralServiceWizard';
 import { isPreviewFileObject, SectionCard, PreviewFileTarget } from '../../../../../shared/formPreview';
 import { getRequirementLabel } from './generalReviewFormatters';
+import { normalizeUploadSlot, UploadedFileItem } from '../../../../../shared/utils/uploadSlotHelpers';
 
 interface UploadedDocumentsReviewCardProps {
   activeApplicant: GeneralApplicantData;
   variantRequirements?: Array<ServiceRequirementItem | string>;
   service: NTCService;
-  onPreviewFile: (file: PreviewFileTarget, label: string, uploadKey?: string) => void;
+  onPreviewFile: (
+    file: PreviewFileTarget,
+    label: string,
+    uploadKey?: string,
+    fileIndex?: number
+  ) => void;
 }
 
 function checkFileAvailable(file: unknown): boolean {
@@ -35,36 +41,55 @@ export function UploadedDocumentsReviewCard({
 }: UploadedDocumentsReviewCardProps) {
   const rawUploadedEntries = Object.entries(activeApplicant.uploads || {});
   const seenDocumentKeys = new Set<string>();
-  const uploadedEntries = rawUploadedEntries.filter(([key, file]) => {
-    if (!checkFileAvailable(file)) return true;
-    const reqLabel = getRequirementLabel(key, variantRequirements, service).toLowerCase().trim();
-    const storedId =
-      typeof file === 'object' &&
-      file !== null &&
-      'storedFileId' in file &&
-      typeof file.storedFileId === 'string' &&
-      file.storedFileId.trim() !== ''
-        ? file.storedFileId.trim().toLowerCase()
-        : '';
-    const uriStr =
-      typeof file === 'string'
-        ? file.trim().toLowerCase()
-        : isPreviewFileObject(file) && typeof file.uri === 'string'
-        ? file.uri.trim().toLowerCase()
-        : '';
-    const dedupeKey = storedId
-      ? `stored:${storedId}`
-      : reqLabel && uriStr
-      ? `label:${reqLabel}|uri:${uriStr}`
-      : key;
-    if (seenDocumentKeys.has(dedupeKey)) {
-      return false;
+  const flattenedEntries: Array<{
+    slotKey: string;
+    fileIndex: number;
+    totalInSlot: number;
+    item: UploadedFileItem | null;
+    rawValue: unknown;
+  }> = [];
+
+  for (const [key, rawVal] of rawUploadedEntries) {
+    const normalized = normalizeUploadSlot(rawVal);
+    if (normalized.length === 0) {
+      flattenedEntries.push({
+        slotKey: key,
+        fileIndex: 0,
+        totalInSlot: 0,
+        item: null,
+        rawValue: rawVal,
+      });
+      continue;
     }
-    seenDocumentKeys.add(dedupeKey);
-    return true;
-  });
-  const uploadCount = uploadedEntries.length;
-  const availableCount = uploadedEntries.filter(([, file]) => checkFileAvailable(file)).length;
+
+    const reqLabel = getRequirementLabel(key, variantRequirements, service).toLowerCase().trim();
+    normalized.forEach((item, fileIdx) => {
+      const storedId =
+        typeof item.storedFileId === 'string' && item.storedFileId.trim() !== ''
+          ? item.storedFileId.trim().toLowerCase()
+          : '';
+      const uriStr = typeof item.uri === 'string' ? item.uri.trim().toLowerCase() : '';
+      const dedupeKey = storedId
+        ? `stored:${storedId}`
+        : reqLabel && uriStr
+        ? `label:${reqLabel}|uri:${uriStr}|name:${item.name.toLowerCase()}`
+        : `${key}:${fileIdx}`;
+      if (seenDocumentKeys.has(dedupeKey)) {
+        return;
+      }
+      seenDocumentKeys.add(dedupeKey);
+      flattenedEntries.push({
+        slotKey: key,
+        fileIndex: fileIdx,
+        totalInSlot: normalized.length,
+        item,
+        rawValue: item,
+      });
+    });
+  }
+
+  const uploadCount = flattenedEntries.length;
+  const availableCount = flattenedEntries.filter((entry) => checkFileAvailable(entry.rawValue)).length;
   const unavailableCount = uploadCount - availableCount;
 
   return (
@@ -96,7 +121,8 @@ export function UploadedDocumentsReviewCard({
         </View>
       ) : (
         <View style={{ gap: 8 }}>
-          {uploadedEntries.map(([key, file], idx) => {
+          {flattenedEntries.map((entry, idx) => {
+            const { slotKey: key, fileIndex, totalInSlot, rawValue: file } = entry;
             const fileName =
               typeof file === 'string'
                 ? file
@@ -104,7 +130,11 @@ export function UploadedDocumentsReviewCard({
                 ? file.name
                 : 'Document';
 
-            const requirementLabel = getRequirementLabel(key, variantRequirements, service);
+            const baseRequirementLabel = getRequirementLabel(key, variantRequirements, service);
+            const requirementLabel =
+              totalInSlot > 1
+                ? `${baseRequirementLabel} (Page ${fileIndex + 1} of ${totalInSlot})`
+                : baseRequirementLabel;
 
             const previewTarget: PreviewFileTarget =
               typeof file === 'string'
@@ -117,7 +147,7 @@ export function UploadedDocumentsReviewCard({
 
             return (
               <View
-                key={key}
+                key={`${key}-${fileIndex}`}
                 style={{
                   flexDirection: 'row',
                   flexWrap: 'wrap',
@@ -180,7 +210,7 @@ export function UploadedDocumentsReviewCard({
                   <>
                     <Icon name="check-circle" size={16} color="#16A34A" />
                     <TouchableOpacity
-                      onPress={() => onPreviewFile(previewTarget, requirementLabel, key)}
+                      onPress={() => onPreviewFile(previewTarget, requirementLabel, key, fileIndex)}
                       style={{
                         flexDirection: 'row',
                         alignItems: 'center',

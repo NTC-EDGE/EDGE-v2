@@ -6,6 +6,7 @@ import { ExamApplicantData } from "../../types/examTypes";
 import { getUploadItemFileName } from "../../helpers/examMapping";
 import { styles } from "../ExamFilingWizard.styles";
 import { DocumentPreviewModal } from "../../../../../../shared/components/DocumentPreviewModal";
+import { UploadedFileItem, normalizeUploadSlot, replaceUploadFileAt } from "../../../../../../shared/utils/uploadSlotHelpers";
 import { ExamScheduleCardData, formatFriendlyDate, formatFullExamDate } from "../../../../shared/components/ExamScheduleCard";
 
 interface ExamStep6ReviewProps {
@@ -17,7 +18,7 @@ interface ExamStep6ReviewProps {
   setIsAgreedToTerms: React.Dispatch<React.SetStateAction<boolean>>;
   schedules?: ExamScheduleCardData[];
   selectedScheduleId?: string | null;
-  onUpdateUpload?: (key: string, file: { name: string; uri: string; type?: string; file?: File | Blob }) => void;
+  onUpdateUpload?: (key: string, file: UploadedFileItem | UploadedFileItem[]) => void;
 }
 
 export function ExamStep6Review({
@@ -34,6 +35,7 @@ export function ExamStep6Review({
   const [previewFile, setPreviewFile] = useState<{ name: string; uri?: string } | string | null>(null);
   const [previewLabel, setPreviewLabel] = useState<string>("");
   const [previewKey, setPreviewKey] = useState<string | null>(null);
+  const [previewFileIndex, setPreviewFileIndex] = useState<number>(0);
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
 
   const selectedSchedule = Array.isArray(schedules) && selectedScheduleId
@@ -133,55 +135,57 @@ export function ExamStep6Review({
             </Text>
           </View>
         ) : (
-          Object.keys(activeApplicant.uploads).map((key) => {
-            const uploadItem = activeApplicant.uploads[key];
-            const fileName = getUploadItemFileName(uploadItem);
-
-            return (
-              <View
-                key={key}
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  paddingVertical: 8,
-                  paddingHorizontal: 12,
-                  borderBottomWidth: 1,
-                  borderBottomColor: "#f1f5f9",
-                }}
-              >
-                <View style={{ flexDirection: "row", alignItems: "center", flex: 1, marginRight: 8 }}>
-                  <Icon name="file" size={14} color={COLORS.semantic.success} style={{ marginRight: 6 }} />
-                  <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12.5, color: COLORS.neutral[700] }} numberOfLines={1}>
-                    {fileName}
-                  </Text>
-                </View>
-                <TouchableOpacity
-                  onPress={() => {
-                    setPreviewFile(uploadItem);
-                    setPreviewLabel(key);
-                    setPreviewKey(key);
-                    setIsPreviewOpen(true);
-                  }}
+          Object.keys(activeApplicant.uploads).flatMap((key) => {
+            const files = normalizeUploadSlot(activeApplicant.uploads[key]);
+            return files.map((item, fileIdx) => {
+              const fileName = getUploadItemFileName(item);
+              return (
+                <View
+                  key={`${key}-${fileIdx}`}
                   style={{
                     flexDirection: "row",
                     alignItems: "center",
-                    backgroundColor: "#EFF6FF",
-                    borderWidth: 1,
-                    borderColor: "#BFDBFE",
-                    paddingVertical: 4,
-                    paddingHorizontal: 8,
-                    borderRadius: 6,
-                    gap: 4,
+                    justifyContent: "space-between",
+                    paddingVertical: 8,
+                    paddingHorizontal: 12,
+                    borderBottomWidth: 1,
+                    borderBottomColor: "#f1f5f9",
                   }}
                 >
-                  <Icon name="eye" size={12} color="#1D4ED8" />
-                  <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 11, fontWeight: "700", color: "#1D4ED8" }}>
-                    View
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            );
+                  <View style={{ flexDirection: "row", alignItems: "center", flex: 1, marginRight: 8 }}>
+                    <Icon name="file" size={14} color={COLORS.semantic.success} style={{ marginRight: 6 }} />
+                    <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12.5, color: COLORS.neutral[700] }} numberOfLines={1}>
+                      {files.length > 1 ? `Page ${fileIdx + 1}: ` : ""}{fileName}
+                    </Text>
+                  </View>
+                  <TouchableOpacity
+                    onPress={() => {
+                      setPreviewFile(item);
+                      setPreviewLabel(files.length > 1 ? `${key} (Page ${fileIdx + 1})` : key);
+                      setPreviewKey(key);
+                      setPreviewFileIndex(fileIdx);
+                      setIsPreviewOpen(true);
+                    }}
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      backgroundColor: "#EFF6FF",
+                      borderWidth: 1,
+                      borderColor: "#BFDBFE",
+                      paddingVertical: 4,
+                      paddingHorizontal: 8,
+                      borderRadius: 6,
+                      gap: 4,
+                    }}
+                  >
+                    <Icon name="eye" size={12} color="#1D4ED8" />
+                    <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 11, fontWeight: "700", color: "#1D4ED8" }}>
+                      View
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              );
+            });
           })
         )}
         {Boolean(activeApplicant.signature) && (
@@ -219,12 +223,18 @@ export function ExamStep6Review({
         allowEditImage={previewKey !== null && onUpdateUpload !== undefined}
         onSaveEditedImage={(result: EditedImageResult) => {
           if (previewKey !== null && onUpdateUpload !== undefined) {
-            onUpdateUpload(previewKey, {
+            const existingFiles = normalizeUploadSlot(activeApplicant.uploads?.[previewKey]);
+            const editedItem: UploadedFileItem = {
               name: result.name,
               uri: result.uri,
               type: result.type,
               file: result.file ?? result.blob,
-            });
+            };
+            if (existingFiles.length > 1) {
+              onUpdateUpload(previewKey, replaceUploadFileAt(existingFiles, previewFileIndex, editedItem));
+            } else {
+              onUpdateUpload(previewKey, editedItem);
+            }
             setPreviewFile({ name: result.name, uri: result.uri });
           }
         }}

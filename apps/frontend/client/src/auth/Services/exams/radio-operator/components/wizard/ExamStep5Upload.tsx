@@ -1,5 +1,6 @@
 import React from "react";
 import { SharedDocumentUpload } from "../../../../../../shared/components/SharedDocumentUpload";
+import { UploadedFileItem } from "../../../../../../shared/utils/uploadSlotHelpers";
 import { ExamApplicantData } from "../../types/examTypes";
 import { ExamRequirementItem } from "../../helpers/examMapping";
 
@@ -9,7 +10,7 @@ interface ExamStep5UploadProps {
     fields: Partial<ExamApplicantData> | ((prevApp: ExamApplicantData) => Partial<ExamApplicantData>)
   ) => void;
   requirementsList: Array<ExamRequirementItem | string>;
-  handleDocumentPick: (slotKey: string, file: { name: string; uri: string; type?: string; file?: File | Blob }) => void;
+  handleDocumentPick: (slotKey: string, file: UploadedFileItem | UploadedFileItem[]) => void;
   isWeb: boolean;
 }
 

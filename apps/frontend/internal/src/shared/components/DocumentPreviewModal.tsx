@@ -27,6 +27,7 @@ export interface DocumentPreviewFile {
   applicantId?: string;
   requirementId?: string;
   serviceVariantRequirementId?: string | null;
+  submittedRequirementId?: string | null;
   isIdPhoto?: boolean;
 }
 

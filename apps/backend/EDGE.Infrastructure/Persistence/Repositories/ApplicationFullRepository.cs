@@ -2336,6 +2336,12 @@ public class ApplicationFullRepository : IApplicationFullRepository
         return Task.CompletedTask;
     }
 
+    public Task DeleteApplicationRequirementAsync(ApplicationRequirement appRequirement, CancellationToken cancellationToken = default)
+    {
+        _context.ApplicationRequirements.Remove(appRequirement);
+        return Task.CompletedTask;
+    }
+
     public async Task<List<ApplicationRequirement>> GetApplicantRequirementsAsync(Guid applicationId, Guid applicantId, CancellationToken cancellationToken = default)
     {
         var list = await _context.ApplicationRequirements

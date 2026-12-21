@@ -38,16 +38,30 @@ export interface ApplicationDocument {
   applicantId?: string;
   requirementId?: string;
   serviceVariantRequirementId?: string;
+  submittedRequirementId?: string;
   type: 'PDF' | 'DOCX' | 'ZIP' | 'IMAGE';
   size: string;
   category: 'ATTACHMENT' | 'ISSUED_PERMIT' | 'RECEIPT' | 'SOA' | 'ADMISSION_SLIP';
   uploadedAt: string;
   url?: string;
   storedFileId?: string;
+  attachments?: ApplicationDocument[];
+}
+
+export interface RawRequirementAttachment {
+  submittedRequirementId: string;
+  storedFileId?: string;
+  fileName?: string;
+  contentType?: string;
+  fileSizeBytes?: number;
+  url?: string;
+  isApproved?: boolean;
+  uploadedAt?: string;
 }
 
 export interface RawRequirement {
   id?: string;
+  submittedRequirementId?: string;
   applicantId?: string;
   requirementId?: string;
   requirementName?: string;
@@ -62,6 +76,7 @@ export interface RawRequirement {
   category?: string;
   uploadedAt?: string;
   isApproved?: boolean;
+  attachments?: RawRequirementAttachment[];
 }
 
 export interface Schedule {

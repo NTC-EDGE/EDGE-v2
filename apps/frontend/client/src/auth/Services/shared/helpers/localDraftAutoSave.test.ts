@@ -170,4 +170,56 @@ describe("localDraftAutoSave", () => {
 
     await clearAllLocalAutoSavedDrafts();
   });
+
+  it("preserves multi-file attachment arrays per requirement and strips dead blob URIs", async () => {
+    const applicant = {
+      ...initialGeneralApplicant(1),
+      firstName: "Jose",
+      lastName: "Rizal",
+      uploads: {
+        "req-multi": [
+          { name: "page1.pdf", uri: "/api/v2/tenants/t1/storage/files/f1", storedFileId: "f1", submittedRequirementId: "sr-1" },
+          { name: "page2.jpg", uri: "data:image/jpeg;base64,abc123", type: "image/jpeg" },
+          { name: "stale.jpg", uri: "blob:http://localhost/dead-blob" },
+        ],
+      },
+    };
+
+    const savedAt = saveLocalAutoSavedDraft("user_multi", {
+      pendingServerSync: true,
+      activeDraftId: null,
+      selectedCategoryId: "cat-1",
+      service: sampleService,
+      activeWizardService: "general-service",
+      wizardStep: 4,
+      examWizardStep: 1,
+      selectedRegionId: "tenant-r7",
+      selectedOfficeId: "office-cebu",
+      selectedScheduleId: null,
+      appMode: "SINGLE",
+      bulkMethod: "MANUAL",
+      currentApplicantIndex: 0,
+      currentExamApplicantIndex: 0,
+      currentGeneralApplicantIndex: 0,
+      generalApplicants: [applicant],
+      examApplicants: [],
+      applicants: [],
+    });
+
+    expect(savedAt).not.toBeNull();
+
+    const restored = await loadLocalAutoSavedDraft("user_multi");
+    expect(restored).not.toBeNull();
+    const restoredSlot = restored?.generalApplicants[0]?.uploads["req-multi"];
+    expect(Array.isArray(restoredSlot)).toBe(true);
+    if (Array.isArray(restoredSlot)) {
+      expect(restoredSlot).toHaveLength(2);
+      expect(restoredSlot[0]?.name).toBe("page1.pdf");
+      expect(restoredSlot[0]?.storedFileId).toBe("f1");
+      expect(restoredSlot[0]?.submittedRequirementId).toBe("sr-1");
+      expect(restoredSlot[1]?.name).toBe("page2.jpg");
+    }
+
+    await clearAllLocalAutoSavedDrafts();
+  });
 });

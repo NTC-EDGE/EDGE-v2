@@ -1,3 +1,5 @@
+import type { UploadedFileItem } from "../../../../../shared/utils/uploadSlotHelpers";
+
 export interface ExamApplicantData {
   id: number;
   examType: string;
@@ -27,7 +29,7 @@ export interface ExamApplicantData {
   email: string;
   contactNo: string;
   signature?: string;
-  uploads: Record<string, string | { name: string; uri: string; type?: string; file?: File | Blob }>; // Maps requirement index/key to filename or file object
+  uploads: Record<string, string | UploadedFileItem | UploadedFileItem[]>; // Maps requirement index/key to filename, file object, or multi-file array
   selectedVariantId?: string;
   selectedElementId?: string;
 }

@@ -7,6 +7,15 @@ import * as ImagePicker from "expo-image-picker";
 import { UploadChoiceDialog } from "../../auth/Services/shared/components/UploadChoiceDialog";
 import { DocumentPreviewModal } from "./DocumentPreviewModal";
 import { CameraCaptureModal, CapturedPhoto } from "./CameraCaptureModal";
+import {
+  UploadedFileItem,
+  UploadSlotValue,
+  MAX_ATTACHMENTS_PER_REQUIREMENT,
+  normalizeUploadSlot,
+  appendUploadFiles,
+  removeUploadFileAt,
+  replaceUploadFileAt,
+} from "../utils/uploadSlotHelpers";
 
 export interface DocumentRequirement {
   key: string;       // Unique lookup key in uploads object
@@ -16,19 +25,18 @@ export interface DocumentRequirement {
   description?: string;
 }
 
-export interface UploadedFile {
-  name: string;
-  uri?: string;
-  type?: string;
-  file?: File | Blob;
-  storedFileId?: string;
+export type UploadedFile = UploadedFileItem;
+
+interface MatchedUploadEntry {
+  matchedKey: string;
+  files: UploadedFileItem[];
 }
 
 function findUploadEntryForReq(
-  uploads: Record<string, UploadedFile | string | undefined>,
+  uploads: Record<string, UploadSlotValue>,
   req: DocumentRequirement | undefined,
   index: number
-): { matchedKey: string; value: UploadedFile | string } | null {
+): MatchedUploadEntry | null {
   if (!req) return null;
   const rawId = req.key.startsWith("req-") ? req.key.slice(4) : req.key;
   const cleanLabel = req.label.replace(/\*$/, "").trim();
@@ -44,8 +52,58 @@ function findUploadEntryForReq(
 
   for (const k of candidateKeys) {
     const val = uploads[k];
-    if (val !== undefined && val !== null) {
-      return { matchedKey: k, value: val };
+    const files = normalizeUploadSlot(val);
+    if (files.length > 0) {
+      return { matchedKey: k, files };
+    }
+  }
+  return null;
+}
+
+function isImageItem(item: UploadedFileItem): boolean {
+  const fileUri = typeof item.uri === "string" ? item.uri : "";
+  if (fileUri.trim() === "") return false;
+  const nameOrUriLower = `${item.name || ""} ${fileUri}`.toLowerCase();
+  const fileType = typeof item.type === "string" ? item.type.toLowerCase() : "";
+  return (
+    nameOrUriLower.includes(".png") ||
+    nameOrUriLower.includes(".jpg") ||
+    nameOrUriLower.includes(".jpeg") ||
+    nameOrUriLower.includes(".webp") ||
+    nameOrUriLower.includes(".gif") ||
+    fileUri.startsWith("data:image") ||
+    fileType.startsWith("image/")
+  );
+}
+
+function readBlobAsDataUri(blob: Blob, fallbackUri: string): Promise<string> {
+  return new Promise((resolve) => {
+    if (typeof FileReader === "undefined") {
+      resolve(fallbackUri);
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      resolve(typeof reader.result === "string" ? reader.result : fallbackUri);
+    };
+    reader.onerror = () => {
+      resolve(fallbackUri);
+    };
+    reader.readAsDataURL(blob);
+  });
+}
+
+function resolveDomDropTarget(node: unknown): HTMLElement | null {
+  if (typeof node !== "object" || node === null) return null;
+  if ("addEventListener" in node && typeof node.addEventListener === "function") {
+    if (typeof HTMLElement !== "undefined" && node instanceof HTMLElement) {
+      return node;
+    }
+  }
+  if ("children" in node && node.children !== null && typeof node.children === "object" && "0" in node.children) {
+    const firstChild = node.children[0];
+    if (typeof HTMLElement !== "undefined" && firstChild instanceof HTMLElement) {
+      return firstChild;
     }
   }
   return null;
@@ -53,8 +111,8 @@ function findUploadEntryForReq(
 
 interface SharedDocumentUploadProps {
   requirements: DocumentRequirement[];
-  uploads: Record<string, UploadedFile | string | undefined>;
-  onUpload: (key: string, file: { name: string; uri: string; type?: string; file?: File | Blob }) => void;
+  uploads: Record<string, UploadSlotValue>;
+  onUpload: (key: string, file: UploadedFileItem | UploadedFileItem[]) => void;
   onRemove: (key: string) => void;
   isWeb: boolean;
   errors?: Record<string, string>;
@@ -70,17 +128,19 @@ export function SharedDocumentUpload({
 }: SharedDocumentUploadProps) {
   const { width } = useWindowDimensions();
   const isDesktop = width >= 768;
-  const isWebLayout = isDesktop && (isWeb !== false);
+  const isWebLayout = isDesktop && isWeb !== false;
   const safeUploads = uploads ?? {};
   const [selectedReqIndex, setSelectedReqIndex] = useState(0);
   const [isSheetOpen, setIsSheetOpen] = useState(false);
   const [isCameraModalOpen, setIsCameraModalOpen] = useState(false);
   const [activeSlotKey, setActiveSlotKey] = useState<string | null>(null);
+  const [activeReplaceIndex, setActiveReplaceIndex] = useState<number | null>(null);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
 
   const [previewFile, setPreviewFile] = useState<{ name: string; uri?: string; type?: string } | string | null>(null);
   const [previewLabel, setPreviewLabel] = useState<string>("");
   const [previewIsIdPhoto, setPreviewIsIdPhoto] = useState<boolean>(false);
+  const [previewFileIndex, setPreviewFileIndex] = useState<number>(0);
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const [imageLoadErrors, setImageLoadErrors] = useState<Record<string, boolean>>({});
   const [pendingIdCrop, setPendingIdCrop] = useState<{
@@ -91,10 +151,14 @@ export function SharedDocumentUpload({
     shouldRevokeUri: boolean;
   } | null>(null);
 
-  const findRequirementByKey = useCallback(
-    (slotKey?: string | null): DocumentRequirement | undefined => {
+  const findRequirementWithIndex = useCallback(
+    (slotKey?: string | null): { req: DocumentRequirement; index: number } | undefined => {
       if (!slotKey) return undefined;
-      return requirements.find((r) => r.key === slotKey);
+      const idx = requirements.findIndex((r) => r.key === slotKey);
+      if (idx >= 0) {
+        return { req: requirements[idx], index: idx };
+      }
+      return undefined;
     },
     [requirements]
   );
@@ -106,6 +170,72 @@ export function SharedDocumentUpload({
       return isIdPhotoRequirement(rawId, req.label, req.description || req.hint);
     },
     []
+  );
+
+  const getSlotFiles = useCallback(
+    (slotKey: string): { matchedKey: string; files: UploadedFileItem[] } => {
+      const reqMatch = findRequirementWithIndex(slotKey);
+      if (reqMatch !== undefined) {
+        const found = findUploadEntryForReq(safeUploads, reqMatch.req, reqMatch.index);
+        if (found !== null) {
+          return found;
+        }
+      }
+      return {
+        matchedKey: slotKey,
+        files: normalizeUploadSlot(safeUploads[slotKey]),
+      };
+    },
+    [findRequirementWithIndex, safeUploads]
+  );
+
+  const commitIncomingFiles = useCallback(
+    (
+      slotKey: string,
+      incoming: UploadedFileItem[],
+      requiresIdPhoto: boolean,
+      replaceIndex: number | null
+    ) => {
+      if (incoming.length === 0) return;
+      const { matchedKey, files: existingFiles } = getSlotFiles(slotKey);
+
+      setImageLoadErrors((prev) => {
+        const next = { ...prev };
+        Object.keys(next).forEach((errKey) => {
+          if (errKey === slotKey || errKey.startsWith(`${slotKey}:`) || errKey.startsWith(`${matchedKey}:`)) {
+            delete next[errKey];
+          }
+        });
+        return next;
+      });
+
+      if (requiresIdPhoto) {
+        onUpload(matchedKey, incoming[0]);
+        return;
+      }
+
+      if (replaceIndex !== null && replaceIndex >= 0 && replaceIndex < existingFiles.length) {
+        const nextFiles = replaceUploadFileAt(existingFiles, replaceIndex, incoming[0]);
+        onUpload(matchedKey, nextFiles.length === 1 ? nextFiles[0] : nextFiles);
+        return;
+      }
+
+      const { next, skippedCount } = appendUploadFiles(
+        existingFiles,
+        incoming,
+        MAX_ATTACHMENTS_PER_REQUIREMENT
+      );
+      if (skippedCount > 0) {
+        Alert.alert(
+          "Attachment Limit Reached",
+          `Up to ${MAX_ATTACHMENTS_PER_REQUIREMENT} files can be attached per requirement. ${skippedCount} file(s) were not added.`
+        );
+      }
+      if (next.length > 0) {
+        onUpload(matchedKey, next.length === 1 ? next[0] : next);
+      }
+    },
+    [getSlotFiles, onUpload]
   );
 
   const openPendingIdCrop = useCallback(
@@ -137,57 +267,73 @@ export function SharedDocumentUpload({
         URL.revokeObjectURL(pendingIdCrop.uri);
       }
       setPendingIdCrop(null);
-      setImageLoadErrors((prev) => ({ ...prev, [targetKey]: false }));
-      onUpload(targetKey, {
-        name: result.name || "id_photo_1x1.jpg",
-        uri: result.uri,
-        type: result.type || "image/jpeg",
-        file: result.file ?? result.blob,
-      });
+      commitIncomingFiles(
+        targetKey,
+        [
+          {
+            name: result.name || "id_photo_1x1.jpg",
+            uri: result.uri,
+            type: result.type || "image/jpeg",
+            file: result.file ?? result.blob,
+          },
+        ],
+        true,
+        null
+      );
     },
-    [pendingIdCrop, onUpload]
+    [pendingIdCrop, commitIncomingFiles]
   );
 
   // Safely clamp selected index in case requirements list changes dynamically
   const activeIndex = Math.max(0, Math.min(selectedReqIndex, requirements.length - 1));
   const activeReq = requirements[activeIndex];
-  const isActiveReqUploaded = Boolean(activeReq && findUploadEntryForReq(safeUploads, activeReq, activeIndex));
-  const dropzoneRef = useRef<any>(null);
+  const activeFoundUpload = activeReq ? findUploadEntryForReq(safeUploads, activeReq, activeIndex) : null;
+  const activeFileCount = activeFoundUpload?.files.length ?? 0;
+  const dropzoneRef = useRef<View | null>(null);
 
-  const handleRemoveSlot = useCallback(
-    (key: string, matchedKey?: string) => {
+  const handleRemoveFileAt = useCallback(
+    (slotKey: string, matchedKey: string, fileIndex: number) => {
       setIsPreviewOpen(false);
       setPreviewFile(null);
+      const { files: currentFiles } = getSlotFiles(slotKey);
+      const remaining = removeUploadFileAt(currentFiles, fileIndex);
       setImageLoadErrors((prev) => {
         const next = { ...prev };
-        delete next[key];
-        if (matchedKey) delete next[matchedKey];
+        Object.keys(next).forEach((errKey) => {
+          if (errKey === slotKey || errKey.startsWith(`${slotKey}:`) || errKey.startsWith(`${matchedKey}:`)) {
+            delete next[errKey];
+          }
+        });
         return next;
       });
-      onRemove(key);
-      if (matchedKey && matchedKey !== key) {
-        onRemove(matchedKey);
+      if (remaining === undefined) {
+        onRemove(slotKey);
+        if (matchedKey !== slotKey) {
+          onRemove(matchedKey);
+        }
+      } else {
+        onUpload(matchedKey, remaining.length === 1 ? remaining[0] : remaining);
       }
     },
-    [onRemove]
+    [getSlotFiles, onRemove, onUpload]
   );
 
-  const handleImageLoadFailure = useCallback(
-    (slotKey: string, _slotLabel?: string) => {
-      // Only switch to the fallback document icon placeholder; never delete the user's attached file
-      setImageLoadErrors((prev) => ({ ...prev, [slotKey]: true }));
-    },
-    []
-  );
+  const handleImageLoadFailure = useCallback((errorKey: string) => {
+    setImageLoadErrors((prev) => ({ ...prev, [errorKey]: true }));
+  }, []);
 
   // Proactively validate and clear only truly empty/ghost upload entries
   useEffect(() => {
     if (!uploads) return;
     Object.entries(uploads).forEach(([key, val]) => {
-      if (!val) return;
+      if (val === undefined || val === null) return;
       if (typeof val === "string") {
         const trimmedLower = val.trim().toLowerCase();
         if (trimmedLower === "" || trimmedLower === "none" || trimmedLower === "null" || trimmedLower === "undefined") {
+          onRemove(key);
+        }
+      } else if (Array.isArray(val)) {
+        if (normalizeUploadSlot(val).length === 0) {
           onRemove(key);
         }
       } else if (typeof val === "object") {
@@ -220,47 +366,35 @@ export function SharedDocumentUpload({
   }, []);
 
   const handleFileDrop = useCallback(
-    (files: FileList | File[] | null | undefined, targetKey?: string) => {
+    async (files: FileList | File[] | null | undefined, targetKey?: string) => {
       const slotKey = targetKey || activeReq?.key;
       if (!slotKey || !files || files.length === 0) return;
 
-      const file = files[0];
-      if (!file) return;
+      const fileList = Array.from(files).filter((f): f is File => Boolean(f));
+      if (fileList.length === 0) return;
 
-      const fileName = file?.name || "uploaded_document";
-      const ext = fileName.toLowerCase().split(".").pop() || "";
+      const targetReq = findRequirementWithIndex(slotKey)?.req ?? activeReq;
+      const requiresIdPhoto = isSlotIdPhoto(targetReq);
       const imageExts = ["png", "jpg", "jpeg", "webp"];
       const validExts = ["pdf", ...imageExts];
-      const rawType = typeof file?.type === "string" ? file.type : "";
-      const targetReq = findRequirementByKey(slotKey) ?? activeReq;
-      const requiresIdPhoto = isSlotIdPhoto(targetReq);
-      const isImageFile = (rawType !== "" && rawType.startsWith("image/")) || imageExts.includes(ext);
-      const isImageOrPdf =
-        (rawType !== "" && (rawType.startsWith("image/") || rawType === "application/pdf")) ||
-        validExts.includes(ext);
-
-      if (requiresIdPhoto && !isImageFile) {
-        Alert.alert(
-          "Image Required",
-          "Please upload an image file (JPEG, PNG, or WEBP) for a 1×1 ID photo."
-        );
-        return;
-      }
-
-      if (!isImageOrPdf) {
-        Alert.alert(
-          "Unsupported Format",
-          "Please upload a clear scanned PDF document or image file (PNG, JPEG, WEBP)."
-        );
-        return;
-      }
-
-      const fileUri =
-        typeof URL !== "undefined" && typeof URL.createObjectURL === "function"
-          ? URL.createObjectURL(file)
-          : "";
 
       if (requiresIdPhoto) {
+        const file = fileList[0];
+        const fileName = file.name || "id_photo.jpg";
+        const ext = fileName.toLowerCase().split(".").pop() || "";
+        const rawType = typeof file.type === "string" ? file.type : "";
+        const isImageFile = (rawType !== "" && rawType.startsWith("image/")) || imageExts.includes(ext);
+        if (!isImageFile) {
+          Alert.alert(
+            "Image Required",
+            "Please upload an image file (JPEG, PNG, or WEBP) for a 1×1 ID photo."
+          );
+          return;
+        }
+        const fileUri =
+          typeof URL !== "undefined" && typeof URL.createObjectURL === "function"
+            ? URL.createObjectURL(file)
+            : "";
         openPendingIdCrop(
           slotKey,
           fileUri,
@@ -271,50 +405,63 @@ export function SharedDocumentUpload({
         return;
       }
 
-      if (slotKey) {
-        setImageLoadErrors((prev) => ({ ...prev, [slotKey]: false }));
+      const validFiles: File[] = [];
+      let unsupportedCount = 0;
+      for (const file of fileList) {
+        const fileName = file.name || "uploaded_document";
+        const ext = fileName.toLowerCase().split(".").pop() || "";
+        const rawType = typeof file.type === "string" ? file.type : "";
+        const isImageOrPdf =
+          (rawType !== "" && (rawType.startsWith("image/") || rawType === "application/pdf")) ||
+          validExts.includes(ext);
+        if (isImageOrPdf) {
+          validFiles.push(file);
+        } else {
+          unsupportedCount += 1;
+        }
       }
-      if (typeof FileReader !== "undefined") {
-        const reader = new FileReader();
-        reader.onload = () => {
-          const dataUri = typeof reader.result === "string" ? reader.result : fileUri;
-          onUpload(slotKey, {
-            name: fileName,
+
+      if (validFiles.length === 0) {
+        Alert.alert(
+          "Unsupported Format",
+          "Please upload clear scanned PDF documents or image files (PNG, JPEG, WEBP)."
+        );
+        return;
+      }
+
+      if (unsupportedCount > 0) {
+        Alert.alert(
+          "Some Files Skipped",
+          `${unsupportedCount} unsupported file(s) were skipped. Only PDF, PNG, JPEG, and WEBP are supported.`
+        );
+      }
+
+      const preparedItems = await Promise.all(
+        validFiles.map(async (file): Promise<UploadedFileItem> => {
+          const fallbackUri =
+            typeof URL !== "undefined" && typeof URL.createObjectURL === "function"
+              ? URL.createObjectURL(file)
+              : "";
+          const dataUri = await readBlobAsDataUri(file, fallbackUri);
+          return {
+            name: file.name || "uploaded_document",
             uri: dataUri,
-            type: rawType || undefined,
+            type: file.type || undefined,
             file,
-          });
-        };
-        reader.onerror = () => {
-          onUpload(slotKey, {
-            name: fileName,
-            uri: fileUri,
-            type: rawType || undefined,
-            file,
-          });
-        };
-        reader.readAsDataURL(file);
-      } else {
-        onUpload(slotKey, {
-          name: fileName,
-          uri: fileUri,
-          type: rawType || undefined,
-          file,
-        });
-      }
+          };
+        })
+      );
+
+      commitIncomingFiles(slotKey, preparedItems, false, null);
     },
-    [activeReq, findRequirementByKey, isSlotIdPhoto, openPendingIdCrop, onUpload]
+    [activeReq, findRequirementWithIndex, isSlotIdPhoto, openPendingIdCrop, commitIncomingFiles]
   );
 
   // Attach native drag and drop listeners to dropzone DOM element on Web
   useEffect(() => {
     if (Platform.OS !== "web") return;
-    const el = dropzoneRef.current;
-    if (!el) return;
-
-    const targetNode: HTMLElement | null = el.tagName ? el : el.children?.[0] || null;
-    const target = targetNode || el;
-    if (!target || typeof target.addEventListener !== "function") return;
+    const target = resolveDomDropTarget(dropzoneRef.current);
+    if (!target) return;
 
     const onDragOver = (e: DragEvent) => {
       e.preventDefault();
@@ -342,7 +489,7 @@ export function SharedDocumentUpload({
       e.stopPropagation();
       setIsDraggingOver(false);
       if (e.dataTransfer && e.dataTransfer.files) {
-        handleFileDrop(e.dataTransfer.files, activeReq?.key);
+        void handleFileDrop(e.dataTransfer.files, activeReq?.key);
       }
     };
 
@@ -357,84 +504,92 @@ export function SharedDocumentUpload({
       target.removeEventListener("dragleave", onDragLeave);
       target.removeEventListener("drop", onDrop);
     };
-  }, [activeReq?.key, isActiveReqUploaded, handleFileDrop]);
+  }, [activeReq?.key, activeFileCount, handleFileDrop]);
 
-  const triggerUpload = (key: string) => {
+  const triggerUpload = (key: string, replaceIndex: number | null = null) => {
     setActiveSlotKey(key);
+    setActiveReplaceIndex(replaceIndex);
     setIsSheetOpen(true);
   };
 
   const handleDocumentPick = async () => {
     if (!activeSlotKey) return;
+    const targetSlotKey = activeSlotKey;
+    const replaceIdx = activeReplaceIndex;
     setIsSheetOpen(false);
-    const targetReq = findRequirementByKey(activeSlotKey) ?? activeReq;
+    setActiveReplaceIndex(null);
+
+    const targetReq = findRequirementWithIndex(targetSlotKey)?.req ?? activeReq;
     const requiresIdPhoto = isSlotIdPhoto(targetReq);
     try {
       const result = await DocumentPicker.getDocumentAsync({
         type: requiresIdPhoto ? ["image/*"] : ["application/pdf", "image/*"],
+        multiple: !requiresIdPhoto && replaceIdx === null,
         copyToCacheDirectory: true,
       });
-      if (!result.canceled && result.assets && result.assets.length > 0) {
+      if (result.canceled || !result.assets || result.assets.length === 0) return;
+
+      if (requiresIdPhoto) {
         const asset = result.assets[0];
         if (!asset) return;
         const rawWebFile = "file" in asset && asset.file instanceof Blob ? asset.file : undefined;
-        const resolvedName = asset?.name || (rawWebFile && 'name' in rawWebFile && typeof rawWebFile.name === 'string' ? rawWebFile.name : 'document');
-        const resolvedType = (typeof asset?.mimeType === 'string' && asset.mimeType) || (rawWebFile?.type ? rawWebFile.type : undefined);
-
-        if (requiresIdPhoto) {
-          const ext = resolvedName.toLowerCase().split(".").pop() || "";
-          const isImg =
-            (typeof resolvedType === "string" && resolvedType.startsWith("image/")) ||
-            ["png", "jpg", "jpeg", "webp"].includes(ext) ||
-            (typeof asset.uri === "string" && asset.uri.startsWith("data:image"));
-          if (!isImg) {
-            Alert.alert("Image Required", "Please select an image file (JPEG, PNG, or WEBP) for a 1×1 ID photo.");
-            return;
-          }
-          const previewUri =
-            rawWebFile !== undefined && typeof URL !== "undefined" && typeof URL.createObjectURL === "function"
-              ? URL.createObjectURL(rawWebFile)
-              : asset.uri || "";
-          openPendingIdCrop(
-            activeSlotKey,
-            previewUri,
-            resolvedName,
-            targetReq?.label || "1×1 ID Photo",
-            rawWebFile !== undefined && previewUri.startsWith("blob:")
-          );
+        const resolvedName =
+          asset.name ||
+          (rawWebFile && "name" in rawWebFile && typeof rawWebFile.name === "string"
+            ? rawWebFile.name
+            : "id_photo.jpg");
+        const resolvedType =
+          (typeof asset.mimeType === "string" && asset.mimeType) ||
+          (rawWebFile?.type ? rawWebFile.type : undefined);
+        const ext = resolvedName.toLowerCase().split(".").pop() || "";
+        const isImg =
+          (typeof resolvedType === "string" && resolvedType.startsWith("image/")) ||
+          ["png", "jpg", "jpeg", "webp"].includes(ext) ||
+          (typeof asset.uri === "string" && asset.uri.startsWith("data:image"));
+        if (!isImg) {
+          Alert.alert("Image Required", "Please select an image file (JPEG, PNG, or WEBP) for a 1×1 ID photo.");
           return;
         }
+        const previewUri =
+          rawWebFile !== undefined && typeof URL !== "undefined" && typeof URL.createObjectURL === "function"
+            ? URL.createObjectURL(rawWebFile)
+            : asset.uri || "";
+        openPendingIdCrop(
+          targetSlotKey,
+          previewUri,
+          resolvedName,
+          targetReq?.label || "1×1 ID Photo",
+          rawWebFile !== undefined && previewUri.startsWith("blob:")
+        );
+        return;
+      }
 
-        setImageLoadErrors((prev) => ({ ...prev, [activeSlotKey]: false }));
-        if (rawWebFile && typeof FileReader !== "undefined") {
-          const reader = new FileReader();
-          reader.onload = () => {
-            const dataUri = typeof reader.result === "string" ? reader.result : (asset?.uri || "");
-            onUpload(activeSlotKey, {
-              name: resolvedName,
-              uri: dataUri,
-              type: resolvedType,
-              file: rawWebFile,
-            });
-          };
-          reader.onerror = () => {
-            onUpload(activeSlotKey, {
-              name: resolvedName,
-              uri: asset?.uri || "",
-              type: resolvedType,
-              file: rawWebFile,
-            });
-          };
-          reader.readAsDataURL(rawWebFile);
-        } else {
-          onUpload(activeSlotKey, {
+      const selectedAssets = replaceIdx !== null ? result.assets.slice(0, 1) : result.assets;
+      const preparedItems = await Promise.all(
+        selectedAssets.map(async (asset): Promise<UploadedFileItem> => {
+          const rawWebFile = "file" in asset && asset.file instanceof Blob ? asset.file : undefined;
+          const resolvedName =
+            asset.name ||
+            (rawWebFile && "name" in rawWebFile && typeof rawWebFile.name === "string"
+              ? rawWebFile.name
+              : "document");
+          const resolvedType =
+            (typeof asset.mimeType === "string" && asset.mimeType) ||
+            (rawWebFile?.type ? rawWebFile.type : undefined);
+          const resolvedUri =
+            rawWebFile !== undefined
+              ? await readBlobAsDataUri(rawWebFile, asset.uri || "")
+              : asset.uri || "";
+          return {
             name: resolvedName,
-            uri: asset?.uri || "",
+            uri: resolvedUri,
             type: resolvedType,
             file: rawWebFile,
-          });
-        }
-      }
+          };
+        })
+      );
+
+      commitIncomingFiles(targetSlotKey, preparedItems, false, replaceIdx);
     } catch (err) {
       console.error("Document picking error:", err);
       Alert.alert("Error", "Failed to select document.");
@@ -443,34 +598,63 @@ export function SharedDocumentUpload({
 
   const handleCameraCapture = (captured: CapturedPhoto) => {
     if (!activeSlotKey) return;
-    setImageLoadErrors((prev) => ({ ...prev, [activeSlotKey]: false }));
-    onUpload(activeSlotKey, {
-      name: captured?.name || `camera_photo_${Date.now()}.jpg`,
-      uri: captured?.uri || "",
-      type: captured?.type || "image/jpeg",
-      file: captured?.file,
-    });
+    const targetSlotKey = activeSlotKey;
+    const replaceIdx = activeReplaceIndex;
+    setActiveReplaceIndex(null);
+
+    const targetReq = findRequirementWithIndex(targetSlotKey)?.req ?? activeReq;
+    const requiresIdPhoto = isSlotIdPhoto(targetReq);
+    const { files: existingFiles } = getSlotFiles(targetSlotKey);
+    const pageSuffix = !requiresIdPhoto && replaceIdx === null && existingFiles.length > 0
+      ? `_page${existingFiles.length + 1}`
+      : "";
+
+    commitIncomingFiles(
+      targetSlotKey,
+      [
+        {
+          name: captured?.name || `camera_photo${pageSuffix}_${Date.now()}.jpg`,
+          uri: captured?.uri || "",
+          type: captured?.type || "image/jpeg",
+          file: captured?.file,
+        },
+      ],
+      requiresIdPhoto,
+      replaceIdx
+    );
   };
 
   const handleSaveEditedDocument = (result: EditedImageResult) => {
     const targetKey = activeSlotKey || activeReq?.key;
     if (!targetKey) return;
-    setImageLoadErrors((prev) => ({ ...prev, [targetKey]: false }));
-    onUpload(targetKey, {
+    const targetReq = findRequirementWithIndex(targetKey)?.req ?? activeReq;
+    const requiresIdPhoto = isSlotIdPhoto(targetReq);
+
+    const editedItem: UploadedFileItem = {
       name: result?.name || "document.jpg",
       uri: result?.uri || "",
       type: result?.type || "image/jpeg",
-      file: result?.file,
-    });
+      file: result?.file ?? result?.blob,
+    };
+
+    commitIncomingFiles(
+      targetKey,
+      [editedItem],
+      requiresIdPhoto,
+      requiresIdPhoto ? null : previewFileIndex
+    );
+
     setPreviewFile({
-      name: result?.name || "document.jpg",
-      uri: result?.uri || "",
-      type: result?.type || "image/jpeg",
+      name: editedItem.name,
+      uri: editedItem.uri,
+      type: editedItem.type,
     });
   };
 
   const handleCameraLaunch = async () => {
     if (!activeSlotKey) return;
+    const targetSlotKey = activeSlotKey;
+    const replaceIdx = activeReplaceIndex;
     setIsSheetOpen(false);
 
     if (
@@ -483,6 +667,7 @@ export function SharedDocumentUpload({
       return;
     }
 
+    setActiveReplaceIndex(null);
     try {
       const permissionResult = await ImagePicker.requestCameraPermissionsAsync();
       if (!permissionResult.granted) {
@@ -496,20 +681,30 @@ export function SharedDocumentUpload({
       if (!result.canceled && result.assets && result.assets.length > 0) {
         const asset = result.assets[0];
         if (!asset) return;
-        const fileName = asset?.fileName || `scanned_doc_${Date.now()}.jpg`;
+        const fileName = asset.fileName || `scanned_doc_${Date.now()}.jpg`;
         const rawWebFile = "file" in asset && asset.file instanceof Blob ? asset.file : undefined;
-        const resolvedType = (typeof asset?.mimeType === 'string' && asset.mimeType) || (rawWebFile?.type ? rawWebFile.type : "image/jpeg");
-        const targetReq = findRequirementByKey(activeSlotKey) ?? activeReq;
-        if (isSlotIdPhoto(targetReq) && typeof asset.uri === "string" && asset.uri.trim() !== "") {
-          openPendingIdCrop(activeSlotKey, asset.uri, fileName, targetReq?.label || "1×1 ID Photo", false);
+        const resolvedType =
+          (typeof asset.mimeType === "string" && asset.mimeType) ||
+          (rawWebFile?.type ? rawWebFile.type : "image/jpeg");
+        const targetReq = findRequirementWithIndex(targetSlotKey)?.req ?? activeReq;
+        const requiresIdPhoto = isSlotIdPhoto(targetReq);
+        if (requiresIdPhoto && typeof asset.uri === "string" && asset.uri.trim() !== "") {
+          openPendingIdCrop(targetSlotKey, asset.uri, fileName, targetReq?.label || "1×1 ID Photo", false);
           return;
         }
-        onUpload(activeSlotKey, {
-          name: fileName,
-          uri: asset?.uri || "",
-          type: resolvedType,
-          file: rawWebFile,
-        });
+        commitIncomingFiles(
+          targetSlotKey,
+          [
+            {
+              name: fileName,
+              uri: asset.uri || "",
+              type: resolvedType,
+              file: rawWebFile,
+            },
+          ],
+          false,
+          replaceIdx
+        );
       }
     } catch (err) {
       console.error("Camera error:", err);
@@ -517,10 +712,25 @@ export function SharedDocumentUpload({
     }
   };
 
+  const openPreviewForItem = (
+    slotKey: string,
+    label: string,
+    item: UploadedFileItem,
+    fileIndex: number,
+    isIdPhoto: boolean
+  ) => {
+    setActiveSlotKey(slotKey);
+    setPreviewFileIndex(fileIndex);
+    setPreviewFile(item);
+    setPreviewLabel(label);
+    setPreviewIsIdPhoto(isIdPhoto);
+    setIsPreviewOpen(true);
+  };
+
   return (
     <View style={styles.container}>
       <Text style={styles.description}>
-        Please upload clear scanned documents (PDF or JPEG/PNG) for each of the listed requirements below:
+        Upload clear PDFs or images (JPEG/PNG). Multi-page requirements accept multiple files.
       </Text>
 
       {isWebLayout ? (
@@ -530,8 +740,8 @@ export function SharedDocumentUpload({
           <View style={styles.leftPanel}>
             {requirements.map((req, i) => {
               const foundUpload = findUploadEntryForReq(safeUploads, req, i);
-              const uploadData = foundUpload?.value;
-              const isUploaded = Boolean(uploadData);
+              const fileCount = foundUpload?.files.length ?? 0;
+              const isUploaded = fileCount > 0;
               const isSelected = i === activeIndex;
               const hasReqError = Boolean(
                 !isUploaded &&
@@ -562,40 +772,34 @@ export function SharedDocumentUpload({
                     {i + 1}. {req.label}
                     {req.required && <Text style={styles.asterisk}>*</Text>}
                   </Text>
-                  <Icon
-                    name={isUploaded ? "check-circle" : hasReqError ? "alert-circle" : "circle"}
-                    size={18}
-                    color={isUploaded ? COLORS.semantic.success : hasReqError ? COLORS.semantic.error : COLORS.neutral[300]}
-                  />
+                  <View style={styles.reqTabStatusRow}>
+                    {fileCount > 1 && (
+                      <View style={styles.fileCountPill}>
+                        <Text style={styles.fileCountPillText}>{fileCount}</Text>
+                      </View>
+                    )}
+                    <Icon
+                      name={isUploaded ? "check-circle" : hasReqError ? "alert-circle" : "circle"}
+                      size={18}
+                      color={isUploaded ? COLORS.semantic.success : hasReqError ? COLORS.semantic.error : COLORS.neutral[300]}
+                    />
+                  </View>
                 </TouchableOpacity>
               );
             })}
           </View>
 
-          {/* Right panel: Large drag-drop style dropzone & previews */}
+          {/* Right panel: Drag-drop zone & multi-file previews */}
           <View style={styles.rightPanel}>
             {activeReq && (() => {
               const foundUpload = findUploadEntryForReq(safeUploads, activeReq, activeIndex);
-              const uploadData = foundUpload?.value;
+              const files = foundUpload?.files ?? [];
               const matchedSlotKey = foundUpload?.matchedKey ?? activeReq.key;
-              const fileName = typeof uploadData === "string" ? uploadData : uploadData?.name;
-              const fileUri = typeof uploadData === "string" ? "" : uploadData?.uri;
-              const fileType = typeof uploadData === "object" && uploadData !== null ? uploadData.type : undefined;
-              const nameOrUriLower = (fileName || fileUri || "").toLowerCase();
-              const isImage = Boolean(
-                fileUri &&
-                  (nameOrUriLower.endsWith(".png") ||
-                    nameOrUriLower.endsWith(".jpg") ||
-                    nameOrUriLower.endsWith(".jpeg") ||
-                    nameOrUriLower.endsWith(".webp") ||
-                    nameOrUriLower.endsWith(".gif") ||
-                    fileUri.startsWith("data:image") ||
-                    (fileType && fileType.startsWith("image/")))
-              );
+              const isActiveIdPhoto = isSlotIdPhoto(activeReq);
+              const canAddMore = !isActiveIdPhoto && files.length < MAX_ATTACHMENTS_PER_REQUIREMENT;
 
               const hasActiveReqError = Boolean(
-                activeReq &&
-                  !uploadData &&
+                files.length === 0 &&
                   errors &&
                   (errors[activeReq.key] ||
                     errors[activeReq.label] ||
@@ -611,112 +815,11 @@ export function SharedDocumentUpload({
                     "This document is required."
                   : "";
 
-              const isActiveIdPhoto = isSlotIdPhoto(activeReq);
-              return (
-                <View style={styles.dropzoneContainer}>
-                  {uploadData ? (
-                    <View style={styles.previewBox}>
-                      {isImage && !imageLoadErrors[activeReq.key] ? (
-                        <Image
-                          source={{ uri: fileUri }}
-                          style={isActiveIdPhoto ? styles.idPhotoSquarePreview : styles.imagePreview}
-                          onError={() => {
-                            handleImageLoadFailure(activeReq.key, activeReq.label);
-                          }}
-                        />
-                      ) : (
-                        <View style={styles.pdfPreviewPlaceholder}>
-                          <Icon name={isImage ? "image" : "file-text"} size={48} color={COLORS.neutral[400]} />
-                          <Text style={styles.pdfPlaceholderText}>
-                            {isImage ? "Image Document Attached" : "Scanned PDF Document"}
-                          </Text>
-                        </View>
-                      )}
-                      <Text style={styles.fileNameText} numberOfLines={1}>
-                        {fileName}
-                      </Text>
-                      <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 10, marginTop: 8 }}>
-                        <TouchableOpacity
-                          onPress={() => {
-                            setActiveSlotKey(activeReq.key);
-                            setPreviewFile(uploadData);
-                            setPreviewLabel(activeReq.label);
-                            setPreviewIsIdPhoto(isActiveIdPhoto);
-                            setIsPreviewOpen(true);
-                          }}
-                          style={{
-                            flexDirection: "row",
-                            alignItems: "center",
-                            backgroundColor: "#EFF6FF",
-                            borderWidth: 1,
-                            borderColor: "#BFDBFE",
-                            paddingVertical: 8,
-                            paddingHorizontal: 14,
-                            borderRadius: 20,
-                          }}
-                          activeOpacity={0.7}
-                        >
-                          <Icon name="eye" size={15} color="#1D4ED8" style={{ marginRight: 6 }} />
-                          <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 13, fontWeight: "700", color: "#1D4ED8" }}>
-                            View Document
-                          </Text>
-                        </TouchableOpacity>
-
-                        {isActiveIdPhoto && isImage && typeof fileUri === "string" && fileUri.trim() !== "" && (
-                          <TouchableOpacity
-                            onPress={() => openPendingIdCrop(activeReq.key, fileUri, fileName || "id_photo.jpg", activeReq.label, false)}
-                            style={{
-                              flexDirection: "row",
-                              alignItems: "center",
-                              backgroundColor: "#F0F9FF",
-                              borderWidth: 1,
-                              borderColor: "#7DD3FC",
-                              paddingVertical: 8,
-                              paddingHorizontal: 14,
-                              borderRadius: 20,
-                            }}
-                            activeOpacity={0.7}
-                          >
-                            <Icon name="crop" size={15} color="#0369A1" style={{ marginRight: 6 }} />
-                            <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 13, fontWeight: "700", color: "#0369A1" }}>
-                              Crop 1×1
-                            </Text>
-                          </TouchableOpacity>
-                        )}
-
-                        <TouchableOpacity
-                          onPress={() => triggerUpload(activeReq.key)}
-                          style={{
-                            flexDirection: "row",
-                            alignItems: "center",
-                            backgroundColor: "#F8FAFC",
-                            borderWidth: 1,
-                            borderColor: "#CBD5E1",
-                            paddingVertical: 8,
-                            paddingHorizontal: 14,
-                            borderRadius: 20,
-                          }}
-                          activeOpacity={0.7}
-                        >
-                          <Icon name="refresh-cw" size={15} color="#334155" style={{ marginRight: 6 }} />
-                          <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 13, fontWeight: "700", color: "#334155" }}>
-                            Replace
-                          </Text>
-                        </TouchableOpacity>
-
-                        <TouchableOpacity
-                          onPress={() => handleRemoveSlot(activeReq.key, matchedSlotKey)}
-                          style={styles.removeBtn}
-                        >
-                          <Icon name="trash-2" size={16} color={COLORS.semantic.error} style={{ marginRight: 6 }} />
-                          <Text style={styles.removeBtnText}>Remove Upload</Text>
-                        </TouchableOpacity>
-                      </View>
-                    </View>
-                  ) : (
-                    <>
+              if (files.length === 0) {
+                return (
+                  <View style={styles.dropzoneContainer}>
+                    <View ref={dropzoneRef} style={{ width: "100%" }}>
                       <TouchableOpacity
-                        ref={dropzoneRef}
                         onPress={() => triggerUpload(activeReq.key)}
                         style={[
                           styles.dashedDropzone,
@@ -724,32 +827,6 @@ export function SharedDocumentUpload({
                           hasActiveReqError && styles.dashedDropzoneError,
                         ]}
                         activeOpacity={0.85}
-                        {...({
-                          onDragOver: (e: any) => {
-                            if (e?.preventDefault) e.preventDefault();
-                            if (e?.stopPropagation) e.stopPropagation();
-                            if (e?.dataTransfer) e.dataTransfer.dropEffect = "copy";
-                            setIsDraggingOver(true);
-                          },
-                          onDragEnter: (e: any) => {
-                            if (e?.preventDefault) e.preventDefault();
-                            if (e?.stopPropagation) e.stopPropagation();
-                            setIsDraggingOver(true);
-                          },
-                          onDragLeave: (e: any) => {
-                            if (e?.preventDefault) e.preventDefault();
-                            if (e?.stopPropagation) e.stopPropagation();
-                            setIsDraggingOver(false);
-                          },
-                          onDrop: (e: any) => {
-                            if (e?.preventDefault) e.preventDefault();
-                            if (e?.stopPropagation) e.stopPropagation();
-                            setIsDraggingOver(false);
-                            if (e?.dataTransfer?.files) {
-                              handleFileDrop(e.dataTransfer.files, activeReq.key);
-                            }
-                          },
-                        } as any)}
                       >
                         <Icon
                           name={isDraggingOver ? "download-cloud" : "upload-cloud"}
@@ -764,7 +841,11 @@ export function SharedDocumentUpload({
                             hasActiveReqError && { color: COLORS.semantic.error },
                           ]}
                         >
-                          {isDraggingOver ? "Release to drop file here" : "Drag & drop or Click to upload"}
+                          {isDraggingOver
+                            ? "Release to drop file(s) here"
+                            : isActiveIdPhoto
+                            ? "Drag & drop or Click to upload"
+                            : "Drag & drop or Click to add files"}
                         </Text>
                         <Text
                           style={[
@@ -773,19 +854,195 @@ export function SharedDocumentUpload({
                           ]}
                         >
                           {isActiveIdPhoto
-                            ? "Upload an image (JPEG, PNG, WEBP) · 1×1 crop frame opens before saving"
-                            : "Supports scanned PDFs, JPEGs, PNGs, or WEBP"}
+                            ? "JPEG, PNG, or WEBP · 1×1 crop frame opens before saving"
+                            : `PDF, JPEG, PNG, or WEBP · Up to ${MAX_ATTACHMENTS_PER_REQUIREMENT} files per requirement`}
                         </Text>
                       </TouchableOpacity>
-                      {hasActiveReqError && activeErrorMessage !== "" && (
-                        <View style={styles.errorBanner}>
-                          <Icon name="alert-circle" size={14} color={COLORS.semantic.error} style={{ marginRight: 6 }} />
-                          <Text style={styles.errorText}>
-                            {activeErrorMessage}
-                          </Text>
+                    </View>
+                    {hasActiveReqError && activeErrorMessage !== "" && (
+                      <View style={styles.errorBanner}>
+                        <Icon name="alert-circle" size={14} color={COLORS.semantic.error} style={{ marginRight: 6 }} />
+                        <Text style={styles.errorText}>{activeErrorMessage}</Text>
+                      </View>
+                    )}
+                  </View>
+                );
+              }
+
+              // Single 1x1 ID photo view
+              if (isActiveIdPhoto) {
+                const photoItem = files[0];
+                const errKey = `${activeReq.key}:0`;
+                const isImg = isImageItem(photoItem);
+                return (
+                  <View style={styles.dropzoneContainer}>
+                    <View style={styles.previewBox}>
+                      {isImg && !imageLoadErrors[errKey] && photoItem.uri ? (
+                        <Image
+                          source={{ uri: photoItem.uri }}
+                          style={styles.idPhotoSquarePreview}
+                          onError={() => handleImageLoadFailure(errKey)}
+                        />
+                      ) : (
+                        <View style={styles.pdfPreviewPlaceholder}>
+                          <Icon name="image" size={48} color={COLORS.neutral[400]} />
+                          <Text style={styles.pdfPlaceholderText}>Image Document Attached</Text>
                         </View>
                       )}
-                    </>
+                      <Text style={styles.fileNameText} numberOfLines={1}>
+                        {photoItem.name}
+                      </Text>
+                      <View style={styles.singleActionRow}>
+                        <TouchableOpacity
+                          onPress={() => openPreviewForItem(activeReq.key, activeReq.label, photoItem, 0, true)}
+                          style={styles.actionPillBlue}
+                          activeOpacity={0.7}
+                        >
+                          <Icon name="eye" size={15} color="#1D4ED8" style={{ marginRight: 6 }} />
+                          <Text style={styles.actionPillBlueText}>View</Text>
+                        </TouchableOpacity>
+
+                        {isImg && typeof photoItem.uri === "string" && photoItem.uri.trim() !== "" && (
+                          <TouchableOpacity
+                            onPress={() => openPendingIdCrop(activeReq.key, photoItem.uri || "", photoItem.name || "id_photo.jpg", activeReq.label, false)}
+                            style={styles.actionPillCyan}
+                            activeOpacity={0.7}
+                          >
+                            <Icon name="crop" size={15} color="#0369A1" style={{ marginRight: 6 }} />
+                            <Text style={styles.actionPillCyanText}>Crop 1×1</Text>
+                          </TouchableOpacity>
+                        )}
+
+                        <TouchableOpacity
+                          onPress={() => triggerUpload(activeReq.key, 0)}
+                          style={styles.actionPillNeutral}
+                          activeOpacity={0.7}
+                        >
+                          <Icon name="refresh-cw" size={15} color="#334155" style={{ marginRight: 6 }} />
+                          <Text style={styles.actionPillNeutralText}>Replace</Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          onPress={() => handleRemoveFileAt(activeReq.key, matchedSlotKey, 0)}
+                          style={styles.removeBtn}
+                        >
+                          <Icon name="trash-2" size={15} color={COLORS.semantic.error} style={{ marginRight: 6 }} />
+                          <Text style={styles.removeBtnText}>Remove</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  </View>
+                );
+              }
+
+              // Multi-file list + persistent dropzone bar for standard requirements
+              return (
+                <View style={styles.dropzoneContainer}>
+                  <View style={styles.multiHeaderRow}>
+                    <View style={styles.multiHeaderTitleWrap}>
+                      <Icon name="paperclip" size={15} color={COLORS.brand[700]} />
+                      <Text style={styles.multiHeaderText}>
+                        {files.length} {files.length === 1 ? "file" : "files"} attached
+                      </Text>
+                    </View>
+                    {canAddMore && (
+                      <TouchableOpacity
+                        onPress={() => triggerUpload(activeReq.key, null)}
+                        style={styles.addMoreBtn}
+                        activeOpacity={0.75}
+                      >
+                        <Icon name="plus" size={14} color="#FFFFFF" />
+                        <Text style={styles.addMoreBtnText}>Add File</Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
+
+                  <View style={styles.multiFileList}>
+                    {files.map((item, fileIdx) => {
+                      const errKey = `${activeReq.key}:${fileIdx}`;
+                      const isImg = isImageItem(item);
+                      return (
+                        <View key={`${item.storedFileId || item.name}-${fileIdx}`} style={styles.multiFileRow}>
+                          {isImg && !imageLoadErrors[errKey] && item.uri ? (
+                            <Image
+                              source={{ uri: item.uri }}
+                              style={styles.multiFileThumb}
+                              onError={() => handleImageLoadFailure(errKey)}
+                            />
+                          ) : (
+                            <View style={styles.multiFileIconBox}>
+                              <Icon name={isImg ? "image" : "file-text"} size={20} color={COLORS.brand[700]} />
+                            </View>
+                          )}
+
+                          <View style={styles.multiFileInfo}>
+                            <Text style={styles.multiFileName} numberOfLines={1}>
+                              {item.name}
+                            </Text>
+                            <Text style={styles.multiFileMeta}>
+                              Page {fileIdx + 1} · {isImg ? "Image" : "Document"}
+                            </Text>
+                          </View>
+
+                          <View style={styles.multiFileActions}>
+                            <TouchableOpacity
+                              onPress={() =>
+                                openPreviewForItem(
+                                  activeReq.key,
+                                  `${activeReq.label} (Page ${fileIdx + 1})`,
+                                  item,
+                                  fileIdx,
+                                  false
+                                )
+                              }
+                              style={styles.compactViewBtn}
+                              activeOpacity={0.7}
+                            >
+                              <Icon name="eye" size={13} color="#1D4ED8" />
+                              <Text style={styles.compactViewBtnText}>View</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                              onPress={() => triggerUpload(activeReq.key, fileIdx)}
+                              style={styles.compactNeutralBtn}
+                              activeOpacity={0.7}
+                            >
+                              <Icon name="refresh-cw" size={13} color="#334155" />
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                              onPress={() => handleRemoveFileAt(activeReq.key, matchedSlotKey, fileIdx)}
+                              style={styles.compactDeleteBtn}
+                              activeOpacity={0.7}
+                            >
+                              <Icon name="trash-2" size={13} color={COLORS.semantic.error} />
+                            </TouchableOpacity>
+                          </View>
+                        </View>
+                      );
+                    })}
+                  </View>
+
+                  {canAddMore && (
+                    <View ref={dropzoneRef} style={{ width: "100%", marginTop: 12 }}>
+                      <TouchableOpacity
+                        onPress={() => triggerUpload(activeReq.key, null)}
+                        style={[
+                          styles.compactDropzone,
+                          isDraggingOver && styles.dashedDropzoneDragOver,
+                        ]}
+                        activeOpacity={0.85}
+                      >
+                        <Icon
+                          name={isDraggingOver ? "download-cloud" : "plus-circle"}
+                          size={18}
+                          color={isDraggingOver ? "#2563EB" : COLORS.brand[700]}
+                        />
+                        <Text style={styles.compactDropzoneText}>
+                          {isDraggingOver
+                            ? "Release to add file(s)"
+                            : `Drop more pages here or click to add (${files.length}/${MAX_ATTACHMENTS_PER_REQUIREMENT})`}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
                   )}
                 </View>
               );
@@ -793,26 +1050,14 @@ export function SharedDocumentUpload({
           </View>
         </View>
       ) : (
-        /* MOBILE View: Clean vertical list with mini previews */
+        /* MOBILE View: Clean vertical list with multi-file previews */
         <View style={styles.mobileList}>
           {requirements.map((req, i) => {
             const foundUpload = findUploadEntryForReq(safeUploads, req, i);
-            const uploadData = foundUpload?.value;
+            const files = foundUpload?.files ?? [];
             const matchedSlotKey = foundUpload?.matchedKey ?? req.key;
-            const fileName = typeof uploadData === "string" ? uploadData : uploadData?.name;
-            const fileUri = typeof uploadData === "string" ? "" : uploadData?.uri;
-            const fileType = typeof uploadData === "object" && uploadData !== null ? uploadData.type : undefined;
-            const nameOrUriLower = (fileName || fileUri || "").toLowerCase();
-            const isImage = Boolean(
-              fileUri &&
-                (nameOrUriLower.endsWith(".png") ||
-                  nameOrUriLower.endsWith(".jpg") ||
-                  nameOrUriLower.endsWith(".jpeg") ||
-                  nameOrUriLower.endsWith(".webp") ||
-                  nameOrUriLower.endsWith(".gif") ||
-                  fileUri.startsWith("data:image") ||
-                  (fileType && fileType.startsWith("image/")))
-            );
+            const isReqPhoto = isSlotIdPhoto(req);
+            const canAddMore = !isReqPhoto && files.length < MAX_ATTACHMENTS_PER_REQUIREMENT;
 
             const extraHint = (req.hint || req.description || "").trim();
             const isDuplicateHint =
@@ -821,7 +1066,7 @@ export function SharedDocumentUpload({
               req.label.toLowerCase().includes(extraHint.toLowerCase()) ||
               extraHint.toLowerCase().includes(req.label.toLowerCase());
 
-            const isUploaded = !!uploadData;
+            const isUploaded = files.length > 0;
             const hasMobileReqError = Boolean(
               !isUploaded &&
                 errors &&
@@ -839,7 +1084,6 @@ export function SharedDocumentUpload({
                   "This document is required."
                 : "";
 
-            const isReqPhoto = isSlotIdPhoto(req);
             return (
               <View
                 key={req.key}
@@ -848,101 +1092,126 @@ export function SharedDocumentUpload({
                   hasMobileReqError && styles.mobileCardError,
                 ]}
               >
-                <Text
-                  style={[
-                    styles.mobileCardTitle,
-                    hasMobileReqError && { color: COLORS.semantic.error },
-                  ]}
-                >
-                  {i + 1}. {req.label}
-                  {req.required && <Text style={styles.asterisk}>*</Text>}
-                </Text>
+                <View style={styles.mobileCardHeaderRow}>
+                  <Text
+                    style={[
+                      styles.mobileCardTitle,
+                      hasMobileReqError && { color: COLORS.semantic.error },
+                    ]}
+                  >
+                    {i + 1}. {req.label}
+                    {req.required && <Text style={styles.asterisk}>*</Text>}
+                  </Text>
+                  {files.length > 1 && (
+                    <View style={styles.fileCountPill}>
+                      <Text style={styles.fileCountPillText}>{files.length} files</Text>
+                    </View>
+                  )}
+                </View>
+
                 {!isDuplicateHint && (
                   <View style={styles.mobileHintContainer}>
-                    <Text style={styles.mobileHintText}>
-                      {extraHint}
-                    </Text>
+                    <Text style={styles.mobileHintText}>{extraHint}</Text>
                   </View>
                 )}
 
-                {uploadData ? (
-                  <View style={styles.mobileSuccessRow}>
-                    <View style={styles.mobileFileHeader}>
-                      {isImage && !imageLoadErrors[req.key] ? (
-                        <Image
-                          source={{ uri: fileUri }}
-                          style={styles.mobileThumbnail}
-                          onError={() => {
-                            handleImageLoadFailure(req.key, req.label);
-                          }}
-                        />
-                      ) : (
-                        <View style={styles.mobileIconPlaceholder}>
-                          <Icon name={isImage ? "image" : "file-text"} size={20} color={COLORS.neutral[500]} />
+                {files.length > 0 ? (
+                  <View style={{ gap: 8 }}>
+                    {files.map((item, fileIdx) => {
+                      const errKey = `${req.key}:${fileIdx}`;
+                      const isImg = isImageItem(item);
+                      return (
+                        <View key={`${item.storedFileId || item.name}-${fileIdx}`} style={styles.mobileSuccessRow}>
+                          <View style={styles.mobileFileHeader}>
+                            {isImg && !imageLoadErrors[errKey] && item.uri ? (
+                              <Image
+                                source={{ uri: item.uri }}
+                                style={styles.mobileThumbnail}
+                                onError={() => handleImageLoadFailure(errKey)}
+                              />
+                            ) : (
+                              <View style={styles.mobileIconPlaceholder}>
+                                <Icon name={isImg ? "image" : "file-text"} size={20} color={COLORS.neutral[500]} />
+                              </View>
+                            )}
+                            <View style={styles.mobileFileDetails}>
+                              <Text style={styles.mobileFileName} numberOfLines={1}>
+                                {item.name}
+                              </Text>
+                              <Text style={styles.mobileUploadedCheck}>
+                                {files.length > 1 ? `Page ${fileIdx + 1} · Attached` : "Attached"}
+                              </Text>
+                            </View>
+                          </View>
+
+                          <View style={styles.mobileActionButtonsRow}>
+                            <TouchableOpacity
+                              onPress={() =>
+                                openPreviewForItem(
+                                  req.key,
+                                  files.length > 1 ? `${req.label} (Page ${fileIdx + 1})` : req.label,
+                                  item,
+                                  fileIdx,
+                                  isReqPhoto
+                                )
+                              }
+                              style={styles.mobileViewBtn}
+                              activeOpacity={0.7}
+                            >
+                              <Icon name="eye" size={13} color="#1D4ED8" style={{ marginRight: 4 }} />
+                              <Text style={styles.mobileViewBtnText}>View</Text>
+                            </TouchableOpacity>
+
+                            {isReqPhoto && isImg && typeof item.uri === "string" && item.uri.trim() !== "" && (
+                              <TouchableOpacity
+                                onPress={() => openPendingIdCrop(req.key, item.uri || "", item.name || "id_photo.jpg", req.label, false)}
+                                style={styles.mobileReplaceBtn}
+                                activeOpacity={0.7}
+                              >
+                                <Icon name="crop" size={13} color="#0369A1" style={{ marginRight: 4 }} />
+                                <Text style={[styles.mobileReplaceBtnText, { color: "#0369A1" }]}>Crop 1×1</Text>
+                              </TouchableOpacity>
+                            )}
+
+                            <TouchableOpacity
+                              onPress={() => triggerUpload(req.key, fileIdx)}
+                              style={styles.mobileReplaceBtn}
+                              activeOpacity={0.7}
+                            >
+                              <Icon name="refresh-cw" size={13} color="#334155" style={{ marginRight: 4 }} />
+                              <Text style={styles.mobileReplaceBtnText}>Replace</Text>
+                            </TouchableOpacity>
+
+                            <TouchableOpacity
+                              onPress={() => handleRemoveFileAt(req.key, matchedSlotKey, fileIdx)}
+                              style={styles.mobileRemoveBtn}
+                              activeOpacity={0.7}
+                            >
+                              <Icon name="trash-2" size={13} color={COLORS.semantic.error} style={{ marginRight: 4 }} />
+                              <Text style={styles.mobileRemoveBtnText}>Remove</Text>
+                            </TouchableOpacity>
+                          </View>
                         </View>
-                      )}
-                      <View style={styles.mobileFileDetails}>
-                        <Text style={styles.mobileFileName} numberOfLines={1}>
-                          {fileName}
-                        </Text>
-                        <Text style={styles.mobileUploadedCheck}>
-                          Uploaded ✓
-                        </Text>
-                      </View>
-                    </View>
+                      );
+                    })}
 
-                    <View style={styles.mobileActionButtonsRow}>
+                    {canAddMore && (
                       <TouchableOpacity
-                        onPress={() => {
-                          setActiveSlotKey(req.key);
-                          setPreviewFile(uploadData);
-                          setPreviewLabel(req.label);
-                          setPreviewIsIdPhoto(isReqPhoto);
-                          setIsPreviewOpen(true);
-                        }}
-                        style={styles.mobileViewBtn}
-                        activeOpacity={0.7}
+                        onPress={() => triggerUpload(req.key, null)}
+                        style={styles.mobileAddMoreBtn}
+                        activeOpacity={0.75}
                       >
-                        <Icon name="eye" size={13} color="#1D4ED8" style={{ marginRight: 4 }} />
-                        <Text style={styles.mobileViewBtnText}>
-                          View Document
+                        <Icon name="plus" size={15} color={COLORS.brand[700]} />
+                        <Text style={styles.mobileAddMoreBtnText}>
+                          Add Another Page / File ({files.length}/{MAX_ATTACHMENTS_PER_REQUIREMENT})
                         </Text>
                       </TouchableOpacity>
-
-                      {isReqPhoto && isImage && typeof fileUri === "string" && fileUri.trim() !== "" && (
-                        <TouchableOpacity
-                          onPress={() => openPendingIdCrop(req.key, fileUri, fileName || "id_photo.jpg", req.label, false)}
-                          style={styles.mobileReplaceBtn}
-                          activeOpacity={0.7}
-                        >
-                          <Icon name="crop" size={13} color="#0369A1" style={{ marginRight: 4 }} />
-                          <Text style={[styles.mobileReplaceBtnText, { color: "#0369A1" }]}>Crop 1×1</Text>
-                        </TouchableOpacity>
-                      )}
-
-                      <TouchableOpacity
-                        onPress={() => triggerUpload(req.key)}
-                        style={styles.mobileReplaceBtn}
-                        activeOpacity={0.7}
-                      >
-                        <Icon name="refresh-cw" size={13} color="#334155" style={{ marginRight: 4 }} />
-                        <Text style={styles.mobileReplaceBtnText}>Replace</Text>
-                      </TouchableOpacity>
-
-                      <TouchableOpacity
-                        onPress={() => handleRemoveSlot(req.key, matchedSlotKey)}
-                        style={styles.mobileRemoveBtn}
-                        activeOpacity={0.7}
-                      >
-                        <Icon name="trash-2" size={13} color={COLORS.semantic.error} style={{ marginRight: 4 }} />
-                        <Text style={styles.mobileRemoveBtnText}>Remove</Text>
-                      </TouchableOpacity>
-                    </View>
+                    )}
                   </View>
                 ) : (
                   <>
                     <TouchableOpacity
-                      onPress={() => triggerUpload(req.key)}
+                      onPress={() => triggerUpload(req.key, null)}
                       style={[
                         styles.mobileDashedBtn,
                         hasMobileReqError && styles.mobileDashedBtnError,
@@ -960,15 +1229,13 @@ export function SharedDocumentUpload({
                           hasMobileReqError && styles.mobileDashedBtnTextError,
                         ]}
                       >
-                        Upload scanned document
+                        {isReqPhoto ? "Upload 1×1 photo" : "Upload document(s)"}
                       </Text>
                     </TouchableOpacity>
                     {hasMobileReqError && mobileErrorMessage !== "" && (
                       <View style={styles.mobileErrorRow}>
                         <Icon name="alert-circle" size={13} color={COLORS.semantic.error} style={{ marginRight: 4 }} />
-                        <Text style={styles.mobileErrorText}>
-                          {mobileErrorMessage}
-                        </Text>
+                        <Text style={styles.mobileErrorText}>{mobileErrorMessage}</Text>
                       </View>
                     )}
                   </>
@@ -982,7 +1249,10 @@ export function SharedDocumentUpload({
       {/* Upload Choice Bottom Sheet dialog */}
       <UploadChoiceDialog
         visible={isSheetOpen}
-        onClose={() => setIsSheetOpen(false)}
+        onClose={() => {
+          setIsSheetOpen(false);
+          setActiveReplaceIndex(null);
+        }}
         onDocumentPick={handleDocumentPick}
         onCameraLaunch={handleCameraLaunch}
       />
@@ -1015,16 +1285,19 @@ export function SharedDocumentUpload({
       {/* Live Camera Viewfinder Modal */}
       <CameraCaptureModal
         visible={isCameraModalOpen}
-        onClose={() => setIsCameraModalOpen(false)}
+        onClose={() => {
+          setIsCameraModalOpen(false);
+          setActiveReplaceIndex(null);
+        }}
         onCapture={handleCameraCapture}
         onFallbackToFilePick={handleDocumentPick}
-        title={isSlotIdPhoto(findRequirementByKey(activeSlotKey) ?? activeReq) ? "Take 1×1 ID Photo" : "Scan / Take Photo"}
+        title={isSlotIdPhoto(findRequirementWithIndex(activeSlotKey)?.req ?? activeReq) ? "Take 1×1 ID Photo" : "Scan / Take Photo"}
         instructionText={
-          isSlotIdPhoto(findRequirementByKey(activeSlotKey) ?? activeReq)
+          isSlotIdPhoto(findRequirementWithIndex(activeSlotKey)?.req ?? activeReq)
             ? "Position face and shoulders inside the 1×1 frame"
             : "Position your document or ID clearly inside the camera frame"
         }
-        isIdPhoto={isSlotIdPhoto(findRequirementByKey(activeSlotKey) ?? activeReq)}
+        isIdPhoto={isSlotIdPhoto(findRequirementWithIndex(activeSlotKey)?.req ?? activeReq)}
       />
     </View>
   );
@@ -1036,9 +1309,9 @@ const styles = StyleSheet.create({
   },
   description: {
     fontFamily: TYPOGRAPHY.fonts.primary,
-    fontSize: 14,
+    fontSize: 13.5,
     color: COLORS.neutral[600],
-    marginBottom: 16,
+    marginBottom: 14,
   },
   asterisk: {
     color: COLORS.semantic.error,
@@ -1069,7 +1342,7 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   reqTabSelected: {
-    backgroundColor: COLORS.brand[100] || '#e6edff',
+    backgroundColor: COLORS.brand[100] || "#e6edff",
     borderColor: COLORS.brand[700],
   },
   reqTabText: {
@@ -1084,11 +1357,30 @@ const styles = StyleSheet.create({
     fontWeight: TYPOGRAPHY.weights.semibold,
     color: COLORS.brand[900],
   },
+  reqTabStatusRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  fileCountPill: {
+    backgroundColor: "#DCFCE7",
+    borderWidth: 1,
+    borderColor: "#86EFAC",
+    borderRadius: 999,
+    paddingHorizontal: 7,
+    paddingVertical: 1,
+  },
+  fileCountPillText: {
+    fontFamily: TYPOGRAPHY.fonts.primary,
+    fontSize: 11,
+    fontWeight: "700",
+    color: "#166534",
+  },
   rightPanel: {
     flex: 1.5,
     backgroundColor: COLORS.neutral.white,
     borderRadius: 12,
-    padding: 24,
+    padding: 20,
     borderWidth: 1,
     borderColor: COLORS.neutral[200],
     justifyContent: "center",
@@ -1097,29 +1389,9 @@ const styles = StyleSheet.create({
     alignItems: "flex-start",
     width: "100%",
   },
-  activeReqTitle: {
-    fontFamily: TYPOGRAPHY.fonts.primary,
-    fontSize: 14,
-    lineHeight: 21,
-    fontWeight: TYPOGRAPHY.weights.bold,
-    color: COLORS.neutral[800],
-    marginBottom: 16,
-    textAlign: "left",
-    width: "100%",
-  },
   previewBox: {
     width: "100%",
     alignItems: "center",
-  },
-  imagePreview: {
-    width: "100%",
-    height: 200,
-    borderRadius: 8,
-    resizeMode: "contain",
-    backgroundColor: COLORS.neutral[50],
-    borderWidth: 1,
-    borderColor: COLORS.neutral[200],
-    marginBottom: 16,
   },
   idPhotoSquarePreview: {
     width: 156,
@@ -1129,7 +1401,7 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.neutral[50],
     borderWidth: 2,
     borderColor: COLORS.brand[500],
-    marginBottom: 16,
+    marginBottom: 14,
   },
   pdfPreviewPlaceholder: {
     width: "100%",
@@ -1140,7 +1412,7 @@ const styles = StyleSheet.create({
     borderColor: COLORS.neutral[200],
     justifyContent: "center",
     alignItems: "center",
-    marginBottom: 16,
+    marginBottom: 14,
   },
   pdfPlaceholderText: {
     fontFamily: TYPOGRAPHY.fonts.primary,
@@ -1153,16 +1425,70 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: COLORS.neutral[800],
     fontWeight: TYPOGRAPHY.weights.semibold,
-    marginBottom: 16,
+    marginBottom: 12,
     textAlign: "center",
+  },
+  singleActionRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "center",
+    gap: 8,
+  },
+  actionPillBlue: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#EFF6FF",
+    borderWidth: 1,
+    borderColor: "#BFDBFE",
+    paddingVertical: 8,
+    paddingHorizontal: 14,
+    borderRadius: 20,
+  },
+  actionPillBlueText: {
+    fontFamily: TYPOGRAPHY.fonts.primary,
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#1D4ED8",
+  },
+  actionPillCyan: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#F0F9FF",
+    borderWidth: 1,
+    borderColor: "#7DD3FC",
+    paddingVertical: 8,
+    paddingHorizontal: 14,
+    borderRadius: 20,
+  },
+  actionPillCyanText: {
+    fontFamily: TYPOGRAPHY.fonts.primary,
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#0369A1",
+  },
+  actionPillNeutral: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#F8FAFC",
+    borderWidth: 1,
+    borderColor: "#CBD5E1",
+    paddingVertical: 8,
+    paddingHorizontal: 14,
+    borderRadius: 20,
+  },
+  actionPillNeutralText: {
+    fontFamily: TYPOGRAPHY.fonts.primary,
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#334155",
   },
   removeBtn: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: COLORS.semantic.errorBg,
-    paddingVertical: 10,
-    paddingHorizontal: 16,
+    paddingVertical: 8,
+    paddingHorizontal: 14,
     borderRadius: 20,
   },
   removeBtnText: {
@@ -1170,6 +1496,145 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: TYPOGRAPHY.weights.bold,
     color: COLORS.semantic.error,
+  },
+  multiHeaderRow: {
+    width: "100%",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 12,
+    gap: 8,
+  },
+  multiHeaderTitleWrap: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  multiHeaderText: {
+    fontFamily: TYPOGRAPHY.fonts.primary,
+    fontSize: 13,
+    fontWeight: "700",
+    color: COLORS.neutral[800],
+  },
+  addMoreBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: COLORS.brand[700],
+    paddingVertical: 7,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+  },
+  addMoreBtnText: {
+    fontFamily: TYPOGRAPHY.fonts.primary,
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#FFFFFF",
+  },
+  multiFileList: {
+    width: "100%",
+    gap: 8,
+  },
+  multiFileRow: {
+    width: "100%",
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#F8FAFC",
+    borderWidth: 1,
+    borderColor: COLORS.neutral[200],
+    borderRadius: 10,
+    padding: 10,
+    gap: 10,
+  },
+  multiFileThumb: {
+    width: 44,
+    height: 44,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: COLORS.neutral[200],
+    backgroundColor: "#FFFFFF",
+  },
+  multiFileIconBox: {
+    width: 44,
+    height: 44,
+    borderRadius: 6,
+    backgroundColor: "#EFF6FF",
+    borderWidth: 1,
+    borderColor: "#BFDBFE",
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  multiFileInfo: {
+    flex: 1,
+    minWidth: 0,
+  },
+  multiFileName: {
+    fontFamily: TYPOGRAPHY.fonts.primary,
+    fontSize: 12.5,
+    fontWeight: "600",
+    color: COLORS.neutral[800],
+  },
+  multiFileMeta: {
+    fontFamily: TYPOGRAPHY.fonts.primary,
+    fontSize: 11,
+    color: COLORS.neutral[500],
+    marginTop: 2,
+  },
+  multiFileActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  compactViewBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: "#EFF6FF",
+    borderWidth: 1,
+    borderColor: "#BFDBFE",
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderRadius: 7,
+  },
+  compactViewBtnText: {
+    fontFamily: TYPOGRAPHY.fonts.primary,
+    fontSize: 11.5,
+    fontWeight: "700",
+    color: "#1D4ED8",
+  },
+  compactNeutralBtn: {
+    padding: 7,
+    borderRadius: 7,
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "#CBD5E1",
+  },
+  compactDeleteBtn: {
+    padding: 7,
+    borderRadius: 7,
+    backgroundColor: "#FEF2F2",
+    borderWidth: 1,
+    borderColor: "#FECACA",
+  },
+  compactDropzone: {
+    width: "100%",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    borderWidth: 1.5,
+    borderStyle: "dashed",
+    borderColor: COLORS.brand[500],
+    borderRadius: 10,
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    backgroundColor: COLORS.neutral[50],
+  },
+  compactDropzoneText: {
+    fontFamily: TYPOGRAPHY.fonts.primary,
+    fontSize: 12.5,
+    fontWeight: "600",
+    color: COLORS.brand[700],
   },
   dashedDropzone: {
     width: "100%",
@@ -1199,7 +1664,8 @@ const styles = StyleSheet.create({
   uploadSubtext: {
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontSize: 12,
-    color: COLORS.neutral[400],
+    color: COLORS.neutral[500],
+    textAlign: "center",
   },
   /* Mobile View Styles */
   mobileList: {
@@ -1213,12 +1679,19 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: COLORS.neutral[200],
   },
+  mobileCardHeaderRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    justifyContent: "space-between",
+    gap: 8,
+    marginBottom: 10,
+  },
   mobileCardTitle: {
+    flex: 1,
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontSize: 13,
     fontWeight: TYPOGRAPHY.weights.semibold,
     color: COLORS.neutral[800],
-    marginBottom: 12,
     lineHeight: 18,
   },
   mobileSuccessRow: {
@@ -1322,8 +1795,24 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     color: COLORS.semantic.error,
   },
-  mobileTrashBtn: {
-    padding: 6,
+  mobileAddMoreBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    borderWidth: 1.5,
+    borderStyle: "dashed",
+    borderColor: COLORS.brand[500],
+    backgroundColor: "#F8FAFC",
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+  },
+  mobileAddMoreBtnText: {
+    fontFamily: TYPOGRAPHY.fonts.primary,
+    fontSize: 12,
+    fontWeight: "700",
+    color: COLORS.brand[700],
   },
   mobileDashedBtn: {
     flexDirection: "row",
@@ -1343,32 +1832,13 @@ const styles = StyleSheet.create({
     fontWeight: TYPOGRAPHY.weights.semibold,
     color: COLORS.brand[700],
   },
-  hintContainer: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    backgroundColor: "#EFF6FF",
-    borderWidth: 1,
-    borderColor: "#BFDBFE",
-    borderRadius: 8,
-    padding: 10,
-    marginBottom: 16,
-    width: "100%",
-  },
-  hintText: {
-    fontFamily: TYPOGRAPHY.fonts.primary,
-    fontSize: 12,
-    color: "#1E40AF",
-    lineHeight: 17,
-    flex: 1,
-  },
   mobileHintContainer: {
     backgroundColor: "#F8FAFC",
     borderWidth: 1,
     borderColor: "#E2E8F0",
     borderRadius: 6,
     padding: 8,
-    marginTop: 4,
-    marginBottom: 8,
+    marginBottom: 10,
   },
   mobileHintText: {
     fontFamily: TYPOGRAPHY.fonts.primary,

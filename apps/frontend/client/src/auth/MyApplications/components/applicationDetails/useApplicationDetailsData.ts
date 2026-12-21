@@ -120,14 +120,43 @@ export function useApplicationDetailsData(initialApp: Application) {
                     rData.forEach((item: unknown) => {
                       if (isRecord(item)) {
                         const io = item;
-                        const reqItem: RawRequirement = {
-                          id: typeof io.submittedRequirementId === 'string' && io.submittedRequirementId.trim() !== ''
+                        const parsedAttachments: NonNullable<RawRequirement['attachments']> = [];
+                        if (Array.isArray(io.attachments)) {
+                          io.attachments.forEach((rawAtt: unknown) => {
+                            if (!isRecord(rawAtt)) return;
+                            const subId =
+                              typeof rawAtt.submittedRequirementId === 'string' && rawAtt.submittedRequirementId.trim() !== ''
+                                ? rawAtt.submittedRequirementId.trim()
+                                : '';
+                            const attStoredId = typeof rawAtt.storedFileId === 'string' ? rawAtt.storedFileId : undefined;
+                            const attUrl = typeof rawAtt.url === 'string' ? rawAtt.url : undefined;
+                            if (!subId && !attStoredId && !attUrl) return;
+                            parsedAttachments.push({
+                              submittedRequirementId: subId || attStoredId || '',
+                              storedFileId: attStoredId,
+                              fileName: typeof rawAtt.fileName === 'string' ? rawAtt.fileName : undefined,
+                              contentType: typeof rawAtt.contentType === 'string' ? rawAtt.contentType : undefined,
+                              fileSizeBytes: typeof rawAtt.fileSizeBytes === 'number' ? rawAtt.fileSizeBytes : undefined,
+                              url: attUrl,
+                              isApproved: typeof rawAtt.isApproved === 'boolean' ? rawAtt.isApproved : undefined,
+                              uploadedAt: typeof rawAtt.uploadedAt === 'string' ? rawAtt.uploadedAt : undefined,
+                            });
+                          });
+                        }
+
+                        const submittedRequirementId =
+                          typeof io.submittedRequirementId === 'string' && io.submittedRequirementId.trim() !== ''
                             ? io.submittedRequirementId
-                            : typeof io.id === 'string'
+                            : parsedAttachments[0]?.submittedRequirementId;
+
+                        const reqItem: RawRequirement = {
+                          id: submittedRequirementId
+                            ?? (typeof io.id === 'string'
                               ? io.id
                               : typeof io.requirementId === 'string'
                                 ? io.requirementId
-                                : undefined,
+                                : undefined),
+                          submittedRequirementId,
                           requirementId: typeof io.requirementId === 'string' ? io.requirementId : undefined,
                           requirementName: typeof io.requirementName === 'string' && io.requirementName.trim() !== '' ? io.requirementName : undefined,
                           serviceVariantRequirementId: typeof io.serviceVariantRequirementId === 'string' ? io.serviceVariantRequirementId : undefined,
@@ -145,14 +174,15 @@ export function useApplicationDetailsData(initialApp: Application) {
                               : typeof io.name === 'string'
                                 ? io.name
                                 : undefined,
-                          storedFileId: typeof io.storedFileId === 'string' ? io.storedFileId : undefined,
-                          url: typeof io.url === 'string' ? io.url : undefined,
-                          fileSizeBytes: typeof io.fileSizeBytes === 'number' ? io.fileSizeBytes : undefined,
-                          contentType: typeof io.contentType === 'string' ? io.contentType : undefined,
+                          storedFileId: typeof io.storedFileId === 'string' ? io.storedFileId : parsedAttachments[0]?.storedFileId,
+                          url: typeof io.url === 'string' ? io.url : parsedAttachments[0]?.url,
+                          fileSizeBytes: typeof io.fileSizeBytes === 'number' ? io.fileSizeBytes : parsedAttachments[0]?.fileSizeBytes,
+                          contentType: typeof io.contentType === 'string' ? io.contentType : parsedAttachments[0]?.contentType,
                           category: typeof io.category === 'string' ? io.category : 'ATTACHMENT',
                           isApproved: typeof io.isApproved === 'boolean' ? io.isApproved : undefined,
-                          uploadedAt: typeof io.uploadedAt === 'string' ? io.uploadedAt : undefined,
+                          uploadedAt: typeof io.uploadedAt === 'string' ? io.uploadedAt : parsedAttachments[0]?.uploadedAt,
                           applicantId: aid,
+                          attachments: parsedAttachments.length > 0 ? parsedAttachments : undefined,
                         };
                         currentApplicantReqs.push(reqItem);
                         fetchedReqs.push(reqItem);
@@ -209,6 +239,26 @@ export function useApplicationDetailsData(initialApp: Application) {
                     if (!matched.requirementName && existingDoc.requirementName) matched.requirementName = existingDoc.requirementName;
                     if (!matched.fileSizeBytes && existingDoc.fileSizeBytes) matched.fileSizeBytes = existingDoc.fileSizeBytes;
                     if (!matched.contentType && existingDoc.contentType) matched.contentType = existingDoc.contentType;
+
+                    const existingAttachments = Array.isArray(matched.attachments) ? [...matched.attachments] : [];
+                    const dupAttachment = existingAttachments.some(
+                      (att) =>
+                        (existingDoc.id && att.submittedRequirementId === existingDoc.id) ||
+                        (existingDoc.storedFileId && att.storedFileId === existingDoc.storedFileId)
+                    );
+                    if (!dupAttachment && (existingDoc.storedFileId || existingDoc.url)) {
+                      existingAttachments.push({
+                        submittedRequirementId: existingDoc.submittedRequirementId || existingDoc.id || existingDoc.storedFileId || '',
+                        storedFileId: existingDoc.storedFileId,
+                        fileName: existingDoc.fileName || existingDoc.name,
+                        contentType: existingDoc.contentType,
+                        fileSizeBytes: existingDoc.fileSizeBytes,
+                        url: existingDoc.url,
+                        isApproved: existingDoc.isApproved,
+                        uploadedAt: existingDoc.uploadedAt,
+                      });
+                      matched.attachments = existingAttachments;
+                    }
                   } else {
                     mergedReqs.push(existingDoc);
                   }

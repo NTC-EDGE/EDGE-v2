@@ -7,6 +7,7 @@ import { ExamSteps1To2 } from "./wizard/ExamSteps1To2";
 import { ExamStep3TypeSelection } from "./wizard/ExamStep3TypeSelection";
 import { ExamStep4Form } from "./wizard/ExamStep4Form";
 import { ExamStep5Upload } from "./wizard/ExamStep5Upload";
+import { UploadedFileItem, normalizeUploadSlot } from "../../../../../shared/utils/uploadSlotHelpers";
 import { ExamStep6Review } from "./wizard/ExamStep6Review";
 import { ExamStep7Confirmed } from "./wizard/ExamStep7Confirmed";
 import { ExamWizardNavigation } from "./wizard/ExamWizardNavigation";
@@ -68,7 +69,7 @@ export function ExamFilingWizard(props: ExamFilingWizardProps) {
 
   const handleDocumentPick = (
     slotKey: string,
-    file: { name: string; uri: string; type?: string; file?: File | Blob }
+    file: UploadedFileItem | UploadedFileItem[]
   ) => {
     wizard.updateActiveApplicant((prev) => ({
       uploads: { ...(prev.uploads || {}), [slotKey]: file },
@@ -208,7 +209,11 @@ export function ExamFilingWizard(props: ExamFilingWizardProps) {
         }
         const key = typeof req === "string" ? `req-${idx}` : req.id ? `req-${req.id}` : `req-${idx}`;
         const uploads = wizard.activeApplicant.uploads || {};
-        return Boolean(uploads[key] || uploads[`req-${idx}`] || uploads[idx.toString()]);
+        return (
+          normalizeUploadSlot(uploads[key]).length > 0 ||
+          normalizeUploadSlot(uploads[`req-${idx}`]).length > 0 ||
+          normalizeUploadSlot(uploads[idx.toString()]).length > 0
+        );
       });
       if (!allUploaded) {
         Alert.alert("Error", "Please upload all mandatory supporting documents.");

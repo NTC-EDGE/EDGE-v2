@@ -67,8 +67,132 @@ function resolveDocCategory(rawCategory: string | undefined, rawName: string): A
   return 'ATTACHMENT';
 }
 
+function mapRawRequirementsToDocuments(
+  rawList: RawRequirement[],
+  fallbackUploadedAt: string,
+  fallbackApplicantId?: string,
+  idPrefix: string = 'req-doc'
+): ApplicationDocument[] {
+  const grouped = new Map<string, ApplicationDocument>();
+  const ordered: ApplicationDocument[] = [];
+
+  rawList.forEach((req, idx) => {
+    const reqDisplayName = req.requirementName || req.name || req.fileName || `Requirement_${idx + 1}`;
+    const resolvedApplicantId = req.applicantId || fallbackApplicantId;
+    const resolvedCategory = resolveDocCategory(req.category, req.fileName || reqDisplayName);
+
+    const explicitAttachments: ApplicationDocument[] = [];
+    if (Array.isArray(req.attachments) && req.attachments.length > 0) {
+      req.attachments.forEach((att, attIdx) => {
+        const attUrl = att.url || '';
+        const attHasFile = hasValidFileRef(attUrl, att.storedFileId);
+        const attName =
+          att.fileName ||
+          (attUrl ? attUrl.split('/').pop() : undefined) ||
+          `${reqDisplayName}_Page_${attIdx + 1}.pdf`;
+        const attExt = attName.toLowerCase().split('.').pop() || '';
+        explicitAttachments.push({
+          id: att.submittedRequirementId || att.storedFileId || `${idPrefix}-${idx + 1}-att-${attIdx + 1}`,
+          name: attName,
+          requirementName: reqDisplayName,
+          applicantId: resolvedApplicantId,
+          requirementId: req.requirementId,
+          serviceVariantRequirementId: req.serviceVariantRequirementId,
+          submittedRequirementId: att.submittedRequirementId,
+          type: resolveDocType(attExt),
+          size: formatFileSize(undefined, att.fileSizeBytes, attHasFile ? '350 KB' : ''),
+          category: resolvedCategory,
+          uploadedAt: att.uploadedAt || req.uploadedAt || fallbackUploadedAt,
+          url: attHasFile ? att.url : undefined,
+          storedFileId: attHasFile ? att.storedFileId : undefined,
+        });
+      });
+    }
+
+    const urlStr = req.url || '';
+    const hasFile = hasValidFileRef(urlStr, req.storedFileId);
+    const rawName =
+      req.fileName ||
+      req.requirementName ||
+      req.name ||
+      (urlStr ? urlStr.split('/').pop() : undefined) ||
+      (hasFile ? `Attachment_${idx + 1}.pdf` : `Requirement_${idx + 1}`);
+    const ext = rawName.toLowerCase().split('.').pop() || '';
+    const submittedId = req.submittedRequirementId || (hasFile ? req.id : undefined);
+
+    const primaryDoc: ApplicationDocument = {
+      id: req.id || req.storedFileId || `${idPrefix}-${idx + 1}`,
+      name: explicitAttachments[0]?.name || rawName,
+      requirementName: reqDisplayName,
+      applicantId: resolvedApplicantId,
+      requirementId: req.requirementId,
+      serviceVariantRequirementId: req.serviceVariantRequirementId,
+      submittedRequirementId: explicitAttachments[0]?.submittedRequirementId || submittedId,
+      type: explicitAttachments[0]?.type || resolveDocType(ext),
+      size: explicitAttachments[0]?.size || formatFileSize(req.size, req.fileSizeBytes, hasFile ? '350 KB' : ''),
+      category: resolvedCategory,
+      uploadedAt: explicitAttachments[0]?.uploadedAt || req.uploadedAt || fallbackUploadedAt,
+      url: explicitAttachments[0]?.url ?? (hasFile ? req.url : undefined),
+      storedFileId: explicitAttachments[0]?.storedFileId ?? (hasFile ? req.storedFileId : undefined),
+      attachments:
+        explicitAttachments.length > 0
+          ? explicitAttachments
+          : hasFile
+          ? [
+              {
+                id: submittedId || req.storedFileId || `${idPrefix}-${idx + 1}-att-1`,
+                name: rawName,
+                requirementName: reqDisplayName,
+                applicantId: resolvedApplicantId,
+                requirementId: req.requirementId,
+                serviceVariantRequirementId: req.serviceVariantRequirementId,
+                submittedRequirementId: submittedId,
+                type: resolveDocType(ext),
+                size: formatFileSize(req.size, req.fileSizeBytes, '350 KB'),
+                category: resolvedCategory,
+                uploadedAt: req.uploadedAt || fallbackUploadedAt,
+                url: req.url,
+                storedFileId: req.storedFileId,
+              },
+            ]
+          : [],
+    };
+
+    const groupKey =
+      resolvedCategory === 'ATTACHMENT' && (req.requirementId || req.serviceVariantRequirementId)
+        ? `${resolvedApplicantId || 'all'}::${req.requirementId || req.serviceVariantRequirementId}`
+        : null;
+
+    if (groupKey !== null) {
+      const existingGroup = grouped.get(groupKey);
+      if (existingGroup !== undefined) {
+        const incoming = primaryDoc.attachments ?? [];
+        const existingAtts = existingGroup.attachments ?? [];
+        for (const att of incoming) {
+          const dup = existingAtts.some(
+            (e) =>
+              (att.submittedRequirementId && e.submittedRequirementId === att.submittedRequirementId) ||
+              (att.storedFileId && e.storedFileId === att.storedFileId)
+          );
+          if (!dup) {
+            existingAtts.push(att);
+          }
+        }
+        existingGroup.attachments = existingAtts;
+        if (!existingGroup.url && primaryDoc.url) existingGroup.url = primaryDoc.url;
+        if (!existingGroup.storedFileId && primaryDoc.storedFileId) existingGroup.storedFileId = primaryDoc.storedFileId;
+        return;
+      }
+      grouped.set(groupKey, primaryDoc);
+    }
+
+    ordered.push(primaryDoc);
+  });
+
+  return ordered;
+}
+
 export function getAppDocuments(app: Application): ApplicationDocument[] {
-  const docs: ApplicationDocument[] = [];
   const rawList: RawRequirement[] =
     app.requirements ||
     app.Requirements ||
@@ -79,67 +203,17 @@ export function getAppDocuments(app: Application): ApplicationDocument[] {
     [];
 
   if (rawList.length > 0) {
-    return rawList.map((req, idx) => {
-      const urlStr = req.url || '';
-      const hasFile = hasValidFileRef(urlStr, req.storedFileId);
-      const rawName =
-        req.fileName ||
-        req.requirementName ||
-        req.name ||
-        (urlStr ? urlStr.split('/').pop() : undefined) ||
-        (hasFile ? `Attachment_${idx + 1}.pdf` : `Requirement_${idx + 1}`);
-      const reqDisplayName = req.requirementName || req.name || rawName;
-      const ext = rawName.toLowerCase().split('.').pop() || '';
-
-      return {
-        id: req.id || req.storedFileId || `req-doc-${idx + 1}`,
-        name: rawName,
-        requirementName: reqDisplayName,
-        applicantId: req.applicantId,
-        requirementId: req.requirementId,
-        serviceVariantRequirementId: req.serviceVariantRequirementId,
-        type: resolveDocType(ext),
-        size: formatFileSize(req.size, req.fileSizeBytes, hasFile ? '350 KB' : ''),
-        category: resolveDocCategory(req.category, rawName),
-        uploadedAt: req.uploadedAt || app.submittedAt,
-        url: hasFile ? req.url : undefined,
-        storedFileId: hasFile ? req.storedFileId : undefined,
-      };
-    });
+    return mapRawRequirementsToDocuments(rawList, app.submittedAt, undefined, 'req-doc');
   }
 
+  const docs: ApplicationDocument[] = [];
   const rawApplicants = app.applicants || app.Applicants || [];
   for (let aIdx = 0; aIdx < rawApplicants.length; aIdx++) {
     const ap = rawApplicants[aIdx];
     const apReqs: RawRequirement[] = ap.requirements || ap.Requirements || [];
-    for (let rIdx = 0; rIdx < apReqs.length; rIdx++) {
-      const req = apReqs[rIdx];
-      const urlStr = req.url || '';
-      const hasFile = hasValidFileRef(urlStr, req.storedFileId);
-      const rawName =
-        req.fileName ||
-        req.requirementName ||
-        req.name ||
-        (urlStr ? urlStr.split('/').pop() : undefined) ||
-        (hasFile ? `${ap.name || 'Applicant'}_Attachment_${rIdx + 1}.pdf` : `Requirement_${rIdx + 1}`);
-      const reqDisplayName = req.requirementName || req.name || rawName;
-      const ext = rawName.toLowerCase().split('.').pop() || '';
-
-      docs.push({
-        id: req.id || req.storedFileId || `ap-${aIdx}-req-${rIdx + 1}`,
-        name: rawName,
-        requirementName: reqDisplayName,
-        applicantId: req.applicantId || ap.id,
-        requirementId: req.requirementId,
-        serviceVariantRequirementId: req.serviceVariantRequirementId,
-        type: resolveDocType(ext),
-        size: formatFileSize(req.size, req.fileSizeBytes, hasFile ? '350 KB' : ''),
-        category: 'ATTACHMENT',
-        uploadedAt: req.uploadedAt || app.submittedAt,
-        url: hasFile ? req.url : undefined,
-        storedFileId: hasFile ? req.storedFileId : undefined,
-      });
-    }
+    docs.push(
+      ...mapRawRequirementsToDocuments(apReqs, app.submittedAt, ap.id, `ap-${aIdx}-req`)
+    );
   }
 
   return docs;
@@ -148,27 +222,7 @@ export function getAppDocuments(app: Application): ApplicationDocument[] {
 export function getApplicantDocuments(applicant: BulkApplicant): ApplicationDocument[] {
   const rawReqs: RawRequirement[] = applicant.requirements || applicant.Requirements || [];
   if (rawReqs.length === 0) return [];
-
-  return rawReqs.map((req, idx) => {
-    const urlStr = req.url || '';
-    const rawName =
-      req.fileName ||
-      req.name ||
-      (urlStr ? urlStr.split('/').pop() : undefined) ||
-      `${applicant.name || 'Applicant'}_Attachment_${idx + 1}.pdf`;
-    const ext = rawName.toLowerCase().split('.').pop() || '';
-
-    return {
-      id: req.id || req.storedFileId || `${applicant.id}-req-${idx + 1}`,
-      name: rawName,
-      type: resolveDocType(ext),
-      size: formatFileSize(req.size, req.fileSizeBytes, '350 KB'),
-      category: 'ATTACHMENT',
-      uploadedAt: req.uploadedAt || new Date().toISOString(),
-      url: req.url,
-      storedFileId: req.storedFileId,
-    };
-  });
+  return mapRawRequirementsToDocuments(rawReqs, new Date().toISOString(), applicant.id, `${applicant.id}-req`);
 }
 
 export function getEnrichedApplicant(applicant: BulkApplicant, _serviceName: string): EnrichedBulkApplicant {

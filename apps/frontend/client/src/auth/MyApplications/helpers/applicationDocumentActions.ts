@@ -104,6 +104,10 @@ export async function prepareDocumentPreviewFile(
     serviceName: app?.serviceName || 'National Telecommunications Commission Application',
     applicantName: primaryApplicantName,
     uploadedAt: doc.uploadedAt || app?.submittedAt,
+    requirementId: doc.requirementId ?? matchedReq?.requirementId,
+    serviceVariantRequirementId: doc.serviceVariantRequirementId ?? matchedReq?.serviceVariantRequirementId,
+    submittedRequirementId: doc.submittedRequirementId ?? matchedReq?.submittedRequirementId ?? (isGuid(doc.id) ? doc.id : undefined),
+    applicantId: doc.applicantId ?? matchedReq?.applicantId,
   };
 
   const fileUrl = resolveDocumentFileUrl(doc, app, matchedReq);

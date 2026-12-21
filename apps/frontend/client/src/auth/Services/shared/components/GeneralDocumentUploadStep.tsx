@@ -9,6 +9,7 @@ import {
 } from "../hooks/useGeneralServiceWizard";
 import { getApplicantDisplayName } from "../helpers/applicantDisplayHelper";
 import { SharedDocumentUpload } from "../../../../shared/components/SharedDocumentUpload";
+import { UploadedFileItem } from "../../../../shared/utils/uploadSlotHelpers";
 
 
 interface GeneralDocumentUploadStepProps {
@@ -20,7 +21,7 @@ interface GeneralDocumentUploadStepProps {
   currentApplicantIndex?: number;
   setCurrentApplicantIndex?: (idx: number) => void;
   isWeb: boolean;
-  onUploadPress: (req: string, file: { name: string; uri: string; type?: string; file?: File | Blob }) => void;
+  onUploadPress: (req: string, file: UploadedFileItem | UploadedFileItem[]) => void;
   onRemoveUpload: (req: string) => void;
   errors?: Record<string, string>;
 }

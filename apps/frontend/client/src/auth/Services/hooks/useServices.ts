@@ -939,7 +939,11 @@ export function useServices() {
           }
 
           const buildDraftUploadsMap = (applicantObj: unknown, totalCount: number, isCpeMode: boolean) => {
-            const uploadsMap: Record<string, { name: string; uri: string; type?: string; storedFileId?: string }> = {};
+            const uploadsMap: Record<
+              string,
+              | { name: string; uri: string; type?: string; storedFileId?: string; submittedRequirementId?: string }
+              | Array<{ name: string; uri: string; type?: string; storedFileId?: string; submittedRequirementId?: string }>
+            > = {};
             const appIdCandidate = isDraftRecord(applicantObj) && typeof applicantObj.id === "string"
               ? applicantObj.id
               : isDraftRecord(applicantObj) && typeof applicantObj.applicantId === "string"
@@ -962,6 +966,9 @@ export function useServices() {
             });
 
             const combinedReqs = matchedReqs.length > 0 ? matchedReqs : perAppReqs;
+            const groupedSlotIndexByReq = new Map<string, string>();
+            let nextCpeSlotIdx = 0;
+
             combinedReqs.forEach((r, rIdx) => {
               const storedFileId = typeof r.storedFileId === "string" && r.storedFileId.trim() !== ""
                 ? r.storedFileId.trim()
@@ -977,19 +984,43 @@ export function useServices() {
               const resolvedUri = rawUrl || (storedFileId && fullDraft.tenantId
                 ? `/api/v2/tenants/${fullDraft.tenantId}/storage/files/${storedFileId}`
                 : "");
+              const submittedRequirementId = typeof r.id === "string" && r.id.trim() !== ""
+                ? r.id.trim()
+                : undefined;
 
               const reqId = typeof r.requirementId === "string" && r.requirementId.trim() !== "" ? r.requirementId.trim() : "";
               const svrId = typeof r.serviceVariantRequirementId === "string" && r.serviceVariantRequirementId.trim() !== "" ? r.serviceVariantRequirementId.trim() : "";
-              const slotKey = isCpeMode
-                ? String(rIdx)
-                : (reqId ? `req-${reqId}` : svrId ? `req-${svrId}` : `req-${rIdx}`);
 
-              uploadsMap[slotKey] = {
+              let slotKey: string;
+              if (isCpeMode) {
+                const groupIdentity = reqId || svrId || reqName || `idx-${rIdx}`;
+                const existingKey = groupedSlotIndexByReq.get(groupIdentity);
+                if (existingKey !== undefined) {
+                  slotKey = existingKey;
+                } else {
+                  slotKey = String(nextCpeSlotIdx++);
+                  groupedSlotIndexByReq.set(groupIdentity, slotKey);
+                }
+              } else {
+                slotKey = reqId ? `req-${reqId}` : svrId ? `req-${svrId}` : `req-${rIdx}`;
+              }
+
+              const nextItem = {
                 name: fileName,
                 uri: resolvedUri,
                 type: contentType,
                 storedFileId,
+                submittedRequirementId,
               };
+
+              const existing = uploadsMap[slotKey];
+              if (existing === undefined) {
+                uploadsMap[slotKey] = nextItem;
+              } else if (Array.isArray(existing)) {
+                uploadsMap[slotKey] = [...existing, nextItem];
+              } else {
+                uploadsMap[slotKey] = [existing, nextItem];
+              }
             });
             return uploadsMap;
           };

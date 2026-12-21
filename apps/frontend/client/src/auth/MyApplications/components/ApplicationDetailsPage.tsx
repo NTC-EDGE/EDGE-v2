@@ -87,6 +87,7 @@ export function ApplicationDetailsPage({
   const [isConverting, setIsConverting] = useState(false);
   const [isReprocessing, setIsReprocessing] = useState(false);
   const [uploadingDocId, setUploadingDocId] = useState<string | null>(null);
+  const [deletingAttachmentId, setDeletingAttachmentId] = useState<string | null>(null);
   const [isEditReturnedModalOpen, setIsEditReturnedModalOpen] = useState(false);
   const [isFeedbackModalOpen, setIsFeedbackModalOpen] = useState(false);
   const [selectedModificationIds, setSelectedModificationIds] = useState<string[]>([]);
@@ -384,6 +385,7 @@ export function ApplicationDetailsPage({
     uri: string;
     fileName: string;
     shouldRevokeUri: boolean;
+    replaceSubmittedRequirementId?: string;
   } | null>(null);
 
   const closePendingIdPhotoCrop = () => {
@@ -399,13 +401,19 @@ export function ApplicationDetailsPage({
     doc: ApplicationDocument,
     matchedReq: RawRequirement | undefined,
     resolvedFile: Blob,
-    fileName: string
-  ) => {
-    if (!app.id) return;
+    fileName: string,
+    options?: {
+      replaceExisting?: boolean;
+      replaceSubmittedRequirementId?: string;
+      skipRefetch?: boolean;
+      skipSuccessToast?: boolean;
+    }
+  ): Promise<boolean> => {
+    if (!app.id) return false;
     const tenantId = resolveApplicationTenantId(app);
     if (!tenantId) {
       toast.error('Upload Failed', 'Unable to determine regional office context for this application.');
-      return;
+      return false;
     }
 
     setUploadingDocId(doc.id);
@@ -447,7 +455,7 @@ export function ApplicationDetailsPage({
 
       if (!storedFileId) {
         toast.error('Upload Failed', 'Storage service did not return a file identifier.');
-        return;
+        return false;
       }
 
       const targetApplicantId =
@@ -501,6 +509,10 @@ export function ApplicationDetailsPage({
       const body: Record<string, unknown> = { storedFileId };
       if (svrId) body.serviceVariantRequirementId = svrId;
       if (reqId) body.requirementId = reqId;
+      if (options?.replaceExisting === true) body.replaceExisting = true;
+      if (options?.replaceSubmittedRequirementId && isGuid(options.replaceSubmittedRequirementId)) {
+        body.replaceSubmittedRequirementId = options.replaceSubmittedRequirementId;
+      }
 
       const linkRes = await api.post<unknown>(
         `/api/v2/applications/${app.id}/applicants/${targetApplicantId}/requirements`,
@@ -510,19 +522,29 @@ export function ApplicationDetailsPage({
       if (linkObj.succeeded === false) {
         const msg = typeof linkObj.message === 'string' ? linkObj.message : 'Failed to link uploaded requirement document.';
         toast.error('Attachment Link Failed', msg);
-        return;
+        return false;
       }
 
-      toast.success('Document Updated', `"${fileName}" has been uploaded and attached.`);
-      refetch();
+      if (options?.skipSuccessToast !== true) {
+        toast.success('Document Updated', `"${fileName}" has been uploaded and attached.`);
+      }
+      if (options?.skipRefetch !== true) {
+        refetch();
+      }
+      return true;
     } catch (err: unknown) {
       toast.error('Upload Failed', extractApiErrorMessage(err) || 'Could not upload the selected document.');
+      return false;
     } finally {
       setUploadingDocId(null);
     }
   };
 
-  const handleUploadRequirement = async (doc: ApplicationDocument, matchedReq?: RawRequirement) => {
+  const handleUploadRequirement = async (
+    doc: ApplicationDocument,
+    matchedReq?: RawRequirement,
+    replaceSubmittedRequirementId?: string
+  ) => {
     if (!app.id || uploadingDocId !== null) return;
 
     const tenantId = resolveApplicationTenantId(app);
@@ -572,6 +594,7 @@ export function ApplicationDetailsPage({
           uri: previewUri,
           fileName,
           shouldRevokeUri: rawWebFile !== undefined && previewUri.startsWith('blob:'),
+          replaceSubmittedRequirementId,
         });
         return;
       }
@@ -589,22 +612,116 @@ export function ApplicationDetailsPage({
         return;
       }
 
-      await uploadResolvedRequirementFile(doc, matchedReq, resolvedFile, fileName);
+      await uploadResolvedRequirementFile(doc, matchedReq, resolvedFile, fileName, {
+        replaceSubmittedRequirementId: replaceSubmittedRequirementId || doc.submittedRequirementId,
+      });
     } catch (err: unknown) {
       toast.error('Upload Failed', extractApiErrorMessage(err) || 'Could not upload the selected document.');
     }
   };
 
+  const handleAddRequirementFiles = async (doc: ApplicationDocument, matchedReq?: RawRequirement) => {
+    if (!app.id || uploadingDocId !== null) return;
+    const isIdPhoto = isIdPhotoRequirement(
+      doc.requirementId || matchedReq?.requirementId,
+      doc.requirementName || doc.name
+    );
+    if (isIdPhoto) {
+      await handleUploadRequirement(doc, matchedReq);
+      return;
+    }
+
+    try {
+      const pickerRes = await DocumentPicker.getDocumentAsync({
+        type: ['application/pdf', 'image/*'],
+        multiple: true,
+        copyToCacheDirectory: true,
+      });
+      if (pickerRes.canceled || !pickerRes.assets || pickerRes.assets.length === 0) {
+        return;
+      }
+
+      let uploadedCount = 0;
+      for (const asset of pickerRes.assets) {
+        if (!asset) continue;
+        const rawWebFile = 'file' in asset && asset.file instanceof Blob ? asset.file : undefined;
+        const fileName = asset.name || `attachment_${Date.now()}.pdf`;
+        const mimeType = (typeof asset.mimeType === 'string' && asset.mimeType) || rawWebFile?.type || undefined;
+        const resolvedFile =
+          rawWebFile ??
+          (await resolveFileFromUpload({
+            name: fileName,
+            uri: asset.uri,
+            type: mimeType,
+          }));
+        if (!resolvedFile) continue;
+
+        const ok = await uploadResolvedRequirementFile(doc, matchedReq, resolvedFile, fileName, {
+          skipRefetch: true,
+          skipSuccessToast: true,
+        });
+        if (ok) {
+          uploadedCount += 1;
+        }
+      }
+
+      if (uploadedCount > 0) {
+        toast.success(
+          'Documents Attached',
+          `${uploadedCount} file${uploadedCount === 1 ? '' : 's'} added to ${doc.requirementName || doc.name}.`
+        );
+        refetch();
+      }
+    } catch (err: unknown) {
+      toast.error('Upload Failed', extractApiErrorMessage(err) || 'Could not add the selected document(s).');
+    }
+  };
+
+  const handleDeleteRequirementAttachment = async (
+    doc: ApplicationDocument,
+    submittedRequirementId: string
+  ) => {
+    if (!app.id || !submittedRequirementId || deletingAttachmentId !== null) return;
+    const targetApplicantId =
+      doc.applicantId ||
+      (isBulk ? effectiveSelectedApplicant?.id : undefined) ||
+      app.applicants?.[0]?.id ||
+      app.Applicants?.[0]?.id ||
+      app.id;
+
+    setDeletingAttachmentId(submittedRequirementId);
+    try {
+      const delRes = await api.del<unknown>(
+        `/api/v2/applications/${app.id}/applicants/${targetApplicantId}/requirements/${submittedRequirementId}`
+      );
+      const delObj = isRecord(delRes) ? delRes : {};
+      if (delObj.succeeded === false) {
+        const msg = typeof delObj.message === 'string' ? delObj.message : 'Unable to remove attachment.';
+        toast.error('Remove Failed', msg);
+        return;
+      }
+      toast.success('Attachment Removed', 'The selected file has been removed.');
+      refetch();
+    } catch (err: unknown) {
+      toast.error('Remove Failed', extractApiErrorMessage(err) || 'Could not remove attachment.');
+    } finally {
+      setDeletingAttachmentId(null);
+    }
+  };
+
   const handleApplyPendingIdPhotoCrop = async (result: EditedImageResult) => {
     if (pendingIdPhotoCrop === null) return;
-    const { doc, matchedReq, uri, shouldRevokeUri } = pendingIdPhotoCrop;
+    const { doc, matchedReq, uri, shouldRevokeUri, replaceSubmittedRequirementId } = pendingIdPhotoCrop;
     setPendingIdPhotoCrop(null);
     if (shouldRevokeUri && uri.startsWith('blob:') && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
       URL.revokeObjectURL(uri);
     }
     const blobToUpload = result.file ?? result.blob;
     if (blobToUpload instanceof Blob) {
-      await uploadResolvedRequirementFile(doc, matchedReq, blobToUpload, result.name || 'id_photo_1x1.jpg');
+      await uploadResolvedRequirementFile(doc, matchedReq, blobToUpload, result.name || 'id_photo_1x1.jpg', {
+        replaceExisting: true,
+        replaceSubmittedRequirementId,
+      });
     }
   };
 
@@ -984,7 +1101,10 @@ export function ApplicationDetailsPage({
               setPreviewLoadingId={setPreviewLoadingId}
               canEditRequirements={isReturnedForCorrection}
               uploadingDocId={uploadingDocId}
+              deletingAttachmentId={deletingAttachmentId}
               onUploadRequirement={handleUploadRequirement}
+              onAddRequirementFiles={handleAddRequirementFiles}
+              onDeleteRequirementAttachment={handleDeleteRequirementAttachment}
               canApplyForModification={Boolean(app.canApplyForModification)}
               selectedModificationIds={selectedModificationIds}
               eligibleModificationIds={eligibleModificationIds}
@@ -1014,7 +1134,10 @@ export function ApplicationDetailsPage({
               setPreviewLoadingId={setPreviewLoadingId}
               canEditRequirements={isReturnedForCorrection}
               uploadingDocId={uploadingDocId}
+              deletingAttachmentId={deletingAttachmentId}
               onUploadRequirement={handleUploadRequirement}
+              onAddRequirementFiles={handleAddRequirementFiles}
+              onDeleteRequirementAttachment={handleDeleteRequirementAttachment}
             />
           )}
         </View>
@@ -1049,7 +1172,9 @@ export function ApplicationDetailsPage({
                   uploadedAt: new Date().toISOString(),
                   url: result.uri,
                 };
-                void uploadResolvedRequirementFile(syntheticDoc, undefined, blobToUpload, result.name || 'document_cropped.jpg');
+                void uploadResolvedRequirementFile(syntheticDoc, undefined, blobToUpload, result.name || 'document_cropped.jpg', {
+                  replaceSubmittedRequirementId: previewCustomDoc.submittedRequirementId,
+                });
                 handleSetPreviewCustomDoc({
                   ...previewCustomDoc,
                   uri: result.uri,

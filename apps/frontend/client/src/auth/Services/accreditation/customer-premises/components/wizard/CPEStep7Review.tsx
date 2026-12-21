@@ -4,6 +4,7 @@ import { Icon, COLORS, TYPOGRAPHY } from "@edge/ui";
 import { ApplicantData } from "../../types/cpeTypes";
 import { getRequirementsList } from "./CPEStep6DocumentUpload";
 import { DocumentPreviewModal } from "../../../../../../shared/components/DocumentPreviewModal";
+import { normalizeUploadSlot } from "../../../../../../shared/utils/uploadSlotHelpers";
 
 interface CPEStep7ReviewProps {
   appMode: "SINGLE" | "BULK" | "";
@@ -249,49 +250,57 @@ export function CPEStep7Review({
           {renderReviewSectionHeader("DOCUMENTS UPLOADED")}
           {getRequirementsList(app.appType).map((req, reqIdx) => {
             const fileKey = reqIdx.toString();
-            const upload = app.uploads[fileKey];
-            const filename = typeof upload === "string" ? upload : upload?.name || "";
+            const files = normalizeUploadSlot(app.uploads[fileKey]);
+            const hasFiles = files.length > 0;
 
             return (
               <View key={reqIdx} style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", borderBottomWidth: 1, borderBottomColor: "#f1f5f9", paddingVertical: 12, paddingHorizontal: 12 }}>
                 <View style={{ flex: 1, paddingRight: 24 }}>
                   {renderReviewRequirementText(reqIdx, app.appType)}
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginTop: 6 }}>
-                    <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 13, fontWeight: "600", color: filename ? COLORS.brand[700] : COLORS.neutral[400] }}>
-                      {filename || "Not Uploaded"}
+                  {hasFiles ? (
+                    <View style={{ gap: 6, marginTop: 6 }}>
+                      {files.map((item, fileIdx) => (
+                        <View key={`${item.name}-${fileIdx}`} style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                          <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 13, fontWeight: "600", color: COLORS.brand[700] }}>
+                            {files.length > 1 ? `Page ${fileIdx + 1}: ` : ""}{item.name}
+                          </Text>
+                          <TouchableOpacity
+                            onPress={() => {
+                              setPreviewFile(item);
+                              setPreviewLabel(files.length > 1 ? `Requirement #${reqIdx + 1} (Page ${fileIdx + 1})` : `Requirement #${reqIdx + 1}`);
+                              setIsPreviewOpen(true);
+                            }}
+                            style={{
+                              flexDirection: "row",
+                              alignItems: "center",
+                              backgroundColor: "#EFF6FF",
+                              borderWidth: 1,
+                              borderColor: "#BFDBFE",
+                              paddingVertical: 3,
+                              paddingHorizontal: 8,
+                              borderRadius: 6,
+                              gap: 4,
+                            }}
+                          >
+                            <Icon name="eye" size={12} color="#1D4ED8" />
+                            <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 11, fontWeight: "700", color: "#1D4ED8" }}>
+                              View
+                            </Text>
+                          </TouchableOpacity>
+                        </View>
+                      ))}
+                    </View>
+                  ) : (
+                    <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 13, fontWeight: "600", color: COLORS.neutral[400], marginTop: 6 }}>
+                      Not Uploaded
                     </Text>
-                    {Boolean(upload) && (
-                      <TouchableOpacity
-                        onPress={() => {
-                          setPreviewFile(upload);
-                          setPreviewLabel(`Requirement #${reqIdx + 1}`);
-                          setIsPreviewOpen(true);
-                        }}
-                        style={{
-                          flexDirection: "row",
-                          alignItems: "center",
-                          backgroundColor: "#EFF6FF",
-                          borderWidth: 1,
-                          borderColor: "#BFDBFE",
-                          paddingVertical: 3,
-                          paddingHorizontal: 8,
-                          borderRadius: 6,
-                          gap: 4,
-                        }}
-                      >
-                        <Icon name="eye" size={12} color="#1D4ED8" />
-                        <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 11, fontWeight: "700", color: "#1D4ED8" }}>
-                          View
-                        </Text>
-                      </TouchableOpacity>
-                    )}
-                  </View>
+                  )}
                 </View>
 
                 {/* Slick Document Icon on right */}
-                <View style={{ width: 40, height: 50, borderWidth: 2, borderColor: filename ? COLORS.brand[700] : COLORS.neutral[300], borderRadius: 6, justifyContent: "center", alignItems: "center", position: "relative", backgroundColor: COLORS.neutral.white }}>
-                  <View style={{ position: "absolute", top: -2, right: -2, width: 10, height: 10, borderLeftWidth: 2, borderBottomWidth: 2, borderColor: filename ? COLORS.brand[700] : COLORS.neutral[300], backgroundColor: COLORS.neutral.white, transform: [{ rotate: "45deg" }] }} />
-                  <Icon name="file-text" size={16} color={filename ? COLORS.brand[700] : COLORS.neutral[300]} />
+                <View style={{ width: 40, height: 50, borderWidth: 2, borderColor: hasFiles ? COLORS.brand[700] : COLORS.neutral[300], borderRadius: 6, justifyContent: "center", alignItems: "center", position: "relative", backgroundColor: COLORS.neutral.white }}>
+                  <View style={{ position: "absolute", top: -2, right: -2, width: 10, height: 10, borderLeftWidth: 2, borderBottomWidth: 2, borderColor: hasFiles ? COLORS.brand[700] : COLORS.neutral[300], backgroundColor: COLORS.neutral.white, transform: [{ rotate: "45deg" }] }} />
+                  <Icon name="file-text" size={16} color={hasFiles ? COLORS.brand[700] : COLORS.neutral[300]} />
                 </View>
               </View>
             );

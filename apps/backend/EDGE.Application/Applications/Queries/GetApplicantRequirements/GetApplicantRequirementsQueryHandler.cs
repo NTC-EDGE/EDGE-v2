@@ -114,57 +114,8 @@ public class GetApplicantRequirementsQueryHandler
         var resultList = new List<ApplicantRequirementItemDto>();
         var matchedSubmissionIds = new HashSet<Guid>();
 
-        foreach (var rule in distinctRules)
+        async Task<ApplicantRequirementAttachmentDto> BuildAttachmentDtoAsync(EDGE.Domain.Entities.ApplicationRequirement sub)
         {
-            var reqName = rule.Requirement?.Name ?? "Document Requirement";
-            var reqDesc = rule.Requirement?.Description;
-
-            var matchingSub = applicantSubmissions.FirstOrDefault(ar =>
-                (ar.ServiceVariantRequirementId.HasValue && ar.ServiceVariantRequirementId == rule.Id) ||
-                ar.RequirementId == rule.RequirementId);
-
-            StoredFile? storedFile = null;
-            if (matchingSub != null)
-            {
-                matchedSubmissionIds.Add(matchingSub.Id);
-                if (matchingSub.StoredFile != null && matchingSub.StoredFileId.HasValue && matchingSub.StoredFile.Id == matchingSub.StoredFileId.Value)
-                {
-                    storedFile = matchingSub.StoredFile;
-                }
-                else if (matchingSub.StoredFileId.HasValue)
-                {
-                    storedFile = await _storedFileRepository.GetByIdAsync(matchingSub.StoredFileId.Value, cancellationToken);
-                }
-            }
-
-            string? fileName = storedFile?.FileName;
-            if (string.IsNullOrEmpty(fileName) && matchingSub != null && !string.IsNullOrEmpty(matchingSub.Url))
-            {
-                fileName = Path.GetFileName(matchingSub.Url);
-            }
-
-            resultList.Add(new ApplicantRequirementItemDto
-            {
-                RequirementId = rule.RequirementId,
-                ServiceVariantRequirementId = rule.Id,
-                RequirementName = reqName,
-                Description = reqDesc,
-                IsRequired = rule.IsRequired,
-                SubmittedRequirementId = matchingSub?.Id,
-                StoredFileId = matchingSub?.StoredFileId ?? storedFile?.Id,
-                FileName = fileName,
-                ContentType = storedFile?.ContentType,
-                FileSizeBytes = storedFile?.FileSizeBytes,
-                Url = matchingSub?.Url,
-                IsApproved = matchingSub?.IsApproved ?? false,
-                UploadedAt = matchingSub?.CreatedAt
-            });
-        }
-
-        // Include any extra submitted requirements that were not part of the active service rules
-        foreach (var sub in applicantSubmissions.Where(s => !matchedSubmissionIds.Contains(s.Id)))
-        {
-            var reqMaster = sub.Requirement ?? await _requirementRepository.GetRequirementByIdAsync(sub.RequirementId, cancellationToken);
             StoredFile? storedFile = null;
             if (sub.StoredFile != null && sub.StoredFileId.HasValue && sub.StoredFile.Id == sub.StoredFileId.Value)
             {
@@ -181,13 +132,8 @@ public class GetApplicantRequirementsQueryHandler
                 fileName = Path.GetFileName(sub.Url);
             }
 
-            resultList.Add(new ApplicantRequirementItemDto
+            return new ApplicantRequirementAttachmentDto
             {
-                RequirementId = sub.RequirementId,
-                ServiceVariantRequirementId = sub.ServiceVariantRequirementId,
-                RequirementName = reqMaster?.Name ?? "Additional Document Attachment",
-                Description = reqMaster?.Description,
-                IsRequired = false,
                 SubmittedRequirementId = sub.Id,
                 StoredFileId = sub.StoredFileId ?? storedFile?.Id,
                 FileName = fileName,
@@ -196,6 +142,84 @@ public class GetApplicantRequirementsQueryHandler
                 Url = sub.Url,
                 IsApproved = sub.IsApproved,
                 UploadedAt = sub.CreatedAt
+            };
+        }
+
+        foreach (var rule in distinctRules)
+        {
+            var reqName = rule.Requirement?.Name ?? "Document Requirement";
+            var reqDesc = rule.Requirement?.Description;
+
+            var matchingSubs = applicantSubmissions
+                .Where(ar =>
+                    !ar.IsDeleted &&
+                    ((ar.ServiceVariantRequirementId.HasValue && ar.ServiceVariantRequirementId == rule.Id) ||
+                     ar.RequirementId == rule.RequirementId))
+                .OrderBy(ar => ar.CreatedAt)
+                .ToList();
+
+            var attachments = new List<ApplicantRequirementAttachmentDto>(matchingSubs.Count);
+            foreach (var sub in matchingSubs)
+            {
+                matchedSubmissionIds.Add(sub.Id);
+                attachments.Add(await BuildAttachmentDtoAsync(sub));
+            }
+
+            var primary = attachments.FirstOrDefault();
+
+            resultList.Add(new ApplicantRequirementItemDto
+            {
+                RequirementId = rule.RequirementId,
+                ServiceVariantRequirementId = rule.Id,
+                RequirementName = reqName,
+                Description = reqDesc,
+                IsRequired = rule.IsRequired,
+                SubmittedRequirementId = primary?.SubmittedRequirementId,
+                StoredFileId = primary?.StoredFileId,
+                FileName = primary?.FileName,
+                ContentType = primary?.ContentType,
+                FileSizeBytes = primary?.FileSizeBytes,
+                Url = primary?.Url,
+                IsApproved = primary?.IsApproved ?? false,
+                UploadedAt = primary?.UploadedAt,
+                Attachments = attachments
+            });
+        }
+
+        // Group any extra submitted requirements not part of active service rules by RequirementId
+        var extraGroups = applicantSubmissions
+            .Where(s => !s.IsDeleted && !matchedSubmissionIds.Contains(s.Id))
+            .OrderBy(s => s.CreatedAt)
+            .GroupBy(s => s.RequirementId)
+            .ToList();
+
+        foreach (var group in extraGroups)
+        {
+            var firstSub = group.First();
+            var reqMaster = firstSub.Requirement ?? await _requirementRepository.GetRequirementByIdAsync(firstSub.RequirementId, cancellationToken);
+            var attachments = new List<ApplicantRequirementAttachmentDto>();
+            foreach (var sub in group)
+            {
+                attachments.Add(await BuildAttachmentDtoAsync(sub));
+            }
+            var primary = attachments.FirstOrDefault();
+
+            resultList.Add(new ApplicantRequirementItemDto
+            {
+                RequirementId = firstSub.RequirementId,
+                ServiceVariantRequirementId = firstSub.ServiceVariantRequirementId,
+                RequirementName = reqMaster?.Name ?? "Additional Document Attachment",
+                Description = reqMaster?.Description,
+                IsRequired = false,
+                SubmittedRequirementId = primary?.SubmittedRequirementId,
+                StoredFileId = primary?.StoredFileId,
+                FileName = primary?.FileName,
+                ContentType = primary?.ContentType,
+                FileSizeBytes = primary?.FileSizeBytes,
+                Url = primary?.Url,
+                IsApproved = primary?.IsApproved ?? false,
+                UploadedAt = primary?.UploadedAt,
+                Attachments = attachments
             });
         }
 
