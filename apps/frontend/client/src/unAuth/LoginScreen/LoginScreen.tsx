@@ -15,6 +15,10 @@ import { COLORS, SHADOWS } from "../../shared/theme/tokens";
 import { Input } from "../../shared/components/Input";
 import { Button } from "../../shared/components/Button";
 import { Logo } from "../../shared/components/Logo";
+import {
+  HumanVerificationBox,
+  HumanVerificationBoxHandle,
+} from "../SignUpScreen/HumanVerificationBox";
 import { useAppNavigation } from "../../navigation";
 import {
   buildSameTabSsoUrls,
@@ -81,6 +85,8 @@ function isClerkStrategyInvalidError(err: unknown): boolean {
   return false;
 }
 
+const ADAPTIVE_HUMAN_CHECK_THRESHOLD = 3;
+
 export function LoginScreen() {
   const navigation = useAppNavigation();
   const { width } = useWindowDimensions();
@@ -112,6 +118,10 @@ export function LoginScreen() {
   const [googleLoading, setGoogleLoading] = useState(false);
   const [resendingCode, setResendingCode] = useState(false);
   const [success, setSuccess] = useState(false);
+  const [failedAttempts, setFailedAttempts] = useState(0);
+  const [isHumanVerified, setIsHumanVerified] = useState(false);
+  const humanCheckRef = useRef<HumanVerificationBoxHandle | null>(null);
+  const requiresHumanCheck = failedAttempts >= ADAPTIVE_HUMAN_CHECK_THRESHOLD;
 
   useEffect(() => {
     if (Platform.OS === "web") {
@@ -181,6 +191,15 @@ export function LoginScreen() {
 
   const handleStartEmailCodeFlow = async (targetEmail: string) => {
     if (!signIn || !isLoaded) return;
+    if (requiresHumanCheck) {
+      const humanPassed =
+        isHumanVerified ||
+        (humanCheckRef.current !== null && (await humanCheckRef.current.ensureVerified()));
+      if (!humanPassed) {
+        setGeneralError("Please complete the human verification check to continue.");
+        return;
+      }
+    }
     setLoading(true);
     setGeneralError("");
 
@@ -229,6 +248,16 @@ export function LoginScreen() {
   const handleSignIn = async () => {
     if (!validate()) return;
 
+    if (requiresHumanCheck) {
+      const humanPassed =
+        isHumanVerified ||
+        (humanCheckRef.current !== null && (await humanCheckRef.current.ensureVerified()));
+      if (!humanPassed) {
+        setGeneralError("Please complete the human verification check to sign in.");
+        return;
+      }
+    }
+
     setLoading(true);
     setGeneralError("");
 
@@ -248,6 +277,7 @@ export function LoginScreen() {
 
       const currentStatus = signInAttempt.status ?? signIn.status;
       if (currentStatus === "complete") {
+        setFailedAttempts(0);
         await setActive({ session: signInAttempt.createdSessionId ?? signIn.createdSessionId });
         setSuccess(true);
       } else if (
@@ -310,6 +340,10 @@ export function LoginScreen() {
         return;
       }
 
+      setFailedAttempts((prev) => prev + 1);
+      if (requiresHumanCheck && humanCheckRef.current !== null) {
+        void humanCheckRef.current.resetChallenge();
+      }
       setGeneralError(parseAuthError(err, "Invalid email or password."));
     } finally {
       setLoading(false);
@@ -765,6 +799,20 @@ export function LoginScreen() {
                       textStyle={styles.forgotText}
                     />
                   </View>
+
+                  {requiresHumanCheck ? (
+                    <HumanVerificationBox
+                      ref={humanCheckRef}
+                      disabled={loading || googleLoading || success}
+                      showClerkCaptcha={false}
+                      onVerificationChange={(verified) => {
+                        setIsHumanVerified(verified);
+                        if (verified && generalError.includes("human verification")) {
+                          setGeneralError("");
+                        }
+                      }}
+                    />
+                  ) : null}
 
                   <Button
                     title={loading ? "Verifying Credentials..." : "Sign In to Portal"}

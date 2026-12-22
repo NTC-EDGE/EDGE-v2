@@ -3,17 +3,25 @@ import { StyleSheet, View } from "react-native";
 import { UseFormReturn } from "react-hook-form";
 import { Button, FormFieldInput } from "@edge/ui";
 import { ForgotPasswordRequestFormData } from "../schemas/authSchemas";
+import {
+  HumanVerificationBox,
+  HumanVerificationBoxHandle,
+} from "../components/HumanVerificationBox";
 
 export interface ForgotPasswordRequestFormProps {
   form: UseFormReturn<ForgotPasswordRequestFormData>;
   onSubmit: () => void;
   isSubmitting: boolean;
+  humanCheckRef?: React.RefObject<HumanVerificationBoxHandle | null>;
+  onHumanVerificationChange?: (verified: boolean) => void;
 }
 
 export function ForgotPasswordRequestForm({
   form,
   onSubmit,
   isSubmitting,
+  humanCheckRef,
+  onHumanVerificationChange,
 }: ForgotPasswordRequestFormProps) {
   return (
     <View style={styles.formBody}>
@@ -24,6 +32,12 @@ export function ForgotPasswordRequestForm({
         placeholder="staff@ntc.gov.ph"
         leftIconName="mail"
         keyboardType="email-address"
+      />
+
+      <HumanVerificationBox
+        ref={humanCheckRef}
+        disabled={isSubmitting}
+        onVerificationChange={onHumanVerificationChange}
       />
 
       <Button

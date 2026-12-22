@@ -13,6 +13,9 @@ import {
 } from "@edge/api";
 import { useAuthContext } from "../../auth/context/AuthContext";
 import { loginSchema, LoginFormData } from "../schemas/authSchemas";
+import { HumanVerificationBoxHandle } from "../components/HumanVerificationBox";
+
+const ADAPTIVE_HUMAN_CHECK_THRESHOLD = 3;
 
 function isRecordObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -31,7 +34,11 @@ export function useLoginForm() {
 
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isGoogleSubmitting, setIsGoogleSubmitting] = useState(false);
+  const [failedAttempts, setFailedAttempts] = useState(0);
+  const [isHumanVerified, setIsHumanVerified] = useState(false);
+  const humanCheckRef = useRef<HumanVerificationBoxHandle | null>(null);
   const hasProcessedTicketRef = useRef(false);
+  const requiresHumanCheck = failedAttempts >= ADAPTIVE_HUMAN_CHECK_THRESHOLD;
 
   useEffect(() => {
     if (Platform.OS === "web") {
@@ -171,9 +178,26 @@ export function useLoginForm() {
 
   const onSubmit = form.handleSubmit(async (data: LoginFormData) => {
     setToastMessage(null);
+
+    if (requiresHumanCheck) {
+      const humanPassed =
+        isHumanVerified ||
+        (humanCheckRef.current !== null && (await humanCheckRef.current.ensureVerified()));
+      if (!humanPassed) {
+        setToastMessage("Please complete the human verification check to sign in.");
+        return;
+      }
+    }
+
     const [, error] = await safeAsync(loginWithClerk(data.identifier.trim(), data.password));
     if (error !== null) {
+      setFailedAttempts((prev) => prev + 1);
+      if (requiresHumanCheck && humanCheckRef.current !== null) {
+        void humanCheckRef.current.resetChallenge();
+      }
       setToastMessage(error);
+    } else {
+      setFailedAttempts(0);
     }
   });
 
@@ -234,5 +258,13 @@ export function useLoginForm() {
     showGoogleSso,
     toastMessage,
     dismissToast,
+    requiresHumanCheck,
+    humanCheckRef,
+    onHumanVerificationChange: (verified: boolean) => {
+      setIsHumanVerified(verified);
+      if (verified && toastMessage !== null && toastMessage.includes("human verification")) {
+        setToastMessage(null);
+      }
+    },
   };
 }

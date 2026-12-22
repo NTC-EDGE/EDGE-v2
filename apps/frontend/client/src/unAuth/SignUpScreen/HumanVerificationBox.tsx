@@ -28,13 +28,17 @@ export interface HumanVerificationBoxHandle {
 
 interface HumanVerificationBoxProps {
   disabled?: boolean;
+  showClerkCaptcha?: boolean;
   onVerificationChange?: (verified: boolean) => void;
 }
 
 export const HumanVerificationBox = forwardRef<
   HumanVerificationBoxHandle,
   HumanVerificationBoxProps
->(function HumanVerificationBox({ disabled = false, onVerificationChange }, ref) {
+>(function HumanVerificationBox(
+  { disabled = false, showClerkCaptcha = true, onVerificationChange },
+  ref
+) {
   const [challenge, setChallenge] = useState<HumanChallengeDto | null>(null);
   const [answer, setAnswer] = useState("");
   const [honeypot, setHoneypot] = useState("");
@@ -307,7 +311,7 @@ export const HumanVerificationBox = forwardRef<
       </View>
 
       {/* Mount point for Clerk Smart CAPTCHA (Cloudflare Turnstile) on Web when enabled in Clerk Dashboard */}
-      {Platform.OS === "web" ? (
+      {showClerkCaptcha && Platform.OS === "web" ? (
         <View nativeID="clerk-captcha" style={styles.clerkCaptchaMount} />
       ) : null}
     </View>

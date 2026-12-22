@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useSignIn } from "@clerk/expo";
 import { parseAuthError, safeAsync } from "@edge/api";
+import { HumanVerificationBoxHandle } from "../components/HumanVerificationBox";
 import {
   forgotPasswordRequestSchema,
   forgotPasswordResetSchema,
@@ -17,6 +18,8 @@ export function useForgotPasswordForm() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [requestedEmail, setRequestedEmail] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isHumanVerified, setIsHumanVerified] = useState(false);
+  const humanCheckRef = useRef<HumanVerificationBoxHandle | null>(null);
 
   const requestForm = useForm<ForgotPasswordRequestFormData>({
     resolver: zodResolver(forgotPasswordRequestSchema),
@@ -34,6 +37,15 @@ export function useForgotPasswordForm() {
 
   const onRequestSubmit = requestForm.handleSubmit(async (data) => {
     setToastMessage(null);
+
+    const humanPassed =
+      isHumanVerified ||
+      (humanCheckRef.current !== null && (await humanCheckRef.current.ensureVerified()));
+    if (!humanPassed) {
+      setToastMessage("Please complete the human verification check to request a reset code.");
+      return;
+    }
+
     setIsSubmitting(true);
 
     if (signIn === null || signIn === undefined) {
@@ -71,6 +83,9 @@ export function useForgotPasswordForm() {
 
     if (error !== null) {
       setToastMessage(error);
+      if (humanCheckRef.current !== null) {
+        void humanCheckRef.current.resetChallenge();
+      }
     } else {
       setRequestedEmail(trimmedEmail);
       setStep("reset");
@@ -141,6 +156,9 @@ export function useForgotPasswordForm() {
 
     if (error !== null) {
       setToastMessage(error);
+      if (humanCheckRef.current !== null) {
+        void humanCheckRef.current.resetChallenge();
+      }
     } else {
       setStep("success");
     }
@@ -157,5 +175,12 @@ export function useForgotPasswordForm() {
     dismissToast,
     onRequestSubmit,
     onResetSubmit,
+    humanCheckRef,
+    onHumanVerificationChange: (verified: boolean) => {
+      setIsHumanVerified(verified);
+      if (verified && toastMessage !== null && toastMessage.includes("human verification")) {
+        setToastMessage(null);
+      }
+    },
   };
 }

@@ -14,6 +14,10 @@ import { COLORS, SHADOWS } from "../../shared/theme/tokens";
 import { Input } from "../../shared/components/Input";
 import { Button } from "../../shared/components/Button";
 import { Logo } from "../../shared/components/Logo";
+import {
+  HumanVerificationBox,
+  HumanVerificationBoxHandle,
+} from "../SignUpScreen/HumanVerificationBox";
 import { useAppNavigation } from "../../navigation";
 import { parseAuthError } from "@edge/api";
 import { useSignIn } from "@clerk/expo/legacy";
@@ -64,6 +68,8 @@ export function ForgotPasswordScreen() {
   const [generalError, setGeneralError] = useState("");
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
+  const [isHumanVerified, setIsHumanVerified] = useState(false);
+  const humanCheckRef = useRef<HumanVerificationBoxHandle | null>(null);
 
   // Verification and new password states
   const [pendingVerification, setPendingVerification] = useState(false);
@@ -118,6 +124,14 @@ export function ForgotPasswordScreen() {
   const handlePasswordReset = async () => {
     if (!validate()) return;
 
+    const humanPassed =
+      isHumanVerified ||
+      (humanCheckRef.current !== null && (await humanCheckRef.current.ensureVerified()));
+    if (!humanPassed) {
+      setGeneralError("Please complete the human verification check to request a reset code.");
+      return;
+    }
+
     setLoading(true);
     setGeneralError("");
 
@@ -167,6 +181,9 @@ export function ForgotPasswordScreen() {
       setGeneralError(
         parseAuthError(err, "Failed to send reset instructions. Please try again."),
       );
+      if (humanCheckRef.current !== null) {
+        void humanCheckRef.current.resetChallenge();
+      }
     } finally {
       setLoading(false);
     }
@@ -527,6 +544,17 @@ export function ForgotPasswordScreen() {
                     keyboardType="email-address"
                     autoCapitalize="none"
                     iconName="mail"
+                  />
+                  <HumanVerificationBox
+                    ref={humanCheckRef}
+                    disabled={loading || success}
+                    showClerkCaptcha={false}
+                    onVerificationChange={(verified) => {
+                      setIsHumanVerified(verified);
+                      if (verified && generalError.includes("human verification")) {
+                        setGeneralError("");
+                      }
+                    }}
                   />
                   <Button
                     title={loading ? "Sending Code..." : "Send Verification Code"}
