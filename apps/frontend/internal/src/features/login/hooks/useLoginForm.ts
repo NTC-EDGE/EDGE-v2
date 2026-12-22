@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Platform } from "react-native";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -39,6 +39,15 @@ export function useLoginForm() {
   const humanCheckRef = useRef<HumanVerificationBoxHandle | null>(null);
   const hasProcessedTicketRef = useRef(false);
   const requiresHumanCheck = failedAttempts >= ADAPTIVE_HUMAN_CHECK_THRESHOLD;
+
+  const onHumanVerificationChange = useCallback((verified: boolean) => {
+    setIsHumanVerified(verified);
+    if (verified) {
+      setToastMessage((prev) =>
+        prev !== null && prev.toLowerCase().includes("human verification") ? null : prev
+      );
+    }
+  }, []);
 
   useEffect(() => {
     if (Platform.OS === "web") {
@@ -260,11 +269,6 @@ export function useLoginForm() {
     dismissToast,
     requiresHumanCheck,
     humanCheckRef,
-    onHumanVerificationChange: (verified: boolean) => {
-      setIsHumanVerified(verified);
-      if (verified && toastMessage !== null && toastMessage.includes("human verification")) {
-        setToastMessage(null);
-      }
-    },
+    onHumanVerificationChange,
   };
 }

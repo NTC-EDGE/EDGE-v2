@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
-using System.Globalization;
+using System.Collections.Generic;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -9,9 +10,15 @@ using Microsoft.Extensions.Configuration;
 
 namespace EDGE.Api.Services;
 
+public sealed record HumanChallengeOptionDto(
+    string OptionId,
+    string GlyphCode);
+
 public sealed record HumanChallengeIssueResult(
     string ChallengeToken,
+    string ChallengeType,
     string Prompt,
+    IReadOnlyList<HumanChallengeOptionDto> Options,
     DateTimeOffset ExpiresAtUtc,
     int MinSolveSeconds,
     int MaxAttempts);
@@ -32,8 +39,8 @@ public interface IHumanVerificationService
 }
 
 /// <summary>
-/// Issues and verifies HMAC-SHA256 signed, one-time-use human verification challenges
-/// with IP binding, honeypot detection, expiration, per-challenge retry limits,
+/// Issues and verifies HMAC-SHA256 signed, one-time-use visual icon-selection human verification challenges
+/// with opaque option IDs, IP binding, honeypot detection, expiration, per-challenge retry limits,
 /// and minimum human solve-time checks.
 /// </summary>
 public sealed class HumanVerificationService : IHumanVerificationService
@@ -42,6 +49,27 @@ public sealed class HumanVerificationService : IHumanVerificationService
     private const int DefaultVerificationLifetimeMinutes = 10;
     private const double DefaultMinSolveSeconds = 1.5;
     private const int DefaultMaxAttemptsPerChallenge = 3;
+    private const int OptionCount = 6;
+
+    private static readonly (string GlyphCode, string Label)[] IconCatalog =
+    {
+        ("g01", "Bell"),
+        ("g02", "Camera"),
+        ("g03", "Key"),
+        ("g04", "Umbrella"),
+        ("g05", "Sun"),
+        ("g06", "Lock"),
+        ("g07", "Heart"),
+        ("g08", "Star"),
+        ("g09", "Home"),
+        ("g10", "Anchor"),
+        ("g11", "Clock"),
+        ("g12", "Globe"),
+        ("g13", "Coffee"),
+        ("g14", "Truck"),
+        ("g15", "Compass"),
+        ("g16", "Book")
+    };
 
     private readonly byte[] _signingKey;
     private readonly double _minSolveSeconds;
@@ -74,14 +102,14 @@ public sealed class HumanVerificationService : IHumanVerificationService
     {
         var now = _timeProvider.GetUtcNow();
         var expiresAt = now.AddMinutes(DefaultChallengeLifetimeMinutes);
-        var (prompt, expectedAnswer) = GenerateArithmeticPrompt();
+        var (prompt, options, expectedOptionId) = GenerateIconChallenge();
         var challengeId = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
 
         var payload = new ChallengeTokenPayload(
             ChallengeId: challengeId,
             IssuedAtUnixMs: now.ToUnixTimeMilliseconds(),
             ExpiresAtUnixMs: expiresAt.ToUnixTimeMilliseconds(),
-            AnswerHash: ComputeSaltedHash(challengeId, expectedAnswer),
+            AnswerHash: ComputeSaltedHash(challengeId, expectedOptionId),
             ClientIpHash: ComputeSaltedHash(challengeId, NormalizeIp(clientIp)));
 
         var token = SignPayload(payload);
@@ -89,7 +117,9 @@ public sealed class HumanVerificationService : IHumanVerificationService
 
         return new HumanChallengeIssueResult(
             ChallengeToken: token,
+            ChallengeType: "icon_select",
             Prompt: prompt,
+            Options: options,
             ExpiresAtUtc: expiresAt,
             MinSolveSeconds: (int)Math.Ceiling(_minSolveSeconds),
             MaxAttempts: _maxAttempts);
@@ -107,7 +137,7 @@ public sealed class HumanVerificationService : IHumanVerificationService
             return new HumanChallengeVerifyResult(
                 Succeeded: false,
                 ErrorCode: "BOT_DETECTED",
-                Message: "Human verification failed. Please refresh the challenge and try again.",
+                Message: "Human verification failed. Please refresh the check and try again.",
                 VerificationId: null,
                 VerificationToken: null,
                 VerifiedUntilUtc: null,
@@ -119,7 +149,7 @@ public sealed class HumanVerificationService : IHumanVerificationService
             return new HumanChallengeVerifyResult(
                 Succeeded: false,
                 ErrorCode: "INVALID_CHALLENGE",
-                Message: "Verification challenge is invalid. Please request a new challenge.",
+                Message: "Verification challenge is invalid. Loading a new check.",
                 VerificationId: null,
                 VerificationToken: null,
                 VerifiedUntilUtc: null,
@@ -160,7 +190,7 @@ public sealed class HumanVerificationService : IHumanVerificationService
             return new HumanChallengeVerifyResult(
                 Succeeded: false,
                 ErrorCode: "CHALLENGE_CONTEXT_MISMATCH",
-                Message: "Verification session changed. Please refresh the challenge and try again.",
+                Message: "Verification session changed. Loading a new check.",
                 VerificationId: null,
                 VerificationToken: null,
                 VerifiedUntilUtc: null,
@@ -173,7 +203,7 @@ public sealed class HumanVerificationService : IHumanVerificationService
             return new HumanChallengeVerifyResult(
                 Succeeded: false,
                 ErrorCode: "SOLVED_TOO_FAST",
-                Message: "Please take a moment to complete the human check and try again.",
+                Message: "Please wait a moment and tap the matching icon again.",
                 VerificationId: null,
                 VerificationToken: null,
                 VerifiedUntilUtc: null,
@@ -196,7 +226,7 @@ public sealed class HumanVerificationService : IHumanVerificationService
                 return new HumanChallengeVerifyResult(
                     Succeeded: false,
                     ErrorCode: "CHALLENGE_ATTEMPTS_EXCEEDED",
-                    Message: "Too many incorrect attempts. Loading a new verification check.",
+                    Message: "Too many incorrect selections. Loading a new check.",
                     VerificationId: null,
                     VerificationToken: null,
                     VerifiedUntilUtc: null,
@@ -207,7 +237,7 @@ public sealed class HumanVerificationService : IHumanVerificationService
             return new HumanChallengeVerifyResult(
                 Succeeded: false,
                 ErrorCode: "INCORRECT_ANSWER",
-                Message: $"Incorrect answer. {remaining} {attemptWord} left.",
+                Message: $"Wrong icon selected. {remaining} {attemptWord} left.",
                 VerificationId: null,
                 VerificationToken: null,
                 VerifiedUntilUtc: null,
@@ -219,7 +249,7 @@ public sealed class HumanVerificationService : IHumanVerificationService
             return new HumanChallengeVerifyResult(
                 Succeeded: false,
                 ErrorCode: "CHALLENGE_ALREADY_USED",
-                Message: "This challenge was already used. Please refresh for a new one.",
+                Message: "This challenge was already used. Loading a new check.",
                 VerificationId: null,
                 VerificationToken: null,
                 VerifiedUntilUtc: null,
@@ -284,26 +314,38 @@ public sealed class HumanVerificationService : IHumanVerificationService
         return _maxAttempts;
     }
 
-    private static (string Prompt, string Answer) GenerateArithmeticPrompt()
+    private static (string Prompt, IReadOnlyList<HumanChallengeOptionDto> Options, string ExpectedOptionId) GenerateIconChallenge()
     {
-        var mode = RandomNumberGenerator.GetInt32(0, 3);
-        if (mode == 0)
+        var pool = IconCatalog.ToList();
+        Shuffle(pool);
+
+        var selected = pool.Take(OptionCount).ToList();
+        var targetIndex = RandomNumberGenerator.GetInt32(0, selected.Count);
+        var target = selected[targetIndex];
+
+        var options = new List<HumanChallengeOptionDto>(selected.Count);
+        var expectedOptionId = string.Empty;
+
+        for (var i = 0; i < selected.Count; i++)
         {
-            var a = RandomNumberGenerator.GetInt32(3, 20);
-            var b = RandomNumberGenerator.GetInt32(2, 16);
-            return ($"{a} + {b} = ?", (a + b).ToString(CultureInfo.InvariantCulture));
+            var optionId = Convert.ToHexString(RandomNumberGenerator.GetBytes(4));
+            options.Add(new HumanChallengeOptionDto(optionId, selected[i].GlyphCode));
+            if (i == targetIndex)
+            {
+                expectedOptionId = optionId;
+            }
         }
 
-        if (mode == 1)
-        {
-            var a = RandomNumberGenerator.GetInt32(12, 30);
-            var b = RandomNumberGenerator.GetInt32(2, a - 1);
-            return ($"{a} - {b} = ?", (a - b).ToString(CultureInfo.InvariantCulture));
-        }
+        return ($"Select the {target.Label} icon", options, expectedOptionId);
+    }
 
-        var x = RandomNumberGenerator.GetInt32(2, 10);
-        var y = RandomNumberGenerator.GetInt32(2, 6);
-        return ($"{x} × {y} = ?", (x * y).ToString(CultureInfo.InvariantCulture));
+    private static void Shuffle<T>(IList<T> items)
+    {
+        for (var i = items.Count - 1; i > 0; i--)
+        {
+            var swapIndex = RandomNumberGenerator.GetInt32(0, i + 1);
+            (items[i], items[swapIndex]) = (items[swapIndex], items[i]);
+        }
     }
 
     private string SignPayload<T>(T payload)

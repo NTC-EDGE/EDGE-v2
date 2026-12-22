@@ -2,9 +2,16 @@ import axios from 'axios';
 import { apiClient } from '../apiClient';
 import { safeAsync } from '../utils/safeAsync';
 
+export interface HumanChallengeOptionDto {
+  optionId: string;
+  glyphCode: string;
+}
+
 export interface HumanChallengeDto {
   challengeToken: string;
+  challengeType: string;
   prompt: string;
+  options: HumanChallengeOptionDto[];
   expiresAtUtc: string;
   minSolveSeconds: number;
   maxAttempts?: number;
@@ -28,6 +35,26 @@ interface ApiEnvelope<T> {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
+}
+
+function normalizeOptions(raw: unknown): HumanChallengeOptionDto[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const result: HumanChallengeOptionDto[] = [];
+  for (const item of raw) {
+    if (
+      isRecord(item) &&
+      typeof item['optionId'] === 'string' &&
+      typeof item['glyphCode'] === 'string'
+    ) {
+      result.push({
+        optionId: item['optionId'],
+        glyphCode: item['glyphCode'],
+      });
+    }
+  }
+  return result;
 }
 
 function extractVerifyPayloadFromError(err: unknown): HumanChallengeVerifyDto | null {
@@ -63,12 +90,22 @@ export const humanVerificationService = {
   async issueChallenge() {
     return safeAsync(async () => {
       const response = await apiClient.get<ApiEnvelope<HumanChallengeDto>>(
-        '/api/v2/auth/human-challenge'
+        '/api/v2/auth/human-challenge',
+        { headers: { 'X-EDGE-Silent': 'true' } }
       );
       if (!response.data.succeeded || response.data.data === undefined) {
         throw new Error(response.data.message || 'Unable to load human verification challenge.');
       }
-      return response.data.data;
+      const raw = response.data.data;
+      return {
+        challengeToken: typeof raw.challengeToken === 'string' ? raw.challengeToken : '',
+        challengeType: typeof raw.challengeType === 'string' ? raw.challengeType : 'icon_select',
+        prompt: typeof raw.prompt === 'string' ? raw.prompt : '',
+        options: normalizeOptions(raw.options),
+        expiresAtUtc: typeof raw.expiresAtUtc === 'string' ? raw.expiresAtUtc : '',
+        minSolveSeconds: typeof raw.minSolveSeconds === 'number' ? raw.minSolveSeconds : 2,
+        maxAttempts: typeof raw.maxAttempts === 'number' ? raw.maxAttempts : 3,
+      };
     });
   },
 
@@ -85,10 +122,23 @@ export const humanVerificationService = {
             challengeToken: payload.challengeToken,
             answer: payload.answer,
             honeypot: payload.honeypot ?? '',
-          }
+          },
+          { headers: { 'X-EDGE-Silent': 'true' } }
         );
         if (response.data.data !== undefined) {
-          return response.data.data;
+          const raw = response.data.data;
+          return {
+            succeeded: raw.succeeded === true,
+            errorCode: typeof raw.errorCode === 'string' ? raw.errorCode : null,
+            message: typeof raw.message === 'string' ? raw.message : null,
+            verificationId: typeof raw.verificationId === 'string' ? raw.verificationId : null,
+            verificationToken:
+              typeof raw.verificationToken === 'string' ? raw.verificationToken : null,
+            verifiedUntilUtc:
+              typeof raw.verifiedUntilUtc === 'string' ? raw.verifiedUntilUtc : null,
+            attemptsRemaining:
+              typeof raw.attemptsRemaining === 'number' ? raw.attemptsRemaining : null,
+          };
         }
         throw new Error(response.data.message || 'Human verification failed. Please try again.');
       } catch (err: unknown) {

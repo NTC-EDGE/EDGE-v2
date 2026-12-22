@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useSignIn } from "@clerk/expo";
@@ -20,6 +20,15 @@ export function useForgotPasswordForm() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isHumanVerified, setIsHumanVerified] = useState(false);
   const humanCheckRef = useRef<HumanVerificationBoxHandle | null>(null);
+
+  const onHumanVerificationChange = useCallback((verified: boolean) => {
+    setIsHumanVerified(verified);
+    if (verified) {
+      setToastMessage((prev) =>
+        prev !== null && prev.toLowerCase().includes("human verification") ? null : prev
+      );
+    }
+  }, []);
 
   const requestForm = useForm<ForgotPasswordRequestFormData>({
     resolver: zodResolver(forgotPasswordRequestSchema),
@@ -176,11 +185,6 @@ export function useForgotPasswordForm() {
     onRequestSubmit,
     onResetSubmit,
     humanCheckRef,
-    onHumanVerificationChange: (verified: boolean) => {
-      setIsHumanVerified(verified);
-      if (verified && toastMessage !== null && toastMessage.includes("human verification")) {
-        setToastMessage(null);
-      }
-    },
+    onHumanVerificationChange,
   };
 }

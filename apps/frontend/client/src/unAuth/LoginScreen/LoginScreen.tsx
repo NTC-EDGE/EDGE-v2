@@ -1,5 +1,5 @@
 import { styles } from "./LoginScreen.styles";
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useCallback } from "react";
 import {
   View,
   Text,
@@ -122,6 +122,15 @@ export function LoginScreen() {
   const [isHumanVerified, setIsHumanVerified] = useState(false);
   const humanCheckRef = useRef<HumanVerificationBoxHandle | null>(null);
   const requiresHumanCheck = failedAttempts >= ADAPTIVE_HUMAN_CHECK_THRESHOLD;
+
+  const handleHumanVerificationChange = useCallback((verified: boolean) => {
+    setIsHumanVerified(verified);
+    if (verified) {
+      setGeneralError((prev) =>
+        prev.toLowerCase().includes("human verification") ? "" : prev
+      );
+    }
+  }, []);
 
   useEffect(() => {
     if (Platform.OS === "web") {
@@ -805,12 +814,7 @@ export function LoginScreen() {
                       ref={humanCheckRef}
                       disabled={loading || googleLoading || success}
                       showClerkCaptcha={false}
-                      onVerificationChange={(verified) => {
-                        setIsHumanVerified(verified);
-                        if (verified && generalError.includes("human verification")) {
-                          setGeneralError("");
-                        }
-                      }}
+                      onVerificationChange={handleHumanVerificationChange}
                     />
                   ) : null}
 

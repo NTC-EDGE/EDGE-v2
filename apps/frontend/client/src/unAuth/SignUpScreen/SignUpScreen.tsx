@@ -1,5 +1,5 @@
 import { styles } from "./SignUpScreen.styles";
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useCallback } from "react";
 import {
   View,
   Text,
@@ -65,6 +65,15 @@ export function SignUpScreen() {
   const [success, setSuccess] = useState(false);
   const [isHumanVerified, setIsHumanVerified] = useState(false);
   const humanCheckRef = useRef<HumanVerificationBoxHandle | null>(null);
+
+  const handleHumanVerificationChange = useCallback((verified: boolean) => {
+    setIsHumanVerified(verified);
+    if (verified) {
+      setGeneralError((prev) =>
+        prev.toLowerCase().includes("human verification") ? "" : prev
+      );
+    }
+  }, []);
 
   useEffect(() => {
     if (Platform.OS === "web") {
@@ -706,12 +715,7 @@ export function SignUpScreen() {
                   <HumanVerificationBox
                     ref={humanCheckRef}
                     disabled={loading || googleLoading || success}
-                    onVerificationChange={(verified) => {
-                      setIsHumanVerified(verified);
-                      if (verified && generalError.includes("human verification")) {
-                        setGeneralError("");
-                      }
-                    }}
+                    onVerificationChange={handleHumanVerificationChange}
                   />
 
                   <Button

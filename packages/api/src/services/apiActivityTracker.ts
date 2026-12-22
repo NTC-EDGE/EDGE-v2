@@ -59,6 +59,7 @@ const SILENT_MUTATION_PATTERNS: readonly RegExp[] = [
   /\/api\/v2\/chat\/conversations\/[^/]+\/(read|unread)(\?|$)/i,
   /\/api\/v2\/chat\/conversations\/[^/]+\/messages\/[^/]+\/reactions(\?|$)/i,
   /\/api\/v2\/auth\/verify-staff-session(\?|$)/i,
+  /\/api\/v2\/auth\/human-challenge(\/verify)?(\?|$)/i,
 ];
 
 function isRecord(value: unknown): value is Record<string, unknown> {

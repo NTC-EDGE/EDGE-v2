@@ -1,5 +1,5 @@
 import { styles } from "./ForgotPasswordScreen.styles";
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useCallback } from "react";
 import {
   View,
   Text,
@@ -70,6 +70,15 @@ export function ForgotPasswordScreen() {
   const [success, setSuccess] = useState(false);
   const [isHumanVerified, setIsHumanVerified] = useState(false);
   const humanCheckRef = useRef<HumanVerificationBoxHandle | null>(null);
+
+  const handleHumanVerificationChange = useCallback((verified: boolean) => {
+    setIsHumanVerified(verified);
+    if (verified) {
+      setGeneralError((prev) =>
+        prev.toLowerCase().includes("human verification") ? "" : prev
+      );
+    }
+  }, []);
 
   // Verification and new password states
   const [pendingVerification, setPendingVerification] = useState(false);
@@ -549,12 +558,7 @@ export function ForgotPasswordScreen() {
                     ref={humanCheckRef}
                     disabled={loading || success}
                     showClerkCaptcha={false}
-                    onVerificationChange={(verified) => {
-                      setIsHumanVerified(verified);
-                      if (verified && generalError.includes("human verification")) {
-                        setGeneralError("");
-                      }
-                    }}
+                    onVerificationChange={handleHumanVerificationChange}
                   />
                   <Button
                     title={loading ? "Sending Code..." : "Send Verification Code"}
