@@ -13,6 +13,7 @@ export type RootStackParamList = {
   Announcements: undefined;
   AuditLogs: undefined;
   Activities: undefined;
+  LicenseVerification: undefined;
   Chat: undefined;
   Meet: undefined;
   Reports: undefined;

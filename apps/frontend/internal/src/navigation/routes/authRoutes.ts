@@ -10,6 +10,7 @@ import { FormBuilderScreen } from "../../features/form-builder/screens/FormBuild
 import { AnnouncementsScreen } from "../../features/announcements/screens/AnnouncementsScreen";
 import { AuditLogsScreen } from "../../features/audit-logs/screens/AuditLogsScreen";
 import { ActivitiesScreen } from "../../features/queue/screens/ActivitiesScreen";
+import { LicenseVerificationScreen } from "../../features/verification/screens/LicenseVerificationScreen";
 import { ScheduleScreen } from "../../features/schedule/screens/ScheduleScreen";
 import { ReportsScreen } from "../../features/reports/screens/ReportsScreen";
 import { ReceiptManagementScreen } from "../../features/receipts/screens/ReceiptManagementScreen";
@@ -50,6 +51,11 @@ export const authRoutes = {
     screen: ActivitiesScreen,
     path: "activities",
     options: { title: "Activities" },
+  },
+  LicenseVerification: {
+    screen: LicenseVerificationScreen,
+    path: "verify-document",
+    options: { title: "Verify Document" },
   },
   Chat: {
     screen: ChatScreen,

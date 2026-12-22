@@ -112,7 +112,7 @@ export function normalizeScannedAdmissionCode(rawValue: string): string {
     try {
       const parsed: unknown = JSON.parse(cleaned);
       if (isObjectRecord(parsed)) {
-        const jsonKeys = ['qrVerificationCode', 'code', 'verificationCode', 'formNumber', 'referenceNumber'];
+        const jsonKeys = ['qrVerificationCode', 'code', 'verificationCode', 'licenseNumber', 'permitNumber', 'formNumber', 'referenceNumber'];
         for (const key of jsonKeys) {
           const candidate = parsed[key];
           if (typeof candidate === 'string' && candidate.trim().length > 0) {

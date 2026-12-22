@@ -301,6 +301,32 @@ export function buildAuthorizedSearchCatalog(
     }
   }
 
+  if (allowedScreens.has('LicenseVerification')) {
+    items.push({
+      id: 'nav-license-verification',
+      title: 'Verify Document Registry',
+      subtitle: 'Search issued licenses, permits, certificates, accreditations & scan QR codes nationwide',
+      group: 'Operations',
+      icon: 'shield',
+      screen: 'LicenseVerification',
+      keywords: [
+        'verify',
+        'document',
+        'license',
+        'permit',
+        'certificate',
+        'accreditation',
+        'admission slip',
+        'qr',
+        'scanner',
+        'cross-region',
+        'call sign',
+        'authenticity',
+        'renewal',
+      ],
+    });
+  }
+
   if (allowedScreens.has('Schedule')) {
     items.push({
       id: 'nav-schedule',

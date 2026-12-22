@@ -38,6 +38,7 @@ import {
   OfficialReceiptDto,
   ReturnTargetDto,
   parsePaymentBreakdown,
+  resolveIssuanceProfile,
 } from "@edge/api";
 import { mapApplicationDtoToUI, isEvaluatorOrSupervisorRole } from "../data/applicationMapper";
 import {
@@ -65,6 +66,8 @@ import { UserRole } from "../../shell/context/RoleContext";
 import { CustomDocPreviewModal } from "../../../shared/components/CustomDocPreviewModal";
 import { DocumentPreviewFile } from "../../../shared/components/DocumentPreviewModal";
 import { IssuedDocumentPrintModal } from "../components/modals/IssuedDocumentPrintModal";
+import { LicenseVerificationModal } from "../../verification/components/LicenseVerificationModal";
+import type { LicenseVerificationCompareContext } from "../../verification/schemas/licenseVerificationSchema";
 import { DocumentPrintOptions } from "../types/documentPrintTypes";
 import { ApplicationFormAttachment } from "../../../types/application";
 import { ApplicationReviewSkeleton } from "../components/review/ApplicationReviewSkeleton";
@@ -225,10 +228,113 @@ export function ApplicationReviewScreenContent({
   const [reportPreviewInitialDoc, setReportPreviewInitialDoc] = useState<ReportDocumentType>("soa");
   const [previewCustomDoc, setPreviewCustomDoc] = useState<DocumentPreviewFile | null>(null);
   const [showIssuedPrintModal, setShowIssuedPrintModal] = useState(false);
+  const [showLicenseVerify, setShowLicenseVerify] = useState(false);
   const [issuedPrintInitialOptions, setIssuedPrintInitialOptions] = useState<Partial<DocumentPrintOptions> | undefined>(undefined);
   const [hasPreviewedOp, setHasPreviewedOp] = useState(false);
   const [isWorkflowBusy, setIsWorkflowBusy] = useState(false);
   const workflowBusyRef = useRef(false);
+
+  const licenseVerifyContext = useMemo<{
+    initialQuery: string;
+    compareContext: LicenseVerificationCompareContext;
+  }>(() => {
+    const emptyCompare: LicenseVerificationCompareContext = {};
+    if (!selectedApplication) {
+      return { initialQuery: '', compareContext: emptyCompare };
+    }
+
+    let submittedLicense: string | undefined;
+    let submittedPermit: string | undefined;
+    let submittedCallSign: string | undefined;
+
+    const activeApplicant =
+      selectedApplication.applicantsList && selectedApplication.applicantsList.length > 0
+        ? selectedApplication.applicantsList[selectedApplicantIndex] ?? selectedApplication.applicantsList[0]
+        : undefined;
+
+    const allFieldValues = [
+      ...(activeApplicant?.formFieldValues ?? []),
+      ...(selectedApplication.formFieldValues ?? []),
+    ];
+
+    for (const entry of allFieldValues) {
+      const lbl = (entry.fieldLabel ?? '').toLowerCase();
+      const val = typeof entry.value === 'string' ? entry.value.trim() : '';
+      if (val.length === 0 || val === '—' || val.toLowerCase() === 'n/a') continue;
+
+      if (
+        submittedLicense === undefined &&
+        (lbl.includes('license no') || lbl.includes('license number') || lbl.includes('rsl no') || lbl.includes('certificate no'))
+      ) {
+        submittedLicense = val;
+      } else if (
+        submittedPermit === undefined &&
+        (lbl.includes('permit no') || lbl.includes('permit number') || lbl.includes('accreditation no') || lbl.includes('registration no') || lbl.includes('admission'))
+      ) {
+        submittedPermit = val;
+      } else if (
+        submittedCallSign === undefined &&
+        lbl.includes('call sign') &&
+        !lbl.includes('trustee')
+      ) {
+        submittedCallSign = val;
+      }
+    }
+
+    const matchedIssued =
+      selectedApplication.issuedDocumentDetails?.find(
+        (d) => activeApplicant !== undefined && d.applicantId === activeApplicant.id
+      ) ?? selectedApplication.issuedDocumentDetails?.[0];
+
+    const priorLicenseNo = selectedApplication.priorLicenseSummary?.licenseNumber?.trim();
+    const priorCallSign = selectedApplication.priorLicenseSummary?.callSign?.trim();
+
+    const issuedLicense = matchedIssued?.licenseNumber?.trim();
+    const issuedForm = matchedIssued?.formNumber?.trim();
+    const issuedCallSign = matchedIssued?.callSign?.trim();
+
+    const effectiveLicense =
+      submittedLicense ??
+      (priorLicenseNo && priorLicenseNo.length > 0 ? priorLicenseNo : undefined) ??
+      (issuedLicense && issuedLicense.length > 0 ? issuedLicense : undefined);
+    const effectivePermit =
+      submittedPermit ??
+      (issuedForm && issuedForm.length > 0 ? issuedForm : undefined);
+    const effectiveCallSign =
+      submittedCallSign ??
+      (priorCallSign && priorCallSign.length > 0 ? priorCallSign : undefined) ??
+      (issuedCallSign && issuedCallSign.length > 0 ? issuedCallSign : undefined);
+    const applicantName = (activeApplicant?.name || selectedApplication.applicant || '').trim();
+
+    const serviceName =
+      selectedApplication.serviceName ||
+      selectedApplication.permitTitle ||
+      undefined;
+    const issuanceProfile = resolveIssuanceProfile({
+      serviceName,
+      serviceCategory: selectedApplication.serviceCategory || selectedApplication.category,
+      variantName: activeApplicant?.serviceVariantName || selectedApplication.serviceVariantName,
+    });
+
+    const initialQuery =
+      effectiveLicense ||
+      effectivePermit ||
+      effectiveCallSign ||
+      applicantName;
+
+    return {
+      initialQuery,
+      compareContext: {
+        applicantName: applicantName.length > 0 ? applicantName : null,
+        licenseNumber: effectiveLicense ?? null,
+        permitNumber: effectivePermit ?? null,
+        callSign: effectiveCallSign ?? null,
+        applicationReference: selectedApplication.referenceNumber || selectedApplication.applicationNumber || null,
+        documentTypeLabel: issuanceProfile.canonicalDocumentType || 'Document',
+        serviceName: serviceName ?? null,
+      },
+    };
+  }, [selectedApplication, selectedApplicantIndex]);
 
   const fadeAnim = useRef(new Animated.Value(1)).current;
   const tabScrollRef = useRef<ScrollView>(null);
@@ -1448,6 +1554,13 @@ export function ApplicationReviewScreenContent({
             </ScrollView>
             <View style={[sc.tabActionsRow, { borderTopColor: isDark ? colors.neutral[700] : colors.neutral[100] }]}>
               <Pressable
+                style={[sc.iconBtn, Platform.select({ web: { cursor: "pointer" } })]}
+                onPress={() => setShowLicenseVerify(true)}
+                accessibilityLabel="Verify License or Permit"
+              >
+                <Lucide name="shield" size={14} color={isDark ? colors.brand[400] : colors.brand.primary} />
+              </Pressable>
+              <Pressable
                 style={[sc.iconBtn, Platform.select({ web: { cursor: "pointer" } as object })]}
                 onPress={() => handlePrintAccountableForm()}
                 accessibilityLabel="Print Document or Accountable Form"
@@ -1478,6 +1591,13 @@ export function ApplicationReviewScreenContent({
               );
             })}
             <View style={sc.tabSpacer} />
+            <Pressable
+              style={[sc.iconBtn, { marginRight: 4 }, Platform.select({ web: { cursor: "pointer" } })]}
+              onPress={() => setShowLicenseVerify(true)}
+              accessibilityLabel="Verify License or Permit"
+            >
+              <Lucide name="shield" size={14} color={isDark ? colors.brand[400] : colors.brand.primary} />
+            </Pressable>
             <Pressable
               style={[sc.iconBtn, { marginRight: 4 }, Platform.select({ web: { cursor: "pointer" } as object })]}
               onPress={() => handlePrintAccountableForm()}
@@ -1900,6 +2020,14 @@ export function ApplicationReviewScreenContent({
               onClose();
             }
           }}
+        />
+      )}
+      {showLicenseVerify && (
+        <LicenseVerificationModal
+          visible={showLicenseVerify}
+          initialQuery={licenseVerifyContext.initialQuery}
+          compareContext={licenseVerifyContext.compareContext}
+          onClose={() => setShowLicenseVerify(false)}
         />
       )}
       {showGenerateSoa && (
