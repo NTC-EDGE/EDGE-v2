@@ -120,7 +120,7 @@ export function VacatePositionModal({
     setDisposition("release");
     setTargetVacantMemberId(otherVacantSeats[0]?.id ?? "");
     setNewRoleId(rolesList[0]?.id ?? member.roleId);
-    setNewFieldOfficeId(member.fieldOfficeId ?? fieldOfficesList[0]?.id ?? "");
+    setNewFieldOfficeId(member.fieldOfficeId ?? "");
     setNewDivision(member.division);
     setNewPosition("");
     setNewJobTitle("");

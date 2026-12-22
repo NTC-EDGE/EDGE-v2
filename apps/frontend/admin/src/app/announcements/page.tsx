@@ -125,7 +125,7 @@ export default function AnnouncementsPage() {
     setMessage("");
     setType("Info");
     setScope("SystemWide");
-    setTenantId(activeTenants[0]?.id ?? "");
+    setTenantId("");
     setTargetAudience("All");
     setStartDateInput("");
     setEndDateInput("");
@@ -141,7 +141,7 @@ export default function AnnouncementsPage() {
     setMessage(a.message);
     setType(normalizeAnnouncementType(a.type));
     setScope(normalizedScope);
-    setTenantId(a.tenantId ?? activeTenants[0]?.id ?? "");
+    setTenantId(a.tenantId ?? "");
     setTargetAudience(normalizeAnnouncementAudience(a.targetAudience));
     setStartDateInput(toDateInputValue(a.startDate));
     setEndDateInput(toDateInputValue(a.endDate));
@@ -582,9 +582,6 @@ export default function AnnouncementsPage() {
                   type="button"
                   onClick={() => {
                     setScope("Regional");
-                    if (tenantId.length === 0 && activeTenants.length > 0) {
-                      setTenantId(activeTenants[0].id);
-                    }
                   }}
                   className={`flex items-start gap-2.5 p-3 rounded-xl border text-left transition-all ${
                     scope === "Regional"

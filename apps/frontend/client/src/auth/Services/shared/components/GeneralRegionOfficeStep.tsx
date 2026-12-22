@@ -107,7 +107,7 @@ export function GeneralRegionOfficeStep({
           </Text>
         </View>
         <Select
-          placeholder="Select NTC Region..."
+          placeholder="Select Regional Office"
           value={selectedRegionId}
           error={errors?.["selectedRegionId"] || errors?.["region"]}
           onValueChange={(val: string) => {
@@ -138,7 +138,7 @@ export function GeneralRegionOfficeStep({
           </Text>
         </View>
         <Select
-          placeholder={selectedRegionId ? "Select NTC Field Office..." : "Select Region first..."}
+          placeholder={selectedRegionId ? "Select Field Office" : "Select Regional Office first"}
           value={selectedOfficeId}
           error={errors?.["selectedOfficeId"] || errors?.["office"]}
           onValueChange={setSelectedOfficeId}

@@ -106,10 +106,15 @@ export function RegionSelectionModal({
     }
   }, [visible]);
 
-  // Automatically select the first authorized active region when memberships load
+  // Clear stale selection if it is no longer among active memberships;
+  // do not auto-select the first region when the user has multiple choices so they pick intentionally.
   useEffect(() => {
-    if (activeMemberships.length > 0 && selectedRegion.length === 0) {
-      setSelectedRegion(activeMemberships[0].regionCode);
+    if (
+      selectedRegion.length > 0 &&
+      activeMemberships.length > 0 &&
+      !activeMemberships.some((m) => m.regionCode === selectedRegion)
+    ) {
+      setSelectedRegion("");
     }
   }, [activeMemberships, selectedRegion]);
 
@@ -268,8 +273,15 @@ export function RegionSelectionModal({
               >
                 <View style={styles.dropdownInner}>
                   <Lucide name="map-pin" size={18} color={colors.textMuted} />
-                  <Text style={[styles.dropdownValue, { color: colors.text }]}>
-                    {activeMemberships.find((m) => m.regionCode === selectedRegion)?.regionName ?? selectedRegion}
+                  <Text
+                    style={[
+                      styles.dropdownValue,
+                      { color: selectedRegion.length > 0 ? colors.text : colors.textMuted },
+                    ]}
+                  >
+                    {selectedRegion.length > 0
+                      ? (activeMemberships.find((m) => m.regionCode === selectedRegion)?.regionName ?? selectedRegion)
+                      : "Select Regional Office"}
                   </Text>
                 </View>
                 <Lucide

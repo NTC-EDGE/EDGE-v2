@@ -37,14 +37,11 @@ export function EmployeeForm({ formState, isMobile, tenantId, isEditing = false 
   useEffect(() => {
     if (fieldOffices.length === 0) return;
     const trimmedOffice = (currentFieldOffice ?? '').trim();
-    const matchesExisting = fieldOffices.some(
-      (fo) => fo.name.toLowerCase() === trimmedOffice.toLowerCase()
-    );
-    if (!trimmedOffice || !matchesExisting) {
-      const mainOffice = fieldOffices.find((fo) => fo.category === 'Main') ?? fieldOffices[0];
-      if (mainOffice !== undefined) {
-        form.setValue('fieldOffice', mainOffice.name, { shouldValidate: true });
-      }
+    if (
+      trimmedOffice.length > 0 &&
+      !fieldOffices.some((fo) => fo.name.toLowerCase() === trimmedOffice.toLowerCase())
+    ) {
+      form.setValue('fieldOffice', '', { shouldValidate: true });
     }
   }, [fieldOffices, currentFieldOffice, form]);
 

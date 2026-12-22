@@ -70,7 +70,7 @@ export default function BarangaysPage() {
 
   // Handlers
   const handleOpenCreate = () => {
-    setMunicipalityId(municipalities[0]?.id ?? "");
+    setMunicipalityId("");
     setCode("");
     setName("");
     setFormError(null);

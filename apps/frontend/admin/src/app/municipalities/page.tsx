@@ -70,7 +70,7 @@ export default function MunicipalitiesPage() {
 
   // Handlers
   const handleOpenCreate = () => {
-    setProvinceId(provinces[0]?.id ?? "");
+    setProvinceId("");
     setCode("");
     setName("");
     setFormError(null);

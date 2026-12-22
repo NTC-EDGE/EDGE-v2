@@ -100,7 +100,7 @@ export default function TenantsPage() {
       name: "",
       code: "",
       description: "",
-      regionId: regions.length > 0 ? regions[0].id : "",
+      regionId: "",
       isActive: true,
     });
     setErrorMsg(null);
@@ -153,6 +153,12 @@ export default function TenantsPage() {
 
   const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!formData.regionId) {
+      const msg = "Please select a Regional Office / Region.";
+      setErrorMsg(msg);
+      setToast({ message: msg, type: "error" });
+      return;
+    }
     setSubmitting(true);
     setErrorMsg(null);
 
@@ -182,6 +188,12 @@ export default function TenantsPage() {
   const handleEditSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (selectedTenant === null) return;
+    if (!formData.regionId) {
+      const msg = "Please select a Regional Office / Region.";
+      setErrorMsg(msg);
+      setToast({ message: msg, type: "error" });
+      return;
+    }
 
     setSubmitting(true);
     setErrorMsg(null);
@@ -495,6 +507,9 @@ export default function TenantsPage() {
                   onChange={(e) => setFormData({ ...formData, regionId: e.target.value })}
                   className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-lg text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
                 >
+                  <option value="" disabled>
+                    Select Regional Office / Region...
+                  </option>
                   {regions.map((reg) => (
                     <option key={reg.id} value={reg.id}>
                       {reg.name} ({reg.code})
@@ -582,6 +597,9 @@ export default function TenantsPage() {
                   onChange={(e) => setFormData({ ...formData, regionId: e.target.value })}
                   className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-lg text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
                 >
+                  <option value="" disabled>
+                    Select Regional Office / Region...
+                  </option>
                   {regions.map((reg) => (
                     <option key={reg.id} value={reg.id}>
                       {reg.name} ({reg.code})

@@ -229,15 +229,7 @@ export function useGeneralServiceWizard(
 
   React.useEffect(() => {
     if (rawTenants.length === 0) return;
-    if (tenants.length > 0) {
-      const isCurrentVisible = tenants.some((t) => t.id === selectedRegionId);
-      if (!selectedRegionId || !isCurrentVisible) {
-        const firstTenant = tenants[0];
-        if (firstTenant !== undefined) {
-          setSelectedRegionId(firstTenant.id);
-        }
-      }
-    } else if (selectedRegionId) {
+    if (selectedRegionId && !tenants.some((t) => t.id === selectedRegionId)) {
       setSelectedRegionId("");
     }
   }, [rawTenants.length, tenants, selectedRegionId]);
@@ -920,9 +912,7 @@ export function useGeneralServiceWizard(
           officeList = res.items;
         }
         setOffices(officeList);
-        if (officeList.length > 0) {
-          setSelectedOfficeId(officeList[0].id);
-        } else {
+        if (selectedOfficeId && !officeList.some((o) => o.id === selectedOfficeId)) {
           setSelectedOfficeId("");
         }
       } catch (err) {

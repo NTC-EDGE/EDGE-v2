@@ -36,12 +36,8 @@ export function AssignExistingUserSection({
 
   useEffect(() => {
     if (fieldOffices.length === 0) return;
-    const matchesExisting = fieldOffices.some((fo) => fo.id === selectedFieldOfficeId);
-    if (!selectedFieldOfficeId || !matchesExisting) {
-      const mainOffice = fieldOffices.find((fo) => fo.category === 'Main') ?? fieldOffices[0];
-      if (mainOffice !== undefined) {
-        setSelectedFieldOfficeId(mainOffice.id);
-      }
+    if (selectedFieldOfficeId && !fieldOffices.some((fo) => fo.id === selectedFieldOfficeId)) {
+      setSelectedFieldOfficeId('');
     }
   }, [fieldOffices, selectedFieldOfficeId]);
   const [position, setPosition] = useState('');

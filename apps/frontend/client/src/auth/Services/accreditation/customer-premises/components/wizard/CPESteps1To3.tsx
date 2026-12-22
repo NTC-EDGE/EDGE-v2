@@ -42,9 +42,9 @@ export function CPESteps1To3({
     return (
       <View>
         <Text style={styles.stepSubtitle}>Select from which region you intend to apply:</Text>
-        <Text style={styles.selectLabel}>Region</Text>
+        <Text style={styles.selectLabel}>Regional Office*</Text>
         <Select
-          placeholder="Region"
+          placeholder="Select Regional Office"
           value={selectedRegionId}
           onValueChange={(val) => {
             setSelectedRegionId(val);
@@ -52,9 +52,9 @@ export function CPESteps1To3({
           }}
           options={tenants.map((t) => ({ label: t.name, value: t.id }))}
         />
-        <Text style={styles.selectLabel}>Select Office:</Text>
+        <Text style={styles.selectLabel}>Field Office*</Text>
         <Select
-          placeholder="Offices*"
+          placeholder={selectedRegionId ? "Select Field Office" : "Select Regional Office first"}
           value={selectedOfficeId}
           onValueChange={setSelectedOfficeId}
           options={offices.map((o) => ({ label: o.name, value: o.id }))}
