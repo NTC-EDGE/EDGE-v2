@@ -5,6 +5,9 @@ namespace EDGE.Application.Applications.Dtos;
 /// </summary>
 public class RegionalSignatoriesDto
 {
+    public string? CommissionerName { get; set; }
+    public string? CommissionerTitle { get; set; }
+    public string? CommissionerSignature { get; set; }
     public string? ChiefEodName { get; set; }
     public string? ChiefEodTitle { get; set; }
     public string? ChiefEodSignature { get; set; }

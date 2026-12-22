@@ -9,6 +9,8 @@ import {
 import { resolveEffectiveTenantId } from '../utils/tenantUtils';
 
 export const DEFAULT_REPORT_SIGNATORIES: ReportSignatoriesDto = {
+  commissionerName: '',
+  commissionerTitle: 'Commissioner',
   regionalDirectorName: '',
   regionalDirectorTitle: 'Regional Director',
   chiefEodName: '',
@@ -141,7 +143,9 @@ export const updateTenantConfig = async (
       config.endorsementOnlyEvaluationRoles ?? [...DEFAULT_ENDORSEMENT_ONLY_EVALUATION_ROLES],
     soaApprovalSignatoryMode:
       config.soaApprovalSignatoryMode ?? DEFAULT_TENANT_CONFIG.soaApprovalSignatoryMode,
-    reportSignatories: config.reportSignatories ?? DEFAULT_REPORT_SIGNATORIES,
+    reportSignatories: config.reportSignatories !== undefined
+      ? { ...DEFAULT_REPORT_SIGNATORIES, ...config.reportSignatories }
+      : DEFAULT_REPORT_SIGNATORIES,
   };
 };
 

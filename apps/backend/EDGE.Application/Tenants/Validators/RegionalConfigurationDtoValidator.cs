@@ -29,6 +29,8 @@ public class RegionalConfigurationDtoValidator : AbstractValidator<RegionalConfi
 
         When(x => x.ReportSignatories != null, () =>
         {
+            RuleFor(x => x.ReportSignatories!.CommissionerName).MaximumLength(150);
+            RuleFor(x => x.ReportSignatories!.CommissionerTitle).MaximumLength(150);
             RuleFor(x => x.ReportSignatories!.RegionalDirectorName).MaximumLength(150);
             RuleFor(x => x.ReportSignatories!.RegionalDirectorTitle).MaximumLength(150);
             RuleFor(x => x.ReportSignatories!.ChiefEodName).MaximumLength(150);

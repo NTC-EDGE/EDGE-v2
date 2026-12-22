@@ -339,6 +339,15 @@ public static class IssuedDocumentPrintMapper
                 mergedSignatories.RegionalDirectorSignature ?? mergedSignatories.ChiefEodSignature);
         }
 
+        model.CommissionerName = !string.IsNullOrWhiteSpace(mergedSignatories.CommissionerName)
+            ? mergedSignatories.CommissionerName.Trim()
+            : null;
+        model.CommissionerTitle = !string.IsNullOrWhiteSpace(mergedSignatories.CommissionerTitle)
+            ? mergedSignatories.CommissionerTitle.Trim()
+            : SignatoryTitleResolver.DefaultCommissionerTitle;
+        model.CommissionerSignatureBytes = SignatoryImageHelper.TryDecodeInlineSignatureBytes(
+            mergedSignatories.CommissionerSignature);
+
         model.OriginalEvaluatorName = doc.OriginalEvaluatorName;
         model.EvaluatorName = !string.IsNullOrWhiteSpace(doc.OriginalEvaluatorName)
             ? doc.OriginalEvaluatorName.Trim()

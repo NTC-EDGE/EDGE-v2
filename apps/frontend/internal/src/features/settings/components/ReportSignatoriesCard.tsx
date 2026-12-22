@@ -41,6 +41,17 @@ interface SignatorySlotConfig {
 
 const SIGNATORY_SLOTS: readonly SignatorySlotConfig[] = [
   {
+    id: 'commissioner',
+    group: 'approving',
+    label: 'NTC Commissioner',
+    icon: 'award',
+    nameKey: 'commissionerName',
+    titleKey: 'commissionerTitle',
+    namePlaceholder: 'e.g., ELLA BLANCA B. LOPEZ',
+    titlePlaceholder: 'Commissioner',
+    usedIn: 'Issued Licenses, Permits, Certificates & Authorizations with Commissioner / By Authority of the Commissioner blocks',
+  },
+  {
     id: 'regional-director',
     group: 'approving',
     label: 'Regional Director',
@@ -112,6 +123,8 @@ const SIGNATORY_SLOTS: readonly SignatorySlotConfig[] = [
 
 function normalizeSignatories(input?: ReportSignatoriesDto): ReportSignatoriesDto {
   return {
+    commissionerName: input?.commissionerName ?? DEFAULT_REPORT_SIGNATORIES.commissionerName,
+    commissionerTitle: input?.commissionerTitle ?? DEFAULT_REPORT_SIGNATORIES.commissionerTitle,
     regionalDirectorName: input?.regionalDirectorName ?? DEFAULT_REPORT_SIGNATORIES.regionalDirectorName,
     regionalDirectorTitle: input?.regionalDirectorTitle ?? DEFAULT_REPORT_SIGNATORIES.regionalDirectorTitle,
     chiefEodName: input?.chiefEodName ?? DEFAULT_REPORT_SIGNATORIES.chiefEodName,
@@ -129,6 +142,8 @@ function normalizeSignatories(input?: ReportSignatoriesDto): ReportSignatoriesDt
 
 function areSignatoriesEqual(a: ReportSignatoriesDto, b: ReportSignatoriesDto): boolean {
   return (
+    a.commissionerName === b.commissionerName &&
+    a.commissionerTitle === b.commissionerTitle &&
     a.regionalDirectorName === b.regionalDirectorName &&
     a.regionalDirectorTitle === b.regionalDirectorTitle &&
     a.chiefEodName === b.chiefEodName &&
@@ -288,6 +303,7 @@ export function ReportSignatoriesCard({
 
   const configuredCount = useMemo(() => {
     const names = [
+      formState.commissionerName,
       formState.regionalDirectorName,
       formState.chiefEodName,
       formState.examProctorName,
@@ -333,6 +349,8 @@ export function ReportSignatoriesCard({
     setIsSaving(true);
     try {
       const trimmedPayload: ReportSignatoriesDto = {
+        commissionerName: formState.commissionerName.trim(),
+        commissionerTitle: formState.commissionerTitle.trim(),
         regionalDirectorName: formState.regionalDirectorName.trim(),
         regionalDirectorTitle: formState.regionalDirectorTitle.trim(),
         chiefEodName: formState.chiefEodName.trim(),
@@ -583,7 +601,7 @@ export function ReportSignatoriesCard({
                     { color: isDark ? colors.brand[400] : colors.brand.primary },
                   ]}
                 >
-                  {configuredCount}/6 Assigned
+                  {configuredCount}/{SIGNATORY_SLOTS.length} Assigned
                 </Text>
               </View>
             </View>

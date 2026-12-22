@@ -12,6 +12,7 @@ namespace EDGE.Application.Applications.Helpers;
 /// </summary>
 public static class SignatoryTitleResolver
 {
+    public const string DefaultCommissionerTitle = "Commissioner";
     public const string DefaultRegionalDirectorTitle = "Regional Director";
     public const string DefaultChiefEodTitle = "Chief, Enforcement & Operations Division";
     public const string DefaultRegionalAccountantTitle = "Regional Accountant III";
@@ -38,12 +39,20 @@ public static class SignatoryTitleResolver
             RegionName = live?.RegionName,
             RegionCode = live?.RegionCode,
             OfficeName = live?.OfficeName,
+            CommissionerSignature = live?.CommissionerSignature,
             ChiefEodSignature = live?.ChiefEodSignature,
             RegionalDirectorSignature = live?.RegionalDirectorSignature,
             AccountantSignature = live?.AccountantSignature,
             CollectingOfficerSignature = live?.CollectingOfficerSignature,
             ExamProctorSignature = live?.ExamProctorSignature
         };
+
+        (merged.CommissionerName, merged.CommissionerTitle) = ResolveSlot(
+            configured?.CommissionerName,
+            configured?.CommissionerTitle,
+            DefaultCommissionerTitle,
+            live?.CommissionerName,
+            live?.CommissionerTitle);
 
         (merged.RegionalDirectorName, merged.RegionalDirectorTitle) = ResolveSlot(
             configured?.RegionalDirectorName,
@@ -103,6 +112,10 @@ public static class SignatoryTitleResolver
             return null;
         }
 
+        if (NamesMatch(target, configured.CommissionerName) && !string.IsNullOrWhiteSpace(configured.CommissionerTitle))
+        {
+            return configured.CommissionerTitle.Trim();
+        }
         if (NamesMatch(target, configured.RegionalDirectorName) && !string.IsNullOrWhiteSpace(configured.RegionalDirectorTitle))
         {
             return configured.RegionalDirectorTitle.Trim();

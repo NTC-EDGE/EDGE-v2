@@ -322,4 +322,145 @@ public class SignatoryOfficialDesignationTests
         var acroForm = iText.Forms.PdfAcroForm.GetAcroForm(pdfDoc, false);
         Assert.True(acroForm == null || acroForm.GetAllFormFields().Count == 0);
     }
+
+    [Fact]
+    public void IssuedDocument_MapsConfiguredCommissionerSignatory_AndRendersAcrossAllCommissionerTemplates()
+    {
+        var doc = new IssuedDocumentDetail
+        {
+            Id = Guid.NewGuid(),
+            DocumentType = "License",
+            FormNumber = "LIC-2026-COMM-01",
+            LicenseNumber = "LIC-2026-COMM-01",
+            IssueDate = new DateTime(2026, 12, 22),
+            ExpiryDate = new DateTime(2029, 12, 22)
+        };
+
+        var configured = new ReportSignatoriesDto
+        {
+            CommissionerName = "ELLA BLANCA B. LOPEZ",
+            CommissionerTitle = "Commissioner",
+            RegionalDirectorName = "ENGR. CARLOS M. REYES",
+            RegionalDirectorTitle = "Regional Director"
+        };
+
+        var mapped = IssuedDocumentPrintMapper.MapToPrintModel(doc, app: null, regionalSignatories: null, configuredSignatories: configured);
+        Assert.Equal("ELLA BLANCA B. LOPEZ", mapped.CommissionerName);
+        Assert.Equal("Commissioner", mapped.CommissionerTitle);
+
+        var asm = typeof(FormPrintingService).Assembly;
+        var resourcePrefix = "EDGE.Infrastructure.Printing.Templates.";
+        var serviceTemplates = System.Linq.Enumerable.Where(
+            asm.GetManifestResourceNames(),
+            r => r.StartsWith(resourcePrefix + "Service-", StringComparison.OrdinalIgnoreCase) &&
+                 r.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(r => r, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        Assert.NotEmpty(serviceTemplates);
+
+        var commissionerTemplatesChecked = 0;
+        var missingCommissionerInOutput = new List<string>();
+        var leftoverPlaceholderWhenBlank = new List<string>();
+
+        foreach (var resourceName in serviceTemplates)
+        {
+            using var stream = asm.GetManifestResourceStream(resourceName);
+            if (stream == null) continue;
+            using var ms = new MemoryStream();
+            stream.CopyTo(ms);
+            var templateBytes = ms.ToArray();
+            var fileName = resourceName[resourcePrefix.Length..];
+
+            bool hasCommissionerField;
+            bool hasStandaloneCommissionerCaption = false;
+            using (var probeMs = new MemoryStream(templateBytes))
+            using (var probeReader = new PdfReader(probeMs))
+            using (var probeDoc = new PdfDocument(probeReader))
+            {
+                var probeForm = iText.Forms.PdfAcroForm.GetAcroForm(probeDoc, false);
+                var allFieldKeys = probeForm?.GetAllFormFields()?.Keys.ToList() ?? new List<string>();
+                hasCommissionerField = allFieldKeys.Any(k =>
+                    k.Contains("commissioner", StringComparison.OrdinalIgnoreCase) ||
+                    k.Contains("commisioner", StringComparison.OrdinalIgnoreCase));
+
+                for (int p = 1; p <= probeDoc.GetNumberOfPages(); p++)
+                {
+                    var pageText = PdfTextExtractor.GetTextFromPage(probeDoc.GetPage(p)) ?? string.Empty;
+                    foreach (var rawLine in pageText.Split('\n'))
+                    {
+                        var trimmedLine = Regex.Replace(rawLine.Trim(), @"\s+", " ");
+                        if (string.Equals(trimmedLine, "Commissioner", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(trimmedLine, "NTC Commissioner", StringComparison.OrdinalIgnoreCase))
+                        {
+                            hasStandaloneCommissionerCaption = true;
+                            break;
+                        }
+                    }
+                    if (hasStandaloneCommissionerCaption) break;
+                }
+            }
+
+            if (!hasCommissionerField && !hasStandaloneCommissionerCaption)
+            {
+                continue;
+            }
+
+            commissionerTemplatesChecked++;
+
+            var filledWithComm = EDGE.Infrastructure.Printing.Services.AcroForm.IssuedDocumentAcroFormFiller.Fill(
+                templateBytes,
+                new IssuedDocumentModel
+                {
+                    TemplateName = fileName,
+                    LicenseeName = "Juan Dela Cruz",
+                    RegionalOffice = "NTC Central Office",
+                    SignatoryName = "ENGR. CARLOS M. REYES",
+                    SignatoryTitle = "Regional Director",
+                    CommissionerName = "ELLA BLANCA B. LOPEZ",
+                    CommissionerTitle = "Acting Commissioner",
+                    IssueDate = new DateTime(2026, 12, 22)
+                });
+            var textWithComm = ExtractAllNormalizedText(filledWithComm);
+            if (!textWithComm.Contains("ELLA BLANCA B. LOPEZ", StringComparison.Ordinal))
+            {
+                missingCommissionerInOutput.Add($"{fileName} (hasField={hasCommissionerField}, hasStandaloneCaption={hasStandaloneCommissionerCaption})");
+            }
+            if (!textWithComm.Contains("Acting Commissioner", StringComparison.Ordinal))
+            {
+                missingCommissionerInOutput.Add($"{fileName} (missing custom CommissionerTitle)");
+            }
+
+            var filledBlankComm = EDGE.Infrastructure.Printing.Services.AcroForm.IssuedDocumentAcroFormFiller.Fill(
+                templateBytes,
+                new IssuedDocumentModel
+                {
+                    TemplateName = fileName,
+                    LicenseeName = "Juan Dela Cruz",
+                    RegionalOffice = "NTC Central Office",
+                    SignatoryName = "ENGR. CARLOS M. REYES",
+                    SignatoryTitle = "Regional Director",
+                    CommissionerName = null,
+                    CommissionerTitle = "Commissioner",
+                    IssueDate = new DateTime(2026, 12, 22)
+                });
+            var textBlankComm = ExtractAllNormalizedText(filledBlankComm);
+            // Verify we didn't inject a duplicate "COMMISSIONER" placeholder beyond any static template wording
+            var rawTemplateText = ExtractAllNormalizedText(templateBytes);
+            var rawCommCount = Regex.Matches(rawTemplateText, @"\bCOMMISSIONER\b").Count;
+            var blankCommCount = Regex.Matches(textBlankComm, @"\bCOMMISSIONER\b").Count;
+            if (blankCommCount > rawCommCount)
+            {
+                leftoverPlaceholderWhenBlank.Add($"{fileName} (template={rawCommCount}, blankOut={blankCommCount})");
+            }
+        }
+
+        Assert.True(commissionerTemplatesChecked >= 10, $"Expected Commissioner signatory blocks across issued templates, found {commissionerTemplatesChecked}.");
+        Assert.True(
+            missingCommissionerInOutput.Count == 0,
+            "Templates with Commissioner missing configured CommissionerName:\n" + string.Join("\n", missingCommissionerInOutput));
+        Assert.True(
+            leftoverPlaceholderWhenBlank.Count == 0,
+            "Templates printing literal COMMISSIONER when blank:\n" + string.Join("\n", leftoverPlaceholderWhenBlank));
+    }
 }

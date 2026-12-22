@@ -125,6 +125,7 @@ public class IssuedDocumentModel
     public string SignatoryName { get; set; } = "REGIONAL DIRECTOR";
     public string SignatoryTitle { get; set; } = "Regional Director / Authorized Signatory";
     public string? CommissionerName { get; set; }
+    public string? CommissionerTitle { get; set; }
     public string? EvaluatorName { get; set; }
     public string? EvaluatorLabel { get; set; }
     public string OfficeName { get; set; } = "NATIONAL TELECOMMUNICATIONS COMMISSION";
@@ -136,6 +137,7 @@ public class IssuedDocumentModel
     public string? OriginalEvaluatorName { get; set; }
 
     // Optional e-signature images resolved from Regional Signatories configuration
+    public byte[]? CommissionerSignatureBytes { get; set; }
     public byte[]? SignatorySignatureBytes { get; set; }
     public byte[]? EvaluatorSignatureBytes { get; set; }
 

@@ -22,6 +22,8 @@ export type SoaApprovalSignatoryMode =
   | 'ChiefEod';
 
 export interface ReportSignatoriesDto {
+  commissionerName: string;
+  commissionerTitle: string;
   regionalDirectorName: string;
   regionalDirectorTitle: string;
   chiefEodName: string;

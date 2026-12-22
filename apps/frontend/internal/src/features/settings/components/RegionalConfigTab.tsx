@@ -764,6 +764,7 @@ export function RegionalConfigTab({
 
     if (reportSignatories === undefined) return { label: modeShort, configured: 0 };
     const names = [
+      reportSignatories.commissionerName,
       reportSignatories.regionalDirectorName,
       reportSignatories.chiefEodName,
       reportSignatories.examProctorName,
@@ -773,7 +774,7 @@ export function RegionalConfigTab({
     ];
     const configured = names.filter((n) => typeof n === 'string' && n.trim().length > 0).length;
     return {
-      label: configured > 0 ? `${configured}/6 Set • ${modeShort}` : modeShort,
+      label: configured > 0 ? `${configured}/${names.length} Set • ${modeShort}` : modeShort,
       configured,
     };
   }, [reportSignatories, soaApprovalSignatoryMode]);
@@ -986,8 +987,10 @@ export function RegionalConfigTab({
                       <View style={styles.commissionerRow}>
                         <Lucide name="user-check" size={13} color={colors.textMuted} />
                         <Text style={[styles.commissionerText, { color: colors.text }]}>
-                          {card.commissionerName || 'Comm. Ella Blanca B. Lopez'}{' '}
-                          <Text style={{ color: colors.textMuted, fontSize: 11 }}>(NTC Commissioner)</Text>
+                          {(reportSignatories?.commissionerName?.trim() || card.commissionerName?.trim() || 'Not configured')}{' '}
+                          <Text style={{ color: colors.textMuted, fontSize: 11 }}>
+                            ({reportSignatories?.commissionerTitle?.trim() || 'NTC Commissioner'})
+                          </Text>
                         </Text>
                       </View>
 

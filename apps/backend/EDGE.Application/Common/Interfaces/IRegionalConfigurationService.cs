@@ -55,6 +55,8 @@ public static class SoaApprovalSignatoryModes
 
 public class ReportSignatoriesDto
 {
+    public string CommissionerName { get; set; } = string.Empty;
+    public string CommissionerTitle { get; set; } = "Commissioner";
     public string RegionalDirectorName { get; set; } = string.Empty;
     public string RegionalDirectorTitle { get; set; } = "Regional Director";
     public string ChiefEodName { get; set; } = string.Empty;

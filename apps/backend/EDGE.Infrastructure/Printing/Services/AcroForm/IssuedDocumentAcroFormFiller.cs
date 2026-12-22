@@ -212,7 +212,61 @@ public static class IssuedDocumentAcroFormFiller
                 Set("Director", director);
                 Set("Director.", director);
                 Set("directorX", director);
-                Set("Commissioner", model.CommissionerName ?? "COMMISSIONER");
+
+                var commissionerFieldNames = FindMatchingFieldNames(
+                    form,
+                    key => (key.Contains("commissioner", StringComparison.OrdinalIgnoreCase) ||
+                            key.Contains("commisioner", StringComparison.OrdinalIgnoreCase)) &&
+                           !key.Contains("title", StringComparison.OrdinalIgnoreCase) &&
+                           !key.Contains("position", StringComparison.OrdinalIgnoreCase) &&
+                           !key.Contains("designation", StringComparison.OrdinalIgnoreCase) &&
+                           !key.Contains("signature", StringComparison.OrdinalIgnoreCase),
+                    includeButtons: false);
+                var commissionerTitleFieldNames = FindMatchingFieldNames(
+                    form,
+                    key => (key.Contains("commissioner", StringComparison.OrdinalIgnoreCase) ||
+                            key.Contains("commisioner", StringComparison.OrdinalIgnoreCase)) &&
+                           (key.Contains("title", StringComparison.OrdinalIgnoreCase) ||
+                            key.Contains("position", StringComparison.OrdinalIgnoreCase) ||
+                            key.Contains("designation", StringComparison.OrdinalIgnoreCase)),
+                    includeButtons: false);
+
+                var commissionerName = !string.IsNullOrWhiteSpace(model.CommissionerName)
+                    ? model.CommissionerName.Trim()
+                    : null;
+                if (!string.IsNullOrWhiteSpace(commissionerName))
+                {
+                    foreach (var commField in commissionerFieldNames)
+                    {
+                        Set(commField, commissionerName);
+                    }
+                    Set("Commissioner", commissionerName);
+                    Set("Commissioner.", commissionerName);
+                    Set("CommissionerName", commissionerName);
+                }
+                else
+                {
+                    // Clear any baked-in placeholder default value (e.g. "COMMISSIONER") inside the AcroForm field
+                    foreach (var commField in commissionerFieldNames
+                        .Concat(new[] { "Commissioner", "Commissioner.", "CommissionerName" })
+                        .Distinct(StringComparer.OrdinalIgnoreCase))
+                    {
+                        var field = form.GetField(commField);
+                        if (field != null && !string.IsNullOrWhiteSpace(field.GetValueAsString()))
+                        {
+                            field.SetValue(string.Empty);
+                        }
+                    }
+                }
+
+                var hasCommissionerTitleField = commissionerTitleFieldNames.Count > 0;
+                if (hasCommissionerTitleField && !string.IsNullOrWhiteSpace(model.CommissionerTitle))
+                {
+                    foreach (var commTitleField in commissionerTitleFieldNames)
+                    {
+                        Set(commTitleField, model.CommissionerTitle);
+                    }
+                }
 
                 var hasDirectorTitleField = form.GetField("DirectorPosition") != null
                     || form.GetField("DirectorTitle") != null
@@ -227,6 +281,10 @@ public static class IssuedDocumentAcroFormFiller
                 }
 
                 var (dirNamePage, dirNameRect) = ExtractWidgetLocation(pdfDoc, form, "Director", "Director.", "directorX");
+                var (commNamePage, commNameRect) = ExtractWidgetLocation(
+                    pdfDoc,
+                    form,
+                    commissionerFieldNames.Concat(new[] { "Commissioner", "Commissioner.", "CommissionerName" }).Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
                 var (regionPage, regionRect) = ExtractWidgetLocation(pdfDoc, form, "Region", "Region.");
 
                 // Detect templates (such as Service-1-Admission-Slip.pdf) where the Region field sits directly
@@ -275,6 +333,7 @@ public static class IssuedDocumentAcroFormFiller
                 var (qrPage, qrRect) = ExtractWidgetLocation(pdfDoc, form, "QRCode");
                 var (photoPage, photoRect) = ExtractWidgetLocation(pdfDoc, form, "ApplicantPhoto", "Photo", "Picture");
                 var (dirSigPage, dirSigRect) = ExtractWidgetLocation(pdfDoc, form, "DirectorSignature", "Signature", "Director_Signature", "RDSignature", "Signature1");
+                var (commSigPage, commSigRect) = ExtractWidgetLocation(pdfDoc, form, "CommissionerSignature", "CommissionerSignature.", "Commissioner_Signature");
                 var (evalSigPage, evalSigRect) = ExtractWidgetLocation(pdfDoc, form, "EvaluatorSignature", "Evaluator_Signature");
                 var (_, evalNameRect) = ExtractWidgetLocation(pdfDoc, form, "Evaluator", "ProcessByEvaluation");
 
@@ -282,14 +341,25 @@ public static class IssuedDocumentAcroFormFiller
                 {
                     (dirSigPage, dirSigRect) = FindSignaturePushButtonNear(pdfDoc, form, dirNamePage, dirNameRect);
                 }
+                if (commSigRect == null && commNameRect != null)
+                {
+                    (commSigPage, commSigRect) = FindSignaturePushButtonNear(pdfDoc, form, commNamePage, commNameRect);
+                }
 
-                // Snapshot bounding rects of all populated non-Director fields before flattening
-                // so StampSignatoryTitleBelowDirector never over-stamps another filled AcroForm field.
+                // Snapshot bounding rects of all populated non-Director / non-Commissioner fields before flattening
+                // so signatory title stamps never over-stamp another filled AcroForm field.
                 var occupiedFieldRects = CollectOccupiedFieldRectangles(pdfDoc, form, dirNamePage, "Director", "Director.", "directorX");
+                var occupiedCommFieldRects = commNameRect != null
+                    ? CollectOccupiedFieldRectangles(
+                        pdfDoc,
+                        form,
+                        commNamePage,
+                        commissionerFieldNames.Concat(new[] { "Commissioner", "Commissioner.", "CommissionerName" }).Distinct(StringComparer.OrdinalIgnoreCase).ToArray())
+                    : new List<iText.Kernel.Geom.Rectangle>();
 
                 // Remove button placeholder widgets (including any generic push-button image placeholders)
                 // so FlattenFields does not paint opaque boxes or broken-picture icons onto the PDF.
-                RemoveButtonPlaceholders(form, "QRCode", "ApplicantPhoto", "Photo", "Picture", "DirectorSignature", "EvaluatorSignature", "CommissionerSignature", "Signature");
+                RemoveButtonPlaceholders(form, "QRCode", "ApplicantPhoto", "Photo", "Picture", "DirectorSignature", "EvaluatorSignature", "CommissionerSignature", "CommissionerSignature.", "Signature");
                 SignatoryImageHelper.RemoveAllPushButtonPlaceholders(form);
 
                 // Flatten all form fields to bake values into the statutory template
@@ -315,7 +385,12 @@ public static class IssuedDocumentAcroFormFiller
                 // 14. Stamp Applicant 1" x 1" Photo (or clean 1x1 frame) on top layer after flattening
                 StampApplicantPhoto(pdfDoc, photoPage, photoRect, model);
 
-                // 15. Stamp Regional Director & Evaluator e-Signatures cleanly above printed names when configured
+                // 15. Stamp Commissioner, Regional Director & Evaluator e-Signatures cleanly above printed names when configured
+                if (commSigRect != null && SignatoryImageHelper.IsSupportedRasterImage(model.CommissionerSignatureBytes))
+                {
+                    var safeCommSigRect = SignatoryImageHelper.ComputeSignatureRectAboveName(commSigRect, commNameRect);
+                    SignatoryImageHelper.StampSignatureCentered(pdfDoc, commSigPage, safeCommSigRect, model.CommissionerSignatureBytes);
+                }
                 if (dirSigRect != null && SignatoryImageHelper.IsSupportedRasterImage(model.SignatorySignatureBytes))
                 {
                     var safeDirSigRect = SignatoryImageHelper.ComputeSignatureRectAboveName(dirSigRect, dirNameRect);
@@ -336,14 +411,34 @@ public static class IssuedDocumentAcroFormFiller
                     !string.IsNullOrWhiteSpace(model.SignatoryTitle))
                 {
                     int dirPageNumber = pdfDoc.GetPageNumber(dirNamePage);
-                    StampSignatoryTitleBelowDirector(
+                    StampSignatoryTitleBelowName(
                         pdfDoc,
                         dirNamePage,
                         dirPageNumber,
                         templateBytes,
                         dirNameRect,
                         occupiedFieldRects,
-                        model.SignatoryTitle.Trim());
+                        model.SignatoryTitle.Trim(),
+                        isCommissioner: false);
+                }
+
+                // 16B. Stamp customized Commissioner Official Title / Designation below the Commissioner name line
+                //      when customized away from the pre-printed "Commissioner" caption.
+                if (!hasCommissionerTitleField &&
+                    commNameRect != null &&
+                    !string.IsNullOrWhiteSpace(model.CommissionerTitle) &&
+                    !string.Equals(model.CommissionerTitle.Trim(), "Commissioner", StringComparison.OrdinalIgnoreCase))
+                {
+                    int commPageNumber = pdfDoc.GetPageNumber(commNamePage);
+                    StampSignatoryTitleBelowName(
+                        pdfDoc,
+                        commNamePage,
+                        commPageNumber,
+                        templateBytes,
+                        commNameRect,
+                        occupiedCommFieldRects,
+                        model.CommissionerTitle.Trim(),
+                        isCommissioner: true);
                 }
             }
         }
@@ -351,14 +446,36 @@ public static class IssuedDocumentAcroFormFiller
         return outStream.ToArray();
     }
 
-    private static void StampSignatoryTitleBelowDirector(
+    private static List<string> FindMatchingFieldNames(
+        PdfAcroForm form,
+        Func<string, bool> predicate,
+        bool includeButtons)
+    {
+        var matches = new List<string>();
+        var allFields = form.GetAllFormFields();
+        if (allFields == null) return matches;
+
+        foreach (var kvp in allFields)
+        {
+            if (!includeButtons && kvp.Value is PdfButtonFormField) continue;
+            if (predicate(kvp.Key))
+            {
+                matches.Add(kvp.Key);
+            }
+        }
+
+        return matches;
+    }
+
+    private static void StampSignatoryTitleBelowName(
         PdfDocument pdfDoc,
         PdfPage page,
         int pageNumber,
         byte[] templateBytes,
-        iText.Kernel.Geom.Rectangle dirNameRect,
+        iText.Kernel.Geom.Rectangle nameRect,
         IReadOnlyList<iText.Kernel.Geom.Rectangle> occupiedFieldRects,
-        string officialTitle)
+        string officialTitle,
+        bool isCommissioner)
     {
         try
         {
@@ -367,12 +484,12 @@ public static class IssuedDocumentAcroFormFiller
 
             var pageSize = page.GetPageSize();
             const float titleBandHeight = 12f;
-            float bandX = Math.Max(12f, dirNameRect.GetX());
-            float bandWidth = Math.Min(pageSize.GetWidth() - bandX - 12f, Math.Max(dirNameRect.GetWidth(), 140f));
+            float bandX = Math.Max(12f, nameRect.GetX());
+            float bandWidth = Math.Min(pageSize.GetWidth() - bandX - 12f, Math.Max(nameRect.GetWidth(), 140f));
 
-            // Probe right beneath the Director field using a read-only reader over the original template bytes
+            // Probe right beneath the signatory name field using a read-only reader over the original template bytes
             // so we see only pre-printed static template captions (never newly flattened form values).
-            float candidateY = dirNameRect.GetY() - titleBandHeight - 1.5f;
+            float candidateY = nameRect.GetY() - titleBandHeight - 1.5f;
             bool needsMask = false;
 
             using (var probeStream = new MemoryStream(templateBytes))
@@ -418,11 +535,13 @@ public static class IssuedDocumentAcroFormFiller
                     }
 
                     var lower = existingText.ToLowerInvariant();
-                    bool isGenericSignatoryLabel =
-                        lower.Contains("regional director") ||
-                        lower.Equals("director") ||
-                        lower.Contains("authorized signatory") ||
-                        lower.Contains("signatory");
+                    bool isGenericSignatoryLabel = isCommissioner
+                        ? (lower.Equals("commissioner") || lower.Equals("ntc commissioner")) &&
+                          !lower.Contains("by authority")
+                        : lower.Contains("regional director") ||
+                          lower.Equals("director") ||
+                          lower.Contains("authorized signatory") ||
+                          lower.Contains("signatory");
 
                     if (isGenericSignatoryLabel)
                     {
@@ -430,7 +549,7 @@ public static class IssuedDocumentAcroFormFiller
                         break;
                     }
 
-                    // Preserve unrelated pre-printed captions (e.g., "APPROVED/DISAPPROVED" on Admission Slip)
+                    // Preserve unrelated pre-printed captions (e.g., "APPROVED/DISAPPROVED" or "By Authority of the commissioner:")
                     return;
                 }
             }
@@ -450,7 +569,7 @@ public static class IssuedDocumentAcroFormFiller
             }
 
             float textWidth = font.GetWidth(normalized, fontSize);
-            float centerX = dirNameRect.GetX() + (dirNameRect.GetWidth() / 2f);
+            float centerX = nameRect.GetX() + (nameRect.GetWidth() / 2f);
             float textX = Math.Max(12f, Math.Min(pageSize.GetWidth() - textWidth - 12f, centerX - (textWidth / 2f)));
             float baselineY = targetRect.GetY() + Math.Max(1.5f, (targetRect.GetHeight() - fontSize) / 2f);
 
@@ -458,11 +577,11 @@ public static class IssuedDocumentAcroFormFiller
             canvas.SaveState();
             if (needsMask)
             {
-                // Slightly widen the white mask horizontally while clamping strictly below the Director name line
+                // Slightly widen the white mask horizontally while clamping strictly below the signatory name line
                 // so pre-printed generic titles never peek out or collide with the new designation.
                 float maskX = Math.Max(10f, targetRect.GetX() - 4f);
                 float maskW = Math.Min(pageSize.GetWidth() - maskX - 10f, targetRect.GetWidth() + 8f);
-                float maskTop = Math.Min(targetRect.GetTop() + 1.5f, dirNameRect.GetY() - 0.5f);
+                float maskTop = Math.Min(targetRect.GetTop() + 1.5f, nameRect.GetY() - 0.5f);
                 float maskY = Math.Max(4f, targetRect.GetY() - 1f);
                 float maskH = Math.Max(targetRect.GetHeight(), maskTop - maskY);
                 canvas.SetFillColor(ColorConstants.WHITE);

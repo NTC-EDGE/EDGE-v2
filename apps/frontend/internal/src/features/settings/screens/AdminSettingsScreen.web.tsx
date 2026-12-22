@@ -257,7 +257,7 @@ export function AdminSettingsScreen(): React.ReactElement {
       requestAndComplaintRouting: tenantConfig.requestAndComplaintRouting,
       allowManualSoaNumber: tenantConfig.allowManualSoaNumber,
       allowManualOpNumber: tenantConfig.allowManualOpNumber,
-      commissionerName: 'Comm. Ella Blanca B. Lopez',
+      commissionerName: tenantConfig.reportSignatories?.commissionerName ?? '',
       supportEmail: tenantConfig.supportEmail ?? '',
       supportPhone: tenantConfig.supportPhone ?? '',
       badge: {

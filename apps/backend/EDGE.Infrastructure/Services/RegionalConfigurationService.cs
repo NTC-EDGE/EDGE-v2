@@ -157,15 +157,20 @@ public class RegionalConfigurationService : IRegionalConfigurationService
             : ParseEndorsementOnlyEvaluationRoles(endorsementOnlyRolesConfig.Value);
         var soaApprovalSignatoryMode = SoaApprovalSignatoryModes.Normalize(soaApprovalSignatoryModeConfig?.Value);
 
-        async Task<string> ReadSignatoryAsync(string fieldKey, string defaultValue)
+        async Task<string> ReadSignatoryAsync(string fieldKey, string defaultValue, bool allowGlobalFallback = false)
         {
             var cfg = await _systemConfigRepository.GetByKeyAsync($"TenantConfig:{resolvedTenantId}:Signatory:{fieldKey}", cancellationToken)
-                ?? await _systemConfigRepository.GetByKeyAsync($"RegionalConfig:{cleanCode}:Signatory:{fieldKey}", cancellationToken);
+                ?? await _systemConfigRepository.GetByKeyAsync($"RegionalConfig:{cleanCode}:Signatory:{fieldKey}", cancellationToken)
+                ?? (allowGlobalFallback
+                    ? await _systemConfigRepository.GetByKeyAsync($"GlobalSignatory:{fieldKey}", cancellationToken)
+                    : null);
             return !string.IsNullOrWhiteSpace(cfg?.Value) ? cfg.Value.Trim() : defaultValue;
         }
 
         var signatories = new ReportSignatoriesDto
         {
+            CommissionerName = await ReadSignatoryAsync("CommissionerName", string.Empty, allowGlobalFallback: true),
+            CommissionerTitle = await ReadSignatoryAsync("CommissionerTitle", "Commissioner", allowGlobalFallback: true),
             RegionalDirectorName = await ReadSignatoryAsync("RegionalDirectorName", string.Empty),
             RegionalDirectorTitle = await ReadSignatoryAsync("RegionalDirectorTitle", "Regional Director"),
             ChiefEodName = await ReadSignatoryAsync("ChiefEodName", string.Empty),
@@ -299,6 +304,15 @@ public class RegionalConfigurationService : IRegionalConfigurationService
         if (dto.ReportSignatories != null)
         {
             var s = dto.ReportSignatories;
+            var trimmedCommissionerName = (s.CommissionerName ?? string.Empty).Trim();
+            var resolvedCommissionerTitle = string.IsNullOrWhiteSpace(s.CommissionerTitle) ? "Commissioner" : s.CommissionerTitle.Trim();
+            await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:Signatory:CommissionerName", trimmedCommissionerName, $"NTC Commissioner signatory name for tenant {tenantId}", cancellationToken);
+            await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:Signatory:CommissionerTitle", resolvedCommissionerTitle, $"NTC Commissioner signatory title for tenant {tenantId}", cancellationToken);
+            if (!string.IsNullOrWhiteSpace(trimmedCommissionerName))
+            {
+                await SetOrUpdateConfigAsync("GlobalSignatory:CommissionerName", trimmedCommissionerName, "Default NTC Commissioner signatory name across regions", cancellationToken);
+                await SetOrUpdateConfigAsync("GlobalSignatory:CommissionerTitle", resolvedCommissionerTitle, "Default NTC Commissioner signatory title across regions", cancellationToken);
+            }
             await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:Signatory:RegionalDirectorName", (s.RegionalDirectorName ?? string.Empty).Trim(), $"Regional Director signatory name for tenant {tenantId}", cancellationToken);
             await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:Signatory:RegionalDirectorTitle", string.IsNullOrWhiteSpace(s.RegionalDirectorTitle) ? "Regional Director" : s.RegionalDirectorTitle.Trim(), $"Regional Director signatory title for tenant {tenantId}", cancellationToken);
             await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:Signatory:ChiefEodName", (s.ChiefEodName ?? string.Empty).Trim(), $"Chief EOD signatory name for tenant {tenantId}", cancellationToken);

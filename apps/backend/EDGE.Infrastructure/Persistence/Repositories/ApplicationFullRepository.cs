@@ -2824,6 +2824,45 @@ public class ApplicationFullRepository : IApplicationFullRepository
             dto.ExamProctorSignature = u.ESignature;
         }
 
+        // 6. Resolve NTC Commissioner (check active tenant members first, then Central Office fallback)
+        static bool IsCommissionerMember(Domain.Entities.TenantMember m)
+        {
+            static bool MatchesCommissionerText(string? text) =>
+                !string.IsNullOrWhiteSpace(text) &&
+                text.Contains("Commissioner", StringComparison.OrdinalIgnoreCase) &&
+                !text.Contains("Deputy", StringComparison.OrdinalIgnoreCase);
+
+            return (m.Role != null && (string.Equals(m.Role.Key, "commissioner", StringComparison.OrdinalIgnoreCase) ||
+                                       MatchesCommissionerText(m.Role.Name))) ||
+                   MatchesCommissionerText(m.Position) ||
+                   MatchesCommissionerText(m.Designation) ||
+                   MatchesCommissionerText(m.JobTitle);
+        }
+
+        var commissionerMember = members.FirstOrDefault(IsCommissionerMember);
+        if (commissionerMember == null && tenantId != EDGE.Domain.Constants.SeedConstants.DefaultTenantId)
+        {
+            var centralMembers = await _context.TenantMembers
+                .AsNoTracking()
+                .Include(tm => tm.Role)
+                .Include(tm => tm.User)
+                .Where(tm => !tm.IsDeleted && !tm.IsVacant && tm.UserId != null && tm.User != null && !tm.User.IsDeleted && tm.TenantId == EDGE.Domain.Constants.SeedConstants.DefaultTenantId)
+                .ToListAsync(cancellationToken);
+            commissionerMember = centralMembers.FirstOrDefault(IsCommissionerMember);
+        }
+
+        if (commissionerMember?.User != null)
+        {
+            var u = commissionerMember.User;
+            var middleInitial = !string.IsNullOrWhiteSpace(u.MiddleName) ? $" {u.MiddleName[0]}." : "";
+            var suffix = !string.IsNullOrWhiteSpace(u.Suffix) ? $" {u.Suffix}" : "";
+            dto.CommissionerName = $"{u.FirstName}{middleInitial} {u.LastName}{suffix}".Trim();
+            dto.CommissionerTitle = !string.IsNullOrWhiteSpace(commissionerMember.Designation)
+                ? commissionerMember.Designation
+                : (!string.IsNullOrWhiteSpace(commissionerMember.Position) ? commissionerMember.Position : (!string.IsNullOrWhiteSpace(commissionerMember.JobTitle) ? commissionerMember.JobTitle : null));
+            dto.CommissionerSignature = u.ESignature;
+        }
+
         return dto;
     }
 
