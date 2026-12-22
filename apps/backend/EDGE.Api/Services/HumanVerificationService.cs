@@ -13,14 +13,17 @@ public sealed record HumanChallengeIssueResult(
     string ChallengeToken,
     string Prompt,
     DateTimeOffset ExpiresAtUtc,
-    int MinSolveSeconds);
+    int MinSolveSeconds,
+    int MaxAttempts);
 
 public sealed record HumanChallengeVerifyResult(
     bool Succeeded,
     string? ErrorCode,
     string? Message,
+    string? VerificationId,
     string? VerificationToken,
-    DateTimeOffset? VerifiedUntilUtc);
+    DateTimeOffset? VerifiedUntilUtc,
+    int? AttemptsRemaining = null);
 
 public interface IHumanVerificationService
 {
@@ -30,18 +33,22 @@ public interface IHumanVerificationService
 
 /// <summary>
 /// Issues and verifies HMAC-SHA256 signed, one-time-use human verification challenges
-/// with IP binding, honeypot detection, expiration, and minimum human solve-time checks.
+/// with IP binding, honeypot detection, expiration, per-challenge retry limits,
+/// and minimum human solve-time checks.
 /// </summary>
 public sealed class HumanVerificationService : IHumanVerificationService
 {
     private const int DefaultChallengeLifetimeMinutes = 5;
     private const int DefaultVerificationLifetimeMinutes = 10;
     private const double DefaultMinSolveSeconds = 1.5;
+    private const int DefaultMaxAttemptsPerChallenge = 3;
 
     private readonly byte[] _signingKey;
     private readonly double _minSolveSeconds;
+    private readonly int _maxAttempts;
     private readonly TimeProvider _timeProvider;
     private readonly ConcurrentDictionary<string, DateTimeOffset> _redeemedChallenges = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, AttemptState> _failedAttempts = new(StringComparer.Ordinal);
     private int _operationCounter;
 
     public HumanVerificationService(IConfiguration configuration, TimeProvider? timeProvider = null)
@@ -58,6 +65,8 @@ public sealed class HumanVerificationService : IHumanVerificationService
 
         _minSolveSeconds = configuration.GetValue<double?>("Security:HumanChallengeMinSolveSeconds")
             ?? DefaultMinSolveSeconds;
+        _maxAttempts = Math.Max(1, configuration.GetValue<int?>("Security:HumanChallengeMaxAttempts")
+            ?? DefaultMaxAttemptsPerChallenge);
         _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
@@ -76,13 +85,14 @@ public sealed class HumanVerificationService : IHumanVerificationService
             ClientIpHash: ComputeSaltedHash(challengeId, NormalizeIp(clientIp)));
 
         var token = SignPayload(payload);
-        MaybePruneRedeemed(now);
+        MaybePruneTrackingState(now);
 
         return new HumanChallengeIssueResult(
             ChallengeToken: token,
             Prompt: prompt,
             ExpiresAtUtc: expiresAt,
-            MinSolveSeconds: (int)Math.Ceiling(_minSolveSeconds));
+            MinSolveSeconds: (int)Math.Ceiling(_minSolveSeconds),
+            MaxAttempts: _maxAttempts);
     }
 
     public HumanChallengeVerifyResult VerifyChallenge(
@@ -98,8 +108,10 @@ public sealed class HumanVerificationService : IHumanVerificationService
                 Succeeded: false,
                 ErrorCode: "BOT_DETECTED",
                 Message: "Human verification failed. Please refresh the challenge and try again.",
+                VerificationId: null,
                 VerificationToken: null,
-                VerifiedUntilUtc: null);
+                VerifiedUntilUtc: null,
+                AttemptsRemaining: 0);
         }
 
         if (!TryValidateAndReadPayload(challengeToken, out var payload) || payload == null)
@@ -108,21 +120,38 @@ public sealed class HumanVerificationService : IHumanVerificationService
                 Succeeded: false,
                 ErrorCode: "INVALID_CHALLENGE",
                 Message: "Verification challenge is invalid. Please request a new challenge.",
+                VerificationId: null,
                 VerificationToken: null,
-                VerifiedUntilUtc: null);
+                VerifiedUntilUtc: null,
+                AttemptsRemaining: 0);
         }
 
         var now = _timeProvider.GetUtcNow();
         var nowUnixMs = now.ToUnixTimeMilliseconds();
+        var challengeExpiry = DateTimeOffset.FromUnixTimeMilliseconds(payload.ExpiresAtUnixMs);
 
         if (nowUnixMs > payload.ExpiresAtUnixMs)
         {
             return new HumanChallengeVerifyResult(
                 Succeeded: false,
                 ErrorCode: "CHALLENGE_EXPIRED",
-                Message: "Verification challenge expired. Please solve a fresh challenge.",
+                Message: "Verification challenge expired. Loading a new check.",
+                VerificationId: null,
                 VerificationToken: null,
-                VerifiedUntilUtc: null);
+                VerifiedUntilUtc: null,
+                AttemptsRemaining: 0);
+        }
+
+        if (_redeemedChallenges.ContainsKey(payload.ChallengeId))
+        {
+            return new HumanChallengeVerifyResult(
+                Succeeded: false,
+                ErrorCode: "CHALLENGE_ALREADY_USED",
+                Message: "This challenge is no longer active. Please use the new check.",
+                VerificationId: null,
+                VerificationToken: null,
+                VerifiedUntilUtc: null,
+                AttemptsRemaining: 0);
         }
 
         var expectedIpHash = ComputeSaltedHash(payload.ChallengeId, NormalizeIp(clientIp));
@@ -132,8 +161,10 @@ public sealed class HumanVerificationService : IHumanVerificationService
                 Succeeded: false,
                 ErrorCode: "CHALLENGE_CONTEXT_MISMATCH",
                 Message: "Verification session changed. Please refresh the challenge and try again.",
+                VerificationId: null,
                 VerificationToken: null,
-                VerifiedUntilUtc: null);
+                VerifiedUntilUtc: null,
+                AttemptsRemaining: 0);
         }
 
         var elapsedSeconds = (nowUnixMs - payload.IssuedAtUnixMs) / 1000.0;
@@ -143,49 +174,114 @@ public sealed class HumanVerificationService : IHumanVerificationService
                 Succeeded: false,
                 ErrorCode: "SOLVED_TOO_FAST",
                 Message: "Please take a moment to complete the human check and try again.",
+                VerificationId: null,
                 VerificationToken: null,
-                VerifiedUntilUtc: null);
+                VerifiedUntilUtc: null,
+                AttemptsRemaining: GetAttemptsRemaining(payload.ChallengeId));
         }
 
         var normalizedAnswer = (answer ?? string.Empty).Trim();
         var actualAnswerHash = ComputeSaltedHash(payload.ChallengeId, normalizedAnswer);
         if (!FixedTimeEquals(actualAnswerHash, payload.AnswerHash))
         {
+            var failures = IncrementFailedAttempts(payload.ChallengeId, challengeExpiry);
+            var remaining = Math.Max(0, _maxAttempts - failures);
+
+            if (remaining <= 0)
+            {
+                // Burn the challenge permanently so a caller cannot brute-force retry the same prompt
+                _redeemedChallenges.TryAdd(payload.ChallengeId, challengeExpiry);
+                _failedAttempts.TryRemove(payload.ChallengeId, out _);
+
+                return new HumanChallengeVerifyResult(
+                    Succeeded: false,
+                    ErrorCode: "CHALLENGE_ATTEMPTS_EXCEEDED",
+                    Message: "Too many incorrect attempts. Loading a new verification check.",
+                    VerificationId: null,
+                    VerificationToken: null,
+                    VerifiedUntilUtc: null,
+                    AttemptsRemaining: 0);
+            }
+
+            var attemptWord = remaining == 1 ? "attempt" : "attempts";
             return new HumanChallengeVerifyResult(
                 Succeeded: false,
                 ErrorCode: "INCORRECT_ANSWER",
-                Message: "Incorrect answer. Please check the math and try again.",
+                Message: $"Incorrect answer. {remaining} {attemptWord} left.",
+                VerificationId: null,
                 VerificationToken: null,
-                VerifiedUntilUtc: null);
+                VerifiedUntilUtc: null,
+                AttemptsRemaining: remaining);
         }
 
-        var challengeExpiry = DateTimeOffset.FromUnixTimeMilliseconds(payload.ExpiresAtUnixMs);
         if (!_redeemedChallenges.TryAdd(payload.ChallengeId, challengeExpiry))
         {
             return new HumanChallengeVerifyResult(
                 Succeeded: false,
                 ErrorCode: "CHALLENGE_ALREADY_USED",
                 Message: "This challenge was already used. Please refresh for a new one.",
+                VerificationId: null,
                 VerificationToken: null,
-                VerifiedUntilUtc: null);
+                VerifiedUntilUtc: null,
+                AttemptsRemaining: 0);
         }
 
+        _failedAttempts.TryRemove(payload.ChallengeId, out _);
+
+        var receiptId = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
+        var verificationId = $"HV-{receiptId[..6]}";
         var verifiedUntil = now.AddMinutes(DefaultVerificationLifetimeMinutes);
         var verificationPayload = new VerificationReceiptPayload(
-            ReceiptId: Convert.ToHexString(RandomNumberGenerator.GetBytes(16)),
+            ReceiptId: receiptId,
+            VerificationId: verificationId,
             VerifiedAtUnixMs: nowUnixMs,
             ExpiresAtUnixMs: verifiedUntil.ToUnixTimeMilliseconds(),
             ClientIpHash: expectedIpHash);
 
         var verificationToken = SignPayload(verificationPayload);
-        MaybePruneRedeemed(now);
+        MaybePruneTrackingState(now);
 
         return new HumanChallengeVerifyResult(
             Succeeded: true,
             ErrorCode: null,
             Message: "Human verification passed.",
+            VerificationId: verificationId,
             VerificationToken: verificationToken,
-            VerifiedUntilUtc: verifiedUntil);
+            VerifiedUntilUtc: verifiedUntil,
+            AttemptsRemaining: null);
+    }
+
+    private int IncrementFailedAttempts(string challengeId, DateTimeOffset expiresAt)
+    {
+        var state = _failedAttempts.AddOrUpdate(
+            challengeId,
+            _ => new AttemptState { Count = 1, ExpiresAt = expiresAt },
+            (_, existing) =>
+            {
+                lock (existing)
+                {
+                    existing.Count += 1;
+                    return existing;
+                }
+            });
+
+        lock (state)
+        {
+            return state.Count;
+        }
+    }
+
+    private int GetAttemptsRemaining(string challengeId)
+    {
+        if (_failedAttempts.TryGetValue(challengeId, out var state))
+        {
+            lock (state)
+            {
+                return Math.Max(0, _maxAttempts - state.Count);
+            }
+        }
+
+        return _maxAttempts;
     }
 
     private static (string Prompt, string Answer) GenerateArithmeticPrompt()
@@ -265,7 +361,7 @@ public sealed class HumanVerificationService : IHumanVerificationService
         return Convert.ToHexString(hash);
     }
 
-    private void MaybePruneRedeemed(DateTimeOffset now)
+    private void MaybePruneTrackingState(DateTimeOffset now)
     {
         if (Interlocked.Increment(ref _operationCounter) % 256 != 0)
         {
@@ -277,6 +373,14 @@ public sealed class HumanVerificationService : IHumanVerificationService
             if (entry.Value <= now)
             {
                 _redeemedChallenges.TryRemove(entry.Key, out _);
+            }
+        }
+
+        foreach (var entry in _failedAttempts)
+        {
+            if (entry.Value.ExpiresAt <= now)
+            {
+                _failedAttempts.TryRemove(entry.Key, out _);
             }
         }
     }
@@ -307,6 +411,12 @@ public sealed class HumanVerificationService : IHumanVerificationService
         return Convert.FromBase64String(padded);
     }
 
+    private sealed class AttemptState
+    {
+        public int Count { get; set; }
+        public DateTimeOffset ExpiresAt { get; set; }
+    }
+
     private sealed record ChallengeTokenPayload(
         string ChallengeId,
         long IssuedAtUnixMs,
@@ -316,6 +426,7 @@ public sealed class HumanVerificationService : IHumanVerificationService
 
     private sealed record VerificationReceiptPayload(
         string ReceiptId,
+        string VerificationId,
         long VerifiedAtUnixMs,
         long ExpiresAtUnixMs,
         string ClientIpHash);

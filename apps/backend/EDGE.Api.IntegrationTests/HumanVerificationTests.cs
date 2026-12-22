@@ -56,14 +56,17 @@ public sealed class HumanVerificationTests
         ipMismatch.Succeeded.Should().BeFalse();
         ipMismatch.ErrorCode.Should().Be("CHALLENGE_CONTEXT_MISMATCH");
 
-        // 4. Wrong answer is rejected
+        // 4. Wrong answer is rejected with attemptsRemaining decremented
         var wrongAnswer = service.VerifyChallenge(challenge.ChallengeToken, "99999", null, "198.51.100.10");
         wrongAnswer.Succeeded.Should().BeFalse();
         wrongAnswer.ErrorCode.Should().Be("INCORRECT_ANSWER");
+        wrongAnswer.AttemptsRemaining.Should().Be(2);
 
-        // 5. Correct answer succeeds and returns a signed verification token
+        // 5. Correct answer succeeds and returns a VerificationId + signed verification token
         var valid = service.VerifyChallenge(challenge.ChallengeToken, correctAnswer, "", "198.51.100.10");
         valid.Succeeded.Should().BeTrue();
+        valid.VerificationId.Should().NotBeNullOrWhiteSpace();
+        valid.VerificationId!.Should().StartWith("HV-");
         valid.VerificationToken.Should().NotBeNullOrWhiteSpace();
         valid.VerifiedUntilUtc.Should().NotBeNull();
 
@@ -71,6 +74,43 @@ public sealed class HumanVerificationTests
         var replay = service.VerifyChallenge(challenge.ChallengeToken, correctAnswer, "", "198.51.100.10");
         replay.Succeeded.Should().BeFalse();
         replay.ErrorCode.Should().Be("CHALLENGE_ALREADY_USED");
+    }
+
+    [Fact]
+    public void Service_ShouldBurnChallengeAfterMaxIncorrectAttempts()
+    {
+        var clock = new MutableTimeProvider(new DateTimeOffset(2026, 12, 22, 6, 0, 0, TimeSpan.Zero));
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Security:HumanChallengeMinSolveSeconds"] = "0",
+                ["Security:HumanChallengeMaxAttempts"] = "3"
+            })
+            .Build();
+
+        var service = new HumanVerificationService(config, clock);
+        var challenge = service.IssueChallenge("198.51.100.30");
+        var correctAnswer = EvaluatePrompt(challenge.Prompt);
+
+        var fail1 = service.VerifyChallenge(challenge.ChallengeToken, "99991", null, "198.51.100.30");
+        fail1.Succeeded.Should().BeFalse();
+        fail1.ErrorCode.Should().Be("INCORRECT_ANSWER");
+        fail1.AttemptsRemaining.Should().Be(2);
+
+        var fail2 = service.VerifyChallenge(challenge.ChallengeToken, "99992", null, "198.51.100.30");
+        fail2.Succeeded.Should().BeFalse();
+        fail2.ErrorCode.Should().Be("INCORRECT_ANSWER");
+        fail2.AttemptsRemaining.Should().Be(1);
+
+        var fail3 = service.VerifyChallenge(challenge.ChallengeToken, "99993", null, "198.51.100.30");
+        fail3.Succeeded.Should().BeFalse();
+        fail3.ErrorCode.Should().Be("CHALLENGE_ATTEMPTS_EXCEEDED");
+        fail3.AttemptsRemaining.Should().Be(0);
+
+        // Even submitting the right answer afterwards must be rejected because the challenge was burned
+        var afterBurn = service.VerifyChallenge(challenge.ChallengeToken, correctAnswer, null, "198.51.100.30");
+        afterBurn.Succeeded.Should().BeFalse();
+        afterBurn.ErrorCode.Should().Be("CHALLENGE_ALREADY_USED");
     }
 
     [Fact]
@@ -125,6 +165,8 @@ public sealed class HumanVerificationTests
 
         using var verifyDoc = JsonDocument.Parse(await verifyResponse.Content.ReadAsStringAsync());
         verifyDoc.RootElement.GetProperty("succeeded").GetBoolean().Should().BeTrue();
+        verifyDoc.RootElement.GetProperty("data").GetProperty("verificationId").GetString()
+            .Should().StartWith("HV-");
         verifyDoc.RootElement.GetProperty("data").GetProperty("verificationToken").GetString()
             .Should().NotBeNullOrWhiteSpace();
     }

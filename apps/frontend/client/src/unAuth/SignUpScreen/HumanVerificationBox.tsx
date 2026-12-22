@@ -32,6 +32,15 @@ interface HumanVerificationBoxProps {
   onVerificationChange?: (verified: boolean) => void;
 }
 
+const ROTATE_ERROR_CODES = new Set([
+  "CHALLENGE_ATTEMPTS_EXCEEDED",
+  "CHALLENGE_EXPIRED",
+  "CHALLENGE_ALREADY_USED",
+  "INVALID_CHALLENGE",
+  "CHALLENGE_CONTEXT_MISMATCH",
+  "BOT_DETECTED",
+]);
+
 export const HumanVerificationBox = forwardRef<
   HumanVerificationBoxHandle,
   HumanVerificationBoxProps
@@ -45,6 +54,7 @@ export const HumanVerificationBox = forwardRef<
   const [loadingChallenge, setLoadingChallenge] = useState(true);
   const [verifying, setVerifying] = useState(false);
   const [verified, setVerified] = useState(false);
+  const [verificationId, setVerificationId] = useState<string | null>(null);
   const [verifiedUntilMs, setVerifiedUntilMs] = useState<number | null>(null);
   const [errorMessage, setErrorMessage] = useState("");
   const [isFocused, setIsFocused] = useState(false);
@@ -67,26 +77,30 @@ export const HumanVerificationBox = forwardRef<
     [onVerificationChange]
   );
 
-  const loadChallenge = useCallback(async () => {
-    setLoadingChallenge(true);
-    setErrorMessage("");
-    setAnswer("");
-    setVerifiedUntilMs(null);
-    notifyVerified(false);
+  const loadChallenge = useCallback(
+    async (preserveMessage?: string) => {
+      setLoadingChallenge(true);
+      setErrorMessage(preserveMessage ?? "");
+      setAnswer("");
+      setVerificationId(null);
+      setVerifiedUntilMs(null);
+      notifyVerified(false);
 
-    const [data, err] = await humanVerificationService.issueChallenge();
-    if (!isMountedRef.current) {
-      return;
-    }
+      const [data, err] = await humanVerificationService.issueChallenge();
+      if (!isMountedRef.current) {
+        return;
+      }
 
-    if (err !== null || data === null) {
-      setChallenge(null);
-      setErrorMessage(err ?? "Unable to load human verification. Tap refresh to retry.");
-    } else {
-      setChallenge(data);
-    }
-    setLoadingChallenge(false);
-  }, [notifyVerified]);
+      if (err !== null || data === null) {
+        setChallenge(null);
+        setErrorMessage(err ?? "Unable to load human verification. Tap refresh to retry.");
+      } else {
+        setChallenge(data);
+      }
+      setLoadingChallenge(false);
+    },
+    [notifyVerified]
+  );
 
   useEffect(() => {
     void loadChallenge();
@@ -124,18 +138,17 @@ export const HumanVerificationBox = forwardRef<
     setVerifying(false);
 
     if (err !== null || result === null || !result.succeeded) {
-      const failureMsg = err ?? "Human verification failed. Please try again.";
-      setErrorMessage(failureMsg);
+      const failureMsg =
+        result?.message ?? err ?? "Human verification failed. Please try again.";
+      const errorCode = result?.errorCode ?? null;
       notifyVerified(false);
+      setVerificationId(null);
       setVerifiedUntilMs(null);
 
-      // Automatically issue a fresh challenge if the previous one expired or was already redeemed
-      if (
-        failureMsg.toLowerCase().includes("expired") ||
-        failureMsg.toLowerCase().includes("already used") ||
-        failureMsg.toLowerCase().includes("invalid")
-      ) {
-        void loadChallenge();
+      if (errorCode !== null && ROTATE_ERROR_CODES.has(errorCode)) {
+        await loadChallenge(failureMsg);
+      } else {
+        setErrorMessage(failureMsg);
       }
       return false;
     }
@@ -144,6 +157,7 @@ export const HumanVerificationBox = forwardRef<
       result.verifiedUntilUtc !== null
         ? Date.parse(result.verifiedUntilUtc)
         : Date.now() + 9 * 60 * 1000;
+    setVerificationId(result.verificationId);
     setVerifiedUntilMs(Number.isNaN(expiryMs) ? Date.now() + 9 * 60 * 1000 : expiryMs);
     notifyVerified(true);
     return true;
@@ -153,7 +167,7 @@ export const HumanVerificationBox = forwardRef<
     ref,
     () => ({
       ensureVerified: verifyCurrentAnswer,
-      resetChallenge: loadChallenge,
+      resetChallenge: () => loadChallenge(),
     }),
     [verifyCurrentAnswer, loadChallenge]
   );
@@ -163,10 +177,6 @@ export const HumanVerificationBox = forwardRef<
     setAnswer(cleaned);
     if (errorMessage.length > 0) {
       setErrorMessage("");
-    }
-    if (verified) {
-      notifyVerified(false);
-      setVerifiedUntilMs(null);
     }
   };
 
@@ -200,43 +210,52 @@ export const HumanVerificationBox = forwardRef<
           <View style={styles.titleRow}>
             <Lucide
               name={verified ? "check-circle" : "shield"}
-              size={15}
+              size={16}
               color={verified ? "#059669" : COLORS.brand[800]}
             />
-            <Text style={styles.title}>Human Verification</Text>
+            <Text style={[styles.title, verified ? styles.titleVerified : null]}>
+              {verified ? "Human Verified" : "Human Verification"}
+            </Text>
           </View>
 
           <View style={styles.headerActions}>
             {verified ? (
               <View style={styles.verifiedPill}>
-                <Text style={styles.verifiedPillText}>Verified</Text>
+                <Lucide name="check" size={11} color="#047857" />
+                <Text style={styles.verifiedPillText}>
+                  {verificationId !== null && verificationId.length > 0
+                    ? `Verified • ${verificationId}`
+                    : "Verified"}
+                </Text>
               </View>
-            ) : null}
-
-            <TouchableOpacity
-              onPress={() => void loadChallenge()}
-              disabled={disabled || loadingChallenge || verifying}
-              style={styles.refreshButton}
-              accessibilityRole="button"
-              accessibilityLabel="Refresh human verification challenge"
-            >
-              <Lucide
-                name="refresh-cw"
-                size={14}
-                color={
-                  disabled || loadingChallenge || verifying
-                    ? COLORS.neutral[400]
-                    : COLORS.neutral[600]
-                }
-              />
-            </TouchableOpacity>
+            ) : (
+              <TouchableOpacity
+                onPress={() => void loadChallenge()}
+                disabled={disabled || loadingChallenge || verifying}
+                style={styles.refreshButton}
+                accessibilityRole="button"
+                accessibilityLabel="Refresh human verification challenge"
+              >
+                <Lucide
+                  name="refresh-cw"
+                  size={14}
+                  color={
+                    disabled || loadingChallenge || verifying
+                      ? COLORS.neutral[400]
+                      : COLORS.neutral[600]
+                  }
+                />
+              </TouchableOpacity>
+            )}
           </View>
         </View>
 
         {verified ? (
-          <Text style={styles.verifiedNote}>
-            Human check complete. You can proceed with registration.
-          </Text>
+          <View style={styles.verifiedBannerRow}>
+            <Text style={styles.verifiedNote}>
+              Verification succeeded. No retry needed — you can submit the form now.
+            </Text>
+          </View>
         ) : loadingChallenge ? (
           <View style={styles.loadingRow}>
             <ActivityIndicator size="small" color={COLORS.brand[800]} />
@@ -342,7 +361,8 @@ const styles = StyleSheet.create({
   },
   cardVerified: {
     backgroundColor: "#ECFDF5",
-    borderColor: "#A7F3D0",
+    borderColor: "#10B981",
+    borderWidth: 1.5,
   },
   cardError: {
     borderColor: COLORS.semantic.errorBorder,
@@ -351,6 +371,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    flexWrap: "wrap",
     gap: 8,
   },
   titleRow: {
@@ -364,16 +385,25 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     color: COLORS.neutral[800],
   },
+  titleVerified: {
+    color: "#065F46",
+    fontWeight: "700",
+  },
   headerActions: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
   },
   verifiedPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
     backgroundColor: "#D1FAE5",
+    borderColor: "#6EE7B7",
+    borderWidth: 1,
     borderRadius: RADIUS.circle,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
   },
   verifiedPillText: {
     fontFamily: TYPOGRAPHY.fonts.primary,
@@ -464,9 +494,14 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     color: COLORS.neutral.white,
   },
+  verifiedBannerRow: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
   verifiedNote: {
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontSize: 12,
+    fontWeight: "500",
     color: "#047857",
   },
   retryRow: {
