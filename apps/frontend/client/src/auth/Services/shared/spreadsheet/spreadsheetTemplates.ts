@@ -53,6 +53,7 @@ export const PHILIPPINE_REGION_OPTIONS = [
   "Region VI (Western Visayas)",
   "Region VII (Central Visayas)",
   "Region VIII (Eastern Visayas)",
+  "Negros Island Region (NIR)",
   "Region IX (Zamboanga Peninsula)",
   "Region X (Northern Mindanao)",
   "Region XI (Davao Region)",

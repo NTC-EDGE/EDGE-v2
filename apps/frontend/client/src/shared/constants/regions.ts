@@ -10,6 +10,7 @@ export const PHILIPPINE_REGIONS: string[] = [
   'Region VI - Western Visayas',
   'Region VII - Central Visayas',
   'Region VIII - Eastern Visayas',
+  'NIR - Negros Island Region',
   'Region IX - Zamboanga Peninsula',
   'Region X - Northern Mindanao',
   'Region XI - Davao Region',

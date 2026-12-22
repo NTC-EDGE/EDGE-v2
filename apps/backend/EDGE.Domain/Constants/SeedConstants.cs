@@ -11,6 +11,7 @@ public static class SeedConstants
     // ── Tenant Identifiers (00000000-...) ─────────────────────────────────────
     public static readonly Guid DefaultTenantId = Guid.Parse("00000000-0000-0000-0000-000000000001");
     public static readonly Guid CentralRegionId = Guid.Parse("1e66819d-583c-4852-83bd-a4195bd126a8");
+    public static readonly Guid NegrosIslandRegionId = Guid.Parse("18a0f2c0-7b1e-4d4a-9c3b-180000000018");
 
     // ── Role Identifiers (10000000-...) ───────────────────────────────────────
     public static class Roles

@@ -89,6 +89,13 @@ export const PHILIPPINE_REGIONS_WITH_OFFICES: NTCRegion[] = [
     ],
   },
   {
+    id: 'NIR',
+    name: 'NIR - Negros Island Region',
+    offices: [
+      { id: 'NIR-RO', name: 'NTC NIR Regional Office' },
+    ],
+  },
+  {
     id: 'R9',
     name: 'Region IX - Zamboanga Peninsula',
     offices: [

@@ -62,7 +62,7 @@ export function SupportHeaderBanner({ metrics, onSyncClerk, syncLoading = false 
             <User className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />
           </div>
           <div className="text-2xl font-bold text-slate-900 dark:text-white mt-1">{metrics.total}</div>
-          <div className="text-[10px] text-slate-500 mt-0.5">Across all 17 regions</div>
+          <div className="text-[10px] text-slate-500 mt-0.5">Across all regions</div>
         </div>
 
         <div className="p-3.5 rounded-xl bg-slate-50/80 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800/80">
