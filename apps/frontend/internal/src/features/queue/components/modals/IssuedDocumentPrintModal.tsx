@@ -9,7 +9,6 @@ import {
   TextInput,
   useWindowDimensions,
   Platform,
-  ActivityIndicator,
   Linking,
 } from 'react-native';
 import {
@@ -1224,16 +1223,26 @@ export function IssuedDocumentPrintModal({
                     })}
                   </View>
                 ) : (
-                  <View style={styles.pdfLoadingCard}>
-                    <ActivityIndicator size="small" color={colors.brand[600]} />
-                    <Text
-                      style={[
-                        styles.pdfLoadingText,
-                        { color: isDark ? colors.neutral[400] : colors.neutral[500] },
-                      ]}
-                    >
-                      Preparing document preview...
-                    </Text>
+                  <View
+                    style={[
+                      styles.pdfLoadingCard,
+                      {
+                        backgroundColor: isDark ? colors.neutral[900] : '#ffffff',
+                        borderColor: isDark ? colors.neutral[800] : colors.neutral[200],
+                      },
+                    ]}
+                  >
+                    <View style={styles.loadingInnerContent}>
+                      <EdgeCircleSpinner />
+                      <Text
+                        style={[
+                          styles.loadingTitle,
+                          { color: isDark ? colors.neutral[100] : colors.neutral[900] },
+                        ]}
+                      >
+                        Loading {activeTemplate.title}...
+                      </Text>
+                    </View>
                   </View>
                 )}
               </View>

@@ -14,6 +14,7 @@ import {
 } from 'react-native';
 import {
   COLORS,
+  EdgeCircleSpinner,
   SPACING,
   RADIUS,
   SHADOWS,
@@ -1187,6 +1188,7 @@ export function IssueDocumentModal({
           {/* Pre-Release Client Satisfaction Measurement (CSM) Status Banner */}
           <ClientFeedbackStatusBanner
             visible={visible}
+            hideWhileLoading={isLoadingDefaults}
             applicationId={app.id}
             tenantId={resolveEffectiveTenantId(app.tenantId)}
             referenceNumber={app.referenceNumber}
@@ -1402,16 +1404,26 @@ export function IssueDocumentModal({
           )}
 
           {isLoadingDefaults ? (
-            <View style={styles.loadingContainer}>
-              <ActivityIndicator size="large" color={colors.brand[600]} />
-              <Text
-                style={[
-                  styles.loadingText,
-                  { color: isDark ? colors.neutral[400] : colors.neutral[500] },
-                ]}
-              >
-                Generating sequential form &amp; license numbers...
-              </Text>
+            <View
+              style={[
+                styles.loadingCard,
+                {
+                  backgroundColor: isDark ? colors.neutral[900] : '#FFFFFF',
+                  borderColor: isDark ? colors.neutral[800] : colors.neutral[200],
+                },
+              ]}
+            >
+              <View style={styles.loadingInnerContent}>
+                <EdgeCircleSpinner />
+                <Text
+                  style={[
+                    styles.loadingTitle,
+                    { color: isDark ? colors.neutral[100] : colors.neutral[900] },
+                  ]}
+                >
+                  Preparing {activeTemplate.title}...
+                </Text>
+              </View>
             </View>
           ) : (
             <View style={[styles.mainLayout, isDesktop && styles.desktopLayout]}>
@@ -2669,16 +2681,26 @@ export function IssueDocumentModal({
                         </View>
                       )
                     ) : isLoadingPdf ? (
-                      <View style={styles.previewLoadingWrap}>
-                        <ActivityIndicator size="small" color={colors.brand[600]} />
-                        <Text
-                          style={[
-                            styles.previewLoadingText,
-                            { color: isDark ? colors.neutral[400] : colors.neutral[500] },
-                          ]}
-                        >
-                          Generating official statutory document PDF...
-                        </Text>
+                      <View
+                        style={[
+                          styles.previewLoadingCard,
+                          {
+                            backgroundColor: isDark ? colors.neutral[900] : '#FFFFFF',
+                            borderColor: isDark ? colors.neutral[800] : colors.neutral[200],
+                          },
+                        ]}
+                      >
+                        <View style={styles.loadingInnerContent}>
+                          <EdgeCircleSpinner />
+                          <Text
+                            style={[
+                              styles.loadingTitle,
+                              { color: isDark ? colors.neutral[100] : colors.neutral[900] },
+                            ]}
+                          >
+                            Loading {activeTemplate.title}...
+                          </Text>
+                        </View>
                       </View>
                     ) : pdfError !== null ? (
                       <View
@@ -3183,25 +3205,34 @@ const styles = StyleSheet.create({
     color: COLORS.neutral[500],
     textAlign: 'center',
   },
-  previewLoadingWrap: {
+  previewLoadingCard: {
     flex: 1,
-    alignItems: 'center',
+    minHeight: 420,
     justifyContent: 'center',
-    gap: SPACING[10],
-    padding: SPACING[32],
-  },
-  previewLoadingText: {
-    fontFamily: TYPOGRAPHY.fonts.primary,
-    fontSize: 13,
-  },
-  loadingContainer: {
-    paddingVertical: SPACING[32],
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: SPACING[12],
+    borderRadius: RADIUS.card,
+    borderWidth: 1,
+    padding: SPACING[24],
   },
-  loadingText: {
+  loadingCard: {
+    minHeight: 300,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderRadius: RADIUS.card,
+    borderWidth: 1,
+    padding: SPACING[24],
+    marginVertical: SPACING[8],
+  },
+  loadingInnerContent: {
+    width: '100%',
+    maxWidth: 420,
+    alignItems: 'center',
+    gap: SPACING[16],
+  },
+  loadingTitle: {
     fontFamily: TYPOGRAPHY.fonts.primary,
-    fontSize: 13,
+    fontSize: 15,
+    fontWeight: '700',
+    textAlign: 'center',
   },
 });
