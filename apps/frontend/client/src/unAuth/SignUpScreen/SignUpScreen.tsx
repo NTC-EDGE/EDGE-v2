@@ -15,6 +15,10 @@ import { COLORS, SHADOWS } from "../../shared/theme/tokens";
 import { Input } from "../../shared/components/Input";
 import { Button } from "../../shared/components/Button";
 import { Logo } from "../../shared/components/Logo";
+import {
+  HumanVerificationBox,
+  HumanVerificationBoxHandle,
+} from "./HumanVerificationBox";
 import { useAppNavigation } from "../../navigation";
 import { isClerkAPIResponseError, useSSO } from "@clerk/expo";
 import { useSignUp } from "@clerk/expo/legacy";
@@ -59,6 +63,8 @@ export function SignUpScreen() {
   const [googleLoading, setGoogleLoading] = useState(false);
   const [resendingCode, setResendingCode] = useState(false);
   const [success, setSuccess] = useState(false);
+  const [isHumanVerified, setIsHumanVerified] = useState(false);
+  const humanCheckRef = useRef<HumanVerificationBoxHandle | null>(null);
 
   useEffect(() => {
     if (Platform.OS === "web") {
@@ -163,6 +169,14 @@ export function SignUpScreen() {
   const handleSignUp = async () => {
     if (!validateForm()) return;
 
+    const humanPassed =
+      isHumanVerified ||
+      (humanCheckRef.current !== null && (await humanCheckRef.current.ensureVerified()));
+    if (!humanPassed) {
+      setGeneralError("Please complete the human verification check to create your account.");
+      return;
+    }
+
     setLoading(true);
     setGeneralError("");
 
@@ -236,6 +250,9 @@ export function SignUpScreen() {
       setGeneralError(
         parseAuthError(err, "Sign up failed. Please check your inputs and try again."),
       );
+      if (humanCheckRef.current !== null) {
+        void humanCheckRef.current.resetChallenge();
+      }
     } finally {
       setLoading(false);
     }
@@ -302,6 +319,15 @@ export function SignUpScreen() {
 
   const handleGoogleSignUp = async () => {
     if (!showGoogleSso || loading || googleLoading) return;
+
+    const humanPassed =
+      isHumanVerified ||
+      (humanCheckRef.current !== null && (await humanCheckRef.current.ensureVerified()));
+    if (!humanPassed) {
+      setGeneralError("Please complete the human verification check before continuing with Google.");
+      return;
+    }
+
     setGoogleLoading(true);
     setGeneralError("");
     try {
@@ -676,6 +702,17 @@ export function SignUpScreen() {
                       </Text>
                     </View>
                   </View>
+
+                  <HumanVerificationBox
+                    ref={humanCheckRef}
+                    disabled={loading || googleLoading || success}
+                    onVerificationChange={(verified) => {
+                      setIsHumanVerified(verified);
+                      if (verified && generalError.includes("human verification")) {
+                        setGeneralError("");
+                      }
+                    }}
+                  />
 
                   <Button
                     title={loading ? "Creating Account..." : "Create Account"}

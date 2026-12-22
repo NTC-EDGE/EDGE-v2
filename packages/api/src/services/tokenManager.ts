@@ -14,7 +14,10 @@ let tokenFetchInFlightPromise: Promise<string | null> | null = null;
 let lastUnauthorizedNotifyAt = 0;
 
 const UNAUTHORIZED_NOTIFY_COOLDOWN_MS = 2000;
-const PUBLIC_AUTH_EXEMPT_PATH_PREFIXES = ['/api/v2/system-config/public'];
+const PUBLIC_AUTH_EXEMPT_PATH_PREFIXES = [
+  '/api/v2/system-config/public',
+  '/api/v2/auth/human-challenge',
+];
 
 const unauthorizedListeners = new Set<() => void>();
 const retriedUnauthorizedConfigs = new WeakSet<object>();

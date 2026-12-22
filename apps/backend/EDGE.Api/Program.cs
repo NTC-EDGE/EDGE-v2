@@ -37,6 +37,8 @@ try
     // Add HTTP context accessor (required for extracting active user session details)
     builder.Services.AddHttpContextAccessor();
     builder.Services.AddScoped<ICurrentUserService, CurrentUserService>();
+    builder.Services.AddSingleton<IHumanVerificationService, HumanVerificationService>();
+    builder.Services.AddScoped<FluentValidation.IValidator<VerifyHumanChallengeRequest>, VerifyHumanChallengeRequestValidator>();
 
     // Add Clean Architecture layers
     builder.Services.AddApplication();
