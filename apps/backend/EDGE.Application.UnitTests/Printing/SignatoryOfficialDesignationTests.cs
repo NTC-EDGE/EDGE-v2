@@ -286,4 +286,40 @@ public class SignatoryOfficialDesignationTests
         Assert.Contains("Cashier III / Special Collecting Officer", text);
         Assert.DoesNotContain("(Official Designation)", text);
     }
+
+    [Fact]
+    public void AdmissionSlip_CombinesSignatoryTitleWithRegionDirectlyUnderDirector_WithoutOverlappingOrPushButtonIcons()
+    {
+        var model = new IssuedDocumentModel
+        {
+            DocumentType = "Admission Slip",
+            TemplateName = "Service-1-Admission-Slip.pdf",
+            ServiceName = "Admission Slip for Radio Operator Examination",
+            LicenseeName = "Jerome Velasquez",
+            RegionalOffice = "NTC Central Office",
+            SignatoryName = "RD. Mike Cruz",
+            SignatoryTitle = "Regional Director",
+            EvaluatorName = "CEOD Kyle Moirato",
+            ExamVenue = "UTP Gymnasium",
+            ExamDate = "12/12/2026",
+            ExamTime = "8:00 AM",
+            ExamElements = "Class D - Element 2",
+            AmountPaid = 50m,
+            IssueDate = new DateTime(2026, 12, 22)
+        };
+
+        var printingService = new FormPrintingService();
+        var pdfBytes = printingService.PrintIssuedDocument(model);
+        var text = ExtractAllNormalizedText(pdfBytes);
+
+        Assert.Contains("RD. Mike Cruz", text);
+        Assert.Contains("Regional Director, NTC Central Office", text);
+
+        // Ensure no unflattened push-button placeholder widgets remain in the output PDF
+        using var ms = new MemoryStream(pdfBytes);
+        using var reader = new PdfReader(ms);
+        using var pdfDoc = new PdfDocument(reader);
+        var acroForm = iText.Forms.PdfAcroForm.GetAcroForm(pdfDoc, false);
+        Assert.True(acroForm == null || acroForm.GetAllFormFields().Count == 0);
+    }
 }

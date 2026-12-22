@@ -208,9 +208,6 @@ public static class IssuedDocumentAcroFormFiller
 
                 // 9. Signatories & Regional Office
                 var region = !string.IsNullOrWhiteSpace(model.RegionalOffice) ? model.RegionalOffice : string.Empty;
-                Set("Region", region);
-                Set("Region.", region);
-
                 var director = !string.IsNullOrWhiteSpace(model.SignatoryName) ? model.SignatoryName : "REGIONAL DIRECTOR";
                 Set("Director", director);
                 Set("Director.", director);
@@ -230,6 +227,30 @@ public static class IssuedDocumentAcroFormFiller
                 }
 
                 var (dirNamePage, dirNameRect) = ExtractWidgetLocation(pdfDoc, form, "Director", "Director.", "directorX");
+                var (regionPage, regionRect) = ExtractWidgetLocation(pdfDoc, form, "Region", "Region.");
+
+                // Detect templates (such as Service-1-Admission-Slip.pdf) where the Region field sits directly
+                // beneath the Director name line. Combine SignatoryTitle + Region into that single field so
+                // the designation never over-stamps on top of the Regional Office text.
+                var signatoryTitlePlacedInRegionField = false;
+                var effectiveRegionValue = region;
+                if (!hasDirectorTitleField &&
+                    !string.IsNullOrWhiteSpace(model.SignatoryTitle) &&
+                    dirNameRect != null &&
+                    regionRect != null &&
+                    ReferenceEquals(dirNamePage, regionPage) &&
+                    IsDirectlyBelow(dirNameRect, regionRect))
+                {
+                    var trimmedTitle = model.SignatoryTitle.Trim();
+                    effectiveRegionValue = !string.IsNullOrWhiteSpace(region) &&
+                                           !region.Contains(trimmedTitle, StringComparison.OrdinalIgnoreCase)
+                        ? $"{trimmedTitle}, {region.Trim()}"
+                        : (!string.IsNullOrWhiteSpace(region) ? region.Trim() : trimmedTitle);
+                    signatoryTitlePlacedInRegionField = true;
+                }
+
+                Set("Region", effectiveRegionValue);
+                Set("Region.", effectiveRegionValue);
 
                 var evaluator = !string.IsNullOrWhiteSpace(model.EvaluatorName) ? model.EvaluatorName : (model.OriginalEvaluatorName ?? "Licensing Officer");
                 Set("Evaluator", evaluator);
@@ -253,11 +274,22 @@ public static class IssuedDocumentAcroFormFiller
                 // 12. Extract coordinates for QR Code, 1x1 Photo, and optional e-Signatures before flattening button widgets
                 var (qrPage, qrRect) = ExtractWidgetLocation(pdfDoc, form, "QRCode");
                 var (photoPage, photoRect) = ExtractWidgetLocation(pdfDoc, form, "ApplicantPhoto", "Photo", "Picture");
-                var (dirSigPage, dirSigRect) = ExtractWidgetLocation(pdfDoc, form, "DirectorSignature", "Signature");
-                var (evalSigPage, evalSigRect) = ExtractWidgetLocation(pdfDoc, form, "EvaluatorSignature");
+                var (dirSigPage, dirSigRect) = ExtractWidgetLocation(pdfDoc, form, "DirectorSignature", "Signature", "Director_Signature", "RDSignature", "Signature1");
+                var (evalSigPage, evalSigRect) = ExtractWidgetLocation(pdfDoc, form, "EvaluatorSignature", "Evaluator_Signature");
 
-                // Remove button placeholder widgets so FlattenFields does not paint opaque white backgrounds or placeholder icons over the header
+                if (dirSigRect == null && dirNameRect != null)
+                {
+                    (dirSigPage, dirSigRect) = FindSignaturePushButtonNear(pdfDoc, form, dirNamePage, dirNameRect);
+                }
+
+                // Snapshot bounding rects of all populated non-Director fields before flattening
+                // so StampSignatoryTitleBelowDirector never over-stamps another filled AcroForm field.
+                var occupiedFieldRects = CollectOccupiedFieldRectangles(pdfDoc, form, dirNamePage, "Director", "Director.", "directorX");
+
+                // Remove button placeholder widgets (including any generic push-button image placeholders)
+                // so FlattenFields does not paint opaque boxes or broken-picture icons onto the PDF.
                 RemoveButtonPlaceholders(form, "QRCode", "ApplicantPhoto", "Photo", "Picture", "DirectorSignature", "EvaluatorSignature", "CommissionerSignature", "Signature");
+                RemoveAllPushButtonPlaceholders(form);
 
                 // Flatten all form fields to bake values into the statutory template
                 form.FlattenFields();
@@ -293,8 +325,12 @@ public static class IssuedDocumentAcroFormFiller
                 }
 
                 // 16. Stamp Signatory Official Title / Designation directly beneath the signatory name line
-                //     on issued document templates that do not have a dedicated title AcroForm field.
-                if (!hasDirectorTitleField && dirNameRect != null && !string.IsNullOrWhiteSpace(model.SignatoryTitle))
+                //     on issued document templates that do not have a dedicated title AcroForm field
+                //     and did not already place the title cleanly in the Region field below Director.
+                if (!hasDirectorTitleField &&
+                    !signatoryTitlePlacedInRegionField &&
+                    dirNameRect != null &&
+                    !string.IsNullOrWhiteSpace(model.SignatoryTitle))
                 {
                     int dirPageNumber = pdfDoc.GetPageNumber(dirNamePage);
                     StampSignatoryTitleBelowDirector(
@@ -303,6 +339,7 @@ public static class IssuedDocumentAcroFormFiller
                         dirPageNumber,
                         templateBytes,
                         dirNameRect,
+                        occupiedFieldRects,
                         model.SignatoryTitle.Trim());
                 }
             }
@@ -317,6 +354,7 @@ public static class IssuedDocumentAcroFormFiller
         int pageNumber,
         byte[] templateBytes,
         iText.Kernel.Geom.Rectangle dirNameRect,
+        IReadOnlyList<iText.Kernel.Geom.Rectangle> occupiedFieldRects,
         string officialTitle)
     {
         try
@@ -350,6 +388,11 @@ public static class IssuedDocumentAcroFormFiller
                     }
 
                     var probeRect = new iText.Kernel.Geom.Rectangle(bandX, candidateY - 1f, bandWidth, titleBandHeight + 2f);
+                    if (IntersectsAny(probeRect, occupiedFieldRects))
+                    {
+                        // Never stamp over another populated AcroForm field
+                        return;
+                    }
                     var regionFilter = new TextRegionEventFilter(probeRect);
                     var listener = new FilteredTextEventListener(new LocationTextExtractionStrategy(), regionFilter);
                     var existingText = (PdfTextExtractor.GetTextFromPage(probePage, listener) ?? string.Empty).Trim();
@@ -482,6 +525,138 @@ public static class IssuedDocumentAcroFormFiller
                 // Ignore if field cannot be removed
             }
         }
+    }
+
+    private static void RemoveAllPushButtonPlaceholders(PdfAcroForm form)
+    {
+        var allFields = form.GetAllFormFields();
+        if (allFields == null || allFields.Count == 0) return;
+
+        var pushButtonNames = new List<string>();
+        foreach (var kvp in allFields)
+        {
+            if (kvp.Value is PdfButtonFormField btn && btn.IsPushButton())
+            {
+                pushButtonNames.Add(kvp.Key);
+            }
+        }
+
+        foreach (var name in pushButtonNames)
+        {
+            try
+            {
+                form.RemoveField(name);
+            }
+            catch
+            {
+                // Ignore if push button cannot be removed
+            }
+        }
+    }
+
+    private static (PdfPage Page, iText.Kernel.Geom.Rectangle? Rect) FindSignaturePushButtonNear(
+        PdfDocument pdfDoc,
+        PdfAcroForm form,
+        PdfPage targetPage,
+        iText.Kernel.Geom.Rectangle anchorRect)
+    {
+        var allFields = form.GetAllFormFields();
+        if (allFields == null) return (targetPage, null);
+
+        foreach (var kvp in allFields)
+        {
+            if (kvp.Value is not PdfButtonFormField btn || !btn.IsPushButton())
+            {
+                continue;
+            }
+
+            var widgets = btn.GetWidgets();
+            if (widgets == null || widgets.Count == 0) continue;
+
+            var widget = widgets[0];
+            var page = widget.GetPage() ?? pdfDoc.GetPage(1);
+            if (!ReferenceEquals(page, targetPage)) continue;
+
+            var rect = widget.GetRectangle()?.ToRectangle();
+            if (rect == null || rect.GetWidth() <= 5 || rect.GetHeight() <= 5) continue;
+
+            // Signature button sits directly above or slightly overlapping the Director name line
+            var horizOverlap = Math.Min(anchorRect.GetRight(), rect.GetRight()) - Math.Max(anchorRect.GetLeft(), rect.GetLeft());
+            var verticalGap = rect.GetBottom() - anchorRect.GetTop();
+            if (horizOverlap > 10f && verticalGap >= -12f && verticalGap <= 60f)
+            {
+                return (page, rect);
+            }
+        }
+
+        return (targetPage, null);
+    }
+
+    private static List<iText.Kernel.Geom.Rectangle> CollectOccupiedFieldRectangles(
+        PdfDocument pdfDoc,
+        PdfAcroForm form,
+        PdfPage targetPage,
+        params string[] excludedNames)
+    {
+        var list = new List<iText.Kernel.Geom.Rectangle>();
+        var excluded = new HashSet<string>(excludedNames, StringComparer.OrdinalIgnoreCase);
+        var allFields = form.GetAllFormFields();
+        if (allFields == null) return list;
+
+        foreach (var kvp in allFields)
+        {
+            if (excluded.Contains(kvp.Key)) continue;
+            if (kvp.Value is PdfButtonFormField) continue;
+
+            var val = kvp.Value?.GetValueAsString();
+            if (string.IsNullOrWhiteSpace(val)) continue;
+
+            var widgets = kvp.Value?.GetWidgets();
+            if (widgets == null) continue;
+            foreach (var widget in widgets)
+            {
+                var page = widget.GetPage() ?? pdfDoc.GetPage(1);
+                if (!ReferenceEquals(page, targetPage)) continue;
+
+                var rect = widget.GetRectangle()?.ToRectangle();
+                if (rect != null && rect.GetWidth() > 2f && rect.GetHeight() > 2f)
+                {
+                    list.Add(rect);
+                }
+            }
+        }
+
+        return list;
+    }
+
+    private static bool IsDirectlyBelow(iText.Kernel.Geom.Rectangle upper, iText.Kernel.Geom.Rectangle lower)
+    {
+        var horizOverlap = Math.Min(upper.GetRight(), lower.GetRight()) - Math.Max(upper.GetLeft(), lower.GetLeft());
+        if (horizOverlap <= 10f)
+        {
+            return false;
+        }
+
+        var gap = upper.GetBottom() - lower.GetTop();
+        return lower.GetBottom() < upper.GetBottom() && gap >= -6f && gap <= 26f;
+    }
+
+    private static bool IntersectsAny(
+        iText.Kernel.Geom.Rectangle candidate,
+        IReadOnlyList<iText.Kernel.Geom.Rectangle> occupied)
+    {
+        for (int i = 0; i < occupied.Count; i++)
+        {
+            var r = occupied[i];
+            var horizOverlap = Math.Min(candidate.GetRight(), r.GetRight()) - Math.Max(candidate.GetLeft(), r.GetLeft());
+            var vertOverlap = Math.Min(candidate.GetTop(), r.GetTop()) - Math.Max(candidate.GetBottom(), r.GetBottom());
+            if (horizOverlap > 2f && vertOverlap > 2f)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static void StampQrCode(

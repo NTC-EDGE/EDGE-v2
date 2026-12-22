@@ -1532,7 +1532,7 @@ export function IssueDocumentModal({
 
               {/* Form Input Column */}
               {(isDesktop || mobileTab === 'form') && (
-                <View style={[styles.formColumn, isDesktop && { flex: 1, maxWidth: 480 }]}>
+                <View style={[styles.formColumn, isDesktop && { flex: 1, maxWidth: 480, minWidth: 0 }]}>
                   <ScrollView style={styles.scrollArea} showsVerticalScrollIndicator={false}>
                     <View
                       style={[styles.fields, !isFormEditable && { opacity: 0.85 }]}
@@ -1561,7 +1561,7 @@ export function IssueDocumentModal({
                               color={isDark ? colors.brand[400] : COLORS.brand[700]}
                             />
                           </View>
-                          <View style={{ flex: 1 }}>
+                          <View style={{ flex: 1, minWidth: 0 }}>
                             <Text
                               style={[
                                 styles.appTypeLabel,
@@ -2490,7 +2490,7 @@ export function IssueDocumentModal({
                       backgroundColor: isDark ? colors.neutral[900] : colors.neutral[50],
                       borderColor: isDark ? colors.neutral[700] : colors.neutral[200],
                     },
-                    isDesktop && { flex: 1.15 },
+                    isDesktop && { flex: 1.15, minWidth: 0 },
                   ]}
                 >
                   {/* Preview Toolbar */}
@@ -2911,6 +2911,8 @@ const styles = StyleSheet.create({
   mainLayout: {
     flexDirection: 'column',
     gap: SPACING[16],
+    flexShrink: 1,
+    minHeight: 0,
   },
   desktopLayout: {
     flexDirection: 'row',
@@ -2975,6 +2977,7 @@ const styles = StyleSheet.create({
   appTypeHeader: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexWrap: 'wrap',
     gap: SPACING[10],
   },
   appTypeIconWrap: {
@@ -3101,37 +3104,42 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     padding: SPACING[12],
     flexDirection: 'column',
+    minWidth: 0,
+    overflow: 'hidden',
   },
   previewToolbar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: 'column',
+    alignItems: 'stretch',
     paddingBottom: SPACING[10],
     borderBottomWidth: 1,
     marginBottom: SPACING[10],
-    flexWrap: 'wrap',
     gap: SPACING[8],
   },
   previewToolbarLeft: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: SPACING[8],
-    flex: 1,
-    minWidth: 160,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   templatePill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     paddingHorizontal: SPACING[8],
-    paddingVertical: 3,
+    paddingVertical: 4,
     borderRadius: RADIUS.sm,
     borderWidth: 1,
+    maxWidth: '100%',
+    alignSelf: 'flex-start',
+    overflow: 'hidden',
   },
   templatePillText: {
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontSize: 11,
     fontWeight: '700',
+    flexShrink: 1,
   },
   previewFormatSwitcher: {
     flexDirection: 'row',
