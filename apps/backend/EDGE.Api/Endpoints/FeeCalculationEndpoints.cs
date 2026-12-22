@@ -14,7 +14,9 @@ public static class FeeCalculationEndpoints
 {
     public static RouteGroupBuilder MapFeeCalculationEndpoints(this RouteGroupBuilder group)
     {
-        var fees = group.MapGroup("fees").WithTags("Fee Calculations");
+        var fees = group.MapGroup("fees")
+            .RequireAuthorization()
+            .WithTags("Fee Calculations");
 
         fees.MapPost("/calculate", CalculateFees)
             .WithName("CalculateFees")
@@ -23,7 +25,9 @@ public static class FeeCalculationEndpoints
             .Produces<ApiResponse<FeeCalculationResultDto>>(StatusCodes.Status200OK)
             .Produces<HttpValidationProblemDetails>(StatusCodes.Status400BadRequest);
 
-        var apps = group.MapGroup("applications").WithTags("Fee Calculations");
+        var apps = group.MapGroup("applications")
+            .RequireAuthorization()
+            .WithTags("Fee Calculations");
 
         apps.MapGet("/{id:guid}/calculated-fees", CalculateApplicationFees)
             .WithName("CalculateApplicationFees")

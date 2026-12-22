@@ -29,7 +29,8 @@ public static class OpEndpoints
     public static IEndpointRouteBuilder MapOpEndpoints(this IEndpointRouteBuilder app)
     {
         app.MapGet("/applications/{id:guid}/op/print", PrintApplicationOp)
-            .AllowAnonymous()
+            .RequireAuthorization()
+            .RequireRateLimiting(EDGE.Api.Services.RateLimitPolicies.HeavyCompute)
             .WithTags("OrderOfPayment")
             .WithName("PrintApplicationOp")
             .WithSummary("Print Application Order of Payment")
@@ -38,7 +39,8 @@ public static class OpEndpoints
         var group = app.MapGroup("/ops").WithTags("OrderOfPayment");
 
         group.MapGet("/{opId:guid}/print", PrintOpById)
-            .AllowAnonymous()
+            .RequireAuthorization()
+            .RequireRateLimiting(EDGE.Api.Services.RateLimitPolicies.HeavyCompute)
             .WithName("PrintOpById")
             .WithSummary("Print Order of Payment by ID")
             .WithDescription("Generates and downloads official printable PDF Order of Payment document by OP ID.");

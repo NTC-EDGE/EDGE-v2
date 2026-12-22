@@ -27,6 +27,7 @@ import { usePermissions } from "../../shell/context/PermissionContext";
 import { useAuthContext } from "../../auth/context/AuthContext";
 import {
   applicationService,
+  buildAuthenticatedPrintUrl,
   storageService,
   useAdminApplicationDetails,
   useTenantConfig,
@@ -504,12 +505,26 @@ export function ApplicationReviewScreenContent({
   const handlePrintSoa = useCallback(() => {
     if (selectedApplication !== null) {
       if (Platform.OS === 'web' && typeof window !== 'undefined') {
-        const url = applicationService.getSoaPrintUrl(selectedApplication.id);
-        const printWin = window.open(url, '_blank');
-        if (printWin !== null) {
-          printWin.focus();
-          return;
-        }
+        void (async () => {
+          const [pdfBlob, pdfErr] = await applicationService.previewSoaPdf(selectedApplication.id);
+          if (pdfBlob !== null && pdfErr === null && typeof URL !== 'undefined') {
+            const blobUrl = URL.createObjectURL(new Blob([pdfBlob], { type: 'application/pdf' }));
+            const printWin = window.open(blobUrl, '_blank');
+            if (printWin !== null) {
+              printWin.focus();
+              setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+              return;
+            }
+          }
+          const url = await buildAuthenticatedPrintUrl(applicationService.getSoaPrintUrl(selectedApplication.id));
+          const printWin = window.open(url, '_blank');
+          if (printWin !== null) {
+            printWin.focus();
+            return;
+          }
+          openPrintableDocumentWindow(generateSoaPrintableHtml(selectedApplication));
+        })();
+        return;
       }
       openPrintableDocumentWindow(generateSoaPrintableHtml(selectedApplication));
     }
@@ -518,12 +533,26 @@ export function ApplicationReviewScreenContent({
   const handlePrintOp = useCallback(() => {
     if (selectedApplication !== null) {
       if (Platform.OS === 'web' && typeof window !== 'undefined') {
-        const url = applicationService.getOpPrintUrl(selectedApplication.id);
-        const printWin = window.open(url, '_blank');
-        if (printWin !== null) {
-          printWin.focus();
-          return;
-        }
+        void (async () => {
+          const [pdfBlob, pdfErr] = await applicationService.previewOpPdf(selectedApplication.id);
+          if (pdfBlob !== null && pdfErr === null && typeof URL !== 'undefined') {
+            const blobUrl = URL.createObjectURL(new Blob([pdfBlob], { type: 'application/pdf' }));
+            const printWin = window.open(blobUrl, '_blank');
+            if (printWin !== null) {
+              printWin.focus();
+              setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+              return;
+            }
+          }
+          const url = await buildAuthenticatedPrintUrl(applicationService.getOpPrintUrl(selectedApplication.id));
+          const printWin = window.open(url, '_blank');
+          if (printWin !== null) {
+            printWin.focus();
+            return;
+          }
+          openPrintableDocumentWindow(generateOpPrintableHtml(selectedApplication));
+        })();
+        return;
       }
       openPrintableDocumentWindow(generateOpPrintableHtml(selectedApplication));
     }

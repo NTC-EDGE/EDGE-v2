@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { EdgeCircleSpinner, Icon as Lucide, useTheme } from '@edge/ui';
 import {
+  buildAuthenticatedPrintUrl,
   fetchTenantConfig,
   OfficialReceiptDto,
   parseApiError,
@@ -262,7 +263,7 @@ export function ReceiptPrintPreviewModal({
         console.warn('Direct blob fetch failed, falling back to direct URL open:', err);
       }
 
-      const url = receiptService.getReceiptPrintUrl(receipt.id, orTemplate);
+      const url = await buildAuthenticatedPrintUrl(receiptService.getReceiptPrintUrl(receipt.id, orTemplate));
       if (Platform.OS === 'web' && typeof window !== 'undefined') {
         const printWin = window.open(url, '_blank');
         if (printWin !== null) {
@@ -303,10 +304,24 @@ export function ReceiptPrintPreviewModal({
 
   const handleDownloadPdf = (targetTemplate?: 'portrait' | 'landscape') => {
     const chosenTemplate = targetTemplate || orTemplate;
-    const url = receiptService.getReceiptDownloadUrl(receipt.id, chosenTemplate);
-    if (Platform.OS === 'web' && typeof window !== 'undefined') {
-      window.open(url, '_blank');
-    }
+    void (async () => {
+      if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof document !== 'undefined') {
+        const [pdfBlob, err] = await receiptService.downloadReceiptPdf(receipt.id, chosenTemplate);
+        if (pdfBlob !== null && err === null) {
+          const blobUrl = window.URL.createObjectURL(pdfBlob);
+          const link = document.createElement('a');
+          link.href = blobUrl;
+          link.download = `OR_${receipt.officialReceiptNumber || receipt.id}.pdf`;
+          document.body.appendChild(link);
+          link.click();
+          document.body.removeChild(link);
+          setTimeout(() => window.URL.revokeObjectURL(blobUrl), 10000);
+          return;
+        }
+        const url = await buildAuthenticatedPrintUrl(receiptService.getReceiptDownloadUrl(receipt.id, chosenTemplate));
+        window.open(url, '_blank');
+      }
+    })();
   };
 
   const isStatusCancelled = (statusVal: unknown): boolean => {

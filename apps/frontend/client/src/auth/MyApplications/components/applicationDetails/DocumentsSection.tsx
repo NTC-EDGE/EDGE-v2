@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { ActivityIndicator, View, Text, TouchableOpacity, Platform, useWindowDimensions } from 'react-native';
 import { Icon } from '@edge/ui';
-import { applicationService } from '@edge/api';
+import { applicationService, buildAuthenticatedPrintUrl } from '@edge/api';
 import { Application, ApplicationDocument, RawRequirement } from '../../data/applicationsData';
 import { styles } from './applicationDetailsStyles';
 import { DocumentPreviewFile } from '../../../../shared/components/DocumentPreviewModal';
@@ -116,7 +116,15 @@ export function DocumentsSection({
               await Promise.resolve(onDownloadDoc(doc));
             } else {
               if (isIssuedPermit && Platform.OS === 'web' && typeof window !== 'undefined' && app.id) {
-                window.open(applicationService.getIssuedDocumentPrintUrl(app.id), '_blank');
+                const [pdfBlob, pdfErr] = await applicationService.previewIssuedDocumentPdf(app.id);
+                if (pdfBlob !== null && pdfErr === null && typeof URL !== 'undefined') {
+                  const blobUrl = URL.createObjectURL(new Blob([pdfBlob], { type: 'application/pdf' }));
+                  window.open(blobUrl, '_blank');
+                  setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+                  return;
+                }
+                const authUrl = await buildAuthenticatedPrintUrl(applicationService.getIssuedDocumentPrintUrl(app.id));
+                window.open(authUrl, '_blank');
                 return;
               }
               const rawReq = app.requirements ?? app.Requirements ?? [];

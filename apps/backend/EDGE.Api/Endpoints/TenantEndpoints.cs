@@ -201,12 +201,14 @@ public static class TenantEndpoints
         return Results.Ok(ApiResponse<List<PublicRegionalOfficeDto>>.Success(result));
     }
 
+    [Microsoft.AspNetCore.Authorization.Authorize]
     public static async Task<IResult> GetMyTenantMemberships(IMediator mediator)
     {
         var result = await mediator.Send(new GetMyTenantMembershipsQuery());
         return Results.Ok(result);
     }
 
+    [Microsoft.AspNetCore.Authorization.Authorize]
     public static async Task<IResult> VerifyTenantMembership(
         VerifyStaffSessionCommand command,
         IValidator<VerifyStaffSessionCommand> validator,

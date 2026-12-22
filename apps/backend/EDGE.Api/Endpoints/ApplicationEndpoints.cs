@@ -257,14 +257,14 @@ public static class ApplicationEndpoints
             .WithDescription("Generates next sequential form and license numbers based on regional office prefix and service type.");
 
         group.MapGet("/{id:guid}/issued-document/print", PrintIssuedDocumentEndpoint)
-            .AllowAnonymous()
+            .RequireAuthorization()
             .RequireRateLimiting(EDGE.Api.Services.RateLimitPolicies.HeavyCompute)
             .WithName("PrintIssuedDocument")
             .WithSummary("Print Issued Document and License")
             .WithDescription("Generates and downloads official printable PDF statutory license, certificate, or permit document for the application.");
 
         group.MapGet("/{id:guid}/issuance/print", PrintIssuedDocumentEndpoint)
-            .AllowAnonymous()
+            .RequireAuthorization()
             .RequireRateLimiting(EDGE.Api.Services.RateLimitPolicies.HeavyCompute)
             .WithName("PrintIssuance")
             .WithSummary("Print Issuance Document")
@@ -1124,13 +1124,18 @@ public static class ApplicationEndpoints
                 statusCode: StatusCodes.Status403Forbidden);
         }
 
+        if (!BillingAccessGuard.IsCallerAuthenticated(httpContext))
+        {
+            return Results.Unauthorized();
+        }
+
         var isInternalStaff = await tenantContextService.IsCurrentUserSuperAdminAsync(cancellationToken)
             || (app.TenantId != Guid.Empty
                 && await tenantContextService.IsUserActiveMemberAsync(app.TenantId, cancellationToken));
 
         if (!isInternalStaff && app.TenantId == Guid.Empty)
         {
-            var userAuthService = httpContext?.RequestServices?.GetService<IUserAuthorizationService>();
+            var userAuthService = httpContext.RequestServices?.GetService<IUserAuthorizationService>();
             if (userAuthService != null)
             {
                 isInternalStaff = await userAuthService.HasAnyPermissionAsync(new[]
@@ -1140,6 +1145,15 @@ public static class ApplicationEndpoints
                     Permissions.ReadApplication,
                     Permissions.ViewAllApplications
                 }, cancellationToken);
+            }
+        }
+
+        if (!isInternalStaff)
+        {
+            var isOwner = await BillingAccessGuard.IsApplicationOwnerAsync(httpContext, app, cancellationToken);
+            if (!isOwner)
+            {
+                return Results.Forbid();
             }
         }
 

@@ -1,5 +1,5 @@
 import { Platform, Linking } from 'react-native';
-import { applicationService, extractOrNumbers, ReportLogoConfig } from '@edge/api';
+import { applicationService, buildAuthenticatedPrintUrl, extractOrNumbers, ReportLogoConfig } from '@edge/api';
 import { toast } from '@edge/ui';
 import { Application, isApplicationPaymentSubmitted } from '../../../data/applicationsData';
 import {
@@ -293,13 +293,15 @@ export async function handlePrintDocument(
         toast.error('Unable to open printable Application Form PDF right now. Please try again.');
         return;
       }
-      const formFallbackUrl = applicationService.getApplicationFormPrintUrl(cleanAppId, cleanApplicantId);
+      const formFallbackUrl = await buildAuthenticatedPrintUrl(
+        applicationService.getApplicationFormPrintUrl(cleanAppId, cleanApplicantId)
+      );
       void Linking.openURL(formFallbackUrl);
       return;
     }
 
     const selectedOrParam = effectiveSelectedOr !== null ? effectiveSelectedOr : undefined;
-    const url =
+    const rawUrl =
       activeTab === 'issued'
         ? applicationService.getIssuedDocumentPrintUrl(cleanAppId, cleanApplicantId)
         : activeTab === 'soa'
@@ -307,6 +309,7 @@ export async function handlePrintDocument(
           : activeTab === 'op'
             ? applicationService.getOpPrintUrl(cleanAppId, selectedOrParam)
             : applicationService.getOrPrintUrl(cleanAppId, selectedOrParam, orTemplate);
+    const url = await buildAuthenticatedPrintUrl(rawUrl);
 
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
       const printWin = window.open(url, '_blank');
@@ -382,7 +385,9 @@ export async function handleDownloadSpecificDocument(
       return;
     }
 
-    const fallbackUrl = applicationService.getApplicationFormDownloadUrl(cleanAppId, cleanApplicantId);
+    const fallbackUrl = await buildAuthenticatedPrintUrl(
+      applicationService.getApplicationFormDownloadUrl(cleanAppId, cleanApplicantId)
+    );
     void Linking.openURL(fallbackUrl);
     return;
   }
@@ -400,7 +405,9 @@ export async function handleDownloadSpecificDocument(
       return;
     }
 
-    const fallbackUrl = applicationService.getIssuedDocumentDownloadUrl(cleanAppId, cleanApplicantId);
+    const fallbackUrl = await buildAuthenticatedPrintUrl(
+      applicationService.getIssuedDocumentDownloadUrl(cleanAppId, cleanApplicantId)
+    );
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
       window.open(fallbackUrl, '_blank');
     } else {
@@ -413,11 +420,25 @@ export async function handleDownloadSpecificDocument(
     ? targetOrNumber
     : (typeof effectiveSelectedOr === 'string' && effectiveSelectedOr.length > 0 ? effectiveSelectedOr : undefined);
 
-  const url = targetDoc === 'soa'
+  const [billingBlob, billingErr] =
+    targetDoc === 'soa'
+      ? await applicationService.downloadSoaPdf(cleanAppId, resolvedOr)
+      : targetDoc === 'op'
+        ? await applicationService.downloadOpPdf(cleanAppId, resolvedOr)
+        : await applicationService.downloadOrPdf(cleanAppId, resolvedOr, orTemplate);
+
+  if (billingErr === null && billingBlob instanceof Blob && billingBlob.size > 0) {
+    const typedBlob = new Blob([billingBlob], { type: 'application/pdf' });
+    triggerBrowserBlobDownload(typedBlob, `${targetDoc.toUpperCase()}_${safeRef}.pdf`);
+    return;
+  }
+
+  const rawDownloadUrl = targetDoc === 'soa'
     ? applicationService.getSoaDownloadUrl(cleanAppId, resolvedOr)
     : targetDoc === 'op'
       ? applicationService.getOpDownloadUrl(cleanAppId, resolvedOr)
       : applicationService.getOrDownloadUrl(cleanAppId, resolvedOr, orTemplate);
+  const url = await buildAuthenticatedPrintUrl(rawDownloadUrl);
 
   if (Platform.OS === 'web' && typeof window !== 'undefined') {
     window.open(url, '_blank');

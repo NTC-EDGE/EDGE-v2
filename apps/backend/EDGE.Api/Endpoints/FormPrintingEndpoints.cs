@@ -18,6 +18,7 @@ public static class FormPrintingEndpoints
     public static IEndpointRouteBuilder MapFormPrintingEndpoints(this IEndpointRouteBuilder app)
     {
         var group = app.MapGroup("/api/forms/demo")
+            .AllowAnonymous()
             .RequireRateLimiting(EDGE.Api.Services.RateLimitPolicies.HeavyCompute)
             .WithTags("FormPrintingDemo");
 

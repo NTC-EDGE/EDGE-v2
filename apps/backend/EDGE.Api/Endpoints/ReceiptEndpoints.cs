@@ -121,13 +121,15 @@ public static class ReceiptEndpoints
             .WithDescription("Cancels an official receipt with reason and reverts payment status.");
 
         group.MapGet("/{id:guid}/print", PrintOfficialReceiptById)
-            .AllowAnonymous()
+            .RequireAuthorization()
+            .RequireRateLimiting(EDGE.Api.Services.RateLimitPolicies.HeavyCompute)
             .WithName("PrintOfficialReceiptById")
             .WithSummary("Print Official Receipt by ID")
             .WithDescription("Generates and downloads official printable PDF Official Receipt (Accountable Form No. 51).");
 
         app.MapGet("/applications/{id:guid}/or/print", PrintApplicationOfficialReceipt)
-            .AllowAnonymous()
+            .RequireAuthorization()
+            .RequireRateLimiting(EDGE.Api.Services.RateLimitPolicies.HeavyCompute)
             .WithTags("Receipts")
             .WithName("PrintApplicationOfficialReceipt")
             .WithSummary("Print Application Official Receipt")
@@ -385,6 +387,16 @@ public static class ReceiptEndpoints
             app = await appRepository.GetByIdWithDetailsAsync(receipt.OrderOfPayment.ApplicationId, true, cancellationToken);
         }
 
+        var accessBlock = await BillingAccessGuard.CheckReceiptPrintAccessAsync(
+            httpContext,
+            app,
+            receipt,
+            cancellationToken);
+        if (accessBlock != null)
+        {
+            return accessBlock;
+        }
+
         var (regionalSignatories, configuredSignatories, issuingOfficerTitle) = await ResolveReceiptSignatoryContextAsync(
             receipt: receipt,
             app: app,
@@ -431,6 +443,16 @@ public static class ReceiptEndpoints
         if (app == null)
         {
             return Results.NotFound(new { message = $"Application with ID '{id}' was not found." });
+        }
+
+        var accessBlock = await BillingAccessGuard.CheckReceiptPrintAccessAsync(
+            httpContext,
+            app,
+            receipt: null,
+            cancellationToken: cancellationToken);
+        if (accessBlock != null)
+        {
+            return accessBlock;
         }
 
         var appOps = app.OrdersOfPayment ?? new List<OrderOfPayment>();

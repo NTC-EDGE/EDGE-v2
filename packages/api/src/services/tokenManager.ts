@@ -202,6 +202,30 @@ export async function getLatestToken(options?: TokenProviderOptions): Promise<st
 }
 
 /**
+ * Appends a fresh Clerk JWT as the `access_token` query parameter for `/print` endpoints
+ * opened directly in an external browser tab or native Linking viewer where custom
+ * Authorization headers cannot be attached.
+ */
+export async function buildAuthenticatedPrintUrl(rawUrl: string): Promise<string> {
+  const trimmed = rawUrl.trim();
+  if (trimmed.length === 0) {
+    return trimmed;
+  }
+
+  const token = await getLatestToken();
+  if (token === null || token.trim().length === 0) {
+    return trimmed;
+  }
+
+  if (/[?&]access_token=/.test(trimmed)) {
+    return trimmed;
+  }
+
+  const separator = trimmed.includes('?') ? '&' : '?';
+  return `${trimmed}${separator}access_token=${encodeURIComponent(token.trim())}`;
+}
+
+/**
  * Attaches request and response interceptors to Axios that attach fresh Clerk JWTs
  * and handle 401 token refresh / unauthorized session eviction.
  */

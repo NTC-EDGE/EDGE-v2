@@ -25,6 +25,7 @@ import {
 } from '@edge/ui';
 import {
   applicationService,
+  buildAuthenticatedPrintUrl,
   parseApiError,
   storageService,
   ApplicantRequirementItemDto,
@@ -637,7 +638,7 @@ export function IssuedDocumentPrintModal({
         }
       }
 
-      const url = applicationService.getIssuedDocumentPrintUrl(app.id, effectiveApplicantId);
+      const url = await buildAuthenticatedPrintUrl(applicationService.getIssuedDocumentPrintUrl(app.id, effectiveApplicantId));
       void Linking.openURL(url);
     } else if (activeTarget === 'accountable') {
       const html = generateAccountableFormOverlayHtml(effectiveApp, currentPrintOptions, activeTemplate);
@@ -720,7 +721,7 @@ export function IssuedDocumentPrintModal({
       }
     }
 
-    const url = applicationService.getIssuedDocumentDownloadUrl(app.id, effectiveApplicantId);
+    const url = await buildAuthenticatedPrintUrl(applicationService.getIssuedDocumentDownloadUrl(app.id, effectiveApplicantId));
     void Linking.openURL(url);
   };
 

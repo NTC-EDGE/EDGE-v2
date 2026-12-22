@@ -22,7 +22,7 @@ import {
   TYPOGRAPHY,
   toast,
 } from '@edge/ui';
-import { applicationService, extractOrNumbers, parseApiError, useTenantConfig, mutateApplications } from '@edge/api';
+import { applicationService, buildAuthenticatedPrintUrl, extractOrNumbers, parseApiError, useTenantConfig, mutateApplications } from '@edge/api';
 import { ApplicationData } from '../../../../types/application';
 import {
   generateSoaPrintableHtml,
@@ -281,11 +281,12 @@ export function SoaReportPreviewModal({
         console.warn('Direct blob fetch failed, falling back to direct URL open:', err);
       }
 
-      const url = docType === 'soa'
+      const rawUrl = docType === 'soa'
         ? applicationService.getSoaPrintUrl(app.id, undefined, soaPrintOptions)
         : docType === 'op'
           ? applicationService.getOpPrintUrl(app.id, undefined, opPrintOptions)
           : applicationService.getOrPrintUrl(app.id, effectiveSelectedOr ?? undefined, orTemplate);
+      const url = await buildAuthenticatedPrintUrl(rawUrl);
 
       if (Platform.OS === 'web' && typeof window !== 'undefined') {
         const printWindow = window.open(url, '_blank');
@@ -343,11 +344,12 @@ export function SoaReportPreviewModal({
       console.warn('Direct blob download failed, falling back to direct URL open:', err);
     }
 
-    const url = targetDoc === 'soa'
+    const rawUrl = targetDoc === 'soa'
       ? applicationService.getSoaDownloadUrl(app.id, undefined, soaPrintOptions)
       : targetDoc === 'op'
         ? applicationService.getOpDownloadUrl(app.id, undefined, opPrintOptions)
         : applicationService.getOrDownloadUrl(app.id, resolvedOr, resolvedTemplate);
+    const url = await buildAuthenticatedPrintUrl(rawUrl);
 
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
       window.open(url, '_blank');

@@ -2,9 +2,12 @@ using System;
 using System.Threading.Tasks;
 using FluentValidation;
 using MediatR;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using EDGE.Domain.Authorization;
+using EDGE.Infrastructure.Authorization;
 using EDGE.Application.Forms.Commands.CreateForm;
 using EDGE.Application.Forms.Commands.UpdateForm;
 using EDGE.Application.Forms.Commands.DeleteForm;
@@ -24,6 +27,7 @@ public static class FormEndpoints
     public static RouteGroupBuilder MapFormEndpoints(this RouteGroupBuilder group)
     {
         var forms = group.MapGroup("forms")
+            .RequireAuthorization()
             .WithTags("Forms");
 
         forms.MapPost("/", CreateForm)
@@ -83,6 +87,7 @@ public static class FormEndpoints
         return group;
     }
 
+    [HasPermission(Permissions.SystemAdmin)]
     public static async Task<IResult> CreateForm(
         CreateFormCommand command,
         IValidator<CreateFormCommand> validator,
@@ -98,6 +103,7 @@ public static class FormEndpoints
         return Results.Created($"/api/v2/forms/{result.FormId}", result);
     }
 
+    [Authorize]
     public static async Task<IResult> GetForms(
         IMediator mediator,
         int pageNumber = 1,
@@ -113,6 +119,7 @@ public static class FormEndpoints
         return Results.Ok(result);
     }
 
+    [HasPermission(Permissions.SystemAdmin)]
     public static async Task<IResult> GetFormSummaries(
         IMediator mediator,
         int pageNumber = 1,
@@ -127,24 +134,28 @@ public static class FormEndpoints
         return Results.Ok(result);
     }
 
+    [HasPermission(Permissions.SystemAdmin)]
     public static async Task<IResult> GetFormFilterOptions(IMediator mediator)
     {
         var result = await mediator.Send(new GetFormFilterOptionsQuery());
         return Results.Ok(result);
     }
 
+    [HasPermission(Permissions.SystemAdmin)]
     public static async Task<IResult> GetFormWorkspace(Guid id, IMediator mediator)
     {
         var result = await mediator.Send(new GetFormWorkspaceQuery(id));
         return result.Succeeded ? Results.Ok(result) : Results.NotFound(result);
     }
 
+    [Authorize]
     public static async Task<IResult> GetFormById(Guid id, IMediator mediator)
     {
         var result = await mediator.Send(new GetFormByIdQuery(id));
         return result.Succeeded ? Results.Ok(result) : Results.NotFound(result);
     }
 
+    [HasPermission(Permissions.SystemAdmin)]
     public static async Task<IResult> UpdateForm(
         Guid id,
         UpdateFormCommand command,
@@ -171,6 +182,7 @@ public static class FormEndpoints
         return result.Succeeded ? Results.Ok(result) : Results.BadRequest(result);
     }
 
+    [HasPermission(Permissions.SystemAdmin)]
     public static async Task<IResult> DeleteForm(
         Guid id,
         IValidator<DeleteFormCommand> validator,
@@ -192,6 +204,7 @@ public static class FormEndpoints
         return result.Succeeded ? Results.Ok(result) : Results.BadRequest(result);
     }
 
+    [HasPermission(Permissions.SystemAdmin)]
     public static async Task<IResult> DuplicateForm(
         Guid id,
         DuplicateFormCommand? command,
@@ -219,6 +232,7 @@ public static class FormEndpoints
         return result.Succeeded ? Results.Created($"/api/v2/forms/{result.Data?.FormId}", result) : Results.BadRequest(result);
     }
 
+    [HasPermission(Permissions.SystemAdmin)]
     public static async Task<IResult> ActivateForm(
         Guid id,
         IValidator<ActivateFormCommand> validator,

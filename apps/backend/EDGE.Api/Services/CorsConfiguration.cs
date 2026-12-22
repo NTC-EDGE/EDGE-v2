@@ -10,13 +10,18 @@ namespace EDGE.Api.Services;
 
 public static class CorsConfiguration
 {
-    public static bool IsAllowedOrigin(string? origin, string[]? configuredOrigins = null)
+    public static bool IsAllowedOrigin(string? origin, string[]? configuredOrigins = null, string? environmentName = null)
     {
         if (string.IsNullOrWhiteSpace(origin)) return false;
 
-        var rawEnv = Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT");
+        var rawEnv = !string.IsNullOrWhiteSpace(environmentName)
+            ? environmentName
+            : Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT");
         var env = string.IsNullOrWhiteSpace(rawEnv) ? "Development" : rawEnv.Trim();
-        if (string.Equals(env, "Development", StringComparison.OrdinalIgnoreCase))
+        var isDevelopment = string.Equals(env, "Development", StringComparison.OrdinalIgnoreCase);
+        var isProduction = string.Equals(env, "Production", StringComparison.OrdinalIgnoreCase);
+
+        if (isDevelopment)
         {
             return true;
         }
@@ -30,14 +35,23 @@ public static class CorsConfiguration
         if (Uri.TryCreate(origin, UriKind.Absolute, out var uri))
         {
             var host = uri.Host;
-            if (host.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
-                host.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase) ||
-                host.Equals("ntc.gov.ph", StringComparison.OrdinalIgnoreCase) ||
+
+            // Official NTC and operator domains are always permitted over HTTPS (or HTTP in non-Production)
+            if (host.Equals("ntc.gov.ph", StringComparison.OrdinalIgnoreCase) ||
                 host.Equals("ntc-edge.gov.ph", StringComparison.OrdinalIgnoreCase) ||
-                host.EndsWith(".vercel.app", StringComparison.OrdinalIgnoreCase) ||
-                host.EndsWith(".nextstep-software.com", StringComparison.OrdinalIgnoreCase) ||
                 host.EndsWith(".ntc.gov.ph", StringComparison.OrdinalIgnoreCase) ||
-                host.EndsWith(".ntc-edge.gov.ph", StringComparison.OrdinalIgnoreCase))
+                host.EndsWith(".ntc-edge.gov.ph", StringComparison.OrdinalIgnoreCase) ||
+                host.EndsWith(".nextstep-software.com", StringComparison.OrdinalIgnoreCase))
+            {
+                return !isProduction || string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
+            }
+
+            // Localhost and wildcard Vercel preview origins are strictly forbidden in Production
+            // (exact Production Vercel URLs must be explicitly listed in Cors:AllowedOrigins)
+            if (!isProduction &&
+                (host.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
+                 host.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase) ||
+                 host.EndsWith(".vercel.app", StringComparison.OrdinalIgnoreCase)))
             {
                 return true;
             }
@@ -49,10 +63,11 @@ public static class CorsConfiguration
     /// <summary>
     /// Registers CORS services with a policy named "CorsPolicy".
     /// In Development mode: Allows any origin dynamically (SetIsOriginAllowed(_ => true)) to support all dev ports, mobile devices, and preview links.
-    /// In Production mode: Strictly enforces allowed origins from configuration under "Cors:AllowedOrigins" and trusted domain suffixes.
+    /// In Production mode: Strictly enforces allowed origins from configuration under "Cors:AllowedOrigins" and trusted official HTTPS domains.
     /// </summary>
-    public static IServiceCollection AddApiCors(this IServiceCollection services, IConfiguration configuration)
+    public static IServiceCollection AddApiCors(this IServiceCollection services, IConfiguration configuration, IHostEnvironment? environment = null)
     {
+        var environmentName = environment?.EnvironmentName;
         return services.AddCors(options =>
         {
             options.AddPolicy("CorsPolicy", policy =>
@@ -60,7 +75,7 @@ public static class CorsConfiguration
                 var allowedOriginsSection = configuration.GetSection("Cors:AllowedOrigins");
                 var allowedOrigins = allowedOriginsSection.Get<string[]>() ?? Array.Empty<string>();
 
-                policy.SetIsOriginAllowed(origin => IsAllowedOrigin(origin, allowedOrigins))
+                policy.SetIsOriginAllowed(origin => IsAllowedOrigin(origin, allowedOrigins, environmentName))
                       .AllowAnyMethod()
                       .AllowAnyHeader()
                       .AllowCredentials();
@@ -78,9 +93,10 @@ public static class CorsConfiguration
         {
             var origin = context.Request.Headers.Origin.ToString();
             var configuration = context.RequestServices.GetService<IConfiguration>();
+            var environment = context.RequestServices.GetService<IHostEnvironment>();
             var allowedOrigins = configuration?.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? Array.Empty<string>();
 
-            if (!string.IsNullOrWhiteSpace(origin) && IsAllowedOrigin(origin, allowedOrigins))
+            if (!string.IsNullOrWhiteSpace(origin) && IsAllowedOrigin(origin, allowedOrigins, environment?.EnvironmentName))
             {
                 context.Response.OnStarting(() =>
                 {
