@@ -1703,6 +1703,7 @@ const styles = StyleSheet.create({
   },
   modalHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: SPACING[20],
@@ -1742,6 +1743,7 @@ const styles = StyleSheet.create({
   },
   headerRightActions: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: SPACING[8],
     flexShrink: 0,
@@ -1754,23 +1756,29 @@ const styles = StyleSheet.create({
     paddingVertical: SPACING[8],
     borderBottomWidth: 1,
     flexWrap: 'wrap',
-    gap: SPACING[12],
+    gap: SPACING[10],
   },
   subHeaderContextWrap: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexShrink: 1,
+    minWidth: 0,
+    maxWidth: '100%',
   },
   subHeaderContextText: {
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontSize: 12,
     fontWeight: '500',
+    flexShrink: 1,
   },
   modePillGroup: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     borderRadius: RADIUS.circle,
     padding: 3,
     gap: 3,
+    maxWidth: '100%',
   },
   modePill: {
     flexDirection: 'row',

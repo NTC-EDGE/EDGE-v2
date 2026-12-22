@@ -98,11 +98,29 @@ public static class OrderOfPaymentAcroFormFiller
                 var upperSigRect = SignatoryImageHelper.ExtractRectAndRemovePlaceholder(form, "AccountantSignature");
                 var lowerSigRect = SignatoryImageHelper.ExtractRectAndRemovePlaceholder(form, "Accountant2Signature");
 
+                // Capture printed Accountant name widget rects (upper & lower 2-up copies) so e-signature stamps strictly above them
+                Rectangle? upperNameRect = null;
+                Rectangle? lowerNameRect = null;
+                var accountantWidgets = form.GetField("Accountant")?.GetWidgets();
+                if (accountantWidgets != null)
+                {
+                    var rects = accountantWidgets
+                        .Select(w => w.GetRectangle()?.ToRectangle())
+                        .Where(r => r != null)
+                        .OrderByDescending(r => r!.GetY())
+                        .ToList();
+                    if (rects.Count > 0) upperNameRect = rects[0];
+                    if (rects.Count > 1) lowerNameRect = rects[1];
+                }
+
                 SignatoryImageHelper.ClearFieldBackground(form, "Accountant");
                 SignatoryImageHelper.ClearFieldBackground(form, "AccountantPosition");
 
                 SetField(form, "Accountant", model.CollectingOfficer ?? "Special Collecting Officer", fontCache);
                 SetField(form, "AccountantPosition", model.CollectingOfficerPosition ?? "Special Collecting Officer", fontCache);
+
+                // Strip any remaining unpopulated push-button placeholder widgets before flattening
+                SignatoryImageHelper.RemoveAllPushButtonPlaceholders(form);
 
                 // Flatten all AcroForm fields (automatically fills and bakes BOTH Upper and Lower 2-up copies)
                 form.FlattenFields();
@@ -121,20 +139,18 @@ public static class OrderOfPaymentAcroFormFiller
                     var page = pdfDoc.GetPage(1);
                     if (upperSigRect != null)
                     {
-                        var targetUpper = new Rectangle(
-                            upperSigRect.GetX(),
-                            upperSigRect.GetY() + 9.5f,
-                            upperSigRect.GetWidth(),
-                            Math.Max(10f, upperSigRect.GetHeight() - 9.5f));
+                        var targetUpper = SignatoryImageHelper.ComputeSignatureRectAboveName(
+                            upperSigRect,
+                            upperNameRect,
+                            fallbackBottomLift: 9.5f);
                         SignatoryImageHelper.StampSignatureCentered(pdfDoc, page, targetUpper, officerSigBytes);
                     }
                     if (lowerSigRect != null)
                     {
-                        var targetLower = new Rectangle(
-                            lowerSigRect.GetX(),
-                            lowerSigRect.GetY() + 9.5f,
-                            lowerSigRect.GetWidth(),
-                            Math.Max(10f, lowerSigRect.GetHeight() - 9.5f));
+                        var targetLower = SignatoryImageHelper.ComputeSignatureRectAboveName(
+                            lowerSigRect,
+                            lowerNameRect,
+                            fallbackBottomLift: 9.5f);
                         SignatoryImageHelper.StampSignatureCentered(pdfDoc, page, targetLower, officerSigBytes);
                     }
                 }

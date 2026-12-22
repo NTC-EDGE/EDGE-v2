@@ -2422,11 +2422,13 @@ const styles = StyleSheet.create({
   },
   modalHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: SPACING[20],
-    paddingVertical: SPACING[16],
+    paddingVertical: SPACING[12],
     borderBottomWidth: 1,
+    gap: SPACING[10],
     position: 'relative',
     zIndex: 100,
   },
@@ -2435,12 +2437,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: SPACING[12],
     flex: 1,
-    minWidth: 0,
+    minWidth: 180,
   },
   headerActions: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 8,
+    flexShrink: 0,
   },
   printHeaderBtn: {
     flexDirection: 'row',
@@ -2596,8 +2600,10 @@ const styles = StyleSheet.create({
   },
   soaBanner: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: SPACING[8],
     backgroundColor: '#0f172a',
     paddingHorizontal: SPACING[16],
     paddingVertical: SPACING[10],
@@ -2636,6 +2642,7 @@ const styles = StyleSheet.create({
   },
   payorRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: SPACING[8],
   },
   payorLabel: {
@@ -2646,6 +2653,7 @@ const styles = StyleSheet.create({
   },
   payorVal: {
     flex: 1,
+    minWidth: 140,
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontSize: 11,
     fontWeight: TYPOGRAPHY.weights.medium,

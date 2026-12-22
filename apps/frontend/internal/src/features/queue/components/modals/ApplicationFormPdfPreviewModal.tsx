@@ -740,6 +740,7 @@ const styles = StyleSheet.create({
   },
   modalHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: SPACING[16],
@@ -797,6 +798,7 @@ const styles = StyleSheet.create({
   },
   headerRightActions: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: SPACING[8],
     flexShrink: 0,

@@ -88,8 +88,8 @@ export function ClientSoaOpHeader({
   };
 
   return (
-    <View style={headerStyles.modalHeader}>
-      <View style={[headerStyles.headerLeft, isMobile && { minWidth: 0, flex: 1 }]}>
+    <View style={[headerStyles.modalHeader, { flexWrap: 'wrap', gap: 10 }]}>
+      <View style={[headerStyles.headerLeft, { minWidth: 0, flex: 1 }]}>
         <View style={[headerStyles.headerIconCircle, iconBg]}>
           <Icon name={iconName} size={20} color={iconColor} />
         </View>

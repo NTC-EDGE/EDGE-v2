@@ -97,6 +97,9 @@ public static class OfficialReceiptAcroFormFiller
                     SetField(form, "CheckDate", model.DateOfTreasuryWarrantCheckMoneyOrder, fontCache);
                 }
 
+                // Strip any stray push-button placeholder icons before flattening
+                SignatoryImageHelper.RemoveAllPushButtonPlaceholders(form);
+
                 // Flatten all fields to bake into the official government document
                 form.FlattenFields();
 
@@ -192,9 +195,11 @@ public static class OfficialReceiptAcroFormFiller
 
             if (cashierRect != null && cashierRect.GetWidth() > 30f)
             {
-                bandX = Math.Max(10f, cashierRect.GetX() - 4f);
-                bandWidth = Math.Min(pageSize.GetWidth() - bandX - 10f, cashierRect.GetWidth() + 8f);
-                bandY = Math.Max(36f, cashierRect.GetY() - bandHeight - 2.5f);
+                bandX = Math.Max(10f, cashierRect.GetX() - 6f);
+                bandWidth = Math.Min(pageSize.GetWidth() - bandX - 10f, cashierRect.GetWidth() + 12f);
+                // Keep white mask strictly below the Cashier name baseline so printed name is never clipped
+                float maxTop = cashierRect.GetY() - 1.0f;
+                bandY = Math.Max(36f, maxTop - bandHeight);
             }
             else
             {

@@ -1241,6 +1241,7 @@ const styles = StyleSheet.create({
   },
   modeTabsGroup: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 8,
   },
   calibrationBadgeBtn: {
@@ -1465,8 +1466,10 @@ const styles = StyleSheet.create({
   },
   metaBar: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
     backgroundColor: '#f1f5f9',
     padding: 8,
     borderRadius: 6,
@@ -1587,8 +1590,10 @@ const styles = StyleSheet.create({
     paddingTop: 8,
   },
   signBox: {
-    width: 240,
+    minWidth: 220,
+    maxWidth: '100%',
     alignItems: 'center',
+    gap: 2,
   },
   signTitle: {
     fontSize: 9,
@@ -1608,10 +1613,13 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: '#0f172a',
     textTransform: 'uppercase',
+    textAlign: 'center',
   },
   signRole: {
     fontSize: 10,
     color: '#64748b',
+    textAlign: 'center',
+    lineHeight: 14,
   },
   cancellationBox: {
     marginTop: 12,
@@ -1660,6 +1668,7 @@ const styles = StyleSheet.create({
   },
   templateSwitcherButtonsRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 6,
   },

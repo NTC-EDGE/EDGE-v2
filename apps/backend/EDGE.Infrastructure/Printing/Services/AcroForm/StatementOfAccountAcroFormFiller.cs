@@ -176,6 +176,8 @@ public static class StatementOfAccountAcroFormFiller
                 // so iText does not paint opaque grey rectangles over the signatory area.
                 var preparedSigRect = SignatoryImageHelper.ExtractRectAndRemovePlaceholder(form, "PreparedBySignature");
                 var approvedSigRect = SignatoryImageHelper.ExtractRectAndRemovePlaceholder(form, "ApprovedBySignature");
+                var preparedNameRect = TryGetFieldRect(form, "PreparedBy");
+                var approvedNameRect = TryGetFieldRect(form, "ApprovedBy");
 
                 SignatoryImageHelper.ClearFieldBackground(form, "PreparedBy");
                 SignatoryImageHelper.ClearFieldBackground(form, "PreparedByPosition");
@@ -209,6 +211,9 @@ public static class StatementOfAccountAcroFormFiller
                 var particular1PeriodRect = TryGetFieldRect(form, "NoYears1") ?? new Rectangle(218.1f, 659.4f, 72.1f, 6.4f);
                 var extraColumnStamps = new List<CanvasDetailStamp>();
                 FillLineItems(form, model, extraColumnStamps);
+
+                // Strip any remaining unpopulated push-button placeholder widgets before flattening
+                SignatoryImageHelper.RemoveAllPushButtonPlaceholders(form);
 
                 // Flatten all form fields to bake text permanently into the official template
                 form.FlattenFields();
@@ -269,17 +274,15 @@ public static class StatementOfAccountAcroFormFiller
                     }
                 }
 
-                // 8B. Stamp staff e-signatures cleanly above signatory names when available
+                // 8B. Stamp staff e-signatures cleanly strictly above signatory names when available
                 var preparedSigBytes = model.PreparedBySignatureBytes
                     ?? SignatoryImageHelper.TryDecodeInlineSignatureBytes(model.PreparedBySignature);
                 if (preparedSigBytes != null && preparedSigRect != null)
                 {
-                    // PreparedBy text sits at the bottom ~8.5pt of PreparedBySignature; place image strictly above it
-                    var targetRect = new iText.Kernel.Geom.Rectangle(
-                        preparedSigRect.GetX(),
-                        preparedSigRect.GetY() + 8.5f,
-                        preparedSigRect.GetWidth(),
-                        Math.Max(10f, preparedSigRect.GetHeight() - 8.5f));
+                    var targetRect = SignatoryImageHelper.ComputeSignatureRectAboveName(
+                        preparedSigRect,
+                        preparedNameRect,
+                        fallbackBottomLift: 8.5f);
                     SignatoryImageHelper.StampSignatureCentered(pdfDoc, page, targetRect, preparedSigBytes);
                 }
 
@@ -287,12 +290,10 @@ public static class StatementOfAccountAcroFormFiller
                     ?? SignatoryImageHelper.TryDecodeInlineSignatureBytes(model.ApprovedBySignature);
                 if (approvedSigBytes != null && approvedSigRect != null)
                 {
-                    // ApprovedBy text sits at the bottom ~9pt of ApprovedBySignature; place image strictly above it
-                    var targetRect = new iText.Kernel.Geom.Rectangle(
-                        approvedSigRect.GetX(),
-                        approvedSigRect.GetY() + 9.0f,
-                        approvedSigRect.GetWidth(),
-                        Math.Max(10f, approvedSigRect.GetHeight() - 9.0f));
+                    var targetRect = SignatoryImageHelper.ComputeSignatureRectAboveName(
+                        approvedSigRect,
+                        approvedNameRect,
+                        fallbackBottomLift: 9.0f);
                     SignatoryImageHelper.StampSignatureCentered(pdfDoc, page, targetRect, approvedSigBytes);
                 }
             }

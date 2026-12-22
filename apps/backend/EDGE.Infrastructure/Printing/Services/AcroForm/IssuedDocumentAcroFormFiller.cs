@@ -276,6 +276,7 @@ public static class IssuedDocumentAcroFormFiller
                 var (photoPage, photoRect) = ExtractWidgetLocation(pdfDoc, form, "ApplicantPhoto", "Photo", "Picture");
                 var (dirSigPage, dirSigRect) = ExtractWidgetLocation(pdfDoc, form, "DirectorSignature", "Signature", "Director_Signature", "RDSignature", "Signature1");
                 var (evalSigPage, evalSigRect) = ExtractWidgetLocation(pdfDoc, form, "EvaluatorSignature", "Evaluator_Signature");
+                var (_, evalNameRect) = ExtractWidgetLocation(pdfDoc, form, "Evaluator", "ProcessByEvaluation");
 
                 if (dirSigRect == null && dirNameRect != null)
                 {
@@ -289,7 +290,7 @@ public static class IssuedDocumentAcroFormFiller
                 // Remove button placeholder widgets (including any generic push-button image placeholders)
                 // so FlattenFields does not paint opaque boxes or broken-picture icons onto the PDF.
                 RemoveButtonPlaceholders(form, "QRCode", "ApplicantPhoto", "Photo", "Picture", "DirectorSignature", "EvaluatorSignature", "CommissionerSignature", "Signature");
-                RemoveAllPushButtonPlaceholders(form);
+                SignatoryImageHelper.RemoveAllPushButtonPlaceholders(form);
 
                 // Flatten all form fields to bake values into the statutory template
                 form.FlattenFields();
@@ -314,14 +315,16 @@ public static class IssuedDocumentAcroFormFiller
                 // 14. Stamp Applicant 1" x 1" Photo (or clean 1x1 frame) on top layer after flattening
                 StampApplicantPhoto(pdfDoc, photoPage, photoRect, model);
 
-                // 15. Stamp Regional Director & Evaluator e-Signatures cleanly when configured
+                // 15. Stamp Regional Director & Evaluator e-Signatures cleanly above printed names when configured
                 if (dirSigRect != null && SignatoryImageHelper.IsSupportedRasterImage(model.SignatorySignatureBytes))
                 {
-                    SignatoryImageHelper.StampSignatureCentered(pdfDoc, dirSigPage, dirSigRect, model.SignatorySignatureBytes);
+                    var safeDirSigRect = SignatoryImageHelper.ComputeSignatureRectAboveName(dirSigRect, dirNameRect);
+                    SignatoryImageHelper.StampSignatureCentered(pdfDoc, dirSigPage, safeDirSigRect, model.SignatorySignatureBytes);
                 }
                 if (evalSigRect != null && SignatoryImageHelper.IsSupportedRasterImage(model.EvaluatorSignatureBytes))
                 {
-                    SignatoryImageHelper.StampSignatureCentered(pdfDoc, evalSigPage, evalSigRect, model.EvaluatorSignatureBytes);
+                    var safeEvalSigRect = SignatoryImageHelper.ComputeSignatureRectAboveName(evalSigRect, evalNameRect);
+                    SignatoryImageHelper.StampSignatureCentered(pdfDoc, evalSigPage, safeEvalSigRect, model.EvaluatorSignatureBytes);
                 }
 
                 // 16. Stamp Signatory Official Title / Designation directly beneath the signatory name line
@@ -455,8 +458,15 @@ public static class IssuedDocumentAcroFormFiller
             canvas.SaveState();
             if (needsMask)
             {
+                // Slightly widen the white mask horizontally while clamping strictly below the Director name line
+                // so pre-printed generic titles never peek out or collide with the new designation.
+                float maskX = Math.Max(10f, targetRect.GetX() - 4f);
+                float maskW = Math.Min(pageSize.GetWidth() - maskX - 10f, targetRect.GetWidth() + 8f);
+                float maskTop = Math.Min(targetRect.GetTop() + 1.5f, dirNameRect.GetY() - 0.5f);
+                float maskY = Math.Max(4f, targetRect.GetY() - 1f);
+                float maskH = Math.Max(targetRect.GetHeight(), maskTop - maskY);
                 canvas.SetFillColor(ColorConstants.WHITE);
-                canvas.Rectangle(targetRect);
+                canvas.Rectangle(new iText.Kernel.Geom.Rectangle(maskX, maskY, maskW, maskH));
                 canvas.Fill();
             }
 
@@ -523,33 +533,6 @@ public static class IssuedDocumentAcroFormFiller
             catch
             {
                 // Ignore if field cannot be removed
-            }
-        }
-    }
-
-    private static void RemoveAllPushButtonPlaceholders(PdfAcroForm form)
-    {
-        var allFields = form.GetAllFormFields();
-        if (allFields == null || allFields.Count == 0) return;
-
-        var pushButtonNames = new List<string>();
-        foreach (var kvp in allFields)
-        {
-            if (kvp.Value is PdfButtonFormField btn && btn.IsPushButton())
-            {
-                pushButtonNames.Add(kvp.Key);
-            }
-        }
-
-        foreach (var name in pushButtonNames)
-        {
-            try
-            {
-                form.RemoveField(name);
-            }
-            catch
-            {
-                // Ignore if push button cannot be removed
             }
         }
     }
