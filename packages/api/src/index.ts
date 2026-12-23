@@ -69,6 +69,7 @@ export * from './hooks/usePublicSystemConfig';
 export * from './utils/reportLogos';
 export * from './services/reportLogoService';
 export * from './services/verificationService';
+export * from './services/legacyImportService';
 export * from './hooks/useOperationalReportStatistics';
 export * from './utils/ngcdsFeeClassification';
 export * from './utils/paymentBreakdown';

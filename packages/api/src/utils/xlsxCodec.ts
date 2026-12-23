@@ -10,6 +10,20 @@ export interface XlsxTemplateSpec {
   dropdownValidations?: XlsxDropdownValidation[];
 }
 
+export interface XlsxNamedSheetSpec {
+  name: string;
+  headers: string[];
+  sampleRows: string[][];
+  dropdownValidations?: XlsxDropdownValidation[];
+}
+
+export interface ExtractedXlsxSheet {
+  name: string;
+  rows: string[][];
+  /** 1-based Excel row numbers corresponding 1:1 with `rows`. */
+  rowNumbers: number[];
+}
+
 function normalizeHeaderSlug(raw: string): string {
   if (!raw || typeof raw !== "string") return "";
   return raw
@@ -504,6 +518,326 @@ export function generateXlsxBytes(config: XlsxTemplateSpec): Uint8Array {
   ]);
 }
 
+function sanitizeExcelSheetName(rawName: string, usedLower: Set<string>, fallbackIndex: number): string {
+  const cleaned = rawName
+    .replace(/[\[\]*?:/\\']/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const base = (cleaned.length > 0 ? cleaned : `Sheet${fallbackIndex}`).slice(0, 31).trim();
+  if (!usedLower.has(base.toLowerCase())) {
+    usedLower.add(base.toLowerCase());
+    return base;
+  }
+  for (let n = 2; n <= 99; n++) {
+    const suffix = ` ${n}`;
+    const candidate = `${base.slice(0, 31 - suffix.length).trim()}${suffix}`;
+    if (!usedLower.has(candidate.toLowerCase())) {
+      usedLower.add(candidate.toLowerCase());
+      return candidate;
+    }
+  }
+  const fallback = `Sheet_${fallbackIndex}`;
+  usedLower.add(fallback.toLowerCase());
+  return fallback;
+}
+
+/**
+ * Generates an OpenXML .xlsx workbook with multiple visible named sheets plus a shared
+ * hidden `DropdownLists` sheet powering native Excel data validation dropdowns across all sheets.
+ */
+export function generateMultiSheetXlsxBytes(sheets: readonly XlsxNamedSheetSpec[]): Uint8Array {
+  const safeSheets: XlsxNamedSheetSpec[] =
+    sheets.length > 0
+      ? [...sheets]
+      : [{ name: "Transactions", headers: ["Record Key"], sampleRows: [] }];
+
+  const usedNames = new Set<string>(["dropdownlists"]);
+  const resolvedSheetNames = safeSheets.map((s, idx) =>
+    sanitizeExcelSheetName(s.name, usedNames, idx + 1)
+  );
+
+  // Collect all dropdown lists across all sheets into columns of the shared DropdownLists sheet
+  interface GlobalDropdownColumn {
+    sheetIndex: number;
+    targetColIdx: number;
+    dv: XlsxDropdownValidation;
+    listColIndex: number;
+  }
+
+  const globalDropdowns: GlobalDropdownColumn[] = [];
+  let nextListColIdx = 0;
+
+  for (let sIdx = 0; sIdx < safeSheets.length; sIdx++) {
+    const sheetSpec = safeSheets[sIdx];
+    if (sheetSpec === undefined) continue;
+    const cleanHeaders = sheetSpec.headers.map(getCleanDisplayHeader);
+    const validations = sheetSpec.dropdownValidations ?? [];
+
+    for (let colIdx = 0; colIdx < sheetSpec.headers.length; colIdx++) {
+      const rawH = sheetSpec.headers[colIdx] ?? "";
+      const cleanH = cleanHeaders[colIdx] ?? "";
+      const hSlug = normalizeHeaderSlug(cleanH);
+
+      const matchedDv = validations.find((dv) => {
+        const dvHeaderSlug = normalizeHeaderSlug(dv.header);
+        const dvLabelSlug = normalizeHeaderSlug(dv.label);
+        return (
+          dv.header === rawH ||
+          dv.header === cleanH ||
+          (hSlug.length > 0 && (dvHeaderSlug === hSlug || dvLabelSlug === hSlug))
+        );
+      });
+
+      if (matchedDv !== undefined && matchedDv.allowedOptions.length > 0) {
+        globalDropdowns.push({
+          sheetIndex: sIdx,
+          targetColIdx: colIdx,
+          dv: matchedDv,
+          listColIndex: nextListColIdx++,
+        });
+      }
+    }
+  }
+
+  // Build shared hidden DropdownLists sheet XML
+  let maxDropdownRows = 0;
+  for (const gd of globalDropdowns) {
+    if (gd.dv.allowedOptions.length > maxDropdownRows) {
+      maxDropdownRows = gd.dv.allowedOptions.length;
+    }
+  }
+
+  const dropdownRowsXml: string[] = [];
+  for (let r = 0; r < maxDropdownRows; r++) {
+    const rowNum = r + 1;
+    const cellsXml: string[] = [];
+    for (const gd of globalDropdowns) {
+      const optVal = gd.dv.allowedOptions[r];
+      if (optVal !== undefined) {
+        const colLet = getExcelColumnLetter(gd.listColIndex);
+        cellsXml.push(
+          `<c r="${colLet}${rowNum}" t="inlineStr"><is><t>${escapeXml(optVal)}</t></is></c>`
+        );
+      }
+    }
+    dropdownRowsXml.push(`<row r="${rowNum}">${cellsXml.join("")}</row>`);
+  }
+
+  const dropdownSheetXml =
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+    `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
+    `<sheetData>${dropdownRowsXml.join("")}</sheetData>` +
+    `</worksheet>`;
+
+  // Build each visible worksheet XML
+  const worksheetZipEntries: ZipFileEntry[] = [];
+  const workbookSheetTags: string[] = [];
+  const workbookRelTags: string[] = [];
+  const contentTypeOverrideTags: string[] = [];
+
+  for (let sIdx = 0; sIdx < safeSheets.length; sIdx++) {
+    const sheetSpec = safeSheets[sIdx];
+    if (sheetSpec === undefined) continue;
+    const sheetNumber = sIdx + 1;
+    const sheetName = resolvedSheetNames[sIdx] ?? `Sheet${sheetNumber}`;
+    const cleanHeaders = sheetSpec.headers.map(getCleanDisplayHeader);
+
+    const colsXmlParts: string[] = [];
+    for (let c = 0; c < cleanHeaders.length; c++) {
+      const hText = cleanHeaders[c] ?? "";
+      let maxLen = Math.max(hText.length, 14);
+      for (const sampleRow of sheetSpec.sampleRows) {
+        const cellLen = (sampleRow[c] ?? "").length;
+        if (cellLen > maxLen) maxLen = cellLen;
+      }
+      const width = Math.min(48, Math.max(16, maxLen + 5));
+      colsXmlParts.push(`<col min="${c + 1}" max="${c + 1}" width="${width}" customWidth="1"/>`);
+    }
+
+    const rowsXml: string[] = [];
+
+    // Row 1: Styled Header Row
+    const headerCellsXml: string[] = [];
+    for (let c = 0; c < cleanHeaders.length; c++) {
+      const colLet = getExcelColumnLetter(c);
+      const hText = cleanHeaders[c] ?? "";
+      headerCellsXml.push(
+        `<c r="${colLet}1" s="1" t="inlineStr"><is><t>${escapeXml(hText)}</t></is></c>`
+      );
+    }
+    rowsXml.push(`<row r="1" ht="26" customHeight="1">${headerCellsXml.join("")}</row>`);
+
+    // Sample rows
+    for (let rIdx = 0; rIdx < sheetSpec.sampleRows.length; rIdx++) {
+      const rowData = sheetSpec.sampleRows[rIdx] ?? [];
+      const rowNum = rIdx + 2;
+      const rowCellsXml: string[] = [];
+      for (let c = 0; c < cleanHeaders.length; c++) {
+        const colLet = getExcelColumnLetter(c);
+        const cellVal = rowData[c] ?? "";
+        rowCellsXml.push(
+          `<c r="${colLet}${rowNum}" s="2" t="inlineStr"><is><t>${escapeXml(cellVal)}</t></is></c>`
+        );
+      }
+      rowsXml.push(`<row r="${rowNum}" ht="20" customHeight="1">${rowCellsXml.join("")}</row>`);
+    }
+
+    // Blank text-formatted rows up to row 50
+    for (let rowNum = sheetSpec.sampleRows.length + 2; rowNum <= 50; rowNum++) {
+      const blankCellsXml: string[] = [];
+      for (let c = 0; c < cleanHeaders.length; c++) {
+        const colLet = getExcelColumnLetter(c);
+        blankCellsXml.push(`<c r="${colLet}${rowNum}" s="2"/>`);
+      }
+      rowsXml.push(`<row r="${rowNum}" ht="20">${blankCellsXml.join("")}</row>`);
+    }
+
+    // Sheet-specific dropdown validations pointing to DropdownLists
+    const sheetDropdowns = globalDropdowns.filter((gd) => gd.sheetIndex === sIdx);
+    const dataValidationItemsXml: string[] = [];
+    for (const dc of sheetDropdowns) {
+      const targetColLet = getExcelColumnLetter(dc.targetColIdx);
+      const listColLet = getExcelColumnLetter(dc.listColIndex);
+      const numOpts = dc.dv.allowedOptions.length;
+      const cleanFieldLabel = getCleanDisplayHeader(dc.dv.label || dc.dv.header);
+      const previewOpts = dc.dv.allowedOptions.slice(0, 6).join(", ") + (numOpts > 6 ? ", ..." : "");
+      const promptMsg = `Allowed values: ${previewOpts}`.slice(0, 240);
+      const errorMsg = `Value should match an option for "${cleanFieldLabel}". Select from the dropdown arrow.`.slice(0, 240);
+
+      dataValidationItemsXml.push(
+        `<dataValidation type="list" errorStyle="warning" allowBlank="1" showInputMessage="1" showErrorMessage="1" ` +
+          `errorTitle="Check ${escapeXml(cleanFieldLabel.slice(0, 24))}" ` +
+          `error="${escapeXml(errorMsg)}" ` +
+          `promptTitle="${escapeXml(cleanFieldLabel.slice(0, 32))}" ` +
+          `prompt="${escapeXml(promptMsg)}" ` +
+          `sqref="${targetColLet}2:${targetColLet}500">` +
+          `<formula1>DropdownLists!$${listColLet}$1:$${listColLet}$${numOpts}</formula1>` +
+          `</dataValidation>`
+      );
+    }
+
+    const dataValidationsXml =
+      dataValidationItemsXml.length > 0
+        ? `<dataValidations count="${dataValidationItemsXml.length}">${dataValidationItemsXml.join("")}</dataValidations>`
+        : "";
+
+    const tabSelectedAttr = sIdx === 0 ? ' tabSelected="1"' : "";
+    const sheetXml =
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+      `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
+      `<sheetViews><sheetView${tabSelectedAttr} workbookViewId="0">` +
+      `<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>` +
+      `</sheetView></sheetViews>` +
+      `<cols>${colsXmlParts.join("")}</cols>` +
+      `<sheetData>${rowsXml.join("")}</sheetData>` +
+      dataValidationsXml +
+      `</worksheet>`;
+
+    worksheetZipEntries.push({
+      name: `xl/worksheets/sheet${sheetNumber}.xml`,
+      content: sheetXml,
+    });
+    workbookSheetTags.push(
+      `<sheet name="${escapeXml(sheetName)}" sheetId="${sheetNumber}" r:id="rId${sheetNumber}"/>`
+    );
+    workbookRelTags.push(
+      `<Relationship Id="rId${sheetNumber}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${sheetNumber}.xml"/>`
+    );
+    contentTypeOverrideTags.push(
+      `<Override PartName="/xl/worksheets/sheet${sheetNumber}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`
+    );
+  }
+
+  // Register hidden DropdownLists sheet at sheet{N+1}
+  const dropdownSheetNumber = safeSheets.length + 1;
+  const stylesRelId = safeSheets.length + 2;
+
+  worksheetZipEntries.push({
+    name: `xl/worksheets/sheet${dropdownSheetNumber}.xml`,
+    content: dropdownSheetXml,
+  });
+  workbookSheetTags.push(
+    `<sheet name="DropdownLists" sheetId="${dropdownSheetNumber}" state="hidden" r:id="rId${dropdownSheetNumber}"/>`
+  );
+  workbookRelTags.push(
+    `<Relationship Id="rId${dropdownSheetNumber}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${dropdownSheetNumber}.xml"/>`
+  );
+  workbookRelTags.push(
+    `<Relationship Id="rId${stylesRelId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>`
+  );
+  contentTypeOverrideTags.push(
+    `<Override PartName="/xl/worksheets/sheet${dropdownSheetNumber}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`
+  );
+
+  const stylesXml =
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+    `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
+    `<fonts count="2">` +
+    `<font><sz val="11"/><color rgb="FF0F172A"/><name val="Calibri"/></font>` +
+    `<font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>` +
+    `</fonts>` +
+    `<fills count="3">` +
+    `<fill><patternFill patternType="none"/></fill>` +
+    `<fill><patternFill patternType="gray125"/></fill>` +
+    `<fill><patternFill patternType="solid"><fgColor rgb="FF0F2C59"/><bgColor indexed="64"/></patternFill></fill>` +
+    `</fills>` +
+    `<borders count="2">` +
+    `<border><left/><right/><top/><bottom/><diagonal/></border>` +
+    `<border>` +
+    `<left style="thin"><color rgb="FFCBD5E1"/></left>` +
+    `<right style="thin"><color rgb="FFCBD5E1"/></right>` +
+    `<top style="thin"><color rgb="FFCBD5E1"/></top>` +
+    `<bottom style="thin"><color rgb="FFCBD5E1"/></bottom>` +
+    `<diagonal/>` +
+    `</border>` +
+    `</borders>` +
+    `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>` +
+    `<cellXfs count="3">` +
+    `<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>` +
+    `<xf numFmtId="49" fontId="1" fillId="2" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>` +
+    `<xf numFmtId="49" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>` +
+    `</cellXfs>` +
+    `</styleSheet>`;
+
+  const workbookXml =
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+    `<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" ` +
+    `xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
+    `<sheets>${workbookSheetTags.join("")}</sheets>` +
+    `</workbook>`;
+
+  const workbookRelsXml =
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+    `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+    workbookRelTags.join("") +
+    `</Relationships>`;
+
+  const rootRelsXml =
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+    `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+    `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>` +
+    `</Relationships>`;
+
+  const contentTypesXml =
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+    `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
+    `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>` +
+    `<Default Extension="xml" ContentType="application/xml"/>` +
+    `<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>` +
+    contentTypeOverrideTags.join("") +
+    `<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>` +
+    `</Types>`;
+
+  return buildZipArchive([
+    { name: "[Content_Types].xml", content: contentTypesXml },
+    { name: "_rels/.rels", content: rootRelsXml },
+    { name: "xl/workbook.xml", content: workbookXml },
+    { name: "xl/_rels/workbook.xml.rels", content: workbookRelsXml },
+    { name: "xl/styles.xml", content: stylesXml },
+    ...worksheetZipEntries,
+  ]);
+}
+
 // â”€â”€ Pure TypeScript RFC 1951 Inflate (Decompresses .xlsx files saved by Excel) â”€
 function inflateRaw(compressed: Uint8Array): Uint8Array {
   let bitPos = 0;
@@ -948,4 +1282,252 @@ export function extractCsvFromXlsxBytes(xlsxBytes: Uint8Array): string {
 export async function extractCsvFromXlsxBytesAsync(xlsxBytes: Uint8Array): Promise<string> {
   const entries = await readZipEntriesAsync(xlsxBytes);
   return buildCsvFromZipEntries(entries);
+}
+
+async function readZipEntriesFilteredAsync(
+  zipBytes: Uint8Array,
+  shouldInclude: (fileName: string) => boolean
+): Promise<Map<string, string>> {
+  const entries = new Map<string, string>();
+  const view = new DataView(zipBytes.buffer, zipBytes.byteOffset, zipBytes.byteLength);
+
+  let eocdOffset = -1;
+  for (let i = zipBytes.length - 22; i >= Math.max(0, zipBytes.length - 65557); i--) {
+    if (view.getUint32(i, true) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset === -1) return entries;
+
+  const totalEntries = view.getUint16(eocdOffset + 10, true);
+  let cdOffset = view.getUint32(eocdOffset + 16, true);
+
+  for (let e = 0; e < totalEntries && cdOffset + 46 <= zipBytes.length; e++) {
+    if (view.getUint32(cdOffset, true) !== 0x02014b50) break;
+
+    const method = view.getUint16(cdOffset + 10, true);
+    const compSize = view.getUint32(cdOffset + 20, true);
+    const nameLen = view.getUint16(cdOffset + 28, true);
+    const extraLen = view.getUint16(cdOffset + 30, true);
+    const commentLen = view.getUint16(cdOffset + 32, true);
+    const localHeaderOffset = view.getUint32(cdOffset + 42, true);
+
+    const nameBytes = zipBytes.subarray(cdOffset + 46, cdOffset + 46 + nameLen);
+    const fileName = decodeUtf8(nameBytes);
+    cdOffset += 46 + nameLen + extraLen + commentLen;
+
+    if (shouldInclude(fileName)) {
+      if (localHeaderOffset + 30 <= zipBytes.length) {
+        const localNameLen = view.getUint16(localHeaderOffset + 26, true);
+        const localExtraLen = view.getUint16(localHeaderOffset + 28, true);
+        const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
+        const compData = zipBytes.subarray(dataStart, dataStart + compSize);
+
+        if (method === 0) {
+          entries.set(fileName, decodeUtf8(compData));
+        } else if (method === 8) {
+          const decompressed = await inflateRawFastAsync(compData);
+          entries.set(fileName, decodeUtf8(decompressed));
+        }
+      }
+    }
+  }
+
+  return entries;
+}
+
+function parseSharedStringsXml(sharedStringsXml: string | undefined): string[] {
+  const sharedStrings: string[] = [];
+  if (sharedStringsXml === undefined) return sharedStrings;
+  const siMatches = sharedStringsXml.match(/<si[\s>][\s\S]*?<\/si>/g) ?? [];
+  for (const siBlock of siMatches) {
+    const tMatches = siBlock.match(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g) ?? [];
+    const combined = tMatches
+      .map((tTag) => {
+        const inner = tTag.replace(/^<t(?:\s[^>]*)?>/, "").replace(/<\/t>$/, "");
+        return unescapeXml(inner);
+      })
+      .join("");
+    sharedStrings.push(combined);
+  }
+  return sharedStrings;
+}
+
+function parseWorksheetXmlToRows(
+  sheetXml: string,
+  sharedStrings: readonly string[]
+): { rows: string[][]; rowNumbers: number[] } {
+  const rowMatches = sheetXml.match(/<row[\s>][\s\S]*?<\/row>/g) ?? [];
+  const parsedGrid: string[][] = [];
+  const rowNumbers: number[] = [];
+  let maxCols = 0;
+
+  for (let rLoopIdx = 0; rLoopIdx < rowMatches.length; rLoopIdx++) {
+    const rowBlock = rowMatches[rLoopIdx] ?? "";
+    const rowNumMatch = rowBlock.match(/^<row\b[^>]*\br="(\d+)"/);
+    const excelRowNum =
+      rowNumMatch !== null && rowNumMatch[1] !== undefined
+        ? parseInt(rowNumMatch[1], 10)
+        : rLoopIdx + 1;
+
+    const cellMatches = rowBlock.match(/<c(?:\s[^>]*)?(?:\/>|>[\s\S]*?<\/c>)/g) ?? [];
+    const rowCells: string[] = [];
+
+    for (let cIdx = 0; cIdx < cellMatches.length; cIdx++) {
+      const cellXml = cellMatches[cIdx] ?? "";
+      if (cellXml.endsWith("/>")) continue;
+
+      const refMatch = cellXml.match(/\br="([A-Za-z]+)\d+"/);
+      const colPos = refMatch !== null && refMatch[1] !== undefined ? parseExcelColumnLetters(refMatch[1]) : cIdx;
+
+      const typeMatch = cellXml.match(/\bt="([^"]+)"/);
+      const cellType = typeMatch !== null && typeMatch[1] !== undefined ? typeMatch[1] : "";
+
+      let cellValue = "";
+      if (cellType === "inlineStr") {
+        const tMatch = cellXml.match(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/);
+        cellValue = tMatch !== null && tMatch[1] !== undefined ? unescapeXml(tMatch[1]) : "";
+      } else {
+        const vMatch = cellXml.match(/<v(?:\s[^>]*)?>([\s\S]*?)<\/v>/);
+        const rawV = vMatch !== null && vMatch[1] !== undefined ? unescapeXml(vMatch[1].trim()) : "";
+        if (cellType === "s") {
+          const ssIdx = parseInt(rawV, 10);
+          cellValue = !Number.isNaN(ssIdx) ? (sharedStrings[ssIdx] ?? "") : rawV;
+        } else if (cellType === "b") {
+          cellValue = rawV === "1" ? "Yes" : "No";
+        } else {
+          cellValue = rawV;
+        }
+      }
+
+      while (rowCells.length <= colPos) {
+        rowCells.push("");
+      }
+      rowCells[colPos] = cellValue.trim();
+    }
+
+    if (rowCells.length > maxCols) {
+      maxCols = rowCells.length;
+    }
+    if (rowCells.some((c) => c.length > 0)) {
+      parsedGrid.push(rowCells);
+      rowNumbers.push(excelRowNum);
+    }
+  }
+
+  if (parsedGrid.length === 0) {
+    return { rows: [], rowNumbers: [] };
+  }
+
+  const headerRow = parsedGrid[0] ?? [];
+  const dateColIndices = new Set<number>();
+  for (let c = 0; c < headerRow.length; c++) {
+    const hLower = (headerRow[c] ?? "").toLowerCase();
+    if (hLower.includes("date") || hLower.includes("birth") || hLower.includes("expiry")) {
+      dateColIndices.add(c);
+    }
+  }
+
+  const normalizedRows = parsedGrid.map((row, rIdx) => {
+    const padded: string[] = [];
+    for (let c = 0; c < maxCols; c++) {
+      let val = row[c] ?? "";
+      if (rIdx > 0 && dateColIndices.has(c) && /^\d{5}$/.test(val)) {
+        const num = parseInt(val, 10);
+        if (num >= 10000 && num <= 65000) {
+          val = excelSerialToIsoDate(num);
+        }
+      }
+      padded.push(val);
+    }
+    return padded;
+  });
+
+  return { rows: normalizedRows, rowNumbers };
+}
+
+function normalizeWorkbookTargetPath(rawTarget: string): string {
+  const clean = rawTarget.replace(/^\/+/, "");
+  if (clean.startsWith("xl/")) return clean;
+  return `xl/${clean}`;
+}
+
+/**
+ * Extracts all visible worksheets (by workbook order and tab name) from a multi-sheet .xlsx binary.
+ * Skips hidden helper sheets such as `DropdownLists`.
+ */
+export async function extractNamedSheetsFromXlsxBytesAsync(
+  xlsxBytes: Uint8Array
+): Promise<ExtractedXlsxSheet[]> {
+  const entries = await readZipEntriesFilteredAsync(
+    xlsxBytes,
+    (name) =>
+      name === "xl/workbook.xml" ||
+      name === "xl/_rels/workbook.xml.rels" ||
+      name === "xl/sharedStrings.xml" ||
+      (name.startsWith("xl/worksheets/") && name.endsWith(".xml"))
+  );
+
+  const sharedStrings = parseSharedStringsXml(entries.get("xl/sharedStrings.xml"));
+  const workbookXml = entries.get("xl/workbook.xml");
+  const relsXml = entries.get("xl/_rels/workbook.xml.rels");
+
+  // Map Relationship Id -> zip path (e.g., rId1 -> xl/worksheets/sheet1.xml)
+  const relIdToPath = new Map<string, string>();
+  if (relsXml !== undefined) {
+    const relTags = relsXml.match(/<Relationship\b[^>]*\/?>/g) ?? [];
+    for (const tag of relTags) {
+      const idMatch = tag.match(/\bId="([^"]+)"/);
+      const targetMatch = tag.match(/\bTarget="([^"]+)"/);
+      if (idMatch !== null && idMatch[1] !== undefined && targetMatch !== null && targetMatch[1] !== undefined) {
+        relIdToPath.set(idMatch[1], normalizeWorkbookTargetPath(targetMatch[1]));
+      }
+    }
+  }
+
+  const extracted: ExtractedXlsxSheet[] = [];
+
+  if (workbookXml !== undefined) {
+    const sheetTags = workbookXml.match(/<sheet\b[^>]*\/?>/g) ?? [];
+    for (let idx = 0; idx < sheetTags.length; idx++) {
+      const tag = sheetTags[idx] ?? "";
+      const nameMatch = tag.match(/\bname="([^"]+)"/);
+      const stateMatch = tag.match(/\bstate="([^"]+)"/);
+      const ridMatch = tag.match(/\br:id="([^"]+)"/);
+
+      const sheetName = nameMatch !== null && nameMatch[1] !== undefined ? unescapeXml(nameMatch[1]) : `Sheet${idx + 1}`;
+      const state = stateMatch !== null && stateMatch[1] !== undefined ? stateMatch[1].toLowerCase() : "";
+      if (state === "hidden" || state === "veryhidden" || sheetName.toLowerCase() === "dropdownlists") {
+        continue;
+      }
+
+      const relId = ridMatch !== null && ridMatch[1] !== undefined ? ridMatch[1] : "";
+      const targetPath = relIdToPath.get(relId) ?? `xl/worksheets/sheet${idx + 1}.xml`;
+      const sheetXml = entries.get(targetPath);
+      if (sheetXml === undefined) continue;
+
+      const parsed = parseWorksheetXmlToRows(sheetXml, sharedStrings);
+      extracted.push({
+        name: sheetName,
+        rows: parsed.rows,
+        rowNumbers: parsed.rowNumbers,
+      });
+    }
+  }
+
+  // Fallback for minimal workbooks without workbook.xml
+  if (extracted.length === 0) {
+    const sheet1Xml = entries.get("xl/worksheets/sheet1.xml");
+    if (sheet1Xml !== undefined) {
+      const parsed = parseWorksheetXmlToRows(sheet1Xml, sharedStrings);
+      extracted.push({
+        name: "Transactions",
+        rows: parsed.rows,
+        rowNumbers: parsed.rowNumbers,
+      });
+    }
+  }
+
+  return extracted;
 }

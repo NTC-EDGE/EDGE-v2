@@ -327,6 +327,29 @@ export function buildAuthorizedSearchCatalog(
     });
   }
 
+  if (allowedScreens.has('LegacyImport')) {
+    items.push({
+      id: 'nav-legacy-import',
+      title: 'Legacy Transactions Import',
+      subtitle: 'Download Excel template & upload MS Access / external regional records',
+      group: 'Operations',
+      icon: 'upload-cloud',
+      screen: 'LegacyImport',
+      keywords: [
+        'legacy',
+        'import',
+        'migrate',
+        'migration',
+        'excel',
+        'csv',
+        'access',
+        'ms access',
+        'upload',
+        'historical',
+      ],
+    });
+  }
+
   if (allowedScreens.has('Schedule')) {
     items.push({
       id: 'nav-schedule',

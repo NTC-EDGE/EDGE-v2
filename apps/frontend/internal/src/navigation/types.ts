@@ -14,6 +14,7 @@ export type RootStackParamList = {
   AuditLogs: undefined;
   Activities: undefined;
   LicenseVerification: undefined;
+  LegacyImport: undefined;
   Chat: undefined;
   Meet: undefined;
   Reports: undefined;

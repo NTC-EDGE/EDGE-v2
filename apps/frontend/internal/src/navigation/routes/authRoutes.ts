@@ -11,6 +11,7 @@ import { AnnouncementsScreen } from "../../features/announcements/screens/Announ
 import { AuditLogsScreen } from "../../features/audit-logs/screens/AuditLogsScreen";
 import { ActivitiesScreen } from "../../features/queue/screens/ActivitiesScreen";
 import { LicenseVerificationScreen } from "../../features/verification/screens/LicenseVerificationScreen";
+import { LegacyImportScreen } from "../../features/legacy-import/screens/LegacyImportScreen";
 import { ScheduleScreen } from "../../features/schedule/screens/ScheduleScreen";
 import { ReportsScreen } from "../../features/reports/screens/ReportsScreen";
 import { ReceiptManagementScreen } from "../../features/receipts/screens/ReceiptManagementScreen";
@@ -56,6 +57,11 @@ export const authRoutes = {
     screen: LicenseVerificationScreen,
     path: "verify-document",
     options: { title: "Verify Document" },
+  },
+  LegacyImport: {
+    screen: LegacyImportScreen,
+    path: "legacy-import",
+    options: { title: "Legacy Import" },
   },
   Chat: {
     screen: ChatScreen,

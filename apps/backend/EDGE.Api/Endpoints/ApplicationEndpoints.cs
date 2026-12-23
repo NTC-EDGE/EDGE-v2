@@ -21,6 +21,10 @@ using EDGE.Application.Applications.Commands.PreviewCsvImport;
 using EDGE.Application.Applications.Commands.RemoveApplicantFromApplication;
 using EDGE.Application.Applications.Commands.ConvertAssessmentToRealApplication;
 using EDGE.Application.Applications.Commands.CreateModificationDraft;
+using EDGE.Application.Applications.Commands.LegacyImport;
+using EDGE.Application.Applications.Dtos;
+using EDGE.Application.Applications.Queries.GetLegacyImportBatches;
+using EDGE.Application.Applications.Queries.GetLegacyImportTemplateSchema;
 using EDGE.Application.Applications.Commands.ReprocessAssessment;
 using EDGE.Application.Applications.Commands.SubmitApplication;
 using EDGE.Application.Applications.Commands.UpdateApplication;
@@ -77,6 +81,32 @@ public static class ApplicationEndpoints
             .WithName("PreviewCsvImport")
             .WithSummary("Preview CSV bulk application import")
             .WithDescription("Validates and previews application details imported from a CSV file before finalized submission.");
+
+        group.MapGet("/legacy-import/template-schema", GetLegacyImportTemplateSchemaEndpoint)
+            .RequireAuthorization()
+            .WithName("GetLegacyImportTemplateSchema")
+            .WithSummary("Retrieve Form Builder-driven Excel template schema for a service")
+            .WithDescription("Returns the exact Form Builder scalar fields and multi-sheet tabular/equipment columns for a selected NTC service and transaction variant.");
+
+        group.MapPost("/legacy-import/validate", ValidateLegacyImportEndpoint)
+            .RequireAuthorization()
+            .RequireRateLimiting(EDGE.Api.Services.RateLimitPolicies.FileUpload)
+            .WithName("ValidateLegacyImport")
+            .WithSummary("Validate legacy regional transactions before import")
+            .WithDescription("Performs dry-run validation, service matching, client account detection, and duplicate checking on parsed legacy Excel/CSV rows.");
+
+        group.MapPost("/legacy-import/commit", CommitLegacyImportEndpoint)
+            .RequireAuthorization()
+            .RequireRateLimiting(EDGE.Api.Services.RateLimitPolicies.StrictMutation)
+            .WithName("CommitLegacyImport")
+            .WithSummary("Commit validated legacy regional transactions into NTC-EDGE")
+            .WithDescription("Imports validated historical transactions from MS Access or external regional systems as completed NTC-EDGE records.");
+
+        group.MapGet("/legacy-import/batches", GetLegacyImportBatchesEndpoint)
+            .RequireAuthorization()
+            .WithName("GetLegacyImportBatches")
+            .WithSummary("Retrieve paginated legacy import batch history")
+            .WithDescription("Returns paginated audit history of past legacy transaction batches uploaded for the regional office.");
 
         group.MapPost("/", SubmitApplication)
             .RequireRateLimiting(EDGE.Api.Services.RateLimitPolicies.StrictMutation)
@@ -1651,9 +1681,172 @@ public static class ApplicationEndpoints
         }
     }
 
+    private static async Task<IResult> GetLegacyImportTemplateSchemaEndpoint(
+        [FromQuery] Guid serviceId,
+        [FromQuery] Guid? serviceVariantId,
+        [FromQuery] Guid? tenantId,
+        IUserAuthorizationService authService,
+        ICurrentUserService currentUserService,
+        IValidator<GetLegacyImportTemplateSchemaQuery> validator,
+        IMediator mediator,
+        CancellationToken cancellationToken)
+    {
+        var canAccess = await LegacyImportAccessGuard.CanAccessAsync(currentUserService, authService, cancellationToken);
+        if (!canAccess)
+        {
+            return Results.Forbid();
+        }
+
+        var resolvedTenantId = currentUserService.IsSuperAdminClaim && tenantId.HasValue && tenantId.Value != Guid.Empty
+            ? tenantId.Value
+            : (currentUserService.TenantId ?? Guid.Empty);
+
+        var query = new GetLegacyImportTemplateSchemaQuery(resolvedTenantId, serviceId, serviceVariantId);
+        var validationResult = await validator.ValidateAsync(query, cancellationToken);
+        if (!validationResult.IsValid)
+        {
+            return Results.ValidationProblem(validationResult.ToDictionary());
+        }
+
+        var result = await mediator.Send(query, cancellationToken);
+        return result.Succeeded ? Results.Ok(result) : Results.NotFound(result);
+    }
+
+    private static async Task<IResult> ValidateLegacyImportEndpoint(
+        ValidateLegacyImportRequest? request,
+        IUserAuthorizationService authService,
+        ICurrentUserService currentUserService,
+        IValidator<ValidateLegacyImportCommand> validator,
+        IMediator mediator,
+        CancellationToken cancellationToken)
+    {
+        var canAccess = await LegacyImportAccessGuard.CanAccessAsync(currentUserService, authService, cancellationToken);
+        if (!canAccess)
+        {
+            return Results.Forbid();
+        }
+
+        var canOverrideTenant = currentUserService.IsSuperAdminClaim;
+        var resolvedTenantId = canOverrideTenant && request?.TargetTenantId is Guid reqTenant && reqTenant != Guid.Empty
+            ? reqTenant
+            : (currentUserService.TenantId ?? Guid.Empty);
+
+        var command = new ValidateLegacyImportCommand(
+            TargetTenantId: resolvedTenantId,
+            ServiceId: request?.ServiceId ?? Guid.Empty,
+            ServiceVariantId: request?.ServiceVariantId,
+            SourceSystem: request?.SourceSystem,
+            Rows: request?.Rows ?? new List<LegacyImportRowInputDto>(),
+            OrphanChildRows: request?.OrphanChildRows);
+
+        var validationResult = await validator.ValidateAsync(command, cancellationToken);
+        if (!validationResult.IsValid)
+        {
+            return Results.ValidationProblem(validationResult.ToDictionary());
+        }
+
+        var result = await mediator.Send(command, cancellationToken);
+        return Results.Ok(result);
+    }
+
+    private static async Task<IResult> CommitLegacyImportEndpoint(
+        CommitLegacyImportRequest? request,
+        IUserAuthorizationService authService,
+        ICurrentUserService currentUserService,
+        IValidator<CommitLegacyImportCommand> validator,
+        IMediator mediator,
+        CancellationToken cancellationToken)
+    {
+        var canAccess = await LegacyImportAccessGuard.CanAccessAsync(currentUserService, authService, cancellationToken);
+        if (!canAccess)
+        {
+            return Results.Forbid();
+        }
+
+        var canOverrideTenant = currentUserService.IsSuperAdminClaim;
+        var resolvedTenantId = canOverrideTenant && request?.TargetTenantId is Guid reqTenant && reqTenant != Guid.Empty
+            ? reqTenant
+            : (currentUserService.TenantId ?? Guid.Empty);
+
+        Guid? actorUserId = Guid.TryParse(currentUserService.UserId, out var parsedUid) ? parsedUid : null;
+        var actorName = !string.IsNullOrWhiteSpace(currentUserService.FullName)
+            ? currentUserService.FullName!
+            : (!string.IsNullOrWhiteSpace(currentUserService.Email) ? currentUserService.Email! : "Regional Officer");
+
+        var command = new CommitLegacyImportCommand(
+            TargetTenantId: resolvedTenantId,
+            ServiceId: request?.ServiceId ?? Guid.Empty,
+            ServiceVariantId: request?.ServiceVariantId,
+            SourceSystem: request?.SourceSystem ?? "Legacy External System",
+            BatchCode: request?.BatchCode,
+            SkipDuplicates: request?.SkipDuplicates ?? true,
+            ImportedByName: actorName,
+            ImportedByUserId: actorUserId,
+            IpAddress: currentUserService.IpAddress,
+            Rows: request?.Rows ?? new List<LegacyImportRowInputDto>());
+
+        var validationResult = await validator.ValidateAsync(command, cancellationToken);
+        if (!validationResult.IsValid)
+        {
+            return Results.ValidationProblem(validationResult.ToDictionary());
+        }
+
+        var result = await mediator.Send(command, cancellationToken);
+        return Results.Ok(result);
+    }
+
+    private static async Task<IResult> GetLegacyImportBatchesEndpoint(
+        [FromQuery] Guid? tenantId,
+        [FromQuery] int? page,
+        [FromQuery] int? pageSize,
+        IUserAuthorizationService authService,
+        ICurrentUserService currentUserService,
+        IMediator mediator,
+        CancellationToken cancellationToken)
+    {
+        var canAccess = await LegacyImportAccessGuard.CanAccessAsync(currentUserService, authService, cancellationToken);
+        if (!canAccess)
+        {
+            return Results.Forbid();
+        }
+
+        var resolvedTenantId = currentUserService.IsSuperAdminClaim && tenantId.HasValue && tenantId.Value != Guid.Empty
+            ? tenantId.Value
+            : (currentUserService.TenantId ?? Guid.Empty);
+
+        if (resolvedTenantId == Guid.Empty)
+        {
+            return Results.BadRequest(ApiResponse<LegacyImportBatchesPageDto>.Fail("Active regional tenant is required."));
+        }
+
+        var result = await mediator.Send(
+            new GetLegacyImportBatchesQuery(resolvedTenantId, page ?? 1, pageSize ?? 10),
+            cancellationToken);
+        return Results.Ok(result);
+    }
+
     private static string SanitizePdfFileName(string rawName) =>
         EDGE.Application.Common.Helpers.HttpFileNameHelper.SanitizeAsciiPdfFileName(rawName, "Document.pdf");
 }
+
+public record ValidateLegacyImportRequest(
+    Guid? TargetTenantId,
+    Guid ServiceId,
+    Guid? ServiceVariantId,
+    string? SourceSystem,
+    List<LegacyImportRowInputDto>? Rows,
+    List<LegacyImportOrphanChildRowDto>? OrphanChildRows = null
+);
+
+public record CommitLegacyImportRequest(
+    Guid? TargetTenantId,
+    Guid ServiceId,
+    Guid? ServiceVariantId,
+    string? SourceSystem,
+    string? BatchCode,
+    bool? SkipDuplicates,
+    List<LegacyImportRowInputDto>? Rows
+);
 
 public record CreateModificationDraftRequest(List<Guid>? ApplicantIds);
 

@@ -55,6 +55,7 @@ export const ROLE_NAVIGATION_LINKS = {
     { name: 'Dashboard',            screen: 'Dashboard',          icon: 'grid',           group: 'Workspace' },
     { name: 'Activities',           screen: 'Activities',         icon: 'activity',       group: 'Operations' },
     { name: 'Verify Document',      screen: 'LicenseVerification',icon: 'shield',         group: 'Operations' },
+    { name: 'Legacy Import',        screen: 'LegacyImport',       icon: 'upload-cloud',   group: 'Operations' },
     // Temporarily hidden — Form Builder is managed in the Admin portal
     // { name: 'Form Builder',         screen: 'FormBuilder',      icon: 'layout',         group: 'Operations' },
     { name: 'Receipt Management',   screen: 'ReceiptManagement',  icon: 'printer',        group: 'Operations' },
@@ -71,27 +72,30 @@ export const ROLE_NAVIGATION_LINKS = {
     { name: 'Settings',             screen: 'Settings',           icon: 'settings',       group: 'Administration' },
   ],
   Evaluator: [
-    { name: 'Dashboard',      screen: 'Dashboard',          icon: 'grid',           group: 'Workspace' },
-    { name: 'Activities',     screen: 'Activities',         icon: 'activity',       group: 'Operations' },
+    { name: 'Dashboard',       screen: 'Dashboard',          icon: 'grid',           group: 'Workspace' },
+    { name: 'Activities',      screen: 'Activities',         icon: 'activity',       group: 'Operations' },
     { name: 'Verify Document', screen: 'LicenseVerification',icon: 'shield',         group: 'Operations' },
-    { name: 'Schedule',       screen: 'Schedule',           icon: 'calendar',       group: 'Operations' },
-    { name: 'Chat',           screen: 'Chat',               icon: 'message-square', group: 'Communication' },
-    { name: 'Meet',           screen: 'Meet',               icon: 'video',          group: 'Communication' },
+    { name: 'Legacy Import',   screen: 'LegacyImport',       icon: 'upload-cloud',   group: 'Operations' },
+    { name: 'Schedule',        screen: 'Schedule',           icon: 'calendar',       group: 'Operations' },
+    { name: 'Chat',            screen: 'Chat',               icon: 'message-square', group: 'Communication' },
+    { name: 'Meet',            screen: 'Meet',               icon: 'video',          group: 'Communication' },
   ],
   'Chief of EOD': [
-    { name: 'Dashboard',      screen: 'Dashboard',          icon: 'grid',           group: 'Workspace' },
-    { name: 'Activities',     screen: 'Activities',         icon: 'activity',       group: 'Operations' },
+    { name: 'Dashboard',       screen: 'Dashboard',          icon: 'grid',           group: 'Workspace' },
+    { name: 'Activities',      screen: 'Activities',         icon: 'activity',       group: 'Operations' },
     { name: 'Verify Document', screen: 'LicenseVerification',icon: 'shield',         group: 'Operations' },
-    { name: 'Feedback',       screen: 'Feedback',           icon: 'message-circle', group: 'Communication' },
-    { name: 'Chat',           screen: 'Chat',               icon: 'message-square', group: 'Communication' },
-    { name: 'Meet',           screen: 'Meet',               icon: 'video',          group: 'Communication' },
-    { name: 'Audit Logs',     screen: 'AuditLogs',          icon: 'shield',         group: 'Compliance' },
-    { name: 'Reports',        screen: 'Reports',            icon: 'file-text',      group: 'Compliance' },
+    { name: 'Legacy Import',   screen: 'LegacyImport',       icon: 'upload-cloud',   group: 'Operations' },
+    { name: 'Feedback',        screen: 'Feedback',           icon: 'message-circle', group: 'Communication' },
+    { name: 'Chat',            screen: 'Chat',               icon: 'message-square', group: 'Communication' },
+    { name: 'Meet',            screen: 'Meet',               icon: 'video',          group: 'Communication' },
+    { name: 'Audit Logs',      screen: 'AuditLogs',          icon: 'shield',         group: 'Compliance' },
+    { name: 'Reports',         screen: 'Reports',            icon: 'file-text',      group: 'Compliance' },
   ],
   'Regional Director': [
     { name: 'Dashboard',            screen: 'Dashboard',          icon: 'grid',           group: 'Workspace' },
     { name: 'Activities',           screen: 'Activities',         icon: 'activity',       group: 'Operations' },
     { name: 'Verify Document',      screen: 'LicenseVerification',icon: 'shield',         group: 'Operations' },
+    { name: 'Legacy Import',        screen: 'LegacyImport',       icon: 'upload-cloud',   group: 'Operations' },
     // Temporarily hidden — Form Builder is managed in the Admin portal
     // { name: 'Form Builder',         screen: 'FormBuilder',      icon: 'layout',         group: 'Operations' },
     { name: 'Schedule',             screen: 'Schedule',           icon: 'calendar',       group: 'Operations' },
@@ -197,6 +201,14 @@ export function getAuthorizedNavigationLinks(params: {
           'applications.view_all',
           'applications.approve',
           'applications.issue',
+          'system.admin'
+        );
+      case 'LegacyImport':
+        return hasAnyPermission(
+          'applications.import_csv',
+          'applications.issue',
+          'applications.approve',
+          'tenants.update',
           'system.admin'
         );
       case 'ReceiptManagement':

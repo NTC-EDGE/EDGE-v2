@@ -18,6 +18,7 @@ export const AuthStack = createNativeStackNavigator({
     AuditLogs: authRoutes.AuditLogs,
     Activities: authRoutes.Activities,
     LicenseVerification: authRoutes.LicenseVerification,
+    LegacyImport: authRoutes.LegacyImport,
     Chat: authRoutes.Chat,
     Meet: authRoutes.Meet,
     Reports: authRoutes.Reports,

@@ -110,6 +110,7 @@ public static class DependencyInjection
         services.AddScoped<IAuditLogRepository, AuditLogRepository>();
         services.AddScoped<ISystemConfigRepository, SystemConfigRepository>();
         services.AddScoped<IDocumentVerificationRepository, DocumentVerificationRepository>();
+        services.AddScoped<ILegacyImportRepository, LegacyImportRepository>();
         services.AddScoped<INotificationTemplateRepository, NotificationTemplateRepository>();
         services.AddScoped<ISystemErrorLogRepository, SystemErrorLogRepository>();
         services.AddScoped<IOrBookletRepository, OrBookletRepository>();
