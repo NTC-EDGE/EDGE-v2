@@ -304,8 +304,8 @@ export function ApplicationDetailsPage({
           : null;
 
       toast.success(
-        'Official Application Created',
-        'A new official application has been created and submitted for evaluation while preserving your pre-assessment record.'
+        'Official Application Submitted',
+        'Your official application has been submitted.'
       );
       setIsConvertToRealModalOpen(false);
 

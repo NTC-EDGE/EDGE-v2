@@ -62,9 +62,6 @@ export function ConvertToRealModal({
             </View>
             <View style={styles.headerTexts}>
               <Text style={styles.modalTitle}>Proceed to Official Application</Text>
-              <Text style={styles.modalSubtitle}>
-                Create a new official filing from this completed pre-assessment.
-              </Text>
             </View>
             {!isLoading && (
               <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
@@ -79,7 +76,7 @@ export function ConvertToRealModal({
           <ScrollView style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false}>
             <View style={styles.modalBody}>
               <Text style={styles.bodyText}>
-                Create an official application from this assessment. All details and uploaded files will be copied over.
+                Create an official application using your saved details and uploaded files.
               </Text>
 
               {/* Assessment Details Summary Card */}

@@ -370,12 +370,6 @@ export function DetailsColumn({ servicesState }: DetailsColumnProps) {
           )
         )}
       </View>
-
-      {!isMobile && selectedService === null && activeWizardService === null && (
-        <TouchableOpacity style={styles.helpButton}>
-          <Text style={styles.helpButtonText}>Help Center</Text>
-        </TouchableOpacity>
-      )}
     </View>
   );
 }
