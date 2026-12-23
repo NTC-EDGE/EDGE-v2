@@ -53,8 +53,14 @@ public static class ApplicationStatusHelper
         bool hasOp = false,
         string? remarks = null,
         bool hasAccountantHistory = false,
-        bool hasCashierHistory = false)
+        bool hasCashierHistory = false,
+        bool isArchived = false)
     {
+        if (isArchived || status == ApplicationStatus.Returned)
+        {
+            return "archived";
+        }
+
         if (status == ApplicationStatus.ForIssuance)
         {
             return "issuance";
@@ -62,7 +68,7 @@ public static class ApplicationStatusHelper
 
         if (TryParseMultiStageRole(role, out var canEval, out var canAcc, out var canCash))
         {
-            if (canEval && (status == ApplicationStatus.Submitted || status == ApplicationStatus.Evaluating || status == ApplicationStatus.ReturnedForEvaluation || status == ApplicationStatus.Returned))
+            if (canEval && (status == ApplicationStatus.Submitted || status == ApplicationStatus.Evaluating || status == ApplicationStatus.ReturnedForEvaluation))
             {
                 return "pending";
             }
@@ -118,7 +124,7 @@ public static class ApplicationStatusHelper
 
         if (IsEvaluatorOrSupervisorRole(role))
         {
-            if (status == ApplicationStatus.Submitted || status == ApplicationStatus.Evaluating || status == ApplicationStatus.ReturnedForEvaluation || status == ApplicationStatus.Returned) return "pending";
+            if (status == ApplicationStatus.Submitted || status == ApplicationStatus.Evaluating || status == ApplicationStatus.ReturnedForEvaluation) return "pending";
             if (status == ApplicationStatus.ForAccountant || status == ApplicationStatus.ReturnedForOp || status == ApplicationStatus.PendingPayment || status == ApplicationStatus.Approved || status == ApplicationStatus.Completed) return "history";
             return "activity";
         }
@@ -127,7 +133,6 @@ public static class ApplicationStatusHelper
         if (status == ApplicationStatus.Submitted ||
             status == ApplicationStatus.Evaluating ||
             status == ApplicationStatus.ReturnedForEvaluation ||
-            status == ApplicationStatus.Returned ||
             status == ApplicationStatus.ForAccountant ||
             status == ApplicationStatus.ReturnedForOp ||
             status == ApplicationStatus.PendingPayment)

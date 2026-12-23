@@ -171,6 +171,18 @@ export function canSelfTakeEvaluation(params: {
     requestAndComplaintRouting = 'DirectToLegal',
   } = params;
 
+  // Under DirectToLegal, Evaluators cannot start/take Complaints & Requests unless explicitly endorsed (Row 98)
+  const isLegal = isLegalRoleToken(currentRole, userRoles);
+  if (
+    isComplaintOrRequest &&
+    requestAndComplaintRouting === 'DirectToLegal' &&
+    !isLegal &&
+    !isEndorsedToMe &&
+    normalizeRoleToken(currentRole) === 'evaluator'
+  ) {
+    return false;
+  }
+
   if (!isEndorsementOnlyRole) {
     return true;
   }

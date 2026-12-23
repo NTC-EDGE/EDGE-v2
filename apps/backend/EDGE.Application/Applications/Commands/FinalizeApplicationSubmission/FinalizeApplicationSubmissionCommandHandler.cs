@@ -317,6 +317,7 @@ public class FinalizeApplicationSubmissionCommandHandler : IRequestHandler<Final
         trackedApp.Status = targetStatus;
         if (isResubmission)
         {
+            trackedApp.IsArchived = false;
             trackedApp.Remarks = !string.IsNullOrWhiteSpace(retainedEvaluatorName)
                 ? $"Application updated and resubmitted by applicant. Returned to {retainedEvaluatorName} for continued evaluation."
                 : "Application updated and resubmitted by applicant.";

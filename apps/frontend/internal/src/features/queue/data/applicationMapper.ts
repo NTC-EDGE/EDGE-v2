@@ -1062,13 +1062,16 @@ export function mapApplicationDtoToUI(
     category: resolvedCategory,
     status: feStatus,
     queueTab:
-      (capabilities !== undefined
-        ? undefined
-        : hasUnpaidOpInDto && dto.queueTab === 'issuance'
-          ? undefined
-          : parseBackendQueueTab(dto.queueTab)) ??
-      deriveQueueTab(feStatus, role, {
-      capabilities,
+      Boolean(dto.isArchived) || feStatus === 'Returned'
+        ? 'archived'
+        : (capabilities !== undefined
+            ? undefined
+            : hasUnpaidOpInDto && dto.queueTab === 'issuance'
+              ? undefined
+              : parseBackendQueueTab(dto.queueTab)) ??
+          deriveQueueTab(feStatus, role, {
+            capabilities,
+            isArchived: Boolean(dto.isArchived),
       hasSoa: Boolean(activeSoa || (dto.statementsOfAccount && dto.statementsOfAccount.length > 0)),
       hasOp: Boolean(dto.ordersOfPayment && dto.ordersOfPayment.length > 0),
       hasAccountantHistory: histories.some((h) => {

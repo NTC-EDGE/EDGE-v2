@@ -216,4 +216,51 @@ public static class AdministrativeIdentityPolicy
         }
         return false;
     }
+
+    /// <summary>
+    /// Checks whether a role key or display name indicates a Legal / Hearing Officer role.
+    /// </summary>
+    public static bool IsLegalRole(string? roleKeyOrName)
+    {
+        if (string.IsNullOrWhiteSpace(roleKeyOrName)) return false;
+        var trimmed = roleKeyOrName.Trim().ToLowerInvariant();
+        if (trimmed.Contains("hearing officer", StringComparison.Ordinal)) return true;
+        var tokens = trimmed.Split(new[] { '.', '-', '_', ' ', '(', ')', ',' }, StringSplitOptions.RemoveEmptyEntries);
+        foreach (var token in tokens)
+        {
+            if (token is "legal" or "legalofficer" or "attorney" or "lawyer")
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Checks whether a role key or display name indicates Head of Licensing / Licensing Chief.
+    /// </summary>
+    public static bool IsHeadOfLicensingRole(string? roleKeyOrName)
+    {
+        if (string.IsNullOrWhiteSpace(roleKeyOrName)) return false;
+        var trimmed = roleKeyOrName.Trim().ToLowerInvariant();
+        var normalized = trimmed.Replace("-", "").Replace("_", "").Replace(" ", "");
+        return normalized.Contains("headoflicensing") ||
+               normalized.Contains("licensinghead") ||
+               normalized.Contains("licensingchief") ||
+               normalized.Contains("chiefoflicensing") ||
+               (trimmed.Contains("head", StringComparison.Ordinal) && trimmed.Contains("licensing", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// Regional-level leadership/specialist roles (RD, CEOD, Head of Licensing, Legal, Admins)
+    /// operate across all field offices within their assigned region (Row 99).
+    /// </summary>
+    public static bool HasRegionWideFieldOfficeAccess(string? roleKeyOrName)
+    {
+        return IsAdministrativeRole(roleKeyOrName) ||
+               IsRegionalDirectorRole(roleKeyOrName) ||
+               IsChiefEodRole(roleKeyOrName) ||
+               IsHeadOfLicensingRole(roleKeyOrName) ||
+               IsLegalRole(roleKeyOrName);
+    }
 }

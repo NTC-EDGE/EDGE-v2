@@ -301,6 +301,7 @@ export function Header({
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [selectedAnnouncement, setSelectedAnnouncement] = useState<SystemAnnouncementDto | null>(null);
   const [readNotifIds, setReadNotifIds] = useState<Set<string>>(() => getStoredReadNotifs(user?.email));
+  const [notifSortOrder, setNotifSortOrder] = useState<'newest' | 'oldest'>('newest');
 
   useEffect(() => {
     if (!isMobile && mobileSearchOpen) {
@@ -428,8 +429,16 @@ export function Header({
       }
     }
 
+    list.sort((a, b) => {
+      const ta = a.timestamp ? new Date(a.timestamp).getTime() : 0;
+      const tb = b.timestamp ? new Date(b.timestamp).getTime() : 0;
+      const safeA = Number.isNaN(ta) ? 0 : ta;
+      const safeB = Number.isNaN(tb) ? 0 : tb;
+      return notifSortOrder === 'newest' ? safeB - safeA : safeA - safeB;
+    });
+
     return list;
-  }, [serverNotifications, announcements, readNotifIds]);
+  }, [serverNotifications, announcements, readNotifIds, notifSortOrder]);
 
   const unreadCount = useMemo(() => {
     const unreadAnnouncements = notifications.filter((n) => n.type === 'announcement' && !n.isRead).length;
@@ -606,6 +615,20 @@ export function Header({
                     )}
                   </View>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                    <Pressable
+                      onPress={() => setNotifSortOrder((prev) => (prev === 'newest' ? 'oldest' : 'newest'))}
+                      accessibilityLabel={notifSortOrder === 'newest' ? 'Sort oldest first' : 'Sort newest first'}
+                      style={{ flexDirection: 'row', alignItems: 'center', gap: 3, paddingHorizontal: 5, paddingVertical: 2, borderRadius: 4, backgroundColor: isDark ? '#1E293B' : '#F1F5F9' }}
+                    >
+                      <Lucide
+                        name={notifSortOrder === 'newest' ? 'arrow-down' : 'arrow-up'}
+                        size={11}
+                        color={isDark ? '#CBD5E1' : '#475569'}
+                      />
+                      <Text style={{ fontSize: 11, fontWeight: '600', color: isDark ? '#CBD5E1' : '#475569' }}>
+                        {notifSortOrder === 'newest' ? 'Newest' : 'Oldest'}
+                      </Text>
+                    </Pressable>
                     <Pressable
                       onPress={toggleSoundMuted}
                       accessibilityLabel={soundMuted ? 'Unmute notification sound' : 'Mute notification sound'}

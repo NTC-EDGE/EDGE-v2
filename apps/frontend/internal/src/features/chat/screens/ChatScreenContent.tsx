@@ -136,6 +136,37 @@ export const ChatScreenContent: React.FC = () => {
     );
     const targetUserId = matchedOfficer?.userId ?? trimmed;
 
+    // Reuse existing 1-on-1 Direct conversation if already open in list (Row 97)
+    const targetLower = targetUserId.toLowerCase();
+    const existingDirect = targetLower.length > 0
+      ? conversations.find(
+          (c) =>
+            c.type === 'Direct' &&
+            c.participants.length === 2 &&
+            c.participants.some(
+              (p) =>
+                p.userId.toLowerCase() === targetLower ||
+                (p.email.length > 0 && p.email.toLowerCase() === queryLower)
+            )
+        )
+      : undefined;
+
+    if (existingDirect !== undefined) {
+      setIsSubmitting(false);
+      setSelectedConversation(existingDirect);
+      if (values.initialMessage && values.initialMessage.trim().length > 0) {
+        await safeAsync(
+          chatService.sendMessage({
+            conversationId: existingDirect.id,
+            content: values.initialMessage.trim(),
+          })
+        );
+        await refreshConversations();
+      }
+      showToast('Opened existing conversation.', 'success');
+      return;
+    }
+
     const [newConv, err] = await safeAsync(
       chatService.createConversation({
         title: '',

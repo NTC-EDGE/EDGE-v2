@@ -570,9 +570,11 @@ public class ApplicationFullRepository : IApplicationFullRepository
         string? role = null,
         CancellationToken cancellationToken = default)
     {
+        var isArchivedTab = string.Equals(queueTab?.Trim(), "archived", StringComparison.OrdinalIgnoreCase);
+
         var baseQuery = _context.Applications
             .AsNoTracking()
-            .Where(a => a.Status != ApplicationStatus.Draft && !a.IsArchived);
+            .Where(a => a.Status != ApplicationStatus.Draft && (isArchivedTab || !a.IsArchived));
 
         if (tenantId.HasValue && tenantId.Value != Guid.Empty)
         {
@@ -792,7 +794,11 @@ public class ApplicationFullRepository : IApplicationFullRepository
         {
             var tab = queueTab.Trim().ToLowerInvariant();
 
-            if (tab == "issuance")
+            if (tab == "archived")
+            {
+                filteredQuery = filteredQuery.Where(a => a.IsArchived || a.Status == ApplicationStatus.Returned);
+            }
+            else if (tab == "issuance")
             {
                 filteredQuery = filteredQuery.Where(a => a.Status == ApplicationStatus.ForIssuance);
             }
@@ -801,16 +807,16 @@ public class ApplicationFullRepository : IApplicationFullRepository
                 if (tab == "pending")
                 {
                     filteredQuery = filteredQuery.Where(a =>
-                        (multiEval && (a.Status == ApplicationStatus.Submitted || a.Status == ApplicationStatus.Evaluating || a.Status == ApplicationStatus.ReturnedForEvaluation || a.Status == ApplicationStatus.Returned)) ||
+                        (multiEval && (a.Status == ApplicationStatus.Submitted || a.Status == ApplicationStatus.Evaluating || a.Status == ApplicationStatus.ReturnedForEvaluation)) ||
                         (multiAcc && (a.Status == ApplicationStatus.ForAccountant || a.Status == ApplicationStatus.ReturnedForOp)) ||
                         (multiCash && a.Status == ApplicationStatus.PendingPayment && a.OrdersOfPayment.Any(op => op.Status == OpStatus.Billed || op.Status == OpStatus.Processing))
                     );
                 }
-                else if (tab == "history" || tab == "archived")
+                else if (tab == "history")
                 {
                     filteredQuery = filteredQuery.Where(a =>
                         !(
-                            (multiEval && (a.Status == ApplicationStatus.Submitted || a.Status == ApplicationStatus.Evaluating || a.Status == ApplicationStatus.ReturnedForEvaluation || a.Status == ApplicationStatus.Returned)) ||
+                            (multiEval && (a.Status == ApplicationStatus.Submitted || a.Status == ApplicationStatus.Evaluating || a.Status == ApplicationStatus.ReturnedForEvaluation)) ||
                             (multiAcc && (a.Status == ApplicationStatus.ForAccountant || a.Status == ApplicationStatus.ReturnedForOp)) ||
                             (multiCash && a.Status == ApplicationStatus.PendingPayment && a.OrdersOfPayment.Any(op => op.Status == OpStatus.Billed || op.Status == OpStatus.Processing))
                         ) && (
@@ -830,7 +836,7 @@ public class ApplicationFullRepository : IApplicationFullRepository
                 {
                     filteredQuery = filteredQuery.Where(a => a.Status == ApplicationStatus.ForAccountant || a.Status == ApplicationStatus.ReturnedForOp);
                 }
-                else if (tab == "history" || tab == "archived")
+                else if (tab == "history")
                 {
                     filteredQuery = filteredQuery.Where(a =>
                         a.Status != ApplicationStatus.ForAccountant &&
@@ -853,7 +859,7 @@ public class ApplicationFullRepository : IApplicationFullRepository
                 {
                     filteredQuery = filteredQuery.Where(a => a.Status == ApplicationStatus.PendingPayment && a.OrdersOfPayment.Any(op => op.Status == OpStatus.Billed || op.Status == OpStatus.Processing));
                 }
-                else if (tab == "history" || tab == "archived")
+                else if (tab == "history")
                 {
                     filteredQuery = filteredQuery.Where(a =>
                         a.Status != ApplicationStatus.PendingPayment && (
@@ -871,9 +877,9 @@ public class ApplicationFullRepository : IApplicationFullRepository
             {
                 if (tab == "pending")
                 {
-                    filteredQuery = filteredQuery.Where(a => a.Status == ApplicationStatus.Submitted || a.Status == ApplicationStatus.Evaluating || a.Status == ApplicationStatus.ReturnedForEvaluation || a.Status == ApplicationStatus.Returned);
+                    filteredQuery = filteredQuery.Where(a => a.Status == ApplicationStatus.Submitted || a.Status == ApplicationStatus.Evaluating || a.Status == ApplicationStatus.ReturnedForEvaluation);
                 }
-                else if (tab == "history" || tab == "archived")
+                else if (tab == "history")
                 {
                     filteredQuery = filteredQuery.Where(a => a.Status == ApplicationStatus.ForAccountant || a.Status == ApplicationStatus.ReturnedForOp || a.Status == ApplicationStatus.PendingPayment || a.Status == ApplicationStatus.ForIssuance || a.Status == ApplicationStatus.Approved || a.Status == ApplicationStatus.Completed);
                 }
@@ -884,7 +890,7 @@ public class ApplicationFullRepository : IApplicationFullRepository
                 {
                     filteredQuery = filteredQuery.Where(a => a.Status == ApplicationStatus.ForIssuance || a.Status == ApplicationStatus.Approved);
                 }
-                else if (tab == "history" || tab == "archived")
+                else if (tab == "history")
                 {
                     filteredQuery = filteredQuery.Where(a => a.Status == ApplicationStatus.Completed);
                 }
@@ -893,10 +899,10 @@ public class ApplicationFullRepository : IApplicationFullRepository
             {
                 if (tab == "pending")
                 {
-                    filteredQuery = filteredQuery.Where(a => (a.Status == ApplicationStatus.Submitted || a.Status == ApplicationStatus.Evaluating || a.Status == ApplicationStatus.ReturnedForEvaluation || a.Status == ApplicationStatus.Returned) &&
+                    filteredQuery = filteredQuery.Where(a => (a.Status == ApplicationStatus.Submitted || a.Status == ApplicationStatus.Evaluating || a.Status == ApplicationStatus.ReturnedForEvaluation) &&
                         (a.Remarks != null && (a.Remarks.Contains("Legal") || a.Remarks.Contains("Complaint") || a.Remarks.Contains("Request"))));
                 }
-                else if (tab == "history" || tab == "archived")
+                else if (tab == "history")
                 {
                     filteredQuery = filteredQuery.Where(a => a.Status == ApplicationStatus.Completed || a.Status == ApplicationStatus.Approved);
                 }
@@ -909,12 +915,11 @@ public class ApplicationFullRepository : IApplicationFullRepository
                         a.Status == ApplicationStatus.Submitted ||
                         a.Status == ApplicationStatus.Evaluating ||
                         a.Status == ApplicationStatus.ReturnedForEvaluation ||
-                        a.Status == ApplicationStatus.Returned ||
                         a.Status == ApplicationStatus.ForAccountant ||
                         a.Status == ApplicationStatus.ReturnedForOp ||
                         a.Status == ApplicationStatus.PendingPayment);
                 }
-                else if (tab == "history" || tab == "archived")
+                else if (tab == "history")
                 {
                     filteredQuery = filteredQuery.Where(a => a.Status == ApplicationStatus.Approved || a.Status == ApplicationStatus.Completed);
                 }
@@ -926,7 +931,7 @@ public class ApplicationFullRepository : IApplicationFullRepository
             var s = scope.Trim().ToLowerInvariant();
             if (s == "queue")
             {
-                filteredQuery = filteredQuery.Where(a => a.Status != ApplicationStatus.Draft && !a.IsArchived);
+                filteredQuery = filteredQuery.Where(a => a.Status != ApplicationStatus.Draft && (isArchivedTab || !a.IsArchived));
             }
             else if (s == "office")
             {
@@ -1448,7 +1453,8 @@ public class ApplicationFullRepository : IApplicationFullRepository
                 hasOp: appOps.Count > 0,
                 remarks: dto.Remarks,
                 hasAccountantHistory: hasAccountantHistory,
-                hasCashierHistory: hasCashierHistory);
+                hasCashierHistory: hasCashierHistory,
+                isArchived: app.IsArchived);
 
             items.Add(dto);
         }
@@ -1480,9 +1486,11 @@ public class ApplicationFullRepository : IApplicationFullRepository
         string? role = null,
         CancellationToken cancellationToken = default)
     {
+        var isArchivedTab = string.Equals(queueTab?.Trim(), "archived", StringComparison.OrdinalIgnoreCase);
+
         var baseQuery = _context.Applications
             .AsNoTracking()
-            .Where(a => a.Status != ApplicationStatus.Draft && !a.IsArchived);
+            .Where(a => a.Status != ApplicationStatus.Draft && (isArchivedTab || !a.IsArchived));
 
         if (tenantId.HasValue && tenantId.Value != Guid.Empty)
         {
@@ -1556,7 +1564,11 @@ public class ApplicationFullRepository : IApplicationFullRepository
         {
             var tab = queueTab.Trim().ToLowerInvariant();
 
-            if (tab == "issuance")
+            if (tab == "archived")
+            {
+                filteredQuery = filteredQuery.Where(a => a.IsArchived || a.Status == ApplicationStatus.Returned);
+            }
+            else if (tab == "issuance")
             {
                 filteredQuery = filteredQuery.Where(a => a.Status == ApplicationStatus.ForIssuance);
             }
@@ -1565,16 +1577,16 @@ public class ApplicationFullRepository : IApplicationFullRepository
                 if (tab == "pending")
                 {
                     filteredQuery = filteredQuery.Where(a =>
-                        (multiEval && (a.Status == ApplicationStatus.Submitted || a.Status == ApplicationStatus.Evaluating || a.Status == ApplicationStatus.ReturnedForEvaluation || a.Status == ApplicationStatus.Returned)) ||
+                        (multiEval && (a.Status == ApplicationStatus.Submitted || a.Status == ApplicationStatus.Evaluating || a.Status == ApplicationStatus.ReturnedForEvaluation)) ||
                         (multiAcc && (a.Status == ApplicationStatus.ForAccountant || a.Status == ApplicationStatus.ReturnedForOp)) ||
                         (multiCash && a.Status == ApplicationStatus.PendingPayment && a.OrdersOfPayment.Any(op => op.Status == OpStatus.Billed || op.Status == OpStatus.Processing))
                     );
                 }
-                else if (tab == "history" || tab == "archived")
+                else if (tab == "history")
                 {
                     filteredQuery = filteredQuery.Where(a =>
                         !(
-                            (multiEval && (a.Status == ApplicationStatus.Submitted || a.Status == ApplicationStatus.Evaluating || a.Status == ApplicationStatus.ReturnedForEvaluation || a.Status == ApplicationStatus.Returned)) ||
+                            (multiEval && (a.Status == ApplicationStatus.Submitted || a.Status == ApplicationStatus.Evaluating || a.Status == ApplicationStatus.ReturnedForEvaluation)) ||
                             (multiAcc && (a.Status == ApplicationStatus.ForAccountant || a.Status == ApplicationStatus.ReturnedForOp)) ||
                             (multiCash && a.Status == ApplicationStatus.PendingPayment && a.OrdersOfPayment.Any(op => op.Status == OpStatus.Billed || op.Status == OpStatus.Processing))
                         ) && (
@@ -1594,7 +1606,7 @@ public class ApplicationFullRepository : IApplicationFullRepository
                 {
                     filteredQuery = filteredQuery.Where(a => a.Status == ApplicationStatus.ForAccountant || a.Status == ApplicationStatus.ReturnedForOp);
                 }
-                else if (tab == "history" || tab == "archived")
+                else if (tab == "history")
                 {
                     filteredQuery = filteredQuery.Where(a =>
                         a.Status != ApplicationStatus.ForAccountant &&
@@ -1617,7 +1629,7 @@ public class ApplicationFullRepository : IApplicationFullRepository
                 {
                     filteredQuery = filteredQuery.Where(a => a.Status == ApplicationStatus.PendingPayment && a.OrdersOfPayment.Any(op => op.Status == OpStatus.Billed || op.Status == OpStatus.Processing));
                 }
-                else if (tab == "history" || tab == "archived")
+                else if (tab == "history")
                 {
                     filteredQuery = filteredQuery.Where(a =>
                         a.Status != ApplicationStatus.PendingPayment && (
@@ -1635,9 +1647,9 @@ public class ApplicationFullRepository : IApplicationFullRepository
             {
                 if (tab == "pending")
                 {
-                    filteredQuery = filteredQuery.Where(a => a.Status == ApplicationStatus.Submitted || a.Status == ApplicationStatus.Evaluating || a.Status == ApplicationStatus.ReturnedForEvaluation || a.Status == ApplicationStatus.Returned);
+                    filteredQuery = filteredQuery.Where(a => a.Status == ApplicationStatus.Submitted || a.Status == ApplicationStatus.Evaluating || a.Status == ApplicationStatus.ReturnedForEvaluation);
                 }
-                else if (tab == "history" || tab == "archived")
+                else if (tab == "history")
                 {
                     filteredQuery = filteredQuery.Where(a => a.Status == ApplicationStatus.ForAccountant || a.Status == ApplicationStatus.ReturnedForOp || a.Status == ApplicationStatus.PendingPayment || a.Status == ApplicationStatus.ForIssuance || a.Status == ApplicationStatus.Approved || a.Status == ApplicationStatus.Completed);
                 }
@@ -1648,7 +1660,7 @@ public class ApplicationFullRepository : IApplicationFullRepository
                 {
                     filteredQuery = filteredQuery.Where(a => a.Status == ApplicationStatus.ForIssuance || a.Status == ApplicationStatus.Approved);
                 }
-                else if (tab == "history" || tab == "archived")
+                else if (tab == "history")
                 {
                     filteredQuery = filteredQuery.Where(a => a.Status == ApplicationStatus.Completed);
                 }
@@ -1657,10 +1669,10 @@ public class ApplicationFullRepository : IApplicationFullRepository
             {
                 if (tab == "pending")
                 {
-                    filteredQuery = filteredQuery.Where(a => (a.Status == ApplicationStatus.Submitted || a.Status == ApplicationStatus.Evaluating || a.Status == ApplicationStatus.ReturnedForEvaluation || a.Status == ApplicationStatus.Returned) &&
+                    filteredQuery = filteredQuery.Where(a => (a.Status == ApplicationStatus.Submitted || a.Status == ApplicationStatus.Evaluating || a.Status == ApplicationStatus.ReturnedForEvaluation) &&
                         (a.Remarks != null && (a.Remarks.Contains("Legal") || a.Remarks.Contains("Complaint") || a.Remarks.Contains("Request"))));
                 }
-                else if (tab == "history" || tab == "archived")
+                else if (tab == "history")
                 {
                     filteredQuery = filteredQuery.Where(a => a.Status == ApplicationStatus.Completed || a.Status == ApplicationStatus.Approved);
                 }
@@ -1673,12 +1685,11 @@ public class ApplicationFullRepository : IApplicationFullRepository
                         a.Status == ApplicationStatus.Submitted ||
                         a.Status == ApplicationStatus.Evaluating ||
                         a.Status == ApplicationStatus.ReturnedForEvaluation ||
-                        a.Status == ApplicationStatus.Returned ||
                         a.Status == ApplicationStatus.ForAccountant ||
                         a.Status == ApplicationStatus.ReturnedForOp ||
                         a.Status == ApplicationStatus.PendingPayment);
                 }
-                else if (tab == "history" || tab == "archived")
+                else if (tab == "history")
                 {
                     filteredQuery = filteredQuery.Where(a => a.Status == ApplicationStatus.Approved || a.Status == ApplicationStatus.Completed);
                 }
@@ -1690,7 +1701,7 @@ public class ApplicationFullRepository : IApplicationFullRepository
             var s = scope.Trim().ToLowerInvariant();
             if (s == "queue")
             {
-                filteredQuery = filteredQuery.Where(a => a.Status != ApplicationStatus.Draft && !a.IsArchived);
+                filteredQuery = filteredQuery.Where(a => a.Status != ApplicationStatus.Draft && (isArchivedTab || !a.IsArchived));
             }
             else if (s == "office")
             {
@@ -1986,7 +1997,8 @@ public class ApplicationFullRepository : IApplicationFullRepository
                 hasOp: x.HasOp,
                 remarks: x.Remarks,
                 hasAccountantHistory: x.HasAccountantHistory,
-                hasCashierHistory: x.HasCashierHistory);
+                hasCashierHistory: x.HasCashierHistory,
+                isArchived: x.IsArchived);
 
             return new EDGE.Application.Applications.Dtos.ApplicationActivityDto
             {

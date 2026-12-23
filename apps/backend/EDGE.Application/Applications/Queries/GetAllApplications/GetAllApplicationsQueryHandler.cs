@@ -244,10 +244,15 @@ public class GetAllApplicationsQueryHandler : IRequestHandler<GetAllApplications
                         .BuildMultiStageRoleToken(hasEvalPerm, hasAccountantPerm, hasCashierPerm) ?? request.Role;
                 }
 
+                // Regional-level roles (RD, CEOD, Head of Licensing, Legal) see applications across all field offices in their region (Row 99)
+                bool hasCrossFieldOfficeOverride =
+                    AdministrativeIdentityPolicy.HasRegionWideFieldOfficeAccess(request.Role) ||
+                    AdministrativeIdentityPolicy.HasRegionWideFieldOfficeAccess(roleKey) ||
+                    AdministrativeIdentityPolicy.HasRegionWideFieldOfficeAccess(roleName);
+
                 // Cross-Field-Office Cashier/Accountant regional configuration override
-                bool hasCrossFieldOfficeOverride = false;
                 var resolvedTenantForConfig = filterTenantId ?? currentMembership?.TenantId;
-                if (_regionalConfigurationService != null && resolvedTenantForConfig.HasValue && resolvedTenantForConfig.Value != Guid.Empty)
+                if (!hasCrossFieldOfficeOverride && _regionalConfigurationService != null && resolvedTenantForConfig.HasValue && resolvedTenantForConfig.Value != Guid.Empty)
                 {
                     var actsAsCashier =
                         AdministrativeIdentityPolicy.IsCashierRole(roleKey) ||

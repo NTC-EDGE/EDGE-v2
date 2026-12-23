@@ -516,6 +516,16 @@ export interface TenantTransactionDto {
   date: string;
 }
 
+export interface TenantClientAuthorizationDto {
+  id: string;
+  documentNumber: string;
+  documentType: string;
+  serviceName: string;
+  status: string;
+  issueDate: string;
+  expiryDate?: string | null;
+}
+
 export interface TenantClientDetailsDto {
   id: string;
   userId?: string | null;
@@ -540,6 +550,7 @@ export interface TenantClientDetailsDto {
   totalApplications: number;
   registeredDate: string;
   transactions: TenantClientTransactionDto[];
+  issuedAuthorizations?: TenantClientAuthorizationDto[] | null;
 }
 
 export interface UserSession {

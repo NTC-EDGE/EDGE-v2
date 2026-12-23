@@ -90,9 +90,10 @@ public class ApplicationStatusHelperTests
         ApplicationStatusHelper.DetermineQueueTab(ApplicationStatus.ReturnedForOp, "Evaluator").Should().Be("history");
         ApplicationStatusHelper.DetermineQueueTab(ApplicationStatus.ReturnedForOp, "Cashier", hasOp: true).Should().Be("history");
 
-        // Returned (Returned to Client) -> Evaluator pending, untouched Accountant/Cashier activity
-        ApplicationStatusHelper.DetermineQueueTab(ApplicationStatus.Returned, "Evaluator").Should().Be("pending");
-        ApplicationStatusHelper.DetermineQueueTab(ApplicationStatus.Returned, "Accountant", hasSoa: false, hasAccountantHistory: false).Should().Be("activity");
-        ApplicationStatusHelper.DetermineQueueTab(ApplicationStatus.Returned, "Cashier", hasOp: false, hasCashierHistory: false).Should().Be("activity");
+        // Returned (Returned to Client) & manually archived applications -> Archive tab
+        ApplicationStatusHelper.DetermineQueueTab(ApplicationStatus.Returned, "Evaluator").Should().Be("archived");
+        ApplicationStatusHelper.DetermineQueueTab(ApplicationStatus.Returned, "Accountant", hasSoa: false, hasAccountantHistory: false).Should().Be("archived");
+        ApplicationStatusHelper.DetermineQueueTab(ApplicationStatus.Returned, "Cashier", hasOp: false, hasCashierHistory: false).Should().Be("archived");
+        ApplicationStatusHelper.DetermineQueueTab(ApplicationStatus.Submitted, "Evaluator", isArchived: true).Should().Be("archived");
     }
 }

@@ -462,6 +462,56 @@ public class TenantRepository : ITenantRepository
             ));
         }
 
+        var issuedDocsRaw = appIds.Count > 0
+            ? await _context.IssuedDocumentDetails
+                .AsNoTracking()
+                .Where(d => appIds.Contains(d.ApplicationId) && !d.IsDeleted && d.ApprovalStage == Domain.Enums.IssuanceApprovalStage.Released)
+                .OrderByDescending(d => d.IssueDate)
+                .Select(d => new
+                {
+                    d.Id,
+                    d.LicenseNumber,
+                    d.FormNumber,
+                    d.DocumentType,
+                    ServiceName = d.Applicant != null && d.Applicant.Service != null ? d.Applicant.Service.Name : null,
+                    d.IssueDate,
+                    d.ExpiryDate
+                })
+                .ToListAsync(cancellationToken)
+            : new();
+
+        static bool IsAccountableAuthorizationType(string? docType)
+        {
+            if (string.IsNullOrWhiteSpace(docType)) return false;
+            var normalized = docType.Trim().ToLowerInvariant();
+            if (normalized.Contains("statement of account") ||
+                normalized == "soa" ||
+                normalized.Contains("order of payment") ||
+                normalized == "op" ||
+                normalized.Contains("official receipt") ||
+                normalized == "or")
+            {
+                return false;
+            }
+            return true;
+        }
+
+        var nowUtc = DateTime.UtcNow;
+        var issuedAuthorizations = issuedDocsRaw
+            .Where(d => IsAccountableAuthorizationType(d.DocumentType))
+            .Select(d => new EDGE.Application.Tenants.DTOs.TenantClientAuthorizationDto(
+                Id: d.Id,
+                DocumentNumber: !string.IsNullOrWhiteSpace(d.LicenseNumber)
+                    ? d.LicenseNumber.Trim()
+                    : (!string.IsNullOrWhiteSpace(d.FormNumber) ? d.FormNumber.Trim() : $"DOC-{d.Id.ToString()[..8].ToUpper()}"),
+                DocumentType: string.IsNullOrWhiteSpace(d.DocumentType) ? "Certificate" : d.DocumentType.Trim(),
+                ServiceName: !string.IsNullOrWhiteSpace(d.ServiceName) ? d.ServiceName.Trim() : serviceType,
+                Status: d.ExpiryDate.HasValue && d.ExpiryDate.Value < nowUtc ? "Expired" : "Issued",
+                IssueDate: d.IssueDate,
+                ExpiryDate: d.ExpiryDate
+            ))
+            .ToList();
+
         return new EDGE.Application.Tenants.DTOs.TenantClientDetailsDto(
             Id: clientId,
             UserId: user?.Id,
@@ -485,7 +535,8 @@ public class TenantRepository : ITenantRepository
             ApplicationMode: appMode,
             TotalApplications: applications.Count > 0 ? applications.Count : 1,
             RegisteredDate: primaryApp?.CreatedAt ?? directApplicant?.CreatedAt ?? DateTime.UtcNow,
-            Transactions: txs.OrderByDescending(t => t.Date).ToList()
+            Transactions: txs.OrderByDescending(t => t.Date).ToList(),
+            IssuedAuthorizations: issuedAuthorizations
         );
     }
 

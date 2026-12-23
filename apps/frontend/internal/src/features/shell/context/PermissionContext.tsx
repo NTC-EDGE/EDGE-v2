@@ -2,7 +2,7 @@ import { createContext, useContext, useState, useMemo, ReactNode, useCallback } 
 import { useAuthContext, UserProfile } from '../../auth/context/AuthContext';
 import { useRole, UserRole } from './RoleContext';
 
-export type QueueTab = 'activity' | 'pending' | 'issuance' | 'history';
+export type QueueTab = 'activity' | 'pending' | 'issuance' | 'history' | 'archived';
 
 export interface RolePermissionConfig {
   visibleTabs: QueueTab[];
@@ -44,7 +44,7 @@ type PermissionMap = Record<UserRole, BaseRoleCapabilities>;
 
 const DEFAULT_PERMISSIONS: PermissionMap = {
   Admin: {
-    visibleTabs: ['activity', 'pending', 'history', 'issuance'],
+    visibleTabs: ['activity', 'pending', 'history', 'issuance', 'archived'],
     canForwardToAccountant: true,
     canApproveAsAccountant: true,
     canVerifyCashier: true,
@@ -54,7 +54,7 @@ const DEFAULT_PERMISSIONS: PermissionMap = {
     canEndorse: true,
   },
   Evaluator: {
-    visibleTabs: ['activity', 'pending', 'history', 'issuance'],
+    visibleTabs: ['activity', 'pending', 'history', 'issuance', 'archived'],
     canForwardToAccountant: true,
     canApproveAsAccountant: false,
     canVerifyCashier: false,
@@ -64,7 +64,7 @@ const DEFAULT_PERMISSIONS: PermissionMap = {
     canEndorse: true,
   },
   'Chief of EOD': {
-    visibleTabs: ['activity', 'pending', 'history', 'issuance'],
+    visibleTabs: ['activity', 'pending', 'history', 'issuance', 'archived'],
     canForwardToAccountant: true,
     canApproveAsAccountant: false,
     canVerifyCashier: false,
@@ -74,7 +74,7 @@ const DEFAULT_PERMISSIONS: PermissionMap = {
     canEndorse: true,
   },
   'Regional Director': {
-    visibleTabs: ['activity', 'pending', 'history', 'issuance'],
+    visibleTabs: ['activity', 'pending', 'history', 'issuance', 'archived'],
     canForwardToAccountant: true,
     canApproveAsAccountant: false,
     canVerifyCashier: false,
@@ -84,7 +84,7 @@ const DEFAULT_PERMISSIONS: PermissionMap = {
     canEndorse: true,
   },
   Legal: {
-    visibleTabs: ['activity', 'pending', 'history'],
+    visibleTabs: ['activity', 'pending', 'history', 'archived'],
     canForwardToAccountant: false,
     canApproveAsAccountant: false,
     canVerifyCashier: false,
@@ -94,7 +94,7 @@ const DEFAULT_PERMISSIONS: PermissionMap = {
     canEndorse: true,
   },
   Accountant: {
-    visibleTabs: ['activity', 'pending', 'history'],
+    visibleTabs: ['activity', 'pending', 'history', 'archived'],
     canForwardToAccountant: false,
     canApproveAsAccountant: true,
     canVerifyCashier: false,
@@ -104,7 +104,7 @@ const DEFAULT_PERMISSIONS: PermissionMap = {
     canEndorse: false,
   },
   Cashier: {
-    visibleTabs: ['activity', 'pending', 'history'],
+    visibleTabs: ['activity', 'pending', 'history', 'archived'],
     canForwardToAccountant: false,
     canApproveAsAccountant: false,
     canVerifyCashier: true,
@@ -303,6 +303,7 @@ export function PermissionProvider({ children }: { children: ReactNode }) {
       if (canIssueDocument) {
         computedTabs.push('issuance');
       }
+      computedTabs.push('archived');
 
       return {
         visibleTabs: hasLoadedPermissions ? computedTabs : base.visibleTabs,

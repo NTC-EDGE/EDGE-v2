@@ -236,6 +236,7 @@ export function ClientAppLayout({
   const [selectedModalAnnouncement, setSelectedModalAnnouncement] = useState<SystemAnnouncementDto | null>(null);
   const [isNotifOpen, setIsNotifOpen] = useState(false);
   const [readNotifIds, setReadNotifIds] = useState<Set<string>>(() => getStoredClientReadNotifs(clerkUser?.id));
+  const [notifSortOrder, setNotifSortOrder] = useState<"newest" | "oldest">("newest");
 
   useEffect(() => {
     if (clerkUser?.id !== undefined) {
@@ -408,8 +409,16 @@ export function ClientAppLayout({
       }
     }
 
+    list.sort((a, b) => {
+      const ta = a.timestamp ? new Date(a.timestamp).getTime() : 0;
+      const tb = b.timestamp ? new Date(b.timestamp).getTime() : 0;
+      const safeA = Number.isNaN(ta) ? 0 : ta;
+      const safeB = Number.isNaN(tb) ? 0 : tb;
+      return notifSortOrder === "newest" ? safeB - safeA : safeA - safeB;
+    });
+
     return list;
-  }, [serverNotifications, myAppsData, readNotifIds, announcements, activeTab, publicConfig.renewalMaxDaysBeforeExpiration]);
+  }, [serverNotifications, myAppsData, readNotifIds, announcements, activeTab, publicConfig.renewalMaxDaysBeforeExpiration, notifSortOrder]);
 
   const unreadCount = useMemo(() => {
     const localUnread = clientNotifications.filter((n) => !n.serverId && !n.isRead).length;
@@ -508,6 +517,20 @@ export function ClientAppLayout({
           )}
         </View>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+          <TouchableOpacity
+            onPress={() => setNotifSortOrder((prev) => (prev === "newest" ? "oldest" : "newest"))}
+            accessibilityLabel={notifSortOrder === "newest" ? "Sort oldest first" : "Sort newest first"}
+            style={{ flexDirection: "row", alignItems: "center", gap: 3, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4, backgroundColor: "#F1F5F9" }}
+          >
+            <Icon
+              name={notifSortOrder === "newest" ? "arrow-down" : "arrow-up"}
+              size={11}
+              color="#475569"
+            />
+            <Text style={{ fontSize: 11, fontWeight: "600", color: "#475569" }}>
+              {notifSortOrder === "newest" ? "Newest" : "Oldest"}
+            </Text>
+          </TouchableOpacity>
           <TouchableOpacity
             onPress={toggleSoundMuted}
             accessibilityLabel={soundMuted ? "Unmute sound" : "Mute sound"}

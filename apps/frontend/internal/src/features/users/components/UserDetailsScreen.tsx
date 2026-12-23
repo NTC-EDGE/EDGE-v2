@@ -72,10 +72,28 @@ export function UserDetailsScreen({
       ? user.transactions
       : [];
 
-  const issuedAuthorizations = transactions.filter((tx) => {
-    const s = (tx.status || '').toLowerCase();
-    return s.includes('approv') || s.includes('issu') || s.includes('complet') || s.includes('paid');
-  });
+  const issuedAuthorizations = (liveDetails?.issuedAuthorizations ?? [])
+    .filter((doc) => {
+      const t = (doc.documentType || '').trim().toLowerCase();
+      return (
+        t.length > 0 &&
+        !t.includes('statement of account') &&
+        t !== 'soa' &&
+        !t.includes('order of payment') &&
+        t !== 'op' &&
+        !t.includes('official receipt') &&
+        t !== 'or'
+      );
+    })
+    .map((doc) => ({
+      id: doc.id,
+      documentNumber: doc.documentNumber,
+      documentType: doc.documentType,
+      serviceName: doc.serviceName,
+      status: doc.status || 'Issued',
+      issueDate: doc.issueDate ? new Date(doc.issueDate).toLocaleDateString() : '—',
+      expiryDate: doc.expiryDate ? new Date(doc.expiryDate).toLocaleDateString() : null,
+    }));
 
   const totalFilings = liveDetails?.totalApplications ?? user.applicationsCount ?? transactions.length;
   const totalAmount =
@@ -481,7 +499,7 @@ export function UserDetailsScreen({
               <View style={{ paddingVertical: 20, alignItems: 'center', gap: 6 }}>
                 <Lucide name="shield" size={24} color={COLORS.neutral[300]} />
                 <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 13, color: COLORS.neutral[500] }}>
-                  No issued authorizations recorded in this regional office.
+                  No issued licenses, permits, or certificates recorded in this regional office.
                 </Text>
               </View>
             ) : (
@@ -493,9 +511,12 @@ export function UserDetailsScreen({
                       <Lucide name="radio" size={18} color={COLORS.brand[700]} />
                     </View>
                     <View style={styles.permitInfo}>
-                      <Text style={styles.permitTitle}>{authItem.type}</Text>
+                      <Text style={styles.permitTitle}>
+                        {authItem.documentType} — {authItem.serviceName}
+                      </Text>
                       <Text style={styles.permitMeta}>
-                        Reference: {authItem.refNo} · {authItem.date}
+                        No. {authItem.documentNumber} · Issued {authItem.issueDate}
+                        {authItem.expiryDate !== null ? ` · Expires ${authItem.expiryDate}` : ''}
                       </Text>
                     </View>
                     <StatusBadge status={authItem.status} />

@@ -159,7 +159,7 @@ export function UserCard({ user, onView, onEdit, onDelete }: UserCardProps) {
       >
         <Pressable style={styles.popoverItem} onPress={() => handleAction('view')}>
           <Lucide name="eye" size={14} color={COLORS.brand[700]} style={styles.popoverIcon} />
-          <Text style={styles.popoverItemText}>View Dossier</Text>
+          <Text style={styles.popoverItemText}>View Details</Text>
         </Pressable>
 
         <Pressable style={styles.popoverItem} onPress={() => handleAction('edit')}>

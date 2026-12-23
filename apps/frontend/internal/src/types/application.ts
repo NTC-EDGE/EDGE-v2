@@ -13,7 +13,7 @@ export type ApplicationStatus =
   | 'PendingPayment'
   | 'ForIssuance';
 
-export type QueueTab = 'activity' | 'pending' | 'issuance' | 'history';
+export type QueueTab = 'activity' | 'pending' | 'issuance' | 'history' | 'archived';
 export type ApplicantType = 'Individual' | 'Company';
 export type ApplicationCategory =
   | 'Exams'

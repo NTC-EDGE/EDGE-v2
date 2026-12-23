@@ -97,7 +97,8 @@ export function parseBackendQueueTab(tab?: string): QueueTab | null {
   const trimmed = tab.trim().toLowerCase();
   if (trimmed === 'pending') return 'pending';
   if (trimmed === 'issuance' || trimmed === 'forissuance') return 'issuance';
-  if (trimmed === 'history' || trimmed === 'archived') return 'history';
+  if (trimmed === 'history') return 'history';
+  if (trimmed === 'archived') return 'archived';
   if (trimmed === 'activity' || trimmed === 'all') return 'activity';
   return null;
 }
@@ -142,8 +143,13 @@ export function deriveQueueTab(
     remarks?: string;
     category?: string;
     capabilities?: WorkflowCapabilities;
+    isArchived?: boolean;
   }
 ): QueueTab {
+  if (context?.isArchived === true || status === 'Returned') {
+    return 'archived';
+  }
+
   const caps = context?.capabilities;
   if (caps !== undefined) {
     const stageCount =
@@ -156,11 +162,11 @@ export function deriveQueueTab(
     }
 
     if (stageCount >= 2 || (stageCount === 1 && (
-      (caps.canEvaluate === true && (status === 'Submitted' || status === 'Evaluating' || status === 'ReturnedForEvaluation' || status === 'Returned')) ||
+      (caps.canEvaluate === true && (status === 'Submitted' || status === 'Evaluating' || status === 'ReturnedForEvaluation')) ||
       (caps.canAccountant === true && (status === 'ForAccountant' || status === 'ReturnedForOp')) ||
       (caps.canCashier === true && status === 'PendingPayment')
     ))) {
-      if (caps.canEvaluate === true && (status === 'Submitted' || status === 'Evaluating' || status === 'ReturnedForEvaluation' || status === 'Returned')) {
+      if (caps.canEvaluate === true && (status === 'Submitted' || status === 'Evaluating' || status === 'ReturnedForEvaluation')) {
         return 'pending';
       }
       if (caps.canAccountant === true && (status === 'ForAccountant' || status === 'ReturnedForOp')) {
@@ -185,7 +191,7 @@ export function deriveQueueTab(
 
   if (role?.toLowerCase().includes('legal')) {
     if (context?.category === 'Complaints and Request') {
-      if (status === 'Submitted' || status === 'Evaluating' || status === 'ReturnedForEvaluation' || status === 'Returned') return 'pending';
+      if (status === 'Submitted' || status === 'Evaluating' || status === 'ReturnedForEvaluation') return 'pending';
       if (status === 'Completed' || status === 'Approved') return 'history';
       return 'activity';
     }
@@ -226,7 +232,7 @@ export function deriveQueueTab(
   }
 
   if (isEvaluatorOrSupervisorRole(role)) {
-    if (status === 'Submitted' || status === 'Evaluating' || status === 'ReturnedForEvaluation' || status === 'Returned') return 'pending';
+    if (status === 'Submitted' || status === 'Evaluating' || status === 'ReturnedForEvaluation') return 'pending';
     if (status === 'ForAccountant' || status === 'ReturnedForOp' || status === 'PendingPayment' || status === 'Approved' || status === 'Completed') return 'history';
     return 'activity';
   }
@@ -235,7 +241,6 @@ export function deriveQueueTab(
     status === 'Submitted' ||
     status === 'Evaluating' ||
     status === 'ReturnedForEvaluation' ||
-    status === 'Returned' ||
     status === 'ForAccountant' ||
     status === 'ReturnedForOp' ||
     status === 'PendingPayment'
