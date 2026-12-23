@@ -4,6 +4,8 @@ import { COLORS, TYPOGRAPHY, Icon } from "@edge/ui";
 import { NTCService } from "../../data/servicesData";
 import { GeneralApplicantData } from "../hooks/useGeneralServiceWizard";
 import { DynamicFormRenderer, FormDto } from "../../../../shared/components/DynamicFormRenderer";
+import { Select } from "../../../../shared/components/Select";
+import { FormGrid, FormCol } from "../../../../shared/components/FormGrid";
 import { ApplicantInformationFormSection } from "./applicant-info/ApplicantInformationFormSection";
 import { FormSignatureInput } from "../../../../shared/components/FormSignatureInput";
 import { useServiceForm } from "../hooks/useServiceForm";
@@ -709,6 +711,91 @@ export function GeneralFilingDetailsStep({
   return (
     <View style={styles.container}>
       {renderBulkCohortBanner()}
+
+      {/* 0. Per-Applicant Exam Type & Element Selector (Bulk Exam Exemption: Row 44 & Row 52) */}
+      {isBulk && isExamService && variants.length > 0 && (
+        <View style={styles.signatureCard}>
+          <View style={styles.signatureHeaderRow}>
+            <View style={styles.iconCircle}>
+              <Icon name="award" size={14} color={COLORS.brand[700]} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.signatureHeading}>
+                Exam Type &amp; Element — Applicant #{currentApplicantIndex + 1}
+              </Text>
+              <Text style={styles.signatureSubtext}>
+                Each applicant in a bulk exam filing can take a different exam type and element.
+              </Text>
+            </View>
+          </View>
+          <FormGrid>
+            <FormCol span={variantElements.length > 0 ? 6 : 12}>
+              <Select
+                label="Exam Type / Category"
+                required
+                placeholder="Select exam type..."
+                options={variants.map((v) => {
+                  const desc = typeof v.description === "string" ? v.description.trim() : "";
+                  const name = typeof v.name === "string" ? v.name.trim() : "";
+                  const type = typeof v.type === "string" ? v.type.trim() : "";
+                  const label =
+                    name.length > 0
+                      ? name
+                      : desc.length > 0 && type.length > 0 && type.toUpperCase() !== "NA"
+                        ? `${desc} (${type})`
+                        : desc || type || String(v.id);
+                  return { label, value: String(v.id) };
+                })}
+                value={activeApplicant.selectedVariantId ? String(activeApplicant.selectedVariantId) : ""}
+                onValueChange={(nextVariantId) => {
+                  const matchedVar = variants.find((v) => String(v.id) === nextVariantId);
+                  const desc = typeof matchedVar?.description === "string" ? matchedVar.description.trim() : "";
+                  const name = typeof matchedVar?.name === "string" ? matchedVar.name.trim() : "";
+                  const type = typeof matchedVar?.type === "string" ? matchedVar.type.trim() : "";
+                  const nextName =
+                    name.length > 0
+                      ? name
+                      : desc.length > 0 && type.length > 0 && type.toUpperCase() !== "NA"
+                        ? `${desc} (${type})`
+                        : desc || type || "";
+                  updateActiveApplicant({
+                    selectedVariantId: nextVariantId,
+                    selectedVariantName: nextName,
+                    selectedElementId: undefined,
+                  });
+                }}
+              />
+            </FormCol>
+            {variantElements.length > 0 && (
+              <FormCol span={6}>
+                <Select
+                  label="Exam Element"
+                  required
+                  placeholder="Select exam element..."
+                  options={variantElements.map((el) => {
+                    const code = typeof el.code === "string" ? el.code.trim() : "";
+                    const desc = typeof el.description === "string" ? el.description.trim() : "";
+                    const label =
+                      code.length > 0 && desc.length > 0
+                        ? `${code} — ${desc}`
+                        : code || desc || String(el.id);
+                    return { label, value: String(el.id) };
+                  })}
+                  value={activeApplicant.selectedElementId ? String(activeApplicant.selectedElementId) : ""}
+                  onValueChange={(nextElementId) => {
+                    updateActiveApplicant({ selectedElementId: nextElementId });
+                    handleDynamicFieldChange(
+                      "fd000000-0000-0000-0000-000000000060",
+                      "Selected Exam Elements",
+                      nextElementId
+                    );
+                  }}
+                />
+              </FormCol>
+            )}
+          </FormGrid>
+        </View>
+      )}
 
       {/* 1. Standardized Applicant Details Section */}
       <ApplicantInformationFormSection

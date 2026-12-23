@@ -1739,7 +1739,20 @@ public class ApplicationFullRepository : IApplicationFullRepository
                 UserLastName = app.User != null ? app.User.LastName : null,
                 UserCompanyName = (app.User != null && app.User.CompanyDetail != null) ? app.User.CompanyDetail.Name : null,
                 UserAccountType = app.User != null ? (Domain.Enums.ApplicantType?)app.User.AccountType : null,
-                PrimaryApplicant = app.ApplicationApplicants.Select(aa => new
+                ApplicantCount = app.ApplicationApplicants.Count,
+                AnyApplicantCompanyName = app.ApplicationApplicants
+                    .OrderBy(aa => aa.SequenceOrder)
+                    .Where(aa => aa.Applicant != null && aa.Applicant.CompanyDetail != null && !string.IsNullOrEmpty(aa.Applicant.CompanyDetail.Name))
+                    .Select(aa => aa.Applicant!.CompanyDetail!.Name)
+                    .FirstOrDefault(),
+                AnyApplicantPersonalCompanyName = app.ApplicationApplicants
+                    .OrderBy(aa => aa.SequenceOrder)
+                    .Where(aa => aa.Applicant != null && aa.Applicant.ApplicantDetail != null && aa.Applicant.ApplicantDetail.CompanyDetail != null && !string.IsNullOrEmpty(aa.Applicant.ApplicantDetail.CompanyDetail.Name))
+                    .Select(aa => aa.Applicant!.ApplicantDetail!.CompanyDetail!.Name)
+                    .FirstOrDefault(),
+                PrimaryApplicant = app.ApplicationApplicants
+                    .OrderBy(aa => aa.SequenceOrder)
+                    .Select(aa => new
                 {
                     ApplicantType = aa.Applicant != null ? (Domain.Enums.ApplicantType?)aa.Applicant.ApplicantType : null,
                     FirstName = (aa.Applicant != null && aa.Applicant.ApplicantDetail != null) ? aa.Applicant.ApplicantDetail.FirstName : null,
@@ -1812,10 +1825,22 @@ public class ApplicationFullRepository : IApplicationFullRepository
 
         var items = rawList.Select(x =>
         {
+            var isBulkOrMulti = x.SubmissionMode == SubmissionMode.Bulk || x.ApplicantCount > 1;
+            var resolvedCompanyName = !string.IsNullOrWhiteSpace(x.UserCompanyName)
+                ? x.UserCompanyName.Trim()
+                : (!string.IsNullOrWhiteSpace(x.PrimaryApplicant?.CompanyName)
+                    ? x.PrimaryApplicant.CompanyName.Trim()
+                    : (!string.IsNullOrWhiteSpace(x.AnyApplicantCompanyName)
+                        ? x.AnyApplicantCompanyName.Trim()
+                        : (!string.IsNullOrWhiteSpace(x.AnyApplicantPersonalCompanyName)
+                            ? x.AnyApplicantPersonalCompanyName.Trim()
+                            : null)));
+
             string applicantName = "Applicant";
-            if (x.UserAccountType == Domain.Enums.ApplicantType.Company && !string.IsNullOrWhiteSpace(x.UserCompanyName))
+            if ((isBulkOrMulti || x.UserAccountType == Domain.Enums.ApplicantType.Company || x.PrimaryApplicant?.ApplicantType == Domain.Enums.ApplicantType.Company) &&
+                !string.IsNullOrWhiteSpace(resolvedCompanyName))
             {
-                applicantName = x.UserCompanyName.Trim();
+                applicantName = resolvedCompanyName;
             }
             else if (!string.IsNullOrWhiteSpace(x.PrimaryApplicant?.CompanyName))
             {
@@ -1829,14 +1854,16 @@ public class ApplicationFullRepository : IApplicationFullRepository
             {
                 applicantName = $"{x.UserFirstName} {x.UserLastName}".Trim();
             }
-            else if (!string.IsNullOrWhiteSpace(x.UserCompanyName))
+            else if (!string.IsNullOrWhiteSpace(resolvedCompanyName))
             {
-                applicantName = x.UserCompanyName.Trim();
+                applicantName = resolvedCompanyName;
             }
 
-            string applicantType = x.PrimaryApplicant?.ApplicantType?.ToString()
-                ?? x.UserAccountType?.ToString()
-                ?? "Individual";
+            string applicantType = !string.IsNullOrWhiteSpace(resolvedCompanyName) && isBulkOrMulti
+                ? Domain.Enums.ApplicantType.Company.ToString()
+                : (x.PrimaryApplicant?.ApplicantType?.ToString()
+                    ?? x.UserAccountType?.ToString()
+                    ?? "Individual");
 
             string serviceName = x.PrimaryApplicant?.ServiceName ?? "Application";
             string? element = EDGE.Application.Applications.Common.ElementDisplayResolver.Resolve(x.PrimaryApplicant?.Element)
@@ -1969,6 +1996,7 @@ public class ApplicationFullRepository : IApplicationFullRepository
                 ApplicantName = applicantName,
                 ApplicantType = applicantType,
                 SubmissionMode = x.SubmissionMode.ToString(),
+                ApplicantCount = x.ApplicantCount > 0 ? x.ApplicantCount : 1,
                 ServiceName = serviceName,
                 ServiceCategory = string.IsNullOrWhiteSpace(x.PrimaryApplicant?.ServiceCategory) ? null : x.PrimaryApplicant.ServiceCategory.Trim(),
                 ServiceVariantName = string.IsNullOrWhiteSpace(x.PrimaryApplicant?.ServiceVariantName) ? null : x.PrimaryApplicant.ServiceVariantName.Trim(),

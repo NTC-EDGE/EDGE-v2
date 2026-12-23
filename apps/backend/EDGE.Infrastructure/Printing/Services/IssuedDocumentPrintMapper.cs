@@ -20,6 +20,12 @@ namespace EDGE.Infrastructure.Printing.Services;
 /// </summary>
 public static class IssuedDocumentPrintMapper
 {
+    public const string DefaultAdmissionSlipRemarks =
+        "1. Examinees shall present this Admission Slip and any valid government issued ID with picture or School ID, for students. (No Admission Slip and ID, No Exam.)\n" +
+        "2. Examinees who are late for more than 30 minutes shall not be allowed to take the examination.\n" +
+        "3. Request for re-schedule of examination must be filed at least 1 week before the date of examination.\n" +
+        "4. In case of suspension/cancellation of work in government offices due to force majeure, the scheduled regular examination shall be conducted on the next regular working day.";
+
     public static IssuedDocumentModel MapToPrintModel(
         IssuedDocumentDetail doc,
         EDGE.Domain.Entities.Application? app = null,
@@ -348,14 +354,21 @@ public static class IssuedDocumentPrintMapper
         model.CommissionerSignatureBytes = SignatoryImageHelper.TryDecodeInlineSignatureBytes(
             mergedSignatories.CommissionerSignature);
 
-        model.OriginalEvaluatorName = doc.OriginalEvaluatorName;
-        model.EvaluatorName = !string.IsNullOrWhiteSpace(doc.OriginalEvaluatorName)
+        var resolvedProcessingEvaluator = ResolveProcessingEvaluatorName(doc, app);
+        model.OriginalEvaluatorName = !string.IsNullOrWhiteSpace(doc.OriginalEvaluatorName)
             ? doc.OriginalEvaluatorName.Trim()
+            : resolvedProcessingEvaluator;
+        model.EvaluatorName = !string.IsNullOrWhiteSpace(model.OriginalEvaluatorName)
+            ? model.OriginalEvaluatorName
             : (!string.IsNullOrWhiteSpace(mergedSignatories.ChiefEodName)
                 ? mergedSignatories.ChiefEodName.Trim()
                 : "Licensing Officer");
-        model.EvaluatorSignatureBytes = SignatoryImageHelper.TryDecodeInlineSignatureBytes(
-            mergedSignatories.ChiefEodSignature);
+        var evaluatorMatchesChiefEod =
+            !string.IsNullOrWhiteSpace(mergedSignatories.ChiefEodName) &&
+            string.Equals(model.EvaluatorName.Trim(), mergedSignatories.ChiefEodName.Trim(), StringComparison.OrdinalIgnoreCase);
+        model.EvaluatorSignatureBytes = evaluatorMatchesChiefEod
+            ? SignatoryImageHelper.TryDecodeInlineSignatureBytes(mergedSignatories.ChiefEodSignature)
+            : null;
         model.Remarks = doc.Remarks;
         model.IsAlternateIssuer = doc.IsAlternateIssuer;
 
@@ -527,7 +540,43 @@ public static class IssuedDocumentPrintMapper
             model.DocumentType = "Admission Slip";
             model.DocumentTitle = "EXAMINATION ADMISSION SLIP";
 
-            model.Exam = !string.IsNullOrWhiteSpace(serviceName) ? serviceName.ToUpperInvariant() : "COMMERCIAL RADIO OPERATOR EXAMINATION";
+            var examTypeField = FindScalarFieldValue(
+                fieldValues,
+                "exam category",
+                "type of examination",
+                "examination type",
+                "exam type",
+                "amateur class",
+                "class");
+            var cleanVariant = !string.IsNullOrWhiteSpace(variantName) &&
+                               !string.Equals(variantName.Trim(), "NA", StringComparison.OrdinalIgnoreCase) &&
+                               !string.Equals(variantName.Trim(), "New", StringComparison.OrdinalIgnoreCase)
+                ? variantName.Trim()
+                : null;
+            var examDescriptor = !string.IsNullOrWhiteSpace(examTypeField)
+                ? examTypeField.Trim()
+                : cleanVariant;
+
+            if (!string.IsNullOrWhiteSpace(examDescriptor))
+            {
+                var baseExam = !string.IsNullOrWhiteSpace(serviceName)
+                    ? serviceName.Trim()
+                    : "Radio Operator Examination";
+                if (baseExam.StartsWith("Admission Slip for ", StringComparison.OrdinalIgnoreCase))
+                {
+                    baseExam = baseExam["Admission Slip for ".Length..].Trim();
+                }
+
+                model.Exam = baseExam.Contains(examDescriptor, StringComparison.OrdinalIgnoreCase)
+                    ? baseExam.ToUpperInvariant()
+                    : $"{examDescriptor.ToUpperInvariant()} — {baseExam.ToUpperInvariant()}";
+            }
+            else
+            {
+                model.Exam = !string.IsNullOrWhiteSpace(serviceName)
+                    ? serviceName.ToUpperInvariant()
+                    : "COMMERCIAL RADIO OPERATOR EXAMINATION";
+            }
 
             var scheduleVenue = !string.IsNullOrWhiteSpace(app?.Schedule?.Venue) ? app.Schedule.Venue.Trim() : null;
             var venueVal = scheduleVenue
@@ -537,13 +586,27 @@ public static class IssuedDocumentPrintMapper
             var scheduleDate = app?.Schedule != null && app.Schedule.StartDate != default
                 ? app.Schedule.StartDate.ToString("MM/dd/yyyy")
                 : null;
-            var examDateVal = scheduleDate
-                ?? FindScalarFieldValue(fieldValues, "exam date", "date of exam", "schedule");
-            model.ExamDate = examDateVal ?? model.IssueDate.ToString("MM/dd/yyyy");
+            var rawExamDateField = FindScalarFieldValue(
+                fieldValues,
+                "date of examination",
+                "examination date",
+                "exam date",
+                "date of exam",
+                "scheduled date",
+                "schedule date",
+                "schedule");
+            string? parsedFieldExamDate = null;
+            if (!string.IsNullOrWhiteSpace(rawExamDateField))
+            {
+                parsedFieldExamDate = DateTime.TryParse(rawExamDateField.Trim(), out var dtExam)
+                    ? dtExam.ToString("MM/dd/yyyy")
+                    : rawExamDateField.Trim();
+            }
+            model.ExamDate = scheduleDate ?? parsedFieldExamDate ?? model.IssueDate.ToString("MM/dd/yyyy");
 
             var scheduleTime = !string.IsNullOrWhiteSpace(app?.Schedule?.StartTime) ? app.Schedule.StartTime.Trim() : null;
             model.ExamTime = scheduleTime
-                ?? FindScalarFieldValue(fieldValues, "exam time", "time of exam")
+                ?? FindScalarFieldValue(fieldValues, "exam time", "time of exam", "time of examination")
                 ?? "08:00 AM";
 
             var variantElements = (primaryVariant?.ServiceVariantElements ?? Enumerable.Empty<ServiceVariantElement>())
@@ -565,9 +628,24 @@ public static class IssuedDocumentPrintMapper
                     resolvedElements = string.Join(", ", variantElems);
                 }
             }
-            model.ExamElements = resolvedElements
+            var rawElementsDisplay = resolvedElements
                 ?? FindScalarFieldValue(fieldValues, "selected exam elements", "exam element", "elements", "subjects")
                 ?? "Elements 1, 2, 3, 4";
+
+            if (!string.IsNullOrWhiteSpace(examDescriptor) &&
+                !rawElementsDisplay.Contains(examDescriptor, StringComparison.OrdinalIgnoreCase))
+            {
+                model.ExamElements = $"{examDescriptor} — {rawElementsDisplay}";
+            }
+            else
+            {
+                model.ExamElements = rawElementsDisplay;
+            }
+
+            if (string.IsNullOrWhiteSpace(model.Remarks))
+            {
+                model.Remarks = DefaultAdmissionSlipRemarks;
+            }
             return;
         }
 
@@ -1778,5 +1856,35 @@ public static class IssuedDocumentPrintMapper
             if (found != null) return found;
         }
         return null;
+    }
+
+    private static string? ResolveProcessingEvaluatorName(
+        IssuedDocumentDetail doc,
+        EDGE.Domain.Entities.Application? app)
+    {
+        if (!string.IsNullOrWhiteSpace(doc.OriginalEvaluatorName))
+        {
+            return doc.OriginalEvaluatorName.Trim();
+        }
+
+        var histories = app?.Histories;
+        if (histories == null || histories.Count == 0)
+        {
+            return null;
+        }
+
+        // Prefer the latest evaluation / SOA / endorsement action performed by an Evaluator
+        var evaluatorEntry = histories
+            .Where(h => !string.IsNullOrWhiteSpace(h.StaffName))
+            .OrderByDescending(h => h.Timestamp)
+            .FirstOrDefault(h =>
+                (!string.IsNullOrWhiteSpace(h.StaffRole) &&
+                 h.StaffRole.Contains("Evaluator", StringComparison.OrdinalIgnoreCase)) ||
+                (!string.IsNullOrWhiteSpace(h.Action) &&
+                 (h.Action.Contains("Evaluat", StringComparison.OrdinalIgnoreCase) ||
+                  h.Action.Contains("SOA", StringComparison.OrdinalIgnoreCase) ||
+                  h.Action.Contains("Forward", StringComparison.OrdinalIgnoreCase))));
+
+        return evaluatorEntry?.StaffName?.Trim();
     }
 }

@@ -331,8 +331,9 @@ export function ApplicantInformationFormSection({
             <Select
               label="Birth Month"
               required
+              placeholder="Month"
               options={birthMonthOptions}
-              value={applicant.birthMonth || "January"}
+              value={applicant.birthMonth || ""}
               onValueChange={(val) => onChange({ birthMonth: val })}
               error={errors["birthMonth"] || errors["birthDate"]}
             />
@@ -341,8 +342,9 @@ export function ApplicantInformationFormSection({
             <Select
               label="Day"
               required
+              placeholder="Day"
               options={birthDayOptions}
-              value={applicant.birthDay || "1"}
+              value={applicant.birthDay || ""}
               onValueChange={(val) => onChange({ birthDay: val })}
               error={errors["birthDay"] || errors["birthDate"]}
             />
@@ -351,8 +353,9 @@ export function ApplicantInformationFormSection({
             <Select
               label="Year"
               required
+              placeholder="Year"
               options={birthYearOptions}
-              value={applicant.birthYear || "2000"}
+              value={applicant.birthYear || ""}
               onValueChange={(val) => onChange({ birthYear: val })}
               error={errors["birthYear"] || errors["birthDate"]}
             />

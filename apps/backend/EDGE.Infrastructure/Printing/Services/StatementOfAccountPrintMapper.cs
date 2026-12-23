@@ -345,7 +345,13 @@ public static class StatementOfAccountPrintMapper
         if (canonical == EDGE.Domain.Constants.FeeConstants.Codes.PermitFee || partLower.Contains("permit fee"))
             return items.FirstOrDefault(i => i.Category == SoaCategory.Permits && i.Description.Contains("Permit Fees", StringComparison.OrdinalIgnoreCase));
 
-        if (partLower.Contains("operator's cert") || partLower.Contains("operator cert") || partLower.Contains("roc"))
+        var isRocService = primaryService != null &&
+            ((primaryService.Name != null && primaryService.Name.Contains("Operator", StringComparison.OrdinalIgnoreCase)) ||
+             (primaryService.Code != null && primaryService.Code.Contains("ROC", StringComparison.OrdinalIgnoreCase))) &&
+            (primaryService.Name == null || !primaryService.Name.Contains("Station License", StringComparison.OrdinalIgnoreCase));
+
+        if (partLower.Contains("operator's cert") || partLower.Contains("operator cert") || partLower.Contains("radio operator") || partLower.Contains("roc") ||
+            (isRocService && (canonical == EDGE.Domain.Constants.FeeConstants.Codes.LicenseFee || partLower.Contains("certificate"))))
             return items.FirstOrDefault(i => i.Category == SoaCategory.AmateurRoc && i.Description.Contains("Operator", StringComparison.OrdinalIgnoreCase));
 
         if (canonical == EDGE.Domain.Constants.FeeConstants.Codes.LicenseFee || partLower.Contains("radio station license") || partLower.Contains("license fee"))
@@ -554,10 +560,6 @@ public static class StatementOfAccountPrintMapper
         {
             model.IsCv = true;
         }
-        else if (Regex.IsMatch(variantDesc, @"\broc\b", RegexOptions.IgnoreCase) || variantDesc.Contains("radio operator certificate"))
-        {
-            model.IsRoc = true;
-        }
         else if (Regex.IsMatch(variantDesc, @"\bco\b", RegexOptions.IgnoreCase) || variantDesc.Contains("change of ownership"))
         {
             model.IsCo = true;
@@ -569,6 +571,14 @@ public static class StatementOfAccountPrintMapper
         else if (Regex.IsMatch(variantDesc, @"\bms\b", RegexOptions.IgnoreCase) || variantDesc.Contains("mobile station"))
         {
             model.IsMs = true;
+        }
+        else if (primaryVariant?.Type == ServiceVariantType.New || Regex.IsMatch(variantDesc, @"\bnew\b", RegexOptions.IgnoreCase))
+        {
+            model.IsNew = true;
+        }
+        else if (Regex.IsMatch(variantDesc, @"\broc\b", RegexOptions.IgnoreCase) || variantDesc.Contains("radio operator certificate"))
+        {
+            model.IsRoc = true;
         }
         else
         {

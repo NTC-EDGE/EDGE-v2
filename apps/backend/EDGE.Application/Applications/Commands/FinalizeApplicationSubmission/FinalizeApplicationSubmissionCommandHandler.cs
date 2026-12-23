@@ -149,6 +149,19 @@ public class FinalizeApplicationSubmissionCommandHandler : IRequestHandler<Final
                 "You do not have permission to finalize this application.");
         }
 
+        var hiddenRequirementIds = new HashSet<Guid>();
+        if (_regionalConfigurationService != null && app.TenantId != Guid.Empty)
+        {
+            var visibility = await _regionalConfigurationService.GetServiceVisibilityAsync(app.TenantId, cancellationToken);
+            if (visibility?.HiddenRequirementIds != null)
+            {
+                foreach (var hid in visibility.HiddenRequirementIds)
+                {
+                    hiddenRequirementIds.Add(hid);
+                }
+            }
+        }
+
         // 1. Strict Validation: Verify mandatory fields on linked applicants
         var orderedApplicants = app.ApplicationApplicants
             .OrderBy(aa => aa.SequenceOrder)
@@ -194,6 +207,7 @@ public class FinalizeApplicationSubmissionCommandHandler : IRequestHandler<Final
                 var svrList = await _requirementRepository.GetServiceVariantRequirementsAsync(
                     effectiveServiceId.Value, effectiveVariantId, cancellationToken);
                 var distinctSvr = svrList
+                    .Where(svr => !hiddenRequirementIds.Contains(svr.Id) && !hiddenRequirementIds.Contains(svr.RequirementId))
                     .GroupBy(svr => svr.RequirementId)
                     .Select(g => g.OrderByDescending(x => x.IsRequired).First())
                     .ToList();
@@ -227,7 +241,13 @@ public class FinalizeApplicationSubmissionCommandHandler : IRequestHandler<Final
 
                     if (missing.Any())
                     {
-                        return ApiResponse<Guid>.Fail($"Submission rejected: Applicant #{aa.SequenceOrder} ({ad.FirstName} {ad.LastName}) is lacking required document uploads.");
+                        var missingNames = missing
+                            .Select(m => m.Requirement?.Name?.Trim())
+                            .Where(n => !string.IsNullOrWhiteSpace(n))
+                            .Distinct(StringComparer.OrdinalIgnoreCase)
+                            .ToList();
+                        var detailSuffix = missingNames.Count > 0 ? $" ({string.Join(", ", missingNames)})" : string.Empty;
+                        return ApiResponse<Guid>.Fail($"Submission rejected: Applicant #{aa.SequenceOrder} ({ad.FirstName} {ad.LastName}) is lacking required document uploads{detailSuffix}.");
                     }
                 }
             }

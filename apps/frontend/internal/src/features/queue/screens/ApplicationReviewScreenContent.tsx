@@ -1739,27 +1739,6 @@ export function ApplicationReviewScreenContent({
           <Text style={[sc.endorsedText, { color: isDark ? '#D1FAE5' : '#065F46', flex: 1, minWidth: 160 }]}>
             You have claimed authority for {isForAccountant ? 'financial review' : isPendingPayment ? 'payment verification' : 'evaluation'}.
           </Text>
-          {canReleaseApplication && (
-            <Pressable
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 4,
-                paddingHorizontal: 10,
-                paddingVertical: 5,
-                borderRadius: RADIUS.button,
-                backgroundColor: isDark ? '#065F46' : '#D1FAE5',
-                borderWidth: 1,
-                borderColor: isDark ? '#10B981' : '#059669',
-              }}
-              onPress={() => setShowReleaseModal(true)}
-            >
-              <Lucide name="unlock" size={12} color={isDark ? '#A7F3D0' : '#065F46'} />
-              <Text style={{ fontSize: 12, fontWeight: '600', color: isDark ? '#A7F3D0' : '#065F46' }}>
-                Release
-              </Text>
-            </Pressable>
-          )}
         </View>
       )}
 

@@ -299,10 +299,8 @@ public static class StatementOfAccountAcroFormFiller
             }
 
             // 9. Render TOTAL amount in the TOTAL row (baseline y ≈ 316.5f, x ≈ 544.6f)
-            // On multi-sheet SOAs, render each sheet's subtotal in the TOTAL row, and on the final page also stamp
-            // the overall GRAND TOTAL across all sheets so Accountant/Cashier never double-count.
-            var shouldRenderTotalRow = (model.TotalPages > 1 || string.IsNullOrWhiteSpace(model.OrNo))
-                && model.TotalAmount.HasValue && model.TotalAmount.Value > 0;
+            // Always stamp the SOA total amount on single-page and multi-sheet SOAs (even when an OR is recorded).
+            var shouldRenderTotalRow = model.TotalAmount.HasValue && model.TotalAmount.Value > 0;
             if (shouldRenderTotalRow || (model.TotalPages > 1 && model.PageNumber == model.TotalPages && model.OverallGrandTotal.HasValue && model.OverallGrandTotal.Value > 0))
             {
                 var page = pdfDoc.GetFirstPage();

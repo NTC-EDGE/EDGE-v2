@@ -90,13 +90,14 @@ public static class IssuedDocumentAcroFormFiller
                 Set("PCC", model.CallSign ?? permitNo);
 
                 // 3. Dates & Validity
+                var isAdmissionSlip = string.Equals(model.DocumentType, "Admission Slip", StringComparison.OrdinalIgnoreCase);
                 var dateStr = model.IssueDate.ToString("MM/dd/yyyy");
                 var dateLongStr = model.IssueDate.ToString("MMMM dd, yyyy");
                 Set("DateCreated", dateStr);
                 Set("DateCreated.", dateStr);
                 Set("CreatedAt", dateStr);
                 Set("DateIssued", dateStr);
-                Set("Date", dateStr);
+                Set("Date", isAdmissionSlip ? (model.OrDate ?? dateStr) : dateStr);
                 Set("PlaceCreated", model.PlaceCreated ?? model.RegionalOffice);
 
                 var expiryStr = model.ExpiryDate?.ToString("MM/dd/yyyy") ?? model.ValidityPeriod ?? string.Empty;

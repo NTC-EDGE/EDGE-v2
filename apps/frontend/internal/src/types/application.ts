@@ -296,6 +296,7 @@ export interface ApplicationData {
   endorsedTo?: string;
   endorsedBy?: string;
   applicationType: 'SINGLE' | 'BULK';
+  applicantCount?: number;
   applicantsList?: ApplicantItem[];
   services?: ApplicationServiceItem[];
   isBeingViewed: boolean;

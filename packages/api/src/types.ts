@@ -2013,6 +2013,7 @@ export interface ApplicationActivityDto {
   applicantName: string;
   applicantType: string;
   submissionMode: string;
+  applicantCount?: number;
   serviceName: string;
   serviceCategory?: string;
   serviceVariantName?: string;

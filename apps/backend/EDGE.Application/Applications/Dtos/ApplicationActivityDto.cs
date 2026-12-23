@@ -11,6 +11,7 @@ public class ApplicationActivityDto
     public string ApplicantName { get; set; } = string.Empty;
     public string ApplicantType { get; set; } = "Individual";
     public string SubmissionMode { get; set; } = "Single";
+    public int ApplicantCount { get; set; } = 1;
     public string ServiceName { get; set; } = string.Empty;
     public string? ServiceCategory { get; set; }
     public string? ServiceVariantName { get; set; }

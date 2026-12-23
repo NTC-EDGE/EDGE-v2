@@ -1405,6 +1405,7 @@ export function mapActivityDtoToUI(
     issuingOfficerId: dto.issuingOfficerId && dto.issuingOfficerId.trim().length > 0 ? dto.issuingOfficerId.trim() : undefined,
     endorsedTo: dto.endorsedTo && dto.endorsedTo.trim().length > 0 ? dto.endorsedTo.trim() : undefined,
     applicationType,
+    applicantCount: typeof dto.applicantCount === 'number' && dto.applicantCount > 0 ? dto.applicantCount : 1,
     isBeingViewed: false,
     isUrgent: false,
     isPinned: Boolean(dto.isPinned),

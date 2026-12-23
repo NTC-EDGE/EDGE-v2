@@ -61,6 +61,13 @@ const ISSUANCE_STEP_LABELS: readonly string[] = [
 
 const RD_RETURN_TARGETS: readonly ('Evaluator' | 'Chief')[] = ['Evaluator', 'Chief'];
 
+const DEFAULT_ADMISSION_SLIP_REMARKS = [
+  '1. Examinees shall present this Admission Slip and any valid government issued ID with picture or School ID, for students. (No Admission Slip and ID, No Exam.)',
+  '2. Examinees who are late for more than 30 minutes shall not be allowed to take the examination.',
+  '3. Request for re-schedule of examination must be filed at least 1 week before the date of examination.',
+  '4. In case of suspension/cancellation of work in government offices due to force majeure, the scheduled regular examination shall be conducted on the next regular working day.',
+].join('\n');
+
 interface IssueDocumentModalProps {
   visible: boolean;
   app: ApplicationData;
@@ -427,7 +434,12 @@ export function IssueDocumentModal({
       } else {
         setExpiryDate('');
       }
-      setRemarks(existingDraftDoc.remarks ?? '');
+      const existingRemarks = (existingDraftDoc.remarks ?? '').trim();
+      setRemarks(
+        existingRemarks.length > 0
+          ? existingRemarks
+          : (issuanceProfile.isExamAdmission ? DEFAULT_ADMISSION_SLIP_REMARKS : '')
+      );
       const orig = (
         existingDraftDoc.originalEvaluatorName ??
         app.evaluatingOfficer ??
@@ -444,6 +456,9 @@ export function IssueDocumentModal({
     }
 
     setIsLoadingDefaults(true);
+    if (issuanceProfile.isExamAdmission) {
+      setRemarks((prev) => (prev.trim().length > 0 ? prev : DEFAULT_ADMISSION_SLIP_REMARKS));
+    }
 
     const loadRecommendations = async () => {
       const [res, err] = await applicationService.getNextDocumentNumbers(app.id);
@@ -2064,7 +2079,7 @@ export function IssueDocumentModal({
                           placeholder="Optional sign-off remarks or condition specifications..."
                           placeholderTextColor={isDark ? colors.neutral[500] : COLORS.neutral[400]}
                           multiline
-                          numberOfLines={2}
+                          numberOfLines={issuanceProfile.isExamAdmission ? 6 : 2}
                         />
                       </View>
                     </View>

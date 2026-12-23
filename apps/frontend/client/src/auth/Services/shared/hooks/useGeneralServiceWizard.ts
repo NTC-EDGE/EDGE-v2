@@ -961,23 +961,32 @@ export function useGeneralServiceWizard(
       }
     }
 
-    const cohortElementId =
-      activeApplicant.selectedElementId ||
-      applicants.find((a) => Boolean(a.selectedElementId))?.selectedElementId;
-    const normalizedApplicants = applicants.map((app) => ({
-      ...app,
-      selectedVariantId: app.selectedVariantId || effectiveVariantId || undefined,
-      secondaryServiceVariantId: allowCombinationApplications
-        ? (app.secondaryServiceVariantId || effectiveSecondaryVariantId || undefined)
-        : undefined,
-      includeModification: allowCombinationApplications
-        ? (app.includeModification ?? effectiveIncludeModification)
-        : false,
-      includeDuplicate: allowCombinationApplications
-        ? (app.includeDuplicate ?? effectiveIncludeDuplicate)
-        : false,
-      selectedElementId: app.selectedElementId || cohortElementId || undefined,
-    }));
+    const cohortElementSource =
+      (activeApplicant.selectedElementId ? activeApplicant : undefined) ??
+      applicants.find((a) => Boolean(a.selectedElementId));
+    const cohortElementId = cohortElementSource?.selectedElementId;
+    const cohortElementVariantId = cohortElementSource?.selectedVariantId;
+
+    const normalizedApplicants = applicants.map((app) => {
+      const resolvedVariantId = app.selectedVariantId || effectiveVariantId || undefined;
+      const canInheritCohortElement =
+        Boolean(cohortElementId) &&
+        (!cohortElementVariantId || !resolvedVariantId || String(cohortElementVariantId) === String(resolvedVariantId));
+      return {
+        ...app,
+        selectedVariantId: resolvedVariantId,
+        secondaryServiceVariantId: allowCombinationApplications
+          ? (app.secondaryServiceVariantId || effectiveSecondaryVariantId || undefined)
+          : undefined,
+        includeModification: allowCombinationApplications
+          ? (app.includeModification ?? effectiveIncludeModification)
+          : false,
+        includeDuplicate: allowCombinationApplications
+          ? (app.includeDuplicate ?? effectiveIncludeDuplicate)
+          : false,
+        selectedElementId: app.selectedElementId || (canInheritCohortElement ? cohortElementId : undefined),
+      };
+    });
 
     const prepareApplicantForSerialization = (app: GeneralApplicantData) => {
       const emptyVisibleFields: Array<{

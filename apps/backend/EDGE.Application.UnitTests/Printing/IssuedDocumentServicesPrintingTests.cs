@@ -900,4 +900,107 @@ public class IssuedDocumentServicesPrintingTests
         Assert.Equal("156.800 MHz", mapped.FrequencyRange);
         Assert.DoesNotContain("450.000 MHz", mapped.FrequencyRange ?? string.Empty);
     }
+
+    [Fact]
+    public void MapToPrintModel_AdmissionSlip_SeparatesExamDateUsesProcessingEvaluatorAndAppliesDefaultExamRemarks()
+    {
+        var applicantId = Guid.NewGuid();
+        var app = new EDGE.Domain.Entities.Application
+        {
+            Id = Guid.NewGuid(),
+            ReferenceNumber = "REF-EXAM-ROW65",
+            Schedule = new Schedule
+            {
+                Venue = "UTP Gymnasium",
+                StartDate = new DateTime(2026, 12, 12, 0, 0, 0, DateTimeKind.Utc),
+                StartTime = "08:00 AM"
+            },
+            OrdersOfPayment = new List<OrderOfPayment>
+            {
+                new OrderOfPayment
+                {
+                    Status = EDGE.Domain.Enums.OpStatus.Paid,
+                    AmountDue = 50m,
+                    OfficialReceiptNumber = "OR-102365",
+                    PaidAt = new DateTime(2026, 12, 22, 0, 0, 0, DateTimeKind.Utc)
+                }
+            },
+            Histories = new List<ApplicationHistory>
+            {
+                new ApplicationHistory
+                {
+                    Action = "Evaluation Approved",
+                    StaffName = "Evaluator Maria Santos",
+                    StaffRole = "Evaluator",
+                    Timestamp = new DateTime(2026, 12, 21, 9, 0, 0, DateTimeKind.Utc)
+                }
+            },
+            ApplicationApplicants = new List<ApplicationApplicant>
+            {
+                new ApplicationApplicant
+                {
+                    ApplicantId = applicantId,
+                    Applicant = new EDGE.Domain.Entities.Applicant
+                    {
+                        Id = applicantId,
+                        Service = new Service
+                        {
+                            Code = "NTC_1_01",
+                            Name = "Admission Slip for Radio Operator Examination",
+                            ServiceCategory = new ServiceCategory { Name = "Exams" }
+                        },
+                        ServiceVariant = new ServiceVariant
+                        {
+                            Description = "Amateur"
+                        }
+                    }
+                }
+            },
+            FormSubmissions = new List<FormSubmission>
+            {
+                new FormSubmission
+                {
+                    ApplicantId = applicantId,
+                    FieldValues = new List<FormFieldValue>
+                    {
+                        new FormFieldValue { CustomLabel = "Selected Exam Elements", Value = "Class D — Elements 1, 2, 3, 4" }
+                    }
+                }
+            }
+        };
+
+        var signatories = new EDGE.Application.Applications.Dtos.RegionalSignatoriesDto
+        {
+            RegionalDirectorName = "RD. Mike Cruz",
+            RegionalDirectorTitle = "Regional Director",
+            ChiefEodName = "CEOD Kyle Moirato",
+            ChiefEodSignature = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+        };
+
+        var doc = new IssuedDocumentDetail
+        {
+            Id = Guid.NewGuid(),
+            ApplicantId = applicantId,
+            DocumentType = "Admission Slip",
+            FormNumber = "NTC-ADM-2026-1874",
+            IssueDate = new DateTime(2026, 12, 22, 0, 0, 0, DateTimeKind.Utc),
+            Remarks = null
+        };
+
+        var mapped = IssuedDocumentPrintMapper.MapToPrintModel(doc, app, signatories);
+
+        Assert.Equal("Service-1-Admission-Slip.pdf", mapped.TemplateName);
+        Assert.Equal("12/12/2026", mapped.ExamDate);
+        Assert.Equal("12/22/2026", mapped.OrDate);
+        Assert.Contains("AMATEUR", mapped.Exam);
+        Assert.Contains("Amateur", mapped.ExamElements);
+        Assert.Contains("Class D", mapped.ExamElements);
+        Assert.Equal("Evaluator Maria Santos", mapped.EvaluatorName);
+        Assert.Null(mapped.EvaluatorSignatureBytes); // Must NOT stamp Chief EOD signature onto another evaluator
+        Assert.Equal("RD. Mike Cruz", mapped.SignatoryName);
+        Assert.Contains("No Admission Slip and ID, No Exam.", mapped.Remarks);
+        Assert.Contains("more than 30 minutes", mapped.Remarks);
+        Assert.Contains("at least 1 week before", mapped.Remarks);
+        Assert.Contains("force majeure", mapped.Remarks);
+    }
 }

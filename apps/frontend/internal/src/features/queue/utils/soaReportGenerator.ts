@@ -112,7 +112,7 @@ export const OFFICIAL_SOA_FORM_ROWS: OfficialSoaFormRow[] = [
 
   // 3. FOR AMATUER AND ROC
   { code: '4-02-01-060', description: 'Radio Station License', category: 'FOR AMATUER AND ROC', matchKeys: ['amateur station', 'amateur license', 'amatuer'] },
-  { code: '4-02-01-060', description: "Radio Operator's Cert.", category: 'FOR AMATUER AND ROC', matchKeys: ['radio operator', 'roc', 'operator cert', 'amateur cert'] },
+  { code: '4-02-01-060', description: "Radio Operator's Cert.", category: 'FOR AMATUER AND ROC', matchKeys: ["radio operator's cert", "radio operator's certificate", 'radio operator certificate', 'radio operator', 'operator cert', 'amateur cert', 'roc'] },
   { code: '4-02-01-130', description: 'Application Fee/Filing Fee', category: 'FOR AMATUER AND ROC', matchKeys: ['application fee', 'amateur application'] },
   { code: '4-02-02-040', description: 'Seminar Fee', category: 'FOR AMATUER AND ROC', matchKeys: ['seminar fee', 'seminar'] },
   {
@@ -344,13 +344,21 @@ export function getPopulatedSoaRows(app: ApplicationData): { rows: (OfficialSoaF
       const itemCode = safeString(item.code, '').toLowerCase();
       const amount = typeof item.amount === 'number' && !isNaN(item.amount) ? item.amount : 0;
 
-      // 1. Try exact code matching
-      let matched = rowMap.find((r) => r.code.length > 0 && r.code.toLowerCase() === itemCode);
+      // 1. Match specific particular descriptions FIRST so shared UACS codes like 4-02-01-060
+      //    route "Radio Operator's Certificate" to FOR AMATUER AND ROC instead of Radio Station License
+      let matched = rowMap.find((r) =>
+        r.matchKeys.some((k) => itemParticular.includes(k))
+      );
 
-      // 2. Try matchKeys
-      if (!matched) {
+      // 2. Fallback to UACS / item code matching when description has no explicit keyword match
+      if (!matched && itemCode.length > 0) {
+        matched = rowMap.find((r) => r.code.length > 0 && r.code.toLowerCase() === itemCode);
+      }
+
+      // 3. Fallback to keyword match on item code
+      if (!matched && itemCode.length > 0) {
         matched = rowMap.find((r) =>
-          r.matchKeys.some((k) => itemParticular.includes(k) || (itemCode.length > 0 && itemCode.includes(k)))
+          r.matchKeys.some((k) => itemCode.includes(k))
         );
       }
 
@@ -591,12 +599,22 @@ export function generateSoaPrintableHtml(
     : safeString(app.soaNumber || app.soasList?.[0]?.soaNumber, `SOA-${refNum}`);
   const totalInWords = numberToWords(totalAmount);
 
-  // Compute due date (30 days from created date)
-  const dueDateObj = new Date(dateObj.getTime() + 30 * 24 * 60 * 60 * 1000);
+  // Use the persisted SOA payment due date when available (Row 69), falling back to +30 days
+  const rawSavedDueDate = safeString(app.dueDate || app.soaDueDate || app.soasList?.[0]?.dueDate, '').trim();
+  const parsedSavedDueDate = (() => {
+    if (rawSavedDueDate.length === 0) return null;
+    const ymdMatch = rawSavedDueDate.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (ymdMatch !== null) {
+      return new Date(Number(ymdMatch[1]), Number(ymdMatch[2]) - 1, Number(ymdMatch[3]));
+    }
+    const parsed = new Date(rawSavedDueDate);
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+  })();
+  const dueDateObj = parsedSavedDueDate ?? new Date(dateObj.getTime() + 30 * 24 * 60 * 60 * 1000);
   const dueDateStr = dueDateObj.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
   const formattedDate = dateObj.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
 
-  // Classify transaction type checkboxes (supports multi-checkbox combination filings: REN + MOD + DUP)
+  // Classify transaction type checkboxes based on the selected transaction variant (not service category name)
   const variantText = [
     app.combinationLabel || '',
     app.serviceVariantName || '',
@@ -604,7 +622,6 @@ export function generateSoaPrintableHtml(
     app.applicantsList?.find((a) => typeof a.serviceVariantName === 'string' && a.serviceVariantName.length > 0)?.serviceVariantName || '',
     app.services?.find((s) => typeof s.combinationLabel === 'string' && s.combinationLabel.length > 0)?.combinationLabel || '',
     app.services?.find((s) => typeof s.serviceVariantName === 'string' && s.serviceVariantName.length > 0)?.serviceVariantName || '',
-    app.category || '',
   ]
     .filter((s) => s.length > 0)
     .join(' ')
@@ -618,15 +635,18 @@ export function generateSoaPrintableHtml(
     Boolean(app.includeDuplicate) ||
     Boolean(app.applicantsList?.some((a) => a.includeDuplicate));
 
+  const isExplicitNewVariant =
+    /\bnew\b/i.test(variantText) ||
+    (typeof app.serviceVariantType === 'string' && app.serviceVariantType.trim().toLowerCase() === 'new');
   const isRen = /\b(renew|renewal)\b/i.test(variantText);
   const isMod = hasCombinedModFlag || /\b(mod|modification|upgrade|amend|amendment)\b/i.test(variantText);
   const isDup = hasCombinedDupFlag || /\b(dup|duplicate|replacement|lost)\b/i.test(variantText);
   const isCv = /\bcv\b/i.test(variantText) || variantText.includes('change of vehicle');
-  const isRoc = /\broc\b/i.test(variantText) || variantText.includes('radio operator certificate');
   const isCo = /\bco\b/i.test(variantText) || variantText.includes('change of ownership');
   const isMa = /\bma\b/i.test(variantText) || variantText.includes('mobile amateur');
   const isMs = /\bms\b/i.test(variantText) || variantText.includes('mobile station');
-  const isNew = !isRen && !isMod && !isDup && !isCv && !isRoc && !isCo && !isMa && !isMs;
+  const isRoc = !isExplicitNewVariant && !isRen && !isMod && !isDup && !isCv && !isCo && !isMa && !isMs && (/\broc\b/i.test(variantText) || variantText.includes('radio operator certificate'));
+  const isNew = !isRen && !isMod && !isDup && !isCv && !isCo && !isMa && !isMs && (isExplicitNewVariant || !isRoc);
 
   const orList = extractOrNumbers(app.payment?.orNumbers, app.orNumbers, app.payment?.orNumber, app.officialReceiptNumber);
   const orDisplay = formatOrDisplay(orList);

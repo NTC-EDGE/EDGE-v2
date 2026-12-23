@@ -731,7 +731,9 @@ export function SoaParticularsTable({
         />
       ) : isCompactTable ? (
         <View style={styles.feeMobileList}>
-          {displayedSoaItems.map((item: SoaItem, idx: number) => (
+          {displayedSoaItems.map((item: SoaItem, idx: number) => {
+            const showYearsColumn = displayedSoaItems.some((row) => row.validityYears > 0);
+            return (
             <View
               key={idx}
               style={[
@@ -756,12 +758,14 @@ export function SoaParticularsTable({
                 </Text>
               </View>
               <View style={[styles.feeMobileMetaGrid, { borderTopColor: isDark ? colors.neutral[700] : colors.neutral[200] }]}>
-                <View style={styles.feeMobileMetaCell}>
-                  <Text style={[styles.feeMobileMetaLabel, { color: isDark ? colors.neutral[400] : colors.neutral[500] }]}>YEARS</Text>
-                  <Text style={[styles.feeMobileMetaValue, { color: isDark ? colors.neutral[200] : colors.neutral[800] }]}>
-                    {item.validityYears > 0 ? item.validityYears : '—'}
-                  </Text>
-                </View>
+                {showYearsColumn && (
+                  <View style={styles.feeMobileMetaCell}>
+                    <Text style={[styles.feeMobileMetaLabel, { color: isDark ? colors.neutral[400] : colors.neutral[500] }]}>YEARS</Text>
+                    <Text style={[styles.feeMobileMetaValue, { color: isDark ? colors.neutral[200] : colors.neutral[800] }]}>
+                      {item.validityYears > 0 ? item.validityYears : '—'}
+                    </Text>
+                  </View>
+                )}
                 <View style={styles.feeMobileMetaCell}>
                   <Text style={[styles.feeMobileMetaLabel, { color: isDark ? colors.neutral[400] : colors.neutral[500] }]}>%</Text>
                   <Text style={[styles.feeMobileMetaValue, { color: isDark ? colors.neutral[200] : colors.neutral[800] }]}>
@@ -782,12 +786,18 @@ export function SoaParticularsTable({
                 </View>
               </View>
             </View>
-          ))}
+            );
+          })}
         </View>
-      ) : (
+      ) : (() => {
+        const showYearsColumn = displayedSoaItems.some((row) => row.validityYears > 0);
+        const tableHeaders = showYearsColumn
+          ? ["Particular", "No. of Years", "%", "No. of Units", "Fees", "Amount"]
+          : ["Particular", "%", "No. of Units", "Fees", "Amount"];
+        return (
         <View style={[styles.feeTable, { borderColor: isDark ? colors.neutral[700] : colors.neutral[200] }]}>
           <View style={[styles.feeTableHeader, { backgroundColor: isDark ? colors.neutral[900] : colors.neutral[50] }]}>
-            {["Particular", "No. of Years", "%", "No. of Units", "Fees", "Amount"].map((col) => (
+            {tableHeaders.map((col) => (
               <Text
                 key={col}
                 style={[
@@ -806,16 +816,18 @@ export function SoaParticularsTable({
             <View key={idx} style={[styles.feeTableRow, { borderTopColor: isDark ? colors.neutral[800] : colors.neutral[100] }]}>
               <View style={{ flex: 2 }}>
                 <Text style={[styles.feeParticularName, { color: isDark ? colors.neutral[100] : colors.neutral[900] }]}>{item.particular}</Text>
-                {item.validityYears > 0 && (
+                {showYearsColumn && item.validityYears > 0 && (
                   <Text style={[styles.feeParticularSub, { color: isDark ? colors.neutral[500] : colors.neutral[400] }]}>
                     Validity • {item.validityYears} Year(s)
                   </Text>
                 )}
                 <Text style={[styles.feeParticularSub, { color: isDark ? colors.neutral[500] : colors.neutral[400] }]}>Code: {item.code}</Text>
               </View>
-              <Text style={[styles.feeTableCell, { flex: 1, color: isDark ? colors.neutral[200] : colors.neutral[700] }]}>
-                {item.validityYears > 0 ? item.validityYears : '—'}
-              </Text>
+              {showYearsColumn && (
+                <Text style={[styles.feeTableCell, { flex: 1, color: isDark ? colors.neutral[200] : colors.neutral[700] }]}>
+                  {item.validityYears > 0 ? item.validityYears : '—'}
+                </Text>
+              )}
               <Text style={[styles.feeTableCell, { flex: 1, color: isDark ? colors.neutral[200] : colors.neutral[700] }]}>
                 {item.percentage}
               </Text>
@@ -831,7 +843,8 @@ export function SoaParticularsTable({
             </View>
           ))}
         </View>
-      )}
+        );
+      })()}
 
       <View
         style={[

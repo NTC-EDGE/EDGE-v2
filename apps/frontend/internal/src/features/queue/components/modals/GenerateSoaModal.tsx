@@ -217,6 +217,45 @@ export function GenerateSoaModal({
   const [submitting, setSubmitting] = useState(false);
   const [openParticularDropdownId, setOpenParticularDropdownId] = useState<string | null>(null);
   const [particularSearch, setParticularSearch] = useState('');
+  const [numericDrafts, setNumericDrafts] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    if (!visible) {
+      setNumericDrafts({});
+    }
+  }, [visible]);
+
+  const getNumericDraftValue = (draftKey: string, fallbackNumber: number): string => {
+    const existing = numericDrafts[draftKey];
+    return typeof existing === 'string' ? existing : String(fallbackNumber);
+  };
+
+  const handleNumericDraftChange = (
+    draftKey: string,
+    rawText: string,
+    options: { allowDecimal?: boolean; minValid: number; onValidNumber: (parsed: number) => void }
+  ) => {
+    const cleaned = options.allowDecimal
+      ? rawText.replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1')
+      : rawText.replace(/[^0-9]/g, '');
+    setNumericDrafts((prev) => ({ ...prev, [draftKey]: cleaned }));
+    if (cleaned.length === 0 || cleaned === '.') {
+      return;
+    }
+    const parsed = Number(cleaned);
+    if (Number.isFinite(parsed) && parsed >= options.minValid) {
+      options.onValidNumber(parsed);
+    }
+  };
+
+  const clearNumericDraft = (draftKey: string) => {
+    setNumericDrafts((prev) => {
+      if (!(draftKey in prev)) return prev;
+      const next = { ...prev };
+      delete next[draftKey];
+      return next;
+    });
+  };
 
   const syncColumnsFromItems = useCallback((items: EditableLineItem[]) => {
     const derived = deriveParticularColumnsFromItems(items);
@@ -2620,27 +2659,35 @@ export function GenerateSoaModal({
                           placeholderTextColor={isDark ? colors.neutral[500] : colors.neutral[400]}
                         />
                       </View>
-                      <View style={{ width: 64 }}>
-                        <Text style={[styles.miniLabel, { color: isDark ? colors.neutral[400] : colors.neutral[500] }]}>
-                          Yrs
-                        </Text>
-                        <TextInput
-                          style={[
-                            styles.inputSm,
-                            {
-                              backgroundColor: isDark ? colors.neutral[800] : COLORS.neutral.white,
-                              color: isDark ? colors.neutral[100] : colors.neutral[900],
-                              borderColor: isDark ? colors.neutral[700] : colors.neutral[300],
-                              textAlign: 'center',
-                            },
-                          ]}
-                          keyboardType="numeric"
-                          value={String(activeColumnMeta.validityYears)}
-                          onChangeText={(v) =>
-                            handleUpdateColumnMeta(activeParticularCol, { validityYears: Math.max(1, Number(v) || 1) })
-                          }
-                        />
-                      </View>
+                      {appAsksForYears && (
+                        <View style={{ width: 64 }}>
+                          <Text style={[styles.miniLabel, { color: isDark ? colors.neutral[400] : colors.neutral[500] }]}>
+                            Yrs
+                          </Text>
+                          <TextInput
+                            style={[
+                              styles.inputSm,
+                              {
+                                backgroundColor: isDark ? colors.neutral[800] : COLORS.neutral.white,
+                                color: isDark ? colors.neutral[100] : colors.neutral[900],
+                                borderColor: isDark ? colors.neutral[700] : colors.neutral[300],
+                                textAlign: 'center',
+                              },
+                            ]}
+                            keyboardType="decimal-pad"
+                            value={getNumericDraftValue(`col-yrs-${activeParticularCol}`, activeColumnMeta.validityYears)}
+                            onChangeText={(v) =>
+                              handleNumericDraftChange(`col-yrs-${activeParticularCol}`, v, {
+                                allowDecimal: true,
+                                minValid: 0.01,
+                                onValidNumber: (parsed) =>
+                                  handleUpdateColumnMeta(activeParticularCol, { validityYears: parsed }),
+                              })
+                            }
+                            onBlur={() => clearNumericDraft(`col-yrs-${activeParticularCol}`)}
+                          />
+                        </View>
+                      )}
                       <View style={{ width: 64 }}>
                         <Text style={[styles.miniLabel, { color: isDark ? colors.neutral[400] : colors.neutral[500] }]}>
                           Units
@@ -2655,11 +2702,17 @@ export function GenerateSoaModal({
                               textAlign: 'center',
                             },
                           ]}
-                          keyboardType="numeric"
-                          value={String(activeColumnMeta.noOfUnits)}
+                          keyboardType="decimal-pad"
+                          value={getNumericDraftValue(`col-units-${activeParticularCol}`, activeColumnMeta.noOfUnits)}
                           onChangeText={(v) =>
-                            handleUpdateColumnMeta(activeParticularCol, { noOfUnits: Math.max(1, Number(v) || 1) })
+                            handleNumericDraftChange(`col-units-${activeParticularCol}`, v, {
+                              allowDecimal: true,
+                              minValid: 0.01,
+                              onValidNumber: (parsed) =>
+                                handleUpdateColumnMeta(activeParticularCol, { noOfUnits: parsed }),
+                            })
                           }
+                          onBlur={() => clearNumericDraft(`col-units-${activeParticularCol}`)}
                         />
                       </View>
                       <View style={{ justifyContent: 'flex-end' }}>
@@ -2852,11 +2905,17 @@ export function GenerateSoaModal({
                                       textAlign: 'center',
                                     },
                                   ]}
-                                  keyboardType="numeric"
-                                  value={String(item.validityYears || 1)}
+                                  keyboardType="decimal-pad"
+                                  value={getNumericDraftValue(`item-yrs-${item.id}`, item.validityYears || 1)}
                                   onChangeText={(v) =>
-                                    handleUpdateItem(item.id, 'validityYears', Number(v) || 1)
+                                    handleNumericDraftChange(`item-yrs-${item.id}`, v, {
+                                      allowDecimal: true,
+                                      minValid: 0.01,
+                                      onValidNumber: (parsed) =>
+                                        handleUpdateItem(item.id, 'validityYears', parsed),
+                                    })
                                   }
+                                  onBlur={() => clearNumericDraft(`item-yrs-${item.id}`)}
                                 />
                               ) : (
                                 <View
@@ -2897,11 +2956,17 @@ export function GenerateSoaModal({
                                   textAlign: 'center',
                                 },
                               ]}
-                              keyboardType="numeric"
-                              value={String(item.noOfUnits)}
+                              keyboardType="decimal-pad"
+                              value={getNumericDraftValue(`item-units-${item.id}`, item.noOfUnits)}
                               onChangeText={(v) =>
-                                handleUpdateItem(item.id, 'noOfUnits', Number(v) || 1)
+                                handleNumericDraftChange(`item-units-${item.id}`, v, {
+                                  allowDecimal: true,
+                                  minValid: 0.01,
+                                  onValidNumber: (parsed) =>
+                                    handleUpdateItem(item.id, 'noOfUnits', parsed),
+                                })
                               }
+                              onBlur={() => clearNumericDraft(`item-units-${item.id}`)}
                             />
                           </View>
 
@@ -2934,11 +2999,17 @@ export function GenerateSoaModal({
                                     textAlign: 'right',
                                   },
                                 ]}
-                                keyboardType="numeric"
-                                value={String(item.feeRate)}
+                                keyboardType="decimal-pad"
+                                value={getNumericDraftValue(`item-rate-${item.id}`, item.feeRate)}
                                 onChangeText={(v) =>
-                                  handleUpdateItem(item.id, 'feeRate', Number(v) || 0)
+                                  handleNumericDraftChange(`item-rate-${item.id}`, v, {
+                                    allowDecimal: true,
+                                    minValid: 0,
+                                    onValidNumber: (parsed) =>
+                                      handleUpdateItem(item.id, 'feeRate', parsed),
+                                  })
                                 }
+                                onBlur={() => clearNumericDraft(`item-rate-${item.id}`)}
                               />
                             ) : (
                               <View

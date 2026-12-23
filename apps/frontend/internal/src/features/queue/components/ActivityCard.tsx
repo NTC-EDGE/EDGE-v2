@@ -355,10 +355,15 @@ export function ActivityCard({
 
   const isBulk =
     application.applicationType === "BULK" ||
+    (application.applicantCount !== undefined && application.applicantCount > 1) ||
     (application.applicantsList !== undefined && application.applicantsList.length > 1);
 
   const totalApplicants = isBulk
-    ? (application.applicantsList && application.applicantsList.length > 0 ? application.applicantsList.length : 1)
+    ? (application.applicantsList && application.applicantsList.length > 0
+        ? application.applicantsList.length
+        : (application.applicantCount !== undefined && application.applicantCount > 0
+            ? application.applicantCount
+            : 1))
     : 1;
 
   const initials    = getAvatarInitials(displayFilingName);
