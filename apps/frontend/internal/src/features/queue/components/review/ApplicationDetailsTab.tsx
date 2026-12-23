@@ -628,36 +628,96 @@ export function ApplicationDetailsTab({
         <InfoRow label="Application Number:" value={app.applicationNumber} isEditing={isEditingSection} editValue={applicationDraft} onEditChange={setApplicationDraft} />
       </View>
 
-      <FormsAttachmentSection
-        accountableForms={accountableForms}
-        onViewForm={() => setIsFormPdfPreviewOpen(true)}
-        onPrintForm={(form) => void handlePrintFormAction(form)}
-        onDownloadForm={() => void handleDownloadFormAction()}
-      />
-
-      {Boolean(app.includeDuplicate) && (
-        <View
-          style={{
-            marginHorizontal: SPACING[16],
-            marginBottom: SPACING[12],
-            padding: SPACING[12],
-            borderRadius: 10,
-            borderWidth: 1,
-            borderColor: isDark ? colors.neutral[700] : "#BFDBFE",
-            backgroundColor: isDark ? colors.neutral[800] : "#EFF6FF",
-            flexDirection: "row",
-            alignItems: "center",
-            justifyContent: "space-between",
-            flexWrap: "wrap",
-            gap: 8,
-          }}
-        >
-          <View style={{ flex: 1, minWidth: 180 }}>
-            <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, fontWeight: "700", color: isDark ? colors.neutral[100] : "#1E3A8A" }}>
-              Companion Form NTC 1-21 (Duplicate Replacement)
+      {/* Consolidated Downloadable Forms & Official Documents Section (Row 95) */}
+      <View
+        style={{
+          marginHorizontal: SPACING[16],
+          marginBottom: SPACING[12],
+          padding: SPACING[12],
+          borderRadius: 10,
+          borderWidth: 1,
+          borderColor: isDark ? colors.neutral[700] : colors.neutral[200],
+          backgroundColor: isDark ? colors.neutral[900] : colors.neutral[50],
+          gap: 10,
+        }}
+      >
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <Lucide name="file-text" size={14} color={isDark ? colors.brand[400] : colors.brand[700]} />
+            <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, fontWeight: "700", color: isDark ? colors.neutral[100] : colors.neutral[900] }}>
+              Downloadable Forms
             </Text>
-            <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 11, color: isDark ? colors.neutral[400] : "#1D4ED8" }}>
-              Supporting duplicate request sheet for COA / audit filing alongside the primary form.
+          </View>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+            <Pressable
+              onPress={() => setIsFormPdfPreviewOpen(true)}
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 5,
+                paddingHorizontal: 10,
+                paddingVertical: 6,
+                borderRadius: 7,
+                backgroundColor: isDark ? colors.neutral[800] : colors.neutral.white,
+                borderWidth: 1,
+                borderColor: isDark ? colors.neutral[700] : colors.neutral[300],
+              }}
+            >
+              <Lucide name="eye" size={12} color={isDark ? colors.brand[300] : colors.brand[700]} />
+              <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 11, fontWeight: "600", color: isDark ? colors.brand[300] : colors.brand[700] }}>
+                View Application Form
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => void handleDownloadFormAction()}
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 5,
+                paddingHorizontal: 10,
+                paddingVertical: 6,
+                borderRadius: 7,
+                backgroundColor: colors.brand[700],
+              }}
+            >
+              <Lucide name="download" size={12} color={colors.neutral.white} />
+              <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 11, fontWeight: "600", color: colors.neutral.white }}>
+                Download PDF
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+
+        {accountableForms.length > 0 && (
+          <FormsAttachmentSection
+            accountableForms={accountableForms}
+            onViewForm={() => setIsFormPdfPreviewOpen(true)}
+            onPrintForm={(form) => void handlePrintFormAction(form)}
+            onDownloadForm={() => void handleDownloadFormAction()}
+          />
+        )}
+
+        {Boolean(app.includeDuplicate) && (
+          <View
+            style={{
+              padding: SPACING[10],
+              borderRadius: 8,
+              borderWidth: 1,
+              borderColor: isDark ? colors.neutral[700] : "#BFDBFE",
+              backgroundColor: isDark ? colors.neutral[800] : "#EFF6FF",
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              flexWrap: "wrap",
+              gap: 8,
+            }}
+          >
+            <View style={{ flex: 1, minWidth: 180 }}>
+              <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, fontWeight: "700", color: isDark ? colors.neutral[100] : "#1E3A8A" }}>
+                Companion Form NTC 1-21 (Duplicate Replacement)
+              </Text>
+              <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 11, color: isDark ? colors.neutral[400] : "#1D4ED8" }}>
+                Supporting duplicate request sheet for COA / audit filing alongside the primary form.
             </Text>
           </View>
           <View style={{ flexDirection: "row", gap: 6 }}>
@@ -688,6 +748,7 @@ export function ApplicationDetailsTab({
           </View>
         </View>
       )}
+      </View>
 
       {isCompanyApplication && (
         <CompanyDetailsSection

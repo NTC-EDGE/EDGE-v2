@@ -122,6 +122,7 @@ export function ManageLinkedFeesDialog({
 
   const {
     data: variantFeesList = [],
+    groups: variantFeeGroups = [],
     isLoading: loadingSV,
     mutate: mutateVariantFees,
   } = useServiceVariantFees(
@@ -137,14 +138,14 @@ export function ManageLinkedFeesDialog({
     isLoading: loadingSVE,
     mutate: mutateElementFees,
   } = useServiceVariantElementFees(
-    entityId !== null && isElement ? entityId : undefined,
+    entityId !== null && (isElement || isVariant) ? entityId : undefined,
     secondaryId !== null && secondaryId !== undefined && isElement
       ? secondaryId
       : undefined,
     1,
     999,
     undefined,
-    open && isElement && entityId !== null
+    open && (isElement || isVariant) && entityId !== null
   );
 
   const safeServiceFeesList = Array.isArray(serviceFeesList) ? serviceFeesList : [];
@@ -158,6 +159,13 @@ export function ManageLinkedFeesDialog({
     if (isVariant) {
       for (let i = 0; i < safeVariantFeesList.length; i++) {
         const item = safeVariantFeesList[i];
+        const code = item?.feeCode;
+        if (code !== undefined && code !== null && code !== "" && !codes.includes(code)) {
+          codes.push(code);
+        }
+      }
+      for (let i = 0; i < safeElementFeesList.length; i++) {
+        const item = safeElementFeesList[i];
         const code = item?.feeCode;
         if (code !== undefined && code !== null && code !== "" && !codes.includes(code)) {
           codes.push(code);
@@ -242,6 +250,13 @@ export function ManageLinkedFeesDialog({
 
   const compositeFormula = useMemo(() => {
     if (isVariant) {
+      const groupFormula =
+        Array.isArray(variantFeeGroups) && variantFeeGroups.length > 0
+          ? variantFeeGroups[0]?.statutoryFormula
+          : undefined;
+      if (typeof groupFormula === "string" && groupFormula.trim().length > 0) {
+        return groupFormula.trim();
+      }
       const knownFormula = safeVariantFeesList.find(
         (f) =>
           f.calculationFormula !== null &&
@@ -266,7 +281,7 @@ export function ManageLinkedFeesDialog({
       return autoDerivedFormula;
     }
     return autoDerivedFormula;
-  }, [isVariant, isElement, safeVariantFeesList, safeElementFeesList, autoDerivedFormula]);
+  }, [isVariant, isElement, variantFeeGroups, safeVariantFeesList, safeElementFeesList, autoDerivedFormula]);
 
   const formulaValidation = useMemo(() => {
     if (!isEditingFormula) {
@@ -821,6 +836,73 @@ export function ManageLinkedFeesDialog({
                             </td>
                             <td className="py-3 px-4 min-w-[130px] break-words whitespace-normal">
                               {item.applyLateRenewalSurcharge === true ? (
+                                <span className="px-2 py-0.5 rounded-md bg-amber-500/10 text-amber-600 dark:text-amber-400 text-[11px] font-medium border border-amber-500/20 break-words inline-block">
+                                  + Late Surcharge (50%–100%)
+                                </span>
+                              ) : (
+                                <span className="text-xs text-slate-400 italic">
+                                  Standard
+                                </span>
+                              )}
+                            </td>
+                            {canManage && (
+                              <td className="py-3 px-4 text-right">
+                                {actions.length > 0 && (
+                                  <ActionMenu items={actions} />
+                                )}
+                              </td>
+                            )}
+                          </tr>
+                        );
+                      })}
+
+                    {/* Render Service Variant Element-Tiered Fees alongside Variant Fees so all formula components (e.g., LF Simplex / Duplex) are visible & editable (Row 96) */}
+                    {isVariant &&
+                      safeElementFeesList.map((item) => {
+                        const actions = getRowActionMenu(item);
+                        const codeUpper = (item.feeCode ?? "").toUpperCase();
+                        const formulaStr = (compositeFormula ?? "").toUpperCase();
+                        const inferredMultiplier =
+                          formulaStr.includes(`(${codeUpper})(YR)`) || formulaStr.includes(`(${codeUpper})(CH_UNIT)(YR)`)
+                            ? "Per Year (× Years)"
+                            : getMultiplierLabel(item);
+
+                        return (
+                          <tr
+                            key={`el-${item.id}`}
+                            className="hover:bg-indigo-50/40 dark:hover:bg-indigo-950/20 transition-colors"
+                          >
+                            <td className="py-3 px-4 min-w-[150px] max-w-sm break-words whitespace-normal">
+                              <div className="flex flex-col gap-0.5 min-w-0 break-words">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="font-mono font-bold text-xs text-emerald-600 dark:text-emerald-400 break-words">
+                                    {item.feeCode ?? "UNKNOWN"}
+                                  </span>
+                                  <span className="px-1.5 py-0.5 rounded bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 text-[10px] font-semibold border border-indigo-500/20">
+                                    {item.elementName || item.elementCode || "Element"}
+                                  </span>
+                                </div>
+                                <span className="text-xs text-slate-600 dark:text-slate-400 break-words leading-relaxed">
+                                  {item.feeName ?? "Element Component Fee"}
+                                </span>
+                              </div>
+                            </td>
+                            <td className="py-3 px-4 min-w-[110px] whitespace-nowrap">
+                              <span className="font-mono font-bold text-slate-900 dark:text-white text-xs bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 px-2.5 py-1 rounded-lg">
+                                ₱
+                                {(item.amount ?? 0).toLocaleString(undefined, {
+                                  minimumFractionDigits: 2,
+                                  maximumFractionDigits: 2,
+                                })}
+                              </span>
+                            </td>
+                            <td className="py-3 px-4 min-w-[130px] break-words whitespace-normal">
+                              <span className="font-medium text-xs bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 px-2.5 py-1 rounded-md w-fit block break-words">
+                                {inferredMultiplier}
+                              </span>
+                            </td>
+                            <td className="py-3 px-4 min-w-[130px] break-words whitespace-normal">
+                              {item.applyLateRenewalSurcharge === true || variantFeeGroups[0]?.applyLateRenewalSurcharge === true ? (
                                 <span className="px-2 py-0.5 rounded-md bg-amber-500/10 text-amber-600 dark:text-amber-400 text-[11px] font-medium border border-amber-500/20 break-words inline-block">
                                   + Late Surcharge (50%–100%)
                                 </span>

@@ -789,6 +789,7 @@ export function StatutoryReportPreviewModal({
   if (report === null || report === undefined) return null;
 
   const isCsmReport = report.code === 'ARTA-CSM-EXT' || report.code === 'NTC-CSMR-8888';
+  const supportsExcelExport = isCsmReport || report.code === 'NTC-EXAM-MST-01';
   const isStaffProcessingReport = report.code === 'NTC-STAFF-PROC';
   const isExpiringAuthReport = report.code === 'NTC-EXP-AUTH';
   const isSoaReport = report.code === 'NTC-SOA-REG';
@@ -1193,7 +1194,7 @@ export function StatutoryReportPreviewModal({
                 </Pressable>
               )}
 
-              {!isMobile && isCsmReport && (
+              {!isMobile && supportsExcelExport && (
                 <Pressable
                   style={[
                     styles.downloadHeaderBtn,
@@ -1388,7 +1389,7 @@ export function StatutoryReportPreviewModal({
                   />
                 </Pressable>
 
-                {isCsmReport && (
+                {supportsExcelExport && (
                   <Pressable
                     style={styles.dropdownMenuItem}
                     disabled={isDownloadingExcel}
@@ -1405,7 +1406,11 @@ export function StatutoryReportPreviewModal({
                           { color: isDark ? colors.neutral[100] : colors.neutral[900] },
                         ]}
                       >
-                        {isDownloadingExcel ? 'Exporting Excel...' : 'Download ARTA Excel (.xlsx)'}
+                        {isDownloadingExcel
+                          ? 'Exporting Excel...'
+                          : isCsmReport
+                            ? 'Download ARTA Excel (.xlsx)'
+                            : 'Download Exam Masterlist (.xlsx)'}
                       </Text>
                       <Text
                         style={[
@@ -1550,7 +1555,7 @@ export function StatutoryReportPreviewModal({
                   {isDownloadingPdf ? 'Downloading...' : 'Download PDF'}
                 </Text>
               </Pressable>
-              {isCsmReport && (
+              {supportsExcelExport && (
                 <Pressable
                   onPress={() => void handleDownloadExcel()}
                   disabled={isDownloadingExcel}

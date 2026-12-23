@@ -475,13 +475,10 @@ export function ApplicantRecordTab({
       )}
 
       <ScrollView style={styles.tabContent} showsVerticalScrollIndicator={false} onScrollBeginDrag={() => setActiveReqMenuId(null)}>
-        {/* Official Application Form Header Card (Above Section 1: Applicant Profile Details) */}
+        {/* Downloadable form actions are consolidated in Application Details -> Downloadable Forms (Row 95) */}
         <View style={{ paddingHorizontal: SPACING[16], marginTop: SPACING[12], marginBottom: SPACING[4] }}>
           <EquivalentFormHeaderCard
             canonicalForm={canonicalForm}
-            onPreviewFormPdf={() => setIsFormPdfPreviewOpen(true)}
-            onDownloadFormPdf={handleDownloadFormPdf}
-            isDownloadingFormPdf={isDownloadingFormPdf}
           />
         </View>
 

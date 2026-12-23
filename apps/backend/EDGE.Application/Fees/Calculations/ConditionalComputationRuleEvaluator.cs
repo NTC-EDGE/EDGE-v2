@@ -83,9 +83,54 @@ public static class ConditionalComputationRuleEvaluator
             return null;
         }
 
-        // Merge rates: primary rule rates + any matching addon rule rates
+        // Merge rates: primary rule rates + live admin-configured VariantFees / matching ElementFees overrides (Row 96) + matching addon rule rates
         var feeRates = ParseFeeRates(matchedPrimary.FeeRatesJson);
-        var formulaExpr = matchedPrimary.FormulaExpression ?? string.Empty;
+
+        if (request.VariantFees != null && request.VariantFees.Count > 0)
+        {
+            foreach (var vf in request.VariantFees)
+            {
+                if (vf.IsDeleted || !vf.IsActive) continue;
+                var code = FeeConstants.Codes.NormalizeCanonicalCode(vf.Fee?.Code, vf.Fee?.Name);
+                if (!string.IsNullOrWhiteSpace(code) && feeRates.ContainsKey(code))
+                {
+                    feeRates[code] = vf.Amount;
+                }
+            }
+        }
+
+        if (request.ElementFees != null && request.ElementFees.Count > 0)
+        {
+            var matchTokens = new List<string>();
+            if (!string.IsNullOrWhiteSpace(request.Element)) matchTokens.Add(request.Element.Trim());
+            if (!string.IsNullOrWhiteSpace(request.TechnicalContext?.OperationMode)) matchTokens.Add(request.TechnicalContext.OperationMode.Trim());
+            if (!string.IsNullOrWhiteSpace(request.TechnicalContext?.AmateurClass)) matchTokens.Add(request.TechnicalContext.AmateurClass.Trim());
+
+            if (matchTokens.Count > 0)
+            {
+                foreach (var ef in request.ElementFees)
+                {
+                    if (ef.IsDeleted || !ef.IsActive || ef.Element == null) continue;
+                    var elemCode = (ef.Element.Code ?? string.Empty).Trim();
+                    var elemName = (ef.Element.Name ?? string.Empty).Trim();
+                    bool elementMatches = matchTokens.Any(tok =>
+                        (!string.IsNullOrEmpty(elemCode) && (string.Equals(tok, elemCode, StringComparison.OrdinalIgnoreCase) || tok.Contains(elemCode, StringComparison.OrdinalIgnoreCase))) ||
+                        (!string.IsNullOrEmpty(elemName) && (string.Equals(tok, elemName, StringComparison.OrdinalIgnoreCase) || tok.Contains(elemName, StringComparison.OrdinalIgnoreCase) || elemName.Contains(tok, StringComparison.OrdinalIgnoreCase))));
+
+                    if (!elementMatches) continue;
+                    var code = FeeConstants.Codes.NormalizeCanonicalCode(ef.Fee?.Code, ef.Fee?.Name);
+                    if (!string.IsNullOrWhiteSpace(code) && feeRates.ContainsKey(code))
+                    {
+                        feeRates[code] = ef.Amount;
+                    }
+                }
+            }
+        }
+
+        var formulaExpr = !string.IsNullOrWhiteSpace(request.FormulaExpression) &&
+                          string.IsNullOrWhiteSpace(matchedPrimary.FormulaExpression)
+            ? request.FormulaExpression
+            : (matchedPrimary.FormulaExpression ?? string.Empty);
         var applySurcharge = matchedPrimary.ApplyLateRenewalSurcharge || request.ApplyLateRenewalSurcharge;
         var applySuf = matchedPrimary.ApplySpectrumUserFee;
         var appliedAddons = new List<string>();

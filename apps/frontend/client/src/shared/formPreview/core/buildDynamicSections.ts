@@ -707,6 +707,35 @@ export function evaluateConditionForPreview(
     }
   }
 
+  // 8. Behavior Rules (e.g., dropdown option triggers action: 'hide' - Row 93)
+  const rawBehaviorRules = parsed['behaviorRules'];
+  if (Array.isArray(rawBehaviorRules) && rawBehaviorRules.length > 0) {
+    const formMap = options.formValuesMap ?? {};
+    for (const rawRule of rawBehaviorRules) {
+      if (!isRecord(rawRule)) continue;
+      const action = typeof rawRule['action'] === 'string' ? rawRule['action'].trim().toLowerCase() : '';
+      if (action !== 'hide') continue;
+      const whenRaw = rawRule['when'] ?? rawRule['conditions'] ?? rawRule['fieldDependencies'];
+      const whenList: Record<string, unknown>[] = Array.isArray(whenRaw)
+        ? whenRaw.filter(isRecord)
+        : isRecord(whenRaw)
+        ? [whenRaw]
+        : [];
+      if (whenList.length === 0) continue;
+      const combinator =
+        typeof rawRule['combinator'] === 'string' ? rawRule['combinator'].trim().toUpperCase() : 'AND';
+      const evalResults = whenList
+        .map((cond) => evaluateSinglePreviewDependency(cond, formMap))
+        .filter((r): r is boolean => r !== null);
+      if (evalResults.length === 0) continue;
+      const ruleTriggered =
+        combinator === 'OR' ? evalResults.some(Boolean) : evalResults.every(Boolean);
+      if (ruleTriggered) {
+        return false;
+      }
+    }
+  }
+
   return true;
 }
 

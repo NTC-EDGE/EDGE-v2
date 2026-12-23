@@ -650,6 +650,33 @@ public static class IssuedDocumentPrintMapper
         }
 
         // ----------------------------------------------------
+        // A2. REQUESTS & COMPLAINTS ACKNOWLEDGEMENT RECEIPTS (Service-22-*.pdf - Row 54)
+        // ----------------------------------------------------
+        if (sCode.StartsWith("NTC_1_24", StringComparison.Ordinal) ||
+            sCode.StartsWith("NTC_1_25", StringComparison.Ordinal) ||
+            cName.Contains("COMPLAINT", StringComparison.Ordinal) ||
+            cName.Contains("REQUEST", StringComparison.Ordinal) ||
+            sName.Contains("COMPLAINT", StringComparison.Ordinal) ||
+            sName.Contains("BLOCKING", StringComparison.Ordinal) ||
+            sName.Contains("TAPE PRESERVATION", StringComparison.Ordinal))
+        {
+            model.DocumentType = "Acknowledgement Receipt";
+            model.DocumentTitle = "ACKNOWLEDGEMENT RECEIPT";
+
+            if (vName.Contains("UNBLOCK", StringComparison.Ordinal))
+                model.TemplateName = "Service-22-Acknowledgement-Receipt2.pdf";
+            else if (vName.Contains("BLOCK", StringComparison.Ordinal) || sCode.StartsWith("NTC_1_24", StringComparison.Ordinal))
+                model.TemplateName = "Service-22-Acknowledgement-Receipt.pdf";
+            else if (vName.Contains("SPAM", StringComparison.Ordinal) || vName.Contains("SCAM", StringComparison.Ordinal) || vName.Contains("TEXT", StringComparison.Ordinal))
+                model.TemplateName = "Service-22-Acknowledgement-Receipt3.pdf";
+            else if (vName.Contains("TAPE", StringComparison.Ordinal) || vName.Contains("PRESERVATION", StringComparison.Ordinal))
+                model.TemplateName = "Service-22-Acknowledgement-Receipt5.pdf";
+            else
+                model.TemplateName = "Service-22-Acknowledgement-Receipt4.pdf";
+            return;
+        }
+
+        // ----------------------------------------------------
         // B. ACCREDITATION & DEALER/EQUIPMENT/MP PERMITS (Service-15-*.pdf)
         // ----------------------------------------------------
         if (sCode.StartsWith("NTC_1_15", StringComparison.Ordinal) ||
@@ -662,6 +689,27 @@ public static class IssuedDocumentPrintMapper
             sName.Contains("RADIO COMMUNICATIONS EQUIPMENT", StringComparison.Ordinal) ||
             model.DocumentType.Equals("Accreditation", StringComparison.OrdinalIgnoreCase))
         {
+            // Permit to Transport under NTC_EQUIP_PERMITS uses Service-14 (Row 88)
+            if (vName.Contains("TRANSPORT", StringComparison.Ordinal) || sName.Contains("TRANSPORT", StringComparison.Ordinal))
+            {
+                model.DocumentType = "Permit";
+                model.DocumentTitle = "PERMIT TO TRANSPORT";
+                model.TemplateName = "Service-14-Permit-To-Transport.pdf";
+                return;
+            }
+
+            // CPE Supplier Accreditation (NTC_1_18) uses Service-15-Supplier-Accreditation.pdf,
+            // even when its variant is "MOBILE PHONES" or "NON-MOBILE PHONES" (Row 88)
+            if (sCode.StartsWith("NTC_1_18", StringComparison.Ordinal) ||
+                sName.Contains("SUPPLIER ACCREDITATION", StringComparison.Ordinal) ||
+                sName.Contains("CUSTOMER PREMISES", StringComparison.Ordinal))
+            {
+                model.DocumentType = "Accreditation";
+                model.DocumentTitle = "CERTIFICATE OF ACCREDITATION";
+                model.TemplateName = "Service-15-Supplier-Accreditation.pdf";
+                return;
+            }
+
             bool isPermit = sCode is "NTC_EQUIP_PERMITS" or "NTC_MP_PERMITS" ||
                             cName.Contains("PERMIT", StringComparison.Ordinal) ||
                             sName.Contains("PERMIT", StringComparison.Ordinal);
@@ -705,28 +753,30 @@ public static class IssuedDocumentPrintMapper
         // ----------------------------------------------------
         // C. CERTIFICATES CATEGORY (Service-2, 3, 16, 17/18/19, 20)
         // ----------------------------------------------------
-        // 1. Radio Operator Certificates (Service-2-*.pdf)
+        // 1. Radio Operator Certificates (Service-2-*.pdf - Row 88)
         if (sCode.StartsWith("NTC_1_02", StringComparison.Ordinal) || sName.Contains("RADIO OPERATOR", StringComparison.Ordinal) || sName.Contains("ROC", StringComparison.Ordinal))
         {
             model.DocumentType = "Certificate";
             model.DocumentTitle = "RADIO OPERATOR CERTIFICATE";
 
-            if (sName.Contains("GROC", StringComparison.Ordinal) || vName.Contains("GROC", StringComparison.Ordinal))
+            var certType = FindScalarFieldValue(fieldValues, "type of certificate", "certificate type", "operator class", "class of operator");
+            var certSignal = $"{sName} {vName} {(certType ?? string.Empty).ToUpperInvariant()}";
+
+            if (certSignal.Contains("GROC", StringComparison.Ordinal) || certSignal.Contains("GOVERNMENT RADIO OPERATOR", StringComparison.Ordinal))
                 model.TemplateName = "Service-2-GROC.pdf";
-            else if (sName.Contains("RLM", StringComparison.Ordinal) || vName.Contains("RLM", StringComparison.Ordinal))
+            else if (certSignal.Contains("RLM", StringComparison.Ordinal) || certSignal.Contains("LAND MOBILE", StringComparison.Ordinal))
                 model.TemplateName = "Service-2-RLM.pdf";
-            else if (sName.Contains("AIRCRAFT", StringComparison.Ordinal) || sName.Contains("RROC", StringComparison.Ordinal) || vName.Contains("AIRCRAFT", StringComparison.Ordinal))
+            else if (certSignal.Contains("AIRCRAFT", StringComparison.Ordinal) || certSignal.Contains("RROC", StringComparison.Ordinal))
                 model.TemplateName = "Service-2-RROC-Aircraft.pdf";
-            else if (sName.Contains("SROP-FB", StringComparison.Ordinal) || sName.Contains("FIXED BASE", StringComparison.Ordinal))
+            else if (certSignal.Contains("SROP-FB", StringComparison.Ordinal) || certSignal.Contains("FIXED BASE", StringComparison.Ordinal))
                 model.TemplateName = "Service-2-SROP-FB.pdf";
-            else if (sName.Contains("SROP", StringComparison.Ordinal) || vName.Contains("SROP", StringComparison.Ordinal))
+            else if (certSignal.Contains("SROP", StringComparison.Ordinal) || certSignal.Contains("SPECIAL RADIO OPERATOR", StringComparison.Ordinal))
                 model.TemplateName = "Service-2-SROP.pdf";
-            else if (sName.Contains("TEMPORARY", StringComparison.Ordinal) || vName.Contains("TEMPORARY", StringComparison.Ordinal))
+            else if (certSignal.Contains("TEMPORARY", StringComparison.Ordinal) || certSignal.Contains("FOREIGN PILOT", StringComparison.Ordinal))
                 model.TemplateName = "Service-2-Temporary-ROC.pdf";
             else
                 model.TemplateName = "Service-2-ROC.pdf";
 
-            var certType = FindScalarFieldValue(fieldValues, "type of certificate", "certificate type", "operator class", "class of operator");
             model.Category ??= certType ?? (!string.IsNullOrWhiteSpace(variantName) ? variantName : null);
             model.Exam = certType ?? (!string.IsNullOrWhiteSpace(variantName) ? variantName.ToUpperInvariant() : sName);
             model.ExamVenue ??= FindScalarFieldValue(fieldValues, "seminar / exam address", "exam venue", "place of exam", "exam address", "venue");
@@ -734,7 +784,7 @@ public static class IssuedDocumentPrintMapper
             return;
         }
 
-        // 2. Amateur Licenses & Amateur Permits (Service-3-*.pdf)
+        // 2. Amateur Certificates, Licenses & Amateur Permits (Service-3-*.pdf - Row 88)
         if (sCode.StartsWith("NTC_1_03", StringComparison.Ordinal) || sCode == "NTC_AMA_LICENSES" || sName.Contains("AMATEUR", StringComparison.Ordinal))
         {
             bool isAmateurPermit = cName.Contains("PERMIT", StringComparison.Ordinal) || sName.Contains("PERMIT", StringComparison.Ordinal) ||
@@ -761,6 +811,21 @@ public static class IssuedDocumentPrintMapper
                 return;
             }
 
+            bool isAmateurCertificate = (sCode.StartsWith("NTC_1_03", StringComparison.Ordinal) || cName.Contains("CERTIFICATE", StringComparison.Ordinal) || vName.Contains("OPERATOR CERTIFICATE", StringComparison.Ordinal)) &&
+                                        !sCode.Equals("NTC_AMA_LICENSES", StringComparison.Ordinal) &&
+                                        !vName.Contains("STATION LICENSE", StringComparison.Ordinal);
+
+            if (isAmateurCertificate)
+            {
+                model.DocumentType = "Certificate";
+                bool isLifetime = sName.Contains("LIFETIME", StringComparison.Ordinal) || vName.Contains("LIFETIME", StringComparison.Ordinal);
+                model.DocumentTitle = isLifetime
+                    ? "LIFETIME AMATEUR RADIO STATION SUPPLEMENTARY CERTIFICATE"
+                    : "AMATEUR RADIO OPERATOR CERTIFICATE";
+                model.TemplateName = isLifetime ? "Service-3-AT-LIFETIME.pdf" : "Service-3-Amateur-License.pdf";
+                return;
+            }
+
             model.DocumentType = "License";
             model.DocumentTitle = "AMATEUR RADIO STATION LICENSE";
 
@@ -775,18 +840,32 @@ public static class IssuedDocumentPrintMapper
             return;
         }
 
-        // 3. WDN / SRD / RFID Certificates of Registration (Service-16-*.pdf)
+        // 3. WDN / SRD / RFID Certificates of Registration (Service-16-*.pdf - Row 88)
         if (sCode.StartsWith("NTC_1_16", StringComparison.Ordinal) || sCode.StartsWith("NTC_1_19", StringComparison.Ordinal) ||
             sName.Contains("WDN", StringComparison.Ordinal) || sName.Contains("SRD", StringComparison.Ordinal) || sName.Contains("RFID", StringComparison.Ordinal))
         {
             model.DocumentType = "Certificate";
             model.DocumentTitle = "CERTIFICATE OF REGISTRATION";
 
-            bool isDealer = sName.Contains("DEALER", StringComparison.Ordinal) || vName.Contains("DEALER", StringComparison.Ordinal);
+            bool isNonDealer = vName.Contains("NON-DEALER", StringComparison.Ordinal) || vName.Contains("NON DEALER", StringComparison.Ordinal);
+            bool isDealer = !isNonDealer && (sName.Contains("DEALER", StringComparison.Ordinal) || vName.Contains("DEALER", StringComparison.Ordinal));
 
-            if (sName.Contains("RFID", StringComparison.Ordinal) || vName.Contains("RFID", StringComparison.Ordinal))
+            var deviceTypeField = (FindScalarFieldValue(fieldValues, "deviceType", "device type", "device / equipment type", "equipment type", "type of device") ?? string.Empty).ToUpperInvariant();
+            if (deviceTypeField.Contains("SRD", StringComparison.Ordinal) || deviceTypeField.Contains("SHORT RANGE", StringComparison.Ordinal))
+                model.TemplateName = isDealer ? "Service-16-Certificate-of-Registration-SRD-Dealer.pdf" : "Service-16-Certificate-of-Registration-SRD.pdf";
+            else if (deviceTypeField.Contains("WDN", StringComparison.Ordinal) || deviceTypeField.Contains("WIRELESS DATA", StringComparison.Ordinal))
+                model.TemplateName = isDealer ? "Service-16-Certificate-of-Registration-WDN-Dealer.pdf" : "Service-16-Certificate-of-Registration-WDN.pdf";
+            else if (deviceTypeField.Contains("RFID", StringComparison.Ordinal))
                 model.TemplateName = isDealer ? "Service-16-Certificate-of-Registration-RFID - Dealer.pdf" : "Service-16-Certificate-of-Registration-RFID.pdf";
-            else if (sName.Contains("SRD", StringComparison.Ordinal) || vName.Contains("SRD", StringComparison.Ordinal))
+            else if (vName.Contains("SRD", StringComparison.Ordinal))
+                model.TemplateName = isDealer ? "Service-16-Certificate-of-Registration-SRD-Dealer.pdf" : "Service-16-Certificate-of-Registration-SRD.pdf";
+            else if (vName.Contains("WDN", StringComparison.Ordinal))
+                model.TemplateName = isDealer ? "Service-16-Certificate-of-Registration-WDN-Dealer.pdf" : "Service-16-Certificate-of-Registration-WDN.pdf";
+            else if (vName.Contains("RFID", StringComparison.Ordinal))
+                model.TemplateName = isDealer ? "Service-16-Certificate-of-Registration-RFID - Dealer.pdf" : "Service-16-Certificate-of-Registration-RFID.pdf";
+            else if (sName.Contains("RFID", StringComparison.Ordinal))
+                model.TemplateName = isDealer ? "Service-16-Certificate-of-Registration-RFID - Dealer.pdf" : "Service-16-Certificate-of-Registration-RFID.pdf";
+            else if (sName.Contains("SRD", StringComparison.Ordinal))
                 model.TemplateName = isDealer ? "Service-16-Certificate-of-Registration-SRD-Dealer.pdf" : "Service-16-Certificate-of-Registration-SRD.pdf";
             else
                 model.TemplateName = isDealer ? "Service-16-Certificate-of-Registration-WDN-Dealer.pdf" : "Service-16-Certificate-of-Registration-WDN.pdf";
@@ -816,17 +895,28 @@ public static class IssuedDocumentPrintMapper
 
             model.DocumentType = "Certificate";
             model.DocumentTitle = "TVRO CERTIFICATE OF REGISTRATION";
-            if (sName.Contains("18", StringComparison.Ordinal))
+            if (sName.Contains("18", StringComparison.Ordinal) || vName.Contains("COMMERCIAL", StringComparison.Ordinal) && !vName.Contains("NON-COMMERCIAL", StringComparison.Ordinal))
                 model.TemplateName = "Service-18-TVRO-Certificate-of-Registration.pdf";
-            else if (sName.Contains("19", StringComparison.Ordinal))
+            else if (sName.Contains("19", StringComparison.Ordinal) || vName.Contains("NON-COMMERCIAL", StringComparison.Ordinal))
                 model.TemplateName = "Service-19-TVRO-Certificate-of-Registration.pdf";
             else
                 model.TemplateName = "Service-17-TVRO-Certificate-of-Registration.pdf";
             return;
         }
 
+        // 4B. Value-Added Service (VAS) Provider Certificate of Registration (NTC_1_20 - Row 88)
+        if (sCode.StartsWith("NTC_1_20", StringComparison.Ordinal) ||
+            sName.Contains("VALUE-ADDED", StringComparison.Ordinal) ||
+            sName.Contains("VALUE ADDED", StringComparison.Ordinal))
+        {
+            model.DocumentType = "Certificate";
+            model.DocumentTitle = "CERTIFICATE OF REGISTRATION (VALUE-ADDED SERVICE PROVIDER)";
+            model.TemplateName = null; // Render crisp VAS Certificate of Registration (never Certificate of Exemption)
+            return;
+        }
+
         // 5. Certificate of Exemption / Permit to Import (Service-20)
-        if (sCode.StartsWith("NTC_1_20", StringComparison.Ordinal) || sName.Contains("EXEMPTION", StringComparison.Ordinal) || sName.Contains("IMPORT", StringComparison.Ordinal))
+        if (sName.Contains("EXEMPTION", StringComparison.Ordinal) || sName.Contains("IMPORT", StringComparison.Ordinal))
         {
             if (sName.Contains("IMPORT", StringComparison.Ordinal) || vName.Contains("IMPORT", StringComparison.Ordinal))
             {

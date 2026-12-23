@@ -828,19 +828,17 @@ public partial class StatutoryReportDocument
     // =========================================================================
     private void ComposeExamMasterlistRoomSheet(IContainer container)
     {
-        var apps = _model.Applications;
+        var examinees = EDGE.Application.Reports.Helpers.ExamMasterlistExcelGenerator.ExtractExaminees(_model.Applications);
 
-        var groupedByExamType = apps
-            .GroupBy(a =>
+        var groupedByExamType = examinees
+            .GroupBy(e => e.ExamClass, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(g => EDGE.Application.Reports.Helpers.ExamMasterlistExcelGenerator.GetExamClassSortOrder(g.Key))
+            .ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(g => new
             {
-                string label = !string.IsNullOrWhiteSpace(a.ServiceVariantName)
-                    ? a.ServiceVariantName!.Trim()
-                    : (!string.IsNullOrWhiteSpace(a.Element)
-                        ? a.Element!.Trim()
-                        : (!string.IsNullOrWhiteSpace(a.ServiceName) ? a.ServiceName!.Trim() : "Radio Operator Examination"));
-                return label;
-            }, StringComparer.OrdinalIgnoreCase)
-            .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
+                Key = g.Key,
+                Candidates = g.OrderBy(c => c.FullName, StringComparer.OrdinalIgnoreCase).ToList()
+            })
             .ToList();
 
         container.Column(col =>
@@ -869,7 +867,6 @@ public partial class StatutoryReportDocument
                 int roomNumber = 1;
                 foreach (var group in groupedByExamType)
                 {
-                    var candidates = group.ToList();
                     col.Item().PaddingTop(roomNumber == 1 ? 0 : 8).Table(t =>
                     {
                         t.ColumnsDefinition(cd =>
@@ -898,16 +895,11 @@ public partial class StatutoryReportDocument
                         });
 
                         int classIdx = 1;
-                        foreach (var app in candidates)
+                        foreach (var candidate in group.Candidates)
                         {
-                            string examineeName = app.Applicants?.FirstOrDefault()?.Name
-                                ?? app.FilingUser?.Name
-                                ?? app.PayorName
-                                ?? "Examinee";
-
                             RenderBodyCell(t, globalNo.ToString());
-                            RenderBodyCell(t, Truncate(examineeName.ToUpperInvariant(), 42), alignLeft: true, bold: true);
-                            RenderBodyCell(t, "—");
+                            RenderBodyCell(t, Truncate(candidate.FullName, 42), alignLeft: true, bold: true);
+                            RenderBodyCell(t, candidate.Sex);
                             RenderBodyCell(t, string.Empty);
                             RenderBodyCell(t, classIdx.ToString());
                             globalNo++;
@@ -944,12 +936,12 @@ public partial class StatutoryReportDocument
                     foreach (var group in groupedByExamType)
                     {
                         RenderBodyCell(t, group.Key, alignLeft: true);
-                        RenderBodyCell(t, group.Count().ToString("N0"), bold: true);
+                        RenderBodyCell(t, group.Candidates.Count.ToString("N0"), bold: true);
                     }
                 }
 
                 RenderTotalCell(t, "TOTAL", alignLeft: true);
-                RenderTotalCell(t, apps.Count.ToString("N0"));
+                RenderTotalCell(t, examinees.Count.ToString("N0"));
             });
 
             col.Item().Element(ComposePreparedByFooter);

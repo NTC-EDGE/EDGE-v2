@@ -42,8 +42,8 @@ interface CategoryOption {
 }
 
 const TENANT_CATEGORIES: CategoryOption[] = [
-  { id: 'all', label: 'All Official Reports', count: 13, icon: 'book' },
-  { id: 'finance', label: 'Finance & Treasury (COA / BIR / BTr)', count: 4, icon: 'dollar-sign' },
+  { id: 'all', label: 'All Official Reports', count: 15, icon: 'book' },
+  { id: 'finance', label: 'Finance & Treasury (COA / BIR / BTr)', count: 6, icon: 'dollar-sign' },
   { id: 'applications', label: 'Application Ledgers (ARTA / NTC)', count: 6, icon: 'file-text' },
   { id: 'operations', label: 'Operations & Exams (MIS)', count: 2, icon: 'activity' },
   { id: 'csm', label: 'Client Feedback & CSM (ARTA)', count: 1, icon: 'smile' },
@@ -83,7 +83,9 @@ export function ReportsScreen() {
           code === 'NTC-COA-APP26-M' ||
           code === 'NTC-COA-APP26-D' ||
           code === 'NTC-BIR-DST-01' ||
-          code === 'NTC-BTR-INC-01';
+          code === 'NTC-BTR-INC-01' ||
+          code === 'NTC-SOA-REG' ||
+          code === 'NTC-OP-REG';
       } else if (tenantCategory === 'applications') {
         matchesCategory =
           code === 'NTC-APP-SUM-EVAL' ||

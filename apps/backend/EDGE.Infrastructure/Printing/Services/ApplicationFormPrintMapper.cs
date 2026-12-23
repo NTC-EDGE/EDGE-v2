@@ -359,9 +359,12 @@ public static class ApplicationFormPrintMapper
         if (!string.IsNullOrWhiteSpace(yrGrad) && int.TryParse(yrGrad.Trim(), out var parsedYr))
             person.YearGraduated = parsedYr;
 
-        var elementsText = FirstNonEmpty(
+        var rawElementsText = FirstNonEmpty(
             FindFieldValue(fields, "elements", "selected exam elements", "examCategory", "exam category"),
             vDesc) ?? "";
+        var elementsText = EDGE.Application.Applications.Common.ElementDisplayResolver.Resolve(
+            rawElementsText,
+            variant?.ServiceVariantElements) ?? rawElementsText;
         var examCode = ResolveExamCode(elementsText, vDesc);
 
         var examDateStr = FindFieldValue(fields, "examDate", "date of exam", "schedule");
@@ -1581,6 +1584,20 @@ public static class ApplicationFormPrintMapper
             {
                 AddRange(fs.FieldValues);
             }
+        }
+
+        // Filter out values belonging to hidden conditional Form Builder branches so downloaded PDFs
+        // reflect only the active choices filled out by the client (Row 94).
+        var formForFiltering = applicant?.FormSubmission?.Form
+            ?? submissions.FirstOrDefault(fs => fs.ApplicantId == applicant?.Id && fs.Form != null)?.Form
+            ?? submissions.FirstOrDefault(fs => fs.Form != null)?.Form;
+
+        if (formForFiltering != null)
+        {
+            return FormBuilderVisibilityAndOptionResolver.FilterActiveFieldValues(
+                result,
+                formForFiltering,
+                applicant?.ServiceVariant);
         }
 
         return result;
@@ -3147,28 +3164,43 @@ public static class ApplicationFormPrintMapper
         {
             using var doc = JsonDocument.Parse(trimmed);
             if (doc.RootElement.ValueKind == JsonValueKind.Object &&
-                doc.RootElement.TryGetProperty("__sectionInstances", out var marker) &&
-                marker.ValueKind == JsonValueKind.True &&
-                doc.RootElement.TryGetProperty("instances", out var instances) &&
-                instances.ValueKind == JsonValueKind.Array)
+                doc.RootElement.TryGetProperty("__sectionInstances", out var marker))
             {
-                var parts = new List<string>();
-                foreach (var inst in instances.EnumerateArray())
+                JsonElement instancesElem = default;
+                bool hasInstances = false;
+                if (marker.ValueKind == JsonValueKind.Array)
                 {
-                    string? item = inst.ValueKind switch
-                    {
-                        JsonValueKind.String => inst.GetString()?.Trim(),
-                        JsonValueKind.Number => inst.ToString(),
-                        JsonValueKind.True => "Yes",
-                        JsonValueKind.False => "No",
-                        _ => null
-                    };
-                    if (!string.IsNullOrWhiteSpace(item) && !parts.Contains(item, StringComparer.OrdinalIgnoreCase))
-                    {
-                        parts.Add(item);
-                    }
+                    instancesElem = marker;
+                    hasInstances = true;
                 }
-                return parts.Count > 0 ? string.Join(" / ", parts) : null;
+                else if (marker.ValueKind == JsonValueKind.True &&
+                         doc.RootElement.TryGetProperty("instances", out var instances) &&
+                         instances.ValueKind == JsonValueKind.Array)
+                {
+                    instancesElem = instances;
+                    hasInstances = true;
+                }
+
+                if (hasInstances)
+                {
+                    var parts = new List<string>();
+                    foreach (var inst in instancesElem.EnumerateArray())
+                    {
+                        string? item = inst.ValueKind switch
+                        {
+                            JsonValueKind.String => inst.GetString()?.Trim(),
+                            JsonValueKind.Number => inst.ToString(),
+                            JsonValueKind.True => "Yes",
+                            JsonValueKind.False => "No",
+                            _ => null
+                        };
+                        if (!string.IsNullOrWhiteSpace(item) && !parts.Contains(item, StringComparer.OrdinalIgnoreCase))
+                        {
+                            parts.Add(item);
+                        }
+                    }
+                    return parts.Count > 0 ? string.Join(" / ", parts) : null;
+                }
             }
         }
         catch
@@ -3180,8 +3212,9 @@ public static class ApplicationFormPrintMapper
     }
 
     /// <summary>
-    /// Extracts cloned JSON object rows from either a plain JSON array (<c>[{...}]</c>)
-    /// or a repeatable section wrapper (<c>{"__sectionInstances":true,"instances":[...]}</c>).
+    /// Extracts cloned JSON object rows from a plain JSON array (<c>[{...}]</c>),
+    /// a spreadsheet envelope (<c>{"__format":"spreadsheet","columns":[...],"rows":[[...]]}</c>),
+    /// or a repeatable section wrapper (<c>{"__sectionInstances":[...]}</c> or <c>{"__sectionInstances":true,"instances":[...]}</c>).
     /// </summary>
     private static List<JsonElement> ExtractRepeaterRows(string? raw)
     {
@@ -3191,6 +3224,22 @@ public static class ApplicationFormPrintMapper
 
         try
         {
+            // Support FormSpreadsheetGrid tabular payloads (Row 94)
+            if (trimmed.StartsWith("{") && trimmed.Contains("\"__format\"", StringComparison.Ordinal))
+            {
+                if (EDGE.Application.Common.Helpers.TabularFieldPayloadHelper.TryEnumerateSpreadsheetRowsAsDictionaries(trimmed, 500, out var tabularRows, out _) &&
+                    tabularRows.Count > 0)
+                {
+                    foreach (var dict in tabularRows)
+                    {
+                        var jsonStr = JsonSerializer.Serialize(dict);
+                        using var rowDoc = JsonDocument.Parse(jsonStr);
+                        rows.Add(rowDoc.RootElement.Clone());
+                    }
+                    return rows;
+                }
+            }
+
             if (trimmed.StartsWith("[") && trimmed.EndsWith("]"))
             {
                 using var doc = JsonDocument.Parse(trimmed);
@@ -3211,33 +3260,48 @@ public static class ApplicationFormPrintMapper
             {
                 using var doc = JsonDocument.Parse(trimmed);
                 if (doc.RootElement.ValueKind == JsonValueKind.Object &&
-                    doc.RootElement.TryGetProperty("__sectionInstances", out var marker) &&
-                    marker.ValueKind == JsonValueKind.True &&
-                    doc.RootElement.TryGetProperty("instances", out var instances) &&
-                    instances.ValueKind == JsonValueKind.Array)
+                    doc.RootElement.TryGetProperty("__sectionInstances", out var marker))
                 {
-                    foreach (var inst in instances.EnumerateArray())
+                    JsonElement instancesElem = default;
+                    bool hasInstances = false;
+                    if (marker.ValueKind == JsonValueKind.Array)
                     {
-                        if (inst.ValueKind == JsonValueKind.Object)
+                        instancesElem = marker;
+                        hasInstances = true;
+                    }
+                    else if (marker.ValueKind == JsonValueKind.True &&
+                             doc.RootElement.TryGetProperty("instances", out var instances) &&
+                             instances.ValueKind == JsonValueKind.Array)
+                    {
+                        instancesElem = instances;
+                        hasInstances = true;
+                    }
+
+                    if (hasInstances)
+                    {
+                        foreach (var inst in instancesElem.EnumerateArray())
                         {
-                            rows.Add(inst.Clone());
-                        }
-                        else if (inst.ValueKind == JsonValueKind.Array)
-                        {
-                            foreach (var nested in inst.EnumerateArray())
+                            if (inst.ValueKind == JsonValueKind.Object)
                             {
-                                if (nested.ValueKind == JsonValueKind.Object)
+                                rows.Add(inst.Clone());
+                            }
+                            else if (inst.ValueKind == JsonValueKind.Array)
+                            {
+                                foreach (var nested in inst.EnumerateArray())
                                 {
-                                    rows.Add(nested.Clone());
+                                    if (nested.ValueKind == JsonValueKind.Object)
+                                    {
+                                        rows.Add(nested.Clone());
+                                    }
                                 }
                             }
-                        }
-                        else if (inst.ValueKind == JsonValueKind.String)
-                        {
-                            var instStr = inst.GetString();
-                            if (!string.IsNullOrWhiteSpace(instStr))
+                            else if (inst.ValueKind == JsonValueKind.String)
                             {
-                                rows.AddRange(ExtractRepeaterRows(instStr));
+                                var instStr = inst.GetString();
+                                if (!string.IsNullOrWhiteSpace(instStr))
+                                {
+                                    rows.AddRange(ExtractRepeaterRows(instStr));
+                                }
                             }
                         }
                     }
