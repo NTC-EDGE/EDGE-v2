@@ -75,10 +75,24 @@ public class GetApplicationFormWithSubmissionQueryHandler : IRequestHandler<GetA
         var service = await _serviceRepository.GetByIdAsync(serviceId, cancellationToken);
         Form? form = null;
 
-        // 1. Preserve historical Form version fidelity when submission.FormId exists
+        // 1. Preserve historical Form version fidelity when submission.FormId exists,
+        //    but apply active Service Variant form projection when submission points to a Base Form
+        //    so fields excluded for the applicant's Service Variant never leak into Review/Preview (Row 74).
         if (submission != null && submission.FormId != Guid.Empty)
         {
-            form = await _formRepository.GetByIdAsync(submission.FormId, cancellationToken);
+            var historicalForm = await _formRepository.GetByIdAsync(submission.FormId, cancellationToken);
+            if (historicalForm != null &&
+                !historicalForm.ServiceVariantId.HasValue &&
+                applicant.ServiceVariantId.HasValue &&
+                applicant.ServiceVariantId.Value != Guid.Empty)
+            {
+                form = await _formRepository.GetFormByServiceIdAsync(serviceId, applicant.ServiceVariantId, null, cancellationToken)
+                    ?? historicalForm;
+            }
+            else
+            {
+                form = historicalForm;
+            }
         }
 
         // 2. Fallback to active form for the applicant's service & serviceVariantId

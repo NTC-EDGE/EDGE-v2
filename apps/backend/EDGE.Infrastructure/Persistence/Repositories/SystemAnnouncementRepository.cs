@@ -62,11 +62,11 @@ public class SystemAnnouncementRepository : ISystemAnnouncementRepository
             return new HashSet<Guid>();
         }
 
-        // Include every regional office (Tenant) where the client has submitted/active/completed/returned
-        // applications (excluding unsubmitted Drafts), plus any non-draft ApplicationApplicant link.
+        // Include every regional office (Tenant) where the client has applications (including Drafts),
+        // any ApplicationApplicant link, plus the active Tenant matching the client's registered Barangay -> Region (Row 43).
         var applicationTenantIds = await _context.Applications
             .AsNoTracking()
-            .Where(a => a.UserId == userId && a.Status != ApplicationStatus.Draft)
+            .Where(a => a.UserId == userId && !a.IsDeleted)
             .Select(a => a.TenantId)
             .Distinct()
             .ToListAsync(cancellationToken);
@@ -76,15 +76,45 @@ public class SystemAnnouncementRepository : ISystemAnnouncementRepository
             .Where(aa => aa.Applicant != null
                 && aa.Applicant.UserId == userId
                 && aa.Application != null
-                && aa.Application.Status != ApplicationStatus.Draft)
+                && !aa.Application.IsDeleted)
             .Select(aa => aa.Application!.TenantId)
             .Distinct()
             .ToListAsync(cancellationToken);
+
+        var userBarangayId = await _context.Users
+            .AsNoTracking()
+            .Where(u => u.Id == userId && u.BarangayId.HasValue && u.BarangayId.Value != Guid.Empty)
+            .Select(u => u.BarangayId)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        Guid? userRegionId = null;
+        if (userBarangayId.HasValue && userBarangayId.Value != Guid.Empty)
+        {
+            userRegionId = await _context.Barangays
+                .AsNoTracking()
+                .Where(b => b.Id == userBarangayId.Value && b.Municipality != null && b.Municipality.Province != null)
+                .Select(b => (Guid?)b.Municipality!.Province!.RegionId)
+                .FirstOrDefaultAsync(cancellationToken);
+        }
 
         var result = new HashSet<Guid>(applicationTenantIds);
         foreach (var tid in applicantLinkedTenantIds)
         {
             result.Add(tid);
+        }
+
+        if (userRegionId.HasValue && userRegionId.Value != Guid.Empty)
+        {
+            var regionTenantIds = await _context.Tenants
+                .AsNoTracking()
+                .Where(t => t.RegionId == userRegionId.Value && t.IsActive && !t.IsDeleted)
+                .Select(t => t.Id)
+                .ToListAsync(cancellationToken);
+
+            foreach (var tid in regionTenantIds)
+            {
+                result.Add(tid);
+            }
         }
 
         return result;

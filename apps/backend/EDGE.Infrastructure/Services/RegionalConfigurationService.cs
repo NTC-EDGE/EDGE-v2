@@ -254,6 +254,38 @@ public class RegionalConfigurationService : IRegionalConfigurationService
     {
         var tenantId = dto.TenantId;
 
+        // Also persist Tenant.Name / Tenant.Code directly when supplied so Regional Name edits always save reliably (Row 81)
+        if (!string.IsNullOrWhiteSpace(dto.TenantName) || !string.IsNullOrWhiteSpace(dto.TenantCode))
+        {
+            var tenantEntity = await _context.Tenants.FirstOrDefaultAsync(t => t.Id == tenantId && !t.IsDeleted, cancellationToken);
+            if (tenantEntity != null)
+            {
+                bool tenantUpdated = false;
+                if (!string.IsNullOrWhiteSpace(dto.TenantName))
+                {
+                    var trimmedName = dto.TenantName.Trim();
+                    if (!string.Equals(tenantEntity.Name, trimmedName, StringComparison.Ordinal))
+                    {
+                        tenantEntity.Name = trimmedName;
+                        tenantUpdated = true;
+                    }
+                }
+                if (!string.IsNullOrWhiteSpace(dto.TenantCode))
+                {
+                    var trimmedCode = dto.TenantCode.Trim();
+                    if (!string.Equals(tenantEntity.Code, trimmedCode, StringComparison.OrdinalIgnoreCase))
+                    {
+                        tenantEntity.Code = trimmedCode;
+                        tenantUpdated = true;
+                    }
+                }
+                if (tenantUpdated)
+                {
+                    tenantEntity.LastModifiedAt = DateTime.UtcNow;
+                }
+            }
+        }
+
         await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:RCCodeSOA", dto.RcCodeSoa ?? string.Empty, $"Responsibility Center Code for SOA series in tenant {tenantId}", cancellationToken);
         await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:RCCodeOP", dto.RcCodeOp ?? string.Empty, $"Responsibility Center Code for OP series in tenant {tenantId}", cancellationToken);
         await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:FundCluster", dto.FundCluster ?? "01", $"Accounting Fund Cluster for tenant {tenantId}", cancellationToken);

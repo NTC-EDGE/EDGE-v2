@@ -636,6 +636,12 @@ public static class FastTrackFormSeeder
                 string.Equals((s.Title ?? string.Empty).Trim(), title.Trim(), StringComparison.OrdinalIgnoreCase));
             if (sec == null)
             {
+                // Never recreate sections intentionally deleted by an administrator on an already-edited form
+                if (targetForm.LastModifiedAt.HasValue)
+                {
+                    continue;
+                }
+
                 sec = new FormSection
                 {
                     Id = Guid.NewGuid(),
@@ -653,6 +659,10 @@ public static class FastTrackFormSeeder
                 bool secChanged = false;
                 if (sec.IsDeleted)
                 {
+                    if (targetForm.LastModifiedAt.HasValue)
+                    {
+                        continue;
+                    }
                     sec.IsDeleted = false;
                     sec.IsDeletedBy = string.Empty;
                     secChanged = true;
@@ -688,9 +698,9 @@ public static class FastTrackFormSeeder
                 .Where(sf => sf.FormSectionId == sec.Id)
                 .ToListAsync();
 
-            // Only seed baseline fields if the section currently has no fields.
-            // Never wipe out fields added or modified by staff.
-            if (currentFields.Count == 0 && fieldKeys != null && fieldKeys.Count > 0)
+            // Only seed baseline fields if the section currently has no fields AND the form has not been edited by staff.
+            // Never wipe out or resurrect fields modified/deleted by staff.
+            if (currentFields.Count == 0 && !targetForm.LastModifiedAt.HasValue && fieldKeys != null && fieldKeys.Count > 0)
             {
                 int fieldOrder = 1;
                 var deduplicatedFields = fieldKeys.Distinct(StringComparer.OrdinalIgnoreCase).ToList();

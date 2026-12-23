@@ -118,28 +118,27 @@ export function EditAccountModal({ visible, onClose }: EditAccountModalProps) {
     setSuccessMsg('');
 
     try {
-      // 1. Update basic profile info in Clerk if changed
-      const profileChanged =
-        firstName.trim() !== (clerkUser.firstName ?? '') ||
-        lastName.trim() !== (clerkUser.lastName ?? '') ||
-        username.trim() !== (clerkUser.username ?? '');
-
-      if (profileChanged) {
-        await clerkUser.update({
-          firstName: firstName.trim(),
-          lastName: lastName.trim(),
-          username: username.trim() || undefined,
-        });
-      }
-
-      // 2. Sync personal profile details to Backend Database
-      await userService.updateMyProfile({
+      // Sync personal profile details via Backend API (updates DB + Clerk Backend API without session_reverification_required - Row 85)
+      const [, dbErr] = await userService.updateMyProfile({
         firstName: firstName.trim(),
         lastName: lastName.trim(),
         middleName: middleName.trim(),
         suffix: suffix.trim(),
         contactNumber: contactNumber.trim(),
       });
+
+      if (dbErr !== null && dbErr !== undefined) {
+        setErrorMsg(getErrorMessage(dbErr));
+        return;
+      }
+
+      if (typeof clerkUser.reload === 'function') {
+        try {
+          await clerkUser.reload();
+        } catch {
+          // Ignore optional Clerk client cache reload error
+        }
+      }
 
       setSuccessMsg('Account profile details updated successfully.');
     } catch (err: unknown) {

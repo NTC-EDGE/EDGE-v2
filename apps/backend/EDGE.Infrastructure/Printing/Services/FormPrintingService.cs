@@ -61,8 +61,9 @@ public class FormPrintingService : IFormPrintingService
         _reportLogoProvider = reportLogoProvider;
         _verificationUrlResolver = verificationUrlResolver;
 
-        // QuestPDF Community license
+        // QuestPDF Community license & container-safe glyph fallback
         QuestPDF.Settings.License = QuestPDF.Infrastructure.LicenseType.Community;
+        QuestPDF.Settings.CheckIfAllTextGlyphsAreAvailable = false;
     }
 
     public byte[] PrintConstructionPermit(ConstructionPermitApplication application)

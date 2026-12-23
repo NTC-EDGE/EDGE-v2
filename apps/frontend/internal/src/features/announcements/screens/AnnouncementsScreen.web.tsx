@@ -85,8 +85,13 @@ function parseDateInputToIso(dateStr: string, endOfDay: boolean): string | null 
   const trimmed = dateStr.trim();
   if (trimmed.length === 0) return null;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return 'INVALID';
-  const suffix = endOfDay ? 'T23:59:59.000Z' : 'T00:00:00.000Z';
-  const parsed = new Date(`${trimmed}${suffix}`);
+  const parts = trimmed.split('-').map((p) => Number(p));
+  if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) return 'INVALID';
+  const [year, month, day] = parts;
+  // Construct in local time (e.g. PHT UTC+8) so publishing "today" is active immediately instead of waiting for UTC midnight (Row 43)
+  const parsed = endOfDay
+    ? new Date(year, month - 1, day, 23, 59, 59, 999)
+    : new Date(year, month - 1, day, 0, 0, 0, 0);
   if (Number.isNaN(parsed.getTime())) return 'INVALID';
   return parsed.toISOString();
 }

@@ -306,10 +306,11 @@ const styles = StyleSheet.create({
     }),
   },
   containerSolo: {
+    flex: 1,
     width: '100%',
-    maxWidth: 960,
-    maxHeight: '100%',
-    alignSelf: 'center',
+    height: '100%',
+    minWidth: 0,
+    alignSelf: 'stretch',
   },
   containerPair: {
     flex: 1,

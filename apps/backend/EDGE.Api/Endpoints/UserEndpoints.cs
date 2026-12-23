@@ -350,6 +350,10 @@ public static class UserEndpoints
         var isInternal = await userAuthorizationService.IsInternalUserAsync();
         var canSubmit = await userAuthorizationService.CanSubmitApplicationAsync();
         var permissions = await userAuthorizationService.GetUserPermissionsAsync();
+        var effectiveSuperAdmin = user.IsSuperAdmin ||
+            currentUserService.IsSuperAdminClaim ||
+            EDGE.Domain.Authorization.AdministrativeIdentityPolicy.IsSuperAdminEmail(user.Email) ||
+            EDGE.Domain.Authorization.AdministrativeIdentityPolicy.IsSuperAdminEmail(currentUserService.Email);
 
         return Results.Ok(new
         {
@@ -358,7 +362,7 @@ public static class UserEndpoints
             email = user.Email,
             firstName = user.FirstName,
             lastName = user.LastName,
-            isSuperAdmin = user.IsSuperAdmin,
+            isSuperAdmin = effectiveSuperAdmin,
             isInternalUser = isInternal,
             canSubmitApplication = canSubmit,
             permissions = permissions,
@@ -886,19 +890,8 @@ public static class UserEndpoints
             return normalizedReferer;
         }
 
-        var forwardedHost = httpContext.Request.Headers["X-Forwarded-Host"].ToString().Split(',')[0].Trim();
-        var forwardedProto = httpContext.Request.Headers["X-Forwarded-Proto"].ToString().Split(',')[0].Trim();
-        if (!string.IsNullOrWhiteSpace(forwardedHost))
-        {
-            var scheme = string.IsNullOrWhiteSpace(forwardedProto) ? httpContext.Request.Scheme : forwardedProto;
-            return InvitationRedirectUrlResolver.NormalizeOrigin($"{scheme}://{forwardedHost}");
-        }
-
-        if (httpContext.Request.Host.HasValue)
-        {
-            return InvitationRedirectUrlResolver.NormalizeOrigin($"{httpContext.Request.Scheme}://{httpContext.Request.Host.Value}");
-        }
-
+        // Never fall back to the backend API host (httpContext.Request.Host / X-Forwarded-Host)
+        // as an email invitation redirect URL — API hosts have no frontend login UI (Row 80).
         return null;
     }
 

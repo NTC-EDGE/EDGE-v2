@@ -39,7 +39,7 @@ public static class OfficialReceiptAcroFormFiller
         using var inStream = new MemoryStream(templateBytes);
         using var outStream = new MemoryStream();
 
-        using (var reader = new PdfReader(inStream))
+        using (var reader = new PdfReader(inStream).SetUnethicalReading(true))
         using (var writer = new PdfWriter(outStream))
         using (var pdfDoc = new PdfDocument(reader, writer))
         {
@@ -154,7 +154,7 @@ public static class OfficialReceiptAcroFormFiller
         {
             using var inStream = new MemoryStream(pdfBytes);
             using var outStream = new MemoryStream();
-            using (var reader = new PdfReader(inStream))
+            using (var reader = new PdfReader(inStream).SetUnethicalReading(true))
             using (var writer = new PdfWriter(outStream))
             using (var pdfDoc = new PdfDocument(reader, writer))
             {

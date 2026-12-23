@@ -145,19 +145,7 @@ export function SettingsScreen(): React.ReactElement {
     setProfileSuccess("");
 
     try {
-      const profileChanged =
-        firstName.trim() !== (clerkUser.firstName ?? "") ||
-        lastName.trim() !== (clerkUser.lastName ?? "") ||
-        username.trim() !== (clerkUser.username ?? "");
-
-      if (profileChanged) {
-        await clerkUser.update({
-          firstName: firstName.trim(),
-          lastName: lastName.trim(),
-          username: username.trim() || undefined,
-        });
-      }
-
+      // Update profile through backend API (syncs DB + Clerk Backend API without triggering session_reverification_required - Row 85)
       const [, dbErr] = await userService.updateMyProfile({
         firstName: firstName.trim(),
         lastName: lastName.trim(),
@@ -166,8 +154,17 @@ export function SettingsScreen(): React.ReactElement {
         contactNumber: phone.trim(),
       });
 
-      if (dbErr) {
-        console.warn("[SettingsScreen] Backend profile sync warning:", dbErr);
+      if (dbErr !== null && dbErr !== undefined) {
+        setProfileError(getErrorMessage(dbErr));
+        return;
+      }
+
+      if (typeof clerkUser.reload === "function") {
+        try {
+          await clerkUser.reload();
+        } catch {
+          // Ignore optional Clerk client cache reload error
+        }
       }
 
       setProfileSuccess("Profile details updated successfully.");

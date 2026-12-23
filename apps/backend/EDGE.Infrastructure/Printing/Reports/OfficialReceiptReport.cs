@@ -45,7 +45,7 @@ public class OfficialReceiptReport : IDocument
                 page.Size(new PageSize(612, 396));
                 page.MarginHorizontal(5);
                 page.MarginVertical(4);
-                page.DefaultTextStyle(x => x.FontSize(8.5f).FontFamily(Fonts.Arial));
+                page.DefaultTextStyle(x => x.FontSize(8.5f).FontFamily(Fonts.Lato));
 
                 page.Content().Column(col =>
                 {
@@ -62,7 +62,7 @@ public class OfficialReceiptReport : IDocument
                 page.Size(new PageSize(396, 612));
                 page.MarginHorizontal(5);
                 page.MarginVertical(4);
-                page.DefaultTextStyle(x => x.FontSize(8.5f).FontFamily(Fonts.Arial));
+                page.DefaultTextStyle(x => x.FontSize(8.5f).FontFamily(Fonts.Lato));
 
                 page.Content().Column(col =>
                 {
@@ -94,16 +94,16 @@ public class OfficialReceiptReport : IDocument
                 hRow.RelativeItem().Column(c =>
                 {
                     c.Item().AlignCenter().Text("OFFICIAL RECEIPT")
-                        .FontSize(16).FontFamily(Fonts.TimesNewRoman).Bold().LetterSpacing(0.04f);
+                        .FontSize(16).FontFamily(Fonts.Lato).Bold().LetterSpacing(0.04f);
 
                     c.Item().AlignCenter().Text("Republic of the Philippines")
-                        .FontSize(9.5f).FontFamily(Fonts.TimesNewRoman);
+                        .FontSize(9.5f).FontFamily(Fonts.Lato);
 
                     c.Item().AlignCenter().Text("NATIONAL TELECOMMUNICATIONS")
-                        .FontSize(10.5f).FontFamily(Fonts.TimesNewRoman).Bold();
+                        .FontSize(10.5f).FontFamily(Fonts.Lato).Bold();
 
                     c.Item().AlignCenter().Text("COMMISSION")
-                        .FontSize(10.5f).FontFamily(Fonts.TimesNewRoman).Bold();
+                        .FontSize(10.5f).FontFamily(Fonts.Lato).Bold();
                 });
 
                 hRow.ConstantItem(58).Height(58).Element(e => RenderLogo(e, _logos?.AgencySeal.Bytes, _model.RightLogoPath, "ntc-Logo.png", "NTC SEAL"));
@@ -121,7 +121,7 @@ public class OfficialReceiptReport : IDocument
 
                 box.Item().BorderTop(1f).BorderColor(Colors.Black).Padding(3).Row(r =>
                 {
-                    r.AutoItem().Text("Nº ").FontSize(13).Bold();
+                    r.AutoItem().Text("No. ").FontSize(13).Bold();
                     r.RelativeItem().PaddingLeft(2)
                         .Text(_model.ReceiptNo ?? string.Empty)
                         .FontSize(14).Bold().FontColor(numberColor);
@@ -159,16 +159,16 @@ public class OfficialReceiptReport : IDocument
             {
                 row.RelativeItem(0.68f).Padding(3).AlignCenter()
                     .Text("DETAILS OF PAYMENT")
-                    .FontSize(9f).FontFamily(Fonts.TimesNewRoman).Bold().LetterSpacing(0.04f);
+                    .FontSize(9f).FontFamily(Fonts.Lato).Bold().LetterSpacing(0.04f);
 
                 row.RelativeItem(0.32f).BorderLeft(1f).BorderColor(Colors.Black)
                     .Padding(3).AlignCenter()
                     .Text("AMOUNT")
-                    .FontSize(9f).FontFamily(Fonts.TimesNewRoman).Bold().LetterSpacing(0.04f);
+                    .FontSize(9f).FontFamily(Fonts.Lato).Bold().LetterSpacing(0.04f);
             });
 
             // Expanded Height Table Area (205pt) with Large 185x185pt Faint 12% Translucent Watermark
-            box.Item().Height(180).Layers(layers =>
+            box.Item().MinHeight(180).Layers(layers =>
             {
                 // Background Faint Translucent Watermark (ONLY in Landscape mode)
                 layers.Layer().AlignCenter().AlignMiddle().Element(wm =>
@@ -214,8 +214,8 @@ public class OfficialReceiptReport : IDocument
                 row.RelativeItem(0.68f).PaddingHorizontal(8).PaddingVertical(3.5f).AlignRight()
                     .Text(text =>
                     {
-                        text.Span("TOTAL ").FontSize(9.5f).FontFamily(Fonts.TimesNewRoman).Bold();
-                        text.Span("► ").FontSize(9.5f);
+                        text.Span("TOTAL ").FontSize(9.5f).FontFamily(Fonts.Lato).Bold();
+                        text.Span("> ").FontSize(9.5f);
                     });
 
                 row.RelativeItem(0.32f).BorderLeft(1f).BorderColor(Colors.Black)
@@ -332,16 +332,16 @@ public class OfficialReceiptReport : IDocument
             row.RelativeItem().Column(c =>
             {
                 c.Item().AlignCenter().Text("OFFICIAL RECEIPT")
-                    .FontSize(16).FontFamily(Fonts.TimesNewRoman).Bold().LetterSpacing(0.05f);
+                    .FontSize(16).FontFamily(Fonts.Lato).Bold().LetterSpacing(0.05f);
 
                 c.Item().AlignCenter().Text("Republic of the Philippines")
-                    .FontSize(10).FontFamily(Fonts.TimesNewRoman);
+                    .FontSize(10).FontFamily(Fonts.Lato);
 
                 c.Item().AlignCenter().Text("National Telecommunications")
-                    .FontSize(11.5f).FontFamily(Fonts.TimesNewRoman).Bold();
+                    .FontSize(11.5f).FontFamily(Fonts.Lato).Bold();
 
                 c.Item().AlignCenter().Text("Commission")
-                    .FontSize(11.5f).FontFamily(Fonts.TimesNewRoman).Bold();
+                    .FontSize(11.5f).FontFamily(Fonts.Lato).Bold();
             });
 
             // Right Seal / Logo (Enlarged to 58pt)
@@ -410,16 +410,16 @@ public class OfficialReceiptReport : IDocument
             {
                 row.RelativeItem(0.70f).Padding(3.5f).AlignCenter()
                     .Text("NATURE OF COLLECTION")
-                    .FontSize(9f).FontFamily(Fonts.TimesNewRoman).Bold().LetterSpacing(0.04f);
+                    .FontSize(9f).FontFamily(Fonts.Lato).Bold().LetterSpacing(0.04f);
 
                 row.RelativeItem(0.30f).BorderLeft(1.2f).BorderColor(Colors.Black)
                     .Padding(3.5f).AlignCenter()
                     .Text("AMOUNT")
-                    .FontSize(9f).FontFamily(Fonts.TimesNewRoman).Bold().LetterSpacing(0.04f);
+                    .FontSize(9f).FontFamily(Fonts.Lato).Bold().LetterSpacing(0.04f);
             });
 
             // Portrait Collection Table Area (235pt height - NO WATERMARK in Portrait)
-            box.Item().Height(235).Row(row =>
+            box.Item().MinHeight(235).Row(row =>
             {
                 // Left Column: Item Descriptions
                 row.RelativeItem(0.70f).PaddingHorizontal(6).PaddingVertical(5).Column(c =>
@@ -443,7 +443,7 @@ public class OfficialReceiptReport : IDocument
                             {
                                 foreach (var item in _model.Items)
                                 {
-                                    string amtStr = item.Amount.HasValue ? $"₱ {item.Amount.Value:F2}" : string.Empty;
+                                    string amtStr = item.Amount.HasValue ? $"PHP {item.Amount.Value:F2}" : string.Empty;
                                     c.Item().PaddingBottom(3).AlignRight().Text(amtStr).FontSize(9.5f);
                                 }
                             }
@@ -459,14 +459,14 @@ public class OfficialReceiptReport : IDocument
                 row.RelativeItem(0.70f).PaddingHorizontal(6).PaddingVertical(3.5f).AlignRight()
                     .Text(text =>
                     {
-                        text.Span("TOTAL ").FontSize(9.5f).FontFamily(Fonts.TimesNewRoman).Bold();
-                        text.Span("► ").FontSize(9.5f);
+                        text.Span("TOTAL ").FontSize(9.5f).FontFamily(Fonts.Lato).Bold();
+                        text.Span("> ").FontSize(9.5f);
                     });
 
                 row.RelativeItem(0.30f).BorderLeft(1.2f).BorderColor(Colors.Black).Row(r =>
                 {
                     r.RelativeItem(0.75f).PaddingHorizontal(4).PaddingVertical(3.5f).AlignRight()
-                        .Text(_model.TotalAmount.HasValue ? $"₱ {_model.TotalAmount.Value:F2}" : string.Empty)
+                        .Text(_model.TotalAmount.HasValue ? $"PHP {_model.TotalAmount.Value:F2}" : string.Empty)
                         .FontSize(9.5f).Bold();
 
                     r.RelativeItem(0.25f).BorderLeft(0.5f).BorderColor(Colors.Black);
@@ -476,7 +476,7 @@ public class OfficialReceiptReport : IDocument
             // Amount In Words Section
             box.Item().BorderTop(1.2f).BorderColor(Colors.Black).Padding(3.5f).Column(c =>
             {
-                c.Item().Text("AMOUNT IN WORDS").FontSize(8f).FontFamily(Fonts.TimesNewRoman);
+                c.Item().Text("AMOUNT IN WORDS").FontSize(8f).FontFamily(Fonts.Lato);
                 c.Item().MinHeight(18).PaddingLeft(4).AlignMiddle()
                     .Text(_model.AmountInWords ?? string.Empty)
                     .FontSize(9.5f).Bold();

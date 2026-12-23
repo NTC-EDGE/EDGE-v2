@@ -482,7 +482,15 @@ export function IssueDocumentModal({
         } else if (typeof d.recommendedExpiryDate === 'string' && d.recommendedExpiryDate.trim().length > 0) {
           const parsedRec = new Date(d.recommendedExpiryDate);
           if (!Number.isNaN(parsedRec.getTime())) {
-            setExpiryDate(parsedRec.toISOString().split('T')[0] ?? '');
+            const now = new Date();
+            // Ensure renewal expiry always advances into at least next year (Row 114)
+            if (Boolean(d.isRenewal) && parsedRec.getFullYear() <= now.getFullYear()) {
+              const advanced = new Date(now);
+              advanced.setFullYear(now.getFullYear() + 1);
+              setExpiryDate(advanced.toISOString().split('T')[0] ?? '');
+            } else {
+              setExpiryDate(parsedRec.toISOString().split('T')[0] ?? '');
+            }
           }
         } else if (issuanceProfile.defaultValidityYears !== null) {
           const issue = new Date();
@@ -1715,12 +1723,16 @@ export function IssueDocumentModal({
                             <TouchableOpacity
                               onPress={() => {
                                 setValidityYears(1);
-                                if (previousExpiryDate) {
-                                  const prev = new Date(previousExpiryDate);
-                                  const exp = new Date(prev);
-                                  exp.setFullYear(prev.getFullYear() + 1);
-                                  setExpiryDate(exp.toISOString().split('T')[0] ?? '');
-                                }
+                                const issueRef = issueDate && !Number.isNaN(new Date(issueDate).getTime())
+                                  ? new Date(issueDate)
+                                  : new Date();
+                                const prev = previousExpiryDate && !Number.isNaN(new Date(previousExpiryDate).getTime())
+                                  ? new Date(previousExpiryDate)
+                                  : null;
+                                const base = prev !== null && prev.getTime() >= issueRef.getTime() ? prev : issueRef;
+                                const exp = new Date(base);
+                                exp.setFullYear(base.getFullYear() + 1);
+                                setExpiryDate(exp.toISOString().split('T')[0] ?? '');
                               }}
                               style={{
                                 paddingVertical: 4,
@@ -1742,12 +1754,16 @@ export function IssueDocumentModal({
                             <TouchableOpacity
                               onPress={() => {
                                 setValidityYears(2);
-                                if (previousExpiryDate) {
-                                  const prev = new Date(previousExpiryDate);
-                                  const exp = new Date(prev);
-                                  exp.setFullYear(prev.getFullYear() + 2);
-                                  setExpiryDate(exp.toISOString().split('T')[0] ?? '');
-                                }
+                                const issueRef = issueDate && !Number.isNaN(new Date(issueDate).getTime())
+                                  ? new Date(issueDate)
+                                  : new Date();
+                                const prev = previousExpiryDate && !Number.isNaN(new Date(previousExpiryDate).getTime())
+                                  ? new Date(previousExpiryDate)
+                                  : null;
+                                const base = prev !== null && prev.getTime() >= issueRef.getTime() ? prev : issueRef;
+                                const exp = new Date(base);
+                                exp.setFullYear(base.getFullYear() + 2);
+                                setExpiryDate(exp.toISOString().split('T')[0] ?? '');
                               }}
                               style={{
                                 paddingVertical: 4,

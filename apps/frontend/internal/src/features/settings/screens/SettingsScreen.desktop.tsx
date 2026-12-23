@@ -139,26 +139,26 @@ export function SettingsScreen(): React.ReactElement {
     setProfileSuccess("");
 
     try {
-      const profileChanged =
-        firstName.trim() !== (clerkUser.firstName ?? "") ||
-        lastName.trim() !== (clerkUser.lastName ?? "") ||
-        username.trim() !== (clerkUser.username ?? "");
-
-      if (profileChanged) {
-        await clerkUser.update({
-          firstName: firstName.trim(),
-          lastName: lastName.trim(),
-          username: username.trim() || undefined,
-        });
-      }
-
-      await userService.updateMyProfile({
+      const [, dbErr] = await userService.updateMyProfile({
         firstName: firstName.trim(),
         lastName: lastName.trim(),
         middleName: middleName.trim(),
         suffix: suffix.trim(),
         contactNumber: phone.trim(),
       });
+
+      if (dbErr !== null && dbErr !== undefined) {
+        setProfileError(getErrorMessage(dbErr));
+        return;
+      }
+
+      if (typeof clerkUser.reload === "function") {
+        try {
+          await clerkUser.reload();
+        } catch {
+          // Ignore optional Clerk client cache reload error
+        }
+      }
 
       setProfileSuccess("Profile details updated successfully.");
       setIsEditingProfile(false);

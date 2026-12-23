@@ -80,17 +80,36 @@ public class GenerateNextDocumentNumberQueryHandler : IRequestHandler<GenerateNe
             }
         }
 
+        int renewalValidityYears = profile.DefaultValidityYears.GetValueOrDefault(1);
+        if (renewalValidityYears < 1) renewalValidityYears = 1;
+        var soaValidityYears = app.StatementsOfAccount?
+            .Where(s => !s.IsDeleted)
+            .SelectMany(s => s.LineItems ?? Enumerable.Empty<SoaLineItem>())
+            .Where(li => li.ValidityYears > 0)
+            .Select(li => (int)Math.Ceiling((decimal)li.ValidityYears))
+            .DefaultIfEmpty(0)
+            .Max() ?? 0;
+        if (soaValidityYears > 0)
+        {
+            renewalValidityYears = soaValidityYears;
+        }
+
         DateTime? recommendedExpiryDate = null;
         if (profile.RequiresExpiryDate)
         {
-            if (isRenewal && previousExpiryDate.HasValue)
+            var todayUtc = DateTime.UtcNow.Date;
+            if (isRenewal)
             {
-                // statutory rule: expiration attaches to the original expiration date + 1 year (or evaluator can set 2)
-                recommendedExpiryDate = previousExpiryDate.Value.AddYears(1);
+                // Renewal expiry must advance past the current year (never stay on an older expired year - Row 114).
+                // Use the later of prior expiry date and today, then add validity years.
+                var baseDate = previousExpiryDate.HasValue && previousExpiryDate.Value.Date >= todayUtc
+                    ? previousExpiryDate.Value.Date
+                    : todayUtc;
+                recommendedExpiryDate = baseDate.AddYears(renewalValidityYears);
             }
             else if (profile.DefaultValidityYears.HasValue)
             {
-                recommendedExpiryDate = DateTime.UtcNow.AddYears(profile.DefaultValidityYears.Value);
+                recommendedExpiryDate = todayUtc.AddYears(profile.DefaultValidityYears.Value);
             }
         }
 
@@ -100,6 +119,17 @@ public class GenerateNextDocumentNumberQueryHandler : IRequestHandler<GenerateNe
         var existingIssued = await _repository.GetIssuedDocumentByApplicationIdAsync(app.Id, cancellationToken);
         if (existingIssued != null)
         {
+            var existingOrRecExpiry = existingIssued.ExpiryDate ?? recommendedExpiryDate;
+            if (isRenewal &&
+                profile.RequiresExpiryDate &&
+                existingIssued.ApprovalStage != IssuanceApprovalStage.Released &&
+                existingOrRecExpiry.HasValue &&
+                existingOrRecExpiry.Value.Year <= DateTime.UtcNow.Year &&
+                recommendedExpiryDate.HasValue)
+            {
+                existingOrRecExpiry = recommendedExpiryDate;
+            }
+
             return ApiResponse<GeneratedDocumentNumbersDto>.Success(new GeneratedDocumentNumbersDto
             {
                 RecommendedFormNumber = existingIssued.FormNumber,
@@ -112,7 +142,7 @@ public class GenerateNextDocumentNumberQueryHandler : IRequestHandler<GenerateNe
                 IsPaid = true,
                 IsRenewal = isRenewal,
                 PreviousExpiryDate = previousExpiryDate,
-                RecommendedExpiryDate = profile.RequiresExpiryDate ? (existingIssued.ExpiryDate ?? recommendedExpiryDate) : null,
+                RecommendedExpiryDate = profile.RequiresExpiryDate ? existingOrRecExpiry : null,
                 PreviousLicenseNumber = previousLicenseNumber,
                 CanonicalDocumentType = profile.CanonicalDocumentType,
                 PrimaryNumberLabel = profile.PrimaryNumberLabel,

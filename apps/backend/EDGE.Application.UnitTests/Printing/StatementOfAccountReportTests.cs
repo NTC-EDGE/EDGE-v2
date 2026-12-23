@@ -364,9 +364,10 @@ public class StatementOfAccountReportTests
     }
 
     [Fact]
-    public void StatementOfAccountPrintMapper_ApprovingOfficerMode_PrintsActualApprovingAccountant()
+    public void StatementOfAccountPrintMapper_ApprovingOfficerMode_PrintsEvaluatorInsteadOfAccountant()
     {
         var appId = System.Guid.NewGuid();
+        var evaluatorId = System.Guid.NewGuid();
         var accountantId = System.Guid.NewGuid();
         var app = new Domain.Entities.Application
         {
@@ -377,6 +378,7 @@ public class StatementOfAccountReportTests
             {
                 new()
                 {
+                    PerformedByUserId = evaluatorId,
                     StaffName = "Engr. Jane Evaluator",
                     StaffRole = "Evaluator",
                     Action = "Evaluation Completed",
@@ -428,10 +430,9 @@ public class StatementOfAccountReportTests
             regionalConfig: regionalConfig,
             actualApprovingOfficer: approvingOfficer);
 
-        Assert.Equal("Maria Clara Accountant", model.ApprovedByName);
-        Assert.Contains("Regional Accountant III", model.ApprovedByTitle);
-        Assert.Equal(accountantId, model.ApprovedByUserId);
-        Assert.Equal("sig-file-guid", model.ApprovedBySignature);
+        Assert.Equal("Engr. Jane Evaluator", model.ApprovedByName);
+        Assert.DoesNotContain("Accountant", model.ApprovedByTitle);
+        Assert.Equal(evaluatorId, model.ApprovedByUserId);
     }
 
     [Fact]

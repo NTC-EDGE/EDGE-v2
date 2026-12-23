@@ -244,23 +244,41 @@ public static class NgcdsFeeBucketClassifier
         }
 
         var parts = new List<string>();
-        foreach (var entry in itemsNode)
+        static string? ReadJsonString(JsonObject obj, string key)
         {
-            if (entry is not JsonObject obj) continue;
-            var mode = obj["mode"]?.GetValue<string>()?.Trim();
-            if (!string.Equals(mode, "Check", StringComparison.OrdinalIgnoreCase)) continue;
+            if (!obj.TryGetPropertyValue(key, out var node) || node == null) return null;
+            if (node is JsonValue val)
+            {
+                if (val.TryGetValue<string>(out var s)) return s?.Trim();
+                return val.ToString()?.Trim();
+            }
+            return null;
+        }
 
-            var bank = obj["checkBank"]?.GetValue<string>()?.Trim();
-            var number = obj["checkNumber"]?.GetValue<string>()?.Trim();
-            var bucketLabel = obj["bucketLabel"]?.GetValue<string>()?.Trim();
+        try
+        {
+            foreach (var entry in itemsNode)
+            {
+                if (entry is not JsonObject obj) continue;
+                var mode = ReadJsonString(obj, "mode");
+                if (!string.Equals(mode, "Check", StringComparison.OrdinalIgnoreCase)) continue;
 
-            if (string.IsNullOrWhiteSpace(number) && string.IsNullOrWhiteSpace(bank)) continue;
+                var bank = ReadJsonString(obj, "checkBank");
+                var number = ReadJsonString(obj, "checkNumber");
+                var bucketLabel = ReadJsonString(obj, "bucketLabel");
 
-            var baseText = !string.IsNullOrWhiteSpace(bank) && !string.IsNullOrWhiteSpace(number)
-                ? $"{bank} #{number}"
-                : (!string.IsNullOrWhiteSpace(number) ? $"#{number}" : bank!);
+                if (string.IsNullOrWhiteSpace(number) && string.IsNullOrWhiteSpace(bank)) continue;
 
-            parts.Add(!string.IsNullOrWhiteSpace(bucketLabel) ? $"{baseText} ({bucketLabel})" : baseText);
+                var baseText = !string.IsNullOrWhiteSpace(bank) && !string.IsNullOrWhiteSpace(number)
+                    ? $"{bank} #{number}"
+                    : (!string.IsNullOrWhiteSpace(number) ? $"#{number}" : bank!);
+
+                parts.Add(!string.IsNullOrWhiteSpace(bucketLabel) ? $"{baseText} ({bucketLabel})" : baseText);
+            }
+        }
+        catch
+        {
+            return null;
         }
 
         return parts.Count > 1 ? string.Join("; ", parts) : null;

@@ -235,11 +235,23 @@ public class ApplicationFeeComputationService : IApplicationFeeComputationServic
                         TechnicalContext = mergedTechCtx
                     };
                     var groupRes = _calculationEngine.Calculate(groupReq);
+                    var isModificationFiling = primaryVariant?.Type == ServiceVariantType.Modification ||
+                        (calculationRequest.ApplicationType?.Contains("Modification", StringComparison.OrdinalIgnoreCase) ?? false);
                     foreach (var li in groupRes.LineItems)
                     {
-                        var isDst = li.IsTax || FeeConstants.Codes.NormalizeCanonicalCode(li.ItemCode, li.Particular) == FeeConstants.Codes.Dst;
+                        var canonicalCode = FeeConstants.Codes.NormalizeCanonicalCode(li.ItemCode, li.Particular);
+                        var isDst = li.IsTax || canonicalCode == FeeConstants.Codes.Dst;
                         // Default DST to Particular 1 unless explicitly edited/toggled per particular by the evaluator
                         if (isDst && group.ColumnIndex > 1)
+                        {
+                            continue;
+                        }
+
+                        // A Modification application (even combining Name + Address + Frequency/Equipment) is ONE payment
+                        // per application: never duplicate Filing Fee (FF) or Modification Fee (MOD) across columns (Row 113).
+                        if (isModificationFiling &&
+                            group.ColumnIndex > 1 &&
+                            (canonicalCode == FeeConstants.Codes.FilingFee || canonicalCode == FeeConstants.Codes.Modification))
                         {
                             continue;
                         }

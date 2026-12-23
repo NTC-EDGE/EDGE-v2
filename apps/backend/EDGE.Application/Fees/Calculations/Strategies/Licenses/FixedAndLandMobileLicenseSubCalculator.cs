@@ -117,16 +117,18 @@ public class FixedAndLandMobileLicenseSubCalculator : ILicenseSubCategoryCalcula
         {
             if (isPortable)
             {
-                lineItems.Add(new CalculatedFeeLineItemDto("Modification Fee", FeeConstants.Codes.Modification, "Portable Station Modification Fee", 1, units, FeeConstants.Amounts.FlmModificationFee, FeeConstants.Amounts.FlmModificationFee * units));
+                // Portable Modification: FEERSL = MOD + DST (one flat Modification Fee per application - Row 113)
+                lineItems.Add(new CalculatedFeeLineItemDto("Modification Fee", FeeConstants.Codes.Modification, "Portable Station Modification Fee", 1, 1, FeeConstants.Amounts.FlmModificationFee, FeeConstants.Amounts.FlmModificationFee));
                 return FeeConstants.Formulas.LicenseFlmPortableModification;
             }
 
-            lineItems.Add(new CalculatedFeeLineItemDto("Filing Fee", FeeConstants.Codes.FilingFee, "Station Modification Filing Fee", 1, units, FeeConstants.Amounts.FlmFilingFee, FeeConstants.Amounts.FlmFilingFee * units));
+            // One Filing Fee + one Modification Fee per Modification application (Row 113)
+            lineItems.Add(new CalculatedFeeLineItemDto("Filing Fee", FeeConstants.Codes.FilingFee, "Station Modification Filing Fee", 1, 1, FeeConstants.Amounts.FlmFilingFee, FeeConstants.Amounts.FlmFilingFee));
             if (!LicenseCalculationHelper.IsAdministrativeModificationOnly(request.TechnicalContext) && cpfRate > 0m)
             {
                 lineItems.Add(new CalculatedFeeLineItemDto("Construction Permit Fee", FeeConstants.Codes.ConstructionPermit, "Station Construction Permit Fee", 1, units, cpfRate, cpfRate * units));
             }
-            lineItems.Add(new CalculatedFeeLineItemDto("Modification Fee", FeeConstants.Codes.Modification, "Station Modification Fee", 1, units, FeeConstants.Amounts.FlmModificationFee, FeeConstants.Amounts.FlmModificationFee * units));
+            lineItems.Add(new CalculatedFeeLineItemDto("Modification Fee", FeeConstants.Codes.Modification, "Station Modification Fee", 1, 1, FeeConstants.Amounts.FlmModificationFee, FeeConstants.Amounts.FlmModificationFee));
             return LicenseCalculationHelper.IsAdministrativeModificationOnly(request.TechnicalContext)
                 ? FeeConstants.Formulas.LicenseOtherModificationAdminOnly
                 : FeeConstants.Formulas.LicenseFlmModification;

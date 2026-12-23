@@ -214,6 +214,10 @@ export function ClientAppLayout({
     });
 
     const intervalId = setInterval(() => {
+      // Do not trigger global Clerk signOut from a backgrounded Client tab while the user may be active in Admin/Internal portals (Row 82)
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") {
+        return;
+      }
       const lastActivity = Math.max(localLastActivityMs, getSharedLastActivityTs());
       if (Date.now() - lastActivity >= timeoutMs) {
         clearInterval(intervalId);

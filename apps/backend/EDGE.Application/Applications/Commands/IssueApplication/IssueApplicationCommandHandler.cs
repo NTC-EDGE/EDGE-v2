@@ -197,10 +197,28 @@ public class IssueApplicationCommandHandler : IRequestHandler<IssueApplicationCo
         var baseLicNum = string.IsNullOrWhiteSpace(request.LicenseNumber) ? null : request.LicenseNumber.Trim();
 
         DateTime? effectiveExpiryDate = request.ExpiryDate;
-        if (!effectiveExpiryDate.HasValue && app.RenewedFromApplicationId.HasValue)
+        var primaryVariantForRenewal = orderedAppApplicants.FirstOrDefault()?.Applicant?.ServiceVariant;
+        var isRenewalIssuance = app.RenewedFromApplicationId.HasValue ||
+            primaryVariantForRenewal?.Type == ServiceVariantType.Renewal ||
+            (primaryVariantForRenewal?.Description?.Contains("Renew", StringComparison.OrdinalIgnoreCase) ?? false);
+
+        if (isRenewalIssuance &&
+            (!effectiveExpiryDate.HasValue || effectiveExpiryDate.Value.Year <= request.IssueDate.Year))
         {
             int defaultValidityYears = 1;
-            if (_systemConfigRepository != null)
+            var soaValidityYears = app.StatementsOfAccount?
+                .Where(s => !s.IsDeleted)
+                .SelectMany(s => s.LineItems ?? Enumerable.Empty<SoaLineItem>())
+                .Where(li => li.ValidityYears > 0)
+                .Select(li => (int)Math.Ceiling((decimal)li.ValidityYears))
+                .DefaultIfEmpty(0)
+                .Max() ?? 0;
+
+            if (soaValidityYears > 0)
+            {
+                defaultValidityYears = soaValidityYears;
+            }
+            else if (_systemConfigRepository != null)
             {
                 var validityCfg = await _systemConfigRepository.GetByKeyAsync("Renewal:DefaultValidityYears", cancellationToken);
                 if (validityCfg != null && int.TryParse(validityCfg.Value?.Trim(), out var parsedYears) && parsedYears > 0)
@@ -209,15 +227,20 @@ public class IssueApplicationCommandHandler : IRequestHandler<IssueApplicationCo
                 }
             }
 
-            var prevApp = await _repository.GetByIdWithDetailsAsync(app.RenewedFromApplicationId.Value, cancellationToken);
-            var prevExpiry = prevApp?.IssuedDocumentDetails?
-                .Where(d => d.ExpiryDate.HasValue)
-                .OrderByDescending(d => d.ExpiryDate)
-                .FirstOrDefault()?.ExpiryDate;
+            DateTime? prevExpiry = null;
+            if (app.RenewedFromApplicationId.HasValue)
+            {
+                var prevApp = await _repository.GetByIdWithDetailsAsync(app.RenewedFromApplicationId.Value, cancellationToken);
+                prevExpiry = prevApp?.IssuedDocumentDetails?
+                    .Where(d => d.ExpiryDate.HasValue)
+                    .OrderByDescending(d => d.ExpiryDate)
+                    .FirstOrDefault()?.ExpiryDate;
+            }
 
-            var baseDateForRenewal = prevExpiry.HasValue && prevExpiry.Value > request.IssueDate
-                ? prevExpiry.Value
-                : request.IssueDate;
+            // Renewal expiry must always advance past the issue year (Row 114)
+            var baseDateForRenewal = prevExpiry.HasValue && prevExpiry.Value.Date >= request.IssueDate.Date
+                ? prevExpiry.Value.Date
+                : request.IssueDate.Date;
 
             effectiveExpiryDate = baseDateForRenewal.AddYears(defaultValidityYears);
         }

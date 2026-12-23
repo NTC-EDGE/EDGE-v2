@@ -158,6 +158,12 @@ public static class SoaSignatoryResolver
             InlineSignature: null);
     }
 
+    private static bool IsFinanceOrCashierRole(string? roleOrTitle) =>
+        !string.IsNullOrWhiteSpace(roleOrTitle) &&
+        (roleOrTitle.Contains("Accountant", StringComparison.OrdinalIgnoreCase) ||
+         roleOrTitle.Contains("Cashier", StringComparison.OrdinalIgnoreCase) ||
+         roleOrTitle.Contains("Collecting Officer", StringComparison.OrdinalIgnoreCase));
+
     private static ResolvedSoaApproverSignatory ResolveApprovingOfficer(
         StatementOfAccount? soa,
         EDGE.Domain.Entities.Application? app,
@@ -167,8 +173,15 @@ public static class SoaSignatoryResolver
         string regionLabel,
         bool isApproved)
     {
-        // 1. Prefer the actual officer resolved from StatementOfAccount.ApprovedByUserId
-        if (actualApprovingOfficer != null && !string.IsNullOrWhiteSpace(actualApprovingOfficer.FullName))
+        // 1. Prefer the Evaluator / evaluation-approving officer from history when the stored SOA approver
+        //    is an Accountant/Cashier (Accountants approve/sign the Order of Payment, NOT the SOA - Row 60).
+        var isStoredApproverFinance = actualApprovingOfficer != null &&
+            (IsFinanceOrCashierRole(actualApprovingOfficer.RoleName) ||
+             IsFinanceOrCashierRole(actualApprovingOfficer.Title));
+
+        if (actualApprovingOfficer != null &&
+            !isStoredApproverFinance &&
+            !string.IsNullOrWhiteSpace(actualApprovingOfficer.FullName))
         {
             var configuredMatchTitle = SignatoryTitleResolver.TryResolveConfiguredTitleForName(
                 actualApprovingOfficer.FullName,
@@ -196,8 +209,8 @@ public static class SoaSignatoryResolver
                 InlineSignature: isApproved ? actualApprovingOfficer.ESignature : null);
         }
 
-        // 2. Fallback to the SOA approval history entry (from SoaHistories or ApplicationHistories)
-        var historyApproval = FindApprovalHistoryEntry(soa, app);
+        // 2. Resolve the Evaluator / endorsing officer who approved or endorsed the application/SOA
+        var historyApproval = FindApprovalHistoryEntry(soa, app, isApproved);
         if (historyApproval != null && !string.IsNullOrWhiteSpace(historyApproval.StaffName))
         {
             var configuredHistoryTitle = SignatoryTitleResolver.TryResolveConfiguredTitleForName(
@@ -208,7 +221,7 @@ public static class SoaSignatoryResolver
                 : FormatRoleTitle(
                     !string.IsNullOrWhiteSpace(historyApproval.StaffRole)
                         ? historyApproval.StaffRole.Trim()
-                        : "Approving Officer",
+                        : "Evaluator",
                     regionLabel);
 
             return new ResolvedSoaApproverSignatory(
@@ -231,40 +244,50 @@ public static class SoaSignatoryResolver
 
     private static ApprovalHistorySnapshot? FindApprovalHistoryEntry(
         StatementOfAccount? soa,
-        EDGE.Domain.Entities.Application? app)
+        EDGE.Domain.Entities.Application? app,
+        bool isApproved)
     {
-        var soaApproval = (soa?.Histories ?? Enumerable.Empty<SoaHistory>())
-            .Where(h => !string.IsNullOrWhiteSpace(h.StaffName) &&
-                        (h.ToStatus == SoaStatus.Approved ||
-                         (h.Action != null && h.Action.Contains("approved", StringComparison.OrdinalIgnoreCase))))
-            .OrderByDescending(h => h.Timestamp)
-            .Select(h => new ApprovalHistorySnapshot(h.StaffName, h.StaffRole, h.PerformedByUserId, h.Timestamp))
-            .FirstOrDefault();
-
-        if (soaApproval != null)
+        if (isApproved)
         {
-            return soaApproval;
+            // Priority 1: Evaluator who approved/endorsed the assessment/SOA for Order of Payment (excluding Accountant/Cashier - Row 60)
+            var soaEvaluatorApproval = (soa?.Histories ?? Enumerable.Empty<SoaHistory>())
+                .Where(h => !string.IsNullOrWhiteSpace(h.StaffName) &&
+                            !IsFinanceOrCashierRole(h.StaffRole) &&
+                            (h.ToStatus == SoaStatus.ForOrderOfPayment ||
+                             h.ToStatus == SoaStatus.Approved ||
+                             (h.Action != null && (h.Action.Contains("approved", StringComparison.OrdinalIgnoreCase) ||
+                                                   h.Action.Contains("endorsed", StringComparison.OrdinalIgnoreCase)))))
+                .OrderByDescending(h => h.Timestamp)
+                .Select(h => new ApprovalHistorySnapshot(h.StaffName, h.StaffRole, h.PerformedByUserId, h.Timestamp))
+                .FirstOrDefault();
+
+            if (soaEvaluatorApproval != null)
+            {
+                return soaEvaluatorApproval;
+            }
+
+            // Priority 2: Application history where Evaluator approved/endorsed to Accountant (ForAccountant) or completed evaluation
+            var appEvaluatorApproval = (app?.Histories ?? Enumerable.Empty<ApplicationHistory>())
+                .Where(h => !string.IsNullOrWhiteSpace(h.StaffName) &&
+                            !IsFinanceOrCashierRole(h.StaffRole) &&
+                            (h.ToStatus == ApplicationStatus.ForAccountant ||
+                             (h.Action != null && (h.Action.Contains("Evaluation Completed", StringComparison.OrdinalIgnoreCase) ||
+                                                   h.Action.Contains("Assessment approved", StringComparison.OrdinalIgnoreCase) ||
+                                                   h.Action.Contains("Endorsed", StringComparison.OrdinalIgnoreCase)))))
+                .OrderByDescending(h => h.Timestamp)
+                .Select(h => new ApprovalHistorySnapshot(h.StaffName, h.StaffRole, h.PerformedByUserId, h.Timestamp))
+                .FirstOrDefault();
+
+            if (appEvaluatorApproval != null)
+            {
+                return appEvaluatorApproval;
+            }
         }
 
-        var appApproval = (app?.Histories ?? Enumerable.Empty<ApplicationHistory>())
-            .Where(h => !string.IsNullOrWhiteSpace(h.StaffName) &&
-                        h.Action != null &&
-                        (h.Action.Contains("SOA Approved", StringComparison.OrdinalIgnoreCase) ||
-                         h.Action.Contains("Order of Payment generated", StringComparison.OrdinalIgnoreCase) ||
-                         (h.ToStatus == ApplicationStatus.PendingPayment &&
-                          h.Action.Contains("Approved", StringComparison.OrdinalIgnoreCase))))
-            .OrderByDescending(h => h.Timestamp)
-            .Select(h => new ApprovalHistorySnapshot(h.StaffName, h.StaffRole, h.PerformedByUserId, h.Timestamp))
-            .FirstOrDefault();
-
-        if (appApproval != null)
-        {
-            return appApproval;
-        }
-
-        // Legacy Chief / Director endorsement history fallback when no explicit SOA approval history exists
+        // Priority 3: Legacy Chief / Director endorsement history fallback when no explicit evaluator approval history exists
         return (app?.Histories ?? Enumerable.Empty<ApplicationHistory>())
             .Where(h => !string.IsNullOrWhiteSpace(h.StaffName) &&
+                        !IsFinanceOrCashierRole(h.StaffRole) &&
                         ((h.StaffRole != null && (h.StaffRole.Contains("Chief", StringComparison.OrdinalIgnoreCase) ||
                                                   h.StaffRole.Contains("CEOD", StringComparison.OrdinalIgnoreCase) ||
                                                   h.StaffRole.Contains("Director", StringComparison.OrdinalIgnoreCase))) ||

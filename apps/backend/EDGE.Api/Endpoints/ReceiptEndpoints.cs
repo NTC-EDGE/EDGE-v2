@@ -496,8 +496,8 @@ public static class ReceiptEndpoints
 
             if (receipt == null)
             {
-                var receipts = await receiptRepository.GetByTenantAsync(app.TenantId, cancellationToken: cancellationToken);
-                receipt = receipts.OrderByDescending(r => r.IssuedAt).FirstOrDefault(r => r.ApplicationId == id || (paidOp != null && r.OrderOfPaymentId == paidOp.Id));
+                var appReceipts = await receiptRepository.GetByApplicationIdAsync(id, cancellationToken);
+                receipt = appReceipts.OrderByDescending(r => r.IssuedAt).FirstOrDefault();
             }
         }
 

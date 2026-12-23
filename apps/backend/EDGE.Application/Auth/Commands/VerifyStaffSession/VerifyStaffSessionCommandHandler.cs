@@ -54,14 +54,15 @@ public class VerifyStaffSessionCommandHandler : IRequestHandler<VerifyStaffSessi
         var rawUserId = _currentUserService.UserId;
         var selectedRegionInput = request.SelectedRegion.Trim();
 
-        // 1. Fetch available administrative regions to compare codes and names
+        // 1. Fetch available administrative regions to compare codes and names (prefer exact Code/Name match; avoid StartsWith("I") matching "II"/"III"/"IV-A" - Row 81)
         var allRegions = await _geographicRepository.GetRegionsAsync(activeOnly: true, cancellationToken) ?? new List<Region>();
-        var targetRegion = allRegions.FirstOrDefault(r =>
-            string.Equals(r.Code, selectedRegionInput, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(r.Name, selectedRegionInput, StringComparison.OrdinalIgnoreCase) ||
-            selectedRegionInput.StartsWith(r.Code, StringComparison.OrdinalIgnoreCase) ||
-            selectedRegionInput.Contains(r.Name, StringComparison.OrdinalIgnoreCase)
-        ) ?? allRegions.FirstOrDefault(r => string.Equals(r.Code, "NCR", StringComparison.OrdinalIgnoreCase));
+        var targetRegion =
+            allRegions.FirstOrDefault(r => string.Equals(r.Code, selectedRegionInput, StringComparison.OrdinalIgnoreCase)) ??
+            allRegions.FirstOrDefault(r => string.Equals(r.Name, selectedRegionInput, StringComparison.OrdinalIgnoreCase)) ??
+            allRegions.FirstOrDefault(r =>
+                !string.IsNullOrWhiteSpace(selectedRegionInput) &&
+                (selectedRegionInput.Contains(r.Name, StringComparison.OrdinalIgnoreCase) ||
+                 r.Name.Contains(selectedRegionInput, StringComparison.OrdinalIgnoreCase)));
 
         var regionCode = targetRegion?.Code ?? (!string.IsNullOrWhiteSpace(selectedRegionInput) ? selectedRegionInput : "NCR");
         var regionName = targetRegion?.Name ?? (regionCode.Equals("NCR", StringComparison.OrdinalIgnoreCase) ? "National Capital Region" : $"Region {regionCode}");

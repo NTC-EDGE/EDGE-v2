@@ -381,10 +381,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             suffix: verifiedClaims.suffix ?? undefined,
           });
         } catch (err: unknown) {
-          if (isHttpStatusError(err, 401) || isHttpStatusError(err, 403)) {
+          // Only evict on confirmed 401 authentication failure — never log out SuperAdmin/staff on 403 authorization responses (Row 30)
+          if (isHttpStatusError(err, 401)) {
             await logout();
           }
-          // Transient network/5xx errors must not evict an active staff session
+          // Transient network/5xx or 403 responses must not evict an active staff session
         } finally {
           isVerifyingUnauthorizedRef.current = false;
         }
@@ -611,16 +612,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             if (Platform.OS === "web") {
               storeOneTimeSsoError(
                 "edge_internal_sso_error",
-                "Your session could not be verified. Please sign in again."
+                "Your session could not be verified for the Internal portal. Please sign in with an authorized staff account."
               );
             }
-            try {
-              if (signOutRef.current !== undefined) {
-                await signOutRef.current();
-              }
-            } catch {
-              // Ignore Clerk signOut error
-            }
+            // Do NOT auto-call global Clerk signOut() here so sessions open in Admin/Client portals
+            // in the same browser are not unexpectedly terminated (Row 82).
           }
 
           setIsRestoringSession(false);

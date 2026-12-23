@@ -655,12 +655,23 @@ export function GenerateSoaModal({
       noOfUnits: 1,
     };
 
-    const col1Items = baseItems.filter(
-      (it) =>
-        (typeof it.particularColumnIndex === 'number' && it.particularColumnIndex > 0
+    const isModificationApp =
+      Boolean(app.includeModification) ||
+      (app.serviceVariantName ?? '').toLowerCase().includes('modif') ||
+      (app.combinationLabel ?? '').toLowerCase().includes('modif');
+
+    const col1Items = baseItems.filter((it) => {
+      const col =
+        typeof it.particularColumnIndex === 'number' && it.particularColumnIndex > 0
           ? it.particularColumnIndex
-          : 1) === 1 && !it.isTax
-    );
+          : 1;
+      if (col !== 1 || it.isTax) return false;
+      if (isModificationApp) {
+        const code = (it.itemCode ?? '').trim().toUpperCase();
+        if (code === 'FF' || code === 'MOD') return false;
+      }
+      return true;
+    });
 
     const clonedItems: EditableLineItem[] =
       col1Items.length > 0
@@ -804,8 +815,20 @@ export function GenerateSoaModal({
       return;
     }
 
+    const isModificationApp =
+      Boolean(app.includeModification) ||
+      (app.serviceVariantName ?? '').toLowerCase().includes('modif') ||
+      (app.combinationLabel ?? '').toLowerCase().includes('modif');
+
     const mapped = mapCalculatedFeesToEditableItems(res.data.lineItems, `col${colIdx}`)
-      .filter((li) => !(colIdx > 1 && li.isTax && !chargeDstPerDocument))
+      .filter((li) => {
+        if (colIdx > 1 && li.isTax && !chargeDstPerDocument) return false;
+        if (colIdx > 1 && isModificationApp) {
+          const code = (li.itemCode ?? '').trim().toUpperCase();
+          if (code === 'FF' || code === 'MOD') return false;
+        }
+        return true;
+      })
       .map((li) => ({
         ...li,
         particularColumnIndex: colIdx,

@@ -938,7 +938,7 @@ public class FormRepository : IFormRepository
         }
     }
 
-    private async Task<Form?> GetByIdNoTrackingAsync(Guid id, CancellationToken cancellationToken = default)
+    private async Task<Form?> GetByIdNoTrackingAsync(Guid id, bool includeSuperset = true, CancellationToken cancellationToken = default)
     {
         var form = await _context.Forms
             .IgnoreQueryFilters()
@@ -954,7 +954,7 @@ public class FormRepository : IFormRepository
 
         if (form != null)
         {
-            if (form.ServiceId != Guid.Empty && !form.ServiceVariantId.HasValue && form.IsActive)
+            if (includeSuperset && form.ServiceId != Guid.Empty && !form.ServiceVariantId.HasValue && form.IsActive)
             {
                 var groupIds = GetCanonicalServiceGroupIds(form.ServiceId);
                 var siblingForms = await _context.Forms
@@ -2055,9 +2055,9 @@ public class FormRepository : IFormRepository
             await _context.SaveChangesAsync(cancellationToken);
         }
 
-        // Return a fresh AsNoTracking projection so in-memory superset/dedup helpers
-        // never mutate tracked EF Core entities before subsequent Sync/SaveChanges calls.
-        return await GetByIdNoTrackingAsync(form.Id, cancellationToken) ?? form;
+        // Return a fresh AsNoTracking projection without in-memory superset resurrection
+        // so deleted Base Form fields stay deleted before SyncBaseFormToVariantFormsAsync runs (Row 74).
+        return await GetByIdNoTrackingAsync(form.Id, includeSuperset: false, cancellationToken) ?? form;
     }
 
     private async Task DeactivateOtherActiveFormsInScopeAsync(Form activeForm, CancellationToken cancellationToken)
@@ -2358,11 +2358,9 @@ public class FormRepository : IFormRepository
                 var updatedCond = AddVariantExclusionToCondition(bsf.VisibilityCondition, variant, variantDisplayName);
                 if (updatedCond != bsf.VisibilityCondition)
                 {
+                    // Store per-variant exclusion strictly on SectionField.VisibilityCondition;
+                    // never mutate the shared Field.ValidationRules row across forms/services (Row 74).
                     bsf.VisibilityCondition = updatedCond;
-                    if (bsf.Field != null)
-                    {
-                        bsf.Field.ValidationRules = MergeConditionIntoValidationRules(bsf.Field.ValidationRules, updatedCond);
-                    }
                     anyChanges = true;
                 }
             }
@@ -2935,9 +2933,8 @@ public class FormRepository : IFormRepository
             .Include(f => f.Sections.Where(fs => !fs.IsDeleted).OrderBy(fs => fs.OrderIndex))
                 .ThenInclude(fs => fs.SectionFields.OrderBy(sf => sf.OrderIndex))
                     .ThenInclude(sf => sf.Field)
-            .Where(f => f.ServiceVariantId == variantId && !f.IsDeleted)
-            .OrderByDescending(f => f.IsActive)
-            .ThenByDescending(f => f.CreatedAt)
+            .Where(f => f.ServiceVariantId == variantId && f.IsActive && !f.IsDeleted)
+            .OrderByDescending(f => f.LastModifiedAt ?? f.CreatedAt)
             .FirstOrDefaultAsync(cancellationToken);
 
         if (form != null)

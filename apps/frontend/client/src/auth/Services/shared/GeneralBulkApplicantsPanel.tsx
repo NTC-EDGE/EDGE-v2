@@ -34,6 +34,7 @@ import {
   hasManualApplicantEntries,
   getManualEntriesCount,
 } from "./spreadsheet";
+import { BulkImportValidationModal } from "./spreadsheet/BulkImportValidationModal";
 import { useServiceForm } from "./hooks/useServiceForm";
 import { FormEvaluationContext } from "../../../shared/components/dynamic-form/dynamicFormUtils";
 import {
@@ -99,6 +100,7 @@ export function GeneralBulkApplicantsPanel({
   });
   const [importLoading, setImportLoading] = useState(false);
   const [pendingImportResult, setPendingImportResult] = useState<CsvParseResult | null>(null);
+  const [validationImportResult, setValidationImportResult] = useState<CsvParseResult | null>(null);
   const [fetchedVariants, setFetchedVariants] = useState<ServiceVariantInfo[]>([]);
   const [fetchedElements, setFetchedElements] = useState<ServiceVariantElementInfo[]>([]);
   const [fetchedRequirements, setFetchedRequirements] = useState<Array<ServiceRequirementItem | string>>([]);
@@ -425,11 +427,9 @@ export function GeneralBulkApplicantsPanel({
           return;
         }
 
-        if (parseResult.invalidCount > 0 && parseResult.validCount === 0) {
-          toast.error(
-            "Import Failed",
-            `All ${parseResult.totalRows} row(s) had formatting or validation errors.`
-          );
+        if (parseResult.invalidCount > 0) {
+          // Open detailed row/field validation summary modal instead of showing a generic toast (Row 79)
+          setValidationImportResult(parseResult);
           return;
         }
 
@@ -874,6 +874,26 @@ export function GeneralBulkApplicantsPanel({
         isAll={deleteDialog.isAll}
         onCancel={() => setDeleteDialog({ visible: false, count: 0, isAll: false, indicesToDelete: [] })}
         onConfirm={handleConfirmDelete}
+      />
+
+      <BulkImportValidationModal
+        visible={validationImportResult !== null}
+        parseResult={validationImportResult}
+        serviceName={service?.title ?? service?.name}
+        onProceedValidOnly={
+          validationImportResult && validationImportResult.validCount > 0
+            ? () => {
+                const res = validationImportResult;
+                setValidationImportResult(null);
+                if (hasManualApplicantEntries(applicants, isIndividualService)) {
+                  setPendingImportResult(res);
+                } else {
+                  finalizeSpreadsheetImport(res, "REPLACE");
+                }
+              }
+            : undefined
+        }
+        onClose={() => setValidationImportResult(null)}
       />
 
       <BulkImportConfirmModal

@@ -728,16 +728,26 @@ public static class StatementOfAccountPrintMapper
         // 8A. Resolve PREPARED BY:
         // Rule: The evaluator who evaluated / prepared the SOA. In multi-evaluator / re-evaluation
         // chains, the last evaluator who evaluated or approved the evaluation for the next stage.
-        var evaluatorHistory = allHistories.FirstOrDefault(h =>
-            h.ToStatus == EDGE.Domain.Enums.ApplicationStatus.ForAccountant ||
-            (h.StaffRole != null && h.StaffRole.Contains("Evaluator", StringComparison.OrdinalIgnoreCase)) ||
-            ((h.Action != null && (h.Action.Contains("Evaluation", StringComparison.OrdinalIgnoreCase) ||
-                                   h.Action.Contains("SOA", StringComparison.OrdinalIgnoreCase) ||
-                                   h.Action.Contains("Assessment", StringComparison.OrdinalIgnoreCase))) &&
-             (h.StaffRole == null || (!h.StaffRole.Contains("Accountant", StringComparison.OrdinalIgnoreCase) && !h.StaffRole.Contains("Cashier", StringComparison.OrdinalIgnoreCase)))));
+        // Never allow Accountant/Cashier records to overwrite the Evaluator ("PREPARED BY") signatory (Row 60).
+        static bool IsAccountantOrCashierRole(string? role) =>
+            !string.IsNullOrWhiteSpace(role) &&
+            (role.Contains("Accountant", StringComparison.OrdinalIgnoreCase) ||
+             role.Contains("Cashier", StringComparison.OrdinalIgnoreCase));
 
-        var soaEvaluatorHistory = soa?.Histories?.FirstOrDefault(h => h.Action == "Created" || (h.StaffRole != null && h.StaffRole.Contains("Evaluator", StringComparison.OrdinalIgnoreCase)));
-        var opEvaluatorHistory = activeOp?.Histories?.FirstOrDefault(h => h.StaffRole != null && h.StaffRole.Contains("Evaluator", StringComparison.OrdinalIgnoreCase));
+        var evaluatorHistory = allHistories.FirstOrDefault(h =>
+            !IsAccountantOrCashierRole(h.StaffRole) &&
+            (h.ToStatus == EDGE.Domain.Enums.ApplicationStatus.ForAccountant ||
+             (h.StaffRole != null && h.StaffRole.Contains("Evaluator", StringComparison.OrdinalIgnoreCase)) ||
+             (h.Action != null && (h.Action.Contains("Evaluation", StringComparison.OrdinalIgnoreCase) ||
+                                   h.Action.Contains("SOA", StringComparison.OrdinalIgnoreCase) ||
+                                   h.Action.Contains("Assessment", StringComparison.OrdinalIgnoreCase)))));
+
+        var soaEvaluatorHistory = soa?.Histories?.FirstOrDefault(h =>
+            !IsAccountantOrCashierRole(h.StaffRole) &&
+            (h.Action == "Created" || (h.StaffRole != null && h.StaffRole.Contains("Evaluator", StringComparison.OrdinalIgnoreCase))));
+        var opEvaluatorHistory = activeOp?.Histories?.FirstOrDefault(h =>
+            !IsAccountantOrCashierRole(h.StaffRole) &&
+            h.StaffRole != null && h.StaffRole.Contains("Evaluator", StringComparison.OrdinalIgnoreCase));
 
         var evaluatorName = evaluatorHistory?.StaffName
             ?? soaEvaluatorHistory?.StaffName

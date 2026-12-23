@@ -554,7 +554,7 @@ const ActiveMeetingRoomContent: React.FC<ActiveMeetingRoomContentProps> = ({
             </View>
           </View>
         ) : (
-          <ScrollView contentContainerStyle={styles.videoGrid}>
+          <ScrollView style={styles.videoGridScroll} contentContainerStyle={styles.videoGrid}>
             {currentParticipants.map((p) =>
               renderTileForParticipant(p, currentParticipants.length === 1 ? 'solo' : 'grid')
             )}
@@ -993,11 +993,18 @@ const styles = StyleSheet.create({
   },
   stageWrapper: {
     flex: 1,
+    width: '100%',
+    minWidth: 0,
+    minHeight: 0,
     flexDirection: 'row',
     position: 'relative',
+    overflow: 'hidden',
   },
   pairStage: {
     flex: 1,
+    width: '100%',
+    height: '100%',
+    minWidth: 0,
     padding: 16,
     justifyContent: 'center',
     alignItems: 'center',
@@ -1009,8 +1016,15 @@ const styles = StyleSheet.create({
     bottom: 20,
     zIndex: 25,
   },
+  videoGridScroll: {
+    flex: 1,
+    width: '100%',
+    minWidth: 0,
+  },
   videoGrid: {
     flexGrow: 1,
+    width: '100%',
+    minHeight: '100%',
     flexDirection: 'row',
     flexWrap: 'wrap',
     padding: 16,
@@ -1020,6 +1034,10 @@ const styles = StyleSheet.create({
   },
   screenShareLayout: {
     flex: 1,
+    width: '100%',
+    height: '100%',
+    minWidth: 0,
+    minHeight: 0,
     padding: 12,
     gap: 12,
     overflow: 'hidden',
@@ -1033,9 +1051,12 @@ const styles = StyleSheet.create({
   },
   screenShareMainStage: {
     flex: 1,
+    width: '100%',
+    height: '100%',
     minWidth: 0,
     minHeight: 240,
     justifyContent: 'center',
+    alignItems: 'stretch',
   },
   cameraStripContainerVertical: {
     width: 204,

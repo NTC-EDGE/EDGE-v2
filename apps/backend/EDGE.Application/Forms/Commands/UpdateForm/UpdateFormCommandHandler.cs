@@ -31,7 +31,7 @@ public class UpdateFormCommandHandler : IRequestHandler<UpdateFormCommand, ApiRe
 
     public async Task<ApiResponse<FormDto>> Handle(UpdateFormCommand request, CancellationToken cancellationToken)
     {
-        if (!request.ServiceVariantId.HasValue)
+        if (!request.ServiceVariantId.HasValue && !request.PropagateToCustomizedVariants)
         {
             var deletionError = await _formRepository.ValidateBaseFormDeletionsAsync(
                 request.Id,
@@ -73,6 +73,12 @@ public class UpdateFormCommandHandler : IRequestHandler<UpdateFormCommand, ApiRe
                 form,
                 request.PropagateToCustomizedVariants,
                 cancellationToken);
+
+            var reloadedForm = await _formRepository.GetByIdAsync(form.Id, cancellationToken);
+            if (reloadedForm != null)
+            {
+                form = reloadedForm;
+            }
         }
 
         if (_ruleSyncService != null && form.ServiceId != Guid.Empty && form.IsActive)

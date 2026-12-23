@@ -821,9 +821,11 @@ export function AdminSettingsScreen(): React.ReactElement {
               throw new Error(errorMsg);
             }
             showToast('Regional Configuration saved successfully!', 'success');
-            void refetchTenant();
-            void refetchTenants();
-            void refetchTenantConfig();
+            await Promise.all([
+              Promise.resolve(refetchTenant()),
+              Promise.resolve(refetchTenants()),
+              Promise.resolve(refetchTenantConfig()),
+            ]);
           }
 
           if (modalType === 'add-branch') {
