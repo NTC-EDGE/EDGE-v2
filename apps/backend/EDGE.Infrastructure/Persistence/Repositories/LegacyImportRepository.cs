@@ -64,7 +64,7 @@ public sealed class LegacyImportRepository : ILegacyImportRepository
             return null;
         }
 
-        var activeVariant = ResolveSelectedVariant(service.ServiceVariants, serviceVariantId);
+        var activeVariant = ResolveExplicitVariant(service.ServiceVariants, serviceVariantId);
         var form = await _formRepository.GetFormByServiceIdAsync(
             service.Id,
             activeVariant?.Id,
@@ -143,6 +143,8 @@ public sealed class LegacyImportRepository : ILegacyImportRepository
 
         var tabularSchemaByFieldId = eval.Schema?.TabularFields
             .ToDictionary(t => t.FieldId) ?? new Dictionary<Guid, LegacyImportTabularFieldSchemaDto>();
+
+        var variantFormIdCache = new Dictionary<Guid, Guid?>();
 
         foreach (var item in eval.Rows)
         {
@@ -336,7 +338,27 @@ public sealed class LegacyImportRepository : ILegacyImportRepository
 
             // Persist native FormSubmission + FormFieldValues so Application Review,
             // Evaluator Form Edit, Accountable Form PDF Printing, and Renewals work seamlessly
-            if (eval.Schema?.FormId is Guid formId && formId != Guid.Empty)
+            Guid? effectiveFormId = eval.Schema?.FormId;
+            if (val.ResolvedServiceVariantId is Guid rowVariantId && rowVariantId != Guid.Empty)
+            {
+                if (!variantFormIdCache.TryGetValue(rowVariantId, out var cachedVariantFormId))
+                {
+                    var variantForm = await _formRepository.GetFormByServiceIdAsync(
+                        serviceId,
+                        rowVariantId,
+                        null,
+                        cancellationToken);
+                    cachedVariantFormId = variantForm?.Id;
+                    variantFormIdCache[rowVariantId] = cachedVariantFormId;
+                }
+
+                if (cachedVariantFormId is Guid vFormId && vFormId != Guid.Empty)
+                {
+                    effectiveFormId = vFormId;
+                }
+            }
+
+            if (effectiveFormId is Guid formId && formId != Guid.Empty)
             {
                 var submissionId = Guid.NewGuid();
                 var submission = new FormSubmission
@@ -633,19 +655,26 @@ public sealed class LegacyImportRepository : ILegacyImportRepository
             return new BatchEvaluationContext(null, new Dictionary<string, Guid>(), orphanList, missingSvcRows);
         }
 
-        var selectedVariant = ResolveSelectedVariant(service.ServiceVariants, serviceVariantId);
+        var explicitVariant = ResolveExplicitVariant(service.ServiceVariants, serviceVariantId);
+        var activeVariants = (service.ServiceVariants ?? Array.Empty<ServiceVariant>())
+            .Where(v => !v.IsDeleted)
+            .OrderBy(v => v.Type == ServiceVariantType.New ? 0 : 1)
+            .ThenBy(v => v.Description ?? v.Type.ToString())
+            .ToList();
+
         var form = await _formRepository.GetFormByServiceIdAsync(
             service.Id,
-            selectedVariant?.Id,
+            explicitVariant?.Id,
             null,
             cancellationToken);
 
         var schema = LegacyImportFormSchemaResolver.Resolve(
             service,
             form,
-            selectedVariant,
+            explicitVariant,
             fieldOffices.Select(f => f.Name).ToList());
 
+        var fieldRules = LegacyImportFormSchemaResolver.ResolveFieldRuleMap(form);
         var applicantSyncFields = LegacyImportFormSchemaResolver.ResolveApplicantSyncFieldMap(form);
 
         // Pre-load candidate numbers & emails for single-query duplicate & client matching
@@ -723,13 +752,48 @@ public sealed class LegacyImportRepository : ILegacyImportRepository
             var errors = new List<string>();
             var warnings = new List<string>();
 
-            var rowVariant = !string.IsNullOrWhiteSpace(row.TransactionType)
-                ? MatchVariant(service.ServiceVariants, row.TransactionType!) ?? selectedVariant
-                : selectedVariant;
-
-            var variantLabel = rowVariant != null
-                ? LegacyImportFormSchemaResolver.FormatVariantDisplayName(rowVariant)
-                : (!string.IsNullOrWhiteSpace(row.TransactionType) ? row.TransactionType.Trim() : "New");
+            ServiceVariant? rowVariant = null;
+            string variantLabel;
+            if (activeVariants.Count == 0)
+            {
+                variantLabel = !string.IsNullOrWhiteSpace(row.TransactionType)
+                    ? row.TransactionType.Trim()
+                    : "Standard";
+            }
+            else if (!string.IsNullOrWhiteSpace(row.TransactionType))
+            {
+                var matched = MatchVariant(activeVariants, row.TransactionType!);
+                if (matched != null)
+                {
+                    rowVariant = matched;
+                    variantLabel = LegacyImportFormSchemaResolver.FormatVariantDisplayName(matched);
+                }
+                else
+                {
+                    variantLabel = row.TransactionType.Trim();
+                    errors.Add($"Unknown Service Variant '{variantLabel}'. Select a valid option from the Service Variant dropdown.");
+                }
+            }
+            else if (explicitVariant != null)
+            {
+                rowVariant = explicitVariant;
+                variantLabel = LegacyImportFormSchemaResolver.FormatVariantDisplayName(explicitVariant);
+            }
+            else if (activeVariants.Count == 1)
+            {
+                rowVariant = activeVariants[0];
+                variantLabel = LegacyImportFormSchemaResolver.FormatVariantDisplayName(activeVariants[0]);
+            }
+            else
+            {
+                variantLabel = string.Empty;
+                var sampleOpts = activeVariants
+                    .Take(5)
+                    .Select(LegacyImportFormSchemaResolver.FormatVariantDisplayName)
+                    .ToList();
+                var moreSuffix = activeVariants.Count > 5 ? $", +{activeVariants.Count - 5} more" : string.Empty;
+                errors.Add($"Service Variant is required. Select one of: {string.Join(", ", sampleOpts)}{moreSuffix}.");
+            }
 
             var profile = IssuedDocumentTypeHelper.ResolveProfile(service.Code, service.Name, categoryName, variantLabel);
             var resolvedDocType = !string.IsNullOrWhiteSpace(row.DocumentType)
@@ -813,16 +877,26 @@ public sealed class LegacyImportRepository : ILegacyImportRepository
                 }
             }
 
-            // 5. Validate Service-Specific Scalar Form Builder Fields
+            // 5. Validate Service-Specific Scalar Form Builder Fields (variant-aware per row)
             var resolvedScalarValues = new Dictionary<Guid, string>();
+            var serviceVariantTargetLabel = rowVariant != null
+                ? $"{service.Name} ({variantLabel})"
+                : service.Name;
+
             foreach (var scalar in schema.ScalarFields)
             {
+                fieldRules.TryGetValue(scalar.FieldId, out var scalarRule);
+                var isRequiredForRow = LegacyImportFormSchemaResolver.IsFieldRequiredForVariant(
+                    scalarRule,
+                    rowVariant,
+                    scalar.IsRequired);
+
                 var rawVal = ReadSubmittedScalarValue(row.FormFieldValues, scalar);
                 if (string.IsNullOrWhiteSpace(rawVal))
                 {
-                    if (scalar.IsRequired)
+                    if (isRequiredForRow)
                     {
-                        errors.Add($"{scalar.Label} is required for {service.Name}.");
+                        errors.Add($"{scalar.Label} is required for {serviceVariantTargetLabel}.");
                     }
                     continue;
                 }
@@ -852,6 +926,12 @@ public sealed class LegacyImportRepository : ILegacyImportRepository
 
             foreach (var tabular in schema.TabularFields)
             {
+                fieldRules.TryGetValue(tabular.FieldId, out var tabularRule);
+                var isTabularRequiredForRow = LegacyImportFormSchemaResolver.IsFieldRequiredForVariant(
+                    tabularRule,
+                    rowVariant,
+                    tabular.IsRequired);
+
                 var rawChildRows = ReadSubmittedTabularRows(row.TabularFieldRows, tabular);
                 var nonEmptyRows = rawChildRows
                     .Where(r => r != null && r.Values.Any(v => !string.IsNullOrWhiteSpace(v)))
@@ -859,9 +939,9 @@ public sealed class LegacyImportRepository : ILegacyImportRepository
 
                 if (nonEmptyRows.Count == 0)
                 {
-                    if (tabular.IsRequired)
+                    if (isTabularRequiredForRow)
                     {
-                        errors.Add($"At least one row in '{tabular.SheetName}' is required for {service.Name}.");
+                        errors.Add($"At least one row in '{tabular.SheetName}' is required for {serviceVariantTargetLabel}.");
                     }
                     continue;
                 }
@@ -1186,35 +1266,59 @@ public sealed class LegacyImportRepository : ILegacyImportRepository
         return list;
     }
 
-    private static ServiceVariant? ResolveSelectedVariant(
+    private static ServiceVariant? ResolveExplicitVariant(
         ICollection<ServiceVariant>? variants,
         Guid? explicitVariantId)
     {
+        if (!explicitVariantId.HasValue || explicitVariantId.Value == Guid.Empty) return null;
         if (variants == null || variants.Count == 0) return null;
-        var active = variants.Where(v => !v.IsDeleted).ToList();
-        if (active.Count == 0) return null;
 
-        if (explicitVariantId.HasValue && explicitVariantId.Value != Guid.Empty)
-        {
-            var matched = active.FirstOrDefault(v => v.Id == explicitVariantId.Value);
-            if (matched != null) return matched;
-        }
-
-        return active.FirstOrDefault(v => v.Type == ServiceVariantType.New) ?? active[0];
+        return variants.FirstOrDefault(v => !v.IsDeleted && v.Id == explicitVariantId.Value);
     }
 
-    private static ServiceVariant? MatchVariant(ICollection<ServiceVariant>? variants, string transactionType)
+    private static ServiceVariant? MatchVariant(IReadOnlyList<ServiceVariant> active, string transactionType)
     {
-        if (variants == null || variants.Count == 0) return null;
-        var active = variants.Where(v => !v.IsDeleted).ToList();
-        if (active.Count == 0) return null;
+        if (active.Count == 0 || string.IsNullOrWhiteSpace(transactionType)) return null;
 
-        var target = transactionType.Trim().ToLowerInvariant();
-        var byType = active.FirstOrDefault(v =>
-            v.Type.ToString().Equals(target, StringComparison.OrdinalIgnoreCase) ||
-            LegacyImportFormSchemaResolver.FormatVariantDisplayName(v).Equals(target, StringComparison.OrdinalIgnoreCase) ||
-            (!string.IsNullOrWhiteSpace(v.Description) && v.Description.Contains(target, StringComparison.OrdinalIgnoreCase)));
-        return byType;
+        var trimmed = transactionType.Trim();
+
+        // 1. Exact case-insensitive match on formatted dropdown display name (e.g. "Class A (New)" or "Renewal")
+        var byDisplay = active.FirstOrDefault(v =>
+            string.Equals(LegacyImportFormSchemaResolver.FormatVariantDisplayName(v), trimmed, StringComparison.OrdinalIgnoreCase));
+        if (byDisplay != null) return byDisplay;
+
+        // 2. Exact case-insensitive match on raw Description
+        var byDesc = active.Where(v =>
+            !string.IsNullOrWhiteSpace(v.Description) &&
+            string.Equals(v.Description.Trim(), trimmed, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (byDesc.Count == 1) return byDesc[0];
+
+        // 3. Exact case-insensitive match on ServiceVariantType enum / friendly label (only when unambiguous)
+        static string GetFriendlyTypeLabel(ServiceVariantType t) => t switch
+        {
+            ServiceVariantType.NA => string.Empty,
+            ServiceVariantType.FirstTaker => "First Taker",
+            ServiceVariantType.CivicActionGroup => "Civic Action Group",
+            _ => t.ToString()
+        };
+
+        var byType = active.Where(v =>
+            v.Type != ServiceVariantType.NA &&
+            (string.Equals(v.Type.ToString(), trimmed, StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(GetFriendlyTypeLabel(v.Type), trimmed, StringComparison.OrdinalIgnoreCase))).ToList();
+        if (byType.Count == 1) return byType[0];
+
+        // 4. Normalized alphanumeric match (ignores spacing/punctuation differences) when unambiguous
+        var targetNorm = NormalizeToken(trimmed);
+        if (targetNorm.Length > 0)
+        {
+            var byNorm = active.Where(v =>
+                NormalizeToken(LegacyImportFormSchemaResolver.FormatVariantDisplayName(v)) == targetNorm ||
+                (!string.IsNullOrWhiteSpace(v.Description) && NormalizeToken(v.Description) == targetNorm)).ToList();
+            if (byNorm.Count == 1) return byNorm[0];
+        }
+
+        return null;
     }
 
     private static bool TryParseFlexibleDate(string? raw, out DateTime parsed)

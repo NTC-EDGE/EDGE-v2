@@ -238,6 +238,13 @@ export function buildLegacyImportXlsxTemplate(
   options?: { defaultSourceSystem?: string }
 ): { filename: string; bytes: Uint8Array } {
   const sampleRecordKey = 'LEG-SAMPLE-001';
+  const uniqueVariants = Array.from(
+    new Set(schema.variants.map((v) => v.displayName.trim()).filter((v) => v.length > 0))
+  );
+  const hasVariants = uniqueVariants.length > 0;
+  const variantHeader = uniqueVariants.length > 1 ? 'Service Variant *' : 'Service Variant';
+  const sampleVariant = uniqueVariants[0] ?? '';
+
   const uniqueOffices = Array.from(
     new Set(schema.fieldOffices.map((o) => o.trim()).filter((o) => o.length > 0))
   );
@@ -247,10 +254,12 @@ export function buildLegacyImportXlsxTemplate(
       ? `Sample (${options.defaultSourceSystem.trim()}) - replace or delete before uploading`
       : 'Sample row - replace or delete before uploading';
 
-  // Sheet 1: Transactions (Core + Scalar Form Builder fields)
-  const sheet1Headers: string[] = [...LEGACY_IMPORT_CORE_HEADERS];
-  const sheet1Sample: string[] = [
-    sampleRecordKey,
+  // Sheet 1: Transactions (Core + optional Service Variant dropdown + Scalar Form Builder fields)
+  const sheet1Headers: string[] = hasVariants
+    ? [LEGACY_IMPORT_CORE_HEADERS[0], variantHeader, ...LEGACY_IMPORT_CORE_HEADERS.slice(1)]
+    : [...LEGACY_IMPORT_CORE_HEADERS];
+
+  const baseSampleRest: string[] = [
     sampleOffice,
     'Individual',
     '',
@@ -271,6 +280,10 @@ export function buildLegacyImportXlsxTemplate(
     sourceNote,
   ];
 
+  const sheet1Sample: string[] = hasVariants
+    ? [sampleRecordKey, sampleVariant, ...baseSampleRest]
+    : [sampleRecordKey, ...baseSampleRest];
+
   const sheet1Dropdowns: XlsxDropdownValidation[] = [
     {
       header: 'Applicant Type *',
@@ -278,6 +291,14 @@ export function buildLegacyImportXlsxTemplate(
       allowedOptions: ['Individual', 'Company'],
     },
   ];
+
+  if (hasVariants) {
+    sheet1Dropdowns.push({
+      header: variantHeader,
+      label: 'Service Variant',
+      allowedOptions: uniqueVariants,
+    });
+  }
 
   if (uniqueOffices.length > 0) {
     sheet1Dropdowns.push({
@@ -348,17 +369,9 @@ export function buildLegacyImportXlsxTemplate(
     .replace(/[^a-zA-Z0-9]+/g, '_')
     .replace(/^_+|_+$/g, '')
     .slice(0, 36);
-  const variantSlug =
-    typeof schema.selectedVariantName === 'string' && schema.selectedVariantName.trim().length > 0
-      ? `_${schema.selectedVariantName
-          .trim()
-          .replace(/[^a-zA-Z0-9]+/g, '_')
-          .replace(/^_+|_+$/g, '')
-          .slice(0, 20)}`
-      : '';
 
   return {
-    filename: `NTC_EDGE_Legacy_${svcSlug}${variantSlug}.xlsx`,
+    filename: `NTC_EDGE_Legacy_${svcSlug}.xlsx`,
     bytes,
   };
 }
@@ -474,7 +487,13 @@ function matchCanonicalColumn(normalizedHeader: string): CanonicalColumnKey | nu
   if (normalizedHeader === 'service' || normalizedHeader === 'servicecode' || normalizedHeader === 'servicename') {
     return 'service';
   }
-  if (normalizedHeader === 'transactiontype' || normalizedHeader === 'variant') {
+  if (
+    normalizedHeader === 'servicevariant' ||
+    normalizedHeader === 'servicevarianttype' ||
+    normalizedHeader === 'transactiontype' ||
+    normalizedHeader === 'applicationtype' ||
+    normalizedHeader === 'variant'
+  ) {
     return 'transactionType';
   }
   if (normalizedHeader === 'documenttype' || normalizedHeader === 'authorizationtype' || normalizedHeader === 'doctype') {
@@ -843,7 +862,7 @@ export async function parseLegacyImportFileBytes(
       rowNumber: excelRowNum,
       recordKey: effectiveKey || undefined,
       service: bucket.service || schema.serviceName,
-      transactionType: bucket.transactionType || schema.selectedVariantName || undefined,
+      transactionType: bucket.transactionType || undefined,
       documentType: bucket.documentType || undefined,
       fieldOffice: bucket.fieldOffice || undefined,
       applicantType: inferredApplicantType,
@@ -983,8 +1002,13 @@ export function buildLegacyErrorRowsCsv(
   }
 
   const scalarFields = schema?.scalarFields ?? [];
+  const hasVariants = (schema?.variants.length ?? 0) > 0;
+  const variantHeader = (schema?.variants.length ?? 0) > 1 ? 'Service Variant *' : 'Service Variant';
+  const baseHeaders = hasVariants
+    ? [LEGACY_IMPORT_CORE_HEADERS[0], variantHeader, ...LEGACY_IMPORT_CORE_HEADERS.slice(1)]
+    : [...LEGACY_IMPORT_CORE_HEADERS];
   const headers: string[] = [
-    ...LEGACY_IMPORT_CORE_HEADERS,
+    ...baseHeaders,
     ...scalarFields.map((s) => (s.isRequired ? `${s.label} *` : s.label)),
     'Linked Child Rows',
     'Import Errors',
@@ -996,8 +1020,7 @@ export function buildLegacyErrorRowsCsv(
     if (val === undefined || val.status !== 'Error') continue;
 
     const scalarCells = scalarFields.map((s) => row.formFieldValues?.[s.fieldId] ?? '');
-    const cells: string[] = [
-      row.recordKey ?? '',
+    const trailingCells: string[] = [
       row.fieldOffice ?? '',
       row.applicantType,
       row.companyName ?? '',
@@ -1020,6 +1043,9 @@ export function buildLegacyErrorRowsCsv(
       String(val.childEquipmentRowCount),
       val.errors.join(' | '),
     ];
+    const cells: string[] = hasVariants
+      ? [row.recordKey ?? '', row.transactionType ?? '', ...trailingCells]
+      : [row.recordKey ?? '', ...trailingCells];
     lines.push(cells.map(escapeCsvCell).join(','));
   }
 

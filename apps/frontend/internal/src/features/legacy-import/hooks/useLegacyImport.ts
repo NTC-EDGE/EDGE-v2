@@ -67,13 +67,11 @@ export function useLegacyImport() {
     defaultValues: {
       sourceSystem: 'MS Access',
       serviceId: '',
-      serviceVariantId: '',
       skipDuplicates: true,
     },
   });
 
   const watchedServiceId = form.watch('serviceId');
-  const watchedVariantId = form.watch('serviceVariantId');
 
   const [activeTab, setActiveTab] = useState<'upload' | 'history'>('upload');
   const [templateSchema, setTemplateSchema] = useState<LegacyImportServiceSchemaDto | null>(null);
@@ -119,7 +117,7 @@ export function useLegacyImport() {
       .sort((a, b) => a.label.localeCompare(b.label));
   }, [services]);
 
-  // Fetch Form Builder template schema whenever Service or Variant changes
+  // Fetch Service-level Form Builder template schema whenever Service changes
   useEffect(() => {
     const trimmedServiceId = watchedServiceId.trim();
     if (trimmedServiceId.length === 0) {
@@ -136,7 +134,6 @@ export function useLegacyImport() {
     void (async () => {
       const [schema, err] = await legacyImportService.getTemplateSchema({
         serviceId: trimmedServiceId,
-        serviceVariantId: watchedVariantId.trim() || undefined,
         tenantId: activeTenantId,
       });
 
@@ -150,36 +147,13 @@ export function useLegacyImport() {
       }
 
       setTemplateSchema(schema);
-      if (
-        watchedVariantId.trim().length === 0 &&
-        typeof schema.selectedVariantId === 'string' &&
-        schema.selectedVariantId.length > 0
-      ) {
-        form.setValue('serviceVariantId', schema.selectedVariantId);
-      }
     })();
-  }, [watchedServiceId, watchedVariantId, activeTenantId, form]);
+  }, [watchedServiceId, activeTenantId]);
 
   const handleSelectService = useCallback(
     (nextServiceId: string) => {
       form.setValue('serviceId', nextServiceId, { shouldValidate: true });
-      form.setValue('serviceVariantId', '');
       // Reset any uploaded preview from a different service
-      setUploadedFileName(null);
-      setParsedRows([]);
-      setOrphanChildRows([]);
-      setValidation(null);
-      setCommitResult(null);
-      setErrorBanner(null);
-      setStatusFilter('All');
-      setPreviewPage(1);
-    },
-    [form]
-  );
-
-  const handleSelectVariant = useCallback(
-    (nextVariantId: string) => {
-      form.setValue('serviceVariantId', nextVariantId);
       setUploadedFileName(null);
       setParsedRows([]);
       setOrphanChildRows([]);
@@ -274,7 +248,6 @@ export function useLegacyImport() {
         const [res, err] = await legacyImportService.validateBatch({
           targetTenantId: activeTenantId,
           serviceId: schema.serviceId,
-          serviceVariantId: values.serviceVariantId.trim() || schema.selectedVariantId || undefined,
           sourceSystem: values.sourceSystem,
           rows: chunk,
           orphanChildRows: start === 0 ? orphans : undefined,
@@ -455,7 +428,6 @@ export function useLegacyImport() {
       const [res, err] = await legacyImportService.commitBatch({
         targetTenantId: activeTenantId,
         serviceId: templateSchema.serviceId,
-        serviceVariantId: values.serviceVariantId.trim() || templateSchema.selectedVariantId || undefined,
         sourceSystem: values.sourceSystem.trim() || 'MS Access',
         batchCode: sharedBatchCode,
         skipDuplicates: values.skipDuplicates,
@@ -542,7 +514,6 @@ export function useLegacyImport() {
     isLoadingSchema,
     schemaError,
     handleSelectService,
-    handleSelectVariant,
     uploadedFileName,
     parsedRows,
     parsedRowsByNumber,

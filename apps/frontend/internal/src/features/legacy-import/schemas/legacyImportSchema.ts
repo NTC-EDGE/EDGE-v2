@@ -26,7 +26,6 @@ export const legacyImportConfigSchema = z.object({
     .min(2, 'Enter a source system name (e.g., MS Access).')
     .max(100, 'Source system must not exceed 100 characters.'),
   serviceId: z.string().trim().min(1, 'Select a target service first.'),
-  serviceVariantId: z.string(),
   skipDuplicates: z.boolean(),
 });
 

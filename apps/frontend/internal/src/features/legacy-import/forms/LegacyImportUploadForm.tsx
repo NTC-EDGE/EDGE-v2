@@ -36,7 +36,6 @@ export interface LegacyImportUploadFormProps {
   isBusy: boolean;
   uploadedFileName: string | null;
   onSelectService: (serviceId: string) => void;
-  onSelectVariant: (variantId: string) => void;
   onDownloadTemplate: () => void;
   onPickFile: () => void;
   onDropWebFile: (file: File) => void;
@@ -51,7 +50,6 @@ export function LegacyImportUploadForm({
   isBusy,
   uploadedFileName,
   onSelectService,
-  onSelectVariant,
   onDownloadTemplate,
   onPickFile,
   onDropWebFile,
@@ -66,7 +64,6 @@ export function LegacyImportUploadForm({
   const dropZoneRef = useRef<View | null>(null);
 
   const selectedServiceId = form.watch('serviceId');
-  const selectedVariantId = form.watch('serviceVariantId');
   const sourceSystem = form.watch('sourceSystem');
   const sourceError = form.formState.errors.sourceSystem?.message;
   const serviceError = form.formState.errors.serviceId?.message;
@@ -255,53 +252,6 @@ export function LegacyImportUploadForm({
           )}
         </View>
 
-        {/* Transaction Type / Variant Selector (when service has variants) */}
-        {templateSchema !== null && templateSchema.variants.length > 0 && (
-          <View style={styles.fieldGroup}>
-            <Text style={[styles.label, { color: colors.text }]}>Transaction Type</Text>
-            <View style={styles.presetRow}>
-              {templateSchema.variants.map((variant) => {
-                const active =
-                  selectedVariantId === variant.id ||
-                  (selectedVariantId.length === 0 && templateSchema.selectedVariantId === variant.id);
-                return (
-                  <Pressable
-                    key={variant.id}
-                    onPress={() => onSelectVariant(variant.id)}
-                    style={[
-                      styles.presetChip,
-                      {
-                        backgroundColor: active
-                          ? isDark
-                            ? colors.neutral[700]
-                            : colors.brand.light
-                          : 'transparent',
-                        borderColor: active ? primaryBg : colors.border,
-                      },
-                      Platform.select({ web: { cursor: 'pointer' } }),
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.presetChipText,
-                        {
-                          color: active
-                            ? isDark
-                              ? colors.brand[400]
-                              : colors.brand.primary
-                            : colors.textMuted,
-                        },
-                      ]}
-                    >
-                      {variant.displayName}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-          </View>
-        )}
-
         {/* Live Form Builder Schema Summary */}
         {isLoadingSchema && (
           <View style={[styles.schemaLoadingBox, { backgroundColor: subtleBg, borderColor: colors.border }]}>
@@ -319,6 +269,15 @@ export function LegacyImportUploadForm({
         {templateSchema !== null && !isLoadingSchema && (
           <View style={[styles.schemaSummaryBox, { backgroundColor: subtleBg, borderColor: colors.border }]}>
             <View style={styles.schemaPillRow}>
+              {templateSchema.variants.length > 0 && (
+                <View style={[styles.schemaPill, { backgroundColor: isDark ? colors.neutral[900] : COLORS.neutral.white, borderColor: colors.border }]}>
+                  <Lucide name="list" size={12} color={isDark ? colors.brand[400] : colors.brand.primary} />
+                  <Text style={[styles.schemaPillText, { color: colors.text }]}>
+                    {templateSchema.variants.length} Variant{templateSchema.variants.length === 1 ? '' : 's'} (Excel dropdown)
+                  </Text>
+                </View>
+              )}
+
               <View style={[styles.schemaPill, { backgroundColor: isDark ? colors.neutral[900] : COLORS.neutral.white, borderColor: colors.border }]}>
                 <Lucide name="file-text" size={12} color={isDark ? colors.brand[400] : colors.brand.primary} />
                 <Text style={[styles.schemaPillText, { color: colors.text }]}>

@@ -525,4 +525,262 @@ public sealed class LegacyImportTests
         (await LegacyImportAccessGuard.CanAccessAsync(currentUserMock.Object, officerAuth.Object))
             .Should().BeTrue();
     }
+
+    [Fact]
+    public async Task ServiceLevelImport_ExposesAllVariantsInSchema_AndValidatesMixedVariantRowsAndSingleVariantAutoDefault()
+    {
+        await using var db = CreateDb();
+
+        var regionId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
+        var region = new Region { Id = regionId, Code = "R07", Name = "Region VII - Central Visayas" };
+        var tenant = new Tenant { Id = tenantId, Code = "NTC-R07", Name = "NTC Region VII", RegionId = regionId, Region = region };
+        db.Regions.Add(region);
+        db.Tenants.Add(tenant);
+
+        var licCat = new ServiceCategory { Id = Guid.NewGuid(), Name = "Licenses", Code = "LIC" };
+        db.ServiceCategories.Add(licCat);
+
+        var rslServiceId = Guid.NewGuid();
+        var rslService = new Service
+        {
+            Id = rslServiceId,
+            Code = "RSL-MIX",
+            Name = "Mixed Variant Radio License",
+            ServiceCategoryId = licCat.Id,
+            ServiceCategory = licCat
+        };
+        var rslNew = new ServiceVariant { Id = Guid.NewGuid(), ServiceId = rslServiceId, Description = "New", Type = ServiceVariantType.New };
+        var rslRenewal = new ServiceVariant { Id = Guid.NewGuid(), ServiceId = rslServiceId, Description = "Renewal", Type = ServiceVariantType.Renewal };
+        db.Services.Add(rslService);
+        db.ServiceVariants.AddRange(rslNew, rslRenewal);
+
+        var callSignFieldId = Guid.NewGuid();
+        var prevLicenseFieldId = Guid.NewGuid();
+        var formId = Guid.NewGuid();
+        db.Forms.Add(new Form
+        {
+            Id = formId,
+            ServiceId = rslServiceId,
+            Key = "rsl_mix_v1",
+            Name = "Mixed RSL Form",
+            Version = "1.0",
+            IsActive = true,
+            Sections = new List<FormSection>
+            {
+                new()
+                {
+                    Id = Guid.NewGuid(),
+                    FormId = formId,
+                    Key = "station_details",
+                    Title = "Station Details",
+                    OrderIndex = 0,
+                    SectionFields = new List<SectionField>
+                    {
+                        new()
+                        {
+                            Id = Guid.NewGuid(),
+                            FieldId = callSignFieldId,
+                            IsRequired = true,
+                            OrderIndex = 0,
+                            Field = new Field { Id = callSignFieldId, FieldType = "text", Label = "Call Sign" }
+                        },
+                        new()
+                        {
+                            Id = Guid.NewGuid(),
+                            FieldId = prevLicenseFieldId,
+                            IsRequired = true,
+                            OrderIndex = 1,
+                            VisibilityCondition = "{\"variants\":[\"Renewal\"]}",
+                            Field = new Field { Id = prevLicenseFieldId, FieldType = "text", Label = "Previous License No." }
+                        }
+                    }
+                }
+            }
+        });
+
+        // Also seed a single-variant service to verify graceful auto-default when blank
+        var singleSvcId = Guid.NewGuid();
+        var singleSvc = new Service
+        {
+            Id = singleSvcId,
+            Code = "CERT-ONE",
+            Name = "Single Variant Certificate",
+            ServiceCategoryId = licCat.Id,
+            ServiceCategory = licCat
+        };
+        var singleVariant = new ServiceVariant { Id = Guid.NewGuid(), ServiceId = singleSvcId, Description = "Standard", Type = ServiceVariantType.New };
+        db.Services.Add(singleSvc);
+        db.ServiceVariants.Add(singleVariant);
+
+        await db.SaveChangesAsync();
+
+        var repo = new LegacyImportRepository(db, new FormRepository(db));
+        var schemaHandler = new GetLegacyImportTemplateSchemaQueryHandler(repo);
+        var validateHandler = new ValidateLegacyImportCommandHandler(repo);
+        var commitHandler = new CommitLegacyImportCommandHandler(repo);
+
+        // 1. Service-level schema (serviceVariantId == null) exposes all variants and keeps variant-only field optional on shared template
+        var schemaRes = await schemaHandler.Handle(
+            new GetLegacyImportTemplateSchemaQuery(tenantId, rslServiceId, null),
+            CancellationToken.None);
+
+        schemaRes.Succeeded.Should().BeTrue();
+        var schema = schemaRes.Data!;
+        schema.SelectedVariantId.Should().BeNull();
+        schema.Variants.Select(v => v.DisplayName).Should().BeEquivalentTo(new[] { "New", "Renewal" });
+        schema.ScalarFields.Single(f => f.FieldId == callSignFieldId).IsRequired.Should().BeTrue();
+        schema.ScalarFields.Single(f => f.FieldId == prevLicenseFieldId).IsRequired.Should().BeFalse();
+
+        // 2. Mixed-variant workbook validation (New + Renewal + missing Renewal-only field + blank variant + typo variant)
+        var mixedRows = new List<LegacyImportRowInputDto>
+        {
+            new()
+            {
+                RowNumber = 2,
+                TransactionType = "New",
+                ApplicantType = "Individual",
+                FirstName = "Ana",
+                LastName = "Reyes",
+                LicenseNumber = "LIC-R07-NEW-01",
+                IssueDate = "2024-03-01",
+                FormFieldValues = new Dictionary<string, string>
+                {
+                    [callSignFieldId.ToString()] = "DU7AAA"
+                }
+            },
+            new()
+            {
+                RowNumber = 3,
+                TransactionType = "Renewal",
+                ApplicantType = "Individual",
+                FirstName = "Ben",
+                LastName = "Cruz",
+                LicenseNumber = "LIC-R07-REN-01",
+                IssueDate = "2024-03-05",
+                FormFieldValues = new Dictionary<string, string>
+                {
+                    [callSignFieldId.ToString()] = "DU7BBB",
+                    [prevLicenseFieldId.ToString()] = "LIC-R07-OLD-99"
+                }
+            },
+            new()
+            {
+                RowNumber = 4,
+                TransactionType = "Renewal",
+                ApplicantType = "Individual",
+                FirstName = "Cara",
+                LastName = "Lim",
+                LicenseNumber = "LIC-R07-REN-BAD",
+                IssueDate = "2024-03-06",
+                FormFieldValues = new Dictionary<string, string>
+                {
+                    [callSignFieldId.ToString()] = "DU7CCC"
+                    // Missing Renewal-only required Previous License No.!
+                }
+            },
+            new()
+            {
+                RowNumber = 5,
+                TransactionType = null,
+                ApplicantType = "Individual",
+                FirstName = "Dan",
+                LastName = "Tan",
+                LicenseNumber = "LIC-R07-BLANK-VAR",
+                IssueDate = "2024-03-07",
+                FormFieldValues = new Dictionary<string, string>
+                {
+                    [callSignFieldId.ToString()] = "DU7DDD"
+                }
+            },
+            new()
+            {
+                RowNumber = 6,
+                TransactionType = "Renewall",
+                ApplicantType = "Individual",
+                FirstName = "Eli",
+                LastName = "Go",
+                LicenseNumber = "LIC-R07-TYPO-VAR",
+                IssueDate = "2024-03-08",
+                FormFieldValues = new Dictionary<string, string>
+                {
+                    [callSignFieldId.ToString()] = "DU7EEE"
+                }
+            }
+        };
+
+        var valRes = await validateHandler.Handle(
+            new ValidateLegacyImportCommand(tenantId, rslServiceId, null, "MS Access", mixedRows),
+            CancellationToken.None);
+
+        valRes.Succeeded.Should().BeTrue();
+        var val = valRes.Data!;
+        val.ValidCount.Should().Be(2);
+        val.ErrorCount.Should().Be(3);
+
+        val.Rows.Single(r => r.RowNumber == 2).Status.Should().Be("Valid");
+        val.Rows.Single(r => r.RowNumber == 2).ResolvedServiceVariantId.Should().Be(rslNew.Id);
+        val.Rows.Single(r => r.RowNumber == 2).ResolvedTransactionType.Should().Be("New");
+
+        val.Rows.Single(r => r.RowNumber == 3).Status.Should().Be("Valid");
+        val.Rows.Single(r => r.RowNumber == 3).ResolvedServiceVariantId.Should().Be(rslRenewal.Id);
+        val.Rows.Single(r => r.RowNumber == 3).ResolvedTransactionType.Should().Be("Renewal");
+
+        val.Rows.Single(r => r.RowNumber == 4).Status.Should().Be("Error");
+        val.Rows.Single(r => r.RowNumber == 4).Errors.Should().Contain(e => e.Contains("Previous License No.", StringComparison.OrdinalIgnoreCase));
+
+        val.Rows.Single(r => r.RowNumber == 5).Status.Should().Be("Error");
+        val.Rows.Single(r => r.RowNumber == 5).Errors.Should().Contain(e => e.Contains("Service Variant is required", StringComparison.OrdinalIgnoreCase));
+
+        val.Rows.Single(r => r.RowNumber == 6).Status.Should().Be("Error");
+        val.Rows.Single(r => r.RowNumber == 6).Errors.Should().Contain(e => e.Contains("Unknown Service Variant", StringComparison.OrdinalIgnoreCase));
+
+        // 3. Commit mixed-variant rows and verify distinct Applicant.ServiceVariantId persisted
+        var commitRes = await commitHandler.Handle(
+            new CommitLegacyImportCommand(
+                TargetTenantId: tenantId,
+                ServiceId: rslServiceId,
+                ServiceVariantId: null,
+                SourceSystem: "MS Access",
+                BatchCode: "LEG-2026-MIX01",
+                SkipDuplicates: true,
+                ImportedByName: "Regional Admin R07",
+                ImportedByUserId: null,
+                IpAddress: "127.0.0.1",
+                Rows: mixedRows),
+            CancellationToken.None);
+
+        commitRes.Succeeded.Should().BeTrue();
+        commitRes.Data!.ImportedCount.Should().Be(2);
+        commitRes.Data.FailedCount.Should().Be(3);
+
+        var savedApplicants = await db.Applicants.Where(a => a.ServiceId == rslServiceId).ToListAsync();
+        savedApplicants.Select(a => a.ServiceVariantId).Should().BeEquivalentTo(new Guid?[] { rslNew.Id, rslRenewal.Id });
+
+        // 4. Single-variant service auto-defaults when Service Variant cell is left blank
+        var singleValRes = await validateHandler.Handle(
+            new ValidateLegacyImportCommand(
+                tenantId,
+                singleSvcId,
+                null,
+                "MS Access",
+                new List<LegacyImportRowInputDto>
+                {
+                    new()
+                    {
+                        RowNumber = 2,
+                        TransactionType = null,
+                        ApplicantType = "Individual",
+                        FirstName = "Faye",
+                        LastName = "Santos",
+                        FormNumber = "CERT-R07-001",
+                        IssueDate = "2024-04-01"
+                    }
+                }),
+            CancellationToken.None);
+
+        singleValRes.Succeeded.Should().BeTrue();
+        singleValRes.Data!.ValidCount.Should().Be(1);
+        singleValRes.Data.Rows.Single().ResolvedServiceVariantId.Should().Be(singleVariant.Id);
+    }
 }

@@ -107,7 +107,6 @@ export function LegacyImportScreen() {
               isBusy={state.isValidating || state.isCommitting}
               uploadedFileName={state.uploadedFileName}
               onSelectService={state.handleSelectService}
-              onSelectVariant={state.handleSelectVariant}
               onDownloadTemplate={state.handleDownloadTemplate}
               onPickFile={() => void state.handlePickFile()}
               onDropWebFile={(file) => void state.handleDropWebFile(file)}

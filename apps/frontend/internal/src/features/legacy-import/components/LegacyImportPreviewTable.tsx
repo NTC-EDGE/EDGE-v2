@@ -391,6 +391,25 @@ export function LegacyImportPreviewTable({
                     <Text style={[styles.td, styles.mono, { color: colors.text }]} numberOfLines={1}>
                       {row.primaryNumber || '—'}
                     </Text>
+                    {typeof row.resolvedTransactionType === 'string' &&
+                      row.resolvedTransactionType.trim().length > 0 && (
+                        <View
+                          style={[
+                            styles.variantBadge,
+                            {
+                              backgroundColor: isDark ? colors.neutral[800] : '#F1F5F9',
+                              borderColor: colors.border,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[styles.variantBadgeText, { color: colors.text }]}
+                            numberOfLines={1}
+                          >
+                            {row.resolvedTransactionType}
+                          </Text>
+                        </View>
+                      )}
                     {typeof row.recordKey === 'string' &&
                       row.recordKey.length > 0 &&
                       row.recordKey !== row.primaryNumber && (
@@ -1048,5 +1067,18 @@ const styles = StyleSheet.create({
     fontSize: 13.5,
     fontWeight: '700',
     color: COLORS.neutral.white,
+  },
+  variantBadge: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: RADIUS.sm,
+    borderWidth: 1,
+    marginTop: 2,
+  },
+  variantBadgeText: {
+    fontFamily: TYPOGRAPHY.fonts.primary,
+    fontSize: 10.5,
+    fontWeight: '600',
   },
 });

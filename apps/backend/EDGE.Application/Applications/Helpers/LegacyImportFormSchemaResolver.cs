@@ -185,6 +185,7 @@ public static class LegacyImportFormSchemaResolver
                 }
 
                 var sectionHasRuntimeDeps = HasRuntimeFieldDependencies(sectionVis);
+                var sectionHasVariantScope = HasVariantVisibilityScope(sectionVis);
 
                 foreach (var sf in (section.SectionFields ?? Array.Empty<SectionField>()).OrderBy(x => x.OrderIndex))
                 {
@@ -216,7 +217,9 @@ public static class LegacyImportFormSchemaResolver
                     }
 
                     var isConditionallyDependent = sectionHasRuntimeDeps || HasRuntimeFieldDependencies(sf.VisibilityCondition);
-                    var effectiveRequired = projected.IsRequired && !isConditionallyDependent;
+                    var isVariantScopedInServiceMode = activeVariant == null &&
+                        (sectionHasVariantScope || HasVariantVisibilityScope(sf.VisibilityCondition));
+                    var effectiveRequired = projected.IsRequired && !isConditionallyDependent && !isVariantScopedInServiceMode;
 
                     if (IsTabularField(projected.Type, projected.FieldId, projected.Label, projected.ValidationRules))
                     {
@@ -285,6 +288,70 @@ public static class LegacyImportFormSchemaResolver
             ScalarFields = scalarFields,
             TabularFields = tabularFields,
         };
+    }
+
+    public sealed record LegacyImportFieldRuleInfo(
+        string? SectionVisibilityCondition,
+        string? FieldVisibilityCondition,
+        bool BaseIsRequired,
+        bool HasRuntimeFieldDependencies);
+
+    /// <summary>
+    /// Extracts per-field visibility and requiredness metadata from the Service's Base Form
+    /// so row-level validation can enforce variant-scoped required fields accurately when
+    /// a single workbook mixes multiple Service Variants.
+    /// </summary>
+    public static Dictionary<Guid, LegacyImportFieldRuleInfo> ResolveFieldRuleMap(Form? form)
+    {
+        var map = new Dictionary<Guid, LegacyImportFieldRuleInfo>();
+        if (form?.Sections == null) return map;
+
+        foreach (var section in form.Sections.Where(s => !s.IsDeleted).OrderBy(s => s.OrderIndex))
+        {
+            if (IsPersonalInfoSection(section) || IsNonInputSystemSection(section))
+            {
+                continue;
+            }
+
+            var sectionVis = FormSectionDto.ExtractSectionVisibilityCondition(section);
+            if (IsGloballyExcluded(sectionVis)) continue;
+
+            var sectionHasRuntimeDeps = HasRuntimeFieldDependencies(sectionVis);
+
+            foreach (var sf in (section.SectionFields ?? Array.Empty<SectionField>()).OrderBy(x => x.OrderIndex))
+            {
+                if (sf.Field == null || sf.Field.IsDeleted) continue;
+                if (map.ContainsKey(sf.FieldId)) continue;
+                if (IsGloballyExcluded(sf.VisibilityCondition)) continue;
+
+                var hasRuntimeDeps = sectionHasRuntimeDeps || HasRuntimeFieldDependencies(sf.VisibilityCondition);
+                map[sf.FieldId] = new LegacyImportFieldRuleInfo(
+                    sectionVis,
+                    sf.VisibilityCondition,
+                    sf.IsRequired,
+                    hasRuntimeDeps);
+            }
+        }
+
+        return map;
+    }
+
+    public static bool IsFieldApplicableToVariant(LegacyImportFieldRuleInfo? rule, ServiceVariant? variant)
+    {
+        if (rule == null || variant == null) return true;
+        return FormFieldDto.IsConditionApplicableToVariant(rule.SectionVisibilityCondition, variant)
+            && FormFieldDto.IsConditionApplicableToVariant(rule.FieldVisibilityCondition, variant);
+    }
+
+    public static bool IsFieldRequiredForVariant(
+        LegacyImportFieldRuleInfo? rule,
+        ServiceVariant? variant,
+        bool fallbackSchemaRequired)
+    {
+        if (rule == null) return fallbackSchemaRequired;
+        if (rule.HasRuntimeFieldDependencies) return false;
+        if (variant != null && !IsFieldApplicableToVariant(rule, variant)) return false;
+        return variant != null ? rule.BaseIsRequired : fallbackSchemaRequired;
     }
 
     /// <summary>
@@ -406,6 +473,8 @@ public static class LegacyImportFormSchemaResolver
             return !string.IsNullOrEmpty(typeLabel) ? typeLabel : "Standard";
         }
         if (string.IsNullOrEmpty(typeLabel) ||
+            desc.Equals(typeLabel, StringComparison.OrdinalIgnoreCase) ||
+            desc.Equals(variant.Type.ToString(), StringComparison.OrdinalIgnoreCase) ||
             desc.EndsWith($"({typeLabel})", StringComparison.OrdinalIgnoreCase) ||
             desc.EndsWith($"({variant.Type})", StringComparison.OrdinalIgnoreCase))
         {
@@ -681,6 +750,55 @@ public static class LegacyImportFormSchemaResolver
             return doc.RootElement.TryGetProperty("fieldDependencies", out var deps) &&
                    deps.ValueKind == JsonValueKind.Array &&
                    deps.GetArrayLength() > 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool HasVariantVisibilityScope(string? visibilityCondition)
+    {
+        if (string.IsNullOrWhiteSpace(visibilityCondition) || !visibilityCondition.TrimStart().StartsWith('{'))
+        {
+            return false;
+        }
+        try
+        {
+            using var doc = JsonDocument.Parse(visibilityCondition.Trim());
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return false;
+
+            static bool HasNonEmptyProp(JsonElement obj, string name)
+            {
+                if (!obj.TryGetProperty(name, out var el)) return false;
+                if (el.ValueKind == JsonValueKind.String)
+                {
+                    var s = el.GetString()?.Trim();
+                    return !string.IsNullOrEmpty(s) && !string.Equals(s, "ALL", StringComparison.OrdinalIgnoreCase);
+                }
+                if (el.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var item in el.EnumerateArray())
+                    {
+                        if (item.ValueKind == JsonValueKind.String)
+                        {
+                            var s = item.GetString()?.Trim();
+                            if (!string.IsNullOrEmpty(s) && !string.Equals(s, "ALL", StringComparison.OrdinalIgnoreCase))
+                            {
+                                return true;
+                            }
+                        }
+                    }
+                }
+                return false;
+            }
+
+            return HasNonEmptyProp(root, "variants")
+                || HasNonEmptyProp(root, "variantType")
+                || HasNonEmptyProp(root, "applicationTypes")
+                || HasNonEmptyProp(root, "variantDescription")
+                || HasNonEmptyProp(root, "excludedVariants");
         }
         catch
         {
