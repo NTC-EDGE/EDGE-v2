@@ -146,6 +146,24 @@ public sealed class LegacyImportRepository : ILegacyImportRepository
 
         var variantFormIdCache = new Dictionary<Guid, Guid?>();
 
+        // Pre-load candidate Barangays once for best-effort BarangayId linking across the batch
+        var candidateBarangayNames = eval.Rows
+            .Select(r => NormalizeBarangayLookupName(r.Input.Barangay))
+            .Where(n => !string.IsNullOrEmpty(n))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var candidateBarangays = candidateBarangayNames.Count > 0
+            ? await _context.Barangays
+                .AsNoTracking()
+                .IgnoreQueryFilters()
+                .Include(b => b.Municipality)
+                    .ThenInclude(m => m!.Province)
+                        .ThenInclude(p => p!.Region)
+                .Where(b => b.IsActive && candidateBarangayNames.Contains(b.Name.ToLower()))
+                .ToListAsync(cancellationToken)
+            : new List<Barangay>();
+
         foreach (var item in eval.Rows)
         {
             var row = item.Input;
@@ -170,7 +188,14 @@ public sealed class LegacyImportRepository : ILegacyImportRepository
             }
 
             var isCompany = string.Equals(row.ApplicantType?.Trim(), "Company", StringComparison.OrdinalIgnoreCase);
-            var cleanAddress = (row.Address ?? string.Empty).Trim();
+            var cleanRegion = string.IsNullOrWhiteSpace(row.Region) ? null : row.Region.Trim();
+            var cleanProvince = string.IsNullOrWhiteSpace(row.Province) ? null : row.Province.Trim();
+            var cleanCity = string.IsNullOrWhiteSpace(row.CityMunicipality) ? null : row.CityMunicipality.Trim();
+            var cleanBarangay = string.IsNullOrWhiteSpace(row.Barangay) ? null : row.Barangay.Trim();
+            var cleanStreet = string.IsNullOrWhiteSpace(row.StreetAddress) ? null : row.StreetAddress.Trim();
+            var cleanZip = string.IsNullOrWhiteSpace(row.ZipCode) ? null : row.ZipCode.Trim();
+            var cleanAddress = ComposeFullAddress(row);
+            var resolvedBarangayId = MatchBarangayId(candidateBarangays, cleanBarangay, cleanCity, cleanProvince, cleanRegion);
             var cleanContact = (row.ContactNumber ?? string.Empty).Trim();
             var cleanEmail = string.IsNullOrWhiteSpace(row.Email) ? null : row.Email.Trim();
 
@@ -182,6 +207,7 @@ public sealed class LegacyImportRepository : ILegacyImportRepository
                 companyDetail = new CompanyDetail
                 {
                     Id = Guid.NewGuid(),
+                    BarangayId = resolvedBarangayId,
                     Name = (row.CompanyName ?? val.GranteeName ?? "Legacy Company").Trim(),
                     Address = cleanAddress,
                     ContactNumber = cleanContact,
@@ -197,11 +223,13 @@ public sealed class LegacyImportRepository : ILegacyImportRepository
                 applicantDetail = new ApplicantDetail
                 {
                     Id = Guid.NewGuid(),
+                    BarangayId = resolvedBarangayId,
                     FirstName = (row.FirstName ?? string.Empty).Trim(),
                     MiddleName = string.IsNullOrWhiteSpace(row.MiddleName) ? null : row.MiddleName.Trim(),
                     LastName = (row.LastName ?? string.Empty).Trim(),
                     Suffix = string.IsNullOrWhiteSpace(row.Suffix) ? null : row.Suffix.Trim(),
                     Address = cleanAddress,
+                    ZipCode = cleanZip,
                     ContactNumber = cleanContact,
                     EmailAddress = cleanEmail,
                     Nationality = "Filipino",
@@ -419,6 +447,12 @@ public sealed class LegacyImportRepository : ILegacyImportRepository
                     AddSyncFieldIfPresent(submissionId, eval.ApplicantSyncFields, persistedFieldIds, "suffix", applicantDetail?.Suffix);
                 }
                 AddSyncFieldIfPresent(submissionId, eval.ApplicantSyncFields, persistedFieldIds, "address", cleanAddress);
+                AddSyncFieldIfPresent(submissionId, eval.ApplicantSyncFields, persistedFieldIds, "region", cleanRegion);
+                AddSyncFieldIfPresent(submissionId, eval.ApplicantSyncFields, persistedFieldIds, "province", cleanProvince);
+                AddSyncFieldIfPresent(submissionId, eval.ApplicantSyncFields, persistedFieldIds, "city", cleanCity);
+                AddSyncFieldIfPresent(submissionId, eval.ApplicantSyncFields, persistedFieldIds, "barangay", cleanBarangay);
+                AddSyncFieldIfPresent(submissionId, eval.ApplicantSyncFields, persistedFieldIds, "street", cleanStreet);
+                AddSyncFieldIfPresent(submissionId, eval.ApplicantSyncFields, persistedFieldIds, "zipCode", cleanZip);
                 AddSyncFieldIfPresent(submissionId, eval.ApplicantSyncFields, persistedFieldIds, "contactNo", cleanContact);
                 AddSyncFieldIfPresent(submissionId, eval.ApplicantSyncFields, persistedFieldIds, "email", cleanEmail);
             }
@@ -1348,6 +1382,107 @@ public sealed class LegacyImportRepository : ILegacyImportRepository
         }
 
         return false;
+    }
+
+    private static string ComposeFullAddress(LegacyImportRowInputDto row)
+    {
+        var street = row.StreetAddress?.Trim();
+        var barangay = row.Barangay?.Trim();
+        var city = row.CityMunicipality?.Trim();
+        var province = row.Province?.Trim();
+        var region = row.Region?.Trim();
+        var zip = row.ZipCode?.Trim();
+
+        var parts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(street)) parts.Add(street);
+        if (!string.IsNullOrWhiteSpace(barangay))
+        {
+            var hasPrefix = barangay.StartsWith("Brgy", StringComparison.OrdinalIgnoreCase)
+                || barangay.StartsWith("Barangay", StringComparison.OrdinalIgnoreCase);
+            parts.Add(hasPrefix ? barangay : $"Brgy. {barangay}");
+        }
+        if (!string.IsNullOrWhiteSpace(city)) parts.Add(city);
+        if (!string.IsNullOrWhiteSpace(province)) parts.Add(province);
+        if (!string.IsNullOrWhiteSpace(region)) parts.Add(region);
+        if (!string.IsNullOrWhiteSpace(zip)) parts.Add(zip);
+
+        if (parts.Count > 0)
+        {
+            return string.Join(", ", parts);
+        }
+
+        return (row.Address ?? string.Empty).Trim();
+    }
+
+    private static string NormalizeBarangayLookupName(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+        var s = raw.Trim();
+        if (s.StartsWith("Barangay ", StringComparison.OrdinalIgnoreCase))
+        {
+            s = s[9..].Trim();
+        }
+        else if (s.StartsWith("Brgy. ", StringComparison.OrdinalIgnoreCase))
+        {
+            s = s[6..].Trim();
+        }
+        else if (s.StartsWith("Brgy ", StringComparison.OrdinalIgnoreCase))
+        {
+            s = s[5..].Trim();
+        }
+        return s.ToLowerInvariant();
+    }
+
+    private static Guid? MatchBarangayId(
+        IReadOnlyList<Barangay> candidates,
+        string? barangay,
+        string? city,
+        string? province,
+        string? region)
+    {
+        var normBrgy = NormalizeBarangayLookupName(barangay);
+        if (string.IsNullOrEmpty(normBrgy) || candidates.Count == 0) return null;
+
+        var matching = candidates
+            .Where(b => string.Equals(b.Name.Trim(), normBrgy, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        if (matching.Count == 0) return null;
+        if (matching.Count == 1) return matching[0].Id;
+
+        if (!string.IsNullOrWhiteSpace(city))
+        {
+            var cityNorm = NormalizeToken(city);
+            var byCity = matching.Where(b =>
+                b.Municipality != null &&
+                (NormalizeToken(b.Municipality.Name) == cityNorm ||
+                 NormalizeToken(b.Municipality.Name).Contains(cityNorm, StringComparison.Ordinal) ||
+                 cityNorm.Contains(NormalizeToken(b.Municipality.Name), StringComparison.Ordinal))).ToList();
+            if (byCity.Count == 1) return byCity[0].Id;
+            if (byCity.Count > 1) matching = byCity;
+        }
+
+        if (!string.IsNullOrWhiteSpace(province))
+        {
+            var provNorm = NormalizeToken(province);
+            var byProv = matching.Where(b =>
+                b.Municipality?.Province != null &&
+                NormalizeToken(b.Municipality.Province.Name) == provNorm).ToList();
+            if (byProv.Count == 1) return byProv[0].Id;
+            if (byProv.Count > 1) matching = byProv;
+        }
+
+        if (!string.IsNullOrWhiteSpace(region))
+        {
+            var regNorm = NormalizeToken(region);
+            var byReg = matching.Where(b =>
+                b.Municipality?.Province?.Region != null &&
+                (NormalizeToken(b.Municipality.Province.Region.Name) == regNorm ||
+                 NormalizeToken(b.Municipality.Province.Region.Code) == regNorm)).ToList();
+            if (byReg.Count > 0) return byReg[0].Id;
+        }
+
+        return matching[0].Id;
     }
 
     private static string NormalizeToken(string s)

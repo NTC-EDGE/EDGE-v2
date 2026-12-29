@@ -85,6 +85,12 @@ export interface LegacyImportRowInputDto {
   middleName?: string;
   lastName?: string;
   suffix?: string;
+  region?: string;
+  province?: string;
+  cityMunicipality?: string;
+  barangay?: string;
+  streetAddress?: string;
+  zipCode?: string;
   address?: string;
   contactNumber?: string;
   email?: string;
@@ -193,6 +199,27 @@ export interface ParsedLegacyImportWorkbook {
   detectedSheetNames: string[];
 }
 
+export const LEGACY_PHILIPPINE_REGION_OPTIONS: readonly string[] = [
+  'National Capital Region (NCR)',
+  'Cordillera Administrative Region (CAR)',
+  'Region I (Ilocos Region)',
+  'Region II (Cagayan Valley)',
+  'Region III (Central Luzon)',
+  'Region IV-A (Calabarzon)',
+  'Mimaropa Region',
+  'Region V (Bicol Region)',
+  'Region VI (Western Visayas)',
+  'Region VII (Central Visayas)',
+  'Region VIII (Eastern Visayas)',
+  'Negros Island Region (NIR)',
+  'Region IX (Zamboanga Peninsula)',
+  'Region X (Northern Mindanao)',
+  'Region XI (Davao Region)',
+  'Region XII (Soccsksargen)',
+  'Region XIII (Caraga)',
+  'Bangsamoro Autonomous Region In Muslim Mindanao (BARMM)',
+] as const;
+
 export const LEGACY_IMPORT_CORE_HEADERS: readonly string[] = [
   'Record Key / Control No. *',
   'Field Office',
@@ -202,7 +229,12 @@ export const LEGACY_IMPORT_CORE_HEADERS: readonly string[] = [
   'Middle Name',
   'Last Name',
   'Suffix',
-  'Address',
+  'Region',
+  'Province',
+  'City / Municipality',
+  'Barangay',
+  'Street Address',
+  'Zip Code',
   'Contact Number',
   'Email Address',
   'Permit / Form No.',
@@ -267,7 +299,12 @@ export function buildLegacyImportXlsxTemplate(
     'M.',
     'Dela Cruz',
     '',
-    'San Fernando City, La Union',
+    'Region I (Ilocos Region)',
+    'La Union',
+    'San Fernando City',
+    'Catbangen',
+    '123 Quezon Ave',
+    '2500',
     '09171234567',
     'juan.delacruz@example.com',
     'NTC-R01-2023-0001',
@@ -289,6 +326,11 @@ export function buildLegacyImportXlsxTemplate(
       header: 'Applicant Type *',
       label: 'Applicant Type',
       allowedOptions: ['Individual', 'Company'],
+    },
+    {
+      header: 'Region',
+      label: 'Region',
+      allowedOptions: [...LEGACY_PHILIPPINE_REGION_OPTIONS],
     },
   ];
 
@@ -459,6 +501,12 @@ type CanonicalColumnKey =
   | 'middleName'
   | 'lastName'
   | 'suffix'
+  | 'region'
+  | 'province'
+  | 'cityMunicipality'
+  | 'barangay'
+  | 'streetAddress'
+  | 'zipCode'
   | 'address'
   | 'contactNumber'
   | 'email'
@@ -519,6 +567,35 @@ function matchCanonicalColumn(normalizedHeader: string): CanonicalColumnKey | nu
   }
   if (normalizedHeader === 'suffix' || normalizedHeader === 'extension') {
     return 'suffix';
+  }
+  if (normalizedHeader === 'region') {
+    return 'region';
+  }
+  if (normalizedHeader === 'province') {
+    return 'province';
+  }
+  if (
+    normalizedHeader === 'citymunicipality' ||
+    normalizedHeader === 'cityormunicipality' ||
+    normalizedHeader === 'city' ||
+    normalizedHeader === 'municipality'
+  ) {
+    return 'cityMunicipality';
+  }
+  if (normalizedHeader === 'barangay' || normalizedHeader === 'brgy') {
+    return 'barangay';
+  }
+  if (
+    normalizedHeader === 'streetaddress' ||
+    normalizedHeader === 'street' ||
+    normalizedHeader === 'housestreet' ||
+    normalizedHeader === 'streetbldg' ||
+    normalizedHeader === 'buildingstreet'
+  ) {
+    return 'streetAddress';
+  }
+  if (normalizedHeader === 'zipcode' || normalizedHeader === 'postalcode' || normalizedHeader === 'zip') {
+    return 'zipCode';
   }
   if (normalizedHeader === 'address' || normalizedHeader === 'completeaddress' || normalizedHeader === 'mailingaddress') {
     return 'address';
@@ -775,6 +852,12 @@ export async function parseLegacyImportFileBytes(
       middleName: '',
       lastName: '',
       suffix: '',
+      region: '',
+      province: '',
+      cityMunicipality: '',
+      barangay: '',
+      streetAddress: '',
+      zipCode: '',
       address: '',
       contactNumber: '',
       email: '',
@@ -858,6 +941,22 @@ export async function parseLegacyImportFileBytes(
       tabularFieldRows[tabFieldId] = [childRow];
     });
 
+    const structuredAddressParts: string[] = [];
+    if (bucket.streetAddress.length > 0) structuredAddressParts.push(bucket.streetAddress);
+    if (bucket.barangay.length > 0) {
+      const hasBrgyPrefix = /^(brgy\.?|barangay)\b/i.test(bucket.barangay);
+      structuredAddressParts.push(hasBrgyPrefix ? bucket.barangay : `Brgy. ${bucket.barangay}`);
+    }
+    if (bucket.cityMunicipality.length > 0) structuredAddressParts.push(bucket.cityMunicipality);
+    if (bucket.province.length > 0) structuredAddressParts.push(bucket.province);
+    if (bucket.region.length > 0) structuredAddressParts.push(bucket.region);
+    if (bucket.zipCode.length > 0) structuredAddressParts.push(bucket.zipCode);
+
+    const effectiveAddress =
+      structuredAddressParts.length > 0
+        ? structuredAddressParts.join(', ')
+        : bucket.address || undefined;
+
     const parentRow: LegacyImportRowInputDto = {
       rowNumber: excelRowNum,
       recordKey: effectiveKey || undefined,
@@ -871,7 +970,13 @@ export async function parseLegacyImportFileBytes(
       middleName: bucket.middleName || undefined,
       lastName: bucket.lastName || undefined,
       suffix: bucket.suffix || undefined,
-      address: bucket.address || undefined,
+      region: bucket.region || undefined,
+      province: bucket.province || undefined,
+      cityMunicipality: bucket.cityMunicipality || undefined,
+      barangay: bucket.barangay || undefined,
+      streetAddress: bucket.streetAddress || undefined,
+      zipCode: bucket.zipCode || undefined,
+      address: effectiveAddress,
       contactNumber: bucket.contactNumber || undefined,
       email: bucket.email || undefined,
       formNumber: bucket.formNumber || undefined,
@@ -1028,7 +1133,12 @@ export function buildLegacyErrorRowsCsv(
       row.middleName ?? '',
       row.lastName ?? '',
       row.suffix ?? '',
-      row.address ?? '',
+      row.region ?? '',
+      row.province ?? '',
+      row.cityMunicipality ?? '',
+      row.barangay ?? '',
+      row.streetAddress ?? '',
+      row.zipCode ?? '',
       row.contactNumber ?? '',
       row.email ?? '',
       row.formNumber ?? '',

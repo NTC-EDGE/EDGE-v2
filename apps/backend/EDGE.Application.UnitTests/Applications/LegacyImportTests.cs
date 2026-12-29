@@ -532,10 +532,19 @@ public sealed class LegacyImportTests
         await using var db = CreateDb();
 
         var regionId = Guid.NewGuid();
+        var provinceId = Guid.NewGuid();
+        var municipalityId = Guid.NewGuid();
+        var barangayId = Guid.NewGuid();
         var tenantId = Guid.NewGuid();
-        var region = new Region { Id = regionId, Code = "R07", Name = "Region VII - Central Visayas" };
+        var region = new Region { Id = regionId, Code = "R07", Name = "Region VII (Central Visayas)" };
+        var province = new Province { Id = provinceId, RegionId = regionId, Region = region, Code = "CEB", Name = "Cebu" };
+        var municipality = new Municipality { Id = municipalityId, ProvinceId = provinceId, Province = province, Code = "CEB-C", Name = "Cebu City" };
+        var barangay = new Barangay { Id = barangayId, MunicipalityId = municipalityId, Municipality = municipality, Code = "MAB", Name = "Mabolo" };
         var tenant = new Tenant { Id = tenantId, Code = "NTC-R07", Name = "NTC Region VII", RegionId = regionId, Region = region };
         db.Regions.Add(region);
+        db.Provinces.Add(province);
+        db.Municipalities.Add(municipality);
+        db.Barangays.Add(barangay);
         db.Tenants.Add(tenant);
 
         var licCat = new ServiceCategory { Id = Guid.NewGuid(), Name = "Licenses", Code = "LIC" };
@@ -642,6 +651,12 @@ public sealed class LegacyImportTests
                 ApplicantType = "Individual",
                 FirstName = "Ana",
                 LastName = "Reyes",
+                Region = "Region VII (Central Visayas)",
+                Province = "Cebu",
+                CityMunicipality = "Cebu City",
+                Barangay = "Mabolo",
+                StreetAddress = "456 MJ Cuenco Ave",
+                ZipCode = "6000",
                 LicenseNumber = "LIC-R07-NEW-01",
                 IssueDate = "2024-03-01",
                 FormFieldValues = new Dictionary<string, string>
@@ -756,6 +771,11 @@ public sealed class LegacyImportTests
 
         var savedApplicants = await db.Applicants.Where(a => a.ServiceId == rslServiceId).ToListAsync();
         savedApplicants.Select(a => a.ServiceVariantId).Should().BeEquivalentTo(new Guid?[] { rslNew.Id, rslRenewal.Id });
+
+        var anaDetail = await db.ApplicantDetails.SingleAsync(d => d.FirstName == "Ana");
+        anaDetail.BarangayId.Should().Be(barangayId);
+        anaDetail.ZipCode.Should().Be("6000");
+        anaDetail.Address.Should().Be("456 MJ Cuenco Ave, Brgy. Mabolo, Cebu City, Cebu, Region VII (Central Visayas), 6000");
 
         // 4. Single-variant service auto-defaults when Service Variant cell is left blank
         var singleValRes = await validateHandler.Handle(

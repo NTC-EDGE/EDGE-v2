@@ -85,6 +85,12 @@ public sealed class LegacyImportRowInputDto
     public string? MiddleName { get; set; }
     public string? LastName { get; set; }
     public string? Suffix { get; set; }
+    public string? Region { get; set; }
+    public string? Province { get; set; }
+    public string? CityMunicipality { get; set; }
+    public string? Barangay { get; set; }
+    public string? StreetAddress { get; set; }
+    public string? ZipCode { get; set; }
     public string? Address { get; set; }
     public string? ContactNumber { get; set; }
     public string? Email { get; set; }
