@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -131,16 +132,20 @@ public static class LegacyImportFormSchemaResolver
         Service service,
         Form? form,
         ServiceVariant? activeVariant,
-        IReadOnlyList<string> fieldOffices)
+        IReadOnlyList<string> fieldOffices,
+        IReadOnlyList<Form>? variantCustomForms = null)
     {
         var categoryName = service.ServiceCategory?.Name ?? service.Group ?? "General";
         var variantDisplay = activeVariant != null ? FormatVariantDisplayName(activeVariant) : null;
         var docProfile = IssuedDocumentTypeHelper.ResolveProfile(service.Code, service.Name, categoryName, variantDisplay);
 
-        var variants = (service.ServiceVariants ?? Array.Empty<ServiceVariant>())
+        var activeServiceVariants = (service.ServiceVariants ?? Array.Empty<ServiceVariant>())
             .Where(v => !v.IsDeleted)
             .OrderBy(v => v.Type == ServiceVariantType.New ? 0 : 1)
             .ThenBy(v => v.Description ?? v.Type.ToString())
+            .ToList();
+
+        var variants = activeServiceVariants
             .Select(v => new LegacyImportServiceVariantOptionDto
             {
                 Id = v.Id,
@@ -153,7 +158,23 @@ public static class LegacyImportFormSchemaResolver
         var scalarFields = new List<LegacyImportScalarFieldSchemaDto>();
         var tabularFields = new List<LegacyImportTabularFieldSchemaDto>();
 
-        if (form != null && form.Sections != null)
+        var formsToScan = new List<(Form Form, bool IsVariantOnlyForm)>();
+        if (form != null)
+        {
+            formsToScan.Add((form, false));
+        }
+        if (activeVariant == null && variantCustomForms != null)
+        {
+            foreach (var vForm in variantCustomForms)
+            {
+                if (vForm != null && vForm.Id != form?.Id && formsToScan.All(f => f.Form.Id != vForm.Id))
+                {
+                    formsToScan.Add((vForm, true));
+                }
+            }
+        }
+
+        if (formsToScan.Count > 0)
         {
             var usedScalarLabels = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var usedSheetNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -165,108 +186,131 @@ public static class LegacyImportFormSchemaResolver
             };
             var seenFieldIds = new HashSet<Guid>();
 
-            foreach (var section in form.Sections.Where(s => !s.IsDeleted).OrderBy(s => s.OrderIndex))
+            foreach (var (scanForm, isVariantOnlyForm) in formsToScan)
             {
-                if (IsPersonalInfoSection(section) || IsNonInputSystemSection(section))
+                if (scanForm.Sections == null) continue;
+
+                foreach (var section in scanForm.Sections.Where(s => !s.IsDeleted).OrderBy(s => s.OrderIndex))
                 {
-                    continue;
-                }
-
-                var sectionVis = FormSectionDto.ExtractSectionVisibilityCondition(section);
-                if (IsGloballyExcluded(sectionVis) || !FormFieldDto.IsConditionApplicableToVariant(sectionVis, activeVariant))
-                {
-                    continue;
-                }
-
-                var sectionTitle = FormSectionDto.ResolveTitle(section, activeVariant);
-                if (string.IsNullOrWhiteSpace(sectionTitle))
-                {
-                    sectionTitle = section.Title ?? "Service Details";
-                }
-
-                var sectionHasRuntimeDeps = HasRuntimeFieldDependencies(sectionVis);
-                var sectionHasVariantScope = HasVariantVisibilityScope(sectionVis);
-
-                foreach (var sf in (section.SectionFields ?? Array.Empty<SectionField>()).OrderBy(x => x.OrderIndex))
-                {
-                    if (sf.Field == null || sf.Field.IsDeleted) continue;
-                    if (!seenFieldIds.Add(sf.FieldId)) continue;
-
-                    if (sf.Field.SyncBackOnSubmit || StandardApplicantSyncFieldRoles.ContainsKey(sf.FieldId))
+                    if (IsPersonalInfoSection(section) || IsNonInputSystemSection(section))
                     {
                         continue;
                     }
 
-                    if (IsGloballyExcluded(sf.VisibilityCondition) ||
-                        !FormFieldDto.IsConditionApplicableToVariant(sf.VisibilityCondition, activeVariant))
+                    var sectionVis = FormSectionDto.ExtractSectionVisibilityCondition(section);
+                    if (IsGloballyExcluded(sectionVis) || !FormFieldDto.IsConditionApplicableToVariant(sectionVis, activeVariant))
                     {
                         continue;
                     }
 
-                    var projected = FormFieldDto.FromSectionField(sf, activeVariant, form.Id);
-                    if (string.IsNullOrWhiteSpace(projected.Label)) continue;
-
-                    if (IsExcludedNonEditableField(projected.FieldId, projected.Type, projected.Label, projected.ValidationRules))
+                    var sectionTitle = FormSectionDto.ResolveTitle(section, activeVariant);
+                    if (string.IsNullOrWhiteSpace(sectionTitle))
                     {
-                        continue;
+                        sectionTitle = section.Title ?? "Service Details";
                     }
 
-                    if (IsObsoleteCopyServiceField(service, categoryName, projected.FieldId, projected.Label))
-                    {
-                        continue;
-                    }
+                    var sectionHasRuntimeDeps = HasRuntimeFieldDependencies(sectionVis);
+                    var sectionHasVariantScope = isVariantOnlyForm || HasVariantVisibilityScope(sectionVis);
 
-                    var isConditionallyDependent = sectionHasRuntimeDeps || HasRuntimeFieldDependencies(sf.VisibilityCondition);
-                    var isVariantScopedInServiceMode = activeVariant == null &&
-                        (sectionHasVariantScope || HasVariantVisibilityScope(sf.VisibilityCondition));
-                    var effectiveRequired = projected.IsRequired && !isConditionallyDependent && !isVariantScopedInServiceMode;
-
-                    if (IsTabularField(projected.Type, projected.FieldId, projected.Label, projected.ValidationRules))
+                    foreach (var sf in (section.SectionFields ?? Array.Empty<SectionField>()).OrderBy(x => x.OrderIndex))
                     {
-                        var columns = ExtractTabularColumns(projected.ValidationRules, projected.Label);
-                        if (columns.Count == 0)
+                        if (sf.Field == null || sf.Field.IsDeleted) continue;
+                        if (!seenFieldIds.Add(sf.FieldId)) continue;
+
+                        if (sf.Field.SyncBackOnSubmit || StandardApplicantSyncFieldRoles.ContainsKey(sf.FieldId))
                         {
                             continue;
                         }
 
-                        var sheetName = MakeUniqueExcelSheetName(projected.Label, usedSheetNames);
-                        var storageMode = TabularFieldPayloadHelper.IsSpreadsheetFieldType(projected.Type)
-                            ? "spreadsheet"
-                            : "repeater";
+                        if (IsGloballyExcluded(sf.VisibilityCondition) ||
+                            !FormFieldDto.IsConditionApplicableToVariant(sf.VisibilityCondition, activeVariant))
+                        {
+                            continue;
+                        }
 
-                        tabularFields.Add(new LegacyImportTabularFieldSchemaDto
+                        var projected = FormFieldDto.FromSectionField(sf, activeVariant, scanForm.Id);
+                        if (string.IsNullOrWhiteSpace(projected.Label)) continue;
+
+                        if (IsExcludedNonEditableField(projected.FieldId, projected.Type, projected.Label, projected.ValidationRules))
+                        {
+                            continue;
+                        }
+
+                        if (IsObsoleteCopyServiceField(service, categoryName, projected.FieldId, projected.Label))
+                        {
+                            continue;
+                        }
+
+                        var isConditionallyDependent = sectionHasRuntimeDeps || HasRuntimeFieldDependencies(sf.VisibilityCondition);
+                        var isVariantScopedInServiceMode = activeVariant == null &&
+                            (sectionHasVariantScope ||
+                             HasVariantVisibilityScope(sf.VisibilityCondition) ||
+                             HasVariantRequiredOverrideToFalse(sf.Field.ValidationRules));
+                        var effectiveRequired = projected.IsRequired && !isConditionallyDependent && !isVariantScopedInServiceMode;
+
+                        if (IsTabularField(projected.Type, projected.FieldId, projected.Label, projected.ValidationRules))
+                        {
+                            var columns = ExtractTabularColumns(projected.ValidationRules, projected.Label);
+                            if (columns.Count == 0)
+                            {
+                                continue;
+                            }
+
+                            var sheetName = MakeUniqueExcelSheetName(projected.Label, usedSheetNames);
+                            var storageMode = TabularFieldPayloadHelper.IsSpreadsheetFieldType(projected.Type)
+                                ? "spreadsheet"
+                                : "repeater";
+
+                            tabularFields.Add(new LegacyImportTabularFieldSchemaDto
+                            {
+                                FieldId = projected.FieldId,
+                                Key = ToSlugKey(projected.Label, $"table_{tabularFields.Count + 1}"),
+                                Label = projected.Label.Trim(),
+                                SectionTitle = sectionTitle.Trim(),
+                                SheetName = sheetName,
+                                StorageMode = storageMode,
+                                IsRequired = effectiveRequired,
+                                Columns = columns,
+                            });
+                            continue;
+                        }
+
+                        var allowedOptions = ExtractAllowedOptions(projected);
+                        if (activeVariant == null && activeServiceVariants.Count > 0)
+                        {
+                            // Union any variant-overridden dropdown options into the shared Excel template dropdown
+                            foreach (var v in activeServiceVariants)
+                            {
+                                var vProjected = FormFieldDto.FromSectionField(sf, v, scanForm.Id);
+                                foreach (var opt in ExtractAllowedOptions(vProjected))
+                                {
+                                    if (!allowedOptions.Contains(opt, StringComparer.OrdinalIgnoreCase))
+                                    {
+                                        allowedOptions.Add(opt);
+                                    }
+                                }
+                            }
+                        }
+
+                        var cleanLabel = projected.Label.Trim();
+                        if (!usedScalarLabels.Add(cleanLabel))
+                        {
+                            cleanLabel = $"{sectionTitle.Trim()} - {cleanLabel}";
+                            usedScalarLabels.Add(cleanLabel);
+                        }
+
+                        scalarFields.Add(new LegacyImportScalarFieldSchemaDto
                         {
                             FieldId = projected.FieldId,
-                            Key = ToSlugKey(projected.Label, $"table_{tabularFields.Count + 1}"),
-                            Label = projected.Label.Trim(),
+                            Key = ToSlugKey(cleanLabel, $"field_{scalarFields.Count + 1}"),
+                            Label = cleanLabel,
                             SectionTitle = sectionTitle.Trim(),
-                            SheetName = sheetName,
-                            StorageMode = storageMode,
+                            FieldType = string.IsNullOrWhiteSpace(projected.Type) ? "text" : projected.Type.Trim().ToLowerInvariant(),
                             IsRequired = effectiveRequired,
-                            Columns = columns,
+                            AllowedOptions = allowedOptions,
+                            SampleValue = BuildSampleValue(cleanLabel, projected.Type, allowedOptions),
                         });
-                        continue;
                     }
-
-                    var allowedOptions = ExtractAllowedOptions(projected);
-                    var cleanLabel = projected.Label.Trim();
-                    if (!usedScalarLabels.Add(cleanLabel))
-                    {
-                        cleanLabel = $"{sectionTitle.Trim()} - {cleanLabel}";
-                        usedScalarLabels.Add(cleanLabel);
-                    }
-
-                    scalarFields.Add(new LegacyImportScalarFieldSchemaDto
-                    {
-                        FieldId = projected.FieldId,
-                        Key = ToSlugKey(cleanLabel, $"field_{scalarFields.Count + 1}"),
-                        Label = cleanLabel,
-                        SectionTitle = sectionTitle.Trim(),
-                        FieldType = string.IsNullOrWhiteSpace(projected.Type) ? "text" : projected.Type.Trim().ToLowerInvariant(),
-                        IsRequired = effectiveRequired,
-                        AllowedOptions = allowedOptions,
-                        SampleValue = BuildSampleValue(cleanLabel, projected.Type, allowedOptions),
-                    });
                 }
             }
         }
@@ -290,21 +334,40 @@ public static class LegacyImportFormSchemaResolver
         };
     }
 
-    public sealed record LegacyImportFieldRuleInfo(
+    public sealed record LegacyImportResolvedOption(string Label, string Value);
+
+    public sealed record LegacyImportResolvedFieldRule(
+        Guid FieldId,
+        string Label,
+        string FieldType,
+        bool IsRequired,
+        bool IsTabular,
         string? SectionVisibilityCondition,
         string? FieldVisibilityCondition,
-        bool BaseIsRequired,
-        bool HasRuntimeFieldDependencies);
+        List<LegacyImportResolvedOption> AllowedOptions,
+        int? MinLength,
+        int? MaxLength,
+        double? Min,
+        double? Max,
+        string? Pattern,
+        int? MinRows,
+        int? MaxRows,
+        List<LegacyImportTabularColumnSchemaDto> TabularColumns);
 
     /// <summary>
-    /// Extracts per-field visibility and requiredness metadata from the Service's Base Form
-    /// so row-level validation can enforce variant-scoped required fields accurately when
-    /// a single workbook mixes multiple Service Variants.
+    /// Resolves the exact Form Builder validation rules for a specific (Form, ServiceVariant) pair,
+    /// applying section/field visibility, variantOverrides, accessPolicy exclusions, min/max/length/pattern
+    /// constraints, dropdown options, and tabular minRows/maxRows/column definitions.
     /// </summary>
-    public static Dictionary<Guid, LegacyImportFieldRuleInfo> ResolveFieldRuleMap(Form? form)
+    public static Dictionary<Guid, LegacyImportResolvedFieldRule> ResolveValidationRulesForVariant(
+        Service service,
+        Form? form,
+        ServiceVariant? activeVariant)
     {
-        var map = new Dictionary<Guid, LegacyImportFieldRuleInfo>();
+        var map = new Dictionary<Guid, LegacyImportResolvedFieldRule>();
         if (form?.Sections == null) return map;
+
+        var categoryName = service.ServiceCategory?.Name ?? service.Group ?? "General";
 
         foreach (var section in form.Sections.Where(s => !s.IsDeleted).OrderBy(s => s.OrderIndex))
         {
@@ -314,44 +377,256 @@ public static class LegacyImportFormSchemaResolver
             }
 
             var sectionVis = FormSectionDto.ExtractSectionVisibilityCondition(section);
-            if (IsGloballyExcluded(sectionVis)) continue;
-
-            var sectionHasRuntimeDeps = HasRuntimeFieldDependencies(sectionVis);
+            if (IsGloballyExcluded(sectionVis) || !FormFieldDto.IsConditionApplicableToVariant(sectionVis, activeVariant))
+            {
+                continue;
+            }
 
             foreach (var sf in (section.SectionFields ?? Array.Empty<SectionField>()).OrderBy(x => x.OrderIndex))
             {
                 if (sf.Field == null || sf.Field.IsDeleted) continue;
                 if (map.ContainsKey(sf.FieldId)) continue;
-                if (IsGloballyExcluded(sf.VisibilityCondition)) continue;
+                if (sf.Field.SyncBackOnSubmit || StandardApplicantSyncFieldRoles.ContainsKey(sf.FieldId)) continue;
+                if (IsGloballyExcluded(sf.VisibilityCondition) ||
+                    !FormFieldDto.IsConditionApplicableToVariant(sf.VisibilityCondition, activeVariant))
+                {
+                    continue;
+                }
 
-                var hasRuntimeDeps = sectionHasRuntimeDeps || HasRuntimeFieldDependencies(sf.VisibilityCondition);
-                map[sf.FieldId] = new LegacyImportFieldRuleInfo(
-                    sectionVis,
-                    sf.VisibilityCondition,
-                    sf.IsRequired,
-                    hasRuntimeDeps);
+                var projected = FormFieldDto.FromSectionField(sf, activeVariant, form.Id);
+                if (string.IsNullOrWhiteSpace(projected.Label)) continue;
+                if (IsExcludedNonEditableField(projected.FieldId, projected.Type, projected.Label, projected.ValidationRules))
+                {
+                    continue;
+                }
+                if (IsObsoleteCopyServiceField(service, categoryName, projected.FieldId, projected.Label))
+                {
+                    continue;
+                }
+
+                var isTabular = IsTabularField(projected.Type, projected.FieldId, projected.Label, projected.ValidationRules);
+                var constraints = ParseValidationConstraints(projected.ValidationRules);
+                var options = (projected.Options ?? new List<FormFieldOptionDto>())
+                    .Where(o => !string.IsNullOrWhiteSpace(o.Label) || !string.IsNullOrWhiteSpace(o.Value))
+                    .Select(o => new LegacyImportResolvedOption(
+                        string.IsNullOrWhiteSpace(o.Label) ? o.Value.Trim() : o.Label.Trim(),
+                        string.IsNullOrWhiteSpace(o.Value) ? o.Label.Trim() : o.Value.Trim()))
+                    .ToList();
+
+                var columns = isTabular
+                    ? ExtractTabularColumns(projected.ValidationRules, projected.Label)
+                    : new List<LegacyImportTabularColumnSchemaDto>();
+
+                map[projected.FieldId] = new LegacyImportResolvedFieldRule(
+                    FieldId: projected.FieldId,
+                    Label: projected.Label.Trim(),
+                    FieldType: string.IsNullOrWhiteSpace(projected.Type) ? "text" : projected.Type.Trim().ToLowerInvariant(),
+                    IsRequired: projected.IsRequired,
+                    IsTabular: isTabular,
+                    SectionVisibilityCondition: sectionVis,
+                    FieldVisibilityCondition: sf.VisibilityCondition,
+                    AllowedOptions: options,
+                    MinLength: constraints.MinLength,
+                    MaxLength: constraints.MaxLength,
+                    Min: constraints.Min,
+                    Max: constraints.Max,
+                    Pattern: constraints.Pattern,
+                    MinRows: constraints.MinRows,
+                    MaxRows: constraints.MaxRows,
+                    TabularColumns: columns);
             }
         }
 
         return map;
     }
 
-    public static bool IsFieldApplicableToVariant(LegacyImportFieldRuleInfo? rule, ServiceVariant? variant)
+    /// <summary>
+    /// Evaluates Form Builder runtime field dependencies (fieldDependencies, dependsOn, or top-level field/value)
+    /// for both section and field VisibilityCondition against the current row's submitted scalar values.
+    /// </summary>
+    public static bool EvaluateRowFieldDependencies(
+        string? sectionVis,
+        string? fieldVis,
+        IReadOnlyDictionary<string, string> rowFieldLookup)
     {
-        if (rule == null || variant == null) return true;
-        return FormFieldDto.IsConditionApplicableToVariant(rule.SectionVisibilityCondition, variant)
-            && FormFieldDto.IsConditionApplicableToVariant(rule.FieldVisibilityCondition, variant);
+        return EvaluateSingleVisibilityConditionDeps(sectionVis, rowFieldLookup)
+            && EvaluateSingleVisibilityConditionDeps(fieldVis, rowFieldLookup);
     }
 
-    public static bool IsFieldRequiredForVariant(
-        LegacyImportFieldRuleInfo? rule,
-        ServiceVariant? variant,
-        bool fallbackSchemaRequired)
+    /// <summary>
+    /// Validates and normalizes a single non-empty scalar field value against Form Builder field type,
+    /// dropdown/radio allowed options, numeric min/max bounds, text minLength/maxLength, regex pattern,
+    /// date formatting, and email format.
+    /// </summary>
+    public static void ValidateAndNormalizeScalarValue(
+        LegacyImportResolvedFieldRule rule,
+        string rawValue,
+        out string normalizedValue,
+        out List<string> errors)
     {
-        if (rule == null) return fallbackSchemaRequired;
-        if (rule.HasRuntimeFieldDependencies) return false;
-        if (variant != null && !IsFieldApplicableToVariant(rule, variant)) return false;
-        return variant != null ? rule.BaseIsRequired : fallbackSchemaRequired;
+        errors = new List<string>();
+        var trimmed = rawValue.Trim();
+        normalizedValue = trimmed;
+        if (string.IsNullOrWhiteSpace(trimmed)) return;
+
+        var ft = rule.FieldType;
+
+        // 1. Allowed options validation (dropdown / select / radio / multiselect)
+        if (rule.AllowedOptions.Count > 0)
+        {
+            if (ft is "multiselect" or "multi_select" or "checkbox_group")
+            {
+                var tokens = trimmed.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries)
+                    .Select(t => t.Trim())
+                    .Where(t => t.Length > 0)
+                    .ToList();
+                var canonicalTokens = new List<string>(tokens.Count);
+                foreach (var tok in tokens)
+                {
+                    var match = MatchAllowedOption(rule.AllowedOptions, tok);
+                    if (match != null)
+                    {
+                        canonicalTokens.Add(match.Label);
+                    }
+                    else
+                    {
+                        errors.Add($"{rule.Label}: '{tok}' is not a valid option. Allowed: {FormatAllowedOptionsPreview(rule.AllowedOptions)}.");
+                    }
+                }
+                if (canonicalTokens.Count > 0 && errors.Count == 0)
+                {
+                    normalizedValue = string.Join(", ", canonicalTokens);
+                }
+            }
+            else
+            {
+                var match = MatchAllowedOption(rule.AllowedOptions, trimmed);
+                if (match != null)
+                {
+                    normalizedValue = match.Label;
+                }
+                else
+                {
+                    errors.Add($"{rule.Label}: '{trimmed}' is not a valid option. Allowed: {FormatAllowedOptionsPreview(rule.AllowedOptions)}.");
+                }
+            }
+        }
+
+        // 2. Date field validation + normalization to YYYY-MM-DD
+        if (ft == "date")
+        {
+            if (TryParseFlexibleDateValue(trimmed, out var dt))
+            {
+                normalizedValue = dt.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            }
+            else
+            {
+                errors.Add($"{rule.Label}: '{trimmed}' is not a valid date. Use YYYY-MM-DD or MM/DD/YYYY.");
+            }
+        }
+
+        // 3. Numeric field validation + min/max bounds
+        if (ft is "number" or "numeric" or "integer" or "decimal" || rule.Min.HasValue || rule.Max.HasValue)
+        {
+            var numericCandidate = trimmed.Replace(",", string.Empty);
+            if (!double.TryParse(numericCandidate, NumberStyles.Float, CultureInfo.InvariantCulture, out var num))
+            {
+                errors.Add($"{rule.Label}: '{trimmed}' must be a valid number.");
+            }
+            else
+            {
+                if (rule.Min.HasValue && num < rule.Min.Value)
+                {
+                    errors.Add($"{rule.Label} must be at least {rule.Min.Value}.");
+                }
+                if (rule.Max.HasValue && num > rule.Max.Value)
+                {
+                    errors.Add($"{rule.Label} must be at most {rule.Max.Value}.");
+                }
+            }
+        }
+
+        // 4. Email field validation
+        if (ft == "email")
+        {
+            var atIdx = trimmed.IndexOf('@');
+            var dotIdx = atIdx > 0 ? trimmed.IndexOf('.', atIdx + 1) : -1;
+            if (atIdx <= 0 || dotIdx <= atIdx + 1 || dotIdx >= trimmed.Length - 1 || trimmed.Contains(' '))
+            {
+                errors.Add($"{rule.Label}: '{trimmed}' is not a valid email address.");
+            }
+        }
+
+        // 5. Text length bounds
+        if (rule.MinLength.HasValue && trimmed.Length < rule.MinLength.Value)
+        {
+            errors.Add($"{rule.Label} must be at least {rule.MinLength.Value} characters.");
+        }
+        if (rule.MaxLength.HasValue && trimmed.Length > rule.MaxLength.Value)
+        {
+            errors.Add($"{rule.Label} must not exceed {rule.MaxLength.Value} characters.");
+        }
+
+        // 6. Regex pattern constraint
+        if (!string.IsNullOrWhiteSpace(rule.Pattern))
+        {
+            try
+            {
+                if (!Regex.IsMatch(trimmed, rule.Pattern, RegexOptions.None, TimeSpan.FromMilliseconds(100)))
+                {
+                    errors.Add($"{rule.Label}: '{trimmed}' does not match the required format.");
+                }
+            }
+            catch
+            {
+                // Ignore invalid regex configured in database metadata
+            }
+        }
+    }
+
+    public static bool TryParseFlexibleDateValue(string? raw, out DateTime parsed)
+    {
+        parsed = default;
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+        var trimmed = raw.Trim();
+
+        if (double.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out var serial) &&
+            serial >= 20000 && serial <= 80000)
+        {
+            parsed = new DateTime(1899, 12, 30, 0, 0, 0, DateTimeKind.Utc).AddDays(Math.Floor(serial));
+            return true;
+        }
+
+        string[] formats =
+        {
+            "yyyy-MM-dd",
+            "yyyy/MM/dd",
+            "MM/dd/yyyy",
+            "M/d/yyyy",
+            "MM-dd-yyyy",
+            "M-d-yyyy",
+            "dd-MMM-yyyy",
+            "d-MMM-yyyy",
+            "MMM dd, yyyy",
+            "MMMM dd, yyyy",
+            "dd MMM yyyy",
+            "yyyy-MM-ddTHH:mm:ss",
+            "yyyy-MM-ddTHH:mm:ssZ",
+        };
+
+        if (DateTime.TryParseExact(trimmed, formats, CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces, out var exact))
+        {
+            parsed = DateTime.SpecifyKind(exact.Date, DateTimeKind.Utc);
+            return true;
+        }
+
+        if (DateTime.TryParse(trimmed, CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces, out var general))
+        {
+            parsed = DateTime.SpecifyKind(general.Date, DateTimeKind.Utc);
+            return true;
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -746,15 +1021,321 @@ public static class LegacyImportFormSchemaResolver
         try
         {
             using var doc = JsonDocument.Parse(visibilityCondition.Trim());
-            if (doc.RootElement.ValueKind != JsonValueKind.Object) return false;
-            return doc.RootElement.TryGetProperty("fieldDependencies", out var deps) &&
-                   deps.ValueKind == JsonValueKind.Array &&
-                   deps.GetArrayLength() > 0;
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return false;
+            if (root.TryGetProperty("fieldDependencies", out var deps) &&
+                ((deps.ValueKind == JsonValueKind.Array && deps.GetArrayLength() > 0) || deps.ValueKind == JsonValueKind.Object))
+            {
+                return true;
+            }
+            if (root.TryGetProperty("dependsOn", out var depOn) &&
+                ((depOn.ValueKind == JsonValueKind.Array && depOn.GetArrayLength() > 0) || depOn.ValueKind == JsonValueKind.Object))
+            {
+                return true;
+            }
+            if (root.TryGetProperty("field", out var fld) && fld.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(fld.GetString()))
+            {
+                return true;
+            }
+            return false;
         }
         catch
         {
             return false;
         }
+    }
+
+    private static bool HasVariantRequiredOverrideToFalse(string? validationRules)
+    {
+        if (string.IsNullOrWhiteSpace(validationRules) || !validationRules.TrimStart().StartsWith('{'))
+        {
+            return false;
+        }
+        try
+        {
+            using var doc = JsonDocument.Parse(validationRules.Trim());
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return false;
+            if (!root.TryGetProperty("variantOverrides", out var overrides) || overrides.ValueKind != JsonValueKind.Object)
+            {
+                return false;
+            }
+            foreach (var prop in overrides.EnumerateObject())
+            {
+                if (prop.Value.ValueKind == JsonValueKind.Object &&
+                    prop.Value.TryGetProperty("required", out var reqEl) &&
+                    reqEl.ValueKind == JsonValueKind.False)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private sealed record ParsedValidationConstraints(
+        int? MinLength,
+        int? MaxLength,
+        double? Min,
+        double? Max,
+        string? Pattern,
+        int? MinRows,
+        int? MaxRows);
+
+    private static ParsedValidationConstraints ParseValidationConstraints(string? validationRules)
+    {
+        if (string.IsNullOrWhiteSpace(validationRules) || !validationRules.TrimStart().StartsWith('{'))
+        {
+            return new ParsedValidationConstraints(null, null, null, null, null, null, null);
+        }
+        try
+        {
+            using var doc = JsonDocument.Parse(validationRules.Trim());
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                return new ParsedValidationConstraints(null, null, null, null, null, null, null);
+            }
+
+            static int? ReadInt(JsonElement obj, string name) =>
+                obj.TryGetProperty(name, out var el) && el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out var v) ? v : null;
+
+            static double? ReadDouble(JsonElement obj, string name) =>
+                obj.TryGetProperty(name, out var el) && el.ValueKind == JsonValueKind.Number && el.TryGetDouble(out var v) ? v : null;
+
+            return new ParsedValidationConstraints(
+                MinLength: ReadInt(root, "minLength"),
+                MaxLength: ReadInt(root, "maxLength"),
+                Min: ReadDouble(root, "min"),
+                Max: ReadDouble(root, "max"),
+                Pattern: ReadStringProp(root, "pattern"),
+                MinRows: ReadInt(root, "minRows"),
+                MaxRows: ReadInt(root, "maxRows"));
+        }
+        catch
+        {
+            return new ParsedValidationConstraints(null, null, null, null, null, null, null);
+        }
+    }
+
+    private static LegacyImportResolvedOption? MatchAllowedOption(
+        IReadOnlyList<LegacyImportResolvedOption> options,
+        string candidate)
+    {
+        var trimmed = candidate.Trim();
+        var exact = options.FirstOrDefault(o =>
+            string.Equals(o.Label, trimmed, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(o.Value, trimmed, StringComparison.OrdinalIgnoreCase));
+        if (exact != null) return exact;
+
+        var norm = NormalizeToken(trimmed);
+        if (norm.Length > 0)
+        {
+            var byNorm = options.Where(o =>
+                NormalizeToken(o.Label) == norm || NormalizeToken(o.Value) == norm).ToList();
+            if (byNorm.Count == 1) return byNorm[0];
+        }
+
+        return null;
+    }
+
+    private static string FormatAllowedOptionsPreview(IReadOnlyList<LegacyImportResolvedOption> options)
+    {
+        var labels = options.Take(6).Select(o => o.Label).ToList();
+        return options.Count > 6
+            ? $"{string.Join(", ", labels)}, +{options.Count - 6} more"
+            : string.Join(", ", labels);
+    }
+
+    private sealed record SingleDepRule(
+        string? FieldId,
+        string? FieldKey,
+        string? FieldLabel,
+        string Operator,
+        List<string> ExpectedValues);
+
+    private static bool EvaluateSingleVisibilityConditionDeps(
+        string? visibilityCondition,
+        IReadOnlyDictionary<string, string> rowFieldLookup)
+    {
+        if (string.IsNullOrWhiteSpace(visibilityCondition) || !visibilityCondition.TrimStart().StartsWith('{'))
+        {
+            return true;
+        }
+        try
+        {
+            using var doc = JsonDocument.Parse(visibilityCondition.Trim());
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return true;
+
+            var deps = new List<SingleDepRule>();
+            JsonElement rawDepsEl;
+            if ((root.TryGetProperty("fieldDependencies", out rawDepsEl) || root.TryGetProperty("dependsOn", out rawDepsEl)) &&
+                (rawDepsEl.ValueKind == JsonValueKind.Array || rawDepsEl.ValueKind == JsonValueKind.Object))
+            {
+                if (rawDepsEl.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var item in rawDepsEl.EnumerateArray())
+                    {
+                        var parsed = ParseDepRule(item);
+                        if (parsed != null) deps.Add(parsed);
+                    }
+                }
+                else
+                {
+                    var parsed = ParseDepRule(rawDepsEl);
+                    if (parsed != null) deps.Add(parsed);
+                }
+            }
+            else if (root.TryGetProperty("field", out var fldEl) && fldEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(fldEl.GetString()))
+            {
+                deps.Add(new SingleDepRule(
+                    FieldId: fldEl.GetString()!.Trim(),
+                    FieldKey: ReadStringProp(root, "fieldKey"),
+                    FieldLabel: ReadStringProp(root, "fieldLabel"),
+                    Operator: ReadStringProp(root, "operator") ?? "equals",
+                    ExpectedValues: ReadDepValues(root)));
+            }
+
+            if (deps.Count == 0) return true;
+
+            var combinator = (ReadStringProp(root, "combinator") ?? string.Empty).ToUpperInvariant();
+            if (combinator == "OR")
+            {
+                return deps.Any(d => CheckSingleDependency(d, rowFieldLookup));
+            }
+            if (combinator == "AND")
+            {
+                return deps.All(d => CheckSingleDependency(d, rowFieldLookup));
+            }
+
+            // Default combinator parity with dynamicFormUtils.ts:
+            // Group multiple `equals` rules targeting the SAME parent field with OR, while AND-ing across distinct fields/operators.
+            var sameFieldEqualsGroups = new Dictionary<string, List<SingleDepRule>>(StringComparer.OrdinalIgnoreCase);
+            var standaloneDeps = new List<SingleDepRule>();
+            foreach (var d in deps)
+            {
+                var opNorm = d.Operator.Trim().ToLowerInvariant();
+                var targetKey = !string.IsNullOrWhiteSpace(d.FieldId) ? d.FieldId!
+                    : (!string.IsNullOrWhiteSpace(d.FieldKey) ? d.FieldKey! : (d.FieldLabel ?? string.Empty));
+                if (opNorm is "equals" or "eq" or "==" && targetKey.Length > 0)
+                {
+                    if (!sameFieldEqualsGroups.TryGetValue(targetKey, out var list))
+                    {
+                        list = new List<SingleDepRule>();
+                        sameFieldEqualsGroups[targetKey] = list;
+                    }
+                    list.Add(d);
+                }
+                else
+                {
+                    standaloneDeps.Add(d);
+                }
+            }
+
+            foreach (var group in sameFieldEqualsGroups.Values)
+            {
+                if (!group.Any(d => CheckSingleDependency(d, rowFieldLookup)))
+                {
+                    return false;
+                }
+            }
+
+            return standaloneDeps.All(d => CheckSingleDependency(d, rowFieldLookup));
+        }
+        catch
+        {
+            return true;
+        }
+    }
+
+    private static SingleDepRule? ParseDepRule(JsonElement el)
+    {
+        if (el.ValueKind != JsonValueKind.Object) return null;
+        var fId = ReadStringProp(el, "fieldId") ?? ReadStringProp(el, "field");
+        var fKey = ReadStringProp(el, "fieldKey");
+        var fLabel = ReadStringProp(el, "fieldLabel");
+        if (string.IsNullOrWhiteSpace(fId) && string.IsNullOrWhiteSpace(fKey) && string.IsNullOrWhiteSpace(fLabel))
+        {
+            return null;
+        }
+        return new SingleDepRule(
+            FieldId: fId,
+            FieldKey: fKey,
+            FieldLabel: fLabel,
+            Operator: ReadStringProp(el, "operator") ?? "equals",
+            ExpectedValues: ReadDepValues(el));
+    }
+
+    private static List<string> ReadDepValues(JsonElement el)
+    {
+        var list = new List<string>();
+        JsonElement valEl;
+        if (!el.TryGetProperty("value", out valEl) && !el.TryGetProperty("values", out valEl))
+        {
+            return list;
+        }
+        if (valEl.ValueKind == JsonValueKind.String)
+        {
+            var s = valEl.GetString()?.Trim();
+            if (!string.IsNullOrEmpty(s)) list.Add(s);
+        }
+        else if (valEl.ValueKind == JsonValueKind.Number || valEl.ValueKind == JsonValueKind.True || valEl.ValueKind == JsonValueKind.False)
+        {
+            list.Add(valEl.ToString());
+        }
+        else if (valEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in valEl.EnumerateArray())
+            {
+                var s = item.ValueKind == JsonValueKind.String ? item.GetString()?.Trim() : item.ToString();
+                if (!string.IsNullOrEmpty(s)) list.Add(s);
+            }
+        }
+        return list;
+    }
+
+    private static bool CheckSingleDependency(SingleDepRule dep, IReadOnlyDictionary<string, string> lookup)
+    {
+        string parentVal = string.Empty;
+        string?[] keys = { dep.FieldId, dep.FieldKey, dep.FieldLabel };
+        foreach (var k in keys)
+        {
+            if (string.IsNullOrWhiteSpace(k)) continue;
+            if (lookup.TryGetValue(k.Trim(), out var v) && !string.IsNullOrWhiteSpace(v))
+            {
+                parentVal = v.Trim();
+                break;
+            }
+            var normK = NormalizeToken(k);
+            if (normK.Length > 0 && lookup.TryGetValue(normK, out var vNorm) && !string.IsNullOrWhiteSpace(vNorm))
+            {
+                parentVal = vNorm.Trim();
+                break;
+            }
+        }
+
+        var op = dep.Operator.Trim().ToLowerInvariant();
+        if (op is "notempty" or "is_not_empty") return parentVal.Length > 0;
+        if (op is "isempty" or "is_empty" or "empty") return parentVal.Length == 0;
+
+        var parentNorm = NormalizeToken(parentVal);
+        bool MatchesAnyExpected() => dep.ExpectedValues.Any(exp =>
+            string.Equals(parentVal, exp, StringComparison.OrdinalIgnoreCase) ||
+            (parentNorm.Length > 0 && parentNorm == NormalizeToken(exp)));
+
+        return op switch
+        {
+            "equals" or "eq" or "==" or "in" => parentVal.Length > 0 && MatchesAnyExpected(),
+            "notequals" or "not_equals" or "neq" or "!=" or "notin" or "not_in" => !MatchesAnyExpected(),
+            "contains" => parentVal.Length > 0 && dep.ExpectedValues.Any(exp => parentVal.Contains(exp, StringComparison.OrdinalIgnoreCase)),
+            "notcontains" or "not_contains" => !dep.ExpectedValues.Any(exp => parentVal.Contains(exp, StringComparison.OrdinalIgnoreCase)),
+            _ => parentVal.Length > 0 && MatchesAnyExpected()
+        };
     }
 
     private static bool HasVariantVisibilityScope(string? visibilityCondition)

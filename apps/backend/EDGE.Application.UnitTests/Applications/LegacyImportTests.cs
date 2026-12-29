@@ -803,4 +803,292 @@ public sealed class LegacyImportTests
         singleValRes.Data!.ValidCount.Should().Be(1);
         singleValRes.Data.Rows.Single().ResolvedServiceVariantId.Should().Be(singleVariant.Id);
     }
+
+    [Fact]
+    public async Task FormBuilderRulesValidation_EnforcesVariantOverridesFieldDependenciesConstraintsAndTabularBounds()
+    {
+        await using var db = CreateDb();
+
+        var regionId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
+        var region = new Region { Id = regionId, Code = "NCR", Name = "National Capital Region (NCR)" };
+        var tenant = new Tenant { Id = tenantId, Code = "NTC-NCR", Name = "NTC NCR", RegionId = regionId, Region = region };
+        db.Regions.Add(region);
+        db.Tenants.Add(tenant);
+
+        var licCat = new ServiceCategory { Id = Guid.NewGuid(), Name = "Licenses", Code = "LIC" };
+        db.ServiceCategories.Add(licCat);
+
+        var svcId = Guid.NewGuid();
+        var svc = new Service { Id = svcId, Code = "RSL-FB", Name = "Form Builder Parity License", ServiceCategoryId = licCat.Id, ServiceCategory = licCat };
+        var varNew = new ServiceVariant { Id = Guid.NewGuid(), ServiceId = svcId, Description = "New", Type = ServiceVariantType.New };
+        var varMod = new ServiceVariant { Id = Guid.NewGuid(), ServiceId = svcId, Description = "Modification", Type = ServiceVariantType.Modification };
+        db.Services.Add(svc);
+        db.ServiceVariants.AddRange(varNew, varMod);
+
+        var modTypeFieldId = Guid.NewGuid();
+        var newFreqFieldId = Guid.NewGuid();
+        var powerWattsFieldId = Guid.NewGuid();
+        var callSignPatternFieldId = Guid.NewGuid();
+        var equipFieldId = Guid.NewGuid();
+        var modOnlyCustomFieldId = Guid.NewGuid();
+
+        var baseFormId = Guid.NewGuid();
+        db.Forms.Add(new Form
+        {
+            Id = baseFormId,
+            ServiceId = svcId,
+            Key = "rsl_fb_base",
+            Name = "Base Form",
+            Version = "1.0",
+            IsActive = true,
+            Sections = new List<FormSection>
+            {
+                new()
+                {
+                    Id = Guid.NewGuid(),
+                    FormId = baseFormId,
+                    Key = "tech_details",
+                    Title = "Technical Details",
+                    OrderIndex = 0,
+                    SectionFields = new List<SectionField>
+                    {
+                        new()
+                        {
+                            Id = Guid.NewGuid(),
+                            FieldId = modTypeFieldId,
+                            IsRequired = false,
+                            OrderIndex = 0,
+                            Field = new Field
+                            {
+                                Id = modTypeFieldId,
+                                FieldType = "dropdown",
+                                Label = "Modification Type",
+                                ValidationRules = "{\"options\":[\"Change of Frequency\",\"Change of Location\"],\"variantOverrides\":{\"Modification\":{\"required\":true}}}"
+                            }
+                        },
+                        new()
+                        {
+                            Id = Guid.NewGuid(),
+                            FieldId = newFreqFieldId,
+                            IsRequired = true,
+                            OrderIndex = 1,
+                            VisibilityCondition = $"{{\"fieldDependencies\":[{{\"fieldId\":\"{modTypeFieldId}\",\"operator\":\"equals\",\"value\":\"Change of Frequency\"}}]}}",
+                            Field = new Field
+                            {
+                                Id = newFreqFieldId,
+                                FieldType = "text",
+                                Label = "New Frequency"
+                            }
+                        },
+                        new()
+                        {
+                            Id = Guid.NewGuid(),
+                            FieldId = powerWattsFieldId,
+                            IsRequired = true,
+                            OrderIndex = 2,
+                            Field = new Field
+                            {
+                                Id = powerWattsFieldId,
+                                FieldType = "number",
+                                Label = "Power Output (W)",
+                                ValidationRules = "{\"min\":1,\"max\":100}"
+                            }
+                        },
+                        new()
+                        {
+                            Id = Guid.NewGuid(),
+                            FieldId = callSignPatternFieldId,
+                            IsRequired = true,
+                            OrderIndex = 3,
+                            Field = new Field
+                            {
+                                Id = callSignPatternFieldId,
+                                FieldType = "text",
+                                Label = "Call Sign",
+                                ValidationRules = "{\"minLength\":4,\"maxLength\":8,\"pattern\":\"^[A-Z0-9]+$\"}"
+                            }
+                        },
+                        new()
+                        {
+                            Id = Guid.NewGuid(),
+                            FieldId = equipFieldId,
+                            IsRequired = true,
+                            OrderIndex = 4,
+                            Field = new Field
+                            {
+                                Id = equipFieldId,
+                                FieldType = "repeater",
+                                Label = "Transceivers",
+                                ValidationRules = "{\"minRows\":1,\"maxRows\":2,\"repeaterColumns\":[{\"key\":\"band\",\"label\":\"Band\",\"type\":\"dropdown\",\"required\":true,\"options\":[\"VHF\",\"UHF\"]},{\"key\":\"watts\",\"label\":\"Watts\",\"type\":\"number\",\"required\":true}]}"
+                            }
+                        }
+                    }
+                }
+            }
+        });
+
+        // Also seed a variant-specific active custom form for Modification with an extra required field
+        var modCustomFormId = Guid.NewGuid();
+        db.Forms.Add(new Form
+        {
+            Id = modCustomFormId,
+            ServiceId = svcId,
+            ServiceVariantId = varMod.Id,
+            BaseFormId = baseFormId,
+            Key = "rsl_fb_mod",
+            Name = "Modification Custom Form",
+            Version = "1.0",
+            IsActive = true,
+            Sections = new List<FormSection>
+            {
+                new()
+                {
+                    Id = Guid.NewGuid(),
+                    FormId = modCustomFormId,
+                    Key = "mod_extra",
+                    Title = "Modification Particulars",
+                    OrderIndex = 0,
+                    SectionFields = new List<SectionField>
+                    {
+                        new()
+                        {
+                            Id = Guid.NewGuid(),
+                            FieldId = modOnlyCustomFieldId,
+                            IsRequired = true,
+                            OrderIndex = 0,
+                            Field = new Field { Id = modOnlyCustomFieldId, FieldType = "text", Label = "Reason for Modification" }
+                        }
+                    }
+                }
+            }
+        });
+
+        await db.SaveChangesAsync();
+
+        var repo = new LegacyImportRepository(db, new FormRepository(db));
+        var schemaHandler = new GetLegacyImportTemplateSchemaQueryHandler(repo);
+        var validateHandler = new ValidateLegacyImportCommandHandler(repo);
+
+        // 1. Service-level schema merges custom variant form field ("Reason for Modification") as optional on shared template
+        var schemaRes = await schemaHandler.Handle(new GetLegacyImportTemplateSchemaQuery(tenantId, svcId, null), CancellationToken.None);
+        schemaRes.Succeeded.Should().BeTrue();
+        schemaRes.Data!.ScalarFields.Should().Contain(f => f.FieldId == modOnlyCustomFieldId && !f.IsRequired);
+
+        var rows = new List<LegacyImportRowInputDto>
+        {
+            // Row 2: Valid "New" row (parent dependency "Change of Frequency" NOT active -> New Frequency NOT required)
+            new()
+            {
+                RowNumber = 2,
+                TransactionType = "New",
+                ApplicantType = "Individual",
+                FirstName = "Valid",
+                LastName = "User",
+                LicenseNumber = "LIC-FB-001",
+                IssueDate = "2024-05-01",
+                FormFieldValues = new Dictionary<string, string>
+                {
+                    [powerWattsFieldId.ToString()] = "25",
+                    [callSignPatternFieldId.ToString()] = "DU1ABC"
+                },
+                TabularFieldRows = new Dictionary<string, List<Dictionary<string, string>>>
+                {
+                    [equipFieldId.ToString()] = new()
+                    {
+                        new() { ["band"] = "vhf", ["watts"] = "25" }
+                    }
+                }
+            },
+            // Row 3: Violates fieldDependencies (Change of Frequency -> missing New Frequency), min/max (150 > 100),
+            // minLength & pattern ("ab!"), maxRows (3 > 2), invalid dropdown option ("HF"), non-numeric watts ("bad")
+            new()
+            {
+                RowNumber = 3,
+                TransactionType = "New",
+                ApplicantType = "Individual",
+                FirstName = "Invalid",
+                LastName = "Constraints",
+                LicenseNumber = "LIC-FB-002",
+                IssueDate = "2024-05-02",
+                FormFieldValues = new Dictionary<string, string>
+                {
+                    [modTypeFieldId.ToString()] = "Change of Frequency",
+                    [powerWattsFieldId.ToString()] = "150",
+                    [callSignPatternFieldId.ToString()] = "ab!"
+                },
+                TabularFieldRows = new Dictionary<string, List<Dictionary<string, string>>>
+                {
+                    [equipFieldId.ToString()] = new()
+                    {
+                        new() { ["band"] = "HF", ["watts"] = "bad" },
+                        new() { ["band"] = "VHF", ["watts"] = "10" },
+                        new() { ["band"] = "UHF", ["watts"] = "20" }
+                    }
+                }
+            },
+            // Row 4: "Modification" row missing variant custom form required field ("Reason for Modification")
+            new()
+            {
+                RowNumber = 4,
+                TransactionType = "Modification",
+                ApplicantType = "Individual",
+                FirstName = "Mod",
+                LastName = "MissingReason",
+                LicenseNumber = "LIC-FB-003",
+                IssueDate = "2024-05-03",
+                FormFieldValues = new Dictionary<string, string>()
+            },
+            // Row 5: Invalid dropdown option on scalar field ("Unknown Option")
+            new()
+            {
+                RowNumber = 5,
+                TransactionType = "New",
+                ApplicantType = "Individual",
+                FirstName = "Bad",
+                LastName = "Option",
+                LicenseNumber = "LIC-FB-004",
+                IssueDate = "2024-05-04",
+                FormFieldValues = new Dictionary<string, string>
+                {
+                    [modTypeFieldId.ToString()] = "Unknown Option",
+                    [powerWattsFieldId.ToString()] = "50",
+                    [callSignPatternFieldId.ToString()] = "DU1XYZ"
+                },
+                TabularFieldRows = new Dictionary<string, List<Dictionary<string, string>>>
+                {
+                    [equipFieldId.ToString()] = new()
+                    {
+                        new() { ["band"] = "UHF", ["watts"] = "50" }
+                    }
+                }
+            }
+        };
+
+        var valRes = await validateHandler.Handle(
+            new ValidateLegacyImportCommand(tenantId, svcId, null, "MS Access", rows),
+            CancellationToken.None);
+
+        valRes.Succeeded.Should().BeTrue();
+        var data = valRes.Data!;
+        data.ValidCount.Should().Be(1);
+        data.ErrorCount.Should().Be(3);
+
+        data.Rows.Single(r => r.RowNumber == 2).Status.Should().Be("Valid");
+
+        var r3Errors = data.Rows.Single(r => r.RowNumber == 3).Errors;
+        r3Errors.Should().Contain(e => e.Contains("New Frequency is required", StringComparison.OrdinalIgnoreCase));
+        r3Errors.Should().Contain(e => e.Contains("at most 100", StringComparison.OrdinalIgnoreCase));
+        r3Errors.Should().Contain(e => e.Contains("at least 4 characters", StringComparison.OrdinalIgnoreCase));
+        r3Errors.Should().Contain(e => e.Contains("required format", StringComparison.OrdinalIgnoreCase));
+        r3Errors.Should().Contain(e => e.Contains("at most 2 row", StringComparison.OrdinalIgnoreCase));
+        r3Errors.Should().Contain(e => e.Contains("'HF' is not a valid option", StringComparison.OrdinalIgnoreCase));
+        r3Errors.Should().Contain(e => e.Contains("'bad' must be a valid number", StringComparison.OrdinalIgnoreCase));
+
+        var r4Errors = data.Rows.Single(r => r.RowNumber == 4).Errors;
+        r4Errors.Should().Contain(e => e.Contains("Reason for Modification is required", StringComparison.OrdinalIgnoreCase));
+
+        var r5Errors = data.Rows.Single(r => r.RowNumber == 5).Errors;
+        r5Errors.Should().Contain(e => e.Contains("'Unknown Option' is not a valid option", StringComparison.OrdinalIgnoreCase));
+    }
 }

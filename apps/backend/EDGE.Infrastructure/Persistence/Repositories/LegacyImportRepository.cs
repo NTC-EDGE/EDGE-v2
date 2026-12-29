@@ -71,6 +71,10 @@ public sealed class LegacyImportRepository : ILegacyImportRepository
             null,
             cancellationToken);
 
+        var variantCustomForms = activeVariant == null
+            ? await LoadVariantCustomFormsAsync(service, form?.Id, cancellationToken)
+            : null;
+
         var fieldOffices = await _context.FieldOffices
             .AsNoTracking()
             .IgnoreQueryFilters()
@@ -80,7 +84,7 @@ public sealed class LegacyImportRepository : ILegacyImportRepository
             .Select(f => f.Name)
             .ToListAsync(cancellationToken);
 
-        return LegacyImportFormSchemaResolver.Resolve(service, form, activeVariant, fieldOffices);
+        return LegacyImportFormSchemaResolver.Resolve(service, form, activeVariant, fieldOffices, variantCustomForms);
     }
 
     public async Task<LegacyImportValidationResultDto> ValidateRowsAsync(
@@ -702,13 +706,42 @@ public sealed class LegacyImportRepository : ILegacyImportRepository
             null,
             cancellationToken);
 
+        var variantFormByVariantId = new Dictionary<Guid, Form>();
+        List<Form>? variantCustomForms = null;
+        if (explicitVariant == null && activeVariants.Count > 0)
+        {
+            variantCustomForms = await LoadVariantCustomFormsAsync(service, form?.Id, cancellationToken);
+            foreach (var vf in variantCustomForms)
+            {
+                if (vf.ServiceVariantId is Guid vid && vid != Guid.Empty && !variantFormByVariantId.ContainsKey(vid))
+                {
+                    variantFormByVariantId[vid] = vf;
+                }
+            }
+        }
+
         var schema = LegacyImportFormSchemaResolver.Resolve(
             service,
             form,
             explicitVariant,
-            fieldOffices.Select(f => f.Name).ToList());
+            fieldOffices.Select(f => f.Name).ToList(),
+            variantCustomForms);
 
-        var fieldRules = LegacyImportFormSchemaResolver.ResolveFieldRuleMap(form);
+        var rulesByVariantCache = new Dictionary<Guid, Dictionary<Guid, LegacyImportFormSchemaResolver.LegacyImportResolvedFieldRule>>();
+        Dictionary<Guid, LegacyImportFormSchemaResolver.LegacyImportResolvedFieldRule> GetRulesForRowVariant(ServiceVariant? rv)
+        {
+            var cacheKey = rv?.Id ?? Guid.Empty;
+            if (!rulesByVariantCache.TryGetValue(cacheKey, out var cached))
+            {
+                var effectiveForm = rv != null && variantFormByVariantId.TryGetValue(rv.Id, out var vf)
+                    ? vf
+                    : form;
+                cached = LegacyImportFormSchemaResolver.ResolveValidationRulesForVariant(service, effectiveForm, rv);
+                rulesByVariantCache[cacheKey] = cached;
+            }
+            return cached;
+        }
+
         var applicantSyncFields = LegacyImportFormSchemaResolver.ResolveApplicantSyncFieldMap(form);
 
         // Pre-load candidate numbers & emails for single-query duplicate & client matching
@@ -911,43 +944,76 @@ public sealed class LegacyImportRepository : ILegacyImportRepository
                 }
             }
 
-            // 5. Validate Service-Specific Scalar Form Builder Fields (variant-aware per row)
+            // 5. Validate Service-Specific Scalar Form Builder Fields (100% Form Builder rule parity)
+            var rowRules = GetRulesForRowVariant(rowVariant);
             var resolvedScalarValues = new Dictionary<Guid, string>();
             var serviceVariantTargetLabel = rowVariant != null
                 ? $"{service.Name} ({variantLabel})"
                 : service.Name;
 
+            // Pre-extract raw submitted scalar values for inter-field dependency evaluation
+            var rawScalarByFieldId = new Dictionary<Guid, string>();
+            var rowDependencyLookup = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var scalar in schema.ScalarFields)
             {
-                fieldRules.TryGetValue(scalar.FieldId, out var scalarRule);
-                var isRequiredForRow = LegacyImportFormSchemaResolver.IsFieldRequiredForVariant(
-                    scalarRule,
-                    rowVariant,
-                    scalar.IsRequired);
-
                 var rawVal = ReadSubmittedScalarValue(row.FormFieldValues, scalar);
-                if (string.IsNullOrWhiteSpace(rawVal))
+                if (!string.IsNullOrWhiteSpace(rawVal))
                 {
-                    if (isRequiredForRow)
+                    var trimmed = rawVal.Trim();
+                    rawScalarByFieldId[scalar.FieldId] = trimmed;
+                    rowDependencyLookup[scalar.FieldId.ToString()] = trimmed;
+                    if (!string.IsNullOrWhiteSpace(scalar.Key)) rowDependencyLookup[scalar.Key] = trimmed;
+                    if (!string.IsNullOrWhiteSpace(scalar.Label))
                     {
-                        errors.Add($"{scalar.Label} is required for {serviceVariantTargetLabel}.");
+                        rowDependencyLookup[scalar.Label] = trimmed;
+                        var normLbl = NormalizeToken(scalar.Label);
+                        if (normLbl.Length > 0) rowDependencyLookup[normLbl] = trimmed;
+                    }
+                }
+            }
+
+            foreach (var scalar in schema.ScalarFields)
+            {
+                rawScalarByFieldId.TryGetValue(scalar.FieldId, out var rawVal);
+
+                if (!rowRules.TryGetValue(scalar.FieldId, out var scalarRule))
+                {
+                    // Field is not applicable/visible for this row's Service Variant; keep value only if provided
+                    if (!string.IsNullOrWhiteSpace(rawVal))
+                    {
+                        resolvedScalarValues[scalar.FieldId] = rawVal;
                     }
                     continue;
                 }
 
-                var normalizedVal = rawVal.Trim();
-                if (scalar.AllowedOptions.Count > 0)
+                var isVisibleForRow = LegacyImportFormSchemaResolver.EvaluateRowFieldDependencies(
+                    scalarRule.SectionVisibilityCondition,
+                    scalarRule.FieldVisibilityCondition,
+                    rowDependencyLookup);
+
+                if (!isVisibleForRow)
                 {
-                    var matchedOption = scalar.AllowedOptions.FirstOrDefault(o =>
-                        string.Equals(o, normalizedVal, StringComparison.OrdinalIgnoreCase));
-                    if (matchedOption != null)
+                    continue;
+                }
+
+                if (string.IsNullOrWhiteSpace(rawVal))
+                {
+                    if (scalarRule.IsRequired)
                     {
-                        normalizedVal = matchedOption;
+                        errors.Add($"{scalarRule.Label} is required for {serviceVariantTargetLabel}.");
                     }
-                    else
-                    {
-                        warnings.Add($"{scalar.Label}: '{normalizedVal}' is outside the configured dropdown options.");
-                    }
+                    continue;
+                }
+
+                LegacyImportFormSchemaResolver.ValidateAndNormalizeScalarValue(
+                    scalarRule,
+                    rawVal,
+                    out var normalizedVal,
+                    out var scalarErrors);
+
+                if (scalarErrors.Count > 0)
+                {
+                    errors.AddRange(scalarErrors);
                 }
 
                 resolvedScalarValues[scalar.FieldId] = normalizedVal;
@@ -960,25 +1026,51 @@ public sealed class LegacyImportRepository : ILegacyImportRepository
 
             foreach (var tabular in schema.TabularFields)
             {
-                fieldRules.TryGetValue(tabular.FieldId, out var tabularRule);
-                var isTabularRequiredForRow = LegacyImportFormSchemaResolver.IsFieldRequiredForVariant(
-                    tabularRule,
-                    rowVariant,
-                    tabular.IsRequired);
-
                 var rawChildRows = ReadSubmittedTabularRows(row.TabularFieldRows, tabular);
                 var nonEmptyRows = rawChildRows
                     .Where(r => r != null && r.Values.Any(v => !string.IsNullOrWhiteSpace(v)))
                     .ToList();
 
-                if (nonEmptyRows.Count == 0)
+                if (!rowRules.TryGetValue(tabular.FieldId, out var tabularRule))
                 {
-                    if (isTabularRequiredForRow)
-                    {
-                        errors.Add($"At least one row in '{tabular.SheetName}' is required for {serviceVariantTargetLabel}.");
-                    }
                     continue;
                 }
+
+                var isTabularVisibleForRow = LegacyImportFormSchemaResolver.EvaluateRowFieldDependencies(
+                    tabularRule.SectionVisibilityCondition,
+                    tabularRule.FieldVisibilityCondition,
+                    rowDependencyLookup);
+
+                if (!isTabularVisibleForRow)
+                {
+                    continue;
+                }
+
+                var effectiveMinRows = Math.Max(tabularRule.MinRows ?? 0, tabularRule.IsRequired ? 1 : 0);
+                if (nonEmptyRows.Count < effectiveMinRows)
+                {
+                    errors.Add(effectiveMinRows == 1
+                        ? $"At least one row in '{tabular.SheetName}' is required for {serviceVariantTargetLabel}."
+                        : $"At least {effectiveMinRows} rows in '{tabular.SheetName}' are required for {serviceVariantTargetLabel} (found {nonEmptyRows.Count}).");
+                    if (nonEmptyRows.Count == 0)
+                    {
+                        continue;
+                    }
+                }
+
+                if (tabularRule.MaxRows.HasValue && nonEmptyRows.Count > tabularRule.MaxRows.Value)
+                {
+                    errors.Add($"'{tabular.SheetName}' allows at most {tabularRule.MaxRows.Value} row(s) (found {nonEmptyRows.Count}).");
+                }
+
+                if (nonEmptyRows.Count == 0)
+                {
+                    continue;
+                }
+
+                var effectiveColumns = tabularRule.TabularColumns.Count > 0
+                    ? tabularRule.TabularColumns
+                    : tabular.Columns;
 
                 var cleanedRows = new List<Dictionary<string, string>>(nonEmptyRows.Count);
                 for (int rIdx = 0; rIdx < nonEmptyRows.Count; rIdx++)
@@ -986,21 +1078,51 @@ public sealed class LegacyImportRepository : ILegacyImportRepository
                     var childRow = nonEmptyRows[rIdx];
                     var normalizedChild = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-                    foreach (var col in tabular.Columns)
+                    foreach (var col in effectiveColumns)
                     {
                         var cellVal = LegacyImportFormSchemaResolver.ReadCellValue(childRow, col);
-                        if (string.IsNullOrWhiteSpace(cellVal) && col.IsRequired)
+                        if (string.IsNullOrWhiteSpace(cellVal))
                         {
-                            errors.Add($"{tabular.SheetName} (item #{rIdx + 1}): {col.Label} is required.");
+                            if (col.IsRequired)
+                            {
+                                errors.Add($"{tabular.SheetName} (item #{rIdx + 1}): {col.Label} is required.");
+                            }
+                            normalizedChild[col.Key] = string.Empty;
+                            continue;
                         }
 
-                        if (!string.IsNullOrWhiteSpace(cellVal) && col.AllowedOptions.Count > 0)
+                        if (col.AllowedOptions.Count > 0)
                         {
                             var matchedOpt = col.AllowedOptions.FirstOrDefault(o =>
                                 string.Equals(o, cellVal, StringComparison.OrdinalIgnoreCase));
                             if (matchedOpt != null)
                             {
                                 cellVal = matchedOpt;
+                            }
+                            else
+                            {
+                                var previewOpts = string.Join(", ", col.AllowedOptions.Take(6));
+                                errors.Add($"{tabular.SheetName} (item #{rIdx + 1}): {col.Label} '{cellVal}' is not a valid option. Allowed: {previewOpts}.");
+                            }
+                        }
+
+                        var colType = (col.ColumnType ?? "text").Trim().ToLowerInvariant();
+                        if (colType is "number" or "numeric" or "integer" or "decimal")
+                        {
+                            if (!double.TryParse(cellVal.Replace(",", string.Empty), NumberStyles.Float, CultureInfo.InvariantCulture, out _))
+                            {
+                                errors.Add($"{tabular.SheetName} (item #{rIdx + 1}): {col.Label} '{cellVal}' must be a valid number.");
+                            }
+                        }
+                        else if (colType == "date")
+                        {
+                            if (LegacyImportFormSchemaResolver.TryParseFlexibleDateValue(cellVal, out var colDt))
+                            {
+                                cellVal = colDt.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                            }
+                            else
+                            {
+                                errors.Add($"{tabular.SheetName} (item #{rIdx + 1}): {col.Label} '{cellVal}' is not a valid date.");
                             }
                         }
 
@@ -1298,6 +1420,48 @@ public sealed class LegacyImportRepository : ILegacyImportRepository
         }
 
         return list;
+    }
+
+    private async Task<List<Form>> LoadVariantCustomFormsAsync(
+        Service service,
+        Guid? baseFormId,
+        CancellationToken cancellationToken)
+    {
+        var activeVariantIds = (service.ServiceVariants ?? Array.Empty<ServiceVariant>())
+            .Where(v => !v.IsDeleted)
+            .Select(v => v.Id)
+            .ToList();
+
+        if (activeVariantIds.Count == 0)
+        {
+            return new List<Form>();
+        }
+
+        var result = new List<Form>();
+        var seenFormIds = new HashSet<Guid>();
+        if (baseFormId.HasValue && baseFormId.Value != Guid.Empty)
+        {
+            seenFormIds.Add(baseFormId.Value);
+        }
+
+        foreach (var variantId in activeVariantIds)
+        {
+            var variantForm = await _formRepository.GetFormByServiceIdAsync(
+                service.Id,
+                variantId,
+                null,
+                cancellationToken);
+
+            if (variantForm != null &&
+                variantForm.ServiceVariantId == variantId &&
+                variantForm.IsActive &&
+                seenFormIds.Add(variantForm.Id))
+            {
+                result.Add(variantForm);
+            }
+        }
+
+        return result;
     }
 
     private static ServiceVariant? ResolveExplicitVariant(
