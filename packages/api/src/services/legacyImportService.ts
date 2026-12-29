@@ -658,6 +658,13 @@ function matchCanonicalColumn(normalizedHeader: string): CanonicalColumnKey | nu
   return null;
 }
 
+function normalizeFieldAliasKey(norm: string): string {
+  if (norm === 'noofyears' || norm === 'numberofyears' || norm === 'validityyears' || norm === 'years') {
+    return 'numberofyears';
+  }
+  return norm.replace(/^noof/, 'numberof').replace(/no$/, 'number');
+}
+
 function matchScalarFieldForHeader(
   rawHeader: string,
   scalars: readonly LegacyImportScalarFieldSchemaDto[]
@@ -667,6 +674,16 @@ function matchScalarFieldForHeader(
 
   for (const s of scalars) {
     if (normalizeHeaderKey(s.label) === norm || normalizeHeaderKey(s.key) === norm) {
+      return s;
+    }
+  }
+
+  const aliasNorm = normalizeFieldAliasKey(norm);
+  for (const s of scalars) {
+    if (
+      normalizeFieldAliasKey(normalizeHeaderKey(s.label)) === aliasNorm ||
+      normalizeFieldAliasKey(normalizeHeaderKey(s.key)) === aliasNorm
+    ) {
       return s;
     }
   }

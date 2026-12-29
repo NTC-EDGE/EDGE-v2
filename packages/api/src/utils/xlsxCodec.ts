@@ -1189,12 +1189,13 @@ function buildCsvFromZipEntries(entries: Map<string, string>): string {
     }
   }
 
-  const rowMatches = sheetXml.match(/<row[\s>][\s\S]*?<\/row>/g) || [];
+  const rowMatches = sheetXml.match(/<row\b[^>]*?\/>|<row\b[^>]*>[\s\S]*?<\/row>/g) || [];
   const parsedGrid: string[][] = [];
   let maxCols = 0;
 
   for (const rowBlock of rowMatches) {
-    const cellMatches = rowBlock.match(/<c(?:\s[^>]*)?(?:\/>|>[\s\S]*?<\/c>)/g) || [];
+    if (rowBlock.endsWith("/>")) continue;
+    const cellMatches = rowBlock.match(/<c\b[^>]*?\/>|<c\b[^>]*>[\s\S]*?<\/c>/g) || [];
     const rowCells: string[] = [];
 
     for (let cIdx = 0; cIdx < cellMatches.length; cIdx++) {
@@ -1358,20 +1359,21 @@ function parseWorksheetXmlToRows(
   sheetXml: string,
   sharedStrings: readonly string[]
 ): { rows: string[][]; rowNumbers: number[] } {
-  const rowMatches = sheetXml.match(/<row[\s>][\s\S]*?<\/row>/g) ?? [];
+  const rowMatches = sheetXml.match(/<row\b[^>]*?\/>|<row\b[^>]*>[\s\S]*?<\/row>/g) ?? [];
   const parsedGrid: string[][] = [];
   const rowNumbers: number[] = [];
   let maxCols = 0;
 
   for (let rLoopIdx = 0; rLoopIdx < rowMatches.length; rLoopIdx++) {
     const rowBlock = rowMatches[rLoopIdx] ?? "";
+    if (rowBlock.endsWith("/>")) continue;
     const rowNumMatch = rowBlock.match(/^<row\b[^>]*\br="(\d+)"/);
     const excelRowNum =
       rowNumMatch !== null && rowNumMatch[1] !== undefined
         ? parseInt(rowNumMatch[1], 10)
         : rLoopIdx + 1;
 
-    const cellMatches = rowBlock.match(/<c(?:\s[^>]*)?(?:\/>|>[\s\S]*?<\/c>)/g) ?? [];
+    const cellMatches = rowBlock.match(/<c\b[^>]*?\/>|<c\b[^>]*>[\s\S]*?<\/c>/g) ?? [];
     const rowCells: string[] = [];
 
     for (let cIdx = 0; cIdx < cellMatches.length; cIdx++) {
