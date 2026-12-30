@@ -31,6 +31,7 @@ interface ApplicationCardProps {
   app: Application;
   onPress: () => void;
   onRenew?: (app: Application) => void;
+  renewalWindowDays?: number;
   style?: object;
 }
 
@@ -38,6 +39,7 @@ export function ApplicationCard({
   app,
   onPress,
   onRenew,
+  renewalWindowDays,
   style,
 }: ApplicationCardProps) {
   const isBulk = app.mode === 'BULK';
@@ -47,7 +49,7 @@ export function ApplicationCard({
   const statusColor = getStatusColor(effectiveStatus);
   const statusBg = getStatusBgColor(effectiveStatus);
   const totalApplicants = isBulk ? app.applicants.length : 1;
-  const eligibleForRenewal = isEligibleForRenewal(app);
+  const eligibleForRenewal = isEligibleForRenewal(app, renewalWindowDays);
   const daysRemaining = getRenewalDaysRemaining(app);
   const hasActiveRenewal = Boolean(app.hasActiveRenewal);
 

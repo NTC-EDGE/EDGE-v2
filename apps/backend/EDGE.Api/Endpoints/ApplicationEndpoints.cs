@@ -21,6 +21,7 @@ using EDGE.Application.Applications.Commands.PreviewCsvImport;
 using EDGE.Application.Applications.Commands.RemoveApplicantFromApplication;
 using EDGE.Application.Applications.Commands.ConvertAssessmentToRealApplication;
 using EDGE.Application.Applications.Commands.CreateModificationDraft;
+using EDGE.Application.Applications.Commands.RenewApplication;
 using EDGE.Application.Applications.Commands.LegacyImport;
 using EDGE.Application.Applications.Dtos;
 using EDGE.Application.Applications.Queries.GetLegacyImportBatches;
@@ -368,6 +369,13 @@ public static class ApplicationEndpoints
             .WithName("FinalizeApplicationSubmission")
             .WithSummary("Finalize and submit application")
             .WithDescription("Transitions a draft application to submitted state, locking files and triggering workflows.");
+
+        group.MapPost("/{id:guid}/renew", RenewApplicationEndpoint)
+            .RequireAuthorization(new HasPermissionAttribute(Permissions.SubmitApplication))
+            .RequireRateLimiting(EDGE.Api.Services.RateLimitPolicies.StrictMutation)
+            .WithName("RenewApplication")
+            .WithSummary("Submit renewal application from an expiring or expired license")
+            .WithDescription("Creates and submits a new linked renewal application from an eligible issued license or permit, updating the source application to show renewal in progress.");
 
         group.MapPost("/{id:guid}/submit-payment", SubmitPaymentEndpoint)
             .RequireAuthorization(new HasPermissionAttribute(Permissions.SubmitApplication))
@@ -1726,6 +1734,37 @@ public static class ApplicationEndpoints
         CancellationToken cancellationToken)
     {
         var command = new CreateModificationDraftCommand(id, request?.ApplicantIds);
+        var validationResult = await validator.ValidateAsync(command, cancellationToken);
+        if (!validationResult.IsValid)
+        {
+            return Results.ValidationProblem(validationResult.ToDictionary());
+        }
+
+        try
+        {
+            var result = await mediator.Send(command, cancellationToken);
+            if (!result.Succeeded)
+            {
+                return Results.BadRequest(result);
+            }
+            return Results.Ok(result);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return Results.Json(new { error = ex.Message }, statusCode: StatusCodes.Status403Forbidden);
+        }
+    }
+
+    private sealed record RenewApplicationRequest(string? Remarks = null);
+
+    private static async Task<IResult> RenewApplicationEndpoint(
+        Guid id,
+        RenewApplicationRequest? request,
+        IMediator mediator,
+        IValidator<RenewApplicationCommand> validator,
+        CancellationToken cancellationToken)
+    {
+        var command = new RenewApplicationCommand(id, request?.Remarks);
         var validationResult = await validator.ValidateAsync(command, cancellationToken);
         if (!validationResult.IsValid)
         {

@@ -3,7 +3,7 @@ import { View, TouchableOpacity, ScrollView, Text, useWindowDimensions } from 'r
 import { Icon, SPACING, TYPOGRAPHY, ImageCropRotateModal, EditedImageResult, isIdPhotoRequirement } from '@edge/ui';
 import * as DocumentPicker from 'expo-document-picker';
 import { useAuth } from '@clerk/expo';
-import { apiClient, parseApiError } from '@edge/api';
+import { apiClient, parseApiError, usePublicSystemConfig } from '@edge/api';
 import {
   ApiApplicationDto,
   ApplicationDocument,
@@ -264,6 +264,9 @@ export function ApplicationDetailsPage({
     }
     setPreviewDoc(doc);
   };
+
+  const { config: publicConfig } = usePublicSystemConfig();
+  const renewalWindowDays = publicConfig.renewalMaxDaysBeforeExpiration;
 
   const { selectedApplicantFormFields, selectedApplicantDocs } = useSelectedBulkApplicant(
     app,
@@ -883,7 +886,7 @@ export function ApplicationDetailsPage({
         )}
 
         {/* Eligible for Renewal Banner */}
-        {isEligibleForRenewal(app) && (() => {
+        {isEligibleForRenewal(app, renewalWindowDays) && (() => {
           const daysRemaining = getRenewalDaysRemaining(app);
           const isExpired = daysRemaining !== null && daysRemaining <= 0;
           const isOnDay = daysRemaining === 0;

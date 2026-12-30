@@ -12,7 +12,7 @@ import {
 } from "react-native";
 import { Icon, useFocusEffect } from "@edge/ui";
 import { mutate as globalMutate } from "swr";
-import { subscribeRealtimeDomainEvent, matchesSwrKeyPrefix } from "@edge/api";
+import { subscribeRealtimeDomainEvent, matchesSwrKeyPrefix, usePublicSystemConfig } from "@edge/api";
 import { useApi } from "../../shared/hooks/useApi";
 import { extractApiErrorMessage } from "../../shared/components/Toast";
 import {
@@ -61,6 +61,18 @@ interface SingleApplicationResponse {
   data?: ApiApplicationDto;
 }
 
+interface RenewApplicationApiResponse {
+  succeeded?: boolean;
+  message?: string;
+  data?: {
+    applicationId?: string;
+    referenceNumber?: string;
+    applicationNumber?: string;
+    status?: string;
+    renewedFromApplicationId?: string;
+  };
+}
+
 const LIST_PAGE_SIZE = 6;
 
 const MODE_FILTER_OPTIONS: ModeFilterOption[] = ["ALL", "SINGLE", "BULK", "ASSESSMENT"];
@@ -86,6 +98,8 @@ export function MyApplications() {
   const { width } = useWindowDimensions();
   const isMobile = width < 640;
   const api = useApi();
+  const { config: publicConfig } = usePublicSystemConfig();
+  const renewalWindowDays = publicConfig.renewalMaxDaysBeforeExpiration;
 
   // Applications list state from API
   const [applications, setApplications] = useState<Application[]>([]);
@@ -326,68 +340,81 @@ export function MyApplications() {
     if (!renewalTargetApp) return;
     setIsRenewing(true);
     try {
-      const doc = Array.isArray(renewalTargetApp.issuedDocumentDetails) && renewalTargetApp.issuedDocumentDetails.length > 0
-        ? renewalTargetApp.issuedDocumentDetails[0]
-        : undefined;
+      const targetAppId = renewalTargetApp.id;
+      const targetServiceName = renewalTargetApp.serviceName || "license";
 
-      const applicantObj = Array.isArray(renewalTargetApp.applicants) && renewalTargetApp.applicants.length > 0
-        ? renewalTargetApp.applicants[0]
-        : null;
+      const rawRes = await api.post<RenewApplicationApiResponse>(
+        `/api/v2/applications/${targetAppId}/renew`,
+        {}
+      );
 
-      const fallbackFirstName = applicantObj?.name ? applicantObj.name.split(' ')[0] : '';
-      const fallbackLastName = applicantObj?.name ? applicantObj.name.split(' ').slice(1).join(' ') : '';
+      if (rawRes === null || rawRes === undefined || rawRes.succeeded === false) {
+        const failMsg =
+          typeof rawRes?.message === "string" && rawRes.message.trim().length > 0
+            ? rawRes.message.trim()
+            : "Could not submit renewal application. Please try again.";
+        setToastMessage(failMsg);
+        setTimeout(() => setToastMessage(null), 5000);
+        return;
+      }
 
-      const detailsObj = applicantObj?.details ? applicantObj.details : {
-        firstName: fallbackFirstName,
-        lastName: fallbackLastName,
-        mobileNumber: applicantObj?.mobileNumber,
-        email: applicantObj?.email,
-        address: applicantObj?.streetAddress,
-        cityMunicipality: applicantObj?.cityMunicipality,
-        province: applicantObj?.province,
-        region: applicantObj?.region,
-      };
+      const newRenewalId =
+        typeof rawRes.data?.applicationId === "string" && rawRes.data.applicationId.trim().length > 0
+          ? rawRes.data.applicationId.trim()
+          : undefined;
+      const newRenewalRef =
+        typeof rawRes.data?.referenceNumber === "string" && rawRes.data.referenceNumber.trim().length > 0
+          ? rawRes.data.referenceNumber.trim()
+          : undefined;
 
-      const payload = {
-        tenantId: renewalTargetApp.tenantId,
-        serviceId: renewalTargetApp.serviceId,
-        serviceVariantId: renewalTargetApp.serviceVariantId,
-        submissionMode: renewalTargetApp.mode === 'BULK' ? 'Bulk' : 'Single',
-        isDraft: true,
-        renewedFromApplicationId: renewalTargetApp.id,
-        applicants: applicantObj ? [
-          {
-            applicantType: applicantObj.applicationType || 'Individual',
-            name: applicantObj.name,
-            details: detailsObj,
-            formFieldValues: [
-              ...(applicantObj.formFieldValues || []),
-              ...(doc?.licenseNumber ? [{ fieldId: 'previous-license-number', fieldLabel: 'Previous License Number', value: doc.licenseNumber }] : []),
-              ...(doc?.expiryDate ? [{ fieldId: 'previous-expiry-date', fieldLabel: 'Previous Expiration Date', value: doc.expiryDate }] : []),
-            ]
-          }
-        ] : []
-      };
+      // Immediately reflect Renewal In Progress on the old expired/expiring application
+      setApplications((prev) =>
+        prev.map((item) =>
+          item.id === targetAppId
+            ? {
+                ...item,
+                hasActiveRenewal: true,
+                activeRenewalApplicationId: newRenewalId ?? item.activeRenewalApplicationId,
+                activeRenewalReferenceNumber: newRenewalRef ?? item.activeRenewalReferenceNumber,
+              }
+            : item
+        )
+      );
+      setSelectedApp((prev) =>
+        prev !== null && prev.id === targetAppId
+          ? {
+              ...prev,
+              hasActiveRenewal: true,
+              activeRenewalApplicationId: newRenewalId ?? prev.activeRenewalApplicationId,
+              activeRenewalReferenceNumber: newRenewalRef ?? prev.activeRenewalReferenceNumber,
+            }
+          : prev
+      );
 
-      const endpoint = renewalTargetApp.tenantId
-        ? `/api/v2/tenants/${renewalTargetApp.tenantId}/applications`
-        : `/api/v2/applications`;
-
-      await api.post(endpoint, payload);
-      setToastMessage(`Renewal draft created for ${renewalTargetApp.serviceName || 'license'}.`);
-      setTimeout(() => setToastMessage(null), 4000);
+      setToastMessage(
+        newRenewalRef
+          ? `Renewal submitted (#${newRenewalRef}) for ${targetServiceName}.`
+          : `Renewal application submitted for ${targetServiceName}.`
+      );
+      setTimeout(() => setToastMessage(null), 4500);
       setRenewalTargetApp(null);
+
       await Promise.all([
         fetchApplications(true),
         globalMutate(
-          (key: unknown) => matchesSwrKeyPrefix(key, ['/api/v2/applications/me/drafts', '/api/v2/service-categories']),
+          (key: unknown) =>
+            matchesSwrKeyPrefix(key, [
+              "/api/v2/applications/me",
+              "/api/v2/applications",
+              "/api/v2/service-categories",
+            ]),
           undefined,
           { revalidate: true }
         ),
       ]);
     } catch (err: unknown) {
-      console.error('Failed to initiate renewal:', err);
-      const errMsg = extractApiErrorMessage(err) || 'Could not initiate renewal draft. Please try again.';
+      console.error("Failed to submit renewal:", err);
+      const errMsg = extractApiErrorMessage(err) || "Could not submit renewal application. Please try again.";
       setToastMessage(errMsg);
       setTimeout(() => setToastMessage(null), 5000);
     } finally {
@@ -921,6 +948,7 @@ export function MyApplications() {
                     app={app}
                     onPress={() => setSelectedApp(app)}
                     onRenew={handleOpenRenewal}
+                    renewalWindowDays={renewalWindowDays}
                   />
                 ))
               )}
@@ -1216,8 +1244,7 @@ export function MyApplications() {
             </View>
 
             <Text style={{ fontSize: 12, color: "#64748B", marginBottom: 20, lineHeight: 18 }}>
-              • A linked renewal application draft will be prepared with your credentials.{"\n"}
-              • You will be able to review, update any required attachments, and submit.
+              A new renewal application will be submitted for evaluation using your existing license details.
             </Text>
 
             <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 10 }}>
@@ -1250,7 +1277,7 @@ export function MyApplications() {
               >
                 {isRenewing && <ActivityIndicator size="small" color="#FFFFFF" />}
                 <Text style={{ color: "#FFFFFF", fontWeight: "700", fontSize: 14 }}>
-                  {isRenewing ? "Creating Draft..." : "Confirm Renewal"}
+                  {isRenewing ? "Submitting..." : "Confirm Renewal"}
                 </Text>
               </TouchableOpacity>
             </View>
