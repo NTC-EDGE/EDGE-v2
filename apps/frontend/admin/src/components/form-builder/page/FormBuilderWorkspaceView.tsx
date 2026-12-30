@@ -190,7 +190,7 @@ export function FormBuilderWorkspaceView(props: {
   };
 
   return (
-    <div className="fixed inset-0 flex flex-col bg-slate-100 dark:bg-slate-950 z-10">
+    <div className="fixed inset-0 flex flex-col bg-slate-100 dark:bg-slate-950 z-40">
       <ToastNotification toast={toast} onClose={props.onCloseToast} />
       <BuilderTopToolbar
         activeForm={activeForm}

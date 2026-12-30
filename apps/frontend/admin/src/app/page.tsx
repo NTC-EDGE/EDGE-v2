@@ -35,6 +35,7 @@ import { useSupportService } from "@/services/supportService";
 import { useFeesService } from "@/services/feesService";
 import { useRequirementsService } from "@/services/requirementsService";
 import { useAdminScope } from "@/lib/admin-scope-context";
+import { AdminPageHeader } from "@/components/ui/page-header";
 
 function StatSkeleton() {
   return (
@@ -330,27 +331,22 @@ export default function Dashboard() {
   ];
 
   return (
-    <div className="space-y-10 animate-fade-in pb-10 transition-colors duration-200">
-      {/* Title block */}
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 mb-1">
-            <Activity className="w-5 h-5 text-indigo-500 dark:text-indigo-400" />
-            <h2 className="text-2xl font-extrabold text-slate-900 dark:text-white tracking-tight">System Admin Dashboard</h2>
+    <div className="w-full space-y-8 animate-fade-in pb-10 transition-colors duration-200">
+      <AdminPageHeader
+        title="System Admin Dashboard"
+        description="Real-time configuration overview for the NTC-EDGE ecosystem."
+        icon={Activity}
+        accent="indigo"
+        actions={
+          <div className="px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center gap-2">
+            <UserCheck className="w-4 h-4 text-indigo-500 dark:text-indigo-400" />
+            <span className="text-xs text-slate-500 dark:text-slate-400">Active Scope:</span>
+            <span className="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider font-mono">
+              {activeRole.replace("_", " ")}
+            </span>
           </div>
-          <p className="text-sm text-slate-600 dark:text-slate-400 sm:ml-7">
-            Real-time configuration overview for the NTC-EDGE ecosystem.
-          </p>
-        </div>
-
-        <div className="px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center gap-2 shadow-sm self-start md:self-auto">
-          <UserCheck className="w-4 h-4 text-indigo-500 dark:text-indigo-400" />
-          <span className="text-xs text-slate-500 dark:text-slate-400">Active Scope:</span>
-          <span className="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider font-mono">
-            {activeRole.replace("_", " ")}
-          </span>
-        </div>
-      </div>
+        }
+      />
 
       {/* System & Access Stats */}
       <div>

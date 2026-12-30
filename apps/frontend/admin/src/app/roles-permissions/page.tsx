@@ -24,6 +24,7 @@ import {
   PermissionDefinition,
 } from "@/services/rolePermissionService";
 import { Button } from "@/components/ui/button";
+import { AdminPageHeader } from "@/components/ui/page-header";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
 import { isForbiddenError, PageForbiddenState } from "@/components/PageForbiddenState";
 import { showToast, getErrorMessage } from "@/components/ui/toast-notification";
@@ -501,28 +502,14 @@ export default function RolesPermissionsPage() {
   // ── Render ─────────────────────────────────────────────────────────────────
 
   return (
-    <div className="space-y-6">
-      {/* Page header */}
-      <div className="p-5 md:p-6 rounded-2xl bg-white dark:bg-gradient-to-r dark:from-slate-900 dark:via-slate-900/90 dark:to-purple-950/60 border border-slate-200 dark:border-slate-800 shadow-md dark:shadow-xl relative overflow-hidden transition-colors duration-200">
-        <div className="absolute top-0 right-0 p-8 opacity-[0.04] pointer-events-none select-none">
-          <KeyRound className="w-64 h-64 text-purple-600 dark:text-purple-400" />
-        </div>
-        <div className="relative z-10 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-3 mb-1">
-              <div className="p-2 rounded-xl bg-purple-500/10 border border-purple-500/20">
-                <KeyRound className="w-5 h-5 text-purple-600 dark:text-purple-400" />
-              </div>
-              <h1 className="text-2xl md:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight">
-                Roles &amp; Permissions
-              </h1>
-            </div>
-            <p className="text-sm text-slate-600 dark:text-slate-400 max-w-2xl">
-              Define access roles and assign granular permissions to control what
-              each role can do throughout the system.
-            </p>
-          </div>
-          <div className="flex items-center gap-3 shrink-0 flex-wrap sm:flex-nowrap">
+    <div className="w-full space-y-6">
+      <AdminPageHeader
+        title="Roles & Permissions"
+        description="Define access roles and assign granular permissions across the system."
+        icon={KeyRound}
+        accent="purple"
+        actions={
+          <>
             <Button
               onClick={() => setIsResetConfirmOpen(true)}
               variant="outline"
@@ -533,14 +520,14 @@ export default function RolesPermissionsPage() {
             </Button>
             <Button
               onClick={() => setIsCreateOpen(true)}
-              className="bg-purple-600 hover:bg-purple-500 text-white font-semibold px-5 py-2.5 rounded-xl shadow-lg flex items-center gap-2"
+              className="bg-purple-600 hover:bg-purple-500 text-white font-semibold px-4 py-2.5 rounded-xl shadow-sm flex items-center gap-2"
             >
               <Plus className="w-4 h-4" />
               Add Role
             </Button>
-          </div>
-        </div>
-      </div>
+          </>
+        }
+      />
 
       {/* Generic error (non-403) */}
       {rolesError !== null && rolesError !== undefined && !isForbiddenError(rolesError) && (

@@ -33,6 +33,7 @@ import {
   getAnnouncementScheduleStatus,
 } from "@edge/api";
 import { useAnnouncementService, SystemAnnouncement } from "@/services/announcementService";
+import { AdminPageHeader } from "@/components/ui/page-header";
 import { useTenantService } from "@/services/tenantService";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -320,30 +321,22 @@ export default function AnnouncementsPage() {
   };
 
   return (
-    <div className="w-full space-y-6 sm:space-y-8 transition-colors duration-200">
-      {/* Header Banner */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white/90 dark:bg-slate-900/60 p-4 sm:p-6 rounded-2xl border border-slate-200 dark:border-slate-800 backdrop-blur-md shadow-sm">
-        <div className="flex items-center gap-4">
-          <div className="p-3 bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 rounded-xl border border-indigo-500/20 shrink-0">
-            <Megaphone className="h-8 w-8" />
-          </div>
-          <div>
-            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white">
-              Announcements & Reminders
-            </h1>
-            <p className="text-sm text-slate-600 dark:text-slate-400">
-              Publish system-wide notices or target specific NTC regional offices, their officers, and clients with regional transactions.
-            </p>
-          </div>
-        </div>
-        <button
-          onClick={handleOpenCreateModal}
-          className="flex items-center justify-center gap-2 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl font-medium transition-all shadow-lg shadow-indigo-600/20 shrink-0"
-        >
-          <Plus className="h-4 w-4" />
-          <span>New Announcement</span>
-        </button>
-      </div>
+    <div className="w-full space-y-6 transition-colors duration-200">
+      <AdminPageHeader
+        title="Announcements & Reminders"
+        description="Publish system-wide notices or target specific NTC regional offices."
+        icon={Megaphone}
+        accent="indigo"
+        actions={
+          <button
+            onClick={handleOpenCreateModal}
+            className="flex items-center justify-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-sm font-semibold transition-all shadow-sm shrink-0"
+          >
+            <Plus className="h-4 w-4" />
+            <span>New Announcement</span>
+          </button>
+        }
+      />
 
       {/* Filter & Search Bar */}
       <div className="space-y-3 bg-white dark:bg-slate-900/60 p-4 rounded-2xl border border-slate-200 dark:border-slate-800">

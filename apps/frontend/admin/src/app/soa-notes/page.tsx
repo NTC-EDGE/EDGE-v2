@@ -8,6 +8,7 @@ import { useAdminScope } from "@/lib/admin-scope-context";
 import { useSWRConfig } from "swr";
 import { SoaNote } from "@edge/api";
 import { Button } from "@/components/ui/button";
+import { AdminPageHeader } from "@/components/ui/page-header";
 import { SoaNotesTable } from "@/components/soa-notes/SoaNotesTable";
 import { SoaNoteDialog } from "@/components/soa-notes/SoaNoteDialog";
 import { SoaNoteDetailsDialog } from "@/components/soa-notes/SoaNoteDetailsDialog";
@@ -138,40 +139,26 @@ function SoaNotesContent() {
   };
 
   return (
-    <div className="space-y-6 transition-colors duration-200">
+    <div className="w-full space-y-6 transition-colors duration-200">
       <ToastNotification toast={toast} onClose={() => setToast(null)} />
 
-      {/* Hero Header Banner */}
-      <div className="p-5 md:p-6 rounded-2xl bg-white dark:bg-gradient-to-r dark:from-slate-900 dark:via-slate-900/90 dark:to-indigo-950/60 border border-slate-200 dark:border-slate-800 shadow-md dark:shadow-xl relative overflow-hidden transition-colors duration-200">
-        <div className="absolute top-0 right-0 p-8 opacity-10 pointer-events-none">
-          <FileText className="w-64 h-64 text-indigo-600 dark:text-indigo-400" />
-        </div>
-        <div className="relative z-10 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2 mb-2">
-              <span className="px-2.5 py-0.5 rounded-full bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 text-xs font-semibold border border-indigo-500/30 flex items-center gap-1.5">
-                <FileText className="w-3.5 h-3.5" /> Regional SOA Notes & Instructions
-              </span>
-            </div>
-            <h1 className="text-2xl md:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight">
-              SOA Note Templates & Terms
-            </h1>
-            <p className="text-sm text-slate-600 dark:text-slate-400 mt-1 max-w-2xl">
-              Configure regional Statement of Account (SOA) notes, payment guidelines, and statutory remarks scoped by tenant.
-            </p>
-          </div>
-
-          {canManage && (
+      <AdminPageHeader
+        title="SOA Note Templates & Terms"
+        description="Configure regional Statement of Account notes, payment guidelines, and statutory remarks."
+        icon={FileText}
+        accent="indigo"
+        actions={
+          canManage ? (
             <Button
               onClick={handleOpenCreate}
-              className="bg-indigo-600 hover:bg-indigo-500 text-white font-semibold px-5 py-2.5 rounded-xl shadow-lg shadow-indigo-600/30 flex items-center gap-2 shrink-0"
+              className="bg-indigo-600 hover:bg-indigo-500 text-white font-semibold px-4 py-2.5 rounded-xl shadow-sm flex items-center gap-2 shrink-0"
             >
               <Plus className="w-4 h-4" />
               <span>New SOA Note</span>
             </Button>
-          )}
-        </div>
-      </div>
+          ) : undefined
+        }
+      />
 
       {/* Filter / Search Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-2xl shadow-sm dark:shadow-xl transition-colors duration-200">

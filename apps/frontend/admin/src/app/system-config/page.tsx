@@ -36,6 +36,7 @@ import {
 } from "lucide-react";
 import { ToastNotification, ToastMessage, getErrorMessage } from "@/components/ui/toast-notification";
 import { Button } from "@/components/ui/button";
+import { AdminPageHeader } from "@/components/ui/page-header";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
 import { isForbiddenError, PageForbiddenState } from "@/components/PageForbiddenState";
 import { ReportLogoBrandingSection } from "@/components/system-config/ReportLogoBrandingSection";
@@ -781,58 +782,49 @@ export default function SystemConfigPage() {
   return (
     <div className="w-full pb-28 space-y-6 transition-colors duration-200">
       {/* ── 1. Page Header ─────────────────────────────────────────────────── */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 sm:gap-5 bg-gradient-to-br from-white via-white to-indigo-50/40 dark:from-slate-900 dark:via-slate-900 dark:to-indigo-950/30 p-4 sm:p-6 md:p-7 rounded-2xl border border-slate-200/90 dark:border-slate-800 backdrop-blur-md shadow-sm">
-        <div className="flex items-start sm:items-center gap-4">
-          <div className="p-3.5 bg-gradient-to-br from-indigo-600 to-indigo-500 text-white rounded-2xl shadow-lg shadow-indigo-600/25 shrink-0">
-            <Sliders className="h-7 w-7" />
-          </div>
-          <div>
-            <div className="flex flex-wrap items-center gap-2.5">
-              <h1 className="text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
-                System Configuration Center
-              </h1>
-              {hasUnsavedChanges ? (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
-                  <span className="h-2 w-2 rounded-full bg-amber-500 animate-pulse" />
-                  {dirtyKeys.length} Unsaved {dirtyKeys.length === 1 ? "Change" : "Changes"}
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
-                  <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                  All Changes Saved
-                </span>
-              )}
-            </div>
-            <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-              Manage global portal settings and configurations.
-            </p>
-          </div>
-        </div>
-
-        {/* Save Changes & Discard Buttons — Only visible when changes are made */}
-        {hasUnsavedChanges && (
-          <div className="flex flex-wrap items-center gap-2 sm:gap-3 self-end lg:self-center">
-            <button
-              type="button"
-              onClick={handleDiscardAllChanges}
-              disabled={isSaving}
-              className="flex items-center gap-2 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-xl text-sm font-semibold transition-all disabled:opacity-50"
-            >
-              <RotateCcw className="h-4 w-4" />
-              <span>Discard</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setIsConfirmSaveOpen(true)}
-              disabled={isSaving}
-              className="flex items-center justify-center gap-2 px-6 py-2.5 bg-gradient-to-r from-indigo-600 to-indigo-500 hover:from-indigo-500 hover:to-indigo-600 text-white rounded-xl text-sm font-bold transition-all shadow-lg shadow-indigo-600/25 disabled:opacity-50"
-            >
-              <Save className="h-4 w-4" />
-              <span>{isSaving ? "Saving..." : `Save Changes (${dirtyKeys.length})`}</span>
-            </button>
-          </div>
-        )}
-      </div>
+      <AdminPageHeader
+        title="System Configuration Center"
+        description="Manage global portal settings and configurations."
+        icon={Sliders}
+        accent="indigo"
+        badges={
+          hasUnsavedChanges ? (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+              <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" />
+              {dirtyKeys.length} Unsaved {dirtyKeys.length === 1 ? "Change" : "Changes"}
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+              All Changes Saved
+            </span>
+          )
+        }
+        actions={
+          hasUnsavedChanges ? (
+            <>
+              <button
+                type="button"
+                onClick={handleDiscardAllChanges}
+                disabled={isSaving}
+                className="flex items-center gap-2 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-xl text-sm font-semibold transition-all disabled:opacity-50"
+              >
+                <RotateCcw className="h-4 w-4" />
+                <span>Discard</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsConfirmSaveOpen(true)}
+                disabled={isSaving}
+                className="flex items-center justify-center gap-2 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-sm font-bold transition-all shadow-sm disabled:opacity-50"
+              >
+                <Save className="h-4 w-4" />
+                <span>{isSaving ? "Saving..." : `Save Changes (${dirtyKeys.length})`}</span>
+              </button>
+            </>
+          ) : undefined
+        }
+      />
 
       {/* ── 2. Live System Health & Status Strip ───────────────────────────── */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">

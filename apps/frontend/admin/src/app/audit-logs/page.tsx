@@ -27,6 +27,7 @@ import {
   RegionalPrivacyRestrictedState,
 } from "@/components/RegionalPrivacyRestrictedState";
 import { DataTable, ColumnDef } from "@/components/ui/data-table";
+import { AdminPageHeader } from "@/components/ui/page-header";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
 function formatLogDate(dateStr?: string): string {
@@ -212,21 +213,13 @@ export default function AuditLogsPage() {
   ];
 
   return (
-    <div className="space-y-6 sm:space-y-8 max-w-[1400px] mx-auto animate-fade-in transition-colors duration-200">
-      {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white/90 dark:bg-slate-900/60 p-4 sm:p-6 rounded-2xl border border-slate-200 dark:border-slate-800 backdrop-blur-md shadow-sm">
-        <div className="flex items-center gap-4">
-          <div className="p-3 bg-indigo-500/10 text-indigo-500 dark:text-indigo-400 rounded-xl border border-indigo-500/20">
-            <Activity className="h-8 w-8" />
-          </div>
-          <div>
-            <h1 className="text-2xl font-bold text-slate-900 dark:text-white">System Audit & Security Logs</h1>
-            <p className="text-sm text-slate-600 dark:text-slate-400 mt-0.5">
-              Comprehensive trace of system activities, configuration changes, and security events.
-            </p>
-          </div>
-        </div>
-      </div>
+    <div className="w-full space-y-6 animate-fade-in transition-colors duration-200">
+      <AdminPageHeader
+        title="System Audit & Security Logs"
+        description="Trace system activities, configuration changes, and security events."
+        icon={Activity}
+        accent="indigo"
+      />
 
       {/* Filter / Search Bar */}
       <div className="flex flex-col sm:flex-row items-center justify-between gap-4">

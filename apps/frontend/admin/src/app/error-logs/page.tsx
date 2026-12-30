@@ -13,6 +13,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { ToastNotification, ToastMessage } from "@/components/ui/toast-notification";
 import { isForbiddenError, PageForbiddenState } from "@/components/PageForbiddenState";
 import { DataTable } from "@/components/ui/data-table";
+import { AdminPageHeader } from "@/components/ui/page-header";
 
 export default function ErrorLogsPage() {
   const { useErrorLogs } = useErrorLogService();
@@ -37,21 +38,13 @@ export default function ErrorLogsPage() {
   const totalCount = responseData?.totalCount ?? errorLogs.length;
 
   return (
-    <div className="space-y-6 sm:space-y-8 max-w-[1400px] mx-auto transition-colors duration-200">
-      {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white/90 dark:bg-slate-900/60 p-4 sm:p-6 rounded-2xl border border-slate-200 dark:border-slate-800 backdrop-blur-md shadow-sm">
-        <div className="flex items-center gap-4">
-          <div className="p-3 bg-rose-500/10 text-rose-600 dark:text-rose-400 rounded-xl border border-rose-500/20">
-            <AlertCircle className="h-8 w-8" />
-          </div>
-          <div>
-            <h1 className="text-2xl font-bold text-slate-900 dark:text-white">System Error Logs</h1>
-            <p className="text-sm text-slate-600 dark:text-slate-400">
-              Capture application and system errors, exception details, and stack traces to assist in debugging and issue resolution.
-            </p>
-          </div>
-        </div>
-      </div>
+    <div className="w-full space-y-6 transition-colors duration-200">
+      <AdminPageHeader
+        title="System Error Logs"
+        description="Inspect application exceptions, endpoints, and stack traces for issue resolution."
+        icon={AlertCircle}
+        accent="rose"
+      />
 
       {/* Filter / Search Bar */}
       <div className="flex flex-col sm:flex-row items-center justify-between gap-4">

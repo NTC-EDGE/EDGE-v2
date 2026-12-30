@@ -5,6 +5,7 @@ import { Plus, MapPin, Loader2, Search } from "lucide-react";
 import { useRegionService } from "@/services/regionService";
 import { useProvinceService } from "@/services/provinceService";
 import { Button } from "@/components/ui/button";
+import { AdminPageHeader } from "@/components/ui/page-header";
 import { RegionsTable } from "@/components/geographics/RegionsTable";
 import { CreateRegionDialog, EditRegionDialog } from "@/components/geographics/RegionDialogs";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
@@ -154,22 +155,22 @@ export default function RegionsPage() {
   };
 
   return (
-    <div className="space-y-6">
-
-      {/* Header section */}
-      <div className="p-5 md:p-6 rounded-2xl bg-white dark:bg-gradient-to-r dark:from-slate-900 dark:via-slate-900/90 dark:to-indigo-950/60 border border-slate-200 dark:border-slate-800 shadow-md dark:shadow-xl relative overflow-hidden transition-colors duration-200">
-        <div className="absolute top-0 right-0 p-8 opacity-10 pointer-events-none"><MapPin className="w-64 h-64 text-indigo-600 dark:text-indigo-400" /></div>
-        <div className="relative z-10 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-          <div>
-            <h1 className="text-2xl md:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight">Regions Directory</h1>
-            <p className="text-sm text-slate-600 dark:text-slate-400 mt-1 max-w-2xl">Configure primary administrative regions for geographic reference mapping.</p>
-          </div>
-          <Button onClick={() => setIsCreateOpen(true)} className="bg-indigo-600 hover:bg-indigo-500 text-white font-semibold px-5 py-2.5 rounded-xl shadow-lg flex items-center gap-2 shrink-0">
+    <div className="w-full space-y-6">
+      <AdminPageHeader
+        title="Regions Directory"
+        description="Configure primary administrative regions for geographic reference mapping."
+        icon={MapPin}
+        accent="indigo"
+        actions={
+          <Button
+            onClick={() => setIsCreateOpen(true)}
+            className="bg-indigo-600 hover:bg-indigo-500 text-white font-semibold px-4 py-2.5 rounded-xl shadow-sm flex items-center gap-2 shrink-0"
+          >
             <Plus className="w-4 h-4" />
             <span>Add New Region</span>
           </Button>
-        </div>
-      </div>
+        }
+      />
 
       {/* Search and Filters */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-2xl shadow-sm dark:shadow-xl transition-colors duration-200">
