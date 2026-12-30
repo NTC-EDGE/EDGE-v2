@@ -318,11 +318,21 @@ public static class IssuedDocumentAcroFormFiller
 
                 // 10. Service Notes & Remarks (supports rich bold/italic/underline/color markup via PdfRichTextRenderer)
                 var effectiveNotesText = !string.IsNullOrWhiteSpace(model.Notes) ? model.Notes : model.Remarks;
+                var noteFieldNames = FindMatchingFieldNames(
+                    form,
+                    key => (key.Contains("note", StringComparison.OrdinalIgnoreCase) ||
+                            key.Contains("remark", StringComparison.OrdinalIgnoreCase)) &&
+                           !key.Contains("label", StringComparison.OrdinalIgnoreCase),
+                    includeButtons: false)
+                    .Concat(new[] { "Notes", "Note", "Remarks" })
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+
                 var richNoteTargets = new List<(PdfPage Page, iText.Kernel.Geom.Rectangle Rect, string Text)>();
                 if (!string.IsNullOrWhiteSpace(effectiveNotesText) &&
                     EDGE.Infrastructure.Printing.Helpers.SoaRichTextParser.HasRichMarkup(effectiveNotesText))
                 {
-                    foreach (var noteFieldName in new[] { "Notes", "Note", "Remarks" })
+                    foreach (var noteFieldName in noteFieldNames)
                     {
                         var (notePage, noteRect) = ExtractWidgetLocation(pdfDoc, form, noteFieldName);
                         if (notePage != null && noteRect != null)
@@ -335,16 +345,18 @@ public static class IssuedDocumentAcroFormFiller
                     if (richNoteTargets.Count == 0)
                     {
                         var plainFallback = EDGE.Infrastructure.Printing.Helpers.SoaRichTextParser.StripFormatting(effectiveNotesText);
-                        Set("Notes", plainFallback);
-                        Set("Note", plainFallback);
-                        Set("Remarks", plainFallback);
+                        foreach (var noteFieldName in noteFieldNames)
+                        {
+                            Set(noteFieldName, plainFallback);
+                        }
                     }
                 }
                 else
                 {
-                    Set("Notes", effectiveNotesText);
-                    Set("Note", effectiveNotesText);
-                    Set("Remarks", !string.IsNullOrWhiteSpace(model.Remarks) ? model.Remarks : effectiveNotesText);
+                    foreach (var noteFieldName in noteFieldNames)
+                    {
+                        Set(noteFieldName, effectiveNotesText);
+                    }
                 }
 
                 // 11. Official Receipt Cross-Reference
