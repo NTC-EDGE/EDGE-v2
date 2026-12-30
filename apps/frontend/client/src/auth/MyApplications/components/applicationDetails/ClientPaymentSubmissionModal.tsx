@@ -154,10 +154,10 @@ export function ClientPaymentSubmissionModal({
                   {selectedMode === 'Combination'
                     ? '2. COMBINATION & ALLOCATION SETUP'
                     : selectedMode === 'Check'
-                    ? '2. CHECK PAYMENT & PROOF DETAILS'
-                    : selectedMode === 'Online'
-                    ? '2. ONLINE PAYMENT & RECEIPT DETAILS'
-                    : '2. WALK-IN CASH PAYMENT GUIDE'}
+                      ? '2. CHECK PAYMENT & PROOF DETAILS'
+                      : selectedMode === 'Online'
+                        ? '2. ONLINE PAYMENT & RECEIPT DETAILS'
+                        : '2. WALK-IN CASH PAYMENT GUIDE'}
                 </Text>
               </View>
 
@@ -215,10 +215,6 @@ export function ClientPaymentSubmissionModal({
                 <View style={styles.inputGroup}>
                   <View style={styles.lockedLabelRow}>
                     <Text style={styles.inputLabel}>Payee / Payor Name</Text>
-                    <View style={styles.lockedHintRow}>
-                      <Icon name="lock" size={11} color="#64748B" />
-                      <Text style={styles.lockedHintText}>Editable by Cashier only</Text>
-                    </View>
                   </View>
                   <TextInput
                     style={[styles.textInput, styles.textInputDisabled]}
@@ -261,10 +257,10 @@ export function ClientPaymentSubmissionModal({
         file={
           previewDoc !== null
             ? {
-                name: previewDoc.name,
-                uri: previewDoc.uri,
-                type: previewDoc.type,
-              }
+              name: previewDoc.name,
+              uri: previewDoc.uri,
+              type: previewDoc.type,
+            }
             : null
         }
         label="Payment Proof Preview"
