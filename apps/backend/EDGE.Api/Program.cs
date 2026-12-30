@@ -91,16 +91,19 @@ try
     // Use global exception handling middleware
     app.UseMiddleware<ExceptionHandlingMiddleware>();
 
-    // Prevent browser HTTP disk/memory caching on dynamic API responses
+    // Prevent browser HTTP disk/memory caching on dynamic API responses unless the endpoint explicitly sets Cache-Control (e.g., versioned report logos)
     app.Use(async (context, next) =>
     {
         if (context.Request.Path.StartsWithSegments("/api"))
         {
             context.Response.OnStarting(() =>
             {
-                context.Response.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0";
-                context.Response.Headers["Pragma"] = "no-cache";
-                context.Response.Headers["Expires"] = "0";
+                if (!context.Response.Headers.ContainsKey("Cache-Control"))
+                {
+                    context.Response.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0";
+                    context.Response.Headers["Pragma"] = "no-cache";
+                    context.Response.Headers["Expires"] = "0";
+                }
                 return Task.CompletedTask;
             });
         }

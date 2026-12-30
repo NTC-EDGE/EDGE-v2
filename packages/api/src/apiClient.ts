@@ -3,17 +3,25 @@ import useSWR, { mutate as globalMutate, SWRConfiguration, SWRResponse } from 's
 import { attachTokenInterceptor, getLatestToken } from './services/tokenManager';
 import { attachApiActivityInterceptor } from './services/apiActivityTracker';
 
+export const normalizeApiBaseUrl = (rawUrl: string): string => {
+  const stripped = rawUrl.trim().replace(/\/+$/, '');
+  if (stripped.toLowerCase().endsWith('/api/v2')) {
+    return stripped.slice(0, -'/api/v2'.length).replace(/\/+$/, '');
+  }
+  return stripped;
+};
+
 const getApiUrl = (): string => {
   const envUrl = process.env.EXPO_PUBLIC_API_URL || process.env.NEXT_PUBLIC_API_URL;
   if (typeof envUrl === 'string' && envUrl.trim().length > 0) {
-    return envUrl.trim().replace(/\/+$/, '');
+    return normalizeApiBaseUrl(envUrl);
   }
-  return 'http://localhost:5000';
+  return 'https://localhost:7096';
 };
 
 export const getNormalizedApiBaseUrl = (): string => {
   const raw = typeof apiClient.defaults.baseURL === 'string' ? apiClient.defaults.baseURL : '';
-  return raw.trim().replace(/\/+$/, '');
+  return normalizeApiBaseUrl(raw);
 };
 
 export const DEFAULT_API_TIMEOUT_MS = 30000;

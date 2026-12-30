@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, type ChangeEvent, type DragEvent } from "react";
+import { useState, useRef, useEffect, type ChangeEvent, type DragEvent } from "react";
 import {
   buildReportLogoUrl,
   normalizeReportLogoBaseUrl,
@@ -19,6 +19,8 @@ import {
   Loader2,
   Check,
   X,
+  AlertTriangle,
+  RefreshCw,
 } from "lucide-react";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
 import { getErrorMessage, type ToastMessage } from "@/components/ui/toast-notification";
@@ -93,12 +95,16 @@ export function ReportLogoBrandingSection({
   const { useReportLogosConfiguration, uploadReportLogo, resetReportLogo } =
     useSystemConfigService();
 
-  const { data: configData, isLoading, mutate } = useReportLogosConfiguration();
+  const { data: configData, error: configError, isLoading, mutate } = useReportLogosConfiguration();
 
   const [uploadingSlot, setUploadingSlot] = useState<ReportLogoSlot | null>(null);
   const [resettingSlot, setResettingSlot] = useState<ReportLogoSlot | null>(null);
   const [confirmResetSlot, setConfirmResetSlot] = useState<ReportLogoSlot | null>(null);
   const [dragOverSlot, setDragOverSlot] = useState<ReportLogoSlot | null>(null);
+  const [failedPreviewUrls, setFailedPreviewUrls] = useState<Record<ReportLogoSlot, string | null>>({
+    left_seal: null,
+    agency_seal: null,
+  });
 
   const leftFileInputRef = useRef<HTMLInputElement | null>(null);
   const agencyFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -109,6 +115,48 @@ export function ReportLogoBrandingSection({
 
   const leftPreviewUrl = resolveFullLogoUrl(leftLogo, "left_seal");
   const agencyPreviewUrl = resolveFullLogoUrl(agencyLogo, "agency_seal");
+
+  useEffect(() => {
+    setFailedPreviewUrls((prev) =>
+      prev.left_seal === leftPreviewUrl ? prev : { ...prev, left_seal: null }
+    );
+  }, [leftPreviewUrl]);
+
+  useEffect(() => {
+    setFailedPreviewUrls((prev) =>
+      prev.agency_seal === agencyPreviewUrl ? prev : { ...prev, agency_seal: null }
+    );
+  }, [agencyPreviewUrl]);
+
+  const leftImageFailed = failedPreviewUrls.left_seal === leftPreviewUrl;
+  const agencyImageFailed = failedPreviewUrls.agency_seal === agencyPreviewUrl;
+
+  const markPreviewFailed = (slot: ReportLogoSlot, url: string) => {
+    setFailedPreviewUrls((prev) => ({ ...prev, [slot]: url }));
+  };
+
+  const applyUpdatedSlotToCache = async (updated: ReportLogoMetadataDto) => {
+    await mutate(
+      (current) => {
+        if (current === undefined) {
+          return {
+            logos: [updated],
+            applyToEmails,
+          };
+        }
+        const existingLogos = Array.isArray(current.logos) ? current.logos : [];
+        const hasSlot = existingLogos.some((item) => item.slot === updated.slot);
+        const nextLogos = hasSlot
+          ? existingLogos.map((item) => (item.slot === updated.slot ? updated : item))
+          : [...existingLogos, updated];
+        return {
+          ...current,
+          logos: nextLogos,
+        };
+      },
+      { revalidate: true }
+    );
+  };
 
   const handleUploadFile = async (slot: ReportLogoSlot, file: File) => {
     const validationError = validateSelectedLogoFile(file);
@@ -129,7 +177,8 @@ export function ReportLogoBrandingSection({
       return;
     }
 
-    await mutate();
+    setFailedPreviewUrls((prev) => ({ ...prev, [slot]: null }));
+    await applyUpdatedSlotToCache(updated);
     if (onLogoMutated !== undefined) {
       onLogoMutated();
     }
@@ -177,7 +226,8 @@ export function ReportLogoBrandingSection({
       return;
     }
 
-    await mutate();
+    setFailedPreviewUrls((prev) => ({ ...prev, [targetSlot]: null }));
+    await applyUpdatedSlotToCache(updated);
     if (onLogoMutated !== undefined) {
       onLogoMutated();
     }
@@ -234,6 +284,28 @@ export function ReportLogoBrandingSection({
         </p>
       </div>
 
+      {configError !== undefined && configError !== null && (
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/30 px-4 py-3 text-xs text-rose-700 dark:text-rose-300">
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <span className="truncate">
+              {getErrorMessage(configError, "Could not load report logo settings.")}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setFailedPreviewUrls({ left_seal: null, agency_seal: null });
+              void mutate();
+            }}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-semibold bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-800 hover:bg-rose-50 dark:hover:bg-rose-950/50 shrink-0"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>Retry</span>
+          </button>
+        </div>
+      )}
+
       {/* Live Document Header Mockup Preview */}
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-4 sm:p-5 space-y-3">
         <div className="flex items-center gap-2">
@@ -248,10 +320,13 @@ export function ReportLogoBrandingSection({
             <div className="h-14 w-14 sm:h-16 sm:w-16 shrink-0 flex items-center justify-center rounded-lg bg-slate-50 border border-slate-200/80 p-1">
               {isLoading ? (
                 <Loader2 className="h-5 w-5 text-slate-400 animate-spin" />
+              ) : leftImageFailed ? (
+                <ImageIcon className="h-5 w-5 text-slate-400" aria-label="Left header seal unavailable" />
               ) : (
                 <img
                   src={leftPreviewUrl}
                   alt="Active Left Header Seal"
+                  onError={() => markPreviewFailed("left_seal", leftPreviewUrl)}
                   className="max-h-full max-w-full object-contain"
                 />
               )}
@@ -275,10 +350,13 @@ export function ReportLogoBrandingSection({
             <div className="h-14 w-14 sm:h-16 sm:w-16 shrink-0 flex items-center justify-center rounded-lg bg-slate-50 border border-slate-200/80 p-1">
               {isLoading ? (
                 <Loader2 className="h-5 w-5 text-slate-400 animate-spin" />
+              ) : agencyImageFailed ? (
+                <ImageIcon className="h-5 w-5 text-slate-400" aria-label="Agency seal unavailable" />
               ) : (
                 <img
                   src={agencyPreviewUrl}
                   alt="Active Right Agency Seal"
+                  onError={() => markPreviewFailed("agency_seal", agencyPreviewUrl)}
                   className="max-h-full max-w-full object-contain"
                 />
               )}
@@ -348,10 +426,13 @@ export function ReportLogoBrandingSection({
                   >
                     {isLoading || isBusy ? (
                       <Loader2 className="h-6 w-6 text-indigo-500 animate-spin" />
+                    ) : failedPreviewUrls[card.slot] === card.previewUrl ? (
+                      <ImageIcon className="h-6 w-6 text-slate-400" aria-label={`${card.title} unavailable`} />
                     ) : (
                       <img
                         src={card.previewUrl}
                         alt={card.title}
+                        onError={() => markPreviewFailed(card.slot, card.previewUrl)}
                         className="max-h-full max-w-full object-contain"
                       />
                     )}

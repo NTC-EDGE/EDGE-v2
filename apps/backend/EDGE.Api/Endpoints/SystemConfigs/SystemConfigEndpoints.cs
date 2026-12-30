@@ -70,6 +70,8 @@ public static class SystemConfigEndpoints
 
         configs.MapPost("/report-logos/{slot}", UploadReportLogo)
             .DisableAntiforgery()
+            .RequireRateLimiting(EDGE.Api.Services.RateLimitPolicies.FileUpload)
+            .Accepts<IFormFile>("multipart/form-data")
             .WithName("UploadReportLogo")
             .WithSummary("Upload custom report logo")
             .WithDescription("Uploads and activates a custom PNG, JPEG, or WebP seal image for a report logo slot.")
@@ -165,7 +167,7 @@ public static class SystemConfigEndpoints
 
     [AllowAnonymous]
     public static async Task<IResult> GetReportLogoImage(
-        string slot,
+        [FromRoute] string slot,
         HttpContext httpContext,
         IReportLogoProvider logoProvider,
         CancellationToken cancellationToken)
@@ -201,8 +203,8 @@ public static class SystemConfigEndpoints
 
     [HasPermission(Permissions.SystemAdmin)]
     public static async Task<IResult> UploadReportLogo(
-        string slot,
-        IFormFile? file,
+        [FromRoute] string slot,
+        [FromForm] IFormFile? file,
         IValidator<UploadReportLogoCommand> validator,
         IMediator mediator,
         CancellationToken cancellationToken)
@@ -259,7 +261,7 @@ public static class SystemConfigEndpoints
 
     [HasPermission(Permissions.SystemAdmin)]
     public static async Task<IResult> ResetReportLogo(
-        string slot,
+        [FromRoute] string slot,
         IValidator<ResetReportLogoCommand> validator,
         IMediator mediator,
         CancellationToken cancellationToken)

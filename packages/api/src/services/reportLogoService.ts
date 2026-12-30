@@ -18,16 +18,11 @@ export const reportLogoService = {
     file: File
   ): Promise<ReportLogoMetadataDto> => {
     const formData = new FormData();
-    formData.append('file', file);
+    formData.append('file', file, file.name);
 
     const response = await apiClient.post<ReportLogoMetadataDto>(
       `/api/v2/system-config/report-logos/${slot}`,
-      formData,
-      {
-        headers: {
-          'Content-Type': 'multipart/form-data',
-        },
-      }
+      formData
     );
     return response.data;
   },
