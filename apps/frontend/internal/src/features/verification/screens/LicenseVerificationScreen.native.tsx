@@ -32,8 +32,6 @@ const styles = StyleSheet.create({
   },
   container: {
     width: '100%',
-    maxWidth: 1120,
-    alignSelf: 'center',
     padding: SPACING[16],
     gap: SPACING[12],
   },

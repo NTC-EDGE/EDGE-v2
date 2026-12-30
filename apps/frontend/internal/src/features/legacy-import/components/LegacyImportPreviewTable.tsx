@@ -333,7 +333,12 @@ export function LegacyImportPreviewTable({
       </View>
 
       {/* Preview Table */}
-      <ScrollView horizontal showsHorizontalScrollIndicator style={styles.tableScroll}>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator
+        style={styles.tableScroll}
+        contentContainerStyle={styles.tableScrollContent}
+      >
         <View style={styles.table}>
           <View style={[styles.tableHeaderRow, { backgroundColor: subtleBg, borderColor: colors.border }]}>
             <Text style={[styles.th, styles.colRow, { color: colors.textMuted }]}>Row</Text>
@@ -824,6 +829,10 @@ const styles = StyleSheet.create({
   },
   tableScroll: {
     width: '100%',
+  },
+  tableScrollContent: {
+    flexGrow: 1,
+    minWidth: '100%',
   },
   table: {
     minWidth: 960,
