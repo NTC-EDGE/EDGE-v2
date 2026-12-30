@@ -742,43 +742,6 @@ export function RegionalConfigTab({
     });
   };
 
-  const primaryConfigSummary = useMemo(() => {
-    const primary = configs[0];
-    if (primary === undefined) return 'Not Configured';
-    if (typeof primary.rcCode === 'string' && primary.rcCode.trim().length > 0) {
-      return `RC ${primary.rcCode.trim()}`;
-    }
-    if (typeof primary.tenantCode === 'string' && primary.tenantCode.trim().length > 0) {
-      return primary.tenantCode.trim();
-    }
-    return `${configs.length} Configured`;
-  }, [configs]);
-
-  const configuredSignatoriesSummary = useMemo(() => {
-    const modeShort =
-      soaApprovalSignatoryMode === 'RegionalDirector'
-        ? 'SOA: RD'
-        : soaApprovalSignatoryMode === 'ChiefEod'
-        ? 'SOA: Chief EOD'
-        : 'SOA: Approver';
-
-    if (reportSignatories === undefined) return { label: modeShort, configured: 0 };
-    const names = [
-      reportSignatories.commissionerName,
-      reportSignatories.regionalDirectorName,
-      reportSignatories.chiefEodName,
-      reportSignatories.examProctorName,
-      reportSignatories.regionalAccountantName,
-      reportSignatories.collectingOfficerName,
-      reportSignatories.misOfficerName,
-    ];
-    const configured = names.filter((n) => typeof n === 'string' && n.trim().length > 0).length;
-    return {
-      label: configured > 0 ? `${configured}/${names.length} Set • ${modeShort}` : modeShort,
-      configured,
-    };
-  }, [reportSignatories, soaApprovalSignatoryMode]);
-
   return (
     <View style={[styles.container, { backgroundColor: colors.bg }]}>
       <View style={[mode === 'all' ? styles.twoColumnContainer : styles.fullWidthContainer, isMobile && styles.twoColumnContainerMobile]}>
@@ -825,8 +788,6 @@ export function RegionalConfigTab({
           <CollapsibleConfigSection
             title="Regional Office Profile & Numbering"
             icon="home"
-            summaryText={primaryConfigSummary}
-            summaryTone={configs.length > 0 ? 'primary' : 'neutral'}
             isExpanded={expandedSections.profile}
             onToggle={() => toggleSection('profile')}
           >
@@ -1038,8 +999,6 @@ export function RegionalConfigTab({
           <CollapsibleConfigSection
             title="Application & Workflow Policies"
             icon="sliders"
-            summaryText={`Feedback: ${isFeedbackGateEnabled ? 'Required' : 'Optional'}`}
-            summaryTone={isFeedbackGateEnabled ? 'success' : 'neutral'}
             badgeText={isEndorsementRolesDirty ? 'Unsaved' : undefined}
             isExpanded={expandedSections.workflow}
             onToggle={() => toggleSection('workflow')}
@@ -1945,8 +1904,6 @@ export function RegionalConfigTab({
           <CollapsibleConfigSection
             title="Access & Privacy Controls"
             icon="shield"
-            summaryText={`Admin Access: ${isSystemAdminDataVisible ? 'Allowed' : 'Restricted'}`}
-            summaryTone={isSystemAdminDataVisible ? 'primary' : 'warning'}
             isExpanded={expandedSections.access}
             onToggle={() => toggleSection('access')}
           >
@@ -2274,8 +2231,6 @@ export function RegionalConfigTab({
           <CollapsibleConfigSection
             title="Email & Notifications"
             icon="mail"
-            summaryText={isEmailNotificationActive ? 'Active' : 'Inactive'}
-            summaryTone={isEmailNotificationActive ? 'success' : 'warning'}
             isExpanded={expandedSections.notifications}
             onToggle={() => toggleSection('notifications')}
           >
@@ -2376,8 +2331,6 @@ export function RegionalConfigTab({
             <CollapsibleConfigSection
               title="Report Signatories"
               icon="pen-tool"
-              summaryText={configuredSignatoriesSummary.label}
-              summaryTone={configuredSignatoriesSummary.configured > 0 ? 'primary' : 'neutral'}
               isExpanded={expandedSections.signatories}
               onToggle={() => toggleSection('signatories')}
             >
