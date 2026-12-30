@@ -63,6 +63,7 @@ export async function mutateApplications(applicationId?: string): Promise<void> 
 }
 
 export interface UseAdminApplicationsOptions {
+  enabled?: boolean;
   refreshInterval?: number;
   revalidateOnFocus?: boolean;
   revalidateIfStale?: boolean;
@@ -100,7 +101,9 @@ export function useAdminApplications(
   if (params?.fieldOffice) searchParams.set('fieldOffice', params.fieldOffice);
 
   const queryString = searchParams.toString();
-  const key = `/api/v2/applications${queryString ? `?${queryString}` : ''}`;
+  const key = options?.enabled === false
+    ? null
+    : `/api/v2/applications${queryString ? `?${queryString}` : ''}`;
 
   const { data, error, isLoading, mutate } = useSWR<
     ApiResponse<PagedApplicationListDto | ApplicationSummaryDto[]>
@@ -178,7 +181,9 @@ export function useApplicationActivities(
   if (params?.fieldOffice) searchParams.set('fieldOffice', params.fieldOffice);
 
   const queryString = searchParams.toString();
-  const key = `/api/v2/applications/activities${queryString ? `?${queryString}` : ''}`;
+  const key = options?.enabled === false
+    ? null
+    : `/api/v2/applications/activities${queryString ? `?${queryString}` : ''}`;
 
   const { data, error, isLoading, mutate } = useSWR<
     ApiResponse<PagedApplicationActivitiesDto>
