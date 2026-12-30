@@ -21,6 +21,8 @@ public record SaveIssuanceDraftCommand : IRequest<ApiResponse<IssuedDocumentDto>
     public string? FrequencyBand { get; init; }
     public DateTime IssueDate { get; init; } = DateTime.UtcNow;
     public DateTime? ExpiryDate { get; init; }
+    public Guid? ServiceNoteId { get; init; }
+    public string? ServiceNotes { get; init; }
     public string? Remarks { get; init; }
 
     /// <summary>When true, atomically advances the saved draft to PendingChiefApproval.</summary>

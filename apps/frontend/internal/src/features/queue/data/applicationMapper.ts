@@ -1103,6 +1103,7 @@ export function mapApplicationDtoToUI(
     serviceId: dto.serviceId ?? dto.services?.[0]?.serviceId ?? '',
     serviceName: resolvedServiceName,
     serviceCategory: resolvedCategory,
+    serviceVariantId: dto.services?.[0]?.serviceVariantId ?? applicantsList[0]?.serviceVariantId ?? undefined,
     serviceVariantName: dto.serviceVariantName ?? dto.services?.[0]?.serviceVariantName ?? applicantsList[0]?.serviceVariantName ?? '',
     serviceVariantType: dto.serviceVariantType ?? dto.services?.[0]?.applicationType ?? applicantsList[0]?.applicationType ?? undefined,
     secondaryServiceVariantId: dto.secondaryServiceVariantId ?? dto.services?.[0]?.secondaryServiceVariantId ?? applicantsList[0]?.secondaryServiceVariantId ?? null,
@@ -1362,6 +1363,14 @@ export function mapApplicationDtoToUI(
     })) ?? [],
     history: buildAuditTrailList(dto, filingUser?.name || applicantName || 'Applicant'),
     note: dto.remarks ?? '',
+    serviceNoteId: 'serviceNoteId' in dto ? (dto.serviceNoteId ?? null) : null,
+    serviceNotes: 'serviceNotes' in dto ? (dto.serviceNotes ?? null) : null,
+    defaultServiceNotes: 'defaultServiceNotes' in dto ? (dto.defaultServiceNotes ?? null) : null,
+    isServiceNotesLocked: 'isServiceNotesLocked' in dto ? Boolean(dto.isServiceNotesLocked) : false,
+    latestOfficerHandoff:
+      'latestOfficerHandoff' in dto && dto.latestOfficerHandoff !== undefined
+        ? dto.latestOfficerHandoff
+        : null,
   };
 }
 

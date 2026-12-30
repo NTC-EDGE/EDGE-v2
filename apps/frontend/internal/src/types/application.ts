@@ -1,4 +1,9 @@
-import type { IssuanceApprovalStage, IssuedDocumentDetailDto, PriorLicenseSummaryDto } from '@edge/api';
+import type {
+  IssuanceApprovalStage,
+  IssuedDocumentDetailDto,
+  OfficerHandoffRemarkDto,
+  PriorLicenseSummaryDto,
+} from '@edge/api';
 
 export type ApplicationStatus =
   | 'Draft'
@@ -89,6 +94,8 @@ export interface AuditTrailEntry {
   remarks?: string;
   fromStatus?: string;
   status?: string;
+  isInternalOnly?: boolean;
+  targetStage?: string;
   timestamp: string;
 }
 
@@ -308,6 +315,7 @@ export interface ApplicationData {
   serviceId?: string;
   serviceName?: string;
   serviceCategory?: string;
+  serviceVariantId?: string;
   serviceVariantName?: string;
   serviceVariantType?: string;
   secondaryServiceVariantId?: string | null;
@@ -389,4 +397,9 @@ export interface ApplicationData {
   remarks?: string;
   soaRemarks?: string;
   soaNoteText?: string;
+  serviceNoteId?: string | null;
+  serviceNotes?: string | null;
+  defaultServiceNotes?: string | null;
+  isServiceNotesLocked?: boolean;
+  latestOfficerHandoff?: OfficerHandoffRemarkDto | null;
 }

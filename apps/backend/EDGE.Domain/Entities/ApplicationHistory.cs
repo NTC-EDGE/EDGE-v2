@@ -15,5 +15,7 @@ public class ApplicationHistory : BaseEntity
     public string StaffName { get; set; } = string.Empty;
     public string StaffRole { get; set; } = string.Empty;
     public string? Remarks { get; set; }
+    public bool IsInternalOnly { get; set; }
+    public string? TargetStage { get; set; }
     public DateTime Timestamp { get; set; } = DateTime.UtcNow;
 }

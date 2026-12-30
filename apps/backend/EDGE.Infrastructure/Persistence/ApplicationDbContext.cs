@@ -502,6 +502,11 @@ public class ApplicationDbContext : DbContext, IUnitOfWork
                   .WithMany()
                   .HasForeignKey(e => e.ScheduleId)
                   .OnDelete(DeleteBehavior.SetNull);
+            entity.HasIndex(e => e.ServiceNoteId);
+            entity.HasOne(e => e.ServiceNote)
+                  .WithMany()
+                  .HasForeignKey(e => e.ServiceNoteId)
+                  .OnDelete(DeleteBehavior.SetNull);
         });
 
         modelBuilder.Entity<ApplicationApplicant>(entity =>
@@ -585,6 +590,9 @@ public class ApplicationDbContext : DbContext, IUnitOfWork
         // ServiceNote entity configuration
         modelBuilder.Entity<ServiceNote>(entity =>
         {
+            entity.Property(e => e.Title).HasMaxLength(200);
+            entity.HasIndex(e => new { e.ServiceId, e.ServiceVariantId, e.TenantId });
+
             entity.HasOne(e => e.Service)
                   .WithMany(s => s.ServiceNotes)
                   .HasForeignKey(e => e.ServiceId)
@@ -594,6 +602,11 @@ public class ApplicationDbContext : DbContext, IUnitOfWork
                   .WithMany(sv => sv.ServiceNotes)
                   .HasForeignKey(e => e.ServiceVariantId)
                   .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(e => e.Tenant)
+                  .WithMany()
+                  .HasForeignKey(e => e.TenantId)
+                  .OnDelete(DeleteBehavior.SetNull);
         });
 
         // UacsAccount entity configuration
@@ -838,12 +851,17 @@ public class ApplicationDbContext : DbContext, IUnitOfWork
             entity.Property(e => e.Title).HasMaxLength(200);
             entity.Property(e => e.Code).HasMaxLength(50);
             entity.HasIndex(e => e.TenantId);
+            entity.HasIndex(e => e.ServiceId);
             entity.HasIndex(e => e.Code);
             entity.HasIndex(e => new { e.TenantId, e.Code });
             entity.HasOne(e => e.Tenant)
                   .WithMany()
                   .HasForeignKey(e => e.TenantId)
                   .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(e => e.Service)
+                  .WithMany()
+                  .HasForeignKey(e => e.ServiceId)
+                  .OnDelete(DeleteBehavior.SetNull);
         });
 
         modelBuilder.Entity<OrderOfPayment>(entity =>
@@ -876,6 +894,7 @@ public class ApplicationDbContext : DbContext, IUnitOfWork
             entity.Property(e => e.FromStatus).HasConversion<string>();
             entity.Property(e => e.ToStatus).HasConversion<string>();
             entity.Property(e => e.PerformedByUserId).IsRequired(false);
+            entity.Property(e => e.TargetStage).HasMaxLength(100);
         });
 
         modelBuilder.Entity<SoaHistory>(entity =>
@@ -913,6 +932,12 @@ public class ApplicationDbContext : DbContext, IUnitOfWork
             entity.Property(e => e.IssuanceReturnRemarks).HasMaxLength(1000);
             entity.Property(e => e.OfficialReceiptNumber).HasMaxLength(100);
             entity.Property(e => e.QrVerificationCode).HasMaxLength(200);
+
+            entity.HasIndex(e => e.ServiceNoteId);
+            entity.HasOne(e => e.ServiceNote)
+                  .WithMany()
+                  .HasForeignKey(e => e.ServiceNoteId)
+                  .OnDelete(DeleteBehavior.SetNull);
 
             entity.HasIndex(e => e.ApplicationId);
             entity.HasIndex(e => e.ApprovalStage);

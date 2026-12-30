@@ -30,7 +30,8 @@ public static class IssuedDocumentPrintMapper
         IssuedDocumentDetail doc,
         EDGE.Domain.Entities.Application? app = null,
         RegionalSignatoriesDto? regionalSignatories = null,
-        ReportSignatoriesDto? configuredSignatories = null)
+        ReportSignatoriesDto? configuredSignatories = null,
+        string? defaultServiceNotes = null)
     {
         var model = new IssuedDocumentModel();
 
@@ -369,7 +370,18 @@ public static class IssuedDocumentPrintMapper
         model.EvaluatorSignatureBytes = evaluatorMatchesChiefEod
             ? SignatoryImageHelper.TryDecodeInlineSignatureBytes(mergedSignatories.ChiefEodSignature)
             : null;
-        model.Remarks = doc.Remarks;
+        // Priority for printable Service Notes:
+        // 1. Frozen per-document snapshot (doc.ServiceNotes)
+        // 2. Evaluator/Preparer application snapshot (app.ServiceNotes)
+        // 3. Resolved catalog default per service/variant (defaultServiceNotes)
+        var resolvedServiceNotes = !string.IsNullOrWhiteSpace(doc.ServiceNotes)
+            ? doc.ServiceNotes.Trim()
+            : (!string.IsNullOrWhiteSpace(app?.ServiceNotes)
+                ? app.ServiceNotes.Trim()
+                : (!string.IsNullOrWhiteSpace(defaultServiceNotes) ? defaultServiceNotes.Trim() : null));
+
+        model.Notes = resolvedServiceNotes;
+        model.Remarks = !string.IsNullOrWhiteSpace(doc.Remarks) ? doc.Remarks.Trim() : resolvedServiceNotes;
         model.IsAlternateIssuer = doc.IsAlternateIssuer;
 
         // 6. Template & Category Resolution (Exam, Accreditation, Certificates)
@@ -642,8 +654,9 @@ public static class IssuedDocumentPrintMapper
                 model.ExamElements = rawElementsDisplay;
             }
 
-            if (string.IsNullOrWhiteSpace(model.Remarks))
+            if (string.IsNullOrWhiteSpace(model.Notes) && string.IsNullOrWhiteSpace(model.Remarks))
             {
+                model.Notes = DefaultAdmissionSlipRemarks;
                 model.Remarks = DefaultAdmissionSlipRemarks;
             }
             return;

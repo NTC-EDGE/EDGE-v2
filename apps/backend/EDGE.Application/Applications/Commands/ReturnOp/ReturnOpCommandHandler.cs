@@ -54,6 +54,17 @@ public class ReturnOpCommandHandler : IRequestHandler<ReturnOpCommand, ApiRespon
         var op = await _repository.GetOpByIdAsync(request.OpId, cancellationToken);
 
         if (op == null) return ApiResponse<bool>.Fail("Order of Payment not found.");
+        if (op.Status == OpStatus.Paid)
+        {
+            return ApiResponse<bool>.Fail("Cannot return a paid Order of Payment. Cancel the Official Receipt first if a correction is needed.");
+        }
+
+        var app = await _repository.GetByIdWithDetailsAsync(op.ApplicationId, cancellationToken)
+                  ?? await _repository.GetByIdAsync(op.ApplicationId, cancellationToken);
+        if (app != null && (app.Status == ApplicationStatus.ForIssuance || app.Status == ApplicationStatus.Approved || app.Status == ApplicationStatus.Completed))
+        {
+            return ApiResponse<bool>.Fail("Cannot return Order of Payment after the application has moved to issuance or completion.");
+        }
 
         var userContext = await _userRepository.GetStaffUserContextAsync(_currentUserService.UserId, "Cashier", cancellationToken);
 
@@ -110,8 +121,6 @@ public class ReturnOpCommandHandler : IRequestHandler<ReturnOpCommand, ApiRespon
             }, cancellationToken);
         }
 
-        var app = await _repository.GetByIdWithDetailsAsync(op.ApplicationId, cancellationToken)
-                  ?? await _repository.GetByIdAsync(op.ApplicationId, cancellationToken);
         if (app != null)
         {
             var targetAppStatus = request.ReturnTo switch
@@ -128,8 +137,19 @@ public class ReturnOpCommandHandler : IRequestHandler<ReturnOpCommand, ApiRespon
                 _ => "OP Returned to Evaluator"
             };
 
+            var targetStage = request.ReturnTo switch
+            {
+                ReturnTarget.Accountant => "Accountant",
+                ReturnTarget.Supervisor => "Supervisor",
+                _ => "Evaluator"
+            };
+
             var prevAppStatus = app.Status;
             app.Status = targetAppStatus;
+            if (targetAppStatus == ApplicationStatus.ReturnedForEvaluation || targetAppStatus == ApplicationStatus.Evaluating)
+            {
+                app.IsServiceNotesLocked = false;
+            }
             app.Remarks = $"Order of Payment returned by Cashier: {request.Remarks}";
             await _repository.UpdateAsync(app, cancellationToken);
 
@@ -154,6 +174,8 @@ public class ReturnOpCommandHandler : IRequestHandler<ReturnOpCommand, ApiRespon
                 StaffName = userContext.StaffName,
                 StaffRole = userContext.StaffRole,
                 Remarks = request.Remarks,
+                IsInternalOnly = true,
+                TargetStage = targetStage,
                 Timestamp = DateTime.UtcNow
             }, cancellationToken);
         }

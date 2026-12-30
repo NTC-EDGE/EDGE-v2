@@ -98,6 +98,7 @@ export interface DocumentPrintOptions {
   signatoryName?: string;
   signatoryTitle?: string;
   remarks?: string;
+  serviceNotes?: string;
   applicantPhotoUrl?: string;
   applicantPhotosById?: Record<string, string>;
   qrCodeValue?: string;
@@ -151,6 +152,7 @@ export const ACCOUNTABLE_FORM_TEMPLATES: AccountableFormTemplate[] = [
       { id: 'examDate', label: 'Date of Examination', topMm: 118, leftMm: 28, widthMm: 45, fontSizePt: 9.5, fontWeight: 'bold' },
       { id: 'examTime', label: 'Time of Examination', topMm: 118, leftMm: 80, widthMm: 45, fontSizePt: 9.5 },
       { id: 'orNumber', label: 'Official Receipt No.', topMm: 132, leftMm: 28, widthMm: 45, fontSizePt: 9.5, isMonospace: true },
+      { id: 'remarks', label: 'Service Notes / Remarks', topMm: 140, leftMm: 28, widthMm: 155, fontSizePt: 8.5 },
       { id: 'signatoryName', label: 'Authorized Officer', topMm: 155, leftMm: 28, widthMm: 70, fontSizePt: 10.5, fontWeight: 'bold', textAlign: 'center', uppercase: true },
       { id: 'signatoryTitle', label: 'Designation', topMm: 161, leftMm: 28, widthMm: 70, fontSizePt: 8.5, textAlign: 'center' },
       { id: 'applicantPhoto', label: '1x1 ID Picture (Upper Left)', topMm: 14, leftMm: 18, widthMm: 26, heightMm: 26 },

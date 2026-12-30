@@ -24,6 +24,11 @@ public class ApplicationDto
     public string SubmissionMode { get; set; } = string.Empty;
     public string? DataEntryMethod { get; set; }
     public string? Remarks { get; set; }
+    public Guid? ServiceNoteId { get; set; }
+    public string? ServiceNotes { get; set; }
+    public string? DefaultServiceNotes { get; set; }
+    public bool IsServiceNotesLocked { get; set; }
+    public OfficerHandoffRemarkDto? LatestOfficerHandoff { get; set; }
     public Guid? UserId { get; set; }
     public bool IsGuest { get; set; }
     public bool IsPinned { get; set; }

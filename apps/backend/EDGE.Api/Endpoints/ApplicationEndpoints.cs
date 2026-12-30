@@ -274,6 +274,12 @@ public static class ApplicationEndpoints
             .WithSummary("Save issuance draft details")
             .WithDescription("Saves or updates accountable form and license/permit numbers while keeping the application in ForIssuance, optionally endorsing to Chief of EOD.");
 
+        group.MapPut("/{id:guid}/service-notes", UpdateApplicationServiceNotesEndpoint)
+            .RequireAuthorization(new HasPermissionAttribute(Permissions.ReadApplication))
+            .WithName("UpdateApplicationServiceNotes")
+            .WithSummary("Update printable service notes for an application")
+            .WithDescription("Updates or amends the printable Service Notes snapshot for an application before approval/release, or via governed post-approval amendment with a mandatory reason.");
+
         group.MapPost("/{id:guid}/issuance/transition", TransitionIssuanceApprovalEndpoint)
             .RequireAuthorization(new HasPermissionAttribute(Permissions.ReadApplication))
             .WithName("TransitionIssuanceApproval")
@@ -972,6 +978,33 @@ public static class ApplicationEndpoints
         return result.Succeeded ? Results.Ok(result) : Results.BadRequest(result);
     }
 
+    public static async Task<IResult> UpdateApplicationServiceNotesEndpoint(
+        Guid id,
+        [FromBody] UpdateApplicationServiceNotesRequest request,
+        IValidator<EDGE.Application.Applications.Commands.UpdateApplicationServiceNotes.UpdateApplicationServiceNotesCommand> validator,
+        IMediator mediator,
+        CancellationToken cancellationToken)
+    {
+        var command = new EDGE.Application.Applications.Commands.UpdateApplicationServiceNotes.UpdateApplicationServiceNotesCommand(
+            ApplicationId: id,
+            ServiceNotes: request?.ServiceNotes ?? string.Empty,
+            ServiceNoteId: request?.ServiceNoteId,
+            IssuedDocumentDetailId: request?.IssuedDocumentDetailId,
+            IsAmendment: request?.IsAmendment ?? false,
+            AmendmentReason: request?.AmendmentReason,
+            StaffName: request?.StaffName,
+            StaffRole: request?.StaffRole);
+
+        var validationResult = await validator.ValidateAsync(command, cancellationToken);
+        if (!validationResult.IsValid)
+        {
+            return Results.ValidationProblem(validationResult.ToDictionary());
+        }
+
+        var result = await mediator.Send(command, cancellationToken);
+        return Results.Ok(result);
+    }
+
     public static async Task<IResult> TransitionIssuanceApprovalEndpoint(
         Guid id,
         [FromBody] TransitionIssuanceApprovalCommand command,
@@ -1126,6 +1159,7 @@ public static class ApplicationEndpoints
         [FromQuery] string? frequencyBand = null,
         [FromQuery] string? callSign = null,
         [FromQuery] string? remarks = null,
+        [FromQuery] string? serviceNotes = null,
         CancellationToken cancellationToken = default)
     {
         Guid? parsedApplicantId = null;
@@ -1326,6 +1360,8 @@ public static class ApplicationEndpoints
                 IssuedByStaffName = matchedDoc?.IssuedByStaffName ?? "Authorized Licensing Officer",
                 OriginalEvaluatorName = matchedDoc?.OriginalEvaluatorName,
                 QrVerificationCode = matchedDoc?.QrVerificationCode ?? $"NTC-VERIFY-{(matchedDoc?.Id ?? targetAppId ?? app.Id).ToString("N")[..12].ToUpperInvariant()}",
+                ServiceNoteId = matchedDoc?.ServiceNoteId ?? app.ServiceNoteId,
+                ServiceNotes = !string.IsNullOrWhiteSpace(serviceNotes) ? serviceNotes.Trim() : (matchedDoc?.ServiceNotes ?? app.ServiceNotes),
                 Remarks = !string.IsNullOrWhiteSpace(remarks) ? remarks.Trim() : matchedDoc?.Remarks
             };
 
@@ -1399,12 +1435,42 @@ public static class ApplicationEndpoints
             }
         }
 
+        string? resolvedDefaultServiceNotes = null;
+        try
+        {
+            var serviceNoteRepository = httpContext?.RequestServices?.GetService<IServiceNoteRepository>();
+            var primaryAppService = orderedAppApplicants
+                .Select(aa => aa.Applicant?.Service)
+                .FirstOrDefault(s => s != null);
+            var primaryAppVariant = orderedAppApplicants
+                .Select(aa => aa.Applicant?.ServiceVariant)
+                .FirstOrDefault(v => v != null);
+            if (serviceNoteRepository != null && primaryAppService != null)
+            {
+                var candidates = await serviceNoteRepository.GetByServiceAsync(
+                    primaryAppService.Id,
+                    primaryAppVariant?.Id,
+                    app.TenantId,
+                    cancellationToken);
+                var defaultSn = EDGE.Application.ServiceNotes.ServiceNoteDefaultResolver.ResolveDefault(
+                    candidates,
+                    primaryAppService.Id,
+                    primaryAppVariant?.Id,
+                    app.TenantId);
+                resolvedDefaultServiceNotes = defaultSn?.Notes;
+            }
+        }
+        catch
+        {
+            // Keep printing issued document even if optional default service note lookup fails
+        }
+
         if (parsedApplicantId.HasValue)
         {
             var matchedIdx = orderedAppApplicants.FindIndex(aa => aa.ApplicantId == parsedApplicantId.Value);
             var matchedAa = matchedIdx >= 0 ? orderedAppApplicants[matchedIdx] : orderedAppApplicants.FirstOrDefault();
             var singleDoc = BuildDocForApplicant(matchedAa, matchedIdx >= 0 ? matchedIdx : 0, 1);
-            var singleModel = IssuedDocumentPrintMapper.MapToPrintModel(singleDoc, app, regionalSignatories, configuredSignatories);
+            var singleModel = IssuedDocumentPrintMapper.MapToPrintModel(singleDoc, app, regionalSignatories, configuredSignatories, resolvedDefaultServiceNotes);
             await PopulateApplicantPhotoBytesAsync(singleModel);
             var singlePdfBytes = printingService.PrintIssuedDocument(singleModel);
             var singleSafeDocName = SanitizePdfFileName($"{singleModel.DocumentType}_{singleModel.LicenseNumber ?? singleModel.FormNumber ?? id.ToString()}.pdf");
@@ -1421,7 +1487,7 @@ public static class ApplicationEndpoints
         if (orderedAppApplicants.Count > 1)
         {
             var models = orderedAppApplicants
-                .Select((aa, idx) => IssuedDocumentPrintMapper.MapToPrintModel(BuildDocForApplicant(aa, idx, orderedAppApplicants.Count), app, regionalSignatories, configuredSignatories))
+                .Select((aa, idx) => IssuedDocumentPrintMapper.MapToPrintModel(BuildDocForApplicant(aa, idx, orderedAppApplicants.Count), app, regionalSignatories, configuredSignatories, resolvedDefaultServiceNotes))
                 .ToList();
             foreach (var m in models)
             {
@@ -1441,7 +1507,7 @@ public static class ApplicationEndpoints
         }
 
         var issuedDoc = BuildDocForApplicant(orderedAppApplicants.FirstOrDefault(), 0, 1);
-        var printModel = IssuedDocumentPrintMapper.MapToPrintModel(issuedDoc, app, regionalSignatories, configuredSignatories);
+        var printModel = IssuedDocumentPrintMapper.MapToPrintModel(issuedDoc, app, regionalSignatories, configuredSignatories, resolvedDefaultServiceNotes);
         await PopulateApplicantPhotoBytesAsync(printModel);
         var pdfBytes = printingService.PrintIssuedDocument(printModel);
         var safeDocName = SanitizePdfFileName($"{printModel.DocumentType}_{printModel.LicenseNumber ?? printModel.FormNumber ?? id.ToString()}.pdf");
@@ -1868,4 +1934,13 @@ public record SubmitPaymentRequest(
     DateTime? CheckDate = null
 );
 public record BatchDeleteDraftApplicationsRequest(List<Guid> Ids);
+public record UpdateApplicationServiceNotesRequest(
+    string ServiceNotes,
+    Guid? ServiceNoteId = null,
+    Guid? IssuedDocumentDetailId = null,
+    bool IsAmendment = false,
+    string? AmendmentReason = null,
+    string? StaffName = null,
+    string? StaffRole = null
+);
 

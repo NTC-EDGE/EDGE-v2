@@ -1158,7 +1158,11 @@ export interface ServiceVariantElementFormula {
 
 export interface ServiceNote {
   id: string;
+  title?: string | null;
   notes: string;
+  isDefault?: boolean;
+  tenantId?: string | null;
+  tenantName?: string | null;
   serviceId: string;
   serviceVariantId?: string | null;
   serviceName?: string | null;
@@ -1175,6 +1179,8 @@ export interface SoaNote {
   id: string;
   tenantId?: string | null;
   tenantName?: string | null;
+  serviceId?: string | null;
+  serviceName?: string | null;
   code?: string | null;
   title?: string | null;
   notes: string;
@@ -1532,7 +1538,22 @@ export interface ApplicationHistoryDto {
   staffName: string;
   staffRole: string;
   remarks?: string;
+  isInternalOnly?: boolean;
+  targetStage?: string | null;
   timestamp: string;
+}
+
+export interface OfficerHandoffRemarkDto {
+  historyId: string;
+  action: string;
+  fromStatus?: string | null;
+  toStatus: string;
+  staffName: string;
+  staffRole: string;
+  remarks: string;
+  targetStage?: string | null;
+  timestamp: string;
+  isReturn: boolean;
 }
 
 export interface CorrectionAuditTrailDto {
@@ -1701,6 +1722,11 @@ export interface ApplicationDto {
   applicationNumber?: string;
   referenceNumber?: string;
   remarks?: string;
+  serviceNoteId?: string | null;
+  serviceNotes?: string | null;
+  defaultServiceNotes?: string | null;
+  isServiceNotesLocked?: boolean;
+  latestOfficerHandoff?: OfficerHandoffRemarkDto | null;
   status: ApplicationStatusDto;
   queueTab?: string;
   submissionMode: string;
@@ -1823,6 +1849,9 @@ export interface IssuedDocumentDetailDto {
   officialReceiptNumber?: string;
   qrVerificationCode?: string;
   documentFileUrl?: string;
+  serviceNoteId?: string | null;
+  serviceNotes?: string | null;
+  isServiceNotesLocked?: boolean;
   remarks?: string;
   approvalStage?: IssuanceApprovalStage;
   preparedByUserId?: string;
@@ -1850,7 +1879,28 @@ export interface IssueApplicationRequest {
   frequencyBand?: string;
   issueDate: string;
   expiryDate?: string;
+  serviceNoteId?: string | null;
+  serviceNotes?: string | null;
+  handoffRemarks?: string;
   remarks?: string;
+}
+
+export interface UpdateApplicationServiceNotesRequest {
+  serviceNotes: string;
+  serviceNoteId?: string | null;
+  issuedDocumentDetailId?: string | null;
+  isAmendment?: boolean;
+  amendmentReason?: string;
+  staffName?: string;
+  staffRole?: string;
+}
+
+export interface UpdateApplicationServiceNotesResult {
+  applicationId: string;
+  serviceNoteId?: string | null;
+  serviceNotes: string;
+  isServiceNotesLocked: boolean;
+  wasAmended: boolean;
 }
 
 export interface SaveIssuanceDraftRequest extends IssueApplicationRequest {
@@ -2159,6 +2209,7 @@ export interface CreateSoaRequest {
 export interface VerifyPaymentRequest {
   officialReceiptNumber: string;
   amountReceived: number;
+  remarks?: string;
 }
 
 export interface SubmitPaymentRequest {

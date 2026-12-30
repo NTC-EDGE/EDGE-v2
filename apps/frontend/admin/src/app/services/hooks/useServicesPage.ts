@@ -674,12 +674,20 @@ export function useServicesPage() {
   };
 
   // Notes CRUD
-  const handleNoteSubmit = async (data: { notes: string; serviceId: string; serviceVariantId: string }) => {
+  const handleNoteSubmit = async (data: {
+    title?: string | null;
+    notes: string;
+    isDefault: boolean;
+    serviceId: string;
+    serviceVariantId: string;
+  }) => {
     setIsNoteSubmitting(true);
     const payload = {
+      title: data.title ?? null,
       notes: data.notes,
+      isDefault: data.isDefault,
       serviceId: data.serviceId,
-      serviceVariantId: data.serviceVariantId || null
+      serviceVariantId: data.serviceVariantId || null,
     };
     const apiCall = editingNote
       ? updateNote(editingNote.id, payload)

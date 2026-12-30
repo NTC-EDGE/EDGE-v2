@@ -41,6 +41,15 @@ public static class ServiceNoteEndpoints
             .Produces(StatusCodes.Status401Unauthorized)
             .Produces(StatusCodes.Status403Forbidden);
 
+        notes.MapGet("/defaults", GetDefaultServiceNotesForService)
+            .WithName("GetDefaultServiceNotesForService")
+            .WithTags("Service Notes")
+            .WithSummary("Retrieve service notes and resolved default for a service/variant")
+            .WithDescription("Returns matching service note templates and the resolved default note for a given service, optional variant, and optional tenant.")
+            .Produces(StatusCodes.Status200OK)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces(StatusCodes.Status403Forbidden);
+
         notes.MapGet("/{id:guid}", GetServiceNoteById)
             .WithName("GetServiceNoteById")
             .WithTags("Service Notes")
@@ -118,6 +127,42 @@ public static class ServiceNoteEndpoints
     {
         var result = await mediator.Send(new GetAllServiceNotesQuery(pageNumber, pageSize, searchTerm, serviceId, serviceVariantId));
         return Results.Ok(result);
+    }
+
+    [HasPermission(Permissions.ReadServiceNotes)]
+    public static async Task<IResult> GetDefaultServiceNotesForService(
+        Guid serviceId,
+        Guid? serviceVariantId,
+        Guid? tenantId,
+        EDGE.Application.Common.Interfaces.IServiceNoteRepository serviceNoteRepository,
+        System.Threading.CancellationToken cancellationToken)
+    {
+        var items = await serviceNoteRepository.GetByServiceAsync(serviceId, serviceVariantId, tenantId, cancellationToken);
+        var defaultNote = EDGE.Application.ServiceNotes.ServiceNoteDefaultResolver.ResolveDefault(items, serviceId, serviceVariantId, tenantId);
+        var dtos = items.Select(n => new ServiceNoteDto
+        {
+            Id = n.Id,
+            Title = n.Title,
+            Notes = n.Notes,
+            IsDefault = n.IsDefault,
+            TenantId = n.TenantId,
+            TenantName = n.Tenant?.Name,
+            ServiceId = n.ServiceId,
+            ServiceVariantId = n.ServiceVariantId,
+            ServiceName = n.Service?.Name,
+            ServiceVariantName = n.ServiceVariant != null ? $"{n.ServiceVariant.Type} ({n.ServiceVariant.Description})" : null,
+            CreatedAt = n.CreatedAt,
+            CreatedBy = n.CreatedBy,
+            LastModifiedAt = n.LastModifiedAt,
+            LastModifiedBy = n.LastModifiedBy
+        }).ToList();
+
+        return Results.Ok(new
+        {
+            defaultNoteId = defaultNote?.Id,
+            defaultNotes = defaultNote?.Notes,
+            items = dtos
+        });
     }
 
     [HasPermission(Permissions.ReadServiceNotes)]

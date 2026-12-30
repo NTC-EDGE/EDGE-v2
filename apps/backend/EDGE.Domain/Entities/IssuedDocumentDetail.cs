@@ -49,5 +49,9 @@ public class IssuedDocumentDetail : AuditableEntity
     public string? OfficialReceiptNumber { get; set; }
     public string? QrVerificationCode { get; set; }
     public string? DocumentFileUrl { get; set; }
+    public Guid? ServiceNoteId { get; set; }
+    public ServiceNote? ServiceNote { get; set; }
+    public string? ServiceNotes { get; set; }
+    public bool IsServiceNotesLocked { get; set; }
     public string? Remarks { get; set; }
 }

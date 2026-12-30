@@ -3,6 +3,7 @@
 import { useState, useMemo } from "react";
 import { BookOpen, Edit2, Trash2, Plus, Search, Filter, Folder, Settings2, X } from "lucide-react";
 import { Note, ServiceVariant } from "@edge/api";
+import { RichNotePreview } from "@/components/ui/rich-note-editor";
 import { DataTable, ColumnDef, ActionMenuItem } from "@/components/ui/data-table";
 import { ServiceCatalogItem } from "@/services/feesService";
 import { ServiceCategory } from "@/services/catalogService";
@@ -99,9 +100,21 @@ export function ServiceNotesTab({
       header: "Service & Variant Scope",
       cell: (item) => (
         <div className="flex flex-col gap-1.5 py-0.5">
-          <span className="font-bold text-slate-900 dark:text-slate-200 text-xs max-w-[260px] truncate block">
-            {item.serviceName ?? "Global"}
-          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="font-bold text-slate-900 dark:text-slate-200 text-xs max-w-[260px] truncate block">
+              {item.serviceName ?? "Global"}
+            </span>
+            {item.isDefault === true && (
+              <span className="text-[10px] px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-500/30 font-semibold">
+                Default
+              </span>
+            )}
+          </div>
+          {item.title !== undefined && item.title !== null && item.title.trim().length > 0 && (
+            <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+              {item.title}
+            </span>
+          )}
           <span
             className={`text-[10px] w-fit px-2 py-0.5 rounded-lg border font-semibold tracking-wide ${
               item.serviceVariantName
@@ -117,36 +130,14 @@ export function ServiceNotesTab({
     {
       key: "notes",
       header: "Regulatory Guideline Notes",
-      cell: (item) => {
-        const lines = (item.notes ?? "")
-          .split("\n")
-          .map((l: string) => l.trim())
-          .filter((l: string) => l.length > 0);
-
-        return (
-          <div className="flex flex-col gap-1.5 max-w-xl py-1">
-            {lines.length > 1 ? (
-              <ul className="space-y-1.5 list-none">
-                {lines.map((line: string, idx: number) => {
-                  const hasPrefix = /^\d+\./.test(line);
-                  return (
-                    <li key={idx} className="text-slate-700 dark:text-slate-300 text-xs leading-relaxed flex gap-2">
-                      {!hasPrefix && (
-                        <span className="text-indigo-600 dark:text-indigo-400 font-bold select-none">•</span>
-                      )}
-                      <span>{line}</span>
-                    </li>
-                  );
-                })}
-              </ul>
-            ) : (
-              <p className="text-slate-700 dark:text-slate-300 text-xs leading-relaxed whitespace-pre-wrap">
-                {item.notes}
-              </p>
-            )}
-          </div>
-        );
-      },
+      cell: (item) => (
+        <div className="max-w-xl py-1">
+          <RichNotePreview
+            value={item.notes ?? ""}
+            className="text-slate-700 dark:text-slate-300 text-xs leading-relaxed whitespace-pre-wrap break-words"
+          />
+        </div>
+      ),
     },
   ];
 

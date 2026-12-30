@@ -27,6 +27,7 @@ public class SoaNoteRepository : ISoaNoteRepository
     {
         return await _context.SoaNotes
             .Include(n => n.Tenant)
+            .Include(n => n.Service)
             .FirstOrDefaultAsync(n => n.Id == id, cancellationToken);
     }
 
@@ -34,6 +35,7 @@ public class SoaNoteRepository : ISoaNoteRepository
     {
         var query = _context.SoaNotes
             .Include(n => n.Tenant)
+            .Include(n => n.Service)
             .AsNoTracking();
 
         if (tenantId.HasValue && tenantId.Value != Guid.Empty)
@@ -55,6 +57,7 @@ public class SoaNoteRepository : ISoaNoteRepository
     {
         var query = _context.SoaNotes
             .Include(n => n.Tenant)
+            .Include(n => n.Service)
             .AsNoTracking();
 
         if (tenantId.HasValue && tenantId.Value != Guid.Empty)

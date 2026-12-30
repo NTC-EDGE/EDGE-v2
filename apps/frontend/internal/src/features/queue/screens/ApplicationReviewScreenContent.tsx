@@ -55,6 +55,7 @@ import { EndorseModal, EndorsementSubmission } from "../components/modals/Endors
 import { ReleaseApplicationModal } from "../components/modals/ReleaseApplicationModal";
 import { IssueReceiptModal } from "../../receipts/components/IssueReceiptModal";
 import { IssueDocumentModal } from "../components/modals/IssueDocumentModal";
+import { PreviousOfficerNoteBanner } from "../components/review/PreviousOfficerNoteBanner";
 import { GenerateSoaModal } from "../components/modals/GenerateSoaModal";
 import { SoaReportPreviewModal, ReportDocumentType } from "../components/modals/SoaReportPreviewModal";
 import {
@@ -956,17 +957,21 @@ export function ApplicationReviewScreenContent({
   };
 
   /** Legal / Evaluator → Resolves and completes Request & Complaint, bypassing financial processing */
-  const handleCompleteComplaint = async () => {
+  const handleCompleteComplaint = async (handoffRemarks?: string) => {
     if (workflowBusyRef.current) return;
     workflowBusyRef.current = true;
     setIsWorkflowBusy(true);
     try {
+      const trimmedNote = (handoffRemarks ?? '').trim();
       const [, err] = await applicationService.updateStatus(app.id, {
         status: 'Completed',
         action: 'Request / Complaint Resolved & Completed',
         staffName: officerName,
         staffRole: currentRole || 'Legal Officer',
-        remarks: `Request and Complaint successfully resolved and set to Completed by ${officerName}.`,
+        remarks:
+          trimmedNote.length > 0
+            ? trimmedNote
+            : `Request and Complaint successfully resolved and set to Completed by ${officerName}.`,
       });
       if (err !== null) {
         toast.error('Failed to complete application.');
@@ -983,7 +988,7 @@ export function ApplicationReviewScreenContent({
   };
 
   /** Evaluator → Approves Pre-Assessment and releases SOA directly to applicant, ending the application */
-  const handleApproveAssessmentSoa = async () => {
+  const handleApproveAssessmentSoa = async (handoffRemarks?: string) => {
     const hasSoa = (app.soaItems && app.soaItems.length > 0) || (app.totalAmountDue !== undefined && app.totalAmountDue > 0);
     if (!hasSoa) {
       setShowApprove(false);
@@ -996,12 +1001,16 @@ export function ApplicationReviewScreenContent({
     workflowBusyRef.current = true;
     setIsWorkflowBusy(true);
     try {
+      const trimmedNote = (handoffRemarks ?? '').trim();
       const [, err] = await applicationService.updateStatus(app.id, {
         status: 'Completed',
         action: 'Assessment Approved & SOA Released to Client',
         staffName: officerName,
         staffRole: currentRole || 'Evaluator',
-        remarks: 'Pre-Assessment completed by Evaluator. Statement of Account released to Applicant.',
+        remarks:
+          trimmedNote.length > 0
+            ? trimmedNote
+            : 'Pre-Assessment completed by Evaluator. Statement of Account released to Applicant.',
       });
       if (err !== null) { toast.error('Failed to approve assessment.'); return; }
       await mutateApplications(app.id);
@@ -1015,7 +1024,7 @@ export function ApplicationReviewScreenContent({
   };
 
   /** Evaluator / Chief / Director → Approves evaluation, background advances to Accountant */
-  const handleForwardToAccountant = async () => {
+  const handleForwardToAccountant = async (handoffRemarks?: string) => {
     const hasSoa = (app.soaItems && app.soaItems.length > 0) || (app.totalAmountDue !== undefined && app.totalAmountDue > 0);
     if (!hasSoa) {
       setShowApprove(false);
@@ -1028,12 +1037,16 @@ export function ApplicationReviewScreenContent({
     workflowBusyRef.current = true;
     setIsWorkflowBusy(true);
     try {
+      const trimmedNote = (handoffRemarks ?? '').trim();
       const [, err] = await applicationService.updateStatus(app.id, {
         status: 'ForAccountant',
         action: isReturned ? 'Evaluation Re-submitted to Accountant' : 'Approved & Forwarded to Accountant',
         staffName: officerName,
         staffRole: currentRole || 'Evaluator',
-        remarks: isReturned ? 'Evaluation re-submitted. Forwarded to Accountant.' : 'Evaluation approved. Forwarded to Accountant.',
+        remarks:
+          trimmedNote.length > 0
+            ? trimmedNote
+            : (isReturned ? 'Evaluation re-submitted. Forwarded to Accountant.' : 'Evaluation approved. Forwarded to Accountant.'),
       });
       if (err !== null) { toast.error('Failed to approve application.'); return; }
       await mutateApplications(app.id);
@@ -1047,7 +1060,7 @@ export function ApplicationReviewScreenContent({
   };
 
   /** Accountant → Approves Application & SOA, background advances to PendingPayment and issues Order of Payment */
-  const handleAccountantApprove = async () => {
+  const handleAccountantApprove = async (handoffRemarks?: string) => {
     if (workflowBusyRef.current) return;
     workflowBusyRef.current = true;
     setIsWorkflowBusy(true);
@@ -1059,9 +1072,12 @@ export function ApplicationReviewScreenContent({
         !app.payment.opNumber.toUpperCase().startsWith('PENDING')
           ? app.payment.opNumber.trim()
           : undefined;
+      const trimmedNote = (handoffRemarks ?? '').trim();
       const [, soaErr] = await applicationService.approveSoa(
         targetId,
-        'Application and SOA approved by Accountant. Order of Payment generated.',
+        trimmedNote.length > 0
+          ? trimmedNote
+          : 'Application and SOA approved by Accountant. Order of Payment generated.',
         manualOpToPass
       );
       if (soaErr !== null) {
@@ -1317,17 +1333,21 @@ export function ApplicationReviewScreenContent({
   };
 
   /** Admin-only direct approve (bypasses normal cycle) */
-  const handleAdminDirectApprove = async () => {
+  const handleAdminDirectApprove = async (handoffRemarks?: string) => {
     if (workflowBusyRef.current) return;
     workflowBusyRef.current = true;
     setIsWorkflowBusy(true);
     try {
+      const trimmedNote = (handoffRemarks ?? '').trim();
       const [, err] = await applicationService.updateStatus(app.id, {
         status: 'Approved',
         action: 'Directly Approved by Administrator',
         staffName: officerName,
         staffRole: 'Admin',
-        remarks: 'Application directly approved by administrator.',
+        remarks:
+          trimmedNote.length > 0
+            ? trimmedNote
+            : 'Application directly approved by administrator.',
       });
       if (err !== null) { toast.error('Failed to approve application.'); return; }
       await mutateApplications(app.id);
@@ -1806,12 +1826,25 @@ export function ApplicationReviewScreenContent({
         </View>
       )}
 
+      {/* Previous Officer Handoff Note Banner (internal staff only) */}
+      {!isReturnedToClient &&
+        app.latestOfficerHandoff !== null &&
+        app.latestOfficerHandoff !== undefined &&
+        !((isReturnedForEvaluation || isReturnedForOp) &&
+          (app.latestOfficerHandoff.remarks ?? '').trim() === (app.note ?? '').trim()) && (
+          <PreviousOfficerNoteBanner handoff={app.latestOfficerHandoff} />
+        )}
+
       {/* Tab Content */}
       {innerTab === "details" && (
         <ApplicationDetailsTab
           key={app.id}
           app={app}
           isEditable={isEditable}
+          canAmendServiceNotes={
+            isAdmin ||
+            /chief|director|\brd\b|super\s*admin/i.test(currentRole || '')
+          }
           updateApplication={updateApplication}
           selectedApplicantIndex={selectedApplicantIndex}
           onSelectApplicantIndex={(idx) => setSelectedApplicantIndex(idx)}

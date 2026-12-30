@@ -9,6 +9,7 @@ import { BulkApplicantsRosterSection } from "./BulkApplicantsRosterSection";
 import { HeroReviewHeader } from "../HeroReviewHeader";
 import { CompanyDetailsSection } from "./CompanyDetailsSection";
 import { PrimaryApplicantDetailsSection } from "./PrimaryApplicantDetailsSection";
+import { ServiceNotesCard } from "./ServiceNotesCard";
 import { reviewStyles as styles } from "./reviewStyles";
 import { ApplicantVerdictType } from "../modals/ApplicantVerdictModal";
 import { BatchActionType } from "../modals/BatchConfirmationModal";
@@ -24,6 +25,7 @@ import {
 export function ApplicationDetailsTab({
   app,
   isEditable,
+  canAmendServiceNotes = false,
   updateApplication,
   onInspectApplicant,
   onPrintAccountableForm,
@@ -749,6 +751,18 @@ export function ApplicationDetailsTab({
         </View>
       )}
       </View>
+
+      <ServiceNotesCard
+        app={app}
+        isEditable={isEditable}
+        canAmend={canAmendServiceNotes}
+        onUpdated={(nextNotes, nextNoteId) => {
+          updateApplication(app.id, {
+            serviceNotes: nextNotes,
+            serviceNoteId: nextNoteId,
+          });
+        }}
+      />
 
       {isCompanyApplication && (
         <CompanyDetailsSection

@@ -313,6 +313,17 @@ public class IssueApplicationCommandHandler : IRequestHandler<IssueApplicationCo
                 matchedExistingDoc.IsAlternateIssuer = isAlternateIssuer;
                 matchedExistingDoc.OfficialReceiptNumber = itemOrNumber ?? matchedExistingDoc.OfficialReceiptNumber;
                 matchedExistingDoc.QrVerificationCode ??= $"NTC-VERIFY-{Guid.NewGuid().ToString("N")[..12].ToUpper()}";
+                if (request.ServiceNotes != null && matchedExistingDoc.ApprovalStage == IssuanceApprovalStage.Draft)
+                {
+                    matchedExistingDoc.ServiceNotes = request.ServiceNotes.Trim();
+                    matchedExistingDoc.ServiceNoteId = request.ServiceNoteId;
+                }
+                else if (string.IsNullOrWhiteSpace(matchedExistingDoc.ServiceNotes) && !string.IsNullOrWhiteSpace(app.ServiceNotes))
+                {
+                    matchedExistingDoc.ServiceNotes = app.ServiceNotes;
+                    matchedExistingDoc.ServiceNoteId = app.ServiceNoteId;
+                }
+                matchedExistingDoc.IsServiceNotesLocked = true;
                 matchedExistingDoc.Remarks = request.Remarks;
                 matchedExistingDoc.ApprovalStage = IssuanceApprovalStage.Released;
                 matchedExistingDoc.EndorsedToUserId = null;
@@ -352,6 +363,9 @@ public class IssueApplicationCommandHandler : IRequestHandler<IssueApplicationCo
                     ApprovalStage = IssuanceApprovalStage.Released,
                     OfficialReceiptNumber = itemOrNumber,
                     QrVerificationCode = $"NTC-VERIFY-{Guid.NewGuid().ToString("N")[..12].ToUpper()}",
+                    ServiceNoteId = request.ServiceNotes != null ? request.ServiceNoteId : app.ServiceNoteId,
+                    ServiceNotes = request.ServiceNotes != null ? request.ServiceNotes.Trim() : app.ServiceNotes,
+                    IsServiceNotesLocked = true,
                     Remarks = request.Remarks
                 };
 
@@ -362,15 +376,25 @@ public class IssueApplicationCommandHandler : IRequestHandler<IssueApplicationCo
 
         var issuedDoc = primaryIssuedDoc!;
 
-        // 8. Transition Application Status to Completed
+        // 8. Transition Application Status to Completed & lock Service Notes permanently
         var prevAppStatus = app.Status;
         app.Status = ApplicationStatus.Completed;
+        if (!string.IsNullOrWhiteSpace(issuedDoc.ServiceNotes))
+        {
+            app.ServiceNotes = issuedDoc.ServiceNotes;
+            app.ServiceNoteId = issuedDoc.ServiceNoteId;
+        }
+        app.IsServiceNotesLocked = true;
         app.LastModifiedAt = DateTime.UtcNow;
 
         var docLabel = issuedDoc.DocumentType;
         var historyAction = isAlternateIssuer
             ? $"{docLabel} issued by {userContext.StaffName} (Alternate Issuing Officer) on behalf of {originalEvaluatorName}. Form No: {issuedDoc.FormNumber}{(issuedDoc.LicenseNumber != null ? $", No.: {issuedDoc.LicenseNumber}" : "")}"
             : $"{docLabel} issued by {userContext.StaffName}. Form No: {issuedDoc.FormNumber}{(issuedDoc.LicenseNumber != null ? $", No.: {issuedDoc.LicenseNumber}" : "")}";
+
+        var releaseRemark = !string.IsNullOrWhiteSpace(request.HandoffRemarks)
+            ? request.HandoffRemarks.Trim()
+            : (!string.IsNullOrWhiteSpace(request.Remarks) ? request.Remarks.Trim() : null);
 
         await _repository.AddApplicationHistoryAsync(new ApplicationHistory
         {
@@ -382,6 +406,8 @@ public class IssueApplicationCommandHandler : IRequestHandler<IssueApplicationCo
             PerformedByUserId = userContext.UserId,
             StaffName = userContext.StaffName,
             StaffRole = userContext.StaffRole,
+            Remarks = releaseRemark,
+            IsInternalOnly = false,
             Timestamp = DateTime.UtcNow
         }, cancellationToken);
 

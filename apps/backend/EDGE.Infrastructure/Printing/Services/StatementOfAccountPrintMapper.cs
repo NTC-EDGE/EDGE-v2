@@ -830,15 +830,10 @@ public static class StatementOfAccountPrintMapper
             {
                 model.Remarks = noteText;
             }
-            else if (!string.IsNullOrWhiteSpace(app?.Remarks) && !app.Remarks.Contains("[PAYMENT_BREAKDOWN"))
-            {
-                model.Remarks = app.Remarks.Trim();
-            }
             else
             {
-                // SOA Note is not hardcoded and comes purely from backend.
-                // If nothing is saved in SOA note and no tenant SOA note can be pulled from backend,
-                // keep Remarks empty.
+                // SOA Note is strictly sourced from saved SOA snapshot or SoaNote template —
+                // never fall back to internal workflow app.Remarks so officer handoff notes never leak onto printed SOAs.
                 model.Remarks = string.Empty;
             }
         }

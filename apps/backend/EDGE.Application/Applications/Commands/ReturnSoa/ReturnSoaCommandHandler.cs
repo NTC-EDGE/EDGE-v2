@@ -66,6 +66,18 @@ public class ReturnSoaCommandHandler : IRequestHandler<ReturnSoaCommand, ApiResp
             return ApiResponse<bool>.Fail("SOA must be in Pending or Approved status to return (or FOR Order of Payment).");
         }
 
+        var app = soa.Application ?? await _repository.GetByIdWithDetailsAsync(soa.ApplicationId, cancellationToken) ?? await _repository.GetByIdAsync(soa.ApplicationId, cancellationToken);
+        if (app != null)
+        {
+            if (app.Status == ApplicationStatus.ForIssuance ||
+                app.Status == ApplicationStatus.Approved ||
+                app.Status == ApplicationStatus.Completed ||
+                (app.OrdersOfPayment != null && app.OrdersOfPayment.Any(o => !o.IsDeleted && o.Status == OpStatus.Paid)))
+            {
+                return ApiResponse<bool>.Fail("Cannot return an SOA after payment has been collected or the application has moved to issuance/completion.");
+            }
+        }
+
         var userContext = await _userRepository.GetStaffUserContextAsync(_currentUserService.UserId, "Accountant", cancellationToken);
         Guid? validUserId = null;
         if (userContext.UserId.HasValue && await _repository.UserExistsAsync(userContext.UserId.Value, cancellationToken))
@@ -94,7 +106,6 @@ public class ReturnSoaCommandHandler : IRequestHandler<ReturnSoaCommand, ApiResp
             Timestamp = DateTime.UtcNow
         }, cancellationToken);
 
-        var app = soa.Application ?? await _repository.GetByIdWithDetailsAsync(soa.ApplicationId, cancellationToken) ?? await _repository.GetByIdAsync(soa.ApplicationId, cancellationToken);
         if (app != null)
         {
             var existingOp = app.OrdersOfPayment?.FirstOrDefault(o => o.StatementOfAccountId == soa.Id)
@@ -111,12 +122,14 @@ public class ReturnSoaCommandHandler : IRequestHandler<ReturnSoaCommand, ApiResp
                     PerformedByUserId = validUserId,
                     StaffName = staffName,
                     StaffRole = staffRole,
+                    Remarks = request.Remarks,
                     Timestamp = DateTime.UtcNow
                 }, cancellationToken);
             }
 
             var prevAppStatus = app.Status;
             app.Status = ApplicationStatus.ReturnedForEvaluation;
+            app.IsServiceNotesLocked = false;
             app.Remarks = $"SOA returned by Accountant: {request.Remarks}";
             await _repository.UpdateAsync(app, cancellationToken);
 
@@ -141,6 +154,8 @@ public class ReturnSoaCommandHandler : IRequestHandler<ReturnSoaCommand, ApiResp
                 StaffName = staffName,
                 StaffRole = staffRole,
                 Remarks = request.Remarks,
+                IsInternalOnly = true,
+                TargetStage = "Evaluator",
                 Timestamp = DateTime.UtcNow
             }, cancellationToken);
         }

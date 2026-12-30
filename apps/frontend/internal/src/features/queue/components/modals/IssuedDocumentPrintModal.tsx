@@ -193,8 +193,24 @@ export function IssuedDocumentPrintModal({
   const initialDocType = initialOptions?.issuedDocumentType;
   const initialStationClass = initialOptions?.stationClass;
   const initialFrequencyBand = initialOptions?.frequencyBand;
+  const matchedIssuedDoc = useMemo(() => {
+    const docs = app.issuedDocumentDetails;
+    if (!docs || docs.length === 0) return undefined;
+    if (effectiveApplicantId) {
+      const byApplicant = docs.find((d) => d.applicantId === effectiveApplicantId);
+      if (byApplicant) return byApplicant;
+    }
+    return docs[0];
+  }, [app.issuedDocumentDetails, effectiveApplicantId]);
+
   const initialCallSign = initialOptions?.callSign;
   const initialRemarks = initialOptions?.remarks;
+  const initialServiceNotes =
+    initialOptions?.serviceNotes ??
+    matchedIssuedDoc?.serviceNotes ??
+    app.serviceNotes ??
+    app.defaultServiceNotes ??
+    undefined;
 
   // Load official statutory PDF from backend / cloud template
   useEffect(() => {
@@ -218,6 +234,7 @@ export function IssuedDocumentPrintModal({
             frequencyBand: initialFrequencyBand,
             callSign: initialCallSign,
             remarks: initialRemarks,
+            serviceNotes: initialServiceNotes ?? undefined,
             applicantId: effectiveApplicantId,
           });
 
@@ -270,6 +287,7 @@ export function IssuedDocumentPrintModal({
     initialFrequencyBand,
     initialCallSign,
     initialRemarks,
+    initialServiceNotes,
     effectiveApplicantId,
     reloadKey,
   ]);
@@ -471,16 +489,6 @@ export function IssuedDocumentPrintModal({
     };
   }, [visible, app.id, app.requirements, applicantsList, app.tenantId, isBulkApp, effectiveApplicantId]);
 
-  const matchedIssuedDoc = useMemo(() => {
-    const docs = app.issuedDocumentDetails;
-    if (!docs || docs.length === 0) return undefined;
-    if (effectiveApplicantId) {
-      const byApplicant = docs.find((d) => d.applicantId === effectiveApplicantId);
-      if (byApplicant) return byApplicant;
-    }
-    return docs[0];
-  }, [app.issuedDocumentDetails, effectiveApplicantId]);
-
   const issuanceProfile = useMemo(
     () =>
       resolveIssuanceProfile({
@@ -543,9 +551,20 @@ export function IssuedDocumentPrintModal({
       'REGIONAL DIRECTOR',
     signatoryTitle: 'Regional Director / Authorized Officer',
     remarks:
+      initialOptions?.serviceNotes ||
+      initialOptions?.remarks ||
+      matchedIssuedDoc?.serviceNotes ||
+      app.serviceNotes ||
+      app.defaultServiceNotes ||
+      matchedIssuedDoc?.remarks ||
+      '',
+    serviceNotes:
+      initialOptions?.serviceNotes ||
+      matchedIssuedDoc?.serviceNotes ||
+      app.serviceNotes ||
+      app.defaultServiceNotes ||
       initialOptions?.remarks ||
       matchedIssuedDoc?.remarks ||
-      app.note ||
       '',
     applicantPhotoUrl:
       (effectiveApplicantId && applicantPhotosById[effectiveApplicantId]) ||

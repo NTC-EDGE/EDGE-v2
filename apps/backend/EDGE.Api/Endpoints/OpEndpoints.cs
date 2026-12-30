@@ -91,7 +91,7 @@ public static class OpEndpoints
     [HasPermission(Permissions.CollectPayment)]
     public static async Task<IResult> VerifyPayment(Guid opId, VerifyPaymentRequest request, IMediator mediator)
     {
-        var command = new VerifyPaymentCommand(opId, request.OfficialReceiptNumber, request.AmountReceived);
+        var command = new VerifyPaymentCommand(opId, request.OfficialReceiptNumber, request.AmountReceived, request.Remarks);
         var result = await mediator.Send(command);
         if (!result.Succeeded) return Results.BadRequest(result);
         return Results.Ok(result);

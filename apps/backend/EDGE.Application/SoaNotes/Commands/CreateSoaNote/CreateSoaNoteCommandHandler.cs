@@ -35,6 +35,7 @@ public class CreateSoaNoteCommandHandler : IRequestHandler<CreateSoaNoteCommand,
         var soaNote = new SoaNote
         {
             TenantId = resolvedTenantId,
+            ServiceId = request.ServiceId.HasValue && request.ServiceId.Value != Guid.Empty ? request.ServiceId.Value : null,
             Notes = request.Notes,
             Code = request.Code,
             Title = request.Title
@@ -43,17 +44,22 @@ public class CreateSoaNoteCommandHandler : IRequestHandler<CreateSoaNoteCommand,
         await _soaNoteRepository.AddAsync(soaNote, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
+        var loaded = await _soaNoteRepository.GetByIdAsync(soaNote.Id, cancellationToken) ?? soaNote;
+
         return new SoaNoteDto
         {
-            Id = soaNote.Id,
-            TenantId = soaNote.TenantId,
-            Code = soaNote.Code,
-            Title = soaNote.Title,
-            Notes = soaNote.Notes,
-            CreatedAt = soaNote.CreatedAt,
-            CreatedBy = soaNote.CreatedBy,
-            LastModifiedAt = soaNote.LastModifiedAt,
-            LastModifiedBy = soaNote.LastModifiedBy
+            Id = loaded.Id,
+            TenantId = loaded.TenantId,
+            TenantName = loaded.Tenant?.Name,
+            ServiceId = loaded.ServiceId,
+            ServiceName = loaded.Service?.Name,
+            Code = loaded.Code,
+            Title = loaded.Title,
+            Notes = loaded.Notes,
+            CreatedAt = loaded.CreatedAt,
+            CreatedBy = loaded.CreatedBy,
+            LastModifiedAt = loaded.LastModifiedAt,
+            LastModifiedBy = loaded.LastModifiedBy
         };
     }
 }

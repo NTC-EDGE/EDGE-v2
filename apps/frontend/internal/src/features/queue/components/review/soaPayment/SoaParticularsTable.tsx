@@ -168,6 +168,15 @@ export function SoaParticularsTable({
     "";
   const displayedRemarks = optimisticRemarks !== null ? optimisticRemarks : rawServerRemarks;
 
+  const activeSoaStatusNormalized = (activeSoaRecord?.status ?? app.soaStatus ?? "").trim().toLowerCase();
+  const isSoaApproved =
+    activeSoaStatusNormalized === "approved" ||
+    activeSoaStatusNormalized === "paid" ||
+    app.status === "PendingPayment" ||
+    app.status === "ForIssuance" ||
+    app.status === "Approved" ||
+    app.status === "Completed";
+
   useEffect(() => {
     if (!editingDueDate) {
       const normalized = normalizeYmd(displayedDueDate);
@@ -1005,9 +1014,34 @@ export function SoaParticularsTable({
                 <Text style={[styles.dueDateHighlightLabel, { color: isDark ? colors.neutral[300] : colors.neutral[700] }]}>
                   SOA REMARKS & INSTRUCTIONS:
                 </Text>
+                {(isSoaApproved || hasPayment) && (
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 4,
+                      paddingHorizontal: 7,
+                      paddingVertical: 2,
+                      borderRadius: 999,
+                      backgroundColor: isDark ? colors.neutral[700] : '#E2E8F0',
+                    }}
+                  >
+                    <Lucide name="lock" size={10} color={isDark ? colors.neutral[300] : '#475569'} />
+                    <Text
+                      style={{
+                        fontFamily: TYPOGRAPHY.fonts.primary,
+                        fontSize: 10,
+                        fontWeight: '700',
+                        color: isDark ? colors.neutral[300] : '#475569',
+                      }}
+                    >
+                      Locked
+                    </Text>
+                  </View>
+                )}
               </View>
 
-              {isEditable && !hasPayment && !isForAccountant && !editingRemarks && (
+              {isEditable && !hasPayment && !isSoaApproved && !isForAccountant && !editingRemarks && (
                 <Pressable
                   style={[
                     styles.editDueDateBtn,

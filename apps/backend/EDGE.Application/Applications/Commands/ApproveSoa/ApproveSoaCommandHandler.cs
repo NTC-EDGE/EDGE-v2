@@ -288,6 +288,8 @@ public class ApproveSoaCommandHandler : IRequestHandler<ApproveSoaCommand, ApiRe
             StaffName = staffName,
             StaffRole = staffRole,
             Remarks = request.Remarks ?? "SOA approved by Accountant. Order of Payment generated.",
+            IsInternalOnly = !string.IsNullOrWhiteSpace(request.Remarks),
+            TargetStage = "Cashier",
             Timestamp = DateTime.UtcNow
         }, cancellationToken);
 

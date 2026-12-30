@@ -228,6 +228,17 @@ public class SaveIssuanceDraftCommandHandler : IRequestHandler<SaveIssuanceDraft
                 existingItem.IssueDate = request.IssueDate;
                 existingItem.ExpiryDate = profile.RequiresExpiryDate ? request.ExpiryDate : null;
                 existingItem.OfficialReceiptNumber = itemOrNumber ?? existingItem.OfficialReceiptNumber;
+                if (request.ServiceNotes != null)
+                {
+                    existingItem.ServiceNotes = request.ServiceNotes.Trim();
+                    existingItem.ServiceNoteId = request.ServiceNoteId;
+                }
+                else if (string.IsNullOrWhiteSpace(existingItem.ServiceNotes) && !string.IsNullOrWhiteSpace(app.ServiceNotes))
+                {
+                    existingItem.ServiceNotes = app.ServiceNotes;
+                    existingItem.ServiceNoteId = app.ServiceNoteId;
+                }
+                existingItem.IsServiceNotesLocked = targetStage != IssuanceApprovalStage.Draft;
                 existingItem.Remarks = request.Remarks;
                 existingItem.ApprovalStage = targetStage;
                 existingItem.PreparedByUserId = userContext.UserId;
@@ -284,6 +295,9 @@ public class SaveIssuanceDraftCommandHandler : IRequestHandler<SaveIssuanceDraft
                     EndorsedToRole = endorsedToRole,
                     OfficialReceiptNumber = itemOrNumber,
                     QrVerificationCode = $"NTC-VERIFY-{Guid.NewGuid().ToString("N")[..12].ToUpperInvariant()}",
+                    ServiceNoteId = request.ServiceNotes != null ? request.ServiceNoteId : app.ServiceNoteId,
+                    ServiceNotes = request.ServiceNotes != null ? request.ServiceNotes.Trim() : app.ServiceNotes,
+                    IsServiceNotesLocked = targetStage != IssuanceApprovalStage.Draft,
                     Remarks = request.Remarks
                 };
 
@@ -293,6 +307,15 @@ public class SaveIssuanceDraftCommandHandler : IRequestHandler<SaveIssuanceDraft
         }
 
         var doc = primaryDoc!;
+        if (request.ServiceNotes != null)
+        {
+            app.ServiceNotes = request.ServiceNotes.Trim();
+            app.ServiceNoteId = request.ServiceNoteId;
+        }
+        if (targetStage != IssuanceApprovalStage.Draft)
+        {
+            app.IsServiceNotesLocked = true;
+        }
         app.LastModifiedAt = now;
 
         var actionText = request.EndorseToChief
@@ -312,6 +335,8 @@ public class SaveIssuanceDraftCommandHandler : IRequestHandler<SaveIssuanceDraft
             Remarks = request.EndorseToChief
                 ? (!string.IsNullOrWhiteSpace(request.EndorsementRemarks) ? request.EndorsementRemarks.Trim() : request.Remarks)
                 : request.Remarks,
+            IsInternalOnly = true,
+            TargetStage = request.EndorseToChief ? "Chief" : "Issuing Officer",
             Timestamp = now
         }, cancellationToken);
 

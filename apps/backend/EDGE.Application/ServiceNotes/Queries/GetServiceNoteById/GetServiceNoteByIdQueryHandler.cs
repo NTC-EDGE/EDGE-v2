@@ -21,7 +21,11 @@ public class GetServiceNoteByIdQueryHandler : IRequestHandler<GetServiceNoteById
         return new ServiceNoteDto
         {
             Id = note.Id,
+            Title = note.Title,
             Notes = note.Notes,
+            IsDefault = note.IsDefault,
+            TenantId = note.TenantId,
+            TenantName = note.Tenant?.Name,
             ServiceId = note.ServiceId,
             ServiceVariantId = note.ServiceVariantId,
             ServiceName = note.Service?.Name,

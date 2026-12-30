@@ -626,6 +626,21 @@ public class UpdateApplicationStatusCommandHandler : IRequestHandler<UpdateAppli
                 }
             }
 
+            if (newStatus == ApplicationStatus.ReturnedForEvaluation || newStatus == ApplicationStatus.Evaluating)
+            {
+                app.IsServiceNotesLocked = false;
+            }
+            else if (newStatus == ApplicationStatus.Approved || newStatus == ApplicationStatus.Completed)
+            {
+                app.IsServiceNotesLocked = true;
+            }
+
+            var isInternalTransition =
+                newStatus == ApplicationStatus.ReturnedForEvaluation ||
+                newStatus == ApplicationStatus.ReturnedForOp ||
+                newStatus == ApplicationStatus.ForAccountant ||
+                (actionTitle != null && actionTitle.Contains("Endorse", StringComparison.OrdinalIgnoreCase));
+
             await _applicationRepository.AddApplicationHistoryAsync(new ApplicationHistory
             {
                 Id = Guid.NewGuid(),
@@ -633,6 +648,8 @@ public class UpdateApplicationStatusCommandHandler : IRequestHandler<UpdateAppli
                 Action = actionTitle,
                 FromStatus = previousAppStatus,
                 ToStatus = newStatus,
+                IsInternalOnly = isInternalTransition,
+                TargetStage = EDGE.Application.Applications.Helpers.OfficerHandoffHelper.ResolveTargetStage(newStatus, actionTitle),
                 PerformedByUserId = actingUserId,
                 StaffName = staffName,
                 StaffRole = staffRole,

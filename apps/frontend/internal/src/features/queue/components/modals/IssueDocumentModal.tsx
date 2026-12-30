@@ -23,10 +23,13 @@ import {
   useTheme,
   toast,
   DatePickerInput,
+  RichSoaNoteEditor,
+  RichSoaNoteText,
 } from '@edge/ui';
 import {
   applicationService,
   storageService,
+  useServiceNotes,
   ApplicantRequirementItemDto,
   IssueApplicationRequest,
   IssuanceTransitionAction,
@@ -271,8 +274,22 @@ export function IssueDocumentModal({
     new Date().toISOString().split('T')[0] ?? ''
   );
   const [expiryDate, setExpiryDate] = useState<string>('');
-  const [remarks, setRemarks] = useState<string>('');
+  const [serviceNoteId, setServiceNoteId] = useState<string | null>(null);
+  const [serviceNotes, setServiceNotes] = useState<string>('');
+  const [handoffRemarks, setHandoffRemarks] = useState<string>('');
   const [isRenewal, setIsRenewal] = useState<boolean>(false);
+
+  const isServiceNotesLocked =
+    existingDraftDoc?.isServiceNotesLocked === true ||
+    app.isServiceNotesLocked === true ||
+    !isFormEditable;
+
+  const { notes: serviceNoteTemplates } = useServiceNotes({
+    serviceId: app.serviceId,
+    serviceVariantId: app.serviceVariantId,
+    tenantId: app.tenantId,
+    enabled: visible && !isServiceNotesLocked && Boolean(app.serviceId),
+  });
   const [previousExpiryDate, setPreviousExpiryDate] = useState<string>('');
   const [validityYears, setValidityYears] = useState<number>(1);
 
@@ -434,12 +451,15 @@ export function IssueDocumentModal({
       } else {
         setExpiryDate('');
       }
-      const existingRemarks = (existingDraftDoc.remarks ?? '').trim();
-      setRemarks(
-        existingRemarks.length > 0
-          ? existingRemarks
-          : (issuanceProfile.isExamAdmission ? DEFAULT_ADMISSION_SLIP_REMARKS : '')
-      );
+      const resolvedExistingNotes =
+        (existingDraftDoc.serviceNotes ?? '').trim() ||
+        (app.serviceNotes ?? '').trim() ||
+        (app.defaultServiceNotes ?? '').trim() ||
+        (existingDraftDoc.remarks ?? '').trim() ||
+        (issuanceProfile.isExamAdmission ? DEFAULT_ADMISSION_SLIP_REMARKS : '');
+      setServiceNotes(resolvedExistingNotes);
+      setServiceNoteId(existingDraftDoc.serviceNoteId ?? app.serviceNoteId ?? null);
+      setHandoffRemarks('');
       const orig = (
         existingDraftDoc.originalEvaluatorName ??
         app.evaluatingOfficer ??
@@ -456,9 +476,13 @@ export function IssueDocumentModal({
     }
 
     setIsLoadingDefaults(true);
-    if (issuanceProfile.isExamAdmission) {
-      setRemarks((prev) => (prev.trim().length > 0 ? prev : DEFAULT_ADMISSION_SLIP_REMARKS));
-    }
+    setHandoffRemarks('');
+    setServiceNoteId(app.serviceNoteId ?? null);
+    const initialServiceNotes =
+      (app.serviceNotes ?? '').trim() ||
+      (app.defaultServiceNotes ?? '').trim() ||
+      (issuanceProfile.isExamAdmission ? DEFAULT_ADMISSION_SLIP_REMARKS : '');
+    setServiceNotes(initialServiceNotes);
 
     const loadRecommendations = async () => {
       const [res, err] = await applicationService.getNextDocumentNumbers(app.id);
@@ -797,7 +821,8 @@ export function IssueDocumentModal({
       expiryDate: issuanceProfile.showExpiryDate ? expiryDate : undefined,
       officialReceiptNumber: effectiveOrNumber,
       signatoryName: currentOfficerName,
-      remarks: remarks.trim(),
+      remarks: serviceNotes.trim(),
+      serviceNotes: serviceNotes.trim(),
       applicantPhotoUrl: activePhoto,
       applicantPhotosById,
       qrCodeValue: baseQr,
@@ -819,7 +844,7 @@ export function IssueDocumentModal({
     expiryDate,
     effectiveOrNumber,
     currentOfficerName,
-    remarks,
+    serviceNotes,
     activeApplicant?.id,
     applicantPhotoUrl,
     applicantPhotosById,
@@ -840,7 +865,8 @@ export function IssueDocumentModal({
       expiryDate: issuanceProfile.showExpiryDate ? expiryDate : undefined,
       officialReceiptNumber: effectiveOrNumber,
       signatoryName: currentOfficerName,
-      remarks: remarks.trim(),
+      remarks: serviceNotes.trim(),
+      serviceNotes: serviceNotes.trim(),
       applicantPhotoUrl: currentPrintOptions.applicantPhotoUrl,
       applicantPhotosById,
       qrCodeValue: currentPrintOptions.qrCodeValue,
@@ -861,7 +887,7 @@ export function IssueDocumentModal({
       expiryDate,
       effectiveOrNumber,
       currentOfficerName,
-      remarks,
+      serviceNotes,
       currentPrintOptions.applicantPhotoUrl,
       applicantPhotosById,
       currentPrintOptions.qrCodeValue,
@@ -910,7 +936,8 @@ export function IssueDocumentModal({
             stationClass: issuanceProfile.showStationClass ? stationClass.trim() : undefined,
             frequencyBand: issuanceProfile.showFrequencyBand ? frequencyBand.trim() : undefined,
             callSign: issuanceProfile.showCallSign ? callSign.trim().toUpperCase() : undefined,
-            remarks: remarks.trim(),
+            remarks: serviceNotes.trim(),
+            serviceNotes: serviceNotes.trim(),
             applicantId: activeApplicant?.id,
           });
 
@@ -977,7 +1004,7 @@ export function IssueDocumentModal({
     stationClass,
     frequencyBand,
     callSign,
-    remarks,
+    serviceNotes,
     activeApplicant?.id,
     reloadKey,
   ]);
@@ -1012,7 +1039,10 @@ export function IssueDocumentModal({
       issuanceProfile.showExpiryDate && expiryDate.trim().length > 0
         ? new Date(expiryDate).toISOString()
         : undefined,
-    remarks: remarks.trim().length > 0 ? remarks.trim() : undefined,
+    serviceNoteId: serviceNoteId ?? undefined,
+    serviceNotes: serviceNotes.trim().length > 0 ? serviceNotes.trim() : undefined,
+    remarks: serviceNotes.trim().length > 0 ? serviceNotes.trim() : undefined,
+    handoffRemarks: handoffRemarks.trim().length > 0 ? handoffRemarks.trim() : undefined,
   });
 
   const handleSaveDraft = async (endorseToChief: boolean) => {
@@ -1024,7 +1054,7 @@ export function IssueDocumentModal({
       ...basePayload,
       endorseToChief,
       endorsementRemarks:
-        endorseToChief && remarks.trim().length > 0 ? remarks.trim() : undefined,
+        endorseToChief && handoffRemarks.trim().length > 0 ? handoffRemarks.trim() : undefined,
     });
     setIsSubmitting(false);
 
@@ -2070,34 +2100,156 @@ export function IssueDocumentModal({
                         )}
                       </View>
 
-                      {/* Remarks */}
+                      {/* Printable Service Notes (Rich Text — same toolbar as SOA Notes) */}
                       <View style={styles.fieldGroup}>
-                        <Text
-                          style={[
-                            styles.label,
-                            { color: isDark ? colors.neutral[200] : COLORS.neutral[700] },
-                          ]}
-                        >
-                          Issuance Remarks / Endorsement Notes
-                        </Text>
-                        <TextInput
-                          style={[
-                            styles.input,
-                            styles.textArea,
-                            {
+                        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+                          <Text
+                            style={[
+                              styles.label,
+                              { color: isDark ? colors.neutral[200] : COLORS.neutral[700], marginBottom: 0 },
+                            ]}
+                          >
+                            Service Notes (Printed on Document)
+                          </Text>
+                          {isServiceNotesLocked ? (
+                            <View
+                              style={{
+                                flexDirection: 'row',
+                                alignItems: 'center',
+                                gap: 4,
+                                paddingHorizontal: 7,
+                                paddingVertical: 2,
+                                borderRadius: 999,
+                                backgroundColor: isDark ? colors.neutral[700] : '#E2E8F0',
+                              }}
+                            >
+                              <Lucide name="lock" size={10} color={isDark ? colors.neutral[300] : '#475569'} />
+                              <Text style={{ fontSize: 10, fontWeight: '700', color: isDark ? colors.neutral[300] : '#475569' }}>
+                                Locked
+                              </Text>
+                            </View>
+                          ) : null}
+                        </View>
+
+                        {!isServiceNotesLocked && serviceNoteTemplates.length > 0 ? (
+                          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 6 }}>
+                            {serviceNoteTemplates.map((tpl) => {
+                              const isSelected = serviceNoteId === tpl.id;
+                              const chipLabel = (tpl.title ?? '').trim().length > 0
+                                ? (tpl.title ?? '')
+                                : (tpl.isDefault ? 'Default Note' : 'Template');
+                              return (
+                                <Pressable
+                                  key={tpl.id}
+                                  onPress={() => {
+                                    setServiceNoteId(tpl.id);
+                                    setServiceNotes(tpl.notes);
+                                  }}
+                                  style={{
+                                    flexDirection: 'row',
+                                    alignItems: 'center',
+                                    gap: 4,
+                                    paddingHorizontal: 8,
+                                    paddingVertical: 4,
+                                    borderRadius: RADIUS.xs,
+                                    borderWidth: 1,
+                                    borderColor: isSelected
+                                      ? (isDark ? colors.brand[400] : colors.brand[600])
+                                      : (isDark ? colors.neutral[600] : colors.neutral[300]),
+                                    backgroundColor: isSelected
+                                      ? (isDark ? colors.brand[900] : '#EFF6FF')
+                                      : (isDark ? colors.neutral[900] : COLORS.neutral.white),
+                                  }}
+                                >
+                                  <Lucide
+                                    name={isSelected ? 'check-circle' : 'file-text'}
+                                    size={11}
+                                    color={isSelected ? (isDark ? colors.brand[300] : colors.brand[700]) : (isDark ? colors.neutral[400] : colors.neutral[500])}
+                                  />
+                                  <Text
+                                    style={{
+                                      fontSize: 11,
+                                      fontWeight: isSelected ? '700' : '600',
+                                      color: isSelected ? (isDark ? colors.brand[300] : colors.brand[700]) : (isDark ? colors.neutral[300] : colors.neutral[700]),
+                                    }}
+                                  >
+                                    {chipLabel}
+                                  </Text>
+                                </Pressable>
+                              );
+                            })}
+                          </View>
+                        ) : null}
+
+                        {isServiceNotesLocked ? (
+                          <View
+                            style={{
+                              paddingHorizontal: 12,
+                              paddingVertical: 10,
+                              borderRadius: RADIUS.input,
+                              borderWidth: 1,
+                              borderColor: isDark ? colors.neutral[700] : COLORS.neutral[200],
                               backgroundColor: isDark ? colors.neutral[900] : COLORS.neutral[50],
-                              borderColor: isDark ? colors.neutral[700] : COLORS.neutral[300],
-                              color: isDark ? colors.neutral[100] : COLORS.neutral[900],
-                            },
-                          ]}
-                          value={remarks}
-                          onChangeText={setRemarks}
-                          placeholder="Optional sign-off remarks or condition specifications..."
-                          placeholderTextColor={isDark ? colors.neutral[500] : COLORS.neutral[400]}
-                          multiline
-                          numberOfLines={issuanceProfile.isExamAdmission ? 6 : 2}
-                        />
+                            }}
+                          >
+                            {serviceNotes.trim().length > 0 ? (
+                              <RichSoaNoteText
+                                value={serviceNotes}
+                                style={{
+                                  fontFamily: TYPOGRAPHY.fonts.primary,
+                                  fontSize: 12.5,
+                                  lineHeight: 19,
+                                  color: isDark ? colors.neutral[200] : COLORS.neutral[800],
+                                }}
+                              />
+                            ) : (
+                              <Text style={{ fontSize: 12, fontStyle: 'italic', color: isDark ? colors.neutral[500] : COLORS.neutral[400] }}>
+                                No service notes.
+                              </Text>
+                            )}
+                          </View>
+                        ) : (
+                          <RichSoaNoteEditor
+                            value={serviceNotes}
+                            onChangeText={setServiceNotes}
+                            placeholder="Printable service notes or conditions..."
+                            minHeight={issuanceProfile.isExamAdmission ? 120 : 88}
+                            disabled={isSubmitting}
+                          />
+                        )}
                       </View>
+
+                      {/* Internal Officer Handoff / Endorsement Note (Not Printed) */}
+                      {isFormEditable ? (
+                        <View style={styles.fieldGroup}>
+                          <Text
+                            style={[
+                              styles.label,
+                              { color: isDark ? colors.neutral[200] : COLORS.neutral[700] },
+                            ]}
+                          >
+                            Note for Next Officer (Optional)
+                          </Text>
+                          <TextInput
+                            style={[
+                              styles.input,
+                              styles.textArea,
+                              {
+                                backgroundColor: isDark ? colors.neutral[900] : COLORS.neutral[50],
+                                borderColor: isDark ? colors.neutral[700] : COLORS.neutral[300],
+                                color: isDark ? colors.neutral[100] : COLORS.neutral[900],
+                              },
+                            ]}
+                            value={handoffRemarks}
+                            onChangeText={setHandoffRemarks}
+                            placeholder="Internal note for next officer (not printed on document)..."
+                            placeholderTextColor={isDark ? colors.neutral[500] : COLORS.neutral[400]}
+                            multiline
+                            numberOfLines={2}
+                            editable={!isSubmitting}
+                          />
+                        </View>
+                      ) : null}
                     </View>
 
                     {/* Chief / RD Review & Return Remarks Input */}

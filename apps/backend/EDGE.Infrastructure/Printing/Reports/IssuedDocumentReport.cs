@@ -58,6 +58,13 @@ public class IssuedDocumentReport : IDocument
                 // 4. Technical & Operational Specifications
                 col.Item().PaddingTop(6).Element(ComposeTechnicalParameters);
 
+                // 4B. Service Notes / Conditions (rich bold/italic/underline/color markup supported)
+                var printableNotes = !string.IsNullOrWhiteSpace(_model.Notes) ? _model.Notes : _model.Remarks;
+                if (!string.IsNullOrWhiteSpace(printableNotes))
+                {
+                    col.Item().PaddingTop(6).Element(c => ComposeServiceNotes(c, printableNotes));
+                }
+
                 // 5. Statutory Regulatory Authority Clause
                 col.Item().PaddingTop(6).Element(ComposeLegalAuthorityClause);
 
@@ -265,6 +272,32 @@ public class IssuedDocumentReport : IDocument
         {
             cell.Bold();
         }
+    }
+
+    private static void ComposeServiceNotes(IContainer container, string rawNotes)
+    {
+        var richRuns = EDGE.Infrastructure.Printing.Helpers.SoaRichTextParser.Parse(rawNotes.Trim());
+        if (richRuns.Count == 0)
+        {
+            return;
+        }
+
+        container.Border(0.6f).BorderColor(Colors.Grey.Lighten1).Background(Colors.Grey.Lighten5).Padding(6).Column(col =>
+        {
+            col.Item().Text("NOTES / CONDITIONS:").Bold().FontSize(7.5f).FontColor(Colors.Blue.Darken4);
+            col.Item().PaddingTop(2).Text(t =>
+            {
+                foreach (var run in richRuns)
+                {
+                    var span = t.Span(run.Text)
+                        .FontSize(7.2f)
+                        .FontColor(run.ColorHex ?? Colors.Grey.Darken3);
+                    if (run.Bold) span.Bold();
+                    if (run.Italic) span.Italic();
+                    if (run.Underline) span.Underline();
+                }
+            });
+        });
     }
 
     private void ComposeLegalAuthorityClause(IContainer container)

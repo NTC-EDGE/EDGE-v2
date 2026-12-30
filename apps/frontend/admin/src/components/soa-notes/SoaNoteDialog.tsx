@@ -4,6 +4,7 @@ import React, { useState, useEffect } from "react";
 import { AlertCircle, FileText, Sparkles, Building2 } from "lucide-react";
 import { parseApiError, SoaNote } from "@edge/api";
 import { Button } from "@/components/ui/button";
+import { RichNoteEditor, stripRichNoteFormatting } from "@/components/ui/rich-note-editor";
 import {
   Dialog,
   DialogContent,
@@ -17,9 +18,10 @@ export interface SoaNoteDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   editingNote: SoaNote | null;
-  onSubmit: (data: { code?: string; title?: string; notes: string; tenantId?: string | null }) => Promise<void>;
+  onSubmit: (data: { code?: string; title?: string; notes: string; tenantId?: string | null; serviceId?: string | null }) => Promise<void>;
   isSubmitting: boolean;
   tenants?: Array<{ id: string; name: string; code: string }>;
+  services?: Array<{ id: string; name: string }>;
   defaultTenantId?: string | null;
 }
 
@@ -30,12 +32,14 @@ export function SoaNoteDialog({
   onSubmit,
   isSubmitting,
   tenants = [],
+  services = [],
   defaultTenantId = null,
 }: SoaNoteDialogProps) {
   const [code, setCode] = useState("");
   const [title, setTitle] = useState("");
   const [notes, setNotes] = useState("");
   const [tenantId, setTenantId] = useState<string>("");
+  const [serviceId, setServiceId] = useState<string>("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isDefaultRemarks, setIsDefaultRemarks] = useState(false);
 
@@ -46,11 +50,13 @@ export function SoaNoteDialog({
         setTitle(editingNote.title ?? "");
         setNotes(editingNote.notes ?? "");
         setTenantId(editingNote.tenantId ?? "");
+        setServiceId(editingNote.serviceId ?? "");
       } else {
         setCode("");
         setTitle("");
         setNotes("");
         setTenantId(defaultTenantId ?? "");
+        setServiceId("");
       }
       setIsDefaultRemarks(Boolean(editingNote && (editingNote.code === "DEFAULT" || (editingNote.title && editingNote.title.toLowerCase().includes("default")))));
       setErrorMsg(null);
@@ -59,7 +65,7 @@ export function SoaNoteDialog({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!notes.trim()) {
+    if (stripRichNoteFormatting(notes).trim().length === 0) {
       setErrorMsg("Please enter the note or terms content.");
       return;
     }
@@ -71,6 +77,7 @@ export function SoaNoteDialog({
         title: title.trim() || undefined,
         notes: notes.trim(),
         tenantId: tenantId.trim() ? tenantId : null,
+        serviceId: serviceId.trim() ? serviceId : null,
       });
     } catch (err: unknown) {
       console.error("[SoaNoteDialog] Save failed:", err);
@@ -131,6 +138,26 @@ export function SoaNoteDialog({
             </div>
           )}
 
+          {services.length > 0 && (
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                Service Scope (Optional)
+              </label>
+              <select
+                value={serviceId}
+                onChange={(e) => setServiceId(e.target.value)}
+                className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 font-medium"
+              >
+                <option value="">All Services (General SOA Default)</option>
+                {services.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
           <div className="flex items-center gap-2 p-2.5 rounded-lg border border-indigo-200 dark:border-indigo-900/60 bg-indigo-50/50 dark:bg-indigo-950/20">
             <input
               type="checkbox"
@@ -186,13 +213,12 @@ export function SoaNoteDialog({
                 Pre-populates Evaluator SOA remarks
               </span>
             </label>
-            <textarea
-              rows={5}
-              placeholder="Enter official notes, bank payment instructions, check settlement rules, or statutory reminders..."
+            <RichNoteEditor
               value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              className="w-full p-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 font-sans leading-relaxed resize-y"
-              required
+              onChange={setNotes}
+              placeholder="Enter official notes, bank payment instructions, or statutory reminders..."
+              minHeight={130}
+              disabled={isSubmitting}
             />
           </div>
 
@@ -208,7 +234,7 @@ export function SoaNoteDialog({
             </Button>
             <Button
               type="submit"
-              disabled={isSubmitting || !notes.trim()}
+              disabled={isSubmitting || stripRichNoteFormatting(notes).trim().length === 0}
               className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs gap-1.5"
             >
               {isSubmitting ? (

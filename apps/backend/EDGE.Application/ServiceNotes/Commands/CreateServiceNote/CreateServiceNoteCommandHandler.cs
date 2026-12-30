@@ -20,7 +20,10 @@ public class CreateServiceNoteCommandHandler : IRequestHandler<CreateServiceNote
     {
         var note = new ServiceNote
         {
+            Title = string.IsNullOrWhiteSpace(request.Title) ? null : request.Title.Trim(),
             Notes = request.Notes,
+            IsDefault = request.IsDefault,
+            TenantId = request.TenantId,
             ServiceId = request.ServiceId,
             ServiceVariantId = request.ServiceVariantId
         };
@@ -33,7 +36,11 @@ public class CreateServiceNoteCommandHandler : IRequestHandler<CreateServiceNote
         return new ServiceNoteDto
         {
             Id = loadedNote.Id,
+            Title = loadedNote.Title,
             Notes = loadedNote.Notes,
+            IsDefault = loadedNote.IsDefault,
+            TenantId = loadedNote.TenantId,
+            TenantName = loadedNote.Tenant?.Name,
             ServiceId = loadedNote.ServiceId,
             ServiceVariantId = loadedNote.ServiceVariantId,
             ServiceName = loadedNote.Service?.Name,

@@ -27,6 +27,7 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
     private readonly IRegionalConfigurationService? _regionalConfigurationService;
     private readonly IUserRepository? _userRepository;
     private readonly ITenantMemberRepository? _tenantMemberRepository;
+    private readonly IServiceNoteRepository? _serviceNoteRepository;
 
     public GetApplicationByIdQueryHandler(
         IApplicationFullRepository repository,
@@ -37,7 +38,8 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
         IServiceVariantRepository? serviceVariantRepository = null,
         IRegionalConfigurationService? regionalConfigurationService = null,
         IUserRepository? userRepository = null,
-        ITenantMemberRepository? tenantMemberRepository = null)
+        ITenantMemberRepository? tenantMemberRepository = null,
+        IServiceNoteRepository? serviceNoteRepository = null)
     {
         _repository = repository;
         _tenantDataVisibilityService = tenantDataVisibilityService;
@@ -48,6 +50,7 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
         _regionalConfigurationService = regionalConfigurationService;
         _userRepository = userRepository;
         _tenantMemberRepository = tenantMemberRepository;
+        _serviceNoteRepository = serviceNoteRepository;
     }
 
     private static string? FormatServiceVariantType(ServiceVariantType? type)
@@ -476,6 +479,34 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
             ? null
             : app.Remarks;
 
+        Domain.Entities.ServiceNote? defaultServiceNote = null;
+        if (_serviceNoteRepository != null && primaryService != null)
+        {
+            var serviceNotesCandidates = await _serviceNoteRepository.GetByServiceAsync(
+                primaryService.Id,
+                primaryVariant?.Id,
+                app.TenantId,
+                cancellationToken);
+            defaultServiceNote = EDGE.Application.ServiceNotes.ServiceNoteDefaultResolver.ResolveDefault(
+                serviceNotesCandidates,
+                primaryService.Id,
+                primaryVariant?.Id,
+                app.TenantId);
+        }
+
+        var visibleHistories = (!isStaffCaller && _tenantContextService != null)
+            ? OfficerHandoffHelper.FilterForClient(app.Histories)
+            : (app.Histories ?? Enumerable.Empty<Domain.Entities.ApplicationHistory>())
+                .OrderByDescending(h => h.Timestamp)
+                .ToList();
+
+        var latestOfficerHandoff = (isStaffCaller || _tenantContextService == null)
+            ? OfficerHandoffHelper.ExtractLatestOfficerHandoff(app.Histories)
+            : null;
+
+        var isServiceNotesLocked = Commands.UpdateApplicationServiceNotes.UpdateApplicationServiceNotesCommandHandler
+            .IsServiceNotesLocked(app, visibleIssuedDocs, primaryVisibleDoc);
+
         var dto = new ApplicationDto
         {
             Id = app.Id,
@@ -504,6 +535,11 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
             IssuingOfficer = resolvedIssuingOfficer,
             IssuingOfficerId = resolvedIssuingOfficerId,
             Remarks = visibleRemarks,
+            ServiceNoteId = app.ServiceNoteId ?? defaultServiceNote?.Id,
+            ServiceNotes = app.ServiceNotes,
+            DefaultServiceNotes = defaultServiceNote?.Notes,
+            IsServiceNotesLocked = isServiceNotesLocked,
+            LatestOfficerHandoff = latestOfficerHandoff,
             UserId = app.UserId,
             IsGuest = app.IsGuest,
             AssessedAt = app.AssessedAt,
@@ -891,7 +927,7 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
                     }).ToList()
                 };
             }).ToList(),
-            Histories = (app.Histories ?? Enumerable.Empty<Domain.Entities.ApplicationHistory>()).Select(h => new ApplicationHistoryDto
+            Histories = visibleHistories.Select(h => new ApplicationHistoryDto
             {
                 Id = h.Id,
                 Action = h.Action,
@@ -901,6 +937,8 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
                 StaffName = h.StaffName,
                 StaffRole = h.StaffRole,
                 Remarks = h.Remarks,
+                IsInternalOnly = h.IsInternalOnly,
+                TargetStage = h.TargetStage,
                 Timestamp = h.Timestamp
             }).ToList(),
             RenewedFromApplicationId = app.RenewedFromApplicationId,
@@ -939,6 +977,9 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
                 OfficialReceiptNumber = d.OfficialReceiptNumber,
                 QrVerificationCode = d.QrVerificationCode,
                 DocumentFileUrl = d.DocumentFileUrl,
+                ServiceNoteId = d.ServiceNoteId,
+                ServiceNotes = d.ServiceNotes,
+                IsServiceNotesLocked = d.IsServiceNotesLocked,
                 Remarks = d.Remarks,
                 ApprovalStage = d.ApprovalStage.ToString(),
                 PreparedByUserId = d.PreparedByUserId,

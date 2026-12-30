@@ -1,4 +1,5 @@
 import { ApplicationData } from '../../../types/application';
+import { renderSoaRichTextHtml, stripSoaRichText } from '@edge/ui';
 import {
   buildDocumentVerificationUrl,
   buildReportLogoConfig,
@@ -884,6 +885,20 @@ export function generateStatutoryDocumentHtml(
   const signatoryTitle = safeStr(options.signatoryTitle, 'Regional Director / Authorized Signatory');
   const officeName = safeStr(app.office || app.assignedTo, 'National Telecommunications Commission - Regional Office');
   const activeLogos = options.reportLogos ?? buildReportLogoConfig();
+  const rawServiceNotes = (
+    options.serviceNotes ||
+    options.remarks ||
+    app.serviceNotes ||
+    app.defaultServiceNotes ||
+    ''
+  ).trim();
+  const serviceNotesHtml =
+    stripSoaRichText(rawServiceNotes).trim().length > 0
+      ? `<div class="service-notes-box">
+           <div class="service-notes-label">Notes / Conditions:</div>
+           <div class="service-notes-body">${renderSoaRichTextHtml(rawServiceNotes)}</div>
+         </div>`
+      : '';
 
   const applicants = app.applicantsList && app.applicantsList.length > 0
     ? app.applicantsList
@@ -1016,6 +1031,8 @@ export function generateStatutoryDocumentHtml(
               </tr>
             </tbody>
           </table>
+
+          ${serviceNotesHtml}
 
           <div class="statutory-clauses">
             Pursuant to the provisions of the Public Telecommunications Policy Act (RA 7925), Act No. 3846 as amended, and existing NTC rules and regulations, the grantee is hereby authorized to install, operate, and maintain the radio station described above. This authority is subject to the terms and conditions prescribed herein and on the reverse side hereof.
@@ -1197,6 +1214,28 @@ export function generateStatutoryDocumentHtml(
     }
     .control-item strong {
       color: #1e3a8a;
+    }
+    .service-notes-box {
+      margin: 3.5mm 0;
+      padding: 2.5mm 3.5mm;
+      border: 0.75pt solid #cbd5e1;
+      background: #f8fafc;
+      font-family: Arial, Helvetica, sans-serif;
+    }
+    .service-notes-label {
+      font-size: 7.5pt;
+      font-weight: bold;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      color: #1e3a8a;
+      margin-bottom: 1mm;
+    }
+    .service-notes-body {
+      font-size: 8.5pt;
+      line-height: 1.45;
+      color: #0f172a;
+      white-space: pre-wrap;
+      word-break: break-word;
     }
     .licensee-box {
       border: 1pt solid #cbd5e1;
@@ -1424,7 +1463,10 @@ export function buildAccountableFieldValuesMap(
   ]
     .filter(Boolean)
     .join(' • ');
-  const remarks = safeStr(options.remarks || app.note || fallbackPermitRemarks, '');
+  const remarks = safeStr(
+    options.serviceNotes || options.remarks || app.serviceNotes || app.defaultServiceNotes || fallbackPermitRemarks,
+    ''
+  );
   const numericTotal = typeof app.totalAmountDue === 'number' && Number.isFinite(app.totalAmountDue)
     ? app.totalAmountDue
     : 0;
@@ -1442,10 +1484,7 @@ export function buildAccountableFieldValuesMap(
     'NTC Central Office / Regional Examination Center'
   );
   const examDate = formatDate(app.scheduleStartDate || options.issueDate || app.createdAt);
-  const examTime = safeStr(
-    app.scheduleStartTime ||
-      (options.remarks && options.remarks.includes(':') ? options.remarks : '08:00 AM')
-  );
+  const examTime = safeStr(app.scheduleStartTime, '08:00 AM');
   const applicantName = safeStr(firstApplicant?.name || app.applicant, 'Applicant Name');
   const fullAddress =
     techFields.stationLocation ||
@@ -1542,7 +1581,7 @@ export function generateAccountableFormOverlayHtml(
   const examFor = safeStr(app.serviceVariantName || app.serviceName || options.issuedDocumentType, 'Commercial Radio Operator Examination');
   const examVenue = safeStr(app.scheduleVenue || app.office, 'NTC Central Office / Regional Examination Center');
   const examDate = formatDate(app.scheduleStartDate || options.issueDate || app.createdAt);
-  const examTime = safeStr(app.scheduleStartTime || (options.remarks && options.remarks.includes(':') ? options.remarks : '08:00 AM'));
+  const examTime = safeStr(app.scheduleStartTime, '08:00 AM');
 
   const applicants = app.applicantsList && app.applicantsList.length > 0
     ? app.applicantsList
@@ -1567,7 +1606,10 @@ export function generateAccountableFormOverlayHtml(
     ]
       .filter(Boolean)
       .join(' • ');
-    const remarks = safeStr(options.remarks || app.note || fallbackPermitRemarks, '');
+    const remarks = safeStr(
+      options.serviceNotes || options.remarks || app.serviceNotes || app.defaultServiceNotes || fallbackPermitRemarks,
+      ''
+    );
 
     const applicantName = safeStr(appItem.name || app.applicant, 'Applicant Name');
     const fullAddress =
@@ -1624,7 +1666,9 @@ export function generateAccountableFormOverlayHtml(
     const fieldsHtml = visibleFields
       .map((f) => {
       const rawVal = valuesMap[f.id] || '';
-      const displayVal = f.uppercase ? rawVal.toUpperCase() : rawVal;
+      const isRichRemarks = f.id === 'remarks';
+      const displayVal = isRichRemarks ? rawVal : (f.uppercase ? rawVal.toUpperCase() : rawVal);
+      const measurementVal = isRichRemarks ? stripSoaRichText(rawVal) : displayVal;
       const topPos = f.effectiveTopMm;
       const leftPos = f.effectiveLeftMm;
       const widthStyle = f.effectiveWidthMm ? `width: ${f.effectiveWidthMm}mm;` : '';
@@ -1634,7 +1678,7 @@ export function generateAccountableFormOverlayHtml(
         f.id === 'applicantPhoto' || f.id === 'photo' || f.id === 'qrCode'
           ? f.effectiveFontSizePt
           : computeAutoFitFontSizePt(
-              displayVal,
+              measurementVal,
               f.effectiveWidthMm || 60,
               availableHeightMm,
               f.effectiveFontSizePt,
@@ -1676,6 +1720,14 @@ export function generateAccountableFormOverlayHtml(
             </div>
           </div>
         `;
+      }
+
+      if (isRichRemarks) {
+        return `
+        <div class="overlay-field" style="top: ${topPos}mm; left: ${leftPos}mm; ${widthStyle} ${fontStyle} ${weightStyle} ${alignStyle} ${fontFam} white-space: pre-wrap;">
+          ${renderSoaRichTextHtml(rawVal)}
+        </div>
+      `;
       }
 
       return `

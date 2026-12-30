@@ -316,10 +316,36 @@ public static class IssuedDocumentAcroFormFiller
                 Set("EvaluatorLabel", model.EvaluatorLabel ?? "Evaluated and Certified By:");
                 Set("ProcessByEvaluation", model.ProcessByEvaluation ?? evaluator);
 
-                // 10. Remarks and Notes
-                Set("Notes", model.Notes ?? model.Remarks);
-                Set("Note", model.Notes ?? model.Remarks);
-                Set("Remarks", model.Remarks);
+                // 10. Service Notes & Remarks (supports rich bold/italic/underline/color markup via PdfRichTextRenderer)
+                var effectiveNotesText = !string.IsNullOrWhiteSpace(model.Notes) ? model.Notes : model.Remarks;
+                var richNoteTargets = new List<(PdfPage Page, iText.Kernel.Geom.Rectangle Rect, string Text)>();
+                if (!string.IsNullOrWhiteSpace(effectiveNotesText) &&
+                    EDGE.Infrastructure.Printing.Helpers.SoaRichTextParser.HasRichMarkup(effectiveNotesText))
+                {
+                    foreach (var noteFieldName in new[] { "Notes", "Note", "Remarks" })
+                    {
+                        var (notePage, noteRect) = ExtractWidgetLocation(pdfDoc, form, noteFieldName);
+                        if (notePage != null && noteRect != null)
+                        {
+                            SignatoryImageHelper.ExtractRectAndRemovePlaceholder(form, noteFieldName);
+                            richNoteTargets.Add((notePage, noteRect, effectiveNotesText));
+                        }
+                    }
+
+                    if (richNoteTargets.Count == 0)
+                    {
+                        var plainFallback = EDGE.Infrastructure.Printing.Helpers.SoaRichTextParser.StripFormatting(effectiveNotesText);
+                        Set("Notes", plainFallback);
+                        Set("Note", plainFallback);
+                        Set("Remarks", plainFallback);
+                    }
+                }
+                else
+                {
+                    Set("Notes", effectiveNotesText);
+                    Set("Note", effectiveNotesText);
+                    Set("Remarks", !string.IsNullOrWhiteSpace(model.Remarks) ? model.Remarks : effectiveNotesText);
+                }
 
                 // 11. Official Receipt Cross-Reference
                 var amountVal = model.OrAmount ?? (model.AmountPaid.HasValue ? model.AmountPaid.Value.ToString("N2") : string.Empty);
@@ -440,6 +466,12 @@ public static class IssuedDocumentAcroFormFiller
                         occupiedCommFieldRects,
                         model.CommissionerTitle.Trim(),
                         isCommissioner: true);
+                }
+                // 16C. Render rich-text Service Notes (bold, italic, underline, colored text) onto extracted note fields
+                foreach (var target in richNoteTargets)
+                {
+                    var noteCanvas = new PdfCanvas(target.Page);
+                    PdfRichTextRenderer.DrawRichText(noteCanvas, target.Rect, target.Text, maxFontSize: 8.5f, minFontSize: 5.0f);
                 }
             }
         }

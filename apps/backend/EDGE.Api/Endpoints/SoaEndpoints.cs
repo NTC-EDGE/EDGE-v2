@@ -302,8 +302,10 @@ public static class SoaEndpoints
             if (tenantSoaNote == null && soaNoteRepository != null && app.TenantId != Guid.Empty)
             {
                 var tenantNotes = await soaNoteRepository.GetAllAsync(app.TenantId, cancellationToken);
-                tenantSoaNote = tenantNotes.FirstOrDefault(n => n.Code == "DEFAULT" || (n.Title != null && n.Title.Contains("Default", StringComparison.OrdinalIgnoreCase)))
-                                ?? tenantNotes.FirstOrDefault();
+                var primaryServiceId = app.ApplicationApplicants?
+                    .Select(aa => aa.Applicant?.ServiceId)
+                    .FirstOrDefault(sid => sid.HasValue && sid.Value != Guid.Empty);
+                tenantSoaNote = EDGE.Application.SoaNotes.SoaNoteDefaultResolver.ResolveDefault(tenantNotes, primaryServiceId);
             }
         }
         catch

@@ -409,6 +409,11 @@ public class CreateSoaCommandHandler : IRequestHandler<CreateSoaCommand, ApiResp
         soa.Remarks = request.Remarks;
         soa.SoaNoteId = request.SoaNoteId;
 
+        var primaryService = targetApplicant?.Service
+            ?? app.ApplicationApplicants.Select(aa => aa.Applicant?.Service).FirstOrDefault(s => s != null);
+        var primaryVariant = targetApplicant?.ServiceVariant
+            ?? app.ApplicationApplicants.Select(aa => aa.Applicant?.ServiceVariant).FirstOrDefault(v => v != null);
+
         if (_soaNoteRepository != null)
         {
             SoaNote? note = null;
@@ -419,8 +424,7 @@ public class CreateSoaCommandHandler : IRequestHandler<CreateSoaCommand, ApiResp
             else
             {
                 var tenantNotes = await _soaNoteRepository.GetAllAsync(app.TenantId, cancellationToken);
-                note = tenantNotes.FirstOrDefault(n => n.Code == "DEFAULT" || (n.Title != null && n.Title.Contains("Default", StringComparison.OrdinalIgnoreCase)))
-                       ?? tenantNotes.FirstOrDefault();
+                note = EDGE.Application.SoaNotes.SoaNoteDefaultResolver.ResolveDefault(tenantNotes, primaryService?.Id);
                 if (note != null)
                 {
                     soa.SoaNoteId = note.Id;
@@ -435,11 +439,6 @@ public class CreateSoaCommandHandler : IRequestHandler<CreateSoaCommand, ApiResp
 
         var existingLineItems = soa.LineItems.ToList();
         var desiredLineItems = new System.Collections.Generic.List<SoaLineItem>();
-
-        var primaryService = targetApplicant?.Service
-            ?? app.ApplicationApplicants.Select(aa => aa.Applicant?.Service).FirstOrDefault(s => s != null);
-        var primaryVariant = targetApplicant?.ServiceVariant
-            ?? app.ApplicationApplicants.Select(aa => aa.Applicant?.ServiceVariant).FirstOrDefault(v => v != null);
 
         var activeServiceForm = _formRepository != null && primaryService != null
             ? ((primaryVariant != null

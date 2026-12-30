@@ -22,6 +22,8 @@ import {
   GeneratedDocumentNumbersDto,
   SubmitPaymentRequest,
   CombinationRequirementsResultDto,
+  UpdateApplicationServiceNotesRequest,
+  UpdateApplicationServiceNotesResult,
 } from '../types';
 
 const GUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -41,6 +43,7 @@ export interface IssuedDocumentPdfPreviewParams {
   frequencyBand?: string;
   callSign?: string;
   remarks?: string;
+  serviceNotes?: string;
 }
 
 export function sanitizeIssuedDocumentPdfParams(
@@ -62,6 +65,7 @@ export function sanitizeIssuedDocumentPdfParams(
   setTrimmed('frequencyBand', params.frequencyBand);
   setTrimmed('callSign', params.callSign);
   setTrimmed('remarks', params.remarks);
+  setTrimmed('serviceNotes', params.serviceNotes);
   if (isValidGuidString(params.applicantId)) {
     clean.applicantId = params.applicantId.trim();
   }
@@ -465,6 +469,16 @@ export const applicationService = {
         `/api/v2/applications/${id}/issuance-draft`,
         body,
         { timeout: HEAVY_API_TIMEOUT_MS }
+      );
+      return response.data;
+    });
+  },
+
+  async updateServiceNotes(id: string, body: UpdateApplicationServiceNotesRequest) {
+    return safeAsync(async () => {
+      const response = await apiClient.put<UpdateApplicationServiceNotesResult>(
+        `/api/v2/applications/${id}/service-notes`,
+        body
       );
       return response.data;
     });

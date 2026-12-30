@@ -85,6 +85,7 @@ public class ApplicationSummaryDto
     public Guid? IssuanceEndorsedToUserId { get; set; }
     public string? IssuanceEndorsedToName { get; set; }
     public string? IssuanceEndorsedToRole { get; set; }
+    public OfficerHandoffRemarkDto? LatestOfficerHandoff { get; set; }
     public List<IssuedDocumentDetailSummaryDto> IssuedDocumentDetails { get; set; } = new();
 }
 
@@ -152,6 +153,9 @@ public class IssuedDocumentDetailSummaryDto
     public string? OfficialReceiptNumber { get; set; }
     public string? QrVerificationCode { get; set; }
     public string? DocumentFileUrl { get; set; }
+    public Guid? ServiceNoteId { get; set; }
+    public string? ServiceNotes { get; set; }
+    public bool IsServiceNotesLocked { get; set; }
     public string? Remarks { get; set; }
     public string ApprovalStage { get; set; } = "Released";
     public Guid? PreparedByUserId { get; set; }

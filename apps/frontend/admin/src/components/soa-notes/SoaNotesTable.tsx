@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import { FileText, Edit2, Trash2, Calendar, ChevronDown, ChevronUp, Copy, Check, Eye } from "lucide-react";
 import { SoaNote } from "@edge/api";
+import { RichNotePreview, stripRichNoteFormatting } from "@/components/ui/rich-note-editor";
 import { DataTable, ColumnDef } from "@/components/ui/data-table";
 
 export interface SoaNotesTableProps {
@@ -81,11 +82,18 @@ export function SoaNotesTable({
     },
     {
       key: "tenant",
-      header: "Region / Tenant",
+      header: "Scope",
       cell: (item) => (
-        <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-          {item.tenantName || (item.tenantId ? `Tenant ${item.tenantId.substring(0, 8)}` : <span className="text-slate-400 italic">Global / All</span>)}
-        </span>
+        <div className="flex flex-col gap-0.5">
+          <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+            {item.tenantName || (item.tenantId ? `Tenant ${item.tenantId.substring(0, 8)}` : <span className="text-slate-400 italic">Global / All</span>)}
+          </span>
+          {item.serviceName && (
+            <span className="text-[11px] text-indigo-600 dark:text-indigo-400 font-medium">
+              {item.serviceName}
+            </span>
+          )}
+        </div>
       ),
     },
     {
@@ -93,12 +101,16 @@ export function SoaNotesTable({
       header: "Note Content / Terms",
       cell: (item) => {
         const isExpanded = expandedRowId === item.id;
-        const isLong = item.notes.length > 120;
+        const plainLength = stripRichNoteFormatting(item.notes).length;
+        const isLong = plainLength > 140;
         return (
           <div className="flex flex-col gap-1 max-w-xl">
-            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed font-sans">
-              {isExpanded || !isLong ? item.notes : `${item.notes.substring(0, 120)}...`}
-            </p>
+            <div className={!isExpanded && isLong ? "line-clamp-2" : undefined}>
+              <RichNotePreview
+                value={item.notes}
+                className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-wrap break-words"
+              />
+            </div>
             {isLong && (
               <button
                 type="button"

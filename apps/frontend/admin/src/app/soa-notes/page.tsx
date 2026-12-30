@@ -21,10 +21,12 @@ function SoaNotesContent() {
   const canManage = isSystemAdmin || isTenantAdmin || isRegionAdmin;
   const { mutate: globalMutate } = useSWRConfig();
 
-  const { useSoaNotes, createSoaNote, updateSoaNote, deleteSoaNote } = useFeesService();
+  const { useSoaNotes, createSoaNote, updateSoaNote, deleteSoaNote, useServices } = useFeesService();
   const { useTenants } = useTenantService();
   const { data: tenantsResponse } = useTenants(1, 100);
   const tenants = tenantsResponse?.data || [];
+  const { data: catalogServices = [] } = useServices(canManage);
+  const serviceOptions = catalogServices.map((s) => ({ id: s.id, name: s.name }));
 
   const [searchTerm, setSearchTerm] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
@@ -81,7 +83,7 @@ function SoaNotesContent() {
     setConfirmOpen(true);
   };
 
-  const handleSubmit = async (formData: { code?: string; title?: string; notes: string; tenantId?: string | null }) => {
+  const handleSubmit = async (formData: { code?: string; title?: string; notes: string; tenantId?: string | null; serviceId?: string | null }) => {
     setIsSubmitting(true);
     try {
       if (editingNote) {
@@ -91,6 +93,7 @@ function SoaNotesContent() {
           code: formData.code,
           title: formData.title,
           tenantId: formData.tenantId !== undefined ? formData.tenantId : (editingNote.tenantId ?? null),
+          serviceId: formData.serviceId !== undefined ? formData.serviceId : (editingNote.serviceId ?? null),
         });
         setToast({ message: "SOA note template updated successfully.", type: "success" });
       } else {
@@ -99,6 +102,7 @@ function SoaNotesContent() {
           code: formData.code,
           title: formData.title,
           tenantId: formData.tenantId !== undefined ? formData.tenantId : (effectiveTenantId ?? null),
+          serviceId: formData.serviceId ?? null,
         });
         setToast({ message: "SOA note template created successfully.", type: "success" });
       }
@@ -226,6 +230,7 @@ function SoaNotesContent() {
         onSubmit={handleSubmit}
         isSubmitting={isSubmitting}
         tenants={tenants}
+        services={serviceOptions}
         defaultTenantId={effectiveTenantId || selectedTenantId}
       />
 

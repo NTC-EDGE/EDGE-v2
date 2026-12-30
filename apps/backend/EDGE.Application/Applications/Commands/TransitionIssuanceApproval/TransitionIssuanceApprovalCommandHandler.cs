@@ -325,7 +325,12 @@ public class TransitionIssuanceApprovalCommandHandler : IRequestHandler<Transiti
                     doc.ChiefApprovedAt = null;
                 }
                 doc.IssuanceReturnRemarks = cleanRemarks;
+                doc.IsServiceNotesLocked = nextStage != IssuanceApprovalStage.Draft;
                 doc.LastModifiedAt = now;
+            }
+            if (nextStage == IssuanceApprovalStage.Draft)
+            {
+                app.IsServiceNotesLocked = false;
             }
 
             historyAction = $"Issuance Returned to {targetName} for Revision";
@@ -400,6 +405,8 @@ public class TransitionIssuanceApprovalCommandHandler : IRequestHandler<Transiti
             StaffName = userContext.StaffName,
             StaffRole = userContext.StaffRole,
             Remarks = remarks,
+            IsInternalOnly = true,
+            TargetStage = EDGE.Application.Applications.Helpers.OfficerHandoffHelper.ResolveTargetStage(ApplicationStatus.ForIssuance, actionTitle),
             Timestamp = now
         }, cancellationToken);
 
