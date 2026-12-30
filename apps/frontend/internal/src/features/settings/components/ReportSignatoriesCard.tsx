@@ -35,7 +35,6 @@ interface SignatorySlotConfig {
   titleKey: keyof ReportSignatoriesDto;
   namePlaceholder: string;
   titlePlaceholder: string;
-  usedIn: string;
   supportsAutoFallback?: boolean;
 }
 
@@ -49,7 +48,6 @@ const SIGNATORY_SLOTS: readonly SignatorySlotConfig[] = [
     titleKey: 'commissionerTitle',
     namePlaceholder: 'e.g., ELLA BLANCA B. LOPEZ',
     titlePlaceholder: 'Commissioner',
-    usedIn: 'Issued Licenses, Permits, Certificates & Authorizations with Commissioner / By Authority of the Commissioner blocks',
   },
   {
     id: 'regional-director',
@@ -60,7 +58,6 @@ const SIGNATORY_SLOTS: readonly SignatorySlotConfig[] = [
     titleKey: 'regionalDirectorTitle',
     namePlaceholder: 'e.g., ENGR. JUAN DELA CRUZ',
     titlePlaceholder: 'Regional Director',
-    usedIn: 'Issued Licenses, Permits & Certificates, SOA (RD mode), MIS Operations, Application Summaries, Volume Analytics, Examination Masterlist, ARTA CSM Report',
   },
   {
     id: 'chief-eod',
@@ -71,7 +68,6 @@ const SIGNATORY_SLOTS: readonly SignatorySlotConfig[] = [
     titleKey: 'chiefEodTitle',
     namePlaceholder: 'e.g., ENGR. MARIA SANTOS',
     titlePlaceholder: 'Chief, Enforcement & Operations Division',
-    usedIn: 'SOA (Chief EOD mode), Application Summaries (Evaluator, Service, Entity), Application Volume Analytics, ARTA CSM Report',
   },
   {
     id: 'exam-proctor',
@@ -82,7 +78,6 @@ const SIGNATORY_SLOTS: readonly SignatorySlotConfig[] = [
     titleKey: 'examProctorTitle',
     namePlaceholder: 'e.g., ENGR. PEDRO REYES',
     titlePlaceholder: 'Authorized Examination Proctor',
-    usedIn: 'Radio Operator Examination Masterlist (NTC-EXAM-MST-01)',
   },
   {
     id: 'regional-accountant',
@@ -93,7 +88,6 @@ const SIGNATORY_SLOTS: readonly SignatorySlotConfig[] = [
     titleKey: 'regionalAccountantTitle',
     namePlaceholder: 'e.g., CPA ANA GARCIA',
     titlePlaceholder: 'Regional Accountant III',
-    usedIn: 'Order of Payment (OP), COA Appendix 26 (Monthly & Daily), BIR DST, BTr Income Remittance, SOA/OP Reports',
   },
   {
     id: 'collecting-officer',
@@ -102,9 +96,8 @@ const SIGNATORY_SLOTS: readonly SignatorySlotConfig[] = [
     icon: 'credit-card',
     nameKey: 'collectingOfficerName',
     titleKey: 'collectingOfficerTitle',
-    namePlaceholder: 'Leave blank to use logged-in officer',
+    namePlaceholder: 'Optional (defaults to logged-in officer)',
     titlePlaceholder: 'Collecting Officer / Regional Cashier III',
-    usedIn: 'Official Receipt (OR), COA Appendix 26 (Monthly & Daily), BIR DST, BTr Income Remittance',
     supportsAutoFallback: true,
   },
   {
@@ -114,9 +107,8 @@ const SIGNATORY_SLOTS: readonly SignatorySlotConfig[] = [
     icon: 'file-text',
     nameKey: 'misOfficerName',
     titleKey: 'misOfficerTitle',
-    namePlaceholder: 'Leave blank to use logged-in officer',
+    namePlaceholder: 'Optional (defaults to logged-in officer)',
     titlePlaceholder: 'MIS / Planning Officer',
-    usedIn: 'Monthly Regional MIS & Operations Accomplishment Report (NTC-MIS-OPS), ARTA CSM Report (ARTA-CSM-EXT)',
     supportsAutoFallback: true,
   },
 ];
@@ -189,7 +181,6 @@ function resolveStaffTitle(member: TenantMemberDto): string {
 interface SoaSignatoryModeOption {
   value: SoaApprovalSignatoryMode;
   label: string;
-  description: string;
   icon: IconName;
 }
 
@@ -197,19 +188,16 @@ const SOA_SIGNATORY_MODE_OPTIONS: readonly SoaSignatoryModeOption[] = [
   {
     value: 'ApprovingOfficer',
     label: 'Approving Officer',
-    description: 'Prints the officer who approved the SOA.',
     icon: 'user-check',
   },
   {
     value: 'RegionalDirector',
     label: 'Regional Director (RD)',
-    description: 'Always prints the RD on SOA reports only.',
     icon: 'award',
   },
   {
     value: 'ChiefEod',
     label: 'Chief, EOD',
-    description: 'Always prints Chief, EOD on SOA reports.',
     icon: 'shield',
   },
 ];
@@ -450,10 +438,10 @@ export function ReportSignatoriesCard({
                 />
                 <Text style={[styles.slotStatusText, { color: colors.textMuted }]}>
                   {hasConfiguredName
-                    ? 'Configured'
+                    ? 'Set'
                     : slot.supportsAutoFallback
-                    ? 'Auto-defaults to generating officer'
-                    : 'Not set (prints designation only)'}
+                    ? 'Auto (logged-in officer)'
+                    : 'Not set'}
                 </Text>
               </View>
             </View>
@@ -512,7 +500,7 @@ export function ReportSignatoriesCard({
         </View>
 
         <View style={styles.fieldGroup}>
-          <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>PRINTED NAME</Text>
+          <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>Name</Text>
           <TextInput
             value={nameValue}
             onChangeText={(text) => handleFieldChange(slot.nameKey, text)}
@@ -532,7 +520,7 @@ export function ReportSignatoriesCard({
 
         <View style={styles.fieldGroup}>
           <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>
-            OFFICIAL TITLE / DESIGNATION
+            Title / Designation
           </Text>
           <TextInput
             value={titleValue}
@@ -550,10 +538,6 @@ export function ReportSignatoriesCard({
             ]}
           />
         </View>
-
-        <Text style={[styles.usedInText, { color: colors.textMuted }]}>
-          Used in: {slot.usedIn}
-        </Text>
       </View>
     );
   };
@@ -587,7 +571,7 @@ export function ReportSignatoriesCard({
           <View style={styles.headerTextBlock}>
             <View style={styles.headerTitleLine}>
               <Text style={[styles.headerTitle, { color: colors.text }]}>
-                Statutory Report Signatories
+                Report Signatories
               </Text>
               <View
                 style={[
@@ -601,12 +585,12 @@ export function ReportSignatoriesCard({
                     { color: isDark ? colors.brand[400] : colors.brand.primary },
                   ]}
                 >
-                  {configuredCount}/{SIGNATORY_SLOTS.length} Assigned
+                  {configuredCount}/{SIGNATORY_SLOTS.length} Set
                 </Text>
               </View>
             </View>
             <Text style={[styles.headerSubtitle, { color: colors.textMuted }]}>
-              Configure official printed names and designations stamped on all 10 Regional Compliance &amp; Statutory PDF reports (COA, BIR, BTr, MIS, Application &amp; Examination reports).
+              Set printed names and designations for documents and reports.
             </Text>
           </View>
         </View>
@@ -672,32 +656,10 @@ export function ReportSignatoriesCard({
                 { color: !isDirty && !isSaving ? colors.textMuted : COLORS.neutral.white },
               ]}
             >
-              {isSaving ? 'Saving...' : 'Save Report Signatories'}
+              {isSaving ? 'Saving...' : 'Save Signatories'}
             </Text>
           </Pressable>
         </View>
-      </View>
-
-      {/* Guidance Callout */}
-      <View
-        style={[
-          styles.infoBanner,
-          {
-            backgroundColor: isDark ? colors.neutral[900] : colors.brand.light,
-            borderColor: colors.border,
-          },
-        ]}
-      >
-        <Lucide
-          name="info"
-          size={15}
-          color={isDark ? colors.brand[400] : colors.brand.primary}
-        />
-        <Text style={[styles.infoBannerText, { color: colors.textMuted }]}>
-          Clean wet-ink signature space is preserved above each printed name for COA/BIR/BTr physical signing. Use{' '}
-          <Text style={{ fontWeight: TYPOGRAPHY.weights.bold, color: colors.text }}>Pick Staff</Text>{' '}
-          to auto-fill from active regional staff or type an Acting / OIC officer directly.
-        </Text>
       </View>
 
       {/* SOA Approval Signatory Policy */}
@@ -715,7 +677,7 @@ export function ReportSignatoriesCard({
             SOA Approval Signatory
           </Text>
           <Text style={[styles.soaPolicySubtitle, { color: colors.textMuted }]}>
-            Choose whose name appears under &quot;Approved By&quot; on SOA reports. Application logs always record the approving officer.
+            Name printed under Approved By on SOA reports.
           </Text>
         </View>
 
@@ -780,29 +742,26 @@ export function ReportSignatoriesCard({
                     />
                   )}
                 </View>
-                <Text style={[styles.soaOptionDesc, { color: colors.textMuted }]}>
-                  {option.description}
-                </Text>
               </Pressable>
             );
           })}
         </View>
       </View>
 
-      {/* Group 1: Approving & Operations Authority */}
+      {/* Group 1: Approving Authority */}
       <View style={styles.groupSection}>
         <Text style={[styles.groupTitle, { color: colors.textMuted }]}>
-          APPROVING &amp; OPERATIONS AUTHORITY
+          Approving Authority
         </Text>
         <View style={[styles.slotsGrid, isMobile && styles.slotsGridMobile]}>
           {approvingSlots.map(renderSlotCard)}
         </View>
       </View>
 
-      {/* Group 2: Finance & Reporting Officers */}
+      {/* Group 2: Finance & Reporting */}
       <View style={styles.groupSection}>
         <Text style={[styles.groupTitle, { color: colors.textMuted }]}>
-          FINANCE &amp; REPORTING OFFICERS
+          Finance &amp; Reporting
         </Text>
         <View style={[styles.slotsGrid, isMobile && styles.slotsGridMobile]}>
           {financeSlots.map(renderSlotCard)}
@@ -834,11 +793,11 @@ export function ReportSignatoriesCard({
             <View style={[styles.modalHeader, { borderBottomColor: colors.border }]}>
               <View style={styles.modalHeaderText}>
                 <Text style={[styles.modalTitle, { color: colors.text }]}>
-                  Select Regional Officer
+                  Select Staff
                 </Text>
                 {pickerSlot !== null && (
                   <Text style={[styles.modalSubtitle, { color: colors.textMuted }]}>
-                    Assigning signatory for {pickerSlot.label} · Active regional employees only
+                    {pickerSlot.label}
                   </Text>
                 )}
               </View>
@@ -899,7 +858,7 @@ export function ReportSignatoriesCard({
                 <View style={styles.emptyStaffBox}>
                   <Lucide name="users" size={24} color={colors.textMuted} />
                   <Text style={[styles.emptyStaffText, { color: colors.textMuted }]}>
-                    No matching regional staff members found. You can close this dialog and type an official&apos;s name manually.
+                    No matching staff found.
                   </Text>
                 </View>
               ) : (
@@ -956,12 +915,12 @@ export function ReportSignatoriesCard({
       {/* Confirmation Modal Before Saving Statutory Report Signatories */}
       <ConfirmConfigSaveModal
         visible={isConfirmSaveOpen}
-        title="Confirm Statutory Report Signatories"
-        description="Save these official signatory names and designations? Newly generated regional statutory and compliance PDF reports (COA, BIR, BTr, MIS, and Examination Masterlists) will use these updated signatories."
-        changeSummary={`${configuredCount} of 6 signatory slot(s) configured • SOA Approved By: ${
+        title="Save Signatories"
+        description="Apply updated signatory names and designations to newly generated documents and reports?"
+        changeSummary={`${configuredCount} of ${SIGNATORY_SLOTS.length} set • SOA: ${
           SOA_SIGNATORY_MODE_OPTIONS.find((o) => o.value === soaModeState)?.label ?? 'Approving Officer'
         }`}
-        confirmLabel="Confirm & Save"
+        confirmLabel="Save"
         isLoading={isSaving}
         onClose={() => {
           if (!isSaving) {
