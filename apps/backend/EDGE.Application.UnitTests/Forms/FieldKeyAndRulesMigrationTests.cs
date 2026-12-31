@@ -528,4 +528,125 @@ public class FieldKeyAndRulesMigrationTests
             "common_equipment",
             "common_equipment_2");
     }
+
+    [Fact]
+    public async Task FastTrackFormSeeder_PreservesAdminAddedBranches_AndRewritesLegacyFieldIdRulesToFieldKey()
+    {
+        await using var ctx = CreateInMemoryContext();
+        ctx.Tenants.Add(new Tenant { Id = Guid.NewGuid(), Name = "NTC Central", Code = "NTC-CENTRAL" });
+        await ctx.SaveChangesAsync();
+
+        // Initial seed
+        await FastTrackSeeder.SeedAsync(ctx);
+
+        var ntc109Form = await ctx.Forms.FirstAsync(f => f.Key == "NTC_1_09");
+        ntc109Form.LastModifiedAt = DateTime.UtcNow;
+
+        var existingMainSec = await ctx.FormSections.FirstAsync(s => s.FormId == ntc109Form.Id);
+
+        // Simulate admin-added parent dropdown + 2 conditional branch fields with the SAME label ("Branch Notes")
+        // + 2 conditional branch sections with the SAME title ("Option Specs") using legacy fieldId JSON rules!
+        var parentDropdownId = Guid.NewGuid();
+        var branchFieldAId = Guid.NewGuid();
+        var branchFieldBId = Guid.NewGuid();
+        var branchSecAId = Guid.NewGuid();
+        var branchSecBId = Guid.NewGuid();
+        var branchSecChildId = Guid.NewGuid();
+
+        var condA = $"{{\"fieldDependencies\":[{{\"fieldId\":\"{parentDropdownId}\",\"operator\":\"equals\",\"value\":\"Option A\"}}]}}";
+        var condB = $"{{\"fieldDependencies\":[{{\"fieldId\":\"{parentDropdownId}\",\"operator\":\"equals\",\"value\":\"Option B\"}}]}}";
+
+        ctx.Fields.AddRange(
+            new Field
+            {
+                Id = parentDropdownId,
+                FieldKey = "custom_branch_trigger",
+                Label = "Custom Branch Trigger",
+                FieldType = "select",
+                ValidationRules = "{\"options\":[{\"label\":\"Option A\",\"value\":\"Option A\"},{\"label\":\"Option B\",\"value\":\"Option B\"}]}"
+            },
+            new Field
+            {
+                Id = branchFieldAId,
+                FieldKey = "branch_notes_a",
+                Label = "Branch Notes",
+                FieldType = "text",
+                ValidationRules = $"{{\"condition\":{condA}}}"
+            },
+            new Field
+            {
+                Id = branchFieldBId,
+                FieldKey = "branch_notes_b",
+                Label = "Branch Notes",
+                FieldType = "text",
+                ValidationRules = $"{{\"condition\":{condB}}}"
+            },
+            new Field
+            {
+                Id = branchSecChildId,
+                FieldKey = "branch_sec_detail",
+                Label = "Branch Detail",
+                FieldType = "text",
+                ValidationRules = "{}"
+            });
+
+        ctx.FormSections.AddRange(
+            new FormSection
+            {
+                Id = branchSecAId,
+                FormId = ntc109Form.Id,
+                Key = "optionSpecsA",
+                Title = "Option Specs",
+                OrderIndex = 10,
+                MetadataJson = $"{{\"visibilityCondition\":{System.Text.Json.JsonSerializer.Serialize(condA)}}}"
+            },
+            new FormSection
+            {
+                Id = branchSecBId,
+                FormId = ntc109Form.Id,
+                Key = "optionSpecsB",
+                Title = "Option Specs",
+                OrderIndex = 11,
+                MetadataJson = $"{{\"visibilityCondition\":{System.Text.Json.JsonSerializer.Serialize(condB)}}}"
+            });
+
+        ctx.SectionFields.AddRange(
+            new SectionField { FormSectionId = existingMainSec.Id, FieldId = parentDropdownId, OrderIndex = 50 },
+            new SectionField { FormSectionId = existingMainSec.Id, FieldId = branchFieldAId, OrderIndex = 51, VisibilityCondition = condA },
+            new SectionField { FormSectionId = existingMainSec.Id, FieldId = branchFieldBId, OrderIndex = 52, VisibilityCondition = condB },
+            new SectionField { FormSectionId = branchSecAId, FieldId = branchSecChildId, OrderIndex = 0 });
+        await ctx.SaveChangesAsync();
+
+        // Act: Simulate deploying new backend and running startup seeder
+        await FastTrackFormSeeder.SeedFormsInternalAsync(ctx);
+
+        // Assert 1: Both admin-added branch sections sharing the same title are preserved AND normalized to snake_case
+        var keptBranchSecA = await ctx.FormSections.FindAsync(branchSecAId);
+        var keptBranchSecB = await ctx.FormSections.FindAsync(branchSecBId);
+        keptBranchSecA.Should().NotBeNull();
+        keptBranchSecB.Should().NotBeNull();
+        keptBranchSecA!.Key.Should().Be("option_specs_a");
+        keptBranchSecB!.Key.Should().Be("option_specs_b");
+        keptBranchSecA.MetadataJson.Should().Contain("custom_branch_trigger");
+        keptBranchSecA.MetadataJson.Should().NotContain(parentDropdownId.ToString());
+        keptBranchSecB.MetadataJson.Should().Contain("custom_branch_trigger");
+        keptBranchSecB.MetadataJson.Should().NotContain(parentDropdownId.ToString());
+
+        // Assert 2: Both admin-added branch fields sharing the same label & type are preserved AND rewritten to fieldKey
+        var keptSfA = await ctx.SectionFields.SingleOrDefaultAsync(sf => sf.FormSectionId == existingMainSec.Id && sf.FieldId == branchFieldAId);
+        var keptSfB = await ctx.SectionFields.SingleOrDefaultAsync(sf => sf.FormSectionId == existingMainSec.Id && sf.FieldId == branchFieldBId);
+        keptSfA.Should().NotBeNull();
+        keptSfB.Should().NotBeNull();
+        keptSfA!.VisibilityCondition.Should().Contain("\"fieldKey\":\"custom_branch_trigger\"");
+        keptSfA.VisibilityCondition.Should().NotContain(parentDropdownId.ToString());
+        keptSfB!.VisibilityCondition.Should().Contain("\"fieldKey\":\"custom_branch_trigger\"");
+        keptSfB.VisibilityCondition.Should().NotContain(parentDropdownId.ToString());
+
+        var keptFieldA = await ctx.Fields.FindAsync(branchFieldAId);
+        var keptFieldB = await ctx.Fields.FindAsync(branchFieldBId);
+        keptFieldA!.ValidationRules.Should().Contain("\"fieldKey\":\"custom_branch_trigger\"");
+        keptFieldA.ValidationRules.Should().NotContain(parentDropdownId.ToString());
+        keptFieldB!.ValidationRules.Should().Contain("\"fieldKey\":\"custom_branch_trigger\"");
+        keptFieldB.ValidationRules.Should().NotContain(parentDropdownId.ToString());
+    }
 }

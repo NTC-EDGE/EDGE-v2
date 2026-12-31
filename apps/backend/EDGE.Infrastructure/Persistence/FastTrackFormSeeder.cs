@@ -273,7 +273,14 @@ public static class FastTrackFormSeeder
             return new string(title.Trim().ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
         }
 
-        // 2a. Deduplicate FormSections by (FormId, NormalizedSnakeCaseKey) AND by (FormId, NormalizedTitle)
+        static bool HasDistinctSectionMeta(FormSection sec)
+        {
+            if (string.IsNullOrWhiteSpace(sec.MetadataJson)) return false;
+            var trimmed = sec.MetadataJson.Trim();
+            return trimmed.StartsWith("{", StringComparison.Ordinal) && trimmed != "{}";
+        }
+
+        // 2a. Deduplicate FormSections by (FormId, NormalizedSnakeCaseKey) AND by (FormId, NormalizedTitle — ONLY bare sections without distinct branch MetadataJson)
         for (int pass = 0; pass < 2; pass++)
         {
             var globalDuplicates = pass == 0
@@ -282,6 +289,7 @@ public static class FastTrackFormSeeder
                     .Where(g => !string.IsNullOrEmpty(g.Key.GroupKey) && g.Count() > 1)
                     .ToList()
                 : allDbSections
+                    .Where(s => !HasDistinctSectionMeta(s))
                     .GroupBy(s => new { s.FormId, GroupKey = NormalizeTitleKey(s.Title) })
                     .Where(g => !string.IsNullOrEmpty(g.Key.GroupKey) && g.Count() > 1)
                     .ToList();
@@ -463,21 +471,31 @@ public static class FastTrackFormSeeder
                     }
 
                     if (fieldById.TryGetValue(sf.FieldId, out var fld) &&
-                        !string.Equals(fld.FieldType, "divider", StringComparison.OrdinalIgnoreCase))
+                        !string.Equals(fld.FieldType, "divider", StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(fld.FieldType, "repeater", StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(fld.FieldType, "spreadsheet", StringComparison.OrdinalIgnoreCase))
                     {
                         bool isCanonicalFieldId = sf.FieldId.ToString().StartsWith("fd000000-", StringComparison.OrdinalIgnoreCase);
-                        var normLbl = NormalizeTitleKey(fld.Label);
-                        var normType = (fld.FieldType ?? "text").Trim().ToLowerInvariant();
-                        if (!string.IsNullOrEmpty(normLbl))
+                        bool hasExplicitVis = !string.IsNullOrWhiteSpace(sf.VisibilityCondition);
+                        var trimmedRules = (fld.ValidationRules ?? string.Empty).Trim();
+                        bool hasCustomRules = !string.IsNullOrEmpty(trimmedRules) && trimmedRules != "{}" && trimmedRules != "[]";
+
+                        // Preserve admin-added conditional branch fields and fields with custom rules even if they share a label+type
+                        if (!hasExplicitVis && !hasCustomRules)
                         {
-                            var compositeKey = $"{normLbl}::{normType}";
-                            if (!isCanonicalFieldId && !seenLabelTypesInSec.Add(compositeKey))
+                            var normLbl = NormalizeTitleKey(fld.Label);
+                            var normType = (fld.FieldType ?? "text").Trim().ToLowerInvariant();
+                            if (!string.IsNullOrEmpty(normLbl))
                             {
-                                sfsToRemove.Add(sf);
-                            }
-                            else
-                            {
-                                seenLabelTypesInSec.Add(compositeKey);
+                                var compositeKey = $"{normLbl}::{normType}";
+                                if (!isCanonicalFieldId && !seenLabelTypesInSec.Add(compositeKey))
+                                {
+                                    sfsToRemove.Add(sf);
+                                }
+                                else
+                                {
+                                    seenLabelTypesInSec.Add(compositeKey);
+                                }
                             }
                         }
                     }
