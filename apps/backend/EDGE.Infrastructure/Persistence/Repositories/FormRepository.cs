@@ -340,11 +340,6 @@ public class FormRepository : IFormRepository
 
         if (selectedForm != null)
         {
-            if (!selectedForm.ServiceVariantId.HasValue && (!serviceVariantId.HasValue || serviceVariantId.Value == Guid.Empty))
-            {
-                EnsureBaseFormSupersetInMemory(selectedForm, allServiceForms);
-            }
-
             DeduplicateFormSectionsAndFieldsInMemory(selectedForm);
 
             if (!selectedForm.ServiceVariantId.HasValue && serviceVariantId.HasValue && serviceVariantId.Value != Guid.Empty)
@@ -956,23 +951,6 @@ public class FormRepository : IFormRepository
 
         if (form != null)
         {
-            if (includeSuperset && form.ServiceId != Guid.Empty && !form.ServiceVariantId.HasValue && form.IsActive)
-            {
-                var groupIds = GetCanonicalServiceGroupIds(form.ServiceId);
-                var siblingForms = await _context.Forms
-                    .IgnoreQueryFilters()
-                    .AsNoTracking()
-                    .AsSplitQuery()
-                    .Include(f => f.ServiceVariant)
-                    .Include(f => f.Sections.Where(fs => !fs.IsDeleted).OrderBy(fs => fs.OrderIndex))
-                        .ThenInclude(fs => fs.SectionFields.OrderBy(sf => sf.OrderIndex))
-                            .ThenInclude(sf => sf.Field)
-                    .Where(f => groupIds.Contains(f.ServiceId) && f.ServiceVariantId.HasValue && f.IsActive && !f.IsDeleted)
-                    .ToListAsync(cancellationToken);
-
-                EnsureBaseFormSupersetInMemory(form, siblingForms);
-            }
-
             DeduplicateFormSectionsAndFieldsInMemory(form);
         }
 
@@ -994,23 +972,6 @@ public class FormRepository : IFormRepository
 
         if (form != null)
         {
-            if (form.ServiceId != Guid.Empty && !form.ServiceVariantId.HasValue && form.IsActive)
-            {
-                var groupIds = GetCanonicalServiceGroupIds(form.ServiceId);
-                var siblingForms = await _context.Forms
-                    .IgnoreQueryFilters()
-                    .AsNoTracking()
-                    .AsSplitQuery()
-                    .Include(f => f.ServiceVariant)
-                    .Include(f => f.Sections.Where(fs => !fs.IsDeleted).OrderBy(fs => fs.OrderIndex))
-                        .ThenInclude(fs => fs.SectionFields.OrderBy(sf => sf.OrderIndex))
-                            .ThenInclude(sf => sf.Field)
-                    .Where(f => groupIds.Contains(f.ServiceId) && f.ServiceVariantId.HasValue && f.IsActive && !f.IsDeleted)
-                    .ToListAsync(cancellationToken);
-
-                EnsureBaseFormSupersetInMemory(form, siblingForms);
-            }
-
             DeduplicateFormSectionsAndFieldsInMemory(form);
         }
 
@@ -1030,14 +991,6 @@ public class FormRepository : IFormRepository
                     .ThenInclude(sf => sf.Field)
             .OrderByDescending(f => f.CreatedAt)
             .ToListAsync(cancellationToken);
-
-        var activeBaseForms = forms.Where(f => !f.ServiceVariantId.HasValue && f.IsActive && !f.IsDeleted).ToList();
-        foreach (var bf in activeBaseForms)
-        {
-            var groupIds = GetCanonicalServiceGroupIds(bf.ServiceId);
-            var siblings = forms.Where(f => groupIds.Contains(f.ServiceId)).ToList();
-            EnsureBaseFormSupersetInMemory(bf, siblings);
-        }
 
         foreach (var f in forms)
         {
@@ -1372,22 +1325,6 @@ public class FormRepository : IFormRepository
             }
         }
 
-        if (!form.ServiceVariantId.HasValue && form.IsActive && targetServiceIds.Count > 0)
-        {
-            var activeVariantSiblings = await _context.Forms
-                .IgnoreQueryFilters()
-                .AsNoTracking()
-                .AsSplitQuery()
-                .Include(f => f.ServiceVariant)
-                .Include(f => f.Sections.Where(fs => !fs.IsDeleted).OrderBy(fs => fs.OrderIndex))
-                    .ThenInclude(fs => fs.SectionFields.OrderBy(sf => sf.OrderIndex))
-                        .ThenInclude(sf => sf.Field)
-                .Where(f => targetServiceIds.Contains(f.ServiceId) && f.ServiceVariantId.HasValue && f.IsActive && !f.IsDeleted)
-                .ToListAsync(cancellationToken);
-
-            EnsureBaseFormSupersetInMemory(form, activeVariantSiblings);
-        }
-
         DeduplicateFormSectionsAndFieldsInMemory(form);
 
         var versions = new List<FormVersionSummaryDto>();
@@ -1543,6 +1480,142 @@ public class FormRepository : IFormRepository
         }
 
         return null;
+    }
+
+    public async Task PreserveRemovedMasterFieldsInConnectedVariantsAsync(
+        Guid baseFormId,
+        Guid serviceId,
+        List<FormSectionDto> incomingSections,
+        CancellationToken cancellationToken = default)
+    {
+        var existingForm = await _context.Forms
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Include(f => f.Sections.Where(s => !s.IsDeleted).OrderBy(s => s.OrderIndex))
+                .ThenInclude(s => s.SectionFields.OrderBy(sf => sf.OrderIndex))
+                    .ThenInclude(sf => sf.Field)
+            .FirstOrDefaultAsync(f => f.Id == baseFormId && !f.IsDeleted, cancellationToken);
+
+        if (existingForm == null || existingForm.ServiceVariantId.HasValue || !existingForm.IsActive)
+        {
+            return;
+        }
+
+        var incomingFieldIds = (incomingSections ?? new List<FormSectionDto>())
+            .SelectMany(s => s.Fields ?? new List<FormFieldDto>())
+            .Where(f => f.FieldId != Guid.Empty)
+            .Select(f => f.FieldId)
+            .ToHashSet();
+
+        var incomingSectionKeys = (incomingSections ?? new List<FormSectionDto>())
+            .Where(s => !string.IsNullOrWhiteSpace(s.Key))
+            .Select(s => s.Key.Trim())
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var existingSections = existingForm.Sections.Where(s => !s.IsDeleted).OrderBy(s => s.OrderIndex).ToList();
+        var removedFields = existingSections
+            .SelectMany(s => s.SectionFields)
+            .Where(sf =>
+                sf.FieldId != Guid.Empty &&
+                !incomingFieldIds.Contains(sf.FieldId) &&
+                !string.Equals(sf.Field?.FieldType, "divider", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        var removedSections = existingSections
+            .Where(s =>
+                !string.IsNullOrWhiteSpace(s.Key) &&
+                !string.Equals(s.Key.Trim(), "general", StringComparison.OrdinalIgnoreCase) &&
+                !incomingSectionKeys.Contains(s.Key.Trim()))
+            .ToList();
+
+        if (removedFields.Count == 0 && removedSections.Count == 0)
+        {
+            return;
+        }
+
+        var effectiveServiceId = serviceId != Guid.Empty ? serviceId : existingForm.ServiceId;
+        var groupIds = GetCanonicalServiceGroupIds(effectiveServiceId);
+        var activeVariants = await _context.ServiceVariants
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(v => groupIds.Contains(v.ServiceId) && !v.IsDeleted)
+            .ToListAsync(cancellationToken);
+
+        if (activeVariants.Count == 0)
+        {
+            return;
+        }
+
+        var customizedVariantIds = (await _context.Forms
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(f => groupIds.Contains(f.ServiceId) && f.ServiceVariantId.HasValue && f.IsActive && !f.IsDeleted)
+            .Select(f => f.ServiceVariantId!.Value)
+            .Distinct()
+            .ToListAsync(cancellationToken))
+            .ToHashSet();
+
+        foreach (var variant in activeVariants)
+        {
+            // Customized variants already have their own dedicated Form rows (which SyncBaseFormToVariantFormsAsync preserves).
+            if (customizedVariantIds.Contains(variant.Id)) continue;
+
+            bool usesAnyRemovedField = removedFields.Any(sf => IsConditionApplicableToVariant(sf.VisibilityCondition, variant));
+            bool usesAnyRemovedSection = removedSections.Any(sec =>
+                IsConditionApplicableToVariant(FormSectionDto.ExtractSectionVisibilityCondition(sec), variant));
+
+            if (!usesAnyRemovedField && !usesAnyRemovedSection) continue;
+
+            // Materialize a dedicated active variant form from the pre-edit Base Form snapshot
+            // so removing a field from Master never strips it from this connected service!
+            var snapshotSections = new List<FormSectionDto>();
+            int sOrder = 0;
+            foreach (var sec in existingSections)
+            {
+                var secVis = FormSectionDto.ExtractSectionVisibilityCondition(sec);
+                if (!IsConditionApplicableToVariant(secVis, variant)) continue;
+
+                var applicableFields = new List<FormFieldDto>();
+                int fOrder = 0;
+                foreach (var sf in sec.SectionFields.OrderBy(x => x.OrderIndex))
+                {
+                    if (!IsConditionApplicableToVariant(sf.VisibilityCondition, variant)) continue;
+                    var dto = FormFieldDto.FromSectionField(sf, variant);
+                    dto.OrderIndex = fOrder++;
+                    applicableFields.Add(dto);
+                }
+
+                if (applicableFields.Count > 0 || sec.SectionFields.Count == 0)
+                {
+                    snapshotSections.Add(new FormSectionDto
+                    {
+                        Key = sec.Key,
+                        Title = FormSectionDto.ResolveTitle(sec, variant),
+                        Required = true,
+                        OrderIndex = sOrder++,
+                        VisibilityCondition = secVis,
+                        MetadataJson = FormSectionDto.ExtractEffectiveMetadataJson(sec),
+                        Fields = applicableFields
+                    });
+                }
+            }
+
+            if (snapshotSections.Count == 0) continue;
+
+            var variantDisplayName = FormatVariantDisplayName(variant);
+            await SaveFormStructureAsync(
+                Guid.NewGuid(),
+                variant.ServiceId,
+                string.IsNullOrWhiteSpace(existingForm.Version) ? "1.0" : existingForm.Version,
+                false,
+                snapshotSections,
+                $"{variantDisplayName} Form",
+                true,
+                $"var_{variant.Id}",
+                variant.Id,
+                existingForm.Id,
+                cancellationToken);
+        }
     }
 
     public async Task<string?> ValidateBaseFormDeletionsAsync(
@@ -2320,6 +2393,7 @@ public class FormRepository : IFormRepository
     public async Task SyncVariantFormToBaseFormAsync(
         Form variantForm,
         ServiceVariant variant,
+        IReadOnlySet<Guid>? previousVariantFieldIds = null,
         CancellationToken cancellationToken = default)
     {
         if (!variantForm.IsActive) return;
@@ -2370,7 +2444,8 @@ public class FormRepository : IFormRepository
         var variantFieldIds = new HashSet<Guid>();
         bool anyChanges = false;
 
-        // 1. Upsert new sections & newly added variant fields into Base Form preserving relative position
+        // 1. Upsert newly added variant fields (and their enclosing section if needed) into Master Base Form
+        //    without resurrecting fields/sections that were intentionally deleted from Master earlier.
         int prevMatchedBaseSecIdx = -1;
         foreach (var vSec in loadedVariantForm.Sections.Where(s => !s.IsDeleted).OrderBy(s => s.OrderIndex))
         {
@@ -2391,7 +2466,13 @@ public class FormRepository : IFormRepository
                 baseSec = matchedByTitle;
             }
 
-            if (baseSec == null)
+            // Only create a missing section in Master if this variant actually contains at least one newly created field in it
+            bool sectionHasAnyNewFieldForMaster = vSec.SectionFields.Any(vsf =>
+                vsf.FieldId != Guid.Empty &&
+                !baseSfByFieldId.ContainsKey(vsf.FieldId) &&
+                (previousVariantFieldIds == null || !previousVariantFieldIds.Contains(vsf.FieldId)));
+
+            if (baseSec == null && sectionHasAnyNewFieldForMaster)
             {
                 int insertAt = prevMatchedBaseSecIdx >= 0 && prevMatchedBaseSecIdx + 1 <= baseSectionsList.Count
                     ? prevMatchedBaseSecIdx + 1
@@ -2424,12 +2505,12 @@ public class FormRepository : IFormRepository
                 prevMatchedBaseSecIdx = insertAt;
                 anyChanges = true;
             }
-            else
+            else if (baseSec != null)
             {
                 prevMatchedBaseSecIdx = baseSectionsList.IndexOf(baseSec);
             }
 
-            var orderedBaseSfs = baseSec.SectionFields.OrderBy(x => x.OrderIndex).ToList();
+            var orderedBaseSfs = baseSec?.SectionFields.OrderBy(x => x.OrderIndex).ToList() ?? new List<SectionField>();
             Guid? predecessorFieldId = null;
 
             foreach (var vsf in vSec.SectionFields.OrderBy(x => x.OrderIndex))
@@ -2441,7 +2522,16 @@ public class FormRepository : IFormRepository
 
                 if (existingBaseSf == null)
                 {
-                    // Brand-new field added inside customized Service Variant -> reflect in Base Form ("All Sections & Fields")!
+                    // Skip fields that were already on this variant prior to this save (they were deleted from Master earlier)
+                    bool isNewlyCreatedInVariant = previousVariantFieldIds == null || !previousVariantFieldIds.Contains(vsf.FieldId);
+                    if (!isNewlyCreatedInVariant || baseSec == null)
+                    {
+                        predecessorFieldId = vsf.FieldId;
+                        continue;
+                    }
+
+                    // Brand-new field added inside customized Service Variant -> reflect in Master Base Form ("All Sections & Fields")!
+                    // Scoped only to this variant so it is available in Master for other services without auto-appearing in them.
                     var scopedCond = UpsertVariantInclusionInCondition(vsf.VisibilityCondition, variantDisplayName, variantIdStr);
                     if (vsf.Field != null)
                     {
@@ -2475,7 +2565,7 @@ public class FormRepository : IFormRepository
                 }
                 else
                 {
-                    // Ensure not excluded for this variant if re-included
+                    // Ensure not excluded for this variant if re-included (e.g. added/restored from Master Fields picker)
                     var cleanedCond = RemoveVariantExclusionFromCondition(existingBaseSf.VisibilityCondition, variant, variantDisplayName);
                     if (cleanedCond != existingBaseSf.VisibilityCondition)
                     {
@@ -2503,7 +2593,7 @@ public class FormRepository : IFormRepository
             }
         }
 
-        // 2. Mark Base Form fields omitted from variantForm as excluded for this variant
+        // 2. Mark Base Form fields omitted from variantForm as excluded for this variant (without deleting from Master)
         foreach (var bsf in baseSfByFieldId.Values)
         {
             if (variantFieldIds.Contains(bsf.FieldId)) continue;
@@ -2570,6 +2660,21 @@ public class FormRepository : IFormRepository
             }
         }
 
+        var baseSecByKey = loadedBase.Sections
+            .Where(s => !s.IsDeleted && !string.IsNullOrWhiteSpace(s.Key))
+            .GroupBy(s => s.Key.Trim(), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+
+        var baseSfByFieldId = loadedBase.Sections
+            .Where(s => !s.IsDeleted)
+            .SelectMany(s => s.SectionFields)
+            .GroupBy(sf => sf.FieldId)
+            .ToDictionary(g => g.Key, g => g.First());
+
+        // Non-destructive in-place sync for customized variants:
+        // - Never auto-injects newly added Master fields into customized variants (opt-in via Master Fields picker).
+        // - Never auto-deletes existing fields/sections from customized variants when removed from Master.
+        // - Updates shared metadata/runtime rules for fields that exist in BOTH Master and the variant.
         foreach (var vf in activeVariantForms)
         {
             var variant = vf.ServiceVariant ?? await _context.ServiceVariants
@@ -2577,137 +2682,154 @@ public class FormRepository : IFormRepository
                 .FirstOrDefaultAsync(v => v.Id == vf.ServiceVariantId!.Value, cancellationToken);
             if (variant == null) continue;
 
-            var prevSfByFieldId = vf.Sections
-                .Where(s => !s.IsDeleted)
-                .SelectMany(s => s.SectionFields)
-                .GroupBy(sf => sf.FieldId)
-                .ToDictionary(g => g.Key, g => g.First());
+            bool variantChanged = false;
 
-            var prevSecByKey = vf.Sections
-                .Where(s => !s.IsDeleted && !string.IsNullOrWhiteSpace(s.Key))
-                .GroupBy(s => s.Key.Trim(), StringComparer.OrdinalIgnoreCase)
-                .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
-
-            var projectedSections = new List<FormSectionDto>();
-            int sOrder = 0;
-
-            foreach (var bSec in loadedBase.Sections.Where(s => !s.IsDeleted).OrderBy(s => s.OrderIndex))
+            foreach (var vSec in vf.Sections.Where(s => !s.IsDeleted))
             {
-                var secVis = FormSectionDto.ExtractSectionVisibilityCondition(bSec);
-                if (!IsConditionApplicableToVariant(secVis, variant))
+                if (!string.IsNullOrWhiteSpace(vSec.Key) &&
+                    baseSecByKey.TryGetValue(vSec.Key.Trim(), out var bSec))
                 {
-                    continue;
+                    if (overwriteCustomizedOverrides)
+                    {
+                        if (!string.Equals(vSec.Title, bSec.Title, StringComparison.Ordinal))
+                        {
+                            vSec.Title = bSec.Title;
+                            variantChanged = true;
+                        }
+                        var bSecVis = FormSectionDto.ExtractSectionVisibilityCondition(bSec);
+                        var normalizedMeta = FormSectionDto.BuildNormalizedMetadataJson(
+                            FormSectionDto.ExtractEffectiveMetadataJson(bSec),
+                            bSecVis);
+                        if (!string.Equals(vSec.MetadataJson, normalizedMeta, StringComparison.Ordinal))
+                        {
+                            vSec.MetadataJson = normalizedMeta;
+                            variantChanged = true;
+                        }
+                    }
+                    else
+                    {
+                        var bSecVis = FormSectionDto.ExtractSectionVisibilityCondition(bSec);
+                        var prevVarSecVis = FormSectionDto.ExtractSectionVisibilityCondition(vSec);
+                        var mergedSecVis = MergeVariantRuntimeConditionsIfMissing(bSecVis, prevVarSecVis);
+                        if (!string.Equals(mergedSecVis, prevVarSecVis, StringComparison.Ordinal))
+                        {
+                            vSec.MetadataJson = UpsertSectionVisibilityInMetadataJson(
+                                FormSectionDto.ExtractEffectiveMetadataJson(vSec),
+                                mergedSecVis);
+                            variantChanged = true;
+                        }
+                    }
                 }
 
-                var applicableFields = new List<FormFieldDto>();
-                int fOrder = 0;
-
-                foreach (var bsf in bSec.SectionFields.OrderBy(x => x.OrderIndex))
+                foreach (var vsf in vSec.SectionFields)
                 {
-                    if (!IsConditionApplicableToVariant(bsf.VisibilityCondition, variant))
+                    if (!baseSfByFieldId.TryGetValue(vsf.FieldId, out var bsf))
                     {
+                        // Field was removed from Master: preserve it intact on this service/variant!
                         continue;
                     }
 
-                    bool isReq = bsf.IsRequired;
-                    string? effectiveFieldVis = bsf.VisibilityCondition;
-                    if (!overwriteCustomizedOverrides && prevSfByFieldId.TryGetValue(bsf.FieldId, out var prevVsf))
+                    if (overwriteCustomizedOverrides)
                     {
-                        isReq = prevVsf.IsRequired;
-                        effectiveFieldVis = MergeVariantRuntimeConditionsIfMissing(bsf.VisibilityCondition, prevVsf.VisibilityCondition);
-                    }
-
-                    applicableFields.Add(new FormFieldDto
-                    {
-                        FieldId = bsf.FieldId,
-                        Label = bsf.Field?.Label ?? string.Empty,
-                        Type = bsf.Field?.FieldType ?? "text",
-                        IsRequired = isReq,
-                        OrderIndex = fOrder++,
-                        ValidationRules = bsf.Field?.ValidationRules,
-                        VisibilityCondition = effectiveFieldVis
-                    });
-                }
-
-                if (applicableFields.Count > 0 || bSec.SectionFields.Count == 0)
-                {
-                    var customTitle = !overwriteCustomizedOverrides
-                        ? TryExtractVariantSectionTitle(bSec.SectionFields.FirstOrDefault()?.Field?.ValidationRules, variant)
-                        : null;
-
-                    var effectiveSecVis = secVis;
-                    var effectiveSecMeta = FormSectionDto.ExtractEffectiveMetadataJson(bSec);
-                    if (!overwriteCustomizedOverrides &&
-                        !string.IsNullOrWhiteSpace(bSec.Key) &&
-                        prevSecByKey.TryGetValue(bSec.Key.Trim(), out var prevVarSec))
-                    {
-                        var prevVarSecVis = FormSectionDto.ExtractSectionVisibilityCondition(prevVarSec);
-                        effectiveSecVis = MergeVariantRuntimeConditionsIfMissing(secVis, prevVarSecVis);
-                        if (effectiveSecVis != secVis)
+                        if (vsf.IsRequired != bsf.IsRequired)
                         {
-                            effectiveSecMeta = UpsertSectionVisibilityInMetadataJson(effectiveSecMeta, effectiveSecVis);
+                            vsf.IsRequired = bsf.IsRequired;
+                            variantChanged = true;
+                        }
+                        if (!string.Equals(vsf.VisibilityCondition, bsf.VisibilityCondition, StringComparison.Ordinal))
+                        {
+                            vsf.VisibilityCondition = bsf.VisibilityCondition;
+                            variantChanged = true;
                         }
                     }
-
-                    projectedSections.Add(new FormSectionDto
+                    else
                     {
-                        Key = bSec.Key,
-                        Title = !string.IsNullOrWhiteSpace(customTitle) ? customTitle! : bSec.Title,
-                        Required = true,
-                        OrderIndex = sOrder++,
-                        VisibilityCondition = effectiveSecVis,
-                        MetadataJson = effectiveSecMeta,
-                        Fields = applicableFields
-                    });
+                        var mergedVis = MergeVariantRuntimeConditionsIfMissing(bsf.VisibilityCondition, vsf.VisibilityCondition);
+                        if (!string.Equals(mergedVis, vsf.VisibilityCondition, StringComparison.Ordinal))
+                        {
+                            vsf.VisibilityCondition = mergedVis;
+                            variantChanged = true;
+                        }
+                    }
                 }
             }
 
-            // Update the variant form sections & SectionFields in place
-            var existingVarSecs = await _context.FormSections
-                .IgnoreQueryFilters()
-                .Where(s => s.FormId == vf.Id)
-                .ToListAsync(cancellationToken);
-
-            var oldSecIds = existingVarSecs.Select(s => s.Id).ToList();
-            if (oldSecIds.Count > 0)
+            if (overwriteCustomizedOverrides)
             {
-                var oldSfs = await _context.SectionFields.Where(sf => oldSecIds.Contains(sf.FormSectionId)).ToListAsync(cancellationToken);
-                if (oldSfs.Count > 0) _context.SectionFields.RemoveRange(oldSfs);
-                _context.FormSections.RemoveRange(existingVarSecs);
+                // When admin explicitly chooses "Apply to All Service Variants", also propagate
+                // newly added applicable Master fields (never master-pool-only __NONE__ fields,
+                // and never deleting existing variant-retained fields).
+                var existingVarFieldIds = vf.Sections
+                    .Where(s => !s.IsDeleted)
+                    .SelectMany(s => s.SectionFields)
+                    .Select(sf => sf.FieldId)
+                    .ToHashSet();
+
+                var existingVarSecByKey = vf.Sections
+                    .Where(s => !s.IsDeleted && !string.IsNullOrWhiteSpace(s.Key))
+                    .GroupBy(s => s.Key.Trim(), StringComparer.OrdinalIgnoreCase)
+                    .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+
+                foreach (var bSec in loadedBase.Sections.Where(s => !s.IsDeleted).OrderBy(s => s.OrderIndex))
+                {
+                    var bSecVis = FormSectionDto.ExtractSectionVisibilityCondition(bSec);
+                    if (!IsConditionApplicableToVariant(bSecVis, variant)) continue;
+
+                    var missingApplicable = bSec.SectionFields
+                        .OrderBy(x => x.OrderIndex)
+                        .Where(bsf =>
+                            !existingVarFieldIds.Contains(bsf.FieldId) &&
+                            IsConditionApplicableToVariant(bsf.VisibilityCondition, variant))
+                        .ToList();
+
+                    if (missingApplicable.Count == 0) continue;
+
+                    if (!existingVarSecByKey.TryGetValue(bSec.Key.Trim(), out var targetVarSec))
+                    {
+                        targetVarSec = new FormSection
+                        {
+                            Id = Guid.NewGuid(),
+                            FormId = vf.Id,
+                            Key = bSec.Key,
+                            Title = bSec.Title,
+                            OrderIndex = vf.Sections.Count(s => !s.IsDeleted),
+                            MetadataJson = FormSectionDto.BuildNormalizedMetadataJson(
+                                FormSectionDto.ExtractEffectiveMetadataJson(bSec),
+                                bSecVis),
+                            IsDeleted = false,
+                            CreatedAt = DateTime.UtcNow,
+                            LastModifiedAt = DateTime.UtcNow,
+                            SectionFields = new List<SectionField>()
+                        };
+                        await _context.FormSections.AddAsync(targetVarSec, cancellationToken);
+                        vf.Sections.Add(targetVarSec);
+                        existingVarSecByKey[bSec.Key.Trim()] = targetVarSec;
+                    }
+
+                    int nextOrder = targetVarSec.SectionFields.Count;
+                    foreach (var bsf in missingApplicable)
+                    {
+                        var addedSf = new SectionField
+                        {
+                            FormSectionId = targetVarSec.Id,
+                            FieldId = bsf.FieldId,
+                            IsRequired = bsf.IsRequired,
+                            OrderIndex = nextOrder++,
+                            VisibilityCondition = bsf.VisibilityCondition
+                        };
+                        await _context.SectionFields.AddAsync(addedSf, cancellationToken);
+                        targetVarSec.SectionFields.Add(addedSf);
+                        existingVarFieldIds.Add(bsf.FieldId);
+                        variantChanged = true;
+                    }
+                }
+            }
+
+            if (variantChanged || overwriteCustomizedOverrides)
+            {
+                vf.LastModifiedAt = DateTime.UtcNow;
                 await _context.SaveChangesAsync(cancellationToken);
             }
-
-            foreach (var pSec in projectedSections)
-            {
-                var newSec = new FormSection
-                {
-                    Id = Guid.NewGuid(),
-                    FormId = vf.Id,
-                    Key = pSec.Key,
-                    Title = pSec.Title,
-                    OrderIndex = pSec.OrderIndex,
-                    MetadataJson = FormSectionDto.BuildNormalizedMetadataJson(pSec.MetadataJson, pSec.VisibilityCondition),
-                    IsDeleted = false,
-                    CreatedAt = DateTime.UtcNow,
-                    LastModifiedAt = DateTime.UtcNow
-                };
-                await _context.FormSections.AddAsync(newSec, cancellationToken);
-
-                foreach (var pf in pSec.Fields)
-                {
-                    await _context.SectionFields.AddAsync(new SectionField
-                    {
-                        FormSectionId = newSec.Id,
-                        FieldId = pf.FieldId,
-                        IsRequired = pf.IsRequired,
-                        OrderIndex = pf.OrderIndex,
-                        VisibilityCondition = pf.VisibilityCondition
-                    }, cancellationToken);
-                }
-            }
-
-            vf.LastModifiedAt = DateTime.UtcNow;
-            await _context.SaveChangesAsync(cancellationToken);
         }
     }
 

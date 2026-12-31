@@ -56,7 +56,7 @@ public class ActivateFormCommandHandler : IRequestHandler<ActivateFormCommand, A
         else if (form.ServiceVariant != null)
         {
             await _formRepository.PromoteVariantDraftOverridesAsync(form, form.ServiceVariant, cancellationToken);
-            await _formRepository.SyncVariantFormToBaseFormAsync(form, form.ServiceVariant, cancellationToken);
+            await _formRepository.SyncVariantFormToBaseFormAsync(form, form.ServiceVariant, null, cancellationToken);
         }
 
         if (_ruleSyncService != null && form.ServiceId != Guid.Empty)

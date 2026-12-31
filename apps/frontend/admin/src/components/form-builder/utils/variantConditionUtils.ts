@@ -648,20 +648,9 @@ export function detectSharedChangesImpact(
     }
   }
 
-  // Also detect removed fields/sections or reordered fields
-  const updatedIds = new Set(updatedForm.fields.map((f) => f.id));
-  for (const prev of originalForm.fields) {
-    if (prev.type === "divider") continue;
-    if (!updatedIds.has(prev.id)) {
-      const usingVariants = getVariantsUsingField(prev, allVariants);
-      if (usingVariants.length > 0) {
-        modifiedItems.push(
-          `Removed ${prev.type === "section-header" ? "section" : "field"} "${prev.sectionTitle || prev.label}"`
-        );
-        for (const v of usingVariants) affectedSet.add(v.name);
-      }
-    }
-  }
+  // Note: Removing a field/section from Master does NOT remove it from connected services
+  // that already use it (services preserve their existing copy), so master-only removals do not
+  // require variant propagation confirmation on Save.
 
   const affectedVariantNames = Array.from(affectedSet);
   const affectedCustomizedVariantNames = affectedVariantNames.filter((vName) =>

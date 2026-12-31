@@ -75,8 +75,8 @@ export function CanvasFieldBadges({
 
     if (isAllView && formVariants.length > 0 && isFieldUnusedByAllVariants(field, formVariants)) {
       result.push({
-        label: "🗑️ Unused (0 Variants — Deletable)",
-        tooltip: "Not used by any Service Variant. Safe to delete permanently in All Sections & Fields.",
+        label: "📦 Master Pool",
+        tooltip: "Maintained in Master Fields. Available to select and add inside any connected service.",
         type: "unused",
       });
     } else if (condition) {

@@ -25,7 +25,7 @@ interface FormCanvasProps {
   onAddRepeatableSection?: (atIndex?: number) => void;
   onReorderFields: (fromIndex: number, toIndex: number) => void;
   onDuplicateField: (id: string) => void;
-  onDeleteField: (id: string) => void;
+  onDeleteField: (id: string, bypassConfirm?: boolean) => void;
   onConvertFieldType?: (fieldId: string, targetType: FieldType) => void;
   onUnpackRepeater?: (repeaterFieldId: string) => void;
   onEnableRepeatableSection?: (

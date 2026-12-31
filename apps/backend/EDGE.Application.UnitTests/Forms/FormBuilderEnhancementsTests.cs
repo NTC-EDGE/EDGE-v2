@@ -423,7 +423,7 @@ public class FormBuilderEnhancementsTests
         var updateHandler = new UpdateFormCommandHandler(repo, contractValidator);
         var updateRes = await updateHandler.Handle(new UpdateFormCommand(
             baseFormId, serviceId, "1.0", false, updatedSections,
-            "NTC Base Form", true, "ntc_base_rep", null, null, PropagateToCustomizedVariants: false), CancellationToken.None);
+            "NTC Base Form", true, "ntc_base_rep", null, null, PropagateToCustomizedVariants: true), CancellationToken.None);
 
         updateRes.Succeeded.Should().BeTrue();
         var returnedFieldIds = updateRes.Data!.Sections.SelectMany(s => s.Fields).Select(f => f.FieldId).ToList();

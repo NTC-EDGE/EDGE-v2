@@ -117,6 +117,42 @@ public class SaveVariantFormCommandHandler : IRequestHandler<SaveVariantFormComm
             ? request.Name.Trim()
             : existingVariantVersions.FirstOrDefault()?.Name ?? defaultFormName;
 
+        // Capture the variant's existing FieldIds prior to saving so SyncVariantFormToBaseFormAsync
+        // only pushes genuinely newly created fields up into Master and never resurrects fields
+        // that were intentionally deleted from Master earlier.
+        var previousVariantFieldIds = new HashSet<Guid>();
+        var existingActiveVariant = existingVariantVersions.FirstOrDefault(v => v.IsActive);
+        if (existingActiveVariant != null)
+        {
+            var loadedPrevVariant = await _formRepository.GetByIdAsync(existingActiveVariant.Id, cancellationToken);
+            if (loadedPrevVariant != null)
+            {
+                foreach (var fid in loadedPrevVariant.Sections
+                    .Where(s => !s.IsDeleted)
+                    .SelectMany(s => s.SectionFields ?? Enumerable.Empty<SectionField>())
+                    .Where(sf => sf.FieldId != Guid.Empty)
+                    .Select(sf => sf.FieldId))
+                {
+                    previousVariantFieldIds.Add(fid);
+                }
+            }
+        }
+        else if (baseForm != null)
+        {
+            foreach (var sec in baseForm.Sections.Where(s => !s.IsDeleted))
+            {
+                var secVis = FormSectionDto.ExtractSectionVisibilityCondition(sec);
+                if (!FormFieldDto.IsConditionApplicableToVariant(secVis, variant)) continue;
+                foreach (var sf in sec.SectionFields ?? Enumerable.Empty<SectionField>())
+                {
+                    if (sf.FieldId != Guid.Empty && FormFieldDto.IsConditionApplicableToVariant(sf.VisibilityCondition, variant))
+                    {
+                        previousVariantFieldIds.Add(sf.FieldId);
+                    }
+                }
+            }
+        }
+
         FormRuleSyncSnapshot? beforeSnapshot = null;
         if (_ruleSyncService != null && variant.ServiceId != Guid.Empty)
         {
@@ -142,7 +178,7 @@ public class SaveVariantFormCommandHandler : IRequestHandler<SaveVariantFormComm
         // Only sync newly added fields/exclusions to Master Base Form ("All Sections & Fields") when this variant version is Active!
         if (savedForm.IsActive)
         {
-            await _formRepository.SyncVariantFormToBaseFormAsync(savedForm, variant, cancellationToken);
+            await _formRepository.SyncVariantFormToBaseFormAsync(savedForm, variant, previousVariantFieldIds, cancellationToken);
             if (_ruleSyncService != null && variant.ServiceId != Guid.Empty)
             {
                 await _ruleSyncService.SyncAfterFormChangeAsync(

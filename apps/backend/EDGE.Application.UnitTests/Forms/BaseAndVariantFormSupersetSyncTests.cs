@@ -247,8 +247,10 @@ public class BaseAndVariantFormSupersetSyncTests
         var mockUow = new Mock<IUnitOfWork>();
         mockUow.Setup(u => u.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(() => context.SaveChanges());
 
+        var category = new ServiceCategory { Id = Guid.NewGuid(), Name = "Permits", Code = "PRM", Type = ServiceCategoryType.Permit };
         var serviceId = Guid.NewGuid();
-        context.Services.Add(new Service { Id = serviceId, Name = "Permits", Code = "NTC_1_09", Contract = "{}" });
+        context.ServiceCategories.Add(category);
+        context.Services.Add(new Service { Id = serviceId, ServiceCategoryId = category.Id, ServiceCategory = category, Name = "Permits", Code = "NTC_1_09", Contract = "{}" });
         context.ServiceVariants.Add(new ServiceVariant { Id = Guid.NewGuid(), ServiceId = serviceId, Type = ServiceVariantType.New, Description = "Permit to Purchase" });
         await context.SaveChangesAsync();
 
@@ -274,15 +276,16 @@ public class BaseAndVariantFormSupersetSyncTests
             },
             "NTC 1-09", true, "NTC_1_09");
 
-        // 1. Deleting active Base Form used by Service Variants must be blocked
+        // 1. Deleting active Base Form used by Service Variants must still be blocked
         var deleteFormHandler = new DeleteFormCommandHandler(formRepo, mockUow.Object);
         var delFormRes = await deleteFormHandler.Handle(new DeleteFormCommand(baseFormId), CancellationToken.None);
         delFormRes.Succeeded.Should().BeFalse();
         delFormRes.Message.Should().Contain("Service Variant");
 
-        // 2. Deleting usedFieldId in All Sections must be blocked
+        // 2. Removing usedFieldId from Master ("All Sections & Fields") succeeds AND preserves usedFieldId on the connected variant!
+        var variantId = context.ServiceVariants.First().Id;
         var updateHandler = new UpdateFormCommandHandler(formRepo);
-        var badUpdateRes = await updateHandler.Handle(new UpdateFormCommand(
+        var removeFromMasterRes = await updateHandler.Handle(new UpdateFormCommand(
             baseFormId, serviceId, "1.0", false,
             new List<FormSectionDto>
             {
@@ -298,28 +301,184 @@ public class BaseAndVariantFormSupersetSyncTests
                 }
             }), CancellationToken.None);
 
-        badUpdateRes.Succeeded.Should().BeFalse();
-        badUpdateRes.Message.Should().Contain("Serial Number");
+        removeFromMasterRes.Succeeded.Should().BeTrue();
+        removeFromMasterRes.Data!.Sections[0].Fields.Should().ContainSingle(f => f.FieldId == unusedFieldId);
 
-        // 3. Deleting unusedFieldId (0 Service Variants use it) MUST succeed!
-        var goodUpdateRes = await updateHandler.Handle(new UpdateFormCommand(
+        // Connected service variant MUST still retain Serial Number (preserved via auto-materialization)!
+        var variantRepo = new ServiceVariantRepository(context);
+        var serviceRepo = new ServiceRepository(context);
+        var getVarHandler = new GetFormByVariantIdQueryHandler(variantRepo, formRepo, serviceRepo, new ContractFormValidator());
+        var variantRes = await getVarHandler.Handle(new GetFormByVariantIdQuery(variantId), CancellationToken.None);
+        variantRes.Succeeded.Should().BeTrue();
+        variantRes.Data!.Sections[0].Fields.Should().Contain(f => f.FieldId == usedFieldId);
+    }
+
+    [Fact]
+    public async Task MasterFieldsRepository_EndToEndScenario_MatchesIndependentServiceAndMasterSpec()
+    {
+        using var context = CreateDbContext();
+        var formRepo = new FormRepository(context);
+        var variantRepo = new ServiceVariantRepository(context);
+        var serviceRepo = new ServiceRepository(context);
+        var contractValidator = new ContractFormValidator();
+        var saveVariantHandler = new SaveVariantFormCommandHandler(variantRepo, formRepo);
+        var updateHandler = new UpdateFormCommandHandler(formRepo, contractValidator);
+        var getByIdHandler = new GetFormByIdQueryHandler(formRepo, contractValidator);
+        var getVarHandler = new GetFormByVariantIdQueryHandler(variantRepo, formRepo, serviceRepo, contractValidator);
+
+        var category = new ServiceCategory { Id = Guid.NewGuid(), Name = "Licensing", Code = "LIC", Type = ServiceCategoryType.License };
+        var serviceId = Guid.NewGuid();
+        var service = new Service { Id = serviceId, ServiceCategoryId = category.Id, ServiceCategory = category, Name = "NTC 1", Code = "NTC_1_SPEC", Contract = "{}" };
+        var svc1 = new ServiceVariant { Id = Guid.NewGuid(), ServiceId = serviceId, Type = ServiceVariantType.New, Description = "Service 1" };
+        var svc2 = new ServiceVariant { Id = Guid.NewGuid(), ServiceId = serviceId, Type = ServiceVariantType.Renewal, Description = "Service 2" };
+        context.ServiceCategories.Add(category);
+        context.Services.Add(service);
+        context.ServiceVariants.AddRange(svc1, svc2);
+        await context.SaveChangesAsync();
+
+        // Initial setup: Master has 4 fields accessible to both Service 1 & Service 2
+        var f1 = Guid.NewGuid();
+        var f2 = Guid.NewGuid();
+        var f3 = Guid.NewGuid();
+        var f4 = Guid.NewGuid();
+        var baseFormId = Guid.NewGuid();
+
+        await formRepo.SaveFormStructureAsync(
             baseFormId, serviceId, "1.0", false,
             new List<FormSectionDto>
             {
                 new()
                 {
-                    Key = "equipment",
-                    Title = "Equipment Details",
+                    Key = "general",
+                    Title = "General Information",
                     OrderIndex = 0,
                     Fields = new List<FormFieldDto>
                     {
-                        new() { FieldId = usedFieldId, Label = "Serial Number", Type = "text", IsRequired = true, OrderIndex = 0 }
+                        new() { FieldId = f1, FieldKey = "field_1", Label = "Field 1", Type = "text", IsRequired = true, OrderIndex = 0 },
+                        new() { FieldId = f2, FieldKey = "field_2", Label = "Field 2", Type = "text", IsRequired = false, OrderIndex = 1 },
+                        new() { FieldId = f3, FieldKey = "field_3", Label = "Field 3", Type = "text", IsRequired = false, OrderIndex = 2 },
+                        new() { FieldId = f4, FieldKey = "field_4", Label = "Field 4", Type = "text", IsRequired = false, OrderIndex = 3 },
                     }
                 }
-            }), CancellationToken.None);
+            },
+            "Form NTC 1", true, "NTC_1_SPEC");
 
-        goodUpdateRes.Succeeded.Should().BeTrue();
-        goodUpdateRes.Data!.Sections[0].Fields.Should().ContainSingle(f => f.FieldId == usedFieldId);
+        // Step 1: Service 1 removes f3 & f4 AND creates 2 new fields (s1NewA, s1NewB)
+        var s1NewA = Guid.NewGuid();
+        var s1NewB = Guid.NewGuid();
+        var s1Save = await saveVariantHandler.Handle(new SaveVariantFormCommand(
+            svc1.Id,
+            new List<FormSectionDto>
+            {
+                new()
+                {
+                    Key = "general",
+                    Title = "General Information",
+                    OrderIndex = 0,
+                    Fields = new List<FormFieldDto>
+                    {
+                        new() { FieldId = f1, FieldKey = "field_1", Label = "Field 1", Type = "text", IsRequired = true, OrderIndex = 0 },
+                        new() { FieldId = f2, FieldKey = "field_2", Label = "Field 2", Type = "text", IsRequired = false, OrderIndex = 1 },
+                        new() { FieldId = s1NewA, FieldKey = "svc1_new_a", Label = "Service 1 New A", Type = "text", IsRequired = false, OrderIndex = 2 },
+                        new() { FieldId = s1NewB, FieldKey = "svc1_new_b", Label = "Service 1 New B", Type = "text", IsRequired = false, OrderIndex = 3 },
+                    }
+                }
+            },
+            "Service 1 Form", "1.0", true), CancellationToken.None);
+        s1Save.Succeeded.Should().BeTrue();
+
+        // Master now has 6 fields (f1..f4 + s1NewA + s1NewB); f3 & f4 were NOT deleted from Master!
+        var masterAfterS1 = await getByIdHandler.Handle(new GetFormByIdQuery(baseFormId), CancellationToken.None);
+        masterAfterS1.Data!.Sections[0].Fields.Should().HaveCount(6);
+
+        // Service 2 does NOT automatically receive s1NewA / s1NewB; it still has its 4 initial fields
+        var svc2Before = await getVarHandler.Handle(new GetFormByVariantIdQuery(svc2.Id), CancellationToken.None);
+        svc2Before.Data!.Sections[0].Fields.Select(x => x.FieldId).Should().BeEquivalentTo(new[] { f1, f2, f3, f4 });
+
+        // Step 2: Admin adds a brand-new Master-only field (masterPoolField with variants: ["__NONE__"])
+        var masterPoolField = Guid.NewGuid();
+        var currentMasterFields = masterAfterS1.Data.Sections[0].Fields.ToList();
+        currentMasterFields.Add(new FormFieldDto
+        {
+            FieldId = masterPoolField,
+            FieldKey = "master_pool_field",
+            Label = "Master Pool Field",
+            Type = "text",
+            IsRequired = false,
+            OrderIndex = currentMasterFields.Count,
+            VisibilityCondition = "{\"variants\":[\"__NONE__\"]}"
+        });
+        var masterAddRes = await updateHandler.Handle(new UpdateFormCommand(
+            baseFormId, serviceId, "1.0", false,
+            new List<FormSectionDto>
+            {
+                new() { Key = "general", Title = "General Information", OrderIndex = 0, Fields = currentMasterFields }
+            },
+            "Form NTC 1", true, "NTC_1_SPEC"), CancellationToken.None);
+        masterAddRes.Succeeded.Should().BeTrue();
+
+        // Newly added Master field must NOT automatically appear in Service 1 OR Service 2!
+        var svc1AfterMasterAdd = await getVarHandler.Handle(new GetFormByVariantIdQuery(svc1.Id), CancellationToken.None);
+        var svc2AfterMasterAdd = await getVarHandler.Handle(new GetFormByVariantIdQuery(svc2.Id), CancellationToken.None);
+        svc1AfterMasterAdd.Data!.Sections[0].Fields.Should().NotContain(f => f.FieldId == masterPoolField);
+        svc2AfterMasterAdd.Data!.Sections[0].Fields.Should().NotContain(f => f.FieldId == masterPoolField);
+
+        // Step 3: Service 1 restores previously removed field f3 AND manually adds masterPoolField (reusing canonical FieldId!)
+        var s1RestoreRes = await saveVariantHandler.Handle(new SaveVariantFormCommand(
+            svc1.Id,
+            new List<FormSectionDto>
+            {
+                new()
+                {
+                    Key = "general",
+                    Title = "General Information",
+                    OrderIndex = 0,
+                    Fields = new List<FormFieldDto>
+                    {
+                        new() { FieldId = f1, FieldKey = "field_1", Label = "Field 1", Type = "text", IsRequired = true, OrderIndex = 0 },
+                        new() { FieldId = f2, FieldKey = "field_2", Label = "Field 2", Type = "text", IsRequired = false, OrderIndex = 1 },
+                        new() { FieldId = f3, FieldKey = "field_3", Label = "Field 3", Type = "text", IsRequired = false, OrderIndex = 2 },
+                        new() { FieldId = s1NewA, FieldKey = "svc1_new_a", Label = "Service 1 New A", Type = "text", IsRequired = false, OrderIndex = 3 },
+                        new() { FieldId = s1NewB, FieldKey = "svc1_new_b", Label = "Service 1 New B", Type = "text", IsRequired = false, OrderIndex = 4 },
+                        new() { FieldId = masterPoolField, FieldKey = "master_pool_field", Label = "Master Pool Field", Type = "text", IsRequired = false, OrderIndex = 5 },
+                    }
+                }
+            },
+            "Service 1 Form", "1.0", true), CancellationToken.None);
+        s1RestoreRes.Succeeded.Should().BeTrue();
+        // Service 2 STILL does not auto-receive masterPoolField!
+        var svc2AfterS1Restore = await getVarHandler.Handle(new GetFormByVariantIdQuery(svc2.Id), CancellationToken.None);
+        svc2AfterS1Restore.Data!.Sections[0].Fields.Should().NotContain(f => f.FieldId == masterPoolField);
+
+        // Step 4: Admin deletes f2 from Master -> Master drops f2, BOTH Service 1 (customized) & Service 2 (non-customized) KEEP f2!
+        var masterNow = await getByIdHandler.Handle(new GetFormByIdQuery(baseFormId), CancellationToken.None);
+        var masterWithoutF2 = masterNow.Data!.Sections[0].Fields.Where(x => x.FieldId != f2).ToList();
+        var delFromMasterRes = await updateHandler.Handle(new UpdateFormCommand(
+            baseFormId, serviceId, "1.0", false,
+            new List<FormSectionDto>
+            {
+                new() { Key = "general", Title = "General Information", OrderIndex = 0, Fields = masterWithoutF2 }
+            },
+            "Form NTC 1", true, "NTC_1_SPEC"), CancellationToken.None);
+        delFromMasterRes.Succeeded.Should().BeTrue();
+
+        var masterAfterDel = await getByIdHandler.Handle(new GetFormByIdQuery(baseFormId), CancellationToken.None);
+        masterAfterDel.Data!.Sections[0].Fields.Should().NotContain(f => f.FieldId == f2);
+
+        var svc1AfterMasterDel = await getVarHandler.Handle(new GetFormByVariantIdQuery(svc1.Id), CancellationToken.None);
+        var svc2AfterMasterDel = await getVarHandler.Handle(new GetFormByVariantIdQuery(svc2.Id), CancellationToken.None);
+        svc1AfterMasterDel.Data!.Sections[0].Fields.Should().Contain(f => f.FieldId == f2);
+        svc2AfterMasterDel.Data!.Sections[0].Fields.Should().Contain(f => f.FieldId == f2);
+
+        // Step 5: Service 1 later edits & saves its form (still containing f2) -> f2 MUST NOT be resurrected back into Master!
+        var s1LaterSave = await saveVariantHandler.Handle(new SaveVariantFormCommand(
+            svc1.Id,
+            svc1AfterMasterDel.Data.Sections,
+            "Service 1 Form", "1.0", true), CancellationToken.None);
+        s1LaterSave.Succeeded.Should().BeTrue();
+
+        var masterFinal = await getByIdHandler.Handle(new GetFormByIdQuery(baseFormId), CancellationToken.None);
+        masterFinal.Data!.Sections[0].Fields.Should().NotContain(f => f.FieldId == f2, "saving a service that still uses a master-deleted field must not resurrect it into Master");
     }
 
     [Fact]

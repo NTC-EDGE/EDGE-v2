@@ -161,6 +161,7 @@ function FormBuilderContent() {
     customizedVariantNames: catalog.customizedVariantNames,
     masterBaseForm,
     globalFieldKeyMap,
+    onResetMasterEditConfirmations: fieldActions.resetMasterEditConfirmations,
   });
 
   useEffect(() => {
@@ -257,12 +258,20 @@ function FormBuilderContent() {
           onSetPreviewForm={setPreviewForm}
           onUpdateForm={fieldActions.handleUpdateForm}
           onAddField={fieldActions.handleAddField}
+          onAddMasterField={fieldActions.handleAddFieldFromMaster}
+          onAddMasterSection={fieldActions.handleAddSectionFromMaster}
           onAddRepeatableSection={fieldActions.handleAddRepeatableSection}
           onReorderFields={fieldActions.handleReorderFields}
           onDuplicateField={fieldActions.handleDuplicateField}
           onDeleteField={fieldActions.handleDeleteField}
           onForceDeleteField={(id) => fieldActions.handleDeleteField(id, true)}
           onUpdateField={fieldActions.handleUpdateField}
+          pendingMasterEdit={fieldActions.pendingMasterEdit}
+          onConfirmMasterEdit={fieldActions.confirmPendingMasterEdit}
+          onCancelMasterEdit={fieldActions.cancelPendingMasterEdit}
+          pendingMasterDelete={fieldActions.pendingMasterDelete}
+          onConfirmMasterDelete={fieldActions.confirmPendingMasterDelete}
+          onCancelMasterDelete={fieldActions.cancelPendingMasterDelete}
           onConvertFieldType={fieldActions.handleConvertFieldType}
           onEnableRepeatableSection={fieldActions.handleEnableRepeatableSection}
           onConvertSectionToRepeater={fieldActions.handleConvertSectionToRepeater}

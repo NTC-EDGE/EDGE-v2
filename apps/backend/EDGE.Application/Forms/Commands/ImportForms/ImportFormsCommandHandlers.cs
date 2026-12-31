@@ -341,7 +341,7 @@ public class ImportFormsCommandHandler
 
                     if (shouldBeActive)
                     {
-                        await _formRepository.SyncVariantFormToBaseFormAsync(saved, targetVariant, ct);
+                        await _formRepository.SyncVariantFormToBaseFormAsync(saved, targetVariant, null, ct);
                         if (_ruleSyncService != null)
                         {
                             await _ruleSyncService.SyncAfterFormChangeAsync(

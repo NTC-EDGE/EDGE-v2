@@ -31,18 +31,16 @@ public class UpdateFormCommandHandler : IRequestHandler<UpdateFormCommand, ApiRe
 
     public async Task<ApiResponse<FormDto>> Handle(UpdateFormCommand request, CancellationToken cancellationToken)
     {
-        if (!request.ServiceVariantId.HasValue && !request.PropagateToCustomizedVariants)
+        if (!request.ServiceVariantId.HasValue && (request.IsActive ?? true))
         {
-            var deletionError = await _formRepository.ValidateBaseFormDeletionsAsync(
+            // Removing a field/section from Master ("All Sections & Fields") must NOT remove it
+            // from connected services/variants that already use it: snapshot any affected
+            // non-customized variants into independent active variant forms before saving Master.
+            await _formRepository.PreserveRemovedMasterFieldsInConnectedVariantsAsync(
                 request.Id,
                 request.ServiceId,
                 request.Sections ?? new List<FormSectionDto>(),
                 cancellationToken);
-
-            if (!string.IsNullOrWhiteSpace(deletionError))
-            {
-                return ApiResponse<FormDto>.Fail(deletionError);
-            }
         }
 
         FormRuleSyncSnapshot? beforeSnapshot = null;

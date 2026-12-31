@@ -49,6 +49,7 @@ export function useFormSaveAndNavigation(params: {
   customizedVariantNames?: string[];
   masterBaseForm?: FormSchema | null;
   globalFieldKeyMap?: ReadonlyMap<string, string>;
+  onResetMasterEditConfirmations?: () => void;
 }) {
   const {
     activeForm,
@@ -75,8 +76,9 @@ export function useFormSaveAndNavigation(params: {
     customizedVariantNames = [],
     masterBaseForm,
     globalFieldKeyMap,
+    onResetMasterEditConfirmations,
   } = params;
-  const { getFormById, getVariantForm, createForm, updateForm, saveVariantForm } = formService;
+  const { getFormById, getFormWorkspace, getVariantForm, createForm, updateForm, saveVariantForm } = formService;
 
   const [propagationImpact, setPropagationImpact] = useState<SharedChangesImpact | null>(null);
   const [isPropagationDialogOpen, setIsPropagationDialogOpen] = useState(false);
@@ -178,6 +180,24 @@ export function useFormSaveAndNavigation(params: {
             }
 
             setActiveForm(updatedVariantForm);
+            // Refresh masterBaseForm so newly created service fields are immediately available
+            // in the Master Fields picker when switching to other connected services.
+            const baseIdToRefresh = masterBaseForm?.id || updatedVariantForm.baseFormId;
+            if (targetIsActive && baseIdToRefresh) {
+              try {
+                const wsRes = await getFormWorkspace(baseIdToRefresh);
+                if (wsRes?.succeeded && wsRes.data?.form) {
+                  const refreshedBase = convertBackendFormToSchema(wsRes.data.form);
+                  setMasterBaseForm((prev) => ({
+                    ...refreshedBase,
+                    linkedServices: prev?.linkedServices ?? refreshedBase.linkedServices,
+                    linkedVariants: prev?.linkedVariants ?? refreshedBase.linkedVariants,
+                  }));
+                }
+              } catch {
+                // Non-fatal: master form will still refresh when switching back to ALL
+              }
+            }
             await mutate();
 
             const msg = targetIsActive
@@ -278,6 +298,7 @@ export function useFormSaveAndNavigation(params: {
 
         setActiveForm(current);
         setMasterBaseForm(current);
+        onResetMasterEditConfirmations?.();
         await mutate();
 
         const successMsg = propagateToCustomizedVariants
@@ -299,6 +320,7 @@ export function useFormSaveAndNavigation(params: {
       updateForm,
       createForm,
       saveVariantForm,
+      getFormWorkspace,
       mutate,
       setActiveForm,
       setIsSaving,
@@ -308,6 +330,7 @@ export function useFormSaveAndNavigation(params: {
       masterBaseForm,
       globalFieldKeyMap,
       setSelectedFieldId,
+      onResetMasterEditConfirmations,
     ]
   );
 

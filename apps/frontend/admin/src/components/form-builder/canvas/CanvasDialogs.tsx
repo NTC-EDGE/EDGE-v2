@@ -48,7 +48,7 @@ export function CanvasDialogs({
     contractRequired?: boolean;
   } | null;
   onCloseSectionDelete: () => void;
-  onDeleteField: (id: string) => void;
+  onDeleteField: (id: string, bypassConfirm?: boolean) => void;
   sectionConvertTargetId?: string | null;
   onCloseSectionConvert?: () => void;
   onConfirmEnableRepeatableSection?: (
@@ -125,20 +125,20 @@ export function CanvasDialogs({
       <ConfirmActionDialog
         isOpen={Boolean(sectionDeleteTarget)}
         onClose={onCloseSectionDelete}
-        title={selectedVariant === "ALL" ? "Delete Section" : `Remove Section from "${selectedVariant}"`}
+        title={selectedVariant === "ALL" ? "Delete Master Section" : `Remove Section from "${selectedVariant}"`}
         description={
           sectionDeleteTarget
             ? selectedVariant === "ALL"
-              ? `Are you sure you want to permanently delete section "${sectionDeleteTarget.title}" and all ${sectionDeleteTarget.childCount} field(s) inside it from the Base Form?${contractNotice}`
-              : `Are you sure you want to remove section "${sectionDeleteTarget.title}" and its ${sectionDeleteTarget.childCount} active field(s) from "${selectedVariant}"? This will hide the section for "${selectedVariant}" while keeping it intact on the shared Base Form for other Service Variants.${contractNotice}`
+              ? `Are you sure you want to delete this master field? This may affect all connected services where this field is currently being used.${contractNotice}`
+              : `Remove section "${sectionDeleteTarget.title}" and its ${sectionDeleteTarget.childCount} field(s) from "${selectedVariant}"? Master fields remain available to restore anytime.${contractNotice}`
             : "Are you sure you want to delete this section?"
         }
-        confirmLabel={selectedVariant === "ALL" ? "Delete Section & Fields" : "Remove from This Variant"}
+        confirmLabel={selectedVariant === "ALL" ? "Confirm" : "Remove"}
         cancelLabel="Cancel"
         loading={false}
         onConfirm={() => {
           if (sectionDeleteTarget) {
-            onDeleteField(sectionDeleteTarget.id);
+            onDeleteField(sectionDeleteTarget.id, true);
             onCloseSectionDelete();
           }
         }}

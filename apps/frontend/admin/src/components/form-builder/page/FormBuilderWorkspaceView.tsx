@@ -15,7 +15,11 @@ import {
   VersionActionConfirmDialog,
   PendingVersionAction,
 } from "../canvas/VersionActionConfirmDialog";
-import { BlockedDeletionNotice } from "./useBuilderFieldActions";
+import {
+  BlockedDeletionNotice,
+  PendingMasterDelete,
+  PendingMasterEdit,
+} from "./useBuilderFieldActions";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
 import { ToastNotification, ToastMessage } from "@/components/ui/toast-notification";
 import { BuilderTopToolbar } from "./BuilderTopToolbar";
@@ -64,12 +68,20 @@ export function FormBuilderWorkspaceView(props: {
   onSetPreviewForm: (form: FormSchema | null) => void;
   onUpdateForm: (updates: Partial<FormSchema>) => void;
   onAddField: (type: FieldType, atIndex?: number) => void;
+  onAddMasterField?: (masterFieldId: string) => void;
+  onAddMasterSection?: (sectionHeaderId: string) => void;
   onAddRepeatableSection?: (atIndex?: number) => void;
   onReorderFields: (from: number, to: number) => void;
   onDuplicateField: (id: string) => void;
-  onDeleteField: (id: string) => void;
+  onDeleteField: (id: string, bypassConfirm?: boolean) => void;
   onForceDeleteField?: (id: string) => void;
   onUpdateField: (updates: Partial<FormField>) => void;
+  pendingMasterEdit?: PendingMasterEdit | null;
+  onConfirmMasterEdit?: () => void;
+  onCancelMasterEdit?: () => void;
+  pendingMasterDelete?: PendingMasterDelete | null;
+  onConfirmMasterDelete?: () => void;
+  onCancelMasterDelete?: () => void;
   onConvertFieldType?: (fieldId: string, targetType: FieldType) => void;
   onEnableRepeatableSection?: (
     sectionHeaderId: string,
@@ -259,6 +271,11 @@ export function FormBuilderWorkspaceView(props: {
               <FieldPalette
                 onAddField={props.onAddField}
                 onAddRepeatableSection={props.onAddRepeatableSection}
+                selectedVariant={selectedVariant}
+                masterFields={masterBaseForm?.fields ?? []}
+                activeFields={activeForm.fields}
+                onAddMasterField={props.onAddMasterField}
+                onAddMasterSection={props.onAddMasterSection}
                 disabled={false}
               />
             </div>
@@ -471,6 +488,28 @@ export function FormBuilderWorkspaceView(props: {
           </div>
         </div>
       )}
+
+      <ConfirmActionDialog
+        isOpen={Boolean(props.pendingMasterEdit)}
+        onClose={() => props.onCancelMasterEdit?.()}
+        title="Edit Master Field"
+        description="Are you sure you want to edit this master field? Changes may affect all connected services using this field."
+        confirmLabel="Confirm"
+        cancelLabel="Cancel"
+        loading={false}
+        onConfirm={() => props.onConfirmMasterEdit?.()}
+      />
+
+      <ConfirmActionDialog
+        isOpen={Boolean(props.pendingMasterDelete)}
+        onClose={() => props.onCancelMasterDelete?.()}
+        title={props.pendingMasterDelete?.isSection ? "Delete Master Section" : "Delete Master Field"}
+        description="Are you sure you want to delete this master field? This may affect all connected services where this field is currently being used."
+        confirmLabel="Confirm"
+        cancelLabel="Cancel"
+        loading={false}
+        onConfirm={() => props.onConfirmMasterDelete?.()}
+      />
 
       <ConfirmActionDialog
         isOpen={isSaveConfirmOpen}

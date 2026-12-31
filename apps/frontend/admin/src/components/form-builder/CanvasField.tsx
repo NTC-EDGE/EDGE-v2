@@ -221,7 +221,7 @@ export function CanvasField(props: CanvasFieldProps) {
                   ? deleteLockTooltip || "Used by Service Variants — click to view which variants use this field"
                   : selectedVariant !== "ALL"
                   ? `Remove from "${selectedVariant}"`
-                  : "Delete field permanently (0 variants use it)"
+                  : "Delete master field"
               }
             >
               {isDeleteLocked ? <Lock className="w-3.5 h-3.5" /> : <Trash2 className="w-3.5 h-3.5" />}
